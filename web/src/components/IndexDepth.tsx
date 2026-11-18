@@ -3,9 +3,10 @@ import { Field, Select, Slider, type SelectItem } from '@parallelworks/ui'
 import { api, type IndexDepth } from '../api'
 
 /**
- * How deep a library is indexed, as one scale of five stops, each adding to
+ * How deep a library is indexed, as one scale of six stops, each adding to
  * the one before: Names; Text, the words inside files; Text + OCR, text in
- * images and scanned pages; Meaning on documents; and Meaning on all files.
+ * images and scanned pages; Meaning on documents; Meaning on all files; and
+ * Meaning on whole files.
  * Each stop takes longer to index than the one before, search by meaning
  * most of all, and many folders (code, data, simulation output) need no
  * more than Text, so each library chooses. The main folder and a library
@@ -31,6 +32,8 @@ export const DEPTHS: DepthStop[] = [
   { value: 'meaning-full', label: 'Meaning on all files',
     line: 'Adds search by meaning over every file with text. The slowest.',
     help: 'Search by meaning covers up to twelve passages of every file with text, code and data included. Indexing takes about three times as long as Meaning on documents.' },
+  { value: 'meaning-whole', label: 'Meaning on whole files',
+    help: 'Search by meaning covers every passage of every file with text, not only the first twelve, so a question finds a passage deep in a long paper. Indexing takes longer the longer the files are: for a folder of papers, about five times as long as Meaning on all files.' },
 ]
 
 /** The stop a library built on this computer starts at. */

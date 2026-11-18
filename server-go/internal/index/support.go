@@ -170,7 +170,7 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	text := newText || newOCR
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
-	meaning := m1 != "off" && (m0 == "off" || (m0 == "documents" && m1 == "full") || was.MeaningSpeed != now.MeaningSpeed || text)
+	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || text)
 	var parts []string
 	if text {
 		switch {

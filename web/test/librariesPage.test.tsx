@@ -879,7 +879,7 @@ describe('Settings, Indexing, Libraries', () => {
     expect(select).toHaveTextContent('Text + OCR')
     fireEvent.click(select)
     const options = await screen.findAllByRole('option')
-    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files'])
+    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files', 'Meaning on whole files'])
     const all = options.find(o => o.textContent === 'Meaning on all files')!
     fireEvent.pointerDown(all)
     fireEvent.click(all)

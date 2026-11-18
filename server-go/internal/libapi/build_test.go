@@ -309,6 +309,13 @@ func TestLibraryBuild(t *testing.T) {
 	if code != 200 || r["depth"] != "meaning-full" || r["meaning"] != "full" {
 		t.Fatalf("depth: %d %v", code, r)
 	}
+	code, r = f.call("PUT", "/api/libraries/papers/meaning", map[string]any{"level": "whole"})
+	if code != 200 || r["depth"] != "meaning-whole" || r["meaning"] != "whole" {
+		t.Fatalf("meaning whole: %d %v", code, r)
+	}
+	if code, r = f.call("PUT", "/api/libraries/papers/depth", map[string]any{"depth": "meaning-full"}); code != 200 || r["meaning"] != "full" {
+		t.Fatalf("back to full: %d %v", code, r)
+	}
 	if code, _ := f.call("PUT", "/api/libraries/papers/depth", map[string]any{"depth": "deepest"}); code != 400 {
 		t.Fatalf("bad depth: %d", code)
 	}

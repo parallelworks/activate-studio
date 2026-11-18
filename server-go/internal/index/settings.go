@@ -26,21 +26,22 @@ const (
 	DepthOCR              Depth = "ocr"
 	DepthMeaningDocuments Depth = "meaning-documents"
 	DepthMeaningFull      Depth = "meaning-full"
+	DepthMeaningWhole     Depth = "meaning-whole"
 )
 
 // Depths are the stops in order.
-var Depths = []Depth{DepthNames, DepthText, DepthOCR, DepthMeaningDocuments, DepthMeaningFull}
+var Depths = []Depth{DepthNames, DepthText, DepthOCR, DepthMeaningDocuments, DepthMeaningFull, DepthMeaningWhole}
 
 // IsDepth reports whether v is a depth.
 func IsDepth(v any) bool { s, ok := v.(string); return ok && slices.Contains(Depths, Depth(s)) }
 
 func rank(d Depth) int { return slices.Index(Depths, d) }
 
-// MeaningLevel is how much search by meaning covers: off, documents, full.
+// MeaningLevel is how much search by meaning covers: off, documents, full, whole.
 type MeaningLevel string
 
 // MeaningLevels are the levels.
-var MeaningLevels = []string{"off", "documents", "full"}
+var MeaningLevels = []string{"off", "documents", "full", "whole"}
 
 // IsMeaningLevel reports whether v is a level.
 func IsMeaningLevel(v any) bool { s, ok := v.(string); return ok && slices.Contains(MeaningLevels, s) }
@@ -74,6 +75,8 @@ func DepthParts(d Depth) (documents, ocr bool, meaning MeaningLevel) {
 	documents = rank(d) >= rank(DepthText)
 	ocr = rank(d) >= rank(DepthOCR)
 	switch d {
+	case DepthMeaningWhole:
+		meaning = "whole"
 	case DepthMeaningFull:
 		meaning = "full"
 	case DepthMeaningDocuments:
@@ -226,10 +229,7 @@ func (s *SettingsStore) depthOf(library string) Depth {
 		meaning = "off"
 	}
 	if meaning != "off" {
-		if meaning == "full" {
-			return DepthMeaningFull
-		}
-		return DepthMeaningDocuments
+		return Depth("meaning-" + meaning)
 	}
 	main := all["kb"]
 	switch {
@@ -336,7 +336,7 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 	_, hasDepth := body["depth"]
 	if hasDepth {
 		if !IsDepth(body["depth"]) {
-			return Settings{}, apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full")
+			return Settings{}, apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full, meaning-whole")
 		}
 		depth = Depth(body["depth"].(string))
 	}
@@ -348,7 +348,7 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 		}
 	}
 	if v, ok := body["meaning"]; ok && !IsMeaningLevel(v) {
-		return Settings{}, apierr.New(400, "meaning: off, documents or full")
+		return Settings{}, apierr.New(400, "meaning: off, documents, full or whole")
 	}
 	if !hasDepth {
 		if v, ok := body["documents"].(bool); ok {
@@ -461,6 +461,10 @@ func jsNumber(v any) (float64, bool) {
 	return 0, false
 }
 
+// WholeChunks is the passage limit of meaning on whole files: more than a
+// file's indexed text (500,000 characters) makes, so every passage.
+const WholeChunks = "1000"
+
 // MeaningArgs are what embed.py is told for a level and speed, as flags
 // of the embed pass; nil when nothing is embedded.
 func MeaningArgs(level MeaningLevel, speed string) []string {
@@ -468,8 +472,11 @@ func MeaningArgs(level MeaningLevel, speed string) []string {
 		return nil
 	}
 	out := []string{}
-	if level == "documents" {
+	switch level {
+	case "documents":
 		out = append(out, "--max-chunks", "4", "--documents-only")
+	case "whole":
+		out = append(out, "--max-chunks", WholeChunks)
 	}
 	if speed == "faster" {
 		out = append(out, "--max-tokens", "128")
