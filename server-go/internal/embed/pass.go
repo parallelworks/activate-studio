@@ -226,7 +226,18 @@ func OpenCache(file string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS emb (h TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID"); err != nil {
+	// A rowid table on 8 KB pages: a 1.6 KB row fits its page five times,
+	// where WITHOUT ROWID spilled each vector to an overflow page of its own
+	// (4.7 KB a vector). page_size takes effect on a new file or a VACUUM.
+	if _, err := db.Exec("PRAGMA page_size=8192"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS emb (h TEXT PRIMARY KEY, v BLOB)"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := migrateCache(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -235,6 +246,50 @@ func OpenCache(file string) (*sql.DB, error) {
 		os.Chmod(file, 0o600)
 	}
 	return db, nil
+}
+
+// migrateCache moves a cache made as WITHOUT ROWID into the rowid table,
+// once, and gives the space back.
+func migrateCache(db *sql.DB) error {
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	isOld := func() bool {
+		var ddl string
+		c.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'emb'").Scan(&ddl)
+		return strings.Contains(strings.ToUpper(ddl), "WITHOUT ROWID")
+	}
+	if !isOld() {
+		return nil
+	}
+	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if !isOld() { // another process moved it while this one waited
+		_, err := c.ExecContext(ctx, "COMMIT")
+		return err
+	}
+	for _, s := range []string{
+		"CREATE TABLE emb_rowid (h TEXT PRIMARY KEY, v BLOB)",
+		"INSERT INTO emb_rowid (h, v) SELECT h, v FROM emb",
+		"DROP TABLE emb",
+		"ALTER TABLE emb_rowid RENAME TO emb",
+	} {
+		if _, err := c.ExecContext(ctx, s); err != nil {
+			c.ExecContext(ctx, "ROLLBACK")
+			return err
+		}
+	}
+	if _, err := c.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	// Best effort: a file another process is reading keeps its size, its
+	// free pages taken by the vectors to come.
+	c.ExecContext(ctx, "VACUUM")
+	return nil
 }
 
 // TreeModels is how many directories under an index hold vectors of each
