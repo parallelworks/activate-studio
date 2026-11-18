@@ -202,8 +202,8 @@ func (t *Tags) folderMaps(m *tagMaps) bool {
 	return true
 }
 
-// ancestors is each folder above p, the library's root first.
-func ancestors(p string) []string {
+// withAncestors is p and each folder above it, the library's root first.
+func withAncestors(p string) []string {
 	parts := strings.Split(p, "/")
 	out := make([]string, len(parts))
 	for j := range parts {
@@ -244,7 +244,7 @@ func (t *Tags) hitLookup(paths []string, self bool) (file, dir func(string) ([]s
 			return nil, nil, false
 		}
 		want[p] = true
-		for _, a := range ancestors(p) {
+		for _, a := range withAncestors(p) {
 			add(a)
 		}
 		if self {
@@ -272,7 +272,7 @@ func (t *Tags) hitLookup(paths []string, self bool) (file, dir func(string) ([]s
 		if v, ok := ovFiles[p]; ok {
 			return v, true
 		}
-		a := ancestors(p)
+		a := withAncestors(p)
 		if d := idx[a[len(a)-1]]; d != nil {
 			v, ok := d.files[p[strings.LastIndexByte(p, '/')+1:]]
 			return v, ok

@@ -24,6 +24,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // The meaning phase: indexer/embed.py in Go. Each directory's words (the
@@ -203,7 +204,7 @@ func (p *passProgress) add(n int) {
 }
 
 func openDB(file string, readOnly bool) (*sql.DB, error) {
-	dsn := "file:" + file + "?_pragma=busy_timeout(60000)"
+	dsn := sqliteuri.File(file, "_pragma=busy_timeout(60000)")
 	if readOnly {
 		dsn += "&mode=ro"
 	}
@@ -220,7 +221,7 @@ func OpenCache(file string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(120000)&_pragma=synchronous(OFF)")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(120000)&_pragma=synchronous(OFF)"))
 	if err != nil {
 		return nil, err
 	}
@@ -588,7 +589,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 		prog.start("embed", nPending+len(withChunks))
 		// The pending passages in a table gufi_sqlite3 reads, rowid from 1.
 		pdb := filepath.Join(scratch, "pending.db")
-		p, err := sql.Open("sqlite", "file:"+pdb+"?_pragma=synchronous(OFF)&_pragma=journal_mode(OFF)")
+		p, err := sql.Open("sqlite", sqliteuri.File(pdb, "_pragma=synchronous(OFF)&_pragma=journal_mode(OFF)"))
 		if err != nil {
 			return PassResult{}, err
 		}

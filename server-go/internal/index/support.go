@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // ---- dirScan.ts ----
@@ -343,7 +344,7 @@ func CleanIndexedText(indexRoot string, stop func() bool) (dbs, rows int, err er
 			return dbs, rows, ErrCancelled
 		}
 		func() {
-			db, err := sql.Open("sqlite", "file:"+f+"?_pragma=busy_timeout(30000)")
+			db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(30000)"))
 			if err != nil {
 				return
 			}

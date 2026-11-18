@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // TagXattr is the xattr the main library's labels are kept in.
@@ -564,7 +565,7 @@ func (t *Tags) upsertOne(rel, value string) bool {
 	if !exists(db) {
 		return false
 	}
-	conn, err := sql.Open("sqlite", "file:"+db+"?_pragma=busy_timeout(5000)")
+	conn, err := sql.Open("sqlite", sqliteuri.File(db, "_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return false
 	}
