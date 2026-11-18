@@ -444,6 +444,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	}
 	nChunks := 0
 	var withChunks []string
+	vectors := map[string]int{}
 	type pend struct{ h, t string }
 	var pending []pend
 	queued := map[string]bool{}
@@ -455,6 +456,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 		nChunks += len(r.ins)
 		if len(r.ins) > 0 || r.hasVec {
 			withChunks = append(withChunks, dbs[i])
+			vectors[dbs[i]] = len(r.ins)
 		}
 		for _, c := range r.ins {
 			used[c.h] = true
@@ -689,7 +691,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			"PRAGMA d.synchronous=OFF;",
 			"BEGIN;",
 			"DROP TABLE IF EXISTS d.gvec;",
-			"CREATE VIRTUAL TABLE d.gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384]);",
+			fmt.Sprintf("CREATE VIRTUAL TABLE d.gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384], chunk_size=%d);", vec0ChunkSize(vectors[dbfile])),
 			"INSERT INTO d.gvec(cid, fp384) SELECT g.cid, e.v FROM d.gchunks g JOIN c.emb e ON e.h = g.h;",
 			"DROP TABLE IF EXISTS d.gvecmodel;",
 			"CREATE TABLE d.gvecmodel (model TEXT);",
@@ -759,6 +761,10 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	}
 	return res, nil
 }
+
+// vec0ChunkSize fits a folder's vector table to its vectors: vec0 writes a
+// whole chunk, 1,024 vectors (1.5 MB) by default, for the first one.
+func vec0ChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
 
 func insertRows(cache *sql.DB, rows [][2]any) error {
 	tx, err := cache.Begin()
