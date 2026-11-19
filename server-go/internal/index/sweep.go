@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -345,20 +346,11 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	sort.Strings(changed)
-	var roots []string
-	for _, rel := range changed {
-		covered := false
-		for _, o := range changed {
-			if o != rel && strings.HasPrefix(rel, o+"/") {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			roots = append(roots, rel)
-		}
+	steps := SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) })
+	changed = changed[:0]
+	for _, st := range steps {
+		changed = append(changed, st.Rel)
 	}
-	changed = roots
 	depth := ix.pendingDepthChange(ix.Settings.Get("kb"))
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
@@ -388,7 +380,11 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if rootChanged {
 			todo = append(todo, "")
 		}
-		todo = append(todo, changed...)
+		alone := map[string]bool{}
+		for _, st := range steps {
+			todo = append(todo, st.Rel)
+			alone[st.Rel] = st.Alone
+		}
 		c.with(func(j *IndexJob) {
 			if j.Progress != nil {
 				j.Progress.Total = len(todo)
@@ -412,12 +408,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 				log("sweep: re-indexing " + rel)
 			}
 			var err error
-			if rel != "" {
+			switch {
+			case rel == "":
+				if err = c.indexRootFiles(); err == nil {
+					rootIndexed = true
+				}
+			case alone[rel]:
+				if err = c.indexAlone(rel); err == nil {
+					indexed = append(indexed, rel)
+				}
+			default:
 				if err = c.indexSubtree(rel); err == nil {
 					indexed = append(indexed, rel)
 				}
-			} else if err = c.indexRootFiles(); err == nil {
-				rootIndexed = true
 			}
 			if err != nil {
 				if errors.Is(err, ErrCancelled) || c.aborted() {
@@ -531,6 +534,33 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		indexed = []string{}
 	}
 	return indexed
+}
+
+// SyncStep is one folder a sync indexes again: Alone, its own files only;
+// otherwise it and every folder in it.
+type SyncStep struct {
+	Rel   string
+	Alone bool
+}
+
+// SyncSteps is what a sync indexes again, from the folders whose own files
+// changed, sorted. A folder that has an index is indexed alone, since the
+// folders in it keep theirs and are listed themselves when they changed; a
+// folder with no index yet is indexed with everything in it.
+func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
+	var steps []SyncStep
+	var whole []string
+	for _, rel := range changed {
+		if slices.ContainsFunc(whole, func(w string) bool { return strings.HasPrefix(rel, w+"/") }) {
+			continue
+		}
+		alone := hasIndex(rel)
+		if !alone {
+			whole = append(whole, rel)
+		}
+		steps = append(steps, SyncStep{Rel: rel, Alone: alone})
+	}
+	return steps
 }
 
 // Start is startSweepTimer, run where this process holds the index lock:

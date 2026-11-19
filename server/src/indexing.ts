@@ -17,7 +17,7 @@ import { indexLog } from './indexLog.js'
 import { indexSettings, meaningArgs, textArgs, threadsFor, type IndexSettings } from './indexSettings.js'
 import { sofficeFound } from './extractors.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
-import { scanLatestDetail } from './dirScan.js'
+import { scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, swapLeftovers, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -683,21 +683,30 @@ async function indexSubtree(ctx: JobCtx, cleaned: string): Promise<void> {
   }
 }
 
-async function indexRootFiles(ctx: JobCtx): Promise<void> {
-  const staging = path.join(INDEX_DIR, `inc-root-${ctx.job.id}`)
-  if (ctx.job.progress) ctx.job.progress.current = '(files at the top)'
+function indexRootFiles(ctx: JobCtx): Promise<void> {
+  return indexAlone(ctx, '')
+}
+
+/** A folder's own files indexed again, '' for the top: its db.db alone,
+ *  swapped in when built; the folders in it keep their indexes. */
+async function indexAlone(ctx: JobCtx, rel: string): Promise<void> {
+  const src = path.join(KB_ROOT, rel)
+  if (rel && (!fs.existsSync(src) || !fs.statSync(src).isDirectory())) throw new Error(`not a directory: ${rel}`)
+  if (ctx.job.progress) ctx.job.progress.current = rel || '(files at the top)'
+  const staging = path.join(INDEX_DIR, `inc-alone-${ctx.job.id}-${Math.floor(Math.random() * 1e6)}`)
   try {
-    const built = await namesPhase(ctx, KB_ROOT, staging, true)
-    await documentsPhase(ctx, { noRecurse: true })
-    await textPhase(ctx, { kbRoot: KB_ROOT, index: built, cache: EXTRACT_CACHE, noRecurse: true })
+    const built = await namesPhase(ctx, src, staging, true)
+    await documentsPhase(ctx, { ...(rel ? { subdir: rel } : {}), noRecurse: true })
+    await textPhase(ctx, { kbRoot: src, index: built, cache: path.join(EXTRACT_CACHE, rel), noRecurse: true })
     await meaningPhase(ctx, { index: built, noRecurse: true })
     if (ctx.signal.aborted) throw new IndexCancelled()
-    await fsp.mkdir(GUFI_INDEX, { recursive: true })
-    await fsp.rename(path.join(built, 'db.db'), path.join(GUFI_INDEX, 'db.db'))
+    const dest = path.join(GUFI_INDEX, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
     ctx.job.searchableAt = new Date().toISOString()
-    // The rebuilt root db lost any overlay-stored labels on root-level
-    // entries; a full re-apply is idempotent and cheap.
-    await afterChange('')
+    // The rebuilt db lost any overlay-stored labels on its entries; a full
+    // re-apply is idempotent and cheap.
+    await afterChange(rel)
   } finally {
     await rmTree(staging)
   }
@@ -1127,9 +1136,10 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
     }
     // A folder the Studio may not read now is not taken for removed.
     const removed = Object.keys(state).filter(rel => rel && rel !== '.' && !scan.has(rel) && !underDenied(rel))
-    // A parent re-index covers its whole subtree; keep only subtree roots.
     changed.sort()
-    changed = changed.filter(rel => !changed.some(other => other !== rel && rel.startsWith(other + '/')))
+    const steps = syncSteps(changed, rel => fs.existsSync(path.join(GUFI_INDEX, rel, 'db.db')))
+    changed = steps.map(st => st.rel)
+    const alone = new Set(steps.filter(st => st.alone).map(st => st.rel))
     const depth = await pendingDepthChange(indexSettings())
     const filesChanged = rootChanged || changed.length > 0 || removed.length > 0
     // An index from before enrich.py dropped the provenance line: cleaned
@@ -1165,7 +1175,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
         ctx.job.label = `Syncing changes (${i + 1} of ${todo.length}): ${rel || 'files at the top'}`
         log(`sweep: re-indexing ${rel || 'root files'}`)
         try {
-          if (rel) { await indexSubtree(ctx, rel); indexed.push(rel) } else { await indexRootFiles(ctx); rootIndexed = true }
+          if (!rel) { await indexRootFiles(ctx); rootIndexed = true } else { await (alone.has(rel) ? indexAlone(ctx, rel) : indexSubtree(ctx, rel)); indexed.push(rel) }
         } catch (err) {
           if (err instanceof IndexCancelled || ctx.signal.aborted) throw err
           const msg = String((err as Error)?.message ?? err)

@@ -217,6 +217,32 @@ func TestBuildSyncAndDelete(t *testing.T) {
 		t.Fatal("removed folder still indexed")
 	}
 
+	// A new folder in a folder: that folder alone and the new one whole; a
+	// folder already in it keeps its index.
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "beta", "keep", "k.md"), "the keeper\n")
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[beta beta/keep]" {
+		t.Fatalf("sweep %v", body)
+	}
+	kept, err := os.Stat(filepath.Join(root, "beta", "keep", "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "beta", "fresh", "f.md"), "the newcomer\n")
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[beta beta/fresh]" {
+		t.Fatalf("sweep %v", body)
+	}
+	if now, err := os.Stat(filepath.Join(root, "beta", "keep", "db.db")); err != nil || !os.SameFile(kept, now) {
+		t.Fatal("a folder that did not change was indexed again")
+	}
+	if w := words(t, filepath.Join(root, "beta", "fresh", "db.db")); len(w) != 1 || w[0][1] != "f.md" {
+		t.Fatalf("new folder %q", w)
+	}
+	if w := words(t, filepath.Join(root, "beta", "db.db")); len(w) != 1 || w[0][1] != "note.md" {
+		t.Fatalf("beta %q", w)
+	}
+
 	// One folder, through the API, at once.
 	_, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "/alpha/more.md"})
 	if body["dir"] != "alpha" || body["label"] != "Updating alpha" {
@@ -391,6 +417,15 @@ func TestMeaningArgs(t *testing.T) {
 	}
 	if _, _, m := DepthParts(DepthMeaningWhole); m != "whole" {
 		t.Errorf("meaning-whole: meaning %s", m)
+	}
+}
+
+func TestSyncSteps(t *testing.T) {
+	indexed := map[string]bool{"a": true, "a/b": true, "c": true}
+	got := SyncSteps([]string{"a", "a/b", "a/new", "a/new/deep", "c", "d", "d/e"}, func(rel string) bool { return indexed[rel] })
+	want := []SyncStep{{"a", true}, {"a/b", true}, {"a/new", false}, {"c", true}, {"d", false}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

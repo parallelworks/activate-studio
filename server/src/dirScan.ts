@@ -86,3 +86,23 @@ if (!isMainThread && (workerData as { dirScan?: boolean } | null)?.dirScan) {
   const { root, exclude, skip } = workerData as { root: string; exclude: string[]; skip: string[] }
   parentPort!.postMessage(walk(root, new Set(exclude), new Set(skip)))
 }
+
+export interface SyncStep { rel: string; alone: boolean }
+
+/**
+ * What a sync indexes again, from the folders whose own files changed,
+ * sorted. A folder that has an index is indexed alone, since the folders in
+ * it keep theirs and are listed themselves when they changed; a folder with
+ * no index yet is indexed with everything in it.
+ */
+export function syncSteps(changed: string[], hasIndex: (rel: string) => boolean): SyncStep[] {
+  const steps: SyncStep[] = []
+  const whole: string[] = []
+  for (const rel of changed) {
+    if (whole.some(w => rel.startsWith(`${w}/`))) continue
+    const alone = hasIndex(rel)
+    if (!alone) whole.push(rel)
+    steps.push({ rel, alone })
+  }
+  return steps
+}

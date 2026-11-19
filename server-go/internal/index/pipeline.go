@@ -803,19 +803,31 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	return nil
 }
 
-func (c *jobCtx) indexRootFiles() error {
+func (c *jobCtx) indexRootFiles() error { return c.indexAlone("") }
+
+// indexAlone indexes a folder's own files again, "" for the top: its db.db
+// alone, swapped in when built; the folders in it keep their indexes.
+func (c *jobCtx) indexAlone(rel string) error {
 	ix := c.ix
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-root-%d", c.rec.pub.ID))
-	c.setCurrent("(files at the top)")
+	src := filepath.Join(ix.P.KBRoot, rel)
+	if rel == "" {
+		c.setCurrent("(files at the top)")
+	} else {
+		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+			return fmt.Errorf("not a directory: %s", rel)
+		}
+		c.setCurrent(rel)
+	}
+	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
-	built, err := c.names(ix.P.KBRoot, staging, true)
+	built, err := c.names(src, staging, true)
 	if err != nil {
 		return err
 	}
-	if err := c.documents(scope{noRecurse: true}); err != nil {
+	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: built, cache: ix.P.ExtractCache, noRecurse: true}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {
@@ -824,14 +836,15 @@ func (c *jobCtx) indexRootFiles() error {
 	if c.aborted() {
 		return ErrCancelled
 	}
-	if err := os.MkdirAll(ix.P.GufiIndex, 0o755); err != nil {
+	dest := filepath.Join(ix.P.GufiIndex, rel)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(ix.P.GufiIndex, "db.db")); err != nil {
+	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
 		return err
 	}
 	c.searchable()
-	ix.afterChange("")
+	ix.afterChange(rel)
 	return nil
 }
 

@@ -301,6 +301,40 @@ func TestLibraryBuild(t *testing.T) {
 		t.Fatal("the gone folder's index stays")
 	}
 
+	// A folder that changed is indexed alone: a folder gone below it is
+	// dropped and a new one below it indexed whole.
+	put(t, filepath.Join(papers, "data", "old", "z.md"), "A zebrafin note.\n")
+	later := time.Now().Add(6 * time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	if changed, _ = f.s.builds.sync("papers"); !slices.Contains(changed, "data/old") {
+		t.Fatalf("new folder: %v", changed)
+	}
+	os.RemoveAll(filepath.Join(papers, "data", "old"))
+	put(t, filepath.Join(papers, "data", "fresh", "q.md"), "A quillback note.\n")
+	later = later.Add(time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	changed, _ = f.s.builds.sync("papers")
+	for _, want := range []string{"data", "data/fresh", "data/old (removed)"} {
+		if !slices.Contains(changed, want) {
+			t.Fatalf("changed %v, want %q", changed, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(pidx, "papers", "data", "old")); err == nil {
+		t.Fatal("the gone folder's index stays")
+	}
+	if got := f.hits("quillback", "papers"); !slices.Equal(got, []string{"data/fresh/q.md"}) {
+		t.Fatalf("quillback: %v", got)
+	}
+	if got := f.hits("compressor", "papers"); !slices.Equal(got, []string{"data/later.md"}) {
+		t.Fatalf("compressor after: %v", got)
+	}
+	os.RemoveAll(filepath.Join(papers, "data", "fresh"))
+	later = later.Add(time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	if changed, _ = f.s.builds.sync("papers"); !slices.Contains(changed, "data/fresh (removed)") {
+		t.Fatalf("removed again: %v", changed)
+	}
+
 	// The depth is set per library the Studio builds.
 	if l := f.library("papers"); l["depth"] != "meaning-documents" || l["meaning"] != "documents" {
 		t.Fatalf("starting depth: %v %v", l["depth"], l["meaning"])

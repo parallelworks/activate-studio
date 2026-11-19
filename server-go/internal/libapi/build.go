@@ -1127,21 +1127,26 @@ func (b *builds) indexSubtree(w *index.LibraryWork, d *libraries.Def, rel string
 	return os.Rename(built, target)
 }
 
-// indexTop indexes the top folder's own files: its db.db alone.
-func (b *builds) indexTop(w *index.LibraryWork, d *libraries.Def, s index.Settings) error {
-	stage := filepath.Join(d.Build.IndexDir, fmt.Sprintf(".inc-top-%d", time.Now().UnixMilli()))
+// indexAlone indexes one folder's own files again, "" for the top folder:
+// its db.db alone; the folders in it keep their indexes.
+func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, s index.Settings) error {
+	stage := filepath.Join(d.Build.IndexDir, fmt.Sprintf(".inc-alone-%d-%d", time.Now().UnixMilli(), rand.IntN(1_000_000)))
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return err
 	}
 	defer index.RmTree(stage)
-	built, err := w.Names(*d.SourceRoot, stage, true)
+	built, err := w.Names(filepath.Join(*d.SourceRoot, rel), stage, true)
 	if err != nil {
 		return err
 	}
-	if err := b.enrich(w, d, built, "", true, false, func(string, int, *string) {}, s); err != nil {
+	if err := b.enrich(w, d, built, rel, true, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
-	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(d.IndexRoot, "db.db"))
+	dest := filepath.Join(d.IndexRoot, rel)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
 }
 
 // pendingDepthChange is the depth change the library's next sync applies:
@@ -1245,14 +1250,7 @@ func (b *builds) sync(id string) ([]string, error) {
 	}
 	slices.Sort(changed)
 	changed = slices.Compact(changed)
-	changed = slices.DeleteFunc(slices.Clone(changed), func(rel string) bool {
-		for _, o := range changed {
-			if o != rel && strings.HasPrefix(rel, o+"/") {
-				return true
-			}
-		}
-		return false
-	})
+	steps := index.SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(d.IndexRoot, rel, "db.db")) })
 	var removed []string
 	for _, rel := range before.order {
 		if rel == "" {
@@ -1261,17 +1259,13 @@ func (b *builds) sync(id string) ([]string, error) {
 		if _, in := scan.latest[rel]; in {
 			continue
 		}
-		inChanged := false
-		for _, k := range scan.order {
-			if strings.HasPrefix(rel, k+"/") && slices.Contains(changed, k) {
-				inChanged = true
-			}
-		}
+		// A folder indexed whole again drops what is gone below it.
+		inChanged := slices.ContainsFunc(steps, func(st index.SyncStep) bool { return !st.Alone && strings.HasPrefix(rel, st.Rel+"/") })
 		if !inChanged {
 			removed = append(removed, rel)
 		}
 	}
-	if !top && len(changed) == 0 && len(removed) == 0 && depth == nil && !tidy {
+	if !top && len(steps) == 0 && len(removed) == 0 && depth == nil && !tidy {
 		b.settleDenied(id)
 		return []string{}, nil
 	}
@@ -1283,11 +1277,18 @@ func (b *builds) sync(id string) ([]string, error) {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
 	}
-	for _, rel := range changed {
-		if err := b.indexSubtree(w, d, rel, sc, s); err != nil {
+	for _, st := range steps {
+		rel := st.Rel
+		var err error
+		if st.Alone {
+			err = b.indexAlone(w, d, rel, s)
+		} else {
+			err = b.indexSubtree(w, d, rel, sc, s)
+		}
+		if err != nil {
 			failed = append(failed, rel+": "+err.Error())
 			for _, k := range slices.Clone(next.order) {
-				if k == rel || strings.HasPrefix(k, rel+"/") {
+				if k == rel || (!st.Alone && strings.HasPrefix(k, rel+"/")) {
 					if v, had := before.latest[k]; had {
 						next.set(k, v)
 					} else {
@@ -1300,7 +1301,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		done = append(done, rel)
 	}
 	if top {
-		if err := b.indexTop(w, d, s); err != nil {
+		if err := b.indexAlone(w, d, "", s); err != nil {
 			failed = append(failed, "(top folder): "+err.Error())
 			if v, had := before.latest[""]; had {
 				next.set("", v)

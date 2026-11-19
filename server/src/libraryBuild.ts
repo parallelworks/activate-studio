@@ -17,7 +17,7 @@ import {
 } from './libraries.js'
 import { runPreExtract } from './preextract.js'
 import { effectiveSettings } from './settings.js'
-import { scanLatestDetail } from './dirScan.js'
+import { scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -529,20 +529,23 @@ async function indexSubtree(def: LibraryDef, rel: string, locked: Locked[]): Pro
   await enrich(def, { subdir: rel }, () => {})
 }
 
-/** The top folder's own files: its db.db alone. */
-async function indexTop(def: LibraryDef, locked: Locked[]): Promise<void> {
+/** One folder's own files, '' for the top folder: its db.db alone; the
+ *  folders in it keep their indexes. */
+async function indexAlone(def: LibraryDef, rel: string, locked: Locked[]): Promise<void> {
   const b = def.build!
-  const stage = path.join(b.indexDir, `.inc-top-${Date.now()}`)
+  const stage = path.join(b.indexDir, `.inc-alone-${Date.now()}-${Math.floor(Math.random() * 1e6)}`)
   await fsp.mkdir(stage, { recursive: true })
   try {
-    // The top alone: nothing inside it is indexed, so only it is opened.
-    const top = locked.filter(l => l.rel === '').map(l => ({ ...l, dirs: [] }))
-    const built = await dir2index(def.id, def.sourceRoot!, stage, top, ['--max-level', '0'], Math.min(4, threadsFor()))
-    await fsp.rename(path.join(built, 'db.db'), path.join(def.indexRoot, 'db.db'))
+    // The folder alone: nothing inside it is indexed, so only it is opened.
+    const own = lockedUnder(locked, rel).filter(l => l.rel === '').map(l => ({ ...l, dirs: [] }))
+    const built = await dir2index(def.id, path.join(def.sourceRoot!, rel), stage, own, ['--max-level', '0'], Math.min(4, threadsFor()))
+    const dest = path.join(def.indexRoot, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
   } finally {
     await rmTree(stage)
   }
-  await enrich(def, { noRecurse: true }, () => {})
+  await enrich(def, { ...(rel ? { subdir: rel } : {}), noRecurse: true }, () => {})
 }
 
 /**
@@ -582,21 +585,22 @@ export async function syncLibrary(id: string): Promise<string[]> {
       }
     }
     changed = [...new Set(changed)].sort()
-    changed = changed.filter(rel => !changed.some(o => o !== rel && rel.startsWith(`${o}/`)))
-    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !Object.keys(scan).some(s => rel.startsWith(`${s}/`) && changed.includes(s)))
-    if (!top && !changed.length && !removed.length && !depth && !tidy) { settleDenied(id); return [] }
+    const steps = syncSteps(changed, rel => fs.existsSync(path.join(def.indexRoot, rel, 'db.db')))
+    // A folder indexed whole again drops what is gone below it.
+    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !steps.some(st => !st.alone && rel.startsWith(`${st.rel}/`)))
+    if (!top && !steps.length && !removed.length && !depth && !tidy) { settleDenied(id); return [] }
     const done: string[] = []
     const failed: string[] = []
     const next = { ...scan }
     for (const rel of removed) { await rmTree(path.join(def.indexRoot, rel)).catch(() => {}); done.push(`${rel} (removed)`) }
-    for (const rel of changed) {
-      try { await indexSubtree(def, rel, locked); done.push(rel) } catch (e) {
+    for (const { rel, alone } of steps) {
+      try { await (alone ? indexAlone(def, rel, locked) : indexSubtree(def, rel, locked)); done.push(rel) } catch (e) {
         failed.push(`${rel}: ${(e as Error).message}`)
-        for (const k of Object.keys(next)) if (k === rel || k.startsWith(`${rel}/`)) { if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
+        for (const k of Object.keys(next)) if (k === rel || (!alone && k.startsWith(`${rel}/`))) { if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
       }
     }
     if (top) {
-      try { await indexTop(def, locked); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
+      try { await indexAlone(def, '', locked); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
     }
     await saveState(id, next)
     if (depth) {
