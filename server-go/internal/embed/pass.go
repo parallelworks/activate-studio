@@ -42,6 +42,11 @@ const (
 	embedCapShort = 400
 	lembedBatch   = 64
 	onnxTask      = 256
+	// A minilm384 row of the embed cache with its key's index entry, and
+	// what looking a hash up costs against reading one in a scan.
+	cacheRowBytes    = 1700
+	cacheLookupCost  = 8
+	cacheLookupBatch = 500
 	// LembedModel is the GGUF model's id, through sqlite-lembed in
 	// gufi_sqlite3: the fallback where the ONNX backend cannot run.
 	LembedModel = "minilm384"
@@ -460,19 +465,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	if err != nil {
 		return PassResult{}, err
 	}
-	known := map[string]bool{}
-	rows, err := cache.Query("SELECT h FROM emb")
-	if err != nil {
-		cache.Close()
-		return PassResult{}, err
-	}
-	for rows.Next() {
-		var h string
-		rows.Scan(&h)
-		known[h] = true
-	}
-	rows.Close()
-	cache.Close()
+	defer cache.Close()
 
 	// Chunk each directory's words into gchunks, several at a time.
 	type chunked struct {
@@ -497,24 +490,37 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	if err := ctx.Err(); err != nil {
 		return PassResult{}, err
 	}
+	used := map[string]bool{}
+	for i, r := range results {
+		if r.err != nil {
+			return PassResult{}, fmt.Errorf("%s: %w", dbs[i], r.err)
+		}
+		for _, c := range r.ins {
+			used[c.h] = true
+		}
+	}
+	var cacheBytes int64
+	if st, err := os.Stat(cachePath); err == nil {
+		cacheBytes = st.Size()
+	}
+	known, err := cachedHashes(cache, used, cacheBytes)
+	cache.Close()
+	if err != nil {
+		return PassResult{}, err
+	}
 	nChunks := 0
 	var withChunks []string
 	vectors := map[string]int{}
 	type pend struct{ h, t string }
 	var pending []pend
 	queued := map[string]bool{}
-	used := map[string]bool{}
 	for i, r := range results {
-		if r.err != nil {
-			return PassResult{}, fmt.Errorf("%s: %w", dbs[i], r.err)
-		}
 		nChunks += len(r.ins)
 		if len(r.ins) > 0 || r.hasVec {
 			withChunks = append(withChunks, dbs[i])
 			vectors[dbs[i]] = len(r.ins)
 		}
 		for _, c := range r.ins {
-			used[c.h] = true
 			if !known[c.h] && !queued[c.h] {
 				queued[c.h] = true
 				pending = append(pending, pend{c.h, headRunes(c.text, embedCap)})
@@ -835,6 +841,55 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 // vec0ChunkSize fits a folder's vector table to its vectors: vec0 writes a
 // whole chunk, 1,024 vectors (1.5 MB) by default, for the first one.
 func vec0ChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
+
+// cachedHashes is which of need the cache holds. A sync of one folder looks
+// up its few hashes in a cache that can hold millions; a pass that needs a
+// good share of the cache reads it through once, which is cheaper than
+// looking each one up.
+func cachedHashes(cache *sql.DB, need map[string]bool, cacheBytes int64) (map[string]bool, error) {
+	known := map[string]bool{}
+	if len(need) == 0 {
+		return known, nil
+	}
+	if int64(len(need))*cacheLookupCost >= cacheBytes/cacheRowBytes {
+		rows, err := cache.Query("SELECT h FROM emb")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h string
+			rows.Scan(&h)
+			if need[h] {
+				known[h] = true
+			}
+		}
+		return known, nil
+	}
+	hs := make([]string, 0, len(need))
+	for h := range need {
+		hs = append(hs, h)
+	}
+	sort.Strings(hs)
+	for lo := 0; lo < len(hs); lo += cacheLookupBatch {
+		part := hs[lo:min(lo+cacheLookupBatch, len(hs))]
+		args := make([]any, len(part))
+		for i, h := range part {
+			args[i] = h
+		}
+		rows, err := cache.Query("SELECT h FROM emb WHERE h IN (?"+strings.Repeat(",?", len(part)-1)+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var h string
+			rows.Scan(&h)
+			known[h] = true
+		}
+		rows.Close()
+	}
+	return known, nil
+}
 
 func insertRows(cache *sql.DB, rows [][2]any) error {
 	tx, err := cache.Begin()
