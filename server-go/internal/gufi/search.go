@@ -766,6 +766,15 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	for _, s := range common {
 		out = append(out, "--external-copy", external, s)
 	}
+	// Every statement of -E reads the folder's files, and compiling them is
+	// most of a folder's cost, so in the tables the Studio knows a folder
+	// with no files of its own or rolled up skips -E (-a 0 runs -E only
+	// when -S returns a row; the row prints as an empty line).
+	if lim.DirectEntries {
+		out = append(out, "-a", "0", "-S", "SELECT '' WHERE EXISTS (SELECT 1 FROM "+walkEntries+");")
+	} else {
+		out = append(out, "-a", "1")
+	}
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",

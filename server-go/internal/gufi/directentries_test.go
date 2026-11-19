@@ -22,7 +22,7 @@ func TestWalkEntriesReadAsVrpentries(t *testing.T) {
 	walk := func(w walkCase, direct bool) string {
 		lim := w.Lim
 		lim.DirectEntries = direct
-		args := append(append([]string{"-n", "2", "-d", Delim, "-a", "1"}, OnePassStages(w.Q, lim, []string{root}, nil, w.Refine)...), root)
+		args := append(append([]string{"-n", "2", "-d", Delim}, OnePassStages(w.Q, lim, []string{root}, nil, w.Refine)...), root)
 		res, err := runner.Run(t.Context(), Command{Tool: ToolQuery, Args: args})
 		if err != nil || res.Stderr != "" {
 			t.Fatalf("%q direct=%v: %v %s", w.Q, direct, err, res.Stderr)

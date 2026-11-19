@@ -748,6 +748,11 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
     '-K', `CREATE TABLE agg (${cols});`,
     ...(ext.length ? ['--external-copy', external!, ext.join(' ')] : []),
     ...common.flatMap(s => ['--external-copy', external!, s]),
+    // Every statement of -E reads the folder's files, and compiling them is
+    // most of a folder's cost, so in the tables the Studio knows a folder
+    // with no files of its own or rolled up skips -E (-a 0 runs -E only
+    // when -S returns a row; the row prints as an empty line).
+    ...(lim.directEntries ? ['-a', '0', '-S', `SELECT '' WHERE EXISTS (SELECT 1 FROM ${WALK_ENTRIES});`] : ['-a', '1']),
     '-E', E.join(' '),
     '-J', 'INSERT INTO agg SELECT * FROM t;',
     // Each file once per kind (its best row: several chunks of one file can
@@ -828,7 +833,7 @@ export async function walkSearch(queryText: string, lim: WalkLimits, indexRoots:
       const i = s.indexOf('--external-copy')
       if (i >= 0) s = [...s.slice(0, i), ...s.slice(i + 3)]
     }
-    const args = ['-n', String(threads), '-d', DELIM, '-a', '1', ...(current ? ['--no-print-sql-on-err'] : []), ...s]
+    const args = ['-n', String(threads), '-d', DELIM, ...(current ? ['--no-print-sql-on-err'] : []), ...s]
     return remote ? remoteQueryMany(indexRoots, args) : (await runQuery([...args, ...printed])).stdout
   }
   const stdout = await exec(true).catch(e => (unknownOption(e) ? exec(false) : Promise.reject(e)))
