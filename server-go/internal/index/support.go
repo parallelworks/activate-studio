@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,25 +52,48 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 	for _, e := range append(append([]string{}, exclude...), skip...) {
 		passOver[e] = true
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Denied: []string{}}
-	var visit func(abs, rel string)
-	visit = func(abs, rel string) {
+	// Folders are listed and their files stat'd side by side, since on a
+	// cluster or network filesystem each stat waits on a server; the
+	// result is put together in the order a walk one folder at a time
+	// gives.
+	type folder struct {
+		rel    string
+		listed bool
+		denied bool
+		latest float64
+		ctime  int64
+		locked *Locked
+		kids   []*folder
+	}
+	slots := make(chan struct{}, scanWorkers())
+	// Run fn on another goroutine when a slot is free, else here.
+	spawn := func(wg *sync.WaitGroup, fn func()) {
+		select {
+		case slots <- struct{}{}:
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-slots }()
+				fn()
+			}()
+		default:
+			fn()
+		}
+	}
+	var visit func(abs, rel string) *folder
+	visit = func(abs, rel string) *folder {
+		f := &folder{rel: rel}
 		entries, err := os.ReadDir(abs)
 		if err != nil {
-			if errors.Is(err, fs.ErrPermission) {
-				s.Denied = append(s.Denied, rel)
-			}
-			return
+			f.denied = errors.Is(err, fs.ErrPermission)
+			return f
 		}
-		var latest float64
-		var ctime int64
+		f.listed = true
 		if st, err := os.Stat(abs); err == nil {
-			latest, ctime = msOf(st), ctimeMs(st)
-			if l := lockedEntry(abs, rel, st.Mode(), entries, passOver); l != nil {
-				s.Locked = append(s.Locked, *l)
-			}
+			f.latest, f.ctime = msOf(st), ctimeMs(st)
+			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
 		}
-		var dirs []string
+		var dirs, files []string
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".") {
 				continue
@@ -80,27 +104,66 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 				}
 				continue
 			}
-			if st, err := os.Stat(filepath.Join(abs, e.Name())); err == nil {
-				if m := msOf(st); m > latest {
-					latest = m
-				}
-				ctime = max(ctime, ctimeMs(st))
-			}
+			files = append(files, e.Name())
 		}
-		s.Latest[rel] = int64(latest)
-		s.Ctime[rel] = ctime
-		s.Order = append(s.Order, rel)
-		for _, d := range dirs {
+		var wg sync.WaitGroup
+		parts := (len(files) + scanFilesPerPart - 1) / scanFilesPerPart
+		latest, ctime := make([]float64, parts), make([]int64, parts)
+		for p := range parts {
+			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
+			spawn(&wg, func() {
+				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
+					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {
+						latest[p] = max(latest[p], msOf(st))
+						ctime[p] = max(ctime[p], ctimeMs(st))
+					}
+				}
+			})
+		}
+		f.kids = make([]*folder, len(dirs))
+		for i, d := range dirs {
 			r := d
 			if rel != "" {
 				r = rel + "/" + d
 			}
-			visit(filepath.Join(abs, d), r)
+			spawn(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
+		}
+		wg.Wait()
+		for p := range parts {
+			f.latest, f.ctime = max(f.latest, latest[p]), max(f.ctime, ctime[p])
+		}
+		return f
+	}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Denied: []string{}}
+	var add func(f *folder)
+	add = func(f *folder) {
+		if !f.listed {
+			if f.denied {
+				s.Denied = append(s.Denied, f.rel)
+			}
+			return
+		}
+		if f.locked != nil {
+			s.Locked = append(s.Locked, *f.locked)
+		}
+		s.Latest[f.rel] = int64(f.latest)
+		s.Ctime[f.rel] = f.ctime
+		s.Order = append(s.Order, f.rel)
+		for _, k := range f.kids {
+			add(k)
 		}
 	}
-	visit(root, "")
+	add(visit(root, ""))
 	return s
 }
+
+// scanFilesPerPart is how many of a folder's files one goroutine stats.
+const scanFilesPerPart = 256
+
+// scanWorkers is how many folders, or parts of a folder's files, a scan
+// reads at once besides its own: twice the CPUs, as the time goes mostly
+// to waiting on the filesystem, within 8 to 32.
+func scanWorkers() int { return min(32, max(8, 2*runtime.NumCPU())) }
 
 // msOf is a file's mtimeMs.
 func msOf(st os.FileInfo) float64 { return float64(st.ModTime().UnixNano()) / 1e6 }
