@@ -326,6 +326,42 @@ export function blendHits(fts: SearchHit[], names: SearchHit[], vec: SearchHit[]
  *  16. A remote one gets its host's (remoteQuery). */
 const LOCAL_THREADS = Math.min(Math.max(os.availableParallelism?.() ?? os.cpus().length, 1), 16)
 
+const COUNTED_TTL_MS = 5 * 60_000
+const folderCounts = new Map<string, { n: number; at: number }>()
+
+/** The threads a walk over local index roots gets. gufi_query sets each
+ *  thread up one after another before the walk starts, at about the cost of
+ *  searching one folder, so a tree of f folders is walked fastest by about
+ *  √f threads: 1 for one folder, all of them from threads² folders on. */
+export function walkThreads(roots: string[]): number {
+  const f = roots.reduce((sum, r) => sum + treeFolders(r, LOCAL_THREADS * LOCAL_THREADS), 0)
+  return Math.min(LOCAL_THREADS, Math.max(1, Math.ceil(Math.sqrt(f))))
+}
+
+/** The folders of an index tree, up to limit. A count of at least a quarter
+ *  of limit is kept for COUNTED_TTL_MS; a smaller tree is counted on every
+ *  walk, for less than a millisecond, so it is never walked with too few
+ *  threads after it grows. */
+function treeFolders(root: string, limit: number): number {
+  const c = folderCounts.get(root)
+  if (c && Date.now() - c.at < COUNTED_TTL_MS) return Math.min(c.n, limit)
+  let n = 0
+  const queue = [root]
+  while (queue.length && n < limit) {
+    const dir = queue.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    n++
+    for (const e of entries) if (e.isDirectory()) queue.push(path.join(dir, e.name))
+  }
+  if (n * 4 >= limit) folderCounts.set(root, { n, at: Date.now() })
+  return n
+}
+
 export async function queryPerDir(sql: string, opts: { threads?: number; subdir?: string; indexRoot?: string } = {}): Promise<string[][]> {
   const root = opts.indexRoot ?? GUFI_INDEX
   // A user's library on a cluster: the same query, run there as that user.
@@ -782,6 +818,7 @@ export async function walkSearch(queryText: string, lim: WalkLimits, indexRoots:
   const printed = remote ? indexRoots.map(r => remoteIndexRoot(r)) : indexRoots.map(r => path.resolve(r))
   const stages = onePassStages(queryText, lim, printed, vectors, refine)
   if (!stages) return []
+  const threads = remote ? LOCAL_THREADS : walkThreads(printed)
   const exec = async (current: boolean) => {
     // An older GUFI is asked again without what it may not know:
     // --no-print-sql-on-err (which keeps a failed step's error to one short
@@ -791,7 +828,7 @@ export async function walkSearch(queryText: string, lim: WalkLimits, indexRoots:
       const i = s.indexOf('--external-copy')
       if (i >= 0) s = [...s.slice(0, i), ...s.slice(i + 3)]
     }
-    const args = ['-n', String(LOCAL_THREADS), '-d', DELIM, '-a', '1', ...(current ? ['--no-print-sql-on-err'] : []), ...s]
+    const args = ['-n', String(threads), '-d', DELIM, '-a', '1', ...(current ? ['--no-print-sql-on-err'] : []), ...s]
     return remote ? remoteQueryMany(indexRoots, args) : (await runQuery([...args, ...printed])).stdout
   }
   const stdout = await exec(true).catch(e => (unknownOption(e) ? exec(false) : Promise.reject(e)))

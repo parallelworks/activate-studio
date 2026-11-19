@@ -92,6 +92,10 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if stages == nil {
 		return nil, nil
 	}
+	threads := localThreads()
+	if !isRemote {
+		threads = walkThreads(printed)
+	}
 	exec := func(current bool) (string, error) {
 		s := stages
 		if !current {
@@ -99,7 +103,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 				s = append(append([]string{}, s[:i]...), s[i+3:]...)
 			}
 		}
-		args := []string{"-n", strconv.Itoa(localThreads()), "-d", Delim, "-a", "1"}
+		args := []string{"-n", strconv.Itoa(threads), "-d", Delim, "-a", "1"}
 		if current {
 			args = append(args, "--no-print-sql-on-err")
 		}
