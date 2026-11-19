@@ -334,6 +334,22 @@ func TestLibraryBuild(t *testing.T) {
 	if changed, _ = f.s.builds.sync("papers"); !slices.Contains(changed, "data/fresh (removed)") {
 		t.Fatalf("removed again: %v", changed)
 	}
+	// A file written over in place with its old time kept (cp -p, touch -r)
+	// is indexed again: its ctime moved.
+	time.Sleep(20 * time.Millisecond)
+	note := filepath.Join(papers, "data", "later.md")
+	was, _ := os.Stat(note)
+	put(t, note, "# later\nA bowfin note.\n")
+	os.Chtimes(note, was.ModTime(), was.ModTime())
+	if changed, _ = f.s.builds.sync("papers"); !slices.Equal(changed, []string{"data"}) {
+		t.Fatalf("written over in place: %v", changed)
+	}
+	if got := f.hits("bowfin", "papers"); !slices.Equal(got, []string{"data/later.md"}) {
+		t.Fatalf("bowfin: %v", got)
+	}
+	if changed, _ = f.s.builds.sync("papers"); len(changed) != 0 {
+		t.Fatalf("indexing moved a ctime: %v", changed)
+	}
 
 	// The depth is set per library the Studio builds.
 	if l := f.library("papers"); l["depth"] != "meaning-documents" || l["meaning"] != "documents" {

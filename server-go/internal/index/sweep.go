@@ -168,8 +168,9 @@ func (ix *Indexer) loadSweepState() sweepState {
 	return s
 }
 
-// sweepSnapshot is each folder's latest change, keyed as the sync records them.
-func (ix *Indexer) sweepSnapshot() sweepState {
+// sweepSnapshot is each folder's latest change, keyed as the sync records
+// them, and the scan it came from.
+func (ix *Indexer) sweepSnapshot() (sweepState, Scan) {
 	scan := ix.scanKbDirs()
 	s := sweepState{m: map[string]float64{}}
 	for _, rel := range scan.Order {
@@ -179,15 +180,18 @@ func (ix *Indexer) sweepSnapshot() sweepState {
 		}
 		s.set(k, float64(scan.Latest[rel]))
 	}
-	return s
+	return s, scan
 }
 
-func (ix *Indexer) saveSweepState(s sweepState) error {
+func (ix *Indexer) saveSweepState(s sweepState, scan Scan) error {
 	if err := os.MkdirAll(ix.P.IndexBase, 0o755); err != nil {
 		return err
 	}
 	b, _ := s.MarshalJSON()
-	return os.WriteFile(ix.P.SweepState, b, 0o644)
+	if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+		return err
+	}
+	return LoadCtimes(ix.P.SweepState).Save(scan, nil)
 }
 
 // pendingDepthChange is the depth change the next sync applies; nil when
@@ -320,6 +324,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}()
 	state := ix.loadSweepState()
+	ctimes := LoadCtimes(ix.P.SweepState)
 	scan := ix.scanKbDirs()
 	rootChanged := false
 	var changed []string
@@ -328,7 +333,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if k == "" {
 			k = "."
 		}
-		if state.m[k] < float64(scan.Latest[rel]) {
+		if state.m[k] < float64(scan.Latest[rel]) || ctimes.Moved(scan, rel) {
 			if rel == "" {
 				rootChanged = true
 			} else {
@@ -355,6 +360,9 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
+		if !ctimes.Recorded() {
+			ctimes.Save(scan, nil)
+		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
 		ix.mu.Unlock()
@@ -455,17 +463,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					failed[rel] = true
 				}
 			}
+			keepOld := func(rel string) bool {
+				if rel == "" {
+					return rootChanged && !rootIndexed
+				}
+				return failed[rel]
+			}
 			next := sweepState{m: map[string]float64{}}
 			for _, rel := range scan.Order {
 				key := rel
 				if key == "" {
 					key = "."
 				}
-				keepOld := failed[rel]
-				if key == "." {
-					keepOld = rootChanged && !rootIndexed
-				}
-				if keepOld {
+				if keepOld(rel) {
 					if v, ok := state.m[key]; ok {
 						next.set(key, v)
 					}
@@ -475,6 +485,9 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			}
 			b, _ := next.MarshalJSON()
 			if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+				return err
+			}
+			if err := ctimes.Save(scan, keepOld); err != nil {
 				return err
 			}
 		}

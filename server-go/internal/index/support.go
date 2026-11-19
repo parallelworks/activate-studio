@@ -30,7 +30,10 @@ type Scan struct {
 	// time and the newest of the files directly in it), by its path below
 	// the root ("" for the root), in walk order.
 	Latest map[string]int64
-	Order  []string
+	// Ctime is each folder's newest ctime, its own and its files', in
+	// whole milliseconds (Ctimes).
+	Ctime map[string]int64
+	Order []string
 	// Denied are the folders that could not be listed for want of
 	// permission.
 	Denied []string
@@ -48,7 +51,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 	for _, e := range append(append([]string{}, exclude...), skip...) {
 		passOver[e] = true
 	}
-	s := Scan{Latest: map[string]int64{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Denied: []string{}}
 	var visit func(abs, rel string)
 	visit = func(abs, rel string) {
 		entries, err := os.ReadDir(abs)
@@ -59,8 +62,9 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 			return
 		}
 		var latest float64
+		var ctime int64
 		if st, err := os.Stat(abs); err == nil {
-			latest = msOf(st)
+			latest, ctime = msOf(st), ctimeMs(st)
 			if l := lockedEntry(abs, rel, st.Mode(), entries, passOver); l != nil {
 				s.Locked = append(s.Locked, *l)
 			}
@@ -80,9 +84,11 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 				if m := msOf(st); m > latest {
 					latest = m
 				}
+				ctime = max(ctime, ctimeMs(st))
 			}
 		}
 		s.Latest[rel] = int64(latest)
+		s.Ctime[rel] = ctime
 		s.Order = append(s.Order, rel)
 		for _, d := range dirs {
 			r := d

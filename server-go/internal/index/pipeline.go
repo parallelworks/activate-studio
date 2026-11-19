@@ -1068,6 +1068,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{p.ExtractCache, filepath.Join(to, "extract")},
 			{p.EmbedCache, filepath.Join(to, "embed-cache.db")},
 			{p.SweepState, filepath.Join(to, "sweep-state.json")},
+			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1117,6 +1118,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "extract"), p.ExtractCache},
 			{filepath.Join(mine, "embed-cache.db"), p.EmbedCache},
 			{filepath.Join(mine, "sweep-state.json"), p.SweepState},
+			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -1181,7 +1183,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
-	snapshot := ix.sweepSnapshot()
+	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(ix.P.GufiIndex, "db.db"))
 	c.with(func(j *IndexJob) {
 		if live {
@@ -1233,7 +1235,7 @@ func (c *jobCtx) buildWholeFolder() error {
 		c.searchable()
 	}
 	ix.afterChange("")
-	if err := ix.saveSweepState(snapshot); err != nil {
+	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
 	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
@@ -1279,7 +1281,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, p.DepthState, p.RootMark, p.SemanticMapDir,
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
 			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
 			if err := rmTree(d); err != nil {
 				return err

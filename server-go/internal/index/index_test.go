@@ -243,6 +243,31 @@ func TestBuildSyncAndDelete(t *testing.T) {
 		t.Fatalf("beta %q", w)
 	}
 
+	// A file written over in place with its old time kept (cp -p, touch -r):
+	// its mtime says nothing changed, its ctime that it did.
+	time.Sleep(20 * time.Millisecond)
+	more := filepath.Join(f.kb, "alpha", "more.md")
+	was, _ := os.Stat(more)
+	write(t, more, "the quokka\n")
+	os.Chtimes(more, was.ModTime(), was.ModTime())
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[alpha]" {
+		t.Fatalf("sweep %v", body)
+	}
+	if !slices.ContainsFunc(words(t, filepath.Join(root, "alpha", "db.db")), func(w [3]string) bool { return w[2] == "the quokka\n" }) {
+		t.Fatal("the file written over was not indexed again")
+	}
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[]" {
+		t.Fatalf("indexing moved a ctime: %v", body)
+	}
+	// An index from before ctimes were kept: its first sync records them and
+	// takes nothing for changed by them.
+	time.Sleep(20 * time.Millisecond)
+	os.Chmod(more, 0o600)
+	os.Remove(CtimePath(f.ix.P.SweepState))
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[]" || !exists(CtimePath(f.ix.P.SweepState)) {
+		t.Fatalf("first sync with no ctimes: %v", body)
+	}
+
 	// One folder, through the API, at once.
 	_, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "/alpha/more.md"})
 	if body["dir"] != "alpha" || body["label"] != "Updating alpha" {

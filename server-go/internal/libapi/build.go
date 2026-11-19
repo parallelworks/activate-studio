@@ -1047,6 +1047,9 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := b.saveState(id, stateOf(sc)); err != nil {
 			return err
 		}
+		if err := index.LoadCtimes(b.stateFile(id)).Save(sc, nil); err != nil {
+			return err
+		}
 		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s)); err != nil {
 			return err
 		}
@@ -1213,6 +1216,8 @@ func (b *builds) sync(id string) ([]string, error) {
 	index.OpenIndex(d.IndexRoot, sc.Locked)
 	scan := stateOf(sc)
 	saved := b.loadState(id)
+	ct := index.LoadCtimes(b.stateFile(id))
+	moved := func(rel string) bool { return saved != nil && ct.Moved(sc, rel) }
 	before := scan.clone()
 	if saved != nil {
 		before = *saved
@@ -1229,10 +1234,10 @@ func (b *builds) sync(id string) ([]string, error) {
 	if saved == nil {
 		b.saveState(id, scan)
 	}
-	top := before.latest[""] < scan.latest[""]
+	top := before.latest[""] < scan.latest[""] || moved("")
 	var changed []string
 	for _, rel := range scan.order {
-		if rel != "" && before.latest[rel] < scan.latest[rel] {
+		if rel != "" && (before.latest[rel] < scan.latest[rel] || moved(rel)) {
 			changed = append(changed, rel)
 		}
 	}
@@ -1266,12 +1271,16 @@ func (b *builds) sync(id string) ([]string, error) {
 		}
 	}
 	if !top && len(steps) == 0 && len(removed) == 0 && depth == nil && !tidy {
+		if !ct.Recorded() {
+			ct.Save(sc, nil)
+		}
 		b.settleDenied(id)
 		return []string{}, nil
 	}
 	done := []string{}
 	var failed []string
 	next := scan.clone()
+	kept := map[string]bool{}
 	w := b.work(d, 0, s)
 	for _, rel := range removed {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
@@ -1289,6 +1298,7 @@ func (b *builds) sync(id string) ([]string, error) {
 			failed = append(failed, rel+": "+err.Error())
 			for _, k := range slices.Clone(next.order) {
 				if k == rel || (!st.Alone && strings.HasPrefix(k, rel+"/")) {
+					kept[k] = true
 					if v, had := before.latest[k]; had {
 						next.set(k, v)
 					} else {
@@ -1303,6 +1313,7 @@ func (b *builds) sync(id string) ([]string, error) {
 	if top {
 		if err := b.indexAlone(w, d, "", s); err != nil {
 			failed = append(failed, "(top folder): "+err.Error())
+			kept[""] = true
 			if v, had := before.latest[""]; had {
 				next.set("", v)
 			} else {
@@ -1313,6 +1324,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		}
 	}
 	b.saveState(id, next)
+	ct.Save(sc, func(rel string) bool { return kept[rel] })
 	if depth != nil {
 		// Shown as updating while it runs; a failure keeps the old record, so
 		// the next sync tries again.

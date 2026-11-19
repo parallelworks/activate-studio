@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { lockedEntry, type Locked } from './indexModes.js'
@@ -26,8 +27,8 @@ export function scanLatest(root: string, exclude: Iterable<string>): Promise<Map
  *  folders whose owner may not write them, which gufi_dir2index needs help
  *  with (indexModes.ts); `skip` adds names it passes over that the scan
  *  does not name in `exclude`. */
-export function scanLatestDetail(root: string, exclude: Iterable<string>, skip: Iterable<string> = []): Promise<{ latest: Map<string, number>; denied: string[]; locked: Locked[] }> {
-  const done = (r: Walked) => ({ latest: new Map(r.pairs), denied: r.denied, locked: r.locked })
+export function scanLatestDetail(root: string, exclude: Iterable<string>, skip: Iterable<string> = []): Promise<{ latest: Map<string, number>; ctime: Map<string, number>; denied: string[]; locked: Locked[] }> {
+  const done = (r: Walked) => ({ latest: new Map(r.pairs), ctime: new Map(r.ctimes), denied: r.denied, locked: r.locked })
   return new Promise(resolve => {
     let worker: Worker
     try {
@@ -45,10 +46,11 @@ export function scanLatestDetail(root: string, exclude: Iterable<string>, skip: 
   })
 }
 
-interface Walked { pairs: [string, number][]; denied: string[]; locked: Locked[] }
+interface Walked { pairs: [string, number][]; ctimes: [string, number][]; denied: string[]; locked: Locked[] }
 
 function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
   const out: [string, number][] = []
+  const ctimes: [string, number][] = []
   const denied: string[] = []
   const locked: Locked[] = []
   const passOver = new Set([...exclude, ...skip])
@@ -60,9 +62,11 @@ function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
       return
     }
     let latest = 0
+    let ctime = 0
     try {
       const st = fs.statSync(abs, { throwIfNoEntry: false })
       latest = st?.mtimeMs ?? 0
+      ctime = Math.floor(st?.ctimeMs ?? 0)
       const l = st && lockedEntry(abs, rel, st.mode, entries, passOver)
       if (l) locked.push(l)
     } catch { /* gone */ }
@@ -73,13 +77,15 @@ function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
       try {
         const s = fs.statSync(path.join(abs, e.name), { throwIfNoEntry: false })
         if (s && s.mtimeMs > latest) latest = s.mtimeMs
+        if (s) ctime = Math.max(ctime, Math.floor(s.ctimeMs))
       } catch { /* unreadable: as gone */ }
     }
     out.push([rel, Math.floor(latest)])
+    ctimes.push([rel, ctime])
     for (const d of dirs) visit(path.join(abs, d.name), rel ? `${rel}/${d.name}` : d.name)
   }
   visit(root, '')
-  return { pairs: out, denied, locked }
+  return { pairs: out, ctimes, denied, locked }
 }
 
 if (!isMainThread && (workerData as { dirScan?: boolean } | null)?.dirScan) {
@@ -105,4 +111,52 @@ export function syncSteps(changed: string[], hasIndex: (rel: string) => boolean)
     steps.push({ rel, alone })
   }
   return steps
+}
+
+/** Where the ctimes of the sync state file `state` are kept. */
+export const ctimePath = (state: string) => `${state.replace(/\.json$/, '')}-ctime.json`
+
+/**
+ * Each folder's newest ctime as a sync last recorded it, kept beside the
+ * sync's state file (ctimes.go). The sync compares mtimes, which a copy that
+ * keeps them (cp -p or scp -p onto an existing file) or touch can set back;
+ * a write always moves the ctime. Until a sync or build records them, the
+ * sync compares mtimes alone, so the first one after an upgrade does not
+ * take every folder copied with its times kept for changed.
+ */
+export class Ctimes {
+  readonly path: string
+  private saved: Record<string, number> | null = null
+
+  constructor(state: string) {
+    this.path = ctimePath(state)
+    try {
+      const m = JSON.parse(fs.readFileSync(this.path, 'utf8'))
+      if (m && typeof m === 'object' && !Array.isArray(m)) this.saved = m
+    } catch { /* none recorded yet */ }
+  }
+
+  get recorded(): boolean { return this.saved !== null }
+
+  /** Whether a folder's ctime in the scan is newer than recorded. */
+  moved(rel: string, ctime: number): boolean {
+    return this.saved !== null && (this.saved[rel] ?? 0) < ctime
+  }
+
+  /** Records the scan's ctimes. A folder `keep` names keeps its recorded one
+   *  (none, when it had none), so a folder whose sync failed is looked at
+   *  again; so does one the scan could not read. */
+  async save(ctime: Map<string, number>, denied: string[], keep?: (rel: string) => boolean): Promise<void> {
+    const next: Record<string, number> = {}
+    for (const [rel, v] of ctime) {
+      if (keep?.(rel)) {
+        if (this.saved?.[rel] !== undefined) next[rel] = this.saved[rel]
+      } else next[rel] = v
+    }
+    for (const [rel, v] of Object.entries(this.saved ?? {})) {
+      if (!ctime.has(rel) && denied.some(d => !d || rel === d || rel.startsWith(`${d}/`))) next[rel] = v
+    }
+    await fsp.mkdir(path.dirname(this.path), { recursive: true })
+    await fsp.writeFile(this.path, JSON.stringify(next))
+  }
 }
