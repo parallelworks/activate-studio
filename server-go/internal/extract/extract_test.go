@@ -620,3 +620,24 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 		t.Fatalf("an open entry stayed %v", st.Mode().Perm())
 	}
 }
+
+func TestHandOutOrderBiggestFirst(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"a.pdf", "b/c.pdf", "d.docx", "e.pdf", "f.pdf"}
+	for i, n := range []int{10, 300, 20, 300, 5} {
+		p := filepath.Join(root, files[i])
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, bytes.Repeat([]byte{'x'}, n), 0o644)
+	}
+	got := fmt.Sprint(handOutOrder(root, files, 2))
+	if got != "[1 3 2 0 4]" {
+		t.Fatalf("2 workers: %s", got)
+	}
+	// No more files than workers: each starts at once, in the plan's order.
+	if got := fmt.Sprint(handOutOrder(root, files, 8)); got != "[0 1 2 3 4]" {
+		t.Fatalf("8 workers: %s", got)
+	}
+	if got := fmt.Sprint(handOutOrder(root, files, 1)); got != "[0 1 2 3 4]" {
+		t.Fatalf("1 worker: %s", got)
+	}
+}
