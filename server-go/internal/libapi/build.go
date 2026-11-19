@@ -1286,7 +1286,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
 	}
-	for _, st := range steps {
+	for _, st := range index.MergeSyncSteps(steps, sc) {
 		rel := st.Rel
 		var err error
 		if st.Alone {
@@ -1308,7 +1308,7 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 			continue
 		}
-		done = append(done, rel)
+		done = append(done, st.Covers...)
 	}
 	if top {
 		if err := b.indexAlone(w, d, "", s); err != nil {

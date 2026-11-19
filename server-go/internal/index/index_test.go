@@ -448,8 +448,8 @@ func TestMeaningArgs(t *testing.T) {
 func TestSyncSteps(t *testing.T) {
 	indexed := map[string]bool{"a": true, "a/b": true, "c": true}
 	got := SyncSteps([]string{"a", "a/b", "a/new", "a/new/deep", "c", "d", "d/e"}, func(rel string) bool { return indexed[rel] })
-	want := []SyncStep{{"a", true}, {"a/b", true}, {"a/new", false}, {"c", true}, {"d", false}}
-	if !slices.Equal(got, want) {
+	want := []SyncStep{{Rel: "a", Alone: true}, {Rel: "a/b", Alone: true}, {Rel: "a/new"}, {Rel: "c", Alone: true}, {Rel: "d"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

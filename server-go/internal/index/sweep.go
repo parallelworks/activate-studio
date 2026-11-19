@@ -351,10 +351,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	sort.Strings(changed)
-	steps := SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) })
+	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) }), scan)
 	changed = changed[:0]
 	for _, st := range steps {
-		changed = append(changed, st.Rel)
+		changed = append(changed, st.Covers...)
 	}
 	depth := ix.pendingDepthChange(ix.Settings.Get("kb"))
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
@@ -389,9 +389,11 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			todo = append(todo, "")
 		}
 		alone := map[string]bool{}
+		covers := map[string][]string{}
 		for _, st := range steps {
 			todo = append(todo, st.Rel)
 			alone[st.Rel] = st.Alone
+			covers[st.Rel] = st.Covers
 		}
 		c.with(func(j *IndexJob) {
 			if j.Progress != nil {
@@ -423,11 +425,11 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 				}
 			case alone[rel]:
 				if err = c.indexAlone(rel); err == nil {
-					indexed = append(indexed, rel)
+					indexed = append(indexed, covers[rel]...)
 				}
 			default:
 				if err = c.indexSubtree(rel); err == nil {
-					indexed = append(indexed, rel)
+					indexed = append(indexed, covers[rel]...)
 				}
 			}
 			if err != nil {
@@ -550,10 +552,126 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 }
 
 // SyncStep is one folder a sync indexes again: Alone, its own files only;
-// otherwise it and every folder in it.
+// otherwise it and every folder in it. Covers are the changed folders it
+// brings up to date (MergeSyncSteps); nil means Rel alone.
 type SyncStep struct {
-	Rel   string
-	Alone bool
+	Rel    string
+	Alone  bool
+	Covers []string
+}
+
+// What a sync's jobs cost, in thousandths of a one-folder job's fixed cost
+// (its child processes, staging tree and swap, ~0.2 s): a job over a
+// subtree pays it once, and each folder and file in it a little. A file is
+// costed as a long PDF (~8 ms here), so a job takes in unchanged folders
+// only where that clearly pays. Whole numbers, so Go and dirScan.ts agree.
+const (
+	syncJobCost    = 1000
+	syncFolderCost = 50
+	syncFileCost   = 40
+)
+
+// MergeSyncSteps makes one job of a subtree whose steps one by one cost
+// more than a job over all of it, as when an untar or a checkout changed
+// every folder in it; a lone change stays a step of its own. The costs are
+// rough, so a merge must save more than a job. Either way the same folders
+// end up indexed from the same files. Never at the top, nor over a folder
+// the scan could not read, which a job over it would drop.
+func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
+	out := make([]SyncStep, 0, len(steps))
+	if len(steps) < 2 {
+		for _, st := range steps {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+		}
+		return out
+	}
+	n := len(scan.Order)
+	at := make(map[string]int, n)
+	parent := make([]int, n)
+	for i, rel := range scan.Order {
+		at[rel] = i
+		parent[i] = -1
+		if rel != "" {
+			p := ""
+			if j := strings.LastIndexByte(rel, '/'); j >= 0 {
+				p = rel[:j]
+			}
+			if pi, ok := at[p]; ok {
+				parent[i] = pi
+			}
+		}
+	}
+	stepAt := make(map[int]int, len(steps))
+	for k, st := range steps {
+		if i, ok := at[st.Rel]; ok {
+			stepAt[i] = k
+		}
+	}
+	keep := make([]bool, n)
+	for _, d := range scan.Denied {
+		for p := d; p != ""; {
+			j := strings.LastIndexByte(p, '/')
+			if j < 0 {
+				p = ""
+			} else {
+				p = p[:j]
+			}
+			if i, ok := at[p]; ok {
+				keep[i] = true
+			}
+		}
+	}
+	whole := make([]int64, n) // a job over the subtree, less its fixed cost
+	split := make([]int64, n) // the cheapest jobs for the steps in it
+	has := make([]bool, n)
+	merge := make([]bool, n)
+	for i := n - 1; i >= 0; i-- {
+		own := syncFolderCost + syncFileCost*int64(scan.Files[scan.Order[i]])
+		whole[i] += own
+		if k, ok := stepAt[i]; ok {
+			has[i] = true
+			if steps[k].Alone {
+				split[i] += syncJobCost + own
+			} else {
+				split[i] = syncJobCost + whole[i]
+			}
+		}
+		if has[i] && scan.Order[i] != "" && !keep[i] && 2*syncJobCost+whole[i] < split[i] {
+			merge[i], split[i] = true, syncJobCost+whole[i]
+		}
+		if p := parent[i]; p >= 0 {
+			whole[p] += whole[i]
+			split[p] += split[i]
+			has[p] = has[p] || has[i]
+		}
+	}
+	top := make([]int, n) // the outermost merged folder over each, or -1
+	for i := range n {
+		top[i] = -1
+		if p := parent[i]; p >= 0 && top[p] >= 0 {
+			top[i] = top[p]
+		} else if merge[i] {
+			top[i] = i
+		}
+	}
+	job := map[int]int{}
+	for _, st := range steps {
+		i, ok := at[st.Rel]
+		if !ok || top[i] < 0 {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+			continue
+		}
+		m, seen := job[top[i]]
+		if !seen {
+			m = len(out)
+			job[top[i]] = m
+			out = append(out, SyncStep{Rel: scan.Order[top[i]]})
+		}
+		out[m].Covers = append(out[m].Covers, st.Rel)
+	}
+	return out
 }
 
 // SyncSteps is what a sync indexes again, from the folders whose own files

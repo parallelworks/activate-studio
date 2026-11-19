@@ -17,7 +17,7 @@ import { indexLog } from './indexLog.js'
 import { indexSettings, meaningArgs, textArgs, threadsFor, type IndexSettings } from './indexSettings.js'
 import { sofficeFound } from './extractors.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
-import { Ctimes, ctimePath, scanLatestDetail, syncSteps } from './dirScan.js'
+import { Ctimes, ctimePath, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, swapLeftovers, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -1002,13 +1002,13 @@ async function pruneCache(cacheRoot: string, kind: '.txt' | '.pdf' | '.json'): P
   await walk(cacheRoot, '')
 }
 
-interface DirScan { latest: number; ctime: number }
+interface DirScan { latest: number; ctime: number; files: number }
 
 /** Latest mtime and ctime a directory presents: itself plus its direct files. */
 async function scanKbDirs(): Promise<Map<string, DirScan>> {
   const out = new Map<string, DirScan>()
   const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS)
-  for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0 })
+  for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
   // search and Query (omissions.ts), and kept as last indexed by the sweep.
   kbDenied = r.denied
@@ -1142,9 +1142,14 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
     // A folder the Studio may not read now is not taken for removed.
     const removed = Object.keys(state).filter(rel => rel && rel !== '.' && !scan.has(rel) && !underDenied(rel))
     changed.sort()
-    const steps = syncSteps(changed, rel => fs.existsSync(path.join(GUFI_INDEX, rel, 'db.db')))
-    changed = steps.map(st => st.rel)
+    const steps = mergeSyncSteps(
+      syncSteps(changed, rel => fs.existsSync(path.join(GUFI_INDEX, rel, 'db.db'))),
+      new Map([...scan].map(([rel, s]) => [rel, s.files])),
+      denied,
+    )
+    changed = steps.flatMap(st => st.covers ?? [st.rel])
     const alone = new Set(steps.filter(st => st.alone).map(st => st.rel))
+    const covers = new Map(steps.map(st => [st.rel, st.covers ?? [st.rel]]))
     const depth = await pendingDepthChange(indexSettings())
     const filesChanged = rootChanged || changed.length > 0 || removed.length > 0
     // An index from before enrich.py dropped the provenance line: cleaned
@@ -1170,7 +1175,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
       await pruneCache(EXTRACT_CACHE, '.txt')
       await pruneCache(path.join(INDEX_BASE, 'pdf-preview'), '.pdf')
       await pruneCache(path.join(INDEX_BASE, 'model-cache'), '.json')
-      const todo = [...(rootChanged ? [''] : []), ...changed]
+      const todo = [...(rootChanged ? [''] : []), ...steps.map(st => st.rel)]
       if (ctx.job.progress) ctx.job.progress.total = todo.length
       // One directory failing (a bad file, a full disk) must not poison the
       // whole sweep: index each in isolation, keep the failed ones' old state
@@ -1181,7 +1186,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
         ctx.job.label = `Syncing changes (${i + 1} of ${todo.length}): ${rel || 'files at the top'}`
         log(`sweep: re-indexing ${rel || 'root files'}`)
         try {
-          if (!rel) { await indexRootFiles(ctx); rootIndexed = true } else { await (alone.has(rel) ? indexAlone(ctx, rel) : indexSubtree(ctx, rel)); indexed.push(rel) }
+          if (!rel) { await indexRootFiles(ctx); rootIndexed = true } else { await (alone.has(rel) ? indexAlone(ctx, rel) : indexSubtree(ctx, rel)); indexed.push(...(covers.get(rel) ?? [rel])) }
         } catch (err) {
           if (err instanceof IndexCancelled || ctx.signal.aborted) throw err
           const msg = String((err as Error)?.message ?? err)

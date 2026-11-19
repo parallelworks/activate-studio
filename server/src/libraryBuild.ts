@@ -17,7 +17,7 @@ import {
 } from './libraries.js'
 import { runPreExtract } from './preextract.js'
 import { effectiveSettings } from './settings.js'
-import { Ctimes, scanLatestDetail, syncSteps } from './dirScan.js'
+import { Ctimes, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -317,10 +317,10 @@ function countDbs(root: string, cap = 200_000): number {
  *  sweep records them; the folders that could not be listed for want of
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
-async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
+async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
   const r = await scanLatestDetail(root, EXCLUDE_DIRS, SKIP_ALSO)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
-  return { latest: Object.fromEntries(r.latest), ctime: r.ctime, deniedRel: r.denied, locked: r.locked }
+  return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }
 
 /** Records what this build or sync could not read, and starts the next
@@ -566,7 +566,7 @@ export async function syncLibrary(id: string): Promise<string[]> {
     const depth = await pendingDepthChange(id, s)
     // An index from before enrich.py dropped the provenance line: cleaned in place once.
     const tidy = textCleanNeeded(def.indexRoot)
-    const { latest: scan, ctime, deniedRel, locked } = await scanDirsDetail(def.sourceRoot, id)
+    const { latest: scan, ctime, files, deniedRel, locked } = await scanDirsDetail(def.sourceRoot, id)
     // An index an earlier version built of a read-only folder has index
     // folders this process may not write in: opened, so a sync, the text
     // pass and a change of depth can write there (indexModes.ts).
@@ -602,8 +602,8 @@ export async function syncLibrary(id: string): Promise<string[]> {
     const next = { ...scan }
     const kept = new Set<string>()
     for (const rel of removed) { await rmTree(path.join(def.indexRoot, rel)).catch(() => {}); done.push(`${rel} (removed)`) }
-    for (const { rel, alone } of steps) {
-      try { await (alone ? indexAlone(def, rel, locked) : indexSubtree(def, rel, locked)); done.push(rel) } catch (e) {
+    for (const { rel, alone, covers } of mergeSyncSteps(steps, files, deniedRel)) {
+      try { await (alone ? indexAlone(def, rel, locked) : indexSubtree(def, rel, locked)); done.push(...(covers ?? [rel])) } catch (e) {
         failed.push(`${rel}: ${(e as Error).message}`)
         for (const k of Object.keys(next)) if (k === rel || (!alone && k.startsWith(`${rel}/`))) { kept.add(k); if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
       }

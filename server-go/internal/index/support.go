@@ -34,6 +34,8 @@ type Scan struct {
 	// Ctime is each folder's newest ctime, its own and its files', in
 	// whole milliseconds (Ctimes).
 	Ctime map[string]int64
+	// Files is how many files each folder holds directly.
+	Files map[string]int
 	Order []string
 	// Denied are the folders that could not be listed for want of
 	// permission.
@@ -62,6 +64,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 		denied bool
 		latest float64
 		ctime  int64
+		files  int
 		locked *Locked
 		kids   []*folder
 	}
@@ -106,6 +109,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 			}
 			files = append(files, e.Name())
 		}
+		f.files = len(files)
 		var wg sync.WaitGroup
 		parts := (len(files) + scanFilesPerPart - 1) / scanFilesPerPart
 		latest, ctime := make([]float64, parts), make([]int64, parts)
@@ -134,7 +138,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 		}
 		return f
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Files: map[string]int{}, Denied: []string{}}
 	var add func(f *folder)
 	add = func(f *folder) {
 		if !f.listed {
@@ -148,6 +152,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 		}
 		s.Latest[f.rel] = int64(f.latest)
 		s.Ctime[f.rel] = f.ctime
+		s.Files[f.rel] = f.files
 		s.Order = append(s.Order, f.rel)
 		for _, k := range f.kids {
 			add(k)
