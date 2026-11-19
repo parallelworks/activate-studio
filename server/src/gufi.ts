@@ -184,7 +184,14 @@ export function ftsExprBare(query: string): string | null {
 
 const FTS_COLUMNS = `rpath(sname, sroll)||'/'||vrpentries.name, vrpentries.name, size, mtime, ` +
   `replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ')`
-const FTS_FROM = (expr: string) => `FROM vrpentries INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ${q(expr)}`
+const FTS_FROM = (expr: string, entries = 'vrpentries') => `FROM ${entries} INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ${q(expr)}`
+/** The rows of GUFI's vrpentries, a folder's own entries and those it
+ *  rolled up, with only the columns the walk uses. vrpentries joins every
+ *  summary and entry column through two nested views and a UNION, and
+ *  preparing it in each folder took longer than the search itself. It needs
+ *  summary.isrolledup, which GUFI 0.8.0 added. */
+const WALK_ENTRIES = '(SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 ' +
+  'UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode)'
 
 /** How much of a passage a search by meaning shows. */
 const PASSAGE_CHARS = 200
@@ -435,6 +442,9 @@ export async function searchNames(queryText: string, limit = 20, indexRoot?: str
 export interface WalkLimits {
   names: number; paths: number; words: number; wordsPerDir: number; vectors: number; vectorsPerDir: number
   studioText: boolean; studioVectors: boolean; external: string | null
+  /** Every folder has GUFI 0.8.0's summary columns, so the walk reads the
+   *  entries and summary tables itself (indexFormat's readsEntries). */
+  directEntries?: boolean
 }
 
 /** The basename pattern for external databases in the shared text and
@@ -619,6 +629,8 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   if (nWhere === '0' && pWhere === '0' && !studioWords && !studioVecs && !external) return null
   const cols = 'k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT'
   const rp = `rpath(sname, sroll)||'/'||name`
+  const entries = lim.directEntries ? WALK_ENTRIES : 'vrpentries'
+  const named = lim.directEntries ? `${WALK_ENTRIES} vrpentries` : 'vrpentries'
   // What a thread keeps of each kind; the final step keeps vectors' own limit.
   const held = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors * 3} END`
   // gufi_query compiles every statement again in every directory, which on a
@@ -628,21 +640,21 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   // steps failed), then one insert per kind of table read.
   const E: string[] = [`DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > ${held});`]
   const names = nWhere !== '0'
-    ? `SELECT * FROM (SELECT 'n', ${rank}, ${rp}, name, size, mtime, '' FROM vrpentries WHERE ${nWhere} ORDER BY 2, 3 LIMIT ${lim.names})` : ''
+    ? `SELECT * FROM (SELECT 'n', ${rank}, ${rp}, name, size, mtime, '' FROM ${entries} WHERE ${nWhere} ORDER BY 2, 3 LIMIT ${lim.names})` : ''
   // Files below a folder whose path matches; a name that matches is a name
   // match already. Nearer the matching folder first.
   const paths = pWhere !== '0'
-    ? `SELECT * FROM (SELECT 'p', length(${relDir}), ${rp}, name, size, mtime, '' FROM vrpentries WHERE (${pWhere})${nWhere !== '0' ? ` AND NOT (${nWhere})` : ''} ORDER BY 2, 3 LIMIT ${lim.paths})` : ''
+    ? `SELECT * FROM (SELECT 'p', length(${relDir}), ${rp}, name, size, mtime, '' FROM ${entries} WHERE (${pWhere})${nWhere !== '0' ? ` AND NOT (${nWhere})` : ''} ORDER BY 2, 3 LIMIT ${lim.paths})` : ''
   if (names || paths) E.push(`INSERT INTO t ${[names, paths].filter(Boolean).join(' UNION ALL ')};`)
   if (studioWords) {
-    E.push(`INSERT INTO t SELECT 'f', bm25(words), ${FTS_COLUMNS} ${FTS_FROM(expr)}${and('')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
+    E.push(`INSERT INTO t SELECT 'f', bm25(words), ${FTS_COLUMNS} ${FTS_FROM(expr, named)}${and('')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   const ext: string[] = []
   if (external && expr) {
     ext.push(
       `INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
-      `FROM extdb.ext_bm25_by_file JOIN vrpentries e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime ` +
+      `FROM extdb.ext_bm25_by_file JOIN ${entries} e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime ` +
       `WHERE ext_bm25_by_file MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   if (external && vecs.length) {
@@ -650,7 +662,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
       `FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
-      `JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime ` +
+      `JOIN ${entries} e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime ` +
       `WHERE length(x.embedding) >= 1536${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
   // GUFI's common external schema (ext_assets, the fts5 table ext_bm25 and
@@ -664,7 +676,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
     common.push(
       `INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
-      `FROM extdb.ext_bm25 JOIN vrpentries e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime ` +
+      `FROM extdb.ext_bm25 JOIN ${entries} e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime ` +
       `WHERE ext_bm25 MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   if (external && vecs.length) {
@@ -672,7 +684,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
       `FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
-      `JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime ` +
+      `JOIN ${entries} e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime ` +
       `WHERE x.vector_native_dimensions * 4 = length(qv.qe)${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
   if (studioVecs) {
@@ -684,11 +696,11 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       // on these unit vectors) so the two forms rank alike.
       ? `INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, ${qe}) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
         `${CHUNK_SNIPPET} ` +
-        `FROM vrpentries e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE ${filter('e.')}) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`
+        `FROM ${entries} e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE ${filter('e.')}) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`
       : `INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
         `${CHUNK_SNIPPET} ` +
         `FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH ${qe} ORDER BY distance LIMIT ${lim.vectorsPerDir}) k ` +
-        `JOIN gchunks g ON g.cid = k.cid JOIN vrpentries e ON e.inode = g.tinode;`,
+        `JOIN gchunks g ON g.cid = k.cid JOIN ${entries} e ON e.inode = g.tinode;`,
     )
   }
   const cap = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors} END`

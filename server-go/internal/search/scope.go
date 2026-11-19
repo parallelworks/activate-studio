@@ -279,13 +279,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			vectors = e.QueryVectors(ctx, phrase)
 		}
 	}
-	limitsFor := func(words, vec bool) gufi.WalkLimits {
+	limitsFor := func(words, vec bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
 			v = vecLimit
 		}
 		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external}
+			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -373,7 +373,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0])), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), members), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.

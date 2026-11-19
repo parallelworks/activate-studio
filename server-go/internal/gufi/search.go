@@ -276,9 +276,19 @@ func FtsExprBare(query string) (string, bool) {
 const ftsColumns = `rpath(sname, sroll)||'/'||vrpentries.name, vrpentries.name, size, mtime, ` +
 	`replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ')`
 
-func ftsFrom(expr string) string {
-	return `FROM vrpentries INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ` + q(expr)
+func ftsFrom(expr string) string { return ftsFromOver("vrpentries", expr) }
+
+func ftsFromOver(entries, expr string) string {
+	return `FROM ` + entries + ` INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ` + q(expr)
 }
+
+// walkEntries reads the rows of GUFI's vrpentries, a folder's own entries
+// and those it rolled up, with only the columns the walk uses. vrpentries
+// joins every summary and entry column through two nested views and a
+// UNION, and preparing it in each folder took longer than the search
+// itself. It needs summary.isrolledup, which GUFI 0.8.0 added.
+const walkEntries = "(SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 " +
+	"UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode)"
 
 // PassageChars is how much of a passage a search by meaning shows.
 const PassageChars = 200
@@ -599,6 +609,7 @@ type WalkLimits struct {
 	StudioText    bool    `json:"studioText"`
 	StudioVectors bool    `json:"studioVectors"`
 	External      *string `json:"external"`
+	DirectEntries bool    `json:"directEntries,omitempty"`
 }
 
 // QueryVector is a query embedding for the models a LIKE pattern names.
@@ -682,18 +693,22 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	const cols = "k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT"
 	const rp = "rpath(sname, sroll)||'/'||name"
+	entries, named := "vrpentries", "vrpentries"
+	if lim.DirectEntries {
+		entries, named = walkEntries, walkEntries+" vrpentries"
+	}
 	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
 	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s);", held)}
 	names, paths := "", ""
 	if nWhere != "0" {
-		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM vrpentries WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, nWhere, lim.Names)
+		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, nWhere, lim.Names)
 	}
 	if pWhere != "0" {
 		not := ""
 		if nWhere != "0" {
 			not = " AND NOT (" + nWhere + ")"
 		}
-		paths = fmt.Sprintf("SELECT * FROM (SELECT 'p', length(%s), %s, name, size, mtime, '' FROM vrpentries WHERE (%s)%s ORDER BY 2, 3 LIMIT %d)", relDir, rp, pWhere, not, lim.Paths)
+		paths = fmt.Sprintf("SELECT * FROM (SELECT 'p', length(%s), %s, name, size, mtime, '' FROM %s WHERE (%s)%s ORDER BY 2, 3 LIMIT %d)", relDir, rp, entries, pWhere, not, lim.Paths)
 	}
 	if names != "" || paths != "" {
 		var sel []string
@@ -705,34 +720,34 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		E = append(E, "INSERT INTO t "+strings.Join(sel, " UNION ALL ")+";")
 	}
 	if studioWords {
-		E = append(E, fmt.Sprintf("INSERT INTO t SELECT 'f', bm25(words), %s %s%s ORDER BY 2, 3 LIMIT %d;", ftsColumns, ftsFrom(expr), and(""), lim.WordsPerDir))
+		E = append(E, fmt.Sprintf("INSERT INTO t SELECT 'f', bm25(words), %s %s%s ORDER BY 2, 3 LIMIT %d;", ftsColumns, ftsFromOver(named, expr), and(""), lim.WordsPerDir))
 	}
 	var ext []string
 	if external != "" && expr != "" {
 		ext = append(ext, "INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			"replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25_by_file JOIN vrpentries e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
+			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25_by_file MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
 	if external != "" && len(vecs) > 0 {
 		ext = append(ext, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+
-			"JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+			"JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE length(x.embedding) >= 1536%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
-	common := commonExternal(external, expr, vecs, lim, and)
+	common := commonExternal(external, expr, vecs, lim, and, entries)
 	if studioVecs {
 		const qe = "(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)"
 		if filter != nil {
 			E = append(E, fmt.Sprintf("INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, %s) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", qe)+
 				chunkSnippet+" "+
-				fmt.Sprintf("FROM vrpentries e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE %s) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT %d;", filter("e."), lim.VectorsPerDir))
+				fmt.Sprintf("FROM %s e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE %s) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT %d;", entries, filter("e."), lim.VectorsPerDir))
 		} else {
 			E = append(E, "INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 				chunkSnippet+" "+
 				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH %s ORDER BY distance LIMIT %d) k ", qe, lim.VectorsPerDir)+
-				"JOIN gchunks g ON g.cid = k.cid JOIN vrpentries e ON e.inode = g.tinode;")
+				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
 		}
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
@@ -772,7 +787,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, and func(string) string) []string {
+func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
@@ -780,14 +795,14 @@ func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, a
 	if expr != "" {
 		out = append(out, "INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			"replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25 JOIN vrpentries e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
+			"FROM extdb.ext_bm25 JOIN "+entries+" e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25 MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
 	if len(vecs) > 0 {
 		out = append(out, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat "+
-			"JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
+			"JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE x.vector_native_dimensions * 4 = length(qv.qe)%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
 	return out
