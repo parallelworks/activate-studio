@@ -563,16 +563,31 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	case nPending > 0 && bc.backend == "onnx":
 		prog.start("embed", nPending+len(withChunks))
 		sessions, threads := OnnxLayout(o.Jobs)
-		embedders := make([]*Embedder, 0, sessions)
-		for range sessions {
-			e, err := New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library})
-			if err != nil {
-				for _, x := range embedders {
+		// A session past the number of tasks would only be loaded. Each
+		// task runs on one session with the layout's threads, so its
+		// vectors do not depend on how many sessions there are.
+		sessions = min(sessions, (nPending+onnxTask-1)/onnxTask)
+		embedders := make([]*Embedder, sessions)
+		loadErrs := make([]error, sessions)
+		var lw sync.WaitGroup
+		for i := range sessions {
+			lw.Add(1)
+			go func() {
+				defer lw.Done()
+				embedders[i], loadErrs[i] = New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library})
+			}()
+		}
+		lw.Wait()
+		for _, err := range loadErrs {
+			if err == nil {
+				continue
+			}
+			for _, x := range embedders {
+				if x != nil {
 					x.Close()
 				}
-				return PassResult{}, fmt.Errorf("the ONNX embedding processes stopped: %w", err)
 			}
-			embedders = append(embedders, e)
+			return PassResult{}, fmt.Errorf("the ONNX embedding processes stopped: %w", err)
 		}
 		cache, err := OpenCache(cachePath)
 		if err != nil {
