@@ -674,7 +674,10 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   // one trim, first, keeping each kind's best (it also bounds what an
   // external database and the previous directory added, whichever of their
   // steps failed), then one insert per kind of table read.
-  const E: string[] = [`DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > ${held});`]
+  // The trim waits until t holds 4x what is kept (a LIMIT of 0 skips its
+  // subquery): trimming in every folder cost a big tree more than it saved.
+  const keep = lim.names + lim.paths + lim.words + lim.vectors * 3
+  const E: string[] = [`DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > ${held} LIMIT CASE WHEN (SELECT count(*) FROM t) > ${4 * keep} THEN -1 ELSE 0 END);`]
   const names = nWhere !== '0'
     ? `SELECT * FROM (SELECT 'n', ${rank}, ${rp}, name, size, mtime, '' FROM ${entries} WHERE ${nWhere} ORDER BY 2, 3 LIMIT ${lim.names})` : ''
   // Files below a folder whose path matches; a name that matches is a name

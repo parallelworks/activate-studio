@@ -698,7 +698,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		entries, named = walkEntries, walkEntries+" vrpentries"
 	}
 	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
-	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s);", held)}
+	// Trimming in every folder costs a big tree more than the rows it drops,
+	// so the trim waits until t holds 4x what is kept (a LIMIT of 0 skips
+	// its subquery), which still bounds t.
+	keep := lim.Names + lim.Paths + lim.Words + lim.Vectors*3
+	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", held, 4*keep)}
 	names, paths := "", ""
 	if nWhere != "0" {
 		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, nWhere, lim.Names)
