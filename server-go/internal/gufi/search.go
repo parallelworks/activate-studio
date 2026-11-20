@@ -742,6 +742,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	common := commonExternal(external, expr, vecs, lim, and, entries)
 	if studioVecs {
+		// A folder with no passages has no gvec, where the long statement
+		// below fails after it is parsed; this one fails there first.
+		E = append(E, "SELECT 1 FROM gvec LIMIT 0;")
 		const qe = "(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)"
 		if filter != nil {
 			E = append(E, fmt.Sprintf("INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, %s) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", qe)+

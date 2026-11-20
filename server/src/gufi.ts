@@ -727,6 +727,9 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `WHERE x.vector_native_dimensions * 4 = length(qv.qe)${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
   if (studioVecs) {
+    // A directory with no passages has no gvec, where the long statement
+    // below fails after it is parsed; this one fails there first.
+    E.push('SELECT 1 FROM gvec LIMIT 0;')
     // The directory's own model picks the query vector; a directory whose
     // model has none here fails this step alone, as the last one.
     const qe = '(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)'
