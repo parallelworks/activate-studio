@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/odf"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
@@ -82,10 +83,13 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	// enrich.py's step: a current entry is kept (and a thin PDF's pages
 	// read again by OCR), anything else is read here.
-	ok, size, _ := fresh(cache, mtime)
+	ok, size, plain := fresh(cache, mtime)
 	if ok {
 		if r.Action == "" {
 			r.Action = Reused
+		}
+		if plain {
+			cacheentry.Compress(cache)
 		}
 		if x.rechecks(name, size) {
 			x.recheck(ctx, src, cache)
@@ -187,7 +191,7 @@ func (x *Extractor) rechecks(name string, size int64) bool {
 // how text drawn as vector outlines, which downmark's OCR cannot see (it
 // reads the images a page paints), gets read: pdftoppm renders the page.
 func (x *Extractor) recheck(ctx context.Context, src, cache string) {
-	b, err := os.ReadFile(cache)
+	b, err := cacheentry.Read(cache)
 	if err != nil {
 		return
 	}
@@ -258,7 +262,11 @@ func (x *Extractor) native(src string) string {
 }
 
 func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime time.Time, r FileResult) FileResult {
-	if x.imageCurrent(cache, mtime) {
+	ok, _, plain := fresh(cache, mtime)
+	if ok && x.imageCurrent(cache, mtime) {
+		if plain {
+			cacheentry.Compress(cache)
+		}
 		r.Action = Reused
 		return r
 	}
@@ -338,7 +346,7 @@ func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
 	if !x.rechecks(k.name, k.size) {
 		return false
 	}
-	b, err := os.ReadFile(k.cache)
+	b, err := cacheentry.Read(k.cache)
 	if err != nil {
 		return true
 	}

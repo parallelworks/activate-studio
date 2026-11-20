@@ -8,6 +8,7 @@ import path from 'node:path'
 import fs, { createReadStream } from 'node:fs'
 import fsp from 'node:fs/promises'
 import { EXCLUDE_DIRS, GATEWAY_BASE, GUFI_INDEX, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PW_CLI, gufiAvailable, gufiInstalled, indexerEnv } from './config.js'
+import { removeEntry } from './cacheEntry.js'
 import { KbError, extractPath, hiddenName, listDir, moveCacheEntry, readFileContent, resolveKb } from './kb.js'
 import { indexSettings, isIndexDepth, isMeaningLevel, saveIndexSettings } from './indexSettings.js'
 import { CONVERTIBLE, mimeFor, officeToPdf, OfficePreviewUnavailable, pdfPageCount, pdfPagePng, pdfPreviewPaths, previewPdfFor, removePdfPreview } from './preview.js'
@@ -571,7 +572,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
         const st = await fsp.stat(abs)
         if (!st.isFile()) throw new KbError(400, 'directories are not deletable here')
         await fsp.rm(abs)
-        await fsp.rm(extractPath(cleaned), { force: true }).catch(() => {})
+        await removeEntry(extractPath(cleaned))
         await removePdfPreview(cleaned)
         await removeModelCache(cleaned)
         deleted.push(cleaned)
@@ -750,7 +751,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     if (!st) throw new KbError(404, 'not found')
     if (!st.isFile()) throw new KbError(400, 'only files can be deleted')
     await fsp.rm(abs)
-    await fsp.rm(extractPath(rel), { force: true }).catch(() => {})
+    await removeEntry(extractPath(rel))
     await removePdfPreview(rel)
     await removeModelCache(rel)
     const { ms } = await reindexForFile(rel)

@@ -42,6 +42,7 @@ import { fork, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { binaryPath } from '@giraffesyo/downmark'
+import { entryHead, statEntry } from './cacheEntry.js'
 
 export const OFFICE_MARKDOWN_SUFFIXES = new Set(['.docx', '.pptx', '.xlsx', '.doc'])
 const PDF_SUFFIX = '.pdf'
@@ -149,19 +150,13 @@ async function converterVersion(): Promise<string> {
 /** The downmark version that wrote a cache entry, '' for anything else
  *  (an enrich.py fallback, or an entry from before provenance existed). */
 async function entryVersion(file: string): Promise<string> {
-  let fh: fsp.FileHandle | undefined
   try {
-    fh = await fsp.open(file, 'r')
-    const buf = Buffer.alloc(200)
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
-    const head = buf.subarray(0, bytesRead).toString('utf8')
+    const head = (await entryHead(file, 200)).toString('utf8')
     if (!head.startsWith(PROVENANCE_PREFIX)) return ''
     const end = head.indexOf(PROVENANCE_END)
     return end < 0 ? '' : head.slice(PROVENANCE_PREFIX.length, end)
   } catch {
     return ''
-  } finally {
-    await fh?.close()
   }
 }
 
@@ -222,7 +217,7 @@ export async function preExtract(opts: PreExtractOptions): Promise<PreExtractSum
     try { st = await fsp.stat(abs) } catch { return }
     const cacheFile = path.join(opts.cacheRoot, childRel + '.txt')
     try {
-      const cst = await fsp.stat(cacheFile)
+      const cst = await statEntry(cacheFile)
       // Current source, and written by this converter: nothing to redo.
       // A version mismatch reconverts this one file, whatever the scope
       // of the pass, which is what makes an upgrade reach a deployment

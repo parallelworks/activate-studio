@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -109,6 +110,7 @@ func (f *Files) moveCaches(from, to string) {
 		os.Rename(a, b)
 	}
 	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
+	mv(f.Roots.ExtractPath(from)+cacheentry.Gz, f.Roots.ExtractPath(to)+cacheentry.Gz)
 	ff, fp := f.Previews.PreviewPaths(from)
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)
@@ -507,7 +509,7 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 }
 
 func (f *Files) dropCaches(rel string) {
-	os.Remove(f.Roots.ExtractPath(rel))
+	cacheentry.Remove(f.Roots.ExtractPath(rel))
 	f.Previews.RemovePreview(rel)
 	os.Remove(f.Roots.ModelCachePath(rel))
 }

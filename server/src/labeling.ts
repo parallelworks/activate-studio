@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { EXCLUDE_DIRS } from './config.js'
+import { readEntry } from './cacheEntry.js'
 import { extractPath, readFileContent, resolveKb } from './kb.js'
 import { streamTurn } from './chat/gateway.js'
 import type { EndpointOptions } from './credentials.js'
@@ -38,7 +39,7 @@ export interface LabelSuggestions {
 /** A file's opening text, whatever form it is stored in. */
 async function headText(rel: string): Promise<string> {
   try {
-    const cached = await fsp.readFile(extractPath(rel), 'utf8')
+    const cached = await readEntry(extractPath(rel))
     if (cached.trim()) return cached.slice(0, HEAD_CHARS)
   } catch { /* not an extracted format, or not extracted yet */ }
   try {

@@ -4,6 +4,7 @@ import {
   KB_ROOT, EXTRACT_CACHE, EXCLUDE_DIRS, EXCLUDE_FILE_SUFFIXES,
   TEXT_SUFFIXES, EXTRACTED_SUFFIXES, IMAGE_SUFFIXES, MODEL_SUFFIXES, MAX_PREVIEW_BYTES,
 } from './config.js'
+import { readEntry } from './cacheEntry.js'
 import { PROVENANCE_PREFIX } from './preextract.js'
 
 export interface KbEntry {
@@ -124,7 +125,7 @@ export interface FileContent {
 export async function cachedText(rel: string, cacheRoot: string = EXTRACT_CACHE): Promise<{ content: string; truncated: boolean; format: 'markdown' | 'text' } | null> {
   const file = resolveKb(rel + '.txt', cacheRoot) // refuses a path that leaves the cache
   try {
-    const raw = await fs.readFile(file, 'utf8')
+    const raw = await readEntry(file)
     if (!raw.trim()) return null
     // The provenance line is metadata, not content: it decides how the
     // text is rendered and is then dropped from what the reader sees.

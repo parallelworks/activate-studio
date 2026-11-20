@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { EXCLUDE_DIRS } from './config.js'
+import { GZ } from './cacheEntry.js'
 import { KbError, extractPath, moveCacheEntry, resolveKb } from './kb.js'
 import { incrementalIndexDir, indexRootDb } from './indexing.js'
 import { modelCachePath } from './model.js'
@@ -62,6 +63,7 @@ export async function movePaths(
       await fsp.rename(abs, targetAbs)
       if (st.isFile()) {
         await moveCacheEntry(extractPath(cleaned), extractPath(targetRel))
+        await moveCacheEntry(extractPath(cleaned) + GZ, extractPath(targetRel) + GZ)
         const from = pdfPreviewPaths(cleaned)
         const to = pdfPreviewPaths(targetRel)
         await moveCacheEntry(from.file, to.file)
@@ -106,6 +108,7 @@ export async function renamePath(rel: string, nameRaw: string): Promise<MoveOutc
   await fsp.rename(abs, targetAbs)
   if (st.isFile()) {
     await moveCacheEntry(extractPath(cleaned), extractPath(targetRel))
+    await moveCacheEntry(extractPath(cleaned) + GZ, extractPath(targetRel) + GZ)
     const from = pdfPreviewPaths(cleaned)
     const to = pdfPreviewPaths(targetRel)
     await moveCacheEntry(from.file, to.file)

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
 
@@ -66,8 +67,15 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 					age = time.Since(st.ModTime())
 				}
 				keep = age < time.Hour
+			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"+cacheentry.Gz):
+				keep = exists(filepath.Join(ix.P.KBRoot, strings.TrimSuffix(childRel, ".txt"+cacheentry.Gz)))
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
 				keep = exists(filepath.Join(ix.P.KBRoot, childRel[:len(childRel)-4]))
+				if keep {
+					// A cache written before entries were gzipped shrinks
+					// the first time it is tidied.
+					cacheentry.Compress(abs)
+				}
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

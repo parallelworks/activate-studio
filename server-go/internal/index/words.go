@@ -16,6 +16,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
@@ -285,8 +286,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		}
 		if !isText && extract.ImageSuffixes[suffix] && !o.ImagesUseful {
 			// Passed by unless its entry is current: nothing here reads it.
-			cst, err := os.Stat(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name()))))
-			if err != nil || cst.ModTime().Before(st.ModTime()) {
+			cm, _, _, err := cacheentry.Stat(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name()))))
+			if err != nil || cm.Before(st.ModTime()) {
 				continue
 			}
 		}
@@ -409,7 +410,7 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		}
 		return pytext.ReadText(b, extract.MaxText), true
 	}
-	b, err := os.ReadFile(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
+	b, err := cacheentry.Read(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
 	if err != nil {
 		return "", false
 	}

@@ -987,6 +987,8 @@ async function pruneCache(cacheRoot: string, kind: '.txt' | '.pdf' | '.json'): P
         let age = 0
         try { age = Date.now() - (await fsp.stat(abs)).mtimeMs } catch { /* gone already */ }
         exists = age < 60 * 60_000
+      } else if (kind === '.txt' && e.name.endsWith('.txt.gz')) {
+        exists = fs.existsSync(path.join(KB_ROOT, childRel.slice(0, -7)))
       } else if (kind === '.txt' && e.name.endsWith('.txt')) {
         exists = fs.existsSync(path.join(KB_ROOT, childRel.slice(0, -4)))
       } else if (kind === '.pdf' && e.name.endsWith('.pdf')) {
