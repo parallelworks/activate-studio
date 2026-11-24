@@ -27,7 +27,7 @@ func TestWalkEntriesReadAsVrpentries(t *testing.T) {
 		if err != nil || res.Stderr != "" {
 			t.Fatalf("%q direct=%v: %v %s", w.Q, direct, err, res.Stderr)
 		}
-		return string(res.Stdout)
+		return withoutGateLines(string(res.Stdout))
 	}
 	check := func(label string) {
 		rows := 0
@@ -56,4 +56,16 @@ func TestWalkEntriesReadAsVrpentries(t *testing.T) {
 		t.Fatalf("not rolled up: %v %q", err, res.Stdout)
 	}
 	check("rolled up")
+}
+
+// withoutGateLines drops the empty line the files gate (-S) prints for each
+// folder it lets through; every reader of a walk skips them.
+func withoutGateLines(out string) string {
+	var b strings.Builder
+	for _, l := range strings.SplitAfter(out, "\n") {
+		if l != "\n" {
+			b.WriteString(l)
+		}
+	}
+	return b.String()
 }

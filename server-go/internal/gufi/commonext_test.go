@@ -150,7 +150,7 @@ func TestCommonExternalWalk(t *testing.T) {
 	}
 	lim.DirectEntries = true
 	direct, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: append(append([]string{"-n", "2", "-d", Delim}, OnePassStages("zanzibar", lim, []string{root}, vecs, nil)...), root)})
-	if err != nil || string(direct.Stdout) != string(out.Stdout) {
+	if err != nil || withoutGateLines(string(direct.Stdout)) != string(out.Stdout) {
 		t.Errorf("reading the entries itself: %v %s\nwant\n%s\ngot\n%s", err, direct.Stderr, out.Stdout, direct.Stdout)
 	}
 }
