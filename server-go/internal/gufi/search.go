@@ -287,8 +287,13 @@ func ftsFromOver(entries, expr string) string {
 // joins every summary and entry column through two nested views and a
 // UNION, and preparing it in each folder took longer than the search
 // itself. It needs summary.isrolledup, which GUFI 0.8.0 added.
-const walkEntries = "(SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 " +
-	"UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode)"
+const walkEntries = "SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 " +
+	"UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode"
+
+// walkFiles is walkEntries as a TEMP view each walk thread makes once (-I).
+// gufi_query compiles every statement again in every folder; the view's
+// text is parsed once, where the subquery was parsed at each use.
+const walkFiles = "walk_files"
 
 // PassageChars is how much of a passage a search by meaning shows.
 const PassageChars = 200
@@ -695,7 +700,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	const rp = "rpath(sname, sroll)||'/'||name"
 	entries, named := "vrpentries", "vrpentries"
 	if lim.DirectEntries {
-		entries, named = walkEntries, walkEntries+" vrpentries"
+		entries, named = walkFiles, walkFiles+" vrpentries"
 	}
 	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
 	// Trimming in every folder costs a big tree more than the rows it drops,
@@ -759,6 +764,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
 	I := []string{"CREATE TABLE t (" + cols + ");"}
+	if lim.DirectEntries {
+		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+";")
+	}
 	if len(vecs) > 0 {
 		vals := make([]string, len(vecs))
 		for i, v := range vecs {
@@ -778,7 +786,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// with no files of its own or rolled up skips -E (-a 0 runs -E only
 	// when -S returns a row; the row prints as an empty line).
 	if lim.DirectEntries {
-		out = append(out, "-a", "0", "-S", "SELECT '' WHERE EXISTS (SELECT 1 FROM "+walkEntries+");")
+		out = append(out, "-a", "0", "-S", "SELECT '' WHERE EXISTS (SELECT 1 FROM "+walkFiles+");")
 	} else {
 		out = append(out, "-a", "1")
 	}

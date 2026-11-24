@@ -190,8 +190,13 @@ const FTS_FROM = (expr: string, entries = 'vrpentries') => `FROM ${entries} INNE
  *  summary and entry column through two nested views and a UNION, and
  *  preparing it in each folder took longer than the search itself. It needs
  *  summary.isrolledup, which GUFI 0.8.0 added. */
-const WALK_ENTRIES = '(SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 ' +
-  'UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode)'
+const WALK_ENTRIES = 'SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 ' +
+  'UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode'
+
+/** WALK_ENTRIES as a TEMP view each walk thread makes once (-I): gufi_query
+ * compiles every statement again in every folder, and the view's text is
+ * parsed once, where the subquery was parsed at each use. */
+const WALK_FILES = 'walk_files'
 
 /** How much of a passage a search by meaning shows. */
 const PASSAGE_CHARS = 200
@@ -665,8 +670,8 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   if (nWhere === '0' && pWhere === '0' && !studioWords && !studioVecs && !external) return null
   const cols = 'k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT'
   const rp = `rpath(sname, sroll)||'/'||name`
-  const entries = lim.directEntries ? WALK_ENTRIES : 'vrpentries'
-  const named = lim.directEntries ? `${WALK_ENTRIES} vrpentries` : 'vrpentries'
+  const entries = lim.directEntries ? WALK_FILES : 'vrpentries'
+  const named = lim.directEntries ? `${WALK_FILES} vrpentries` : 'vrpentries'
   // What a thread keeps of each kind; the final step keeps vectors' own limit.
   const held = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors * 3} END`
   // gufi_query compiles every statement again in every directory, which on a
@@ -747,6 +752,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   }
   const cap = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors} END`
   const I = [`CREATE TABLE t (${cols});`]
+  if (lim.directEntries) I.push(`CREATE TEMP VIEW ${WALK_FILES} AS ${WALK_ENTRIES};`)
   if (vecs.length) I.push('CREATE TABLE qv (pat TEXT, qe BLOB);', `INSERT INTO qv VALUES ${vecs.map(v => `(${q(v.pattern)}, X'${v.hex}')`).join(', ')};`)
   if (!E.length) E.push('SELECT 1 WHERE 0;')
   return [
@@ -758,7 +764,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
     // most of a folder's cost, so in the tables the Studio knows a folder
     // with no files of its own or rolled up skips -E (-a 0 runs -E only
     // when -S returns a row; the row prints as an empty line).
-    ...(lim.directEntries ? ['-a', '0', '-S', `SELECT '' WHERE EXISTS (SELECT 1 FROM ${WALK_ENTRIES});`] : ['-a', '1']),
+    ...(lim.directEntries ? ['-a', '0', '-S', `SELECT '' WHERE EXISTS (SELECT 1 FROM ${WALK_FILES});`] : ['-a', '1']),
     '-E', E.join(' '),
     '-J', 'INSERT INTO agg SELECT * FROM t;',
     // Each file once per kind (its best row: several chunks of one file can
