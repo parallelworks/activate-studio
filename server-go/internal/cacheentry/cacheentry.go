@@ -7,6 +7,7 @@
 package cacheentry
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
@@ -40,6 +41,33 @@ var (
 	brReaders sync.Pool
 	gzReaders sync.Pool
 )
+
+// brReader decodes an entry fed to it inSlice bytes at a time. The decoder
+// hands back text only when its ring buffer fills or its input runs out,
+// and Write sizes the window to the entry, so given the whole file it
+// would decode the whole entry before returning the first byte: Head and
+// a passage read would pay for all of it.
+type brReader struct {
+	*brotli.Reader
+	in *bufio.Reader
+}
+
+const inSlice = 2 << 10
+
+func newBrReader() *brReader {
+	return &brReader{brotli.NewReader(nil), bufio.NewReaderSize(nil, 32<<10)}
+}
+
+func (r *brReader) reset(src io.Reader) {
+	r.in.Reset(src)
+	r.Reset(sliced{r.in})
+}
+
+type sliced struct{ r *bufio.Reader }
+
+func (s sliced) Read(p []byte) (int, error) {
+	return s.r.Read(p[:min(len(p), inSlice)])
+}
 
 type entry struct {
 	path string
@@ -77,13 +105,12 @@ func open(e entry) (io.Reader, func(), error) {
 	}
 	switch e.form {
 	case Br:
-		r, _ := brReaders.Get().(*brotli.Reader)
+		r, _ := brReaders.Get().(*brReader)
 		if r == nil {
-			r = brotli.NewReader(f)
-		} else {
-			r.Reset(f)
+			r = newBrReader()
 		}
-		return r, func() { r.Reset(nil); brReaders.Put(r); f.Close() }, nil
+		r.reset(f)
+		return r, func() { r.in.Reset(nil); r.Reset(nil); brReaders.Put(r); f.Close() }, nil
 	case Gz:
 		r, _ := gzReaders.Get().(*gzip.Reader)
 		if r == nil {

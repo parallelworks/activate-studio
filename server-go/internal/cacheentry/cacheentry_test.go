@@ -3,6 +3,9 @@ package cacheentry
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
+	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +190,37 @@ func TestEntries(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(dir, "*", "*.tmp"))
 	if more, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left)+len(more) != 0 {
 		t.Fatalf("temporary files left: %v %v", left, more)
+	}
+}
+
+func TestHeadDecodesOnlyTheStart(t *testing.T) {
+	var b strings.Builder
+	rng := rand.New(rand.NewPCG(1, 2))
+	for b.Len() < 400_000 {
+		fmt.Fprintf(&b, "w%d ", rng.IntN(50_000))
+	}
+	text := b.String()
+	name := filepath.Join(t.TempDir(), "big.pdf.txt")
+	if err := Write(name, text); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := Head(name, 1000); err != nil || string(h) != text[:1000] {
+		t.Fatalf("head %q %v", h, err)
+	}
+	// The decoder returns text only when its input runs out or its ring
+	// buffer, as big as the entry, fills: handed the whole file it would
+	// decode all of it before the first byte.
+	z, err := os.ReadFile(name + Br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := bytes.NewReader(z)
+	r := newBrReader()
+	r.reset(src)
+	if _, err := io.ReadFull(r, make([]byte, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	if used := len(z) - src.Len() - r.in.Buffered(); used > 2*inSlice {
+		t.Fatalf("decoded %d of %d bytes for 1000 of text", used, len(z))
 	}
 }
