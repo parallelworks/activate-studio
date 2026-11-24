@@ -67,14 +67,12 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 					age = time.Since(st.ModTime())
 				}
 				keep = age < time.Hour
-			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"+cacheentry.Gz):
-				keep = exists(filepath.Join(ix.P.KBRoot, strings.TrimSuffix(childRel, ".txt"+cacheentry.Gz)))
-			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
-				keep = exists(filepath.Join(ix.P.KBRoot, childRel[:len(childRel)-4]))
+			case kind == ".txt" && strings.HasSuffix(cacheentry.Name(e.Name()), ".txt"):
+				keep = exists(filepath.Join(ix.P.KBRoot, strings.TrimSuffix(cacheentry.Name(childRel), ".txt")))
 				if keep {
-					// A cache written before entries were gzipped shrinks
-					// the first time it is tidied.
-					cacheentry.Compress(abs)
+					// An entry written plain or gzipped shrinks the first
+					// time the cache is tidied.
+					cacheentry.Compress(cacheentry.Name(abs))
 				}
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))

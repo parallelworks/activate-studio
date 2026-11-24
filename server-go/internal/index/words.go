@@ -286,7 +286,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		}
 		if !isText && extract.ImageSuffixes[suffix] && !o.ImagesUseful {
 			// Passed by unless its entry is current: nothing here reads it.
-			cm, _, _, err := cacheentry.Stat(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name()))))
+			cm, _, _, err := cacheentry.Stat(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name()))), 0)
 			if err != nil || cm.Before(st.ModTime()) {
 				continue
 			}

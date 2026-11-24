@@ -874,7 +874,7 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 		t.Fatalf("%s: %v %v, want 0600", f, st.Mode().Perm(), err)
 	}
 	os.Chmod(f, 0o644)
-	if ok, _, _ := fresh(f, time.Time{}); !ok {
+	if ok, _, _ := fresh(f, time.Time{}, 1<<20); !ok {
 		t.Fatal("entry not fresh")
 	}
 }
@@ -900,10 +900,10 @@ func TestHandOutOrderBiggestFirst(t *testing.T) {
 	}
 }
 
-// Entries are written gzipped beside their plain name, and a pass that
-// reuses a plain entry from an older cache gzips it, keeping its time, so
-// it stays current.
-func TestEntriesAreGzipped(t *testing.T) {
+// Entries are written compressed beside their plain name, and a pass that
+// reuses a plain entry from an older cache compresses it, keeping its
+// time, so it stays current.
+func TestEntriesAreCompressed(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(kb, "a.docx"), docx(t, "Hello", "World"))
 	put(t, filepath.Join(kb, "b.docx"), docx(t, "Old", "cache"))
@@ -914,7 +914,7 @@ func TestEntriesAreGzipped(t *testing.T) {
 	if _, err := os.Stat(CacheFile(cache, "a.docx")); err == nil {
 		t.Fatal("an entry was written plain")
 	}
-	if _, err := os.Stat(CacheFile(cache, "a.docx") + cacheentry.Gz); err != nil {
+	if _, err := os.Stat(CacheFile(cache, "a.docx") + cacheentry.Br); err != nil {
 		t.Fatal(err)
 	}
 	r := x.Update(context.Background(), filepath.Join(kb, "b.docx"), "b.docx", cache)
@@ -932,8 +932,8 @@ func TestEntriesAreGzipped(t *testing.T) {
 	if _, err := os.Stat(CacheFile(cache, "b.docx")); err == nil {
 		t.Fatal("a reused plain entry stayed plain")
 	}
-	if m, size, _, _ := cacheentry.Stat(CacheFile(cache, "b.docx")); !m.Equal(later) || size != int64(len(plain)) {
-		t.Fatalf("gzipping changed the entry: %v %d, want %v %d", m, size, later, len(plain))
+	if m, size, _, _ := cacheentry.Stat(CacheFile(cache, "b.docx"), 1<<20); !m.Equal(later) || size != int64(len(plain)) {
+		t.Fatalf("compressing changed the entry: %v %d, want %v %d", m, size, later, len(plain))
 	}
 	if got := read(t, CacheFile(cache, "b.docx")); got != string(plain) {
 		t.Fatalf("entry %q", got)

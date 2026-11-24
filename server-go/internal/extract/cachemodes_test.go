@@ -37,7 +37,7 @@ func TestOpenCacheFoldersAreClosed(t *testing.T) {
 	for _, d := range []string{root, filepath.Dir(old), filepath.Dir(newer)} {
 		os.Chmod(d, 0o755)
 	}
-	if _, _, exists := fresh(old, time.Time{}); !exists {
+	if ok, _, _ := fresh(old, time.Time{}, 1<<20); !ok {
 		t.Fatal("entry not found")
 	}
 	if p := perm(t, filepath.Dir(old)); p != 0o700 {

@@ -109,8 +109,9 @@ func (f *Files) moveCaches(from, to string) {
 		os.MkdirAll(filepath.Dir(b), 0o777)
 		os.Rename(a, b)
 	}
-	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
-	mv(f.Roots.ExtractPath(from)+cacheentry.Gz, f.Roots.ExtractPath(to)+cacheentry.Gz)
+	for _, s := range cacheentry.Forms {
+		mv(f.Roots.ExtractPath(from)+s, f.Roots.ExtractPath(to)+s)
+	}
 	ff, fp := f.Previews.PreviewPaths(from)
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)

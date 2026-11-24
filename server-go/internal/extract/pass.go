@@ -83,15 +83,19 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	// enrich.py's step: a current entry is kept (and a thin PDF's pages
 	// read again by OCR), anything else is read here.
-	ok, size, plain := fresh(cache, mtime)
+	thin := int64(0)
+	if Suffix(name) == ".pdf" && x.ocr {
+		thin = ocrTextCeiling * 4
+	}
+	ok, size, current := fresh(cache, mtime, thin)
 	if ok {
 		if r.Action == "" {
 			r.Action = Reused
 		}
-		if plain {
+		if !current {
 			cacheentry.Compress(cache)
 		}
-		if x.rechecks(name, size) {
+		if thin > 0 && size < thin {
 			x.recheck(ctx, src, cache)
 		}
 		return r
@@ -136,9 +140,15 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 
 // updateDownmark is preextract.ts's step for one document.
 func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime time.Time, r *FileResult) {
-	if x.downmarkCurrent(cache, mtime) {
-		r.Action = Reused
-		return
+	if ok, size, _ := fresh(cache, mtime, 1); ok && size > 0 {
+		// Current, and written by this converter: nothing to redo. A
+		// version mismatch reconverts this one file, which is what makes
+		// an upgrade reach a deployment that only ever indexes subtrees.
+		was := EntryVersion(cache)
+		if was == x.version || (was == x.version+noOCR && !x.ocr) {
+			r.Action = Reused
+			return
+		}
 	}
 	entry, warnings, err := x.Downmark(ctx, src)
 	r.Warnings = len(warnings)
@@ -166,24 +176,10 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime
 	r.Action, r.Converted, r.Err = Written, true, nil
 }
 
-// downmarkCurrent reports whether an entry is current and written by this
-// converter: nothing to redo. A version mismatch reconverts this one file,
-// which is what makes an upgrade reach a deployment that only ever indexes
-// subtrees.
-func (x *Extractor) downmarkCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
-	return ok && size > 0 && x.ownEntry(cache)
-}
-
 // ownEntry reports whether this converter wrote an entry.
 func (x *Extractor) ownEntry(cache string) bool {
 	was := EntryVersion(cache)
 	return was == x.version || (was == x.version+noOCR && !x.ocr)
-}
-
-// rechecks reports whether Update reads a current entry of this size again.
-func (x *Extractor) rechecks(name string, size int64) bool {
-	return Suffix(name) == ".pdf" && x.ocr && size < ocrTextCeiling*4
 }
 
 // recheck reads a current PDF entry whose text is thin for its page count
@@ -262,9 +258,18 @@ func (x *Extractor) native(src string) string {
 }
 
 func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime time.Time, r FileResult) FileResult {
-	ok, _, plain := fresh(cache, mtime)
-	if ok && x.imageCurrent(cache, mtime) {
-		if plain {
+	var atMost int64
+	if x.opt.Vision.Model != "" {
+		atMost = 1
+	}
+	ok, size, current := fresh(cache, mtime, atMost)
+	if ok && x.opt.Vision.Model != "" {
+		// An empty entry while a vision model is configured was written
+		// by a failed request or before captions were switched on.
+		ok = size > 0
+	}
+	if ok {
+		if !current {
 			cacheentry.Compress(cache)
 		}
 		r.Action = Reused
@@ -298,7 +303,11 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime ti
 
 // imageCurrent reports whether an image's entry is kept.
 func (x *Extractor) imageCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
+	var atMost int64
+	if x.opt.Vision.Model != "" {
+		atMost = 1
+	}
+	ok, size, _ := fresh(cache, mtime, atMost)
 	// An empty entry while a vision model is configured was written by a
 	// failed request or before captions were switched on.
 	return ok && (x.opt.Vision.Model == "" || size > 0)
@@ -333,7 +342,8 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	if LockFile(name) {
 		return nil, true
 	}
-	ok, size, _ := fresh(cache, mtime)
+	atMost := int64(1) << 20
+	ok, size, _ := fresh(cache, mtime, atMost)
 	downmark := kind == KindDownmark
 	if !ok || downmark && size == 0 {
 		return nil, false
@@ -343,15 +353,19 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 
 // thinAgain reports whether Update reads a current entry with OCR again.
 func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
-	if !x.rechecks(k.name, k.size) {
+	thin := int64(0)
+	if Suffix(k.name) == ".pdf" && x.ocr {
+		thin = ocrTextCeiling * 4
+	}
+	if !(thin > 0 && k.size < thin) {
 		return false
 	}
 	b, err := cacheentry.Read(k.cache)
 	if err != nil {
 		return true
 	}
-	_, thin := x.thinText(ctx, k.src, pytext.ReadText(b, MaxText))
-	return thin
+	_, isThin := x.thinText(ctx, k.src, pytext.ReadText(b, MaxText))
+	return isThin
 }
 
 // SkipDirs are the folder names a pass does not enter: enrich.py's

@@ -12,7 +12,7 @@ import (
 )
 
 // The extract cache holds one entry per document, <cache>/<rel>.txt, the
-// text of <kb>/<rel>, kept gzipped in <rel>.txt.gz (cacheentry). An entry
+// text of <kb>/<rel>, kept compressed beside that name (cacheentry). An entry
 // is current when it is at least as new as its source. An entry downmark
 // wrote names it on its first line,
 //
@@ -89,9 +89,10 @@ func CacheFile(cacheRoot, rel string) string {
 func writeEntry(file, text string) error { return cacheentry.Write(file, text) }
 
 // fresh reports whether an entry is at least as new as its source, with
-// the size of its text and whether it is still a plain file.
-func fresh(file string, src time.Time) (ok bool, size int64, plain bool) {
-	mtime, size, zipped, err := cacheentry.Stat(file)
+// the size of its text (counted up to atMost: cacheentry.Stat) and whether
+// it is in the form cacheentry writes.
+func fresh(file string, src time.Time, atMost int64) (ok bool, size int64, current bool) {
+	mtime, size, current, err := cacheentry.Stat(file, atMost)
 	if err != nil {
 		return false, 0, false
 	}
@@ -102,7 +103,7 @@ func fresh(file string, src time.Time) (ok bool, size int64, plain bool) {
 		os.Chmod(file, st.Mode().Perm()&0o700)
 	}
 	closeDir(filepath.Dir(file))
-	return !mtime.Before(src), size, !zipped
+	return !mtime.Before(src), size, current
 }
 
 // closeDir closes a cache folder an earlier version made 0755: its listing

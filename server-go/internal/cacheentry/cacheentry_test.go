@@ -1,6 +1,8 @@
 package cacheentry
 
 import (
+	"bytes"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,15 +24,23 @@ func TestEntries(t *testing.T) {
 	if _, err := os.Stat(name); err == nil {
 		t.Fatal("the plain name was written")
 	}
-	zst, err := os.Stat(name + Gz)
-	if err != nil || zst.Size() >= int64(len(text))/4 || zst.Mode().Perm() != 0o600 { // CreateTemp makes it 0600, as enrich.py writes plain entries
-		t.Fatalf("gzipped entry %v %v", zst, err)
+	zst, err := os.Stat(name + Br)
+	if err != nil || zst.Size() >= int64(len(text))/4 || zst.Mode().Perm() != 0o600 {
+		t.Fatalf("brotli entry %v %v", zst, err)
 	}
 	if b, err := Read(name); err != nil || string(b) != text {
 		t.Fatalf("read back %d bytes, %v", len(b), err)
 	}
-	if mtime, size, zipped, err := Stat(name); err != nil || size != int64(len(text)) || !mtime.Equal(zst.ModTime()) || !zipped {
-		t.Fatalf("stat %v %d %v %v", mtime, size, zipped, err)
+	if mtime, size, current, err := Stat(name, 1<<20); err != nil || size != int64(len(text)) || !mtime.Equal(zst.ModTime()) || !current {
+		t.Fatalf("stat %v %d %v %v", mtime, size, current, err)
+	}
+	// Brotli records no size, so a brotli entry's is counted only as far
+	// as the caller asks.
+	if _, size, _, _ := Stat(name, 300); size != 300 {
+		t.Fatalf("stat up to 300: %d", size)
+	}
+	if mtime, size, current, err := Stat(name, 0); err != nil || size != 0 || !mtime.Equal(zst.ModTime()) || !current {
+		t.Fatalf("stat for the time only: %v %d %v %v", mtime, size, current, err)
 	}
 	if h, err := Head(name, 200); err != nil || string(h) != text[:200] {
 		t.Fatalf("head %q %v", h, err)
@@ -48,20 +58,20 @@ func TestEntries(t *testing.T) {
 	if b, _ := Read(plain); string(b) != "plain text\r\n" {
 		t.Fatalf("plain entry %q", b)
 	}
-	if m, size, zipped, _ := Stat(plain); size != 12 || !m.Equal(old) || zipped {
-		t.Fatalf("plain stat %v %d %v", m, size, zipped)
+	if m, size, current, _ := Stat(plain, 0); size != 12 || !m.Equal(old) || current {
+		t.Fatalf("plain stat %v %d %v", m, size, current)
 	}
 	if err := Compress(plain); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(plain); err == nil {
-		t.Fatal("the plain entry stayed beside its gzipped form")
+		t.Fatal("the plain entry stayed beside its compressed form")
 	}
 	if b, _ := Read(plain); string(b) != "plain text\r\n" {
 		t.Fatalf("compressed entry %q", b)
 	}
-	if m, size, zipped, _ := Stat(plain); size != 12 || !m.Equal(old) || !zipped {
-		t.Fatalf("compressing changed the entry's time or size: %v %d %v", m, size, zipped)
+	if m, size, current, _ := Stat(plain, 1<<20); size != 12 || !m.Equal(old) || !current {
+		t.Fatalf("compressing changed the entry's time or size: %v %d %v", m, size, current)
 	}
 	if err := Compress(plain); err != nil {
 		t.Fatal(err)
@@ -72,19 +82,80 @@ func TestEntries(t *testing.T) {
 	}
 	os.Chtimes(plain, old, old)
 	if b, _ := Read(plain); string(b) != "newer plain" {
-		t.Fatalf("a plain entry as old as the gzipped one: %q", b)
+		t.Fatalf("a plain entry as old as the compressed one: %q", b)
 	}
 	os.Chtimes(plain, old.Add(-time.Hour), old.Add(-time.Hour))
 	if b, _ := Read(plain); string(b) != "plain text\r\n" {
 		t.Fatalf("an older plain entry: %q", b)
 	}
 
+	// A gzipped entry, as an earlier build wrote it, reads as it is, takes
+	// its size from its trailer, and is rewritten as brotli with its time
+	// kept; a compressed form newer than the other wins.
+	zipped := filepath.Join(dir, "d.pdf.txt")
+	var zb bytes.Buffer
+	zw := gzip.NewWriter(&zb)
+	zw.Write([]byte("gzipped text"))
+	zw.Close()
+	os.WriteFile(zipped+Gz, zb.Bytes(), 0o644)
+	os.Chtimes(zipped+Gz, old, old)
+	if b, err := Read(zipped); err != nil || string(b) != "gzipped text" {
+		t.Fatalf("gzipped entry %q %v", b, err)
+	}
+	if h, err := Head(zipped, 7); err != nil || string(h) != "gzipped" {
+		t.Fatalf("gzipped head %q %v", h, err)
+	}
+	if m, size, current, _ := Stat(zipped, 0); size != 12 || !m.Equal(old) || current {
+		t.Fatalf("gzipped stat %v %d %v", m, size, current)
+	}
+	if err := Compress(zipped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(zipped + Gz); err == nil {
+		t.Fatal("the gzipped form stayed beside its brotli form")
+	}
+	if m, size, current, _ := Stat(zipped, 1<<20); size != 12 || !m.Equal(old) || !current {
+		t.Fatalf("rewriting changed the entry's time or size: %v %d %v", m, size, current)
+	}
+	zb.Reset()
+	zw.Reset(&zb)
+	zw.Write([]byte("newer gzip"))
+	zw.Close()
+	os.WriteFile(zipped+Gz, zb.Bytes(), 0o644)
+	if b, _ := Read(zipped); string(b) != "newer gzip" {
+		t.Fatalf("a newer gzipped form: %q", b)
+	}
+	os.Remove(zipped + Gz)
+
+	// A corrupt entry fails to read, and the readers it used still read
+	// the next entry; a large entry reads whole between small ones.
+	bad := filepath.Join(dir, "e.pdf.txt")
+	os.WriteFile(bad+Br, []byte("not brotli at all, not at all"), 0o644)
+	if _, err := Read(bad); err == nil {
+		t.Fatal("read a corrupt entry")
+	}
+	big := filepath.Join(dir, "f.pdf.txt")
+	large := strings.Repeat("A long document, line after line, 0123456789.\n", 32000)
+	if err := Write(big, large); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{name, big, plain, big, zipped} {
+		b, err := Read(n)
+		if err != nil {
+			t.Fatalf("%s after a corrupt entry: %v", filepath.Base(n), err)
+		}
+		if n == big && string(b) != large {
+			t.Fatalf("large entry: %d bytes of %d", len(b), len(large))
+		}
+	}
+	os.Remove(bad + Br)
+
 	// An empty entry (an image with no text) has no size.
 	empty := filepath.Join(dir, "c.png.txt")
 	if err := Write(empty, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, size, _, err := Stat(empty); err != nil || size != 0 {
+	if _, size, _, err := Stat(empty, 1<<20); err != nil || size != 0 {
 		t.Fatalf("empty entry: %d %v", size, err)
 	}
 	if b, err := Read(empty); err != nil || len(b) != 0 {
@@ -100,8 +171,8 @@ func TestEntries(t *testing.T) {
 	if _, err := os.Stat(to); err != nil {
 		t.Fatal("the plain form was not moved")
 	}
-	if _, err := os.Stat(to + Gz); err != nil {
-		t.Fatal("the gzipped form was not moved")
+	if _, err := os.Stat(to + Br); err != nil {
+		t.Fatal("the compressed form was not moved")
 	}
 	Remove(to)
 	if Exists(to) {
@@ -110,7 +181,7 @@ func TestEntries(t *testing.T) {
 	if _, err := Read(to); err == nil {
 		t.Fatal("read a removed entry")
 	}
-	if _, _, _, err := Stat(to); err == nil {
+	if _, _, _, err := Stat(to, 0); err == nil {
 		t.Fatal("stat a removed entry")
 	}
 	left, _ := filepath.Glob(filepath.Join(dir, "*", "*.tmp"))

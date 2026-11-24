@@ -60,7 +60,7 @@ func entries(t *testing.T, cache string) []string {
 	t.Helper()
 	var got []string
 	filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
-		p = strings.TrimSuffix(p, cacheentry.Gz)
+		p = cacheentry.Name(p)
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".txt") {
 			rel, _ := filepath.Rel(cache, p)
 			got = append(got, filepath.ToSlash(rel))

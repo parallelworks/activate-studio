@@ -30,6 +30,7 @@ say how far it has got, for the server's progress bar.
 """
 import argparse
 import gzip
+import io
 import json
 import os
 import shutil
@@ -40,6 +41,11 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+try:
+    import brotli  # optional: the Go server's brotli cache entries
+except ImportError:
+    brotli = None
 
 EXCLUDE_DIRS = {
     '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build',
@@ -703,23 +709,37 @@ def private_dir(d: Path) -> None:
 
 
 def cache_entry(cache_file: Path):
-    """The file holding a cache entry, as (path, stat, gzipped), or None.
-    The Go server keeps an entry's text gzipped in <entry>.gz; the plain
-    entry is the entry unless that is newer, as the server reads it."""
-    zipped = Path(str(cache_file) + '.gz')
-    try:
-        zst = zipped.stat()
-    except OSError:
-        zst = None
+    """The file holding a cache entry, as (path, stat, form), or None. The
+    Go server keeps an entry's text brotli-compressed in <entry>.br (an
+    earlier one gzipped it in <entry>.gz); the plain entry is the entry
+    unless a compressed one is newer, and of two compressed ones the newer,
+    as the server reads them. Without the brotli module an entry whose
+    brotli form is the one to read is missing, so it is extracted again."""
+    found = None
+    for suffix in ('.br', '.gz'):
+        path = Path(str(cache_file) + suffix)
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if found is None or st.st_mtime > found[1].st_mtime:
+            found = path, st, suffix
     try:
         pst = cache_file.stat()
     except OSError:
         pst = None
-    if zst is not None and (pst is None or zst.st_mtime > pst.st_mtime):
-        return zipped, zst, True
+    if found is not None and (pst is None or found[1].st_mtime > pst.st_mtime):
+        return found if found[2] != '.br' or brotli is not None else None
     if pst is not None:
-        return cache_file, pst, False
+        return cache_file, pst, ''
     return None
+
+
+def _cache_text(path: Path, form: str) -> str:
+    if form == '.br':
+        return io.TextIOWrapper(io.BytesIO(brotli.decompress(path.read_bytes())), errors='replace').read()
+    with gzip.open(path, 'rt', errors='replace') as fh:
+        return fh.read()
 
 
 def cache_read(cache_file: Path) -> str:
@@ -727,22 +747,24 @@ def cache_read(cache_file: Path) -> str:
     found = cache_entry(cache_file)
     if found is None:
         raise FileNotFoundError(cache_file)
-    path, _, zipped = found
-    if zipped:
-        with gzip.open(path, 'rt', errors='replace') as fh:
-            return fh.read()
+    path, _, form = found
+    if form:
+        return _cache_text(path, form)
     return path.read_text(errors='replace')
 
 
 def cache_stat(cache_file: Path) -> tuple:
     """(mtime, size of its text) of a cache entry, a gzipped one's size from
-    its trailer; FileNotFoundError when there is none."""
+    its trailer, a brotli one's by decoding it (brotli records no size);
+    FileNotFoundError when there is none."""
     found = cache_entry(cache_file)
     if found is None:
         raise FileNotFoundError(cache_file)
-    path, st, zipped = found
-    if not zipped:
+    path, st, form = found
+    if not form:
         return st.st_mtime, st.st_size
+    if form == '.br':
+        return st.st_mtime, len(brotli.decompress(path.read_bytes()))
     if st.st_size < 18:
         return st.st_mtime, 0
     with open(path, 'rb') as fh:

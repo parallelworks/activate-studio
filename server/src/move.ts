@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { EXCLUDE_DIRS } from './config.js'
-import { GZ } from './cacheEntry.js'
+import { FORMS } from './cacheEntry.js'
 import { KbError, extractPath, moveCacheEntry, resolveKb } from './kb.js'
 import { incrementalIndexDir, indexRootDb } from './indexing.js'
 import { modelCachePath } from './model.js'
@@ -62,8 +62,7 @@ export async function movePaths(
       if (await fsp.stat(targetAbs).then(() => true, () => false)) throw new KbError(409, 'name already exists there')
       await fsp.rename(abs, targetAbs)
       if (st.isFile()) {
-        await moveCacheEntry(extractPath(cleaned), extractPath(targetRel))
-        await moveCacheEntry(extractPath(cleaned) + GZ, extractPath(targetRel) + GZ)
+        for (const s of FORMS) await moveCacheEntry(extractPath(cleaned) + s, extractPath(targetRel) + s)
         const from = pdfPreviewPaths(cleaned)
         const to = pdfPreviewPaths(targetRel)
         await moveCacheEntry(from.file, to.file)
@@ -107,8 +106,7 @@ export async function renamePath(rel: string, nameRaw: string): Promise<MoveOutc
   if (await fsp.stat(targetAbs).then(() => true, () => false)) throw new KbError(409, 'name already exists here')
   await fsp.rename(abs, targetAbs)
   if (st.isFile()) {
-    await moveCacheEntry(extractPath(cleaned), extractPath(targetRel))
-    await moveCacheEntry(extractPath(cleaned) + GZ, extractPath(targetRel) + GZ)
+    for (const s of FORMS) await moveCacheEntry(extractPath(cleaned) + s, extractPath(targetRel) + s)
     const from = pdfPreviewPaths(cleaned)
     const to = pdfPreviewPaths(targetRel)
     await moveCacheEntry(from.file, to.file)

@@ -1,8 +1,9 @@
-// Package cacheentry keeps extract cache entries gzipped. An entry is named
-// as before, <rel>.txt, and its text lives in <rel>.txt.gz beside that name,
-// so a reader that knows only the plain name sees a miss and extracts again
-// rather than reading compressed bytes as text. A plain entry, from a cache
-// written before or by a reader that writes plain text, is still read.
+// Package cacheentry keeps extract cache entries compressed. An entry is
+// named as before, <rel>.txt, and its text lives brotli-compressed in
+// <rel>.txt.br beside that name, so a reader that knows only the plain name
+// sees a miss and extracts again rather than reading compressed bytes as
+// text. A plain entry (a cache written before, or by a reader that writes
+// plain text) and a gzipped one (<rel>.txt.gz) are still read.
 package cacheentry
 
 import (
@@ -12,71 +13,125 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math/bits"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
 
-// Gz is the suffix the gzipped form adds to an entry's plain name.
-const Gz = ".gz"
+// Br and Gz are the suffixes the compressed forms add to an entry's plain
+// name; Write writes Br.
+const (
+	Br = ".br"
+	Gz = ".gz"
+)
 
-var writers = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression); return w }}
+// Forms are the suffixes an entry's files can carry.
+var Forms = []string{Br, Gz, ""}
 
-// find is the file holding name's entry: the plain one, unless only the
-// gzipped one exists or it is newer. Write leaves no plain entry behind, so
-// one beside a gzipped entry was written after it, by a reader that writes
-// plain text, even when a coarse clock gives both the same time.
-func find(name string) (path string, st fs.FileInfo, zipped bool, err error) {
-	zst, zerr := os.Stat(name + Gz)
+// quality is the brotli level entries are written at.
+const quality = 5
+
+var (
+	brReaders sync.Pool
+	gzReaders sync.Pool
+)
+
+type entry struct {
+	path string
+	st   fs.FileInfo
+	form string
+}
+
+// find is the file holding name's entry: the newer compressed form (Br on
+// a tie), unless a plain entry is at least as new. Write leaves no other
+// form behind, so a plain entry beside a compressed one was written after
+// it, by a reader that writes plain text, even when a coarse clock gives
+// both the same time.
+func find(name string) (entry, error) {
+	var z entry
+	for _, s := range []string{Br, Gz} {
+		if st, err := os.Stat(name + s); err == nil && (z.st == nil || st.ModTime().After(z.st.ModTime())) {
+			z = entry{name + s, st, s}
+		}
+	}
 	pst, perr := os.Stat(name)
 	switch {
-	case zerr == nil && (perr != nil || zst.ModTime().After(pst.ModTime())):
-		return name + Gz, zst, true, nil
+	case z.st != nil && (perr != nil || z.st.ModTime().After(pst.ModTime())):
+		return z, nil
 	case perr == nil:
-		return name, pst, false, nil
+		return entry{name, pst, ""}, nil
 	}
-	return "", nil, false, perr
+	return entry{}, perr
+}
+
+// open is a reader of e's text and the function that ends it.
+func open(e entry) (io.Reader, func(), error) {
+	f, err := os.Open(e.path)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch e.form {
+	case Br:
+		r, _ := brReaders.Get().(*brotli.Reader)
+		if r == nil {
+			r = brotli.NewReader(f)
+		} else {
+			r.Reset(f)
+		}
+		return r, func() { r.Reset(nil); brReaders.Put(r); f.Close() }, nil
+	case Gz:
+		r, _ := gzReaders.Get().(*gzip.Reader)
+		if r == nil {
+			r, err = gzip.NewReader(f)
+		} else {
+			err = r.Reset(f)
+		}
+		if err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+		return r, func() { gzReaders.Put(r); f.Close() }, nil
+	}
+	return f, func() { f.Close() }, nil
+}
+
+func read(e entry) ([]byte, error) {
+	if e.form == "" {
+		return os.ReadFile(e.path)
+	}
+	r, done, err := open(e)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return io.ReadAll(r)
 }
 
 // Read is name's entry, its text as written.
 func Read(name string) ([]byte, error) {
-	path, _, zipped, err := find(name)
+	e, err := find(name)
 	if err != nil {
 		return nil, err
 	}
-	if !zipped {
-		return os.ReadFile(path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	r, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	return io.ReadAll(r)
+	return read(e)
 }
 
 // Head is up to n bytes from the start of name's entry.
 func Head(name string, n int) ([]byte, error) {
-	path, _, zipped, err := find(name)
+	e, err := find(name)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	r, done, err := open(e)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	var r io.Reader = f
-	if zipped {
-		if r, err = gzip.NewReader(f); err != nil {
-			return nil, err
-		}
-	}
+	defer done()
 	b := make([]byte, n)
 	k, err := io.ReadFull(r, b)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -85,35 +140,67 @@ func Head(name string, n int) ([]byte, error) {
 	return b[:k], nil
 }
 
-// Stat is name's entry's modification time, the size of its text, as a
-// plain entry's file size was (a gzipped entry's from its trailer), and
-// whether it is gzipped.
-func Stat(name string) (mtime time.Time, size int64, zipped bool, err error) {
-	path, st, zipped, err := find(name)
+// Stat is name's entry's modification time; the size of its text, as a
+// plain entry's file size was, except that a brotli entry's, which brotli
+// does not record, is counted by decoding at most atMost bytes (0 when
+// only the time is wanted); and whether the entry is in the form Write
+// writes.
+func Stat(name string, atMost int64) (mtime time.Time, size int64, current bool, err error) {
+	e, err := find(name)
 	if err != nil {
 		return time.Time{}, 0, false, err
 	}
-	if !zipped {
-		return st.ModTime(), st.Size(), false, nil
+	mtime = e.st.ModTime()
+	switch e.form {
+	case "":
+		return mtime, e.st.Size(), false, nil
+	case Gz:
+		size, err = gzSize(e)
+		return mtime, size, false, err
 	}
-	if st.Size() < 18 {
-		return st.ModTime(), 0, true, nil
+	if atMost <= 0 {
+		return mtime, 0, true, nil
 	}
-	f, err := os.Open(path)
+	r, done, err := open(e)
 	if err != nil {
 		return time.Time{}, 0, false, err
+	}
+	defer done()
+	size, err = io.Copy(io.Discard, io.LimitReader(r, atMost))
+	return mtime, size, true, err
+}
+
+// gzSize is a gzipped entry's text size, from its trailer.
+func gzSize(e entry) (int64, error) {
+	if e.st.Size() < 18 {
+		return 0, nil
+	}
+	f, err := os.Open(e.path)
+	if err != nil {
+		return 0, err
 	}
 	defer f.Close()
 	var t [4]byte
-	if _, err := f.ReadAt(t[:], st.Size()-4); err != nil {
-		return time.Time{}, 0, false, err
+	if _, err := f.ReadAt(t[:], e.st.Size()-4); err != nil {
+		return 0, err
 	}
-	return st.ModTime(), int64(binary.LittleEndian.Uint32(t[:])), true, nil
+	return int64(binary.LittleEndian.Uint32(t[:])), nil
 }
 
-// Exists reports whether name has an entry in either form.
+// Name is the entry a file of the cache belongs to: file without the
+// suffix of a compressed form.
+func Name(file string) string {
+	for _, s := range []string{Br, Gz} {
+		if strings.HasSuffix(file, s) {
+			return strings.TrimSuffix(file, s)
+		}
+	}
+	return file
+}
+
+// Exists reports whether name has an entry in any form.
 func Exists(name string) bool {
-	_, _, _, err := find(name)
+	_, err := find(name)
 	return err == nil
 }
 
@@ -121,26 +208,32 @@ func Exists(name string) bool {
 // the same directory renamed into place, so a pass stopped part way never
 // leaves half an entry that a later pass would take as current. The
 // temporary name ends in .tmp, which the server's cache prune sweeps when
-// a killed pass leaves one behind. A plain entry it replaces is removed.
+// a killed pass leaves one behind. Entries in other forms are removed.
 func Write(name, text string) error {
 	var buf bytes.Buffer
-	w := writers.Get().(*gzip.Writer)
-	w.Reset(&buf)
+	w := brotli.NewWriterOptions(&buf, brotli.WriterOptions{Quality: quality, LGWin: window(len(text))})
 	_, err := io.WriteString(w, text)
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
-	writers.Put(w)
 	if err != nil {
 		return err
 	}
-	if err := writeFile(name+Gz, buf.Bytes()); err != nil {
+	if err := writeFile(name+Br, buf.Bytes()); err != nil {
 		return err
 	}
-	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	for _, s := range []string{Gz, ""} {
+		if err := os.Remove(name + s); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
+}
+
+// window is the smallest brotli window that holds n bytes, so a reader's
+// ring buffer is the entry's size rather than brotli's default 4 MB.
+func window(n int) int {
+	return min(max(bits.Len(uint(n+16)), 10), 24)
 }
 
 func writeFile(file string, b []byte) error {
@@ -169,32 +262,34 @@ func writeFile(file string, b []byte) error {
 	return werr
 }
 
-// Compress gzips name's entry where it is still a plain file, keeping its
-// modification time, which is what says the entry is current.
+// Compress rewrites name's entry in the form Write writes where it is in
+// another, keeping its modification time, which is what says the entry is
+// current.
 func Compress(name string) error {
-	path, st, zipped, err := find(name)
-	if err != nil || zipped {
+	e, err := find(name)
+	if err != nil || e.form == Br {
 		return err
 	}
-	text, err := os.ReadFile(path)
+	text, err := read(e)
 	if err != nil {
 		return err
 	}
 	if err := Write(name, string(text)); err != nil {
 		return err
 	}
-	return os.Chtimes(name+Gz, st.ModTime(), st.ModTime())
+	return os.Chtimes(name+Br, e.st.ModTime(), e.st.ModTime())
 }
 
-// Remove removes name's entry in both forms.
+// Remove removes name's entry in every form.
 func Remove(name string) {
-	os.Remove(name + Gz)
-	os.Remove(name)
+	for _, s := range Forms {
+		os.Remove(name + s)
+	}
 }
 
-// Rename moves name's entry in both forms, where they exist.
+// Rename moves name's entry in every form that exists.
 func Rename(from, to string) {
-	for _, s := range []string{Gz, ""} {
+	for _, s := range Forms {
 		if _, err := os.Lstat(from + s); err == nil {
 			os.MkdirAll(filepath.Dir(to), 0o700)
 			os.Rename(from+s, to+s)
