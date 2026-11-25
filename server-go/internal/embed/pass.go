@@ -580,7 +580,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			lw.Add(1)
 			go func() {
 				defer lw.Done()
-				embedders[i], loadErrs[i] = New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library})
+				embedders[i], loadErrs[i] = New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library, SideBySide: sessions > 1})
 			}()
 		}
 		lw.Wait()

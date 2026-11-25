@@ -98,6 +98,8 @@ type Options struct {
 	MaxTokens int
 	// Library is the ONNX Runtime library; FindLibrary() when empty.
 	Library string
+	// SideBySide is set when other sessions embed at the same time.
+	SideBySide bool
 }
 
 // Embedder is one loaded model. Embed is safe for concurrent use; calls
@@ -144,7 +146,10 @@ func New(dir string, o Options) (*Embedder, error) {
 	if err != nil {
 		return nil, err
 	}
-	sess, err := rt.NewSession(filepath.Join(dir, "model.onnx"), ort.SessionOptions{IntraOpThreads: max(o.Threads, 1), InterOpThreads: 1})
+	// Beside other sessions, workers spinning between ops take CPU (a
+	// hyperthread's sibling) for no wall time; alone, they cost little and
+	// start each op sooner.
+	sess, err := rt.NewSession(filepath.Join(dir, "model.onnx"), ort.SessionOptions{IntraOpThreads: max(o.Threads, 1), InterOpThreads: 1, NoSpinning: o.SideBySide})
 	if err != nil {
 		return nil, err
 	}
