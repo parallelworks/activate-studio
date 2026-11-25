@@ -88,7 +88,9 @@ type Tags struct {
 	// that started before one is not kept.
 	load *tagLoad
 	gen  uint64
-	// dirs are index folders read for hits' labels (hitLookup).
+	// readHook, when set (tests), runs after a read has its index rows.
+	readHook func()
+	// dirs are index folders read for labels (hitLookup, folderMaps).
 	dirs map[string]*indexDir
 }
 
@@ -206,14 +208,11 @@ func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
 
 func (t *Tags) read(ctx context.Context) *tagMaps {
 	m := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
-	if t.gufiOK() {
-		dirs, files := t.tagRows(ctx)
-		for _, r := range dirs {
-			m.set(true, t.relOf(r[0]), splitTags(r[1]))
-		}
-		for _, r := range files {
-			m.set(false, t.relOf(r[0]), splitTags(r[1]))
-		}
+	if t.gufiOK() && !t.folderMaps(m) {
+		t.walkMaps(ctx, m)
+	}
+	if t.readHook != nil {
+		t.readHook()
 	}
 	// Overlay entries win over index rows, and give labels before a
 	// reindex or without GUFI.
@@ -224,6 +223,17 @@ func (t *Tags) read(ctx context.Context) *tagMaps {
 	}
 	m.at = time.Now()
 	return m
+}
+
+// walkMaps reads the label maps' rows by one walk of the whole index.
+func (t *Tags) walkMaps(ctx context.Context, m *tagMaps) {
+	dirs, files := t.tagRows(ctx)
+	for _, r := range dirs {
+		m.set(true, t.relOf(r[0]), splitTags(r[1]))
+	}
+	for _, r := range files {
+		m.set(false, t.relOf(r[0]), splitTags(r[1]))
+	}
 }
 
 // ReadTags is readTags: the xattr labels of one file.

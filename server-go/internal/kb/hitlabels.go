@@ -2,11 +2,14 @@ package kb
 
 import (
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
@@ -20,8 +23,10 @@ type indexDir struct {
 	rolled bool
 }
 
-// dirCacheMax bounds the folders kept; past it the cache starts over.
-const dirCacheMax = 8192
+// dirCacheMax bounds the folders kept; past it the cache starts over, and
+// an index with more folders than this is read for its label maps by a
+// walk, as before, not folder by folder.
+const dirCacheMax = 65536
 
 const sqlDirLabels = `SELECT 'd', '', CAST(x.value AS TEXT) FROM summary s JOIN xattrs_pwd x ON s.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `'` +
 	` UNION ALL SELECT 'f', e.name, CAST(x.value AS TEXT) FROM entries e JOIN xattrs_pwd x ON e.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `';`
@@ -45,7 +50,7 @@ func readIndexDir(db, stamp string) (*indexDir, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	d := &indexDir{stamp: stamp, files: map[string][]string{}}
+	d := &indexDir{stamp: stamp}
 	var n, rolled int
 	if err := conn.QueryRow("SELECT count(*), coalesce(max(isrolledup), 0) FROM summary").Scan(&n, &rolled); err != nil {
 		return nil, err
@@ -67,6 +72,9 @@ func readIndexDir(db, stamp string) (*indexDir, error) {
 		if kind == "d" {
 			d.own = splitTags(value)
 		} else {
+			if d.files == nil {
+				d.files = map[string][]string{}
+			}
 			d.files[name] = splitTags(value)
 		}
 	}
@@ -104,12 +112,17 @@ func (t *Tags) indexDirs(rels []string) (map[string]*indexDir, bool) {
 	read := make([]*indexDir, len(miss))
 	errs := make([]error, len(miss))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for i, r := range miss {
+	var next atomic.Int64
+	for range min(8, len(miss)) {
 		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			read[i], errs[i] = readIndexDir(filepath.Join(t.Roots.GufiIndex, r, "db.db"), stamps[r])
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(miss) {
+					return
+				}
+				r := miss[i]
+				read[i], errs[i] = readIndexDir(filepath.Join(t.Roots.GufiIndex, r, "db.db"), stamps[r])
+			}
 		})
 	}
 	wg.Wait()
@@ -130,6 +143,63 @@ func (t *Tags) indexDirs(rels []string) (map[string]*indexDir, bool) {
 		}
 	}
 	return out, true
+}
+
+// folderMaps reads the label maps' rows from every index folder's db.db,
+// each from the cache while that file is unchanged: a stat a folder where a
+// walk opens and queries every one. ok is false when the walk must answer
+// (a rolled-up or unreadable folder, or more folders than the cache holds).
+func (t *Tags) folderMaps(m *tagMaps) bool {
+	var rels []string
+	root := t.Roots.GufiIndex
+	err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !e.IsDir() {
+			return nil
+		}
+		if len(rels) == dirCacheMax {
+			return fs.ErrInvalid
+		}
+		rel, _ := filepath.Rel(root, p)
+		if rel == "." {
+			rel = ""
+		}
+		rels = append(rels, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return false
+	}
+	idx, ok := t.indexDirs(rels)
+	if !ok {
+		return false
+	}
+	for _, r := range rels {
+		if d := idx[r]; d != nil && d.own != nil {
+			m.set(true, r, d.own)
+		}
+	}
+	for _, r := range rels {
+		d := idx[r]
+		if d == nil {
+			continue
+		}
+		names := make([]string, 0, len(d.files))
+		for n := range d.files {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			p := n
+			if r != "" {
+				p = r + "/" + n
+			}
+			m.set(false, p, d.files[n])
+		}
+	}
+	return true
 }
 
 // ancestors is each folder above p, the library's root first.

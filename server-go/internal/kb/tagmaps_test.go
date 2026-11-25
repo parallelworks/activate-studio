@@ -1,13 +1,13 @@
 package kb
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
@@ -71,21 +71,6 @@ func labelIn(t *testing.T, root, rel, name string, dir bool, tags string) {
 	}
 }
 
-// heldExec runs each command, then reports it ran and waits for hold to
-// close before answering.
-type heldExec struct {
-	gufi.Executor
-	ran  chan struct{}
-	hold chan struct{}
-}
-
-func (h heldExec) Exec(ctx context.Context, c gufi.Command) (gufi.Result, error) {
-	res, err := h.Executor.Exec(ctx, c)
-	h.ran <- struct{}{}
-	<-h.hold
-	return res, err
-}
-
 func labelTags(t *testing.T, root string, e gufi.Executor) (*Tags, *gufi.Runner) {
 	r := gufi.NewRunner(e, nil, gufi.RunnerOptions{})
 	roots := Roots{KBRoot: filepath.Join(filepath.Dir(filepath.Dir(root)), "kb"), IndexBase: t.TempDir(), GufiIndex: root}
@@ -93,9 +78,11 @@ func labelTags(t *testing.T, root string, e gufi.Executor) (*Tags, *gufi.Runner)
 		Runner: r, GufiAvailable: func() bool { return true }}, r
 }
 
-func TestLabelMapsFromOneIndexWalk(t *testing.T) {
+func TestLabelMapsOneReadForConcurrentReaders(t *testing.T) {
 	bin, root := labeledIndex(t)
 	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	var reads atomic.Int32
+	tags.readHook = func() { reads.Add(1) }
 	want := map[string]int{"everything": 1, "alpha": 1, "beta": 1, "gamma": 1}
 	got := make([]map[string]int, 4)
 	var wg sync.WaitGroup
@@ -108,32 +95,75 @@ func TestLabelMapsFromOneIndexWalk(t *testing.T) {
 			t.Errorf("caller %d: counts %v, want %v", i, got[i], want)
 		}
 	}
-	if eff := tags.Effective(t.Context(), "a/b/f2.txt"); !reflect.DeepEqual(eff, O("own", []string{"gamma"}, "inherited", []string{"everything", "alpha", "beta"})) {
-		t.Errorf("effective labels %v", eff)
+	if n := reads.Load(); n != 1 {
+		t.Errorf("%d reads for concurrent readers, want 1", n)
 	}
-	if n := runner.Stats().Runs; n != 1 {
-		t.Errorf("%d index walks for concurrent readers, want 1", n)
+	if n := runner.Stats().Runs; n != 0 {
+		t.Errorf("%d index walks, want 0 (read folder by folder)", n)
 	}
 }
 
 func TestLabelsReadBeforeAChangeAreNotKept(t *testing.T) {
 	bin, root := labeledIndex(t)
-	h := heldExec{Executor: gufi.NewLocal(bin), ran: make(chan struct{}, 4), hold: make(chan struct{})}
-	tags, runner := labelTags(t, root, h)
+	tags, _ := labelTags(t, root, gufi.NewLocal(bin))
+	ran, hold := make(chan struct{}, 1), make(chan struct{})
+	var reads atomic.Int32
+	tags.readHook = func() {
+		if reads.Add(1) == 1 {
+			ran <- struct{}{}
+			<-hold
+		}
+	}
 
 	var wg sync.WaitGroup
 	wg.Go(func() { tags.Counts(t.Context()) })
-	<-h.ran
+	<-ran
 	labelIn(t, root, "", "top.txt", false, "late")
 	tags.Invalidate(t.Context())
-	close(h.hold)
+	close(hold)
 	wg.Wait()
 
 	if _, counts := tags.Counts(t.Context()); counts["late"] != 1 {
 		t.Errorf("counts after the change %v", counts)
 	}
-	if n := runner.Stats().Runs; n != 2 {
-		t.Errorf("%d index walks, want 2: the one the change made stale, and one after it", n)
+	if n := reads.Load(); n != 2 {
+		t.Errorf("%d reads, want 2: the one the change made stale, and one after it", n)
+	}
+}
+
+func TestLabelMapsFromFoldersMatchTheWalk(t *testing.T) {
+	bin, root := labeledIndex(t)
+	labelIn(t, root, "", "top.txt", false, "")
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	byFolder := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
+	if !tags.folderMaps(byFolder) {
+		t.Fatal("the index was not read folder by folder")
+	}
+	if n := runner.Stats().Runs; n != 0 {
+		t.Errorf("%d index walks, want 0", n)
+	}
+	byWalk := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
+	tags.walkMaps(t.Context(), byWalk)
+	if !reflect.DeepEqual(byFolder.dirs, byWalk.dirs) || !reflect.DeepEqual(byFolder.files, byWalk.files) {
+		t.Errorf("by folder %v %v, by walk %v %v", byFolder.dirs, byFolder.files, byWalk.dirs, byWalk.files)
+	}
+	if v, ok := byFolder.files["top.txt"]; !ok || len(v) != 0 {
+		t.Errorf("top.txt %q %v, want an empty label row", v, ok)
+	}
+}
+
+func TestLabelMapsOnARolledUpIndexAreTheWalk(t *testing.T) {
+	bin, root := labeledIndex(t)
+	if _, err := os.Stat(filepath.Join(bin, "gufi_rollup")); err != nil {
+		t.Skipf("no gufi_rollup in %s", bin)
+	}
+	if out, err := exec.Command(filepath.Join(bin, "gufi_rollup"), root).CombinedOutput(); err != nil {
+		t.Fatalf("gufi_rollup: %v %s", err, out)
+	}
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	tags.Counts(t.Context())
+	if n := runner.Stats().Runs; n != 1 {
+		t.Errorf("%d index walks, want 1 (a rolled-up index is walked)", n)
 	}
 }
 
