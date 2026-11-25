@@ -141,7 +141,7 @@ var hitPaths = []string{"", "top.txt", "a", "a/f1.txt", "a/b", "a/b/f2.txt", "a/
 
 func mapLabels(t *testing.T, tags *Tags) [][]string {
 	m := tags.read(t.Context())
-	return labelsOf(hitPaths, func(p string) []string { return m.files[p] }, func(p string) []string { return m.dirs[p] })
+	return labelsOf(hitPaths, m.file, m.dir)
 }
 
 func TestHitLabelsMatchTheLabelMaps(t *testing.T) {
@@ -193,5 +193,36 @@ func TestHitLabelsOnARolledUpIndexAreTheMaps(t *testing.T) {
 	}
 	if want := mapLabels(t, tags); !reflect.DeepEqual(got, want) {
 		t.Errorf("labels %q, the maps give %q", got, want)
+	}
+}
+
+func TestPathLabelsMatchTheLabelMaps(t *testing.T) {
+	bin, root := labeledIndex(t)
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	tags.Overlay.Adopt("a/f1.txt", []string{"ov-file"})
+	tags.Overlay.Adopt("a/b", []string{"ov-dir", "alpha"})
+	labelIn(t, root, "", "top.txt", false, "")
+	paths := append([]string{"a/b/", "./a", "a//b"}, hitPaths...)
+	got := make([]*Obj, len(paths))
+	for i, p := range paths[3:] {
+		got[i+3] = tags.Effective(t.Context(), p)
+	}
+	if n := runner.Stats().Runs; n != 0 {
+		t.Errorf("%d index walks for a path's labels, want 0", n)
+	}
+	m := tags.read(t.Context())
+	for i, p := range paths {
+		if got[i] == nil {
+			got[i] = tags.Effective(t.Context(), p)
+		}
+		if want := effectiveOf(p, m.file, m.dir); !reflect.DeepEqual(got[i], want) {
+			t.Errorf("%q: %v, the maps give %v", p, got[i], want)
+		}
+	}
+	if own, _ := got[3+4].Get("own"); !reflect.DeepEqual(own, []string{"ov-dir", "alpha"}) {
+		t.Errorf("a/b own %q", own)
+	}
+	if inh, _ := got[3+5].Get("inherited"); !reflect.DeepEqual(inh, []string{"everything", "alpha", "beta", "ov-dir"}) {
+		t.Errorf("a/b/f2.txt inherited %q", inh)
 	}
 }

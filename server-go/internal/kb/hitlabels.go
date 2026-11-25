@@ -155,23 +155,30 @@ func plainRel(p string) bool {
 	return true
 }
 
-// hitLookup gives LabelsFor's two lookups for paths without the label
-// maps: the overlay's entries at those paths and the index folders they
-// need, read from their db.db. ok is false when the maps must answer.
-func (t *Tags) hitLookup(paths []string) (file, dir func(string) []string, ok bool) {
+// hitLookup gives the label maps' two lookups for paths and the folders
+// above them without the maps: the overlay's entries at those paths and the
+// index folders they need, read from their db.db. With self, a path that is
+// a folder answers dir too. ok is false when the maps must answer.
+func (t *Tags) hitLookup(paths []string, self bool) (file, dir func(string) ([]string, bool), ok bool) {
 	want, need := map[string]bool{}, map[string]bool{}
 	var rels []string
+	add := func(a string) {
+		want[a] = true
+		if !need[a] {
+			need[a] = true
+			rels = append(rels, a)
+		}
+	}
 	for _, p := range paths {
 		if !plainRel(p) {
 			return nil, nil, false
 		}
 		want[p] = true
 		for _, a := range ancestors(p) {
-			want[a] = true
-			if !need[a] {
-				need[a] = true
-				rels = append(rels, a)
-			}
+			add(a)
+		}
+		if self {
+			add(p)
 		}
 	}
 	ovFiles, ovDirs := map[string][]string{}, map[string][]string{}
@@ -191,24 +198,25 @@ func (t *Tags) hitLookup(paths []string) (file, dir func(string) []string, ok bo
 			return nil, nil, false
 		}
 	}
-	file = func(p string) []string {
+	file = func(p string) ([]string, bool) {
 		if v, ok := ovFiles[p]; ok {
-			return v
+			return v, true
 		}
 		a := ancestors(p)
 		if d := idx[a[len(a)-1]]; d != nil {
-			return d.files[p[strings.LastIndexByte(p, '/')+1:]]
+			v, ok := d.files[p[strings.LastIndexByte(p, '/')+1:]]
+			return v, ok
 		}
-		return nil
+		return nil, false
 	}
-	dir = func(a string) []string {
+	dir = func(a string) ([]string, bool) {
 		if v, ok := ovDirs[a]; ok {
-			return v
+			return v, true
 		}
-		if d := idx[a]; d != nil {
-			return d.own
+		if d := idx[a]; d != nil && d.own != nil {
+			return d.own, true
 		}
-		return nil
+		return nil, false
 	}
 	return file, dir, true
 }

@@ -53,6 +53,10 @@ type tagMaps struct {
 	at              time.Time
 }
 
+func (m *tagMaps) file(p string) ([]string, bool) { v, ok := m.files[p]; return v, ok }
+
+func (m *tagMaps) dir(p string) ([]string, bool) { v, ok := m.dirs[p]; return v, ok }
+
 func (m *tagMaps) set(dir bool, p string, t []string) {
 	if dir {
 		if _, ok := m.dirs[p]; !ok {
@@ -253,21 +257,27 @@ func (t *Tags) ReadBatch(abs []string) map[string][]string {
 // Effective is effectiveTags: a main-library path's own labels and those
 // it inherits from the folders above it.
 func (t *Tags) Effective(ctx context.Context, rel string) *Obj {
+	if file, dir, ok := t.hitLookup([]string{rel}, true); ok {
+		return effectiveOf(rel, file, dir)
+	}
 	m := t.maps(ctx)
-	own, ok := m.files[rel]
+	return effectiveOf(rel, m.file, m.dir)
+}
+
+func effectiveOf(rel string, file, dir func(string) ([]string, bool)) *Obj {
+	own, ok := file(rel)
 	if !ok {
-		own, ok = m.dirs[rel]
+		own, ok = dir(rel)
 	}
 	if !ok || own == nil {
 		own = []string{}
 	}
 	ownSet := setOf(own)
-	parts := strings.Split(rel, "/")
-	parts = parts[:len(parts)-1]
 	inherited := []string{}
 	seen := map[string]bool{}
-	for i := 0; i <= len(parts); i++ {
-		for _, x := range m.dirs[strings.Join(parts[:i], "/")] {
+	for _, a := range ancestors(rel) {
+		v, _ := dir(a)
+		for _, x := range v {
 			if !seen[x] {
 				seen[x] = true
 				if !ownSet[x] {
@@ -284,14 +294,14 @@ func (t *Tags) Effective(ctx context.Context, rel string) *Obj {
 // alone (hitLookup), so a search costs its hits, not the library; the
 // label maps answer when that cannot.
 func (t *Tags) LabelsFor(ctx context.Context, paths []string) [][]string {
-	if file, dir, ok := t.hitLookup(paths); ok {
+	if file, dir, ok := t.hitLookup(paths, false); ok {
 		return labelsOf(paths, file, dir)
 	}
 	m := t.maps(ctx)
-	return labelsOf(paths, func(p string) []string { return m.files[p] }, func(p string) []string { return m.dirs[p] })
+	return labelsOf(paths, m.file, m.dir)
 }
 
-func labelsOf(paths []string, file, dir func(string) []string) [][]string {
+func labelsOf(paths []string, file, dir func(string) ([]string, bool)) [][]string {
 	out := make([][]string, len(paths))
 	for i, p := range paths {
 		var tags []string
@@ -304,9 +314,11 @@ func labelsOf(paths []string, file, dir func(string) []string) [][]string {
 				}
 			}
 		}
-		add(file(p))
+		v, _ := file(p)
+		add(v)
 		for _, a := range ancestors(p) {
-			add(dir(a))
+			v, _ := dir(a)
+			add(v)
 		}
 		if tags == nil {
 			tags = []string{}
