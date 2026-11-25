@@ -1,0 +1,197 @@
+package kb
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+)
+
+// labeledIndex indexes kb/{top.txt, a/f1.txt, a/b/f2.txt} with the GUFI
+// on this host (STUDIO_GUFI_BIN, default /opt/gufi/bin; skipped without
+// it) and labels the root, a and a/b/f2.txt in the index.
+func labeledIndex(t *testing.T) (bin, root string) {
+	t.Helper()
+	bin = os.Getenv("STUDIO_GUFI_BIN")
+	if bin == "" {
+		bin = "/opt/gufi/bin"
+	}
+	for _, tool := range []string{"gufi_dir2index", gufi.ToolQuery} {
+		if _, err := os.Stat(filepath.Join(bin, tool)); err != nil {
+			t.Skipf("no %s in %s", tool, bin)
+		}
+	}
+	base := t.TempDir()
+	kb := filepath.Join(base, "kb")
+	if err := os.MkdirAll(filepath.Join(kb, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"top.txt", "a/f1.txt", "a/b/f2.txt"} {
+		if err := os.WriteFile(filepath.Join(kb, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ix := filepath.Join(base, "ix")
+	os.MkdirAll(ix, 0o755)
+	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), "-x", kb, ix).CombinedOutput(); err != nil {
+		t.Fatalf("gufi_dir2index: %v %s", err, out)
+	}
+	root = filepath.Join(ix, "kb")
+	labelIn(t, root, "", "kb", true, "everything")
+	labelIn(t, root, "a", "a", true, "alpha, beta")
+	labelIn(t, root, "a/b", "f2.txt", false, "gamma")
+	return bin, root
+}
+
+// labelIn gives the folder (dir) or file name in the index's folder rel
+// the labels tags, as an indexed xattr.
+func labelIn(t *testing.T, root, rel, name string, dir bool, tags string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(root, rel, "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	table := "entries"
+	if dir {
+		table = "summary"
+	}
+	var inode string
+	if err := db.QueryRow("SELECT CAST(inode AS TEXT) FROM "+table+" WHERE name = ?", name).Scan(&inode); err != nil {
+		t.Fatalf("%s/%s: %v", rel, name, err)
+	}
+	if _, err := db.Exec("INSERT INTO xattrs_pwd VALUES (?, ?, ?)", inode, TagXattr, tags); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// heldExec runs each command, then reports it ran and waits for hold to
+// close before answering.
+type heldExec struct {
+	gufi.Executor
+	ran  chan struct{}
+	hold chan struct{}
+}
+
+func (h heldExec) Exec(ctx context.Context, c gufi.Command) (gufi.Result, error) {
+	res, err := h.Executor.Exec(ctx, c)
+	h.ran <- struct{}{}
+	<-h.hold
+	return res, err
+}
+
+func labelTags(t *testing.T, root string, e gufi.Executor) (*Tags, *gufi.Runner) {
+	r := gufi.NewRunner(e, nil, gufi.RunnerOptions{})
+	roots := Roots{KBRoot: filepath.Join(filepath.Dir(filepath.Dir(root)), "kb"), IndexBase: t.TempDir(), GufiIndex: root}
+	return &Tags{Roots: roots, Overlay: &Overlay{Roots: roots}, Library: &LibraryLabels{Roots: roots},
+		Runner: r, GufiAvailable: func() bool { return true }}, r
+}
+
+func TestLabelMapsFromOneIndexWalk(t *testing.T) {
+	bin, root := labeledIndex(t)
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	want := map[string]int{"everything": 1, "alpha": 1, "beta": 1, "gamma": 1}
+	got := make([]map[string]int, 4)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Go(func() { _, got[i] = tags.Counts(t.Context()) })
+	}
+	wg.Wait()
+	for i := range got {
+		if !reflect.DeepEqual(got[i], want) {
+			t.Errorf("caller %d: counts %v, want %v", i, got[i], want)
+		}
+	}
+	if eff := tags.Effective(t.Context(), "a/b/f2.txt"); !reflect.DeepEqual(eff, O("own", []string{"gamma"}, "inherited", []string{"everything", "alpha", "beta"})) {
+		t.Errorf("effective labels %v", eff)
+	}
+	if n := runner.Stats().Runs; n != 1 {
+		t.Errorf("%d index walks for concurrent readers, want 1", n)
+	}
+}
+
+func TestLabelsReadBeforeAChangeAreNotKept(t *testing.T) {
+	bin, root := labeledIndex(t)
+	h := heldExec{Executor: gufi.NewLocal(bin), ran: make(chan struct{}, 4), hold: make(chan struct{})}
+	tags, runner := labelTags(t, root, h)
+
+	var wg sync.WaitGroup
+	wg.Go(func() { tags.Counts(t.Context()) })
+	<-h.ran
+	labelIn(t, root, "", "top.txt", false, "late")
+	tags.Invalidate(t.Context())
+	close(h.hold)
+	wg.Wait()
+
+	if _, counts := tags.Counts(t.Context()); counts["late"] != 1 {
+		t.Errorf("counts after the change %v", counts)
+	}
+	if n := runner.Stats().Runs; n != 2 {
+		t.Errorf("%d index walks, want 2: the one the change made stale, and one after it", n)
+	}
+}
+
+var hitPaths = []string{"", "top.txt", "a", "a/f1.txt", "a/b", "a/b/f2.txt", "a/missing.txt", "x/y/z.txt"}
+
+func mapLabels(t *testing.T, tags *Tags) [][]string {
+	m := tags.read(t.Context())
+	return labelsOf(hitPaths, func(p string) []string { return m.files[p] }, func(p string) []string { return m.dirs[p] })
+}
+
+func TestHitLabelsMatchTheLabelMaps(t *testing.T) {
+	bin, root := labeledIndex(t)
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	tags.Overlay.Adopt("a/f1.txt", []string{"ov-file"})
+	tags.Overlay.Adopt("a/b/f2.txt", []string{"ov-over-index"})
+	tags.Overlay.Adopt("a/b", []string{"ov-dir"})
+
+	got := tags.LabelsFor(t.Context(), hitPaths)
+	if n := runner.Stats().Runs; n != 0 {
+		t.Errorf("%d index walks for hits' labels, want 0", n)
+	}
+	if want := mapLabels(t, tags); !reflect.DeepEqual(got, want) {
+		t.Errorf("labels %q, the maps give %q", got, want)
+	}
+	if want := []string{"ov-over-index", "everything", "alpha", "beta", "ov-dir"}; !reflect.DeepEqual(got[5], want) {
+		t.Errorf("a/b/f2.txt: %q, want %q", got[5], want)
+	}
+}
+
+func TestHitLabelsSeeAnIndexChangeAtOnce(t *testing.T) {
+	bin, root := labeledIndex(t)
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	if got := tags.LabelsFor(t.Context(), []string{"top.txt"}); !reflect.DeepEqual(got, [][]string{{"everything"}}) {
+		t.Fatalf("labels %q", got)
+	}
+	labelIn(t, root, "", "top.txt", false, "late")
+	if got := tags.LabelsFor(t.Context(), []string{"top.txt"}); !reflect.DeepEqual(got, [][]string{{"late", "everything"}}) {
+		t.Errorf("labels after the change %q", got)
+	}
+	if n := runner.Stats().Runs; n != 0 {
+		t.Errorf("%d index walks, want 0", n)
+	}
+}
+
+func TestHitLabelsOnARolledUpIndexAreTheMaps(t *testing.T) {
+	bin, root := labeledIndex(t)
+	if _, err := os.Stat(filepath.Join(bin, "gufi_rollup")); err != nil {
+		t.Skipf("no gufi_rollup in %s", bin)
+	}
+	if out, err := exec.Command(filepath.Join(bin, "gufi_rollup"), root).CombinedOutput(); err != nil {
+		t.Fatalf("gufi_rollup: %v %s", err, out)
+	}
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	got := tags.LabelsFor(t.Context(), hitPaths)
+	if n := runner.Stats().Runs; n != 1 {
+		t.Errorf("%d index walks, want 1 (the maps answer a rolled-up index)", n)
+	}
+	if want := mapLabels(t, tags); !reflect.DeepEqual(got, want) {
+		t.Errorf("labels %q, the maps give %q", got, want)
+	}
+}
