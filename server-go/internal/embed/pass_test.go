@@ -69,3 +69,44 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 		t.Fatalf("after a passage changed: %d texts, %d entries, errors %v; want only the other folder's passage", len(texts), len(got), errs)
 	}
 }
+
+func TestChunkDBKeepsNoChunksWhereThereAreNone(t *testing.T) {
+	const stub = "CREATE VIEW words AS SELECT NULL AS tinode, NULL AS fname, NULL AS wordf, NULL AS words, NULL AS rank WHERE 0;"
+	const old = "CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);"
+	for _, c := range []struct {
+		name, setup string
+		table       bool
+	}{
+		{"no text", stub + old, false},
+		{"no words at all", old, false},
+		{"no text, vectors before", stub + old + "CREATE TABLE gvec (cid INTEGER);", true},
+		{"text", "CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT); INSERT INTO words VALUES ('1', 'a.txt', 'a few words to embed');", true},
+	} {
+		f := filepath.Join(t.TempDir(), "db.db")
+		db, err := sql.Open("sqlite", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(c.setup); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		_, hs, err := chunkDB(f, "m", PassOptions{MaxChunks: 12})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if (len(hs) > 0) != (c.name == "text") {
+			t.Errorf("%s: %d passages", c.name, len(hs))
+		}
+		db, err = sql.Open("sqlite", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'gchunks'").Scan(&n)
+		db.Close()
+		if (n == 1) != c.table {
+			t.Errorf("%s: gchunks there %v, want %v", c.name, n == 1, c.table)
+		}
+	}
+}

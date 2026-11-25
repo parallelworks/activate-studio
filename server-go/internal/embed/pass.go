@@ -1019,9 +1019,6 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, hs []string, err e
 	if _, err := db.Exec("DROP TABLE IF EXISTS gchunks"); err != nil {
 		return false, nil, err
 	}
-	if _, err := db.Exec("CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)"); err != nil {
-		return false, nil, err
-	}
 	rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
 	if qerr == nil {
 		for rows.Next() {
@@ -1039,6 +1036,14 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, hs []string, err e
 			}
 		}
 		rows.Close()
+	}
+	// The vector table is rebuilt from gchunks, so a folder that has one
+	// keeps the table even with no passages left.
+	if len(ins) == 0 && !hasVec {
+		return false, nil, nil
+	}
+	if _, err := db.Exec("CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)"); err != nil {
+		return false, nil, err
 	}
 	if len(ins) > 0 {
 		tx, err := db.Begin()

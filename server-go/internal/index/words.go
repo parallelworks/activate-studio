@@ -349,24 +349,37 @@ func writeDir(wd wordDir, o WordsOptions) (int, map[string]*DocCount, error) {
 	if _, err := tx.Exec("DROP TABLE IF EXISTS words"); err != nil {
 		return 0, seen, err
 	}
+	if len(rows) == 0 {
+		if _, err := tx.Exec(WordsStub); err != nil {
+			return 0, seen, err
+		}
+		return 0, seen, tx.Commit()
+	}
 	if _, err := tx.Exec("CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"); err != nil {
 		return 0, seen, err
 	}
-	if len(rows) > 0 {
-		st, err := tx.Prepare("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)")
-		if err != nil {
+	st, err := tx.Prepare("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)")
+	if err != nil {
+		return 0, seen, err
+	}
+	for _, r := range rows {
+		if _, err := st.Exec(r.ino, r.name, r.text); err != nil {
+			st.Close()
 			return 0, seen, err
 		}
-		for _, r := range rows {
-			if _, err := st.Exec(r.ino, r.name, r.text); err != nil {
-				st.Close()
-				return 0, seen, err
-			}
-		}
-		st.Close()
 	}
+	st.Close()
 	return len(rows), seen, tx.Commit()
 }
+
+// WordsStub is the words of a folder with no text: an empty plain table
+// with the fts5 table's columns, its hidden ones too, one page where an
+// empty fts5 table takes six. Every statement that names words (bm25,
+// snippet, MATCH, a builder's text condition beside a name one) prepares
+// there, as fts5 overloads its functions on every connection, and finds
+// nothing. A table rather than a view, so a Studio from before it (DROP
+// TABLE IF EXISTS words) still re-indexes the folder.
+const WordsStub = "CREATE TABLE words (tinode, fname, wordf, words, rank)"
 
 // readHead reads a text file, enough of it for MaxText characters: four
 // bytes each at most, and twice that for "\r\n" pairs newline
