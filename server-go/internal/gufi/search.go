@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -41,7 +42,39 @@ type QueryItem struct {
 	Text   string `json:"text"`
 	Phrase bool   `json:"phrase"`
 	Prefix bool   `json:"prefix"`
+	words  string
 }
+
+// fts is the item's text for full-text matching.
+func (i QueryItem) fts() string {
+	if i.words != "" {
+		return i.words
+	}
+	return i.Text
+}
+
+// ftsWord is a bare word for full-text matching. Quotes and stars go, as in
+// Text, but an apostrophe between two letters or digits stays: the indexed
+// text was split there, so "O'Brien" must match the tokens "o" "brien",
+// which "OBrien" (one token, "obrien") never does.
+func ftsWord(w string) string {
+	r := []rune(w)
+	var b strings.Builder
+	for i, c := range r {
+		switch c {
+		case '"', '*':
+			continue
+		case '\'':
+			if i == 0 || i == len(r)-1 || !wordRune(r[i-1]) || !wordRune(r[i+1]) {
+				continue
+			}
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+func wordRune(c rune) bool { return unicode.IsLetter(c) || unicode.IsNumber(c) }
 
 // QueryGroup is one OR alternative: every item must match, no negative may.
 type QueryGroup struct {
@@ -73,7 +106,7 @@ func group(s string, m []int, i int) (string, bool) {
 func ParseSearchQuery(raw string) ParsedQuery {
 	s := JSTrim(raw)
 	type tok struct {
-		text                string
+		text, words         string
 		phrase, neg, prefix bool
 		op                  string
 	}
@@ -102,6 +135,7 @@ func ParseSearchQuery(raw string) ParsedQuery {
 			continue
 		}
 		prefix := strings.HasSuffix(w, "*")
+		fw := ftsWord(w)
 		w = quoteChars.ReplaceAllString(w, "")
 		if w == "" {
 			continue
@@ -109,7 +143,7 @@ func ParseSearchQuery(raw string) ParsedQuery {
 		if neg || pendingNot || prefix {
 			hasOps = true
 		}
-		toks = append(toks, tok{text: w, neg: neg || pendingNot, prefix: prefix})
+		toks = append(toks, tok{text: w, words: fw, neg: neg || pendingNot, prefix: prefix})
 		pendingNot = false
 	}
 	groups := []QueryGroup{{Items: []QueryItem{}, Negatives: []QueryItem{}}}
@@ -121,7 +155,7 @@ func ParseSearchQuery(raw string) ParsedQuery {
 		if t.op == "AND" {
 			continue
 		}
-		item := QueryItem{Text: t.text, Phrase: t.phrase, Prefix: t.prefix}
+		item := QueryItem{Text: t.text, Phrase: t.phrase, Prefix: t.prefix, words: t.words}
 		g := &groups[len(groups)-1]
 		if t.neg {
 			g.Negatives = append(g.Negatives, item)
@@ -160,7 +194,7 @@ func FtsExprFor(p ParsedQuery) string {
 	for _, g := range p.Groups {
 		var pos []string
 		for _, i := range g.Items {
-			e := ftsQuote(i.Text)
+			e := ftsQuote(i.fts())
 			if i.Prefix {
 				e += "*"
 			}
@@ -174,7 +208,7 @@ func FtsExprFor(p ParsedQuery) string {
 			e = "(" + strings.Join(pos, " AND ") + ")"
 		}
 		for _, n := range g.Negatives {
-			e = "(" + e + " NOT " + ftsQuote(n.Text) + ")"
+			e = "(" + e + " NOT " + ftsQuote(n.fts()) + ")"
 		}
 		parts = append(parts, e)
 	}
@@ -208,7 +242,7 @@ func FtsExprBare(query string) (string, bool) {
 	for _, g := range ParseSearchQuery(query).Groups {
 		var pos []string
 		for _, i := range g.Items {
-			b, ok := bare(i.Text)
+			b, ok := bare(i.fts())
 			if !ok {
 				return "", false
 			}
@@ -225,7 +259,7 @@ func FtsExprBare(query string) (string, bool) {
 			e = "(" + strings.Join(pos, " AND ") + ")"
 		}
 		for _, n := range g.Negatives {
-			b, ok := bare(n.Text)
+			b, ok := bare(n.fts())
 			if !ok {
 				return "", false
 			}

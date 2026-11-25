@@ -73,6 +73,21 @@ const STOPWORDS = new Set([
  * case-insensitively; partial matches happen only when asked for with *.
  */
 export interface QueryItem { text: string; phrase: boolean; prefix: boolean }
+/** Each bare word's text for full-text matching, kept out of the JSON. */
+const ftsWords = new WeakMap<QueryItem, string>()
+const fts = (i: QueryItem) => ftsWords.get(i) ?? i.text
+
+/**
+ * A bare word for full-text matching. Quotes and stars go, as in its text,
+ * but an apostrophe between two letters or digits stays: the indexed text
+ * was split there, so "O'Brien" must match the tokens "o" "brien", which
+ * "OBrien" (one token, "obrien") never does.
+ */
+export function ftsWord(w: string): string {
+  const r = [...w]
+  const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  return r.filter((c, i) => c === "'" ? word(r[i - 1]) && word(r[i + 1]) : c !== '"' && c !== '*').join('')
+}
 export interface QueryGroup { items: QueryItem[]; negatives: QueryItem[] }
 export interface ParsedQuery {
   /** OR-separated groups; within a group every item must match. */
@@ -84,7 +99,7 @@ export interface ParsedQuery {
 
 export function parseSearchQuery(raw: string): ParsedQuery {
   const s = raw.trim()
-  type Tok = { text: string; phrase: boolean; neg: boolean; prefix: boolean; op?: 'OR' | 'AND' }
+  type Tok = { text: string; words?: string; phrase: boolean; neg: boolean; prefix: boolean; op?: 'OR' | 'AND' }
   const toks: Tok[] = []
   let hasOperators = false
   let pendingNot = false
@@ -102,10 +117,11 @@ export function parseSearchQuery(raw: string): ParsedQuery {
     if (w === 'OR' || w === 'AND') { toks.push({ text: w, phrase: false, neg: false, prefix: false, op: w }); hasOperators = true; continue }
     if (w === 'NOT') { pendingNot = true; hasOperators = true; continue }
     const prefix = w.endsWith('*')
+    const words = ftsWord(w)
     w = w.replace(/["'*]/g, '')
     if (!w) continue
     if (neg || pendingNot || prefix) hasOperators = true
-    toks.push({ text: w, phrase: false, neg: neg || pendingNot, prefix })
+    toks.push({ text: w, words, phrase: false, neg: neg || pendingNot, prefix })
     pendingNot = false
   }
   const groups: QueryGroup[] = [{ items: [], negatives: [] }]
@@ -113,6 +129,7 @@ export function parseSearchQuery(raw: string): ParsedQuery {
     if (t.op === 'OR') { groups.push({ items: [], negatives: [] }); continue }
     if (t.op === 'AND') continue
     const item = { text: t.text, phrase: t.phrase, prefix: t.prefix }
+    if (t.words) ftsWords.set(item, t.words)
     if (t.neg) groups[groups.length - 1].negatives.push(item)
     else groups[groups.length - 1].items.push(item)
   }
@@ -132,10 +149,10 @@ const ftsQuote = (t: string) => `"${t.replace(/"/g, '')}"`
 export function ftsExprFor(parsed: ParsedQuery): string {
   const parts: string[] = []
   for (const g of parsed.groups) {
-    const pos = g.items.map(i => ftsQuote(i.text) + (i.prefix ? '*' : ''))
+    const pos = g.items.map(i => ftsQuote(fts(i)) + (i.prefix ? '*' : ''))
     if (!pos.length) continue
     let e = pos.length > 1 ? `(${pos.join(' AND ')})` : pos[0]
-    for (const n of g.negatives) e = `(${e} NOT ${ftsQuote(n.text)})`
+    for (const n of g.negatives) e = `(${e} NOT ${ftsQuote(fts(n))})`
     parts.push(e)
   }
   return parts.length > 1 ? parts.join(' OR ') : (parts[0] ?? '')
@@ -156,10 +173,10 @@ export function ftsExprBare(query: string): string | null {
   const parts: string[] = []
   for (const g of parseSearchQuery(query).groups) {
     const pos: string[] = []
-    for (const i of g.items) { const b = bare(i.text); if (b === null) return null; pos.push(b + (i.prefix ? '*' : '')) }
+    for (const i of g.items) { const b = bare(fts(i)); if (b === null) return null; pos.push(b + (i.prefix ? '*' : '')) }
     if (!pos.length) continue
     let e = pos.length > 1 ? `(${pos.join(' AND ')})` : pos[0]
-    for (const n of g.negatives) { const b = bare(n.text); if (b === null) return null; e = `(${e} NOT ${b})` }
+    for (const n of g.negatives) { const b = bare(fts(n)); if (b === null) return null; e = `(${e} NOT ${b})` }
     parts.push(e)
   }
   return parts.length ? (parts.length > 1 ? parts.join(' OR ') : parts[0]) : null

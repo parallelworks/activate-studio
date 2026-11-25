@@ -230,8 +230,8 @@
     "hasOperators": true,
     "exact": false
    },
-   "fts": "(\"its\" AND \"quoted\" AND \"star\"*)",
-   "bare": "(its AND quoted AND star*)",
+   "fts": "(\"it's\" AND \"quoted\" AND \"star\"*)",
+   "bare": null,
    "semantic": false,
    "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE ((name LIKE 'its%' OR name LIKE '% its%' OR name LIKE '%-its%' OR name LIKE '%\\_its%' ESCAPE '\\' OR name LIKE '%.its%' OR name LIKE '%(its%' OR name LIKE '%[its%' OR name LIKE '%,its%') AND name LIKE '%quoted%' AND name LIKE '%star%') ORDER BY CASE WHEN name LIKE 'its quoted star' OR name LIKE 'its quoted star.%' THEN 0 WHEN name LIKE 'its%' THEN 1 ELSE 2 END, name LIMIT 20;",
    "rank": "CASE WHEN name LIKE 'its quoted star' OR name LIKE 'its quoted star.%' THEN 0 WHEN name LIKE 'its%' THEN 1 ELSE 2 END",
@@ -1216,7 +1216,7 @@
      },
      {
       "flag": "-E",
-      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\"budget\" AND \"forecast\" AND \"its\" AND \"wild\"')) ORDER BY 1 ASC LIMIT 50;"
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\"budget\" AND \"forecast\" AND \"it''s\" AND \"wild\"')) ORDER BY 1 ASC LIMIT 50;"
      },
      {
       "flag": "-J",
@@ -1230,7 +1230,7 @@
     "commands": [
      {
       "engine": "gufi_query",
-      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"its\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT 50;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT 50;' /golden/ix/gufi/kb"
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT 50;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT 50;' /golden/ix/gufi/kb"
      }
     ]
    }
