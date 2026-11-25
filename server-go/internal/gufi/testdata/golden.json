@@ -639,7 +639,7 @@
   null,
   [
    "-I",
-   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode;",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1;",
    "-K",
    "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
    "--external-copy",
@@ -661,7 +661,7 @@
   ],
   [
    "-I",
-   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'00ff7f80'), ('%all-MiniLM-L6-v2', X'0102');",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'00ff7f80'), ('%all-MiniLM-L6-v2', X'0102');",
    "-K",
    "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
    "--external-copy",
@@ -686,7 +686,7 @@
   ],
   [
    "-I",
-   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode;",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1;",
    "-K",
    "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
    "-a",
@@ -702,7 +702,7 @@
   ],
   [
    "-I",
-   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'aa');",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'aa');",
    "-K",
    "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
    "-a",

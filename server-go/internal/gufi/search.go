@@ -292,7 +292,10 @@ const walkEntries = "SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.in
 
 // walkFiles is walkEntries as a TEMP view each walk thread makes once (-I).
 // gufi_query compiles every statement again in every folder; the view's
-// text is parsed once, where the subquery was parsed at each use.
+// text is parsed once, where the subquery was parsed at each use. Its
+// LIMIT -1 keeps SQLite from flattening the UNION ALL into each query with
+// an ORDER BY ... LIMIT or a join, which compiles a sorted merge of both
+// arms in every folder; the view runs as one subquery instead.
 const walkFiles = "walk_files"
 
 // PassageChars is how much of a passage a search by meaning shows.
@@ -765,7 +768,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
 	I := []string{"CREATE TABLE t (" + cols + ");"}
 	if lim.DirectEntries {
-		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+";")
+		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
 	if len(vecs) > 0 {
 		vals := make([]string, len(vecs))

@@ -195,7 +195,10 @@ const WALK_ENTRIES = 'SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.i
 
 /** WALK_ENTRIES as a TEMP view each walk thread makes once (-I): gufi_query
  * compiles every statement again in every folder, and the view's text is
- * parsed once, where the subquery was parsed at each use. */
+ * parsed once, where the subquery was parsed at each use. Its LIMIT -1 keeps
+ * SQLite from flattening the UNION ALL into each query with an ORDER BY ...
+ * LIMIT or a join, which compiles a sorted merge of both arms in every
+ * folder; the view runs as one subquery instead. */
 const WALK_FILES = 'walk_files'
 
 /** How much of a passage a search by meaning shows. */
@@ -752,7 +755,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   }
   const cap = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors} END`
   const I = [`CREATE TABLE t (${cols});`]
-  if (lim.directEntries) I.push(`CREATE TEMP VIEW ${WALK_FILES} AS ${WALK_ENTRIES};`)
+  if (lim.directEntries) I.push(`CREATE TEMP VIEW ${WALK_FILES} AS ${WALK_ENTRIES} LIMIT -1;`)
   if (vecs.length) I.push('CREATE TABLE qv (pat TEXT, qe BLOB);', `INSERT INTO qv VALUES ${vecs.map(v => `(${q(v.pattern)}, X'${v.hex}')`).join(', ')};`)
   if (!E.length) E.push('SELECT 1 WHERE 0;')
   return [
