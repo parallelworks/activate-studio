@@ -170,8 +170,24 @@ func (e *Engine) TreeStats(ctx context.Context, root, sub string) (TreeStats, er
 	}
 }
 
+// treeStatsNow is the counts summed from each index folder's rows, kept
+// while its db.db is unchanged, for an index here; else a walk.
 func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats, error) {
-	ext := `lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '' END)`
+	if e.Tags != nil && !strings.HasPrefix(root, libraries.RemotePrefix) && e.gufiInstalled() {
+		at := root
+		if at == "" {
+			at = e.GufiIndex
+		}
+		if rows, labels, ok := e.Tags.CountRows(ctx, at, sub, true); ok {
+			return treeStatsOf(rows, labels), nil
+		}
+	}
+	return e.treeStatsWalk(ctx, root, sub)
+}
+
+// treeStatsWalk is the counts by two gufi_query walks of root/sub.
+func (e *Engine) treeStatsWalk(ctx context.Context, root, sub string) (TreeStats, error) {
+	ext := kb.ExtSQL
 	type res struct {
 		rows [][]string
 		err  error
@@ -202,6 +218,15 @@ func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats,
 	if err != nil {
 		return TreeStats{}, err
 	}
+	if tr.err != nil {
+		tr.rows = nil
+	}
+	return treeStatsOf(rows, tr.rows), nil
+}
+
+// treeStatsOf is the counts from the walks' rows: sizes by type with the
+// \x01 totals, and label counts.
+func treeStatsOf(rows, labelRows [][]string) TreeStats {
 	st := TreeStats{ByExt: []TypeCount{}, Labels: []LabelCount{}}
 	at := func(r []string, i int) string {
 		if i < len(r) {
@@ -235,17 +260,15 @@ func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats,
 		st.ByExt = st.ByExt[:8]
 	}
 	lc := &labelCounts{m: map[string]float64{}}
-	if tr.err == nil {
-		for _, r := range tr.rows {
-			for _, t := range strings.Split(at(r, 0), ",") {
-				if t = strings.TrimSpace(t); t != "" {
-					lc.add(t, numOrZero(at(r, 1)))
-				}
+	for _, r := range labelRows {
+		for _, t := range strings.Split(at(r, 0), ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				lc.add(t, numOrZero(at(r, 1)))
 			}
 		}
 	}
 	st.Labels = lc.top(12)
-	return st, nil
+	return st
 }
 
 type labelCounts struct {
