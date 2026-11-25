@@ -245,7 +245,10 @@ function likeClause(col: string, term: string): string {
   if (t.includes('_')) return `${col} LIKE ${q('%' + t.replace(/\\/g, '\\\\').replace(/_/g, '\\_') + '%')} ESCAPE '\\'`
   if (t.length > 3) return `${col} LIKE ${q('%' + t + '%')}`
   const starts = ['', ' ', '-', '_', '.', '(', '[', ',', ...(col === 'name' ? [] : ['/'])]
-  return '(' + starts.map(sep => `${col} LIKE ${q((sep ? '%' + sep : '') + t + '%')}`).join(' OR ') + ')'
+  // LIKE reads a bare "_" as any one character.
+  return '(' + starts.map(sep => sep === '_'
+    ? `${col} LIKE ${q('%\\_' + t.replace(/\\/g, '\\\\') + '%')} ESCAPE '\\'`
+    : `${col} LIKE ${q((sep ? '%' + sep : '') + t + '%')}`).join(' OR ') + ')'
 }
 
 function whereOver(col: string, parsed: ParsedQuery): string {

@@ -347,6 +347,11 @@ func likeClause(col, term string) string {
 		if sep != "" {
 			pre = "%" + sep
 		}
+		if sep == "_" {
+			// LIKE reads a bare "_" as any one character.
+			ors[i] = fmt.Sprintf(`%s LIKE %s ESCAPE '\'`, col, q(`%\_`+strings.ReplaceAll(t, `\`, `\\`)+"%"))
+			continue
+		}
 		ors[i] = fmt.Sprintf("%s LIKE %s", col, q(pre+t+"%"))
 	}
 	return "(" + strings.Join(ors, " OR ") + ")"
