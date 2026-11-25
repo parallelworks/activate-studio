@@ -1,6 +1,7 @@
 package gufi
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,4 +69,66 @@ func withoutGateLines(out string) string {
 		}
 	}
 	return b.String()
+}
+
+// A plan reading walk_files answers as one reading vrpentries: every
+// fixture plan, and the canned and builder forms its cases leave out, as
+// built and rolled up.
+func TestDirectPlansAnswerAsVrpentries(t *testing.T) {
+	bin := gufiBin(t)
+	root := buildFixture(t, bin, t.TempDir())
+	c := load[walkCases](t, "testdata/walk-cases.json")
+	bodies := append([]json.RawMessage(nil), c.Plans...)
+	for _, b := range []string{
+		`{"canned": "newest", "n": 4}`,
+		`{"canned": "recent", "n": 50, "days": 400}`,
+		`{"canned": "by_extension", "subtree": "reports"}`,
+		`{"builder": {"source": "files", "groupBy": "owner", "sort": "files"}}`,
+		`{"builder": {"source": "files", "groupBy": "extension", "filters": [{"field": "name", "op": "contains", "value": "e"}]}}`,
+		`{"builder": {"source": "files", "match": "any", "filters": [{"field": "path", "op": "contains", "value": "notes"}, {"field": "owner", "op": "eq", "value": "nobody-here"}], "sort": "modified"}}`,
+		`{"builder": {"source": "files", "filters": [{"field": "label", "op": "eq", "value": "finance"}], "sort": "name", "dir": "asc"}}`,
+		`{"builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "budget"}, {"field": "name", "op": "not_contains", "value": "zzz"}], "groupBy": "directory"}}`,
+	} {
+		bodies = append(bodies, json.RawMessage(b))
+	}
+	runner := NewRunner(NewLocal(bin), nil, RunnerOptions{Concurrency: 2, Threads: 2})
+	labels := LabelMaps{Dirs: []LabelEntry{{Rel: "reports", Tags: []string{"finance"}}}}
+	now := func() int64 { return fixtureEpoch.Unix() + 300*86400 }
+	answer := func(body json.RawMessage, direct bool) (string, Plan) {
+		p := &Planner{IndexRoot: root, Labels: labels, Now: now, Direct: direct}
+		plan, err := p.PlanFor(body)
+		var res QueryResult
+		if err == nil {
+			res, err = p.Query(t.Context(), runner, plan)
+		}
+		b, _ := json.Marshal(planAnswer(res, plan.Raw, err))
+		return string(b), plan
+	}
+	check := func(label string) {
+		read, rows := 0, 0
+		for _, body := range bodies {
+			view, _ := answer(body, false)
+			direct, plan := answer(body, true)
+			if view != direct {
+				t.Errorf("%s %s: vrpentries gave\n%s\nwalk_files gave\n%s", label, body, view, direct)
+			}
+			if strings.Contains(plan.Stages.E, walkFiles) {
+				read++
+			}
+			rows += strings.Count(view, "],[")
+		}
+		if read < 10 || rows == 0 {
+			t.Fatalf("%s: %d plans read walk_files, %d rows", label, read, rows)
+		}
+	}
+	check("as built")
+
+	rollup := filepath.Join(bin, "gufi_rollup")
+	if _, err := os.Stat(rollup); err != nil {
+		t.Skipf("no gufi_rollup in %s", bin)
+	}
+	if out, err := exec.Command(rollup, root).CombinedOutput(); err != nil {
+		t.Fatalf("gufi_rollup: %v %s", err, out)
+	}
+	check("rolled up")
 }

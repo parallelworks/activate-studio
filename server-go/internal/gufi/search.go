@@ -287,8 +287,12 @@ func ftsFromOver(entries, expr string) string {
 // joins every summary and entry column through two nested views and a
 // UNION, and preparing it in each folder took longer than the search
 // itself. It needs summary.isrolledup, which GUFI 0.8.0 added.
-const walkEntries = "SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 " +
-	"UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode"
+var walkEntries = entriesView("name", "inode", "size", "mtime")
+
+func entriesView(cols ...string) string {
+	return "SELECT s.name AS sname, s.isrolledup AS sroll, e." + strings.Join(cols, ", e.") + " FROM summary s, entries e WHERE s.isroot == 1 " +
+		"UNION ALL SELECT s.name, s.isrolledup, r." + strings.Join(cols, ", r.") + " FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode"
+}
 
 // walkFiles is walkEntries as a TEMP view each walk thread makes once (-I).
 // gufi_query compiles every statement again in every folder; the view's

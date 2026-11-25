@@ -67,7 +67,7 @@ type QueryCommand struct {
 }
 
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
 	if ext := ExternalPattern(); l.ExtText && ext != nil {
 		p.ExtText, p.External = true, *ext
 	}
