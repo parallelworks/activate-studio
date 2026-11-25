@@ -545,15 +545,11 @@ func walkOrder(a, b string) int {
 // label counts. They are summed from each folder's rows, read again only
 // where its db.db changed. ok is false when the walk must answer.
 func (t *Tags) CountRows(ctx context.Context, root, sub string, labels bool) (counts, labelCounts [][]string, ok bool) {
-	rels, stamps, ok := folderStamps(root, sub)
-	if !ok {
-		return nil, nil, false
-	}
 	parts := partCounts
 	if labels {
 		parts |= partLabelCounts
 	}
-	idx, ok := t.readDirs(ctx, root, rels, stamps, parts, &sub)
+	idx, ok := t.subtreeDirs(ctx, root, sub, parts)
 	if !ok {
 		return nil, nil, false
 	}
@@ -568,6 +564,34 @@ func (t *Tags) CountRows(ctx context.Context, root, sub string, labels bool) (co
 		return groupRows(cs, true), nil, true
 	}
 	return groupRows(cs, true), groupRows(ls, false), true
+}
+
+// FolderTotals are the files and bytes of each index folder of root/sub
+// (its summary row's totfiles and totsize), keyed by path relative to root,
+// read as CountRows reads them. ok is false when the walk must answer.
+func (t *Tags) FolderTotals(ctx context.Context, root, sub string) (map[string][2]float64, bool) {
+	idx, ok := t.subtreeDirs(ctx, root, sub, partCounts)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string][2]float64, len(idx))
+	for r, d := range idx {
+		for _, c := range d.counts {
+			if c.k == "\x01summary" {
+				out[r] = [2]float64{c.n.Float64, c.b.Float64}
+			}
+		}
+	}
+	return out, true
+}
+
+// subtreeDirs is readDirs of every index folder of root/sub.
+func (t *Tags) subtreeDirs(ctx context.Context, root, sub string, parts part) (map[string]*indexDir, bool) {
+	rels, stamps, ok := folderStamps(root, sub)
+	if !ok {
+		return nil, false
+	}
+	return t.readDirs(ctx, root, rels, stamps, parts, &sub)
 }
 
 // groupRows is a counts walk's last stage over rows: SELECT k, sum(n)
