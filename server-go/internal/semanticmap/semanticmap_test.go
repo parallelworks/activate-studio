@@ -363,6 +363,81 @@ func TestVectorsSourceParallelSameAsSequential(t *testing.T) {
 	}
 }
 
+// Reading an index's folders on many workers gives the same files in the
+// same order as one reader, and so the same map, byte for byte.
+func TestIndexSourceParallelSameAsSequential(t *testing.T) {
+	tmp := t.TempDir()
+	index := filepath.Join(tmp, "index")
+	topics := map[string]int{}
+	for i := range 40 {
+		topics[fmt.Sprintf("t%02d", i)] = i * 7
+	}
+	writeIndex(t, index, topics, 6)
+	writeIndex(t, filepath.Join(index, "t05", "deeper"), map[string]int{"a": 1, "b": 2}, 4)
+	os.MkdirAll(filepath.Join(index, "t07", "no-db"), 0o755)
+	one := collect(t, indexSource(index, 1))
+	if len(one) != 40*6+2*4 {
+		t.Fatalf("one reader: %d files", len(one))
+	}
+	for _, w := range []int{2, 8, 33} {
+		if many := collect(t, indexSource(index, w)); !reflect.DeepEqual(one, many) {
+			t.Fatalf("%d workers: the files differ from one reader's", w)
+		}
+	}
+	opt := Options{Sample: 3000, Fit: 20000}
+	outOne, outMany := filepath.Join(tmp, "one", "map"), filepath.Join(tmp, "many", "map")
+	a, err := Build(indexSource(index, 1), outOne, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Build(indexSource(index, 8), outMany, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Dbs != 44 || b.Dbs != a.Dbs || a.Files != b.Files {
+		t.Fatalf("summaries %+v and %+v", a, b)
+	}
+	names, _ := filepath.Glob(filepath.Join(outOne, "*"))
+	if len(names) < 3 {
+		t.Fatalf("map files: %v", names)
+	}
+	for _, n := range names {
+		x, _ := os.ReadFile(n)
+		y, err := os.ReadFile(filepath.Join(outMany, filepath.Base(n)))
+		if filepath.Base(n) == "overview.json" {
+			x, y = withoutTimes(t, x), withoutTimes(t, y)
+		}
+		if err != nil || string(x) != string(y) {
+			t.Fatalf("%s differs between one reader and many", filepath.Base(n))
+		}
+	}
+	if more, _ := filepath.Glob(filepath.Join(outMany, "*")); len(more) != len(names) {
+		t.Fatalf("%d map files from many readers, %d from one", len(more), len(names))
+	}
+}
+
+// An error from emit stops an index read and is returned; nothing is left
+// running.
+func TestIndexSourceStopsOnEmitError(t *testing.T) {
+	index := filepath.Join(t.TempDir(), "index")
+	topics := map[string]int{}
+	for i := range 30 {
+		topics[fmt.Sprintf("t%02d", i)] = i
+	}
+	writeIndex(t, index, topics, 5)
+	stop := fmt.Errorf("stop")
+	n := 0
+	_, err := indexSource(index, 8)(func(File) error {
+		if n++; n == 37 {
+			return stop
+		}
+		return nil
+	})
+	if err != stop || n != 37 {
+		t.Fatalf("err %v after %d files", err, n)
+	}
+}
+
 // withoutTimes drops the fields of overview.json that say when and how
 // fast the map was built.
 func withoutTimes(t *testing.T, b []byte) []byte {

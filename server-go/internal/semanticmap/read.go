@@ -218,57 +218,129 @@ func scanAll(c *sql.DB, q string, fn func(*sql.Rows) error) error {
 // IndexSource reads every folder's db.db in an index tree, top down with
 // each folder's subfolders in name order and hidden ones skipped, as
 // Python's os.walk with sorted dirnames does. Symbolic links to folders are
-// not followed.
+// not followed. Folders are read side by side and handed to emit in that
+// order, so the map is the same as from one reader.
 func IndexSource(index string) Source {
+	return indexSource(index, min(mapReaders, runtime.GOMAXPROCS(0)))
+}
+
+// mapReaders bounds the folder databases a map reads at once. The map is
+// rebuilt in the background, and each reader past two adds more CPU than
+// it takes off the wait.
+const mapReaders = 2
+
+func indexSource(index string, workers int) Source {
 	return func(emit func(File) error) (int, error) {
-		dbs := 0
-		var walk func(dir string) error
-		walk = func(dir string) error {
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return nil // os.walk ignores a folder it cannot list
-			}
-			var subdirs []string
-			hasDB := false
-			for _, e := range entries {
-				isDir := e.IsDir()
-				if e.Type()&os.ModeSymlink != 0 {
-					if st, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && st.IsDir() {
-						continue // listed by os.walk but not walked into
-					}
+		dirs := dbFolders(index)
+		emitFolder := func(dir string, files []File) error {
+			rel, _ := filepath.Rel(index, dir)
+			rel = filepath.ToSlash(rel)
+			for _, f := range files {
+				if rel != "." {
+					f.Path = rel + "/" + f.Path
 				}
-				if isDir {
-					if !strings.HasPrefix(e.Name(), ".") {
-						subdirs = append(subdirs, e.Name())
-					}
-				} else if e.Name() == "db.db" {
-					hasDB = true
-				}
-			}
-			sort.Strings(subdirs)
-			if hasDB {
-				dbs++
-				rel, _ := filepath.Rel(index, dir)
-				rel = filepath.ToSlash(rel)
-				for _, f := range folderVectors(filepath.Join(dir, "db.db")) {
-					if rel != "." {
-						f.Path = rel + "/" + f.Path
-					}
-					if err := emit(f); err != nil {
-						return err
-					}
-				}
-			}
-			for _, d := range subdirs {
-				if err := walk(filepath.Join(dir, d)); err != nil {
+				if err := emit(f); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
-		err := walk(index)
-		return dbs, err
+		if workers <= 1 {
+			for _, d := range dirs {
+				if err := emitFolder(d, folderVectors(filepath.Join(d, "db.db"))); err != nil {
+					return len(dirs), err
+				}
+			}
+			return len(dirs), nil
+		}
+		// A folder is handed out only while fewer than ahead folders wait
+		// to be emitted, so the ones in flight have distinct slots.
+		ahead := 2 * workers
+		slots := make([]chan []File, ahead)
+		for i := range slots {
+			slots[i] = make(chan []File, 1)
+		}
+		tokens := make(chan struct{}, ahead)
+		jobs := make(chan int)
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(jobs)
+			for i := range dirs {
+				select {
+				case tokens <- struct{}{}:
+				case <-stop:
+					return
+				}
+				select {
+				case jobs <- i:
+				case <-stop:
+					return
+				}
+			}
+		}()
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					slots[i%ahead] <- folderVectors(filepath.Join(dirs[i], "db.db"))
+				}
+			}()
+		}
+		var err error
+		for i, d := range dirs {
+			files := <-slots[i%ahead]
+			<-tokens
+			if err = emitFolder(d, files); err != nil {
+				close(stop)
+				break
+			}
+		}
+		wg.Wait()
+		return len(dirs), err
 	}
+}
+
+// dbFolders lists the folders of an index tree that hold a db.db, in
+// IndexSource's order.
+func dbFolders(index string) []string {
+	var dirs []string
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return // os.walk ignores a folder it cannot list
+		}
+		var subdirs []string
+		hasDB := false
+		for _, e := range entries {
+			isDir := e.IsDir()
+			if e.Type()&os.ModeSymlink != 0 {
+				if st, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && st.IsDir() {
+					continue // listed by os.walk but not walked into
+				}
+			}
+			if isDir {
+				if !strings.HasPrefix(e.Name(), ".") {
+					subdirs = append(subdirs, e.Name())
+				}
+			} else if e.Name() == "db.db" {
+				hasDB = true
+			}
+		}
+		sort.Strings(subdirs)
+		if hasDB {
+			dirs = append(dirs, dir)
+		}
+		for _, d := range subdirs {
+			walk(filepath.Join(dir, d))
+		}
+	}
+	walk(index)
+	return dirs
 }
 
 // VectorsSource reads the file means fetched from an index on another
