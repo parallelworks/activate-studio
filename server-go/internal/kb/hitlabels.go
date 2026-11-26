@@ -2,7 +2,9 @@ package kb
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"maps"
 	"os"
 	"path"
@@ -520,6 +522,20 @@ func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok
 	}
 	slices.SortFunc(rels, walkOrder)
 	return rels, stamps, true
+}
+
+// SubtreeStamp changes whenever a folder of the index at root from sub down
+// is added, removed or written; ok is false where folderStamps' is.
+func SubtreeStamp(root, sub string) (string, bool) {
+	rels, stamps, ok := folderStamps(root, sub)
+	if !ok {
+		return "", false
+	}
+	h := sha256.New()
+	for _, r := range rels {
+		h.Write([]byte(strconv.Quote(r) + " " + stamps[r] + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
 }
 
 // walkOrder is the order filepath.WalkDir visits folders in: by name at

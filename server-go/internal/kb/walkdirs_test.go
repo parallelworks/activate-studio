@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 )
@@ -291,6 +292,42 @@ func TestFolderStampsAreWalkDirsAndStamps(t *testing.T) {
 	}
 	if _, _, ok := folderStamps(root, "missing"); ok {
 		t.Error("a missing subtree listed")
+	}
+}
+
+// SubtreeStamp holds while nothing changes and changes when a folder's
+// db.db or -wal is written, or a folder is added or removed.
+func TestSubtreeStampChangesWithAnyFolder(t *testing.T) {
+	_, root := manyFolderIndex(t, true)
+	stamp := func(sub string) string {
+		s, ok := SubtreeStamp(root, sub)
+		if !ok {
+			t.Fatalf("%q: no stamp", sub)
+		}
+		return s
+	}
+	was, d02 := stamp(""), stamp("d02")
+	if stamp("") != was || stamp("d02/") != d02 || was == d02 {
+		t.Fatal("stamp not steady")
+	}
+	for i, change := range []func(){
+		func() { os.WriteFile(filepath.Join(root, "d03", "db.db-wal"), []byte("wal"), 0o644) },
+		func() { os.Chtimes(filepath.Join(root, "d03", "db.db"), time.Unix(1, 0), time.Unix(1, 0)) },
+		func() { os.MkdirAll(filepath.Join(root, "d04", "new"), 0o755) },
+		func() { os.RemoveAll(filepath.Join(root, "d04", "new")) },
+	} {
+		change()
+		if now := stamp(""); now == was {
+			t.Errorf("change %d: stamp unchanged", i)
+		} else {
+			was = now
+		}
+	}
+	if stamp("d02") != d02 {
+		t.Error("d02's stamp changed with other folders")
+	}
+	if _, ok := SubtreeStamp(root, "missing"); ok {
+		t.Error("a missing subtree stamped")
 	}
 }
 

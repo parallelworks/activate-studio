@@ -61,6 +61,8 @@ type Engine struct {
 	// VtURL is where gufi_vt's remote command reaches this server
 	// (/internal/gufi-vt).
 	VtURL func() string
+
+	keptState keptState
 }
 
 func (e *Engine) env(k string) string {
