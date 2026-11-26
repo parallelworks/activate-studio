@@ -85,6 +85,33 @@ func segments(t *testing.T, db string) (n, bytes int) {
 	return n, bytes
 }
 
+// leafPages is the leaf page count of each segment of words, largest first.
+func leafPages(t *testing.T, db string) []int64 {
+	t.Helper()
+	c, err := sql.Open("sqlite", "file:"+db+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	rows, err := c.Query("SELECT max(id & 2147483647) AS n FROM words_data WHERE id >= 1 << 37 AND (id >> 31) & 63 = 0 GROUP BY id >> 37 ORDER BY n DESC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func fileSum(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
@@ -156,11 +183,11 @@ func TestASyncKeepsUnchangedWordsRows(t *testing.T) {
 		if kept != wantKept {
 			t.Fatalf("%s: kept %d rows, want %d", step, kept, wantKept)
 		}
-		// Deletes don't pile up: the synced index is one segment, about
-		// a fresh write's size.
+		// Deletes don't pile up: the synced index stays about a fresh
+		// write's size.
 		n, b := segments(t, db(got))
 		_, fb := segments(t, db(want))
-		if n != 1 || b > fb*11/10 {
+		if b > fb*11/10 {
 			t.Fatalf("%s: %d segments, %d bytes; a fresh write %d bytes", step, n, b, fb)
 		}
 	}
@@ -306,4 +333,83 @@ func TestSyncsKeepUnchangedTextRows(t *testing.T) {
 	if built := wordsState(t, db, queries); synced != built {
 		t.Fatalf("the synced folder differs from a build:\n%s\nwant\n%s", synced, built)
 	}
+}
+
+// Synced words are optimized only once the segments beside the largest
+// pass a twentieth of it: a large folder's small edits mostly skip the
+// rewrite, and its index stays within a tenth of a fresh write's size.
+func TestSyncedWordsOptimizeOnlyPastATwentieth(t *testing.T) {
+	kb, dir := t.TempDir(), t.TempDir()
+	cache := filepath.Join(dir, "extract")
+	put := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(kb, "d", name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p+".new", []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(p+".new", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var b strings.Builder
+	for i := range 4000 {
+		fmt.Fprintf(&b, "line %d of the long file: term%d word%d about item%d and part%d\n", i, i, i*31%997, i*7%1009, i%211)
+	}
+	put("big.txt", b.String())
+	put("small.txt", "the first small note\n")
+	n := 0
+	write := func(previous string) (string, WordsResult) {
+		t.Helper()
+		n++
+		root := filepath.Join(dir, fmt.Sprint("ix", n))
+		os.MkdirAll(filepath.Join(root, "d"), 0o755)
+		os.WriteFile(filepath.Join(root, "d", "db.db"), nil, 0o644)
+		res, err := WriteWords(t.Context(), WordsOptions{KBRoot: kb, Index: root, Cache: cache, Jobs: 1, Previous: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root, res
+	}
+	db := func(root string) string { return filepath.Join(root, "d", "db.db") }
+	live, _ := write("")
+	whole, deferred := 0, 0
+	for round := range 40 {
+		put("small.txt", fmt.Sprintf("small note %d with fresh%d words%d\n", round, round, round*13))
+		synced, res := write(live)
+		if res.Kept != 1 {
+			t.Fatalf("round %d: kept %d rows, want 1", round, res.Kept)
+		}
+		fresh, _ := write("")
+		if a, b := wordsState(t, db(synced), []string{"small", "term77", "item5 OR fresh3"}), wordsState(t, db(fresh), []string{"small", "term77", "item5 OR fresh3"}); a != b {
+			t.Fatalf("round %d: the synced words differ from a fresh write:\n%s\nwant\n%s", round, a, b)
+		}
+		segs, bytes := segments(t, db(synced))
+		_, fb := segments(t, db(fresh))
+		if bytes > fb*11/10 {
+			t.Fatalf("round %d: %d segments, %d bytes; a fresh write %d", round, segs, bytes, fb)
+		}
+		pages := leafPages(t, db(synced))
+		var rest int64
+		for _, p := range pages[1:] {
+			rest += p
+		}
+		if rest*20 > pages[0] {
+			t.Fatalf("round %d: segments of %v leaf pages: the rest pass a twentieth of the largest", round, pages)
+		}
+		if segs == 1 {
+			whole++
+		} else {
+			deferred++
+		}
+		os.RemoveAll(fresh)
+		if round > 0 {
+			os.RemoveAll(live)
+		}
+		live = synced
+	}
+	if whole == 0 || deferred == 0 {
+		t.Fatalf("optimized after %d syncs and not after %d: want both", whole, deferred)
+	}
+	t.Logf("optimized after %d of 40 syncs", whole)
 }

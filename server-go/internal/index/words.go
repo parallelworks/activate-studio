@@ -502,17 +502,62 @@ func keepWords(db, prev string, rows []wordRow) (kept int, ok bool) {
 		}
 	}
 	// A delete leaves its terms' delete markers in a new segment until a
-	// merge reaches the oldest one, so each sync would grow the table; one
-	// segment, as optimize leaves it, is no bigger than a fresh write.
+	// merge reaches the oldest one, so syncs would grow the table. Once the
+	// segments beside the largest pass a twentieth of it, optimize makes
+	// it one segment, no bigger than a fresh write; rewriting the folder's
+	// whole index every sync would cost a large folder more than the rest
+	// of its sync.
 	if len(stale) > 0 || kept < len(rows) {
-		if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('optimize')"); err != nil {
+		// fts5 holds this sync's writes in memory until commit; flushed,
+		// they are segments segmentPages sees.
+		if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('flush')"); err != nil {
 			return 0, false
+		}
+		big, rest, err := segmentPages(tx)
+		if err != nil {
+			return 0, false
+		}
+		if rest*20 > big {
+			if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('optimize')"); err != nil {
+				return 0, false
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, false
 	}
 	return kept, true
+}
+
+// fts5 keeps a segment's leaf pages at rowids segid<<37 + page number
+// (page numbers below 1<<31; the doclist indexes sit above them).
+const segmentShift = 37
+
+// segmentPages is the words index's largest segment and the rest of its
+// segments, in leaf pages, found by seeking from one segment to the next.
+func segmentPages(tx *sql.Tx) (big, rest int64, err error) {
+	next := int64(1) << segmentShift
+	for {
+		var id int64
+		err := tx.QueryRow("SELECT id FROM main.words_data WHERE id >= ? ORDER BY id LIMIT 1", next).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return big, rest, nil
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		first := id >> segmentShift << segmentShift
+		var last int64
+		if err := tx.QueryRow("SELECT max(id) FROM main.words_data WHERE id >= ? AND id < ?", first, first+1<<31).Scan(&last); err != nil {
+			return 0, 0, err
+		}
+		pages := last - first
+		if pages > big {
+			big, pages = pages, big
+		}
+		rest += pages
+		next = first + 1<<segmentShift
+	}
 }
 
 // createWords makes db's words table, empty.
