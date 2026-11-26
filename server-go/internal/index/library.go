@@ -81,7 +81,7 @@ func (w *LibraryWork) Names(src, stage string, maxLevel0 bool) (string, error) {
 // Documents is the extraction pass over the library's folder, or one
 // folder of it (subdir), or its top folder's own files (noRecurse).
 func (w *LibraryWork) Documents(subdir string, noRecurse bool) error {
-	return w.c.documents(scope{subdir: subdir, noRecurse: noRecurse})
+	return w.c.documents(scope{subdir: subdir, noRecurse: noRecurse}, nil)
 }
 
 // Text writes the words tables over index, a tree that mirrors kbRoot,

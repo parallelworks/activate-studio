@@ -71,7 +71,15 @@ func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.waitTool(ph, t, r)
+	return c.waitTool(ph.progressFn(), t, r)
+}
+
+// progressFn is ph's progress, nil for none.
+func (ph *phaseH) progressFn() func(done, total int, step *string) {
+	if ph == nil {
+		return nil
+	}
+	return ph.progress
 }
 
 // running is a tool started, its output not yet read.
@@ -108,8 +116,8 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 }
 
 // waitTool reads a started tool's output until it exits: runTool's second
-// half.
-func (c *jobCtx) waitTool(ph *phaseH, t tool, r *running) ([]string, error) {
+// half. Its @progress lines go to progress.
+func (c *jobCtx) waitTool(progress func(done, total int, step *string), t tool, r *running) ([]string, error) {
 	cmd, stdout, stderr := r.cmd, r.stdout, r.stderr
 	var mu sync.Mutex
 	var out, errTail, denied []string
@@ -170,8 +178,8 @@ func (c *jobCtx) waitTool(ph *phaseH, t tool, r *running) ([]string, error) {
 					Total any     `json:"total"`
 					Step  *string `json:"step"`
 				}
-				if json.Unmarshal([]byte(line[10:]), &p) == nil && ph != nil {
-					ph.progress(jsInt(p.Done), jsInt(p.Total), p.Step)
+				if json.Unmarshal([]byte(line[10:]), &p) == nil && progress != nil {
+					progress(jsInt(p.Done), jsInt(p.Total), p.Step)
 				}
 				continue
 			}
@@ -543,9 +551,8 @@ func (ix *Indexer) extractorsFile() string { return filepath.Join(ix.P.IndexBase
 
 // documents is the extraction pass, `studio-server extract`, into the
 // extract cache: documents, and in Go the images and the formats enrich.py
-// read itself too.
-func (c *jobCtx) documents(s scope) error {
-	ix := c.ix
+// read itself too. ahead is the pass when it began beside the names phase.
+func (c *jobCtx) documents(s scope, ahead *docsAhead) error {
 	ph := c.phase("documents")
 	if !c.settings.Documents {
 		ph.skip("the index depth is names")
@@ -554,9 +561,93 @@ func (c *jobCtx) documents(s scope) error {
 	if err := ph.start(0); err != nil {
 		return err
 	}
-	cmd, pre, err := child("extract", "STUDIO_EXTRACT_BIN")
+	var note string
+	var err error
+	if ahead != nil {
+		note, err = ahead.wait(ph)
+	} else {
+		note, err = c.extractDocuments(s, ph.progress)
+	}
 	if err != nil {
 		return err
+	}
+	ph.finish(note)
+	return nil
+}
+
+// docsAhead is a sync's extraction pass begun beside its names phase,
+// which neither reads nor writes the extract cache. Its progress is held
+// until its phase starts.
+type docsAhead struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	note   string
+	err    error
+
+	mu          sync.Mutex
+	ph          *phaseH
+	held        bool
+	done0, all0 int
+	step0       *string
+}
+
+// startDocuments begins s's extraction pass; nil where the depth reads no
+// documents.
+func (c *jobCtx) startDocuments(s scope) *docsAhead {
+	if !c.settings.Documents {
+		return nil
+	}
+	a := &docsAhead{done: make(chan struct{})}
+	cc := *c
+	cc.ctx, a.cancel = context.WithCancel(c.ctx)
+	go func() {
+		defer close(a.done)
+		a.note, a.err = cc.extractDocuments(s, a.progress)
+	}()
+	return a
+}
+
+func (a *docsAhead) progress(done, total int, step *string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ph != nil {
+		a.ph.progress(done, total, step)
+		return
+	}
+	a.held, a.done0, a.all0 = true, done, total
+	if step != nil {
+		a.step0 = step
+	}
+}
+
+// wait shows the pass in ph and waits for its note.
+func (a *docsAhead) wait(ph *phaseH) (string, error) {
+	a.mu.Lock()
+	a.ph = ph
+	if a.held {
+		ph.progress(a.done0, a.all0, a.step0)
+	}
+	a.mu.Unlock()
+	<-a.done
+	return a.note, a.err
+}
+
+// stop ends a pass its sync no longer waits for, the child with it.
+func (a *docsAhead) stop() {
+	if a == nil {
+		return
+	}
+	a.cancel()
+	<-a.done
+}
+
+// extractDocuments runs the extraction pass where it has anything to read,
+// and is the documents phase's note.
+func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *string)) (string, error) {
+	ix := c.ix
+	cmd, pre, err := child("extract", "STUDIO_EXTRACT_BIN")
+	if err != nil {
+		return "", err
 	}
 	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
 		"--pdf-reader", c.settings.PDFReader)
@@ -584,14 +675,18 @@ func (c *jobCtx) documents(s scope) error {
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
 	if reused, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR); ok {
 		if c.aborted() {
-			return ErrCancelled
+			return "", ErrCancelled
 		}
-		ph.finish(convertedNote(0, reused, 0))
-		return nil
+		return convertedNote(0, reused, 0), nil
 	}
-	out, err := c.runTool(ph, tool{name: "extract", cmd: cmd, args: args, env: env})
+	t := tool{name: "extract", cmd: cmd, args: args, env: env}
+	r, err := c.startTool(t, false)
 	if err != nil {
-		return err
+		return "", err
+	}
+	out, err := c.waitTool(progress, t, r)
+	if err != nil {
+		return "", err
 	}
 	note := ""
 	if len(out) > 0 {
@@ -604,8 +699,7 @@ func (c *jobCtx) documents(s scope) error {
 			note = convertedNote(s.Converted, s.Reused, s.Failed)
 		}
 	}
-	ph.finish(note)
-	return nil
+	return note, nil
 }
 
 // convertedNote is the documents phase's note from the extraction pass's
@@ -882,7 +976,7 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		early.used = true
 		io.WriteString(early.r.stdin, "go\n")
 		early.r.stdin.Close()
-		out, err = c.waitTool(ph, early.t, early.r)
+		out, err = c.waitTool(ph.progressFn(), early.t, early.r)
 	} else {
 		out, err = c.runTool(ph, t)
 	}
@@ -947,6 +1041,8 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	c.setCurrent(cleaned)
 	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
+	ahead := c.startDocuments(scope{subdir: cleaned})
+	defer ahead.stop()
 	built, err := c.names(src, staging, false)
 	if err != nil {
 		return err
@@ -954,7 +1050,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	ms := meaningScope{index: built}
 	early := c.startMeaningEarly(ms)
 	defer early.release()
-	if err := c.documents(scope{subdir: cleaned}); err != nil {
+	if err := c.documents(scope{subdir: cleaned}, ahead); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned)}); err != nil {
@@ -991,6 +1087,8 @@ func (c *jobCtx) indexAlone(rel string) error {
 	}
 	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
+	ahead := c.startDocuments(scope{subdir: rel, noRecurse: true})
+	defer ahead.stop()
 	built, err := c.names(src, staging, true)
 	if err != nil {
 		return err
@@ -998,7 +1096,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	ms := meaningScope{index: built, noRecurse: true}
 	early := c.startMeaningEarly(ms)
 	defer early.release()
-	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
+	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel)}); err != nil {
@@ -1384,7 +1482,7 @@ func (c *jobCtx) buildWholeFolder() error {
 		c.searchable()
 		c.log("names are searchable")
 	}
-	if err := c.documents(scope{}); err != nil {
+	if err := c.documents(scope{}, nil); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: target, cache: ix.P.ExtractCache}); err != nil {
