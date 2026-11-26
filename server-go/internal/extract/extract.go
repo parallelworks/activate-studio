@@ -174,22 +174,9 @@ func New(opt Options) (*Extractor, error) {
 	if opt.PDFReader == "" {
 		x.opt.PDFReader = "auto"
 	}
-	x.external = map[string]*External{}
-	for i := range opt.External {
-		e := &opt.External[i]
-		if err := e.check(); err != nil {
-			return nil, err
-		}
-		for _, s := range e.Suffixes {
-			s = normSuffix(s)
-			if TextSuffixes[s] {
-				return nil, fmt.Errorf("extract: extractor %s: %s is read as text and cannot be given an extractor", e.label(), s)
-			}
-			if _, dup := x.external[s]; dup {
-				return nil, fmt.Errorf("extract: two extractors for %s", s)
-			}
-			x.external[s] = e
-		}
+	var err error
+	if x.external, err = externalBySuffix(opt.External); err != nil {
+		return nil, err
 	}
 	if opt.Soffice != "" {
 		if _, err := os.Stat(opt.Soffice); err != nil {
@@ -201,6 +188,38 @@ func New(opt Options) (*Extractor, error) {
 		x.profiles <- filepath.Join(os.TempDir(), fmt.Sprintf("studio-soffice-%d-%d", os.Getpid(), i))
 	}
 	return x, nil
+}
+
+// ForPlan returns an Extractor that only lists a pass's files (Plan, Any
+// and KindOf): it looks for no tools and starts no converter.
+func ForPlan(opt Options) (*Extractor, error) {
+	x := &Extractor{opt: opt}
+	var err error
+	if x.external, err = externalBySuffix(opt.External); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+func externalBySuffix(ext []External) (map[string]*External, error) {
+	m := map[string]*External{}
+	for i := range ext {
+		e := &ext[i]
+		if err := e.check(); err != nil {
+			return nil, err
+		}
+		for _, s := range e.Suffixes {
+			s = normSuffix(s)
+			if TextSuffixes[s] {
+				return nil, fmt.Errorf("extract: extractor %s: %s is read as text and cannot be given an extractor", e.label(), s)
+			}
+			if _, dup := m[s]; dup {
+				return nil, fmt.Errorf("extract: two extractors for %s", s)
+			}
+			m[s] = e
+		}
+	}
+	return m, nil
 }
 
 // OCR reports whether this extractor reads scanned pages and images.

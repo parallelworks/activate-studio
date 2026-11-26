@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -546,12 +548,21 @@ func (c *jobCtx) documents(s scope) error {
 			args = append(args, "--soffice", so)
 		}
 	}
+	extractors := ""
 	if exists(ix.extractorsFile()) {
-		args = append(args, "--extractors", ix.extractorsFile())
+		extractors = ix.extractorsFile()
+		args = append(args, "--extractors", extractors)
 	}
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
+	if nothingToExtract(ix.P.KBRoot, s, extractors, env) {
+		if c.aborted() {
+			return ErrCancelled
+		}
+		ph.finish("0 converted")
+		return nil
+	}
 	out, err := c.runTool(ph, tool{name: "extract", cmd: cmd, args: args, env: env})
 	if err != nil {
 		return err
@@ -576,6 +587,47 @@ func (c *jobCtx) documents(s scope) error {
 	}
 	ph.finish(note)
 	return nil
+}
+
+// nothingToExtract reports whether the extraction child would find no file
+// in scope to read, so it need not start; it would only print "0
+// converted". What this can't settle (the contributed extractors not
+// read, a folder not listed, a root build, whose pass also makes the
+// cache private) is left to the child, which reports it as before.
+func nothingToExtract(kbRoot string, s scope, extractors string, env []string) bool {
+	if posixaccess.FileLevel() {
+		return false
+	}
+	var ext []extract.External
+	if path, required := cli.ExtractorsFile(extractors, envLookup(env)); path != "" {
+		var err error
+		if ext, err = extract.LoadExternal(path); err != nil {
+			if required || !errors.Is(err, os.ErrNotExist) {
+				return false
+			}
+			ext = nil
+		}
+	}
+	logged := false
+	x, err := extract.ForPlan(extract.Options{External: ext, Log: func(string) { logged = true }})
+	if err != nil {
+		return false
+	}
+	found, err := x.Any(extract.PassOptions{KBRoot: kbRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
+	return err == nil && !found && !logged
+}
+
+// envLookup is os.Getenv for a child's environment: the last value of a
+// key, as exec.Cmd passes it.
+func envLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if v, ok := strings.CutPrefix(env[i], key+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
 }
 
 func without(env []string, key string) []string {

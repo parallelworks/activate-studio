@@ -472,6 +472,59 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestForPlanAndAnyListAsPlan(t *testing.T) {
+	kb := t.TempDir()
+	for _, rel := range []string{"a.docx", "b.md", "sub/d.pdf", "sub/deeper/e.odt", "node_modules/g.pdf", "img.png",
+		"notes/n.md", "notes/m.txt", "notes/node_modules/z.pdf", "notes/inner/y.pdf", "ext/q.foo", "ext/r.md"} {
+		put(t, filepath.Join(kb, filepath.FromSlash(rel)), []byte("x"))
+	}
+	if runtime.GOOS != "windows" {
+		os.Symlink(filepath.Join(kb, "sub"), filepath.Join(kb, "notes", "linkdir"))
+	}
+	foo := []External{{Name: "foo", Suffixes: []string{".foo"}, Command: []string{"cat"}}}
+	for _, c := range []struct {
+		opt  Options
+		p    PassOptions
+		want bool
+	}{
+		{Options{}, PassOptions{}, true},
+		{Options{}, PassOptions{Subdir: "sub", NoRecurse: true}, true},
+		{Options{}, PassOptions{Subdir: "notes", NoRecurse: true}, false},
+		{Options{}, PassOptions{Subdir: "notes"}, true},
+		{Options{}, PassOptions{Subdir: "notes/inner"}, true},
+		{Options{}, PassOptions{Subdir: "node_modules"}, false},
+		{Options{}, PassOptions{Subdir: "ext"}, false},
+		{Options{External: foo}, PassOptions{Subdir: "ext"}, true},
+		{Options{NoDocuments: true}, PassOptions{Subdir: "sub"}, false},
+		{Options{NoDocuments: true}, PassOptions{}, true},
+	} {
+		c.p.KBRoot = kb
+		want, err := newX(t, c.opt).Plan(c.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, err := ForPlan(c.opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := x.Plan(c.p)
+		if err != nil || strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%+v %s: ForPlan lists %v (%v), New %v", c.opt, c.p.Subdir, got, err, want)
+		}
+		found, err := x.Any(c.p)
+		if err != nil || found != c.want || found != (len(want) > 0) {
+			t.Fatalf("%+v %s: Any %v (%v), want %v; Plan %v", c.opt, c.p.Subdir, found, err, c.want, want)
+		}
+	}
+	x, _ := ForPlan(Options{})
+	if _, err := x.Any(PassOptions{KBRoot: kb, Subdir: "../x"}); err == nil {
+		t.Fatal("subdir escaped")
+	}
+	if _, err := ForPlan(Options{External: []External{{Name: "md", Suffixes: []string{".md"}, Command: []string{"cat"}}}}); err == nil {
+		t.Fatal("an extractor for a text suffix")
+	}
+}
+
 func TestRunSummary(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(kb, "a.docx"), docx(t, "one"))

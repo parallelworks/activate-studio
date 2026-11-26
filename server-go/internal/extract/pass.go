@@ -441,12 +441,30 @@ func handOutOrder(root string, files []string, jobs int) []int {
 // SkipDirs are not entered, a symbolic link to a file is read as the
 // file, and one to a folder is not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
+	var files []string
+	if err := x.walk(p, func(rel string) bool { files = append(files, rel); return true }); err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// Any reports whether Plan would list a file, stopping at the first.
+func (x *Extractor) Any(p PassOptions) (bool, error) {
+	found := false
+	err := x.walk(p, func(string) bool { found = true; return false })
+	return found, err
+}
+
+// walk calls each with the KB-relative slash-separated path of every file
+// Plan lists, in walk order, until each returns false.
+func (x *Extractor) walk(p PassOptions, each func(rel string) bool) error {
 	sub := strings.Trim(filepath.ToSlash(p.Subdir), "/")
 	start := p.KBRoot
 	if sub != "" {
 		for _, part := range strings.Split(sub, "/") {
 			if part == ".." {
-				return nil, errors.New("extract: subdir escapes the knowledge base")
+				return errors.New("extract: subdir escapes the knowledge base")
 			}
 			if SkipDirs[part] || staging.Name(part) {
 				return nil, nil
@@ -454,7 +472,6 @@ func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 		}
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
-	var files []string
 	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
@@ -492,12 +509,13 @@ func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 		if err != nil {
 			return nil
 		}
-		files = append(files, filepath.ToSlash(rel))
+		if !each(filepath.ToSlash(rel)) {
+			return fs.SkipAll
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("extract: %w", err)
+		return fmt.Errorf("extract: %w", err)
 	}
-	sort.Strings(files)
-	return files, nil
+	return nil
 }
