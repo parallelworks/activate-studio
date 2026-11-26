@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 
@@ -195,7 +196,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			n, kept, seen, err := writeDir(wd, o)
+			n, kept, seen, err := writeDir(wd, o, sem)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil && firstErr == nil {
@@ -303,27 +304,21 @@ type wordRow struct{ ino, name, text string }
 // wordsTable is the words fts5 table's definition.
 const wordsTable = "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"
 
-func writeDir(wd wordDir, o WordsOptions) (n, kept int, seen map[string]*DocCount, err error) {
+func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen map[string]*DocCount, err error) {
+	var clone *previousClone
+	if o.Previous != "" && len(wd.files) > 0 {
+		clone = startClone(wd.db, filepath.Join(o.Previous, wd.rel, "db.db"))
+		defer clone.discard()
+	}
+	texts := make([]string, len(wd.files))
+	read := make([]bool, len(wd.files))
+	spare(len(wd.files), sem, func(i int) {
+		texts[i], read[i] = readWordText(wd.files[i], wd.rel, o)
+	})
 	var rows []wordRow
 	seen = map[string]*DocCount{}
-	for _, f := range wd.files {
-		var text string
-		ok := false
-		if f.text {
-			if b, err := readHead(filepath.Join(o.KBRoot, wd.rel, f.name)); err == nil {
-				text, ok = pytext.ReadText(b, extract.MaxText), true
-			}
-		} else {
-			cf := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(wd.rel, f.name)))
-			if b, err := os.ReadFile(cf); err == nil {
-				text, ok = pytext.ReadText(b, extract.MaxText), true
-				if extract.ImageSuffixes[f.suffix] && pytext.Strip(text) == "" && o.VisionModel {
-					ok = false
-				} else {
-					text = extract.IndexText(text)
-				}
-			}
-		}
+	for i, f := range wd.files {
+		text, ok := texts[i], read[i]
 		document := !extract.TextSuffixes[f.suffix] && !extract.ImageSuffixes[f.suffix]
 		if document {
 			c := seen[f.suffix]
@@ -341,8 +336,8 @@ func writeDir(wd wordDir, o WordsOptions) (n, kept int, seen map[string]*DocCoun
 		}
 		rows = append(rows, wordRow{fmt.Sprint(f.ino), f.name, text})
 	}
-	if len(rows) > 0 && o.Previous != "" {
-		if k, ok := keepWords(wd.db, filepath.Join(o.Previous, wd.rel, "db.db"), rows); ok {
+	if len(rows) > 0 && clone != nil {
+		if k, ok := keepWords(wd.db, clone, rows); ok {
 			return len(rows), k, seen, nil
 		}
 	}
@@ -387,46 +382,129 @@ func writeDir(wd wordDir, o WordsOptions) (n, kept int, seen map[string]*DocCoun
 	return len(rows), 0, seen, tx.Commit()
 }
 
+// readWordText is f's text as its words row holds it; ok is false where
+// there is none to read.
+func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
+	if f.text {
+		b, err := readHead(filepath.Join(o.KBRoot, rel, f.name))
+		if err != nil {
+			return "", false
+		}
+		return pytext.ReadText(b, extract.MaxText), true
+	}
+	b, err := os.ReadFile(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
+	if err != nil {
+		return "", false
+	}
+	text = pytext.ReadText(b, extract.MaxText)
+	if extract.ImageSuffixes[f.suffix] && pytext.Strip(text) == "" && o.VisionModel {
+		return "", false
+	}
+	return extract.IndexText(text), true
+}
+
+// spare runs each(i) for every i below n, on this goroutine and on as many
+// more as sem has free slots for: a sync of one big folder reads its files
+// side by side, while a build whose folders hold every slot reads each
+// folder on its own worker as before.
+func spare(n int, sem chan struct{}, each func(int)) {
+	var next atomic.Int64
+	work := func() {
+		for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+			each(i)
+		}
+	}
+	var wg sync.WaitGroup
+helpers:
+	for range n - 1 {
+		select {
+		case sem <- struct{}{}:
+		default:
+			break helpers
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			work()
+		}()
+	}
+	work()
+	wg.Wait()
+}
+
+// previousClone is the previous index's db.db cloned and read through
+// while the folder's texts are read, for keepWords.
+type previousClone struct {
+	file string
+	done chan struct{}
+	err  error
+}
+
+func startClone(db, prev string) *previousClone {
+	c := &previousClone{file: db + ".keep", done: make(chan struct{})}
+	os.Remove(c.file)
+	go func() {
+		defer close(c.done)
+		st, err := os.Stat(prev)
+		if err == nil && !st.Mode().IsRegular() {
+			err = errNotKept
+		}
+		if err == nil {
+			err = clonePrevious(prev, c.file)
+		}
+		if err == nil {
+			err = cacheFile(c.file)
+		}
+		c.err = err
+	}()
+	return c
+}
+
+// wait is the clone's error, once it is made.
+func (c *previousClone) wait() error {
+	<-c.done
+	return c.err
+}
+
+// discard removes the clone, once it is made, where keepWords did not move
+// it over db.
+func (c *previousClone) discard() {
+	<-c.done
+	os.Remove(c.file)
+}
+
 // wordsShadows are the tables that hold all of an fts5 table.
 var wordsShadows = []string{"words_config", "words_content", "words_data", "words_docsize", "words_idx"}
 
 var errNotKept = errors.New("words written whole")
 
-// keepWords writes a folder's words table from the previous index's db.db
-// at prev, when its table has the same definition, shadow tables and
-// settings as a fresh one: it clones prev's file, deletes and inserts only
-// the rows whose inode, name or text differ, when that keeps more text
-// than it deletes, gives the clone db's own tables and db's mode and
-// owner, and moves it over db. Cloning costs next to nothing where the
+// keepWords writes a folder's words table from clone, the previous index's
+// db.db, when its table has the same definition, shadow tables and
+// settings as a fresh one: it deletes and inserts only the rows whose
+// inode, name or text differ, when that keeps more text than it deletes,
+// gives the clone db's own tables and db's mode and owner, and moves it
+// over db. Cloning costs next to nothing where the
 // file system shares the blocks, where copying the table's rows costs as
 // much as writing them. The table ends with the same rows and statistics
 // as a fresh write, so every MATCH, bm25 and snippet answers the same;
 // only rowids differ, and no search orders by them. ok false: db is as it
 // was.
-func keepWords(db, prev string, rows []wordRow) (kept int, ok bool) {
+func keepWords(db string, clone *previousClone, rows []wordRow) (kept int, ok bool) {
 	st, err := os.Stat(db)
 	if err != nil {
 		return 0, false
 	}
-	if pst, err := os.Stat(prev); err != nil || !pst.Mode().IsRegular() {
+	compact := db + ".compact"
+	os.Remove(compact)
+	defer os.Remove(compact)
+	if err := clone.wait(); err != nil {
 		return 0, false
 	}
-	tmp, compact := db+".keep", db+".compact"
-	for _, f := range []string{tmp, compact} {
-		os.Remove(f)
-		defer os.Remove(f)
-	}
-	out := tmp
-	err = clonePrevious(prev, tmp)
-	if err == nil {
-		err = cacheFile(tmp)
-	}
-	if err == nil {
-		var compacted bool
-		kept, compacted, err = graftWords(tmp, db, compact, rows)
-		if compacted {
-			out = compact
-		}
+	out := clone.file
+	kept, compacted, err := graftWords(clone.file, db, compact, rows)
+	if compacted {
+		out = compact
 	}
 	if err == nil {
 		err = matchFile(out, st)
