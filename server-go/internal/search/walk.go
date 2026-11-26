@@ -92,18 +92,32 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if stages == nil {
 		return nil, nil
 	}
-	threads := localThreads()
-	if !isRemote {
-		threads = walkThreads(printed)
+	var dirs []string
+	listed := false
+	if !isRemote && len(printed) == 1 {
+		dirs, listed = e.walkList(printed[0])
 	}
-	exec := func(current bool) (string, error) {
+	exec := func(current, list bool) (string, error) {
 		s := stages
 		if !current {
 			if i := slices.Index(s, "--external-copy"); i >= 0 {
 				s = append(append([]string{}, s[:i]...), s[i+3:]...)
 			}
 		}
-		args := []string{"-n", strconv.Itoa(threads), "-d", Delim}
+		threads := localThreads()
+		var stdin []byte
+		args := []string{"-d", Delim}
+		switch {
+		case list:
+			s = gufi.Ungated(s)
+			threads = listThreads(len(dirs))
+			var la []string
+			la, stdin = listArgs(dirs)
+			args = append(args, la...)
+		case !isRemote:
+			threads = walkThreads(printed)
+		}
+		args = append([]string{"-n", strconv.Itoa(threads)}, args...)
 		if current {
 			args = append(args, "--no-print-sql-on-err")
 		}
@@ -111,12 +125,15 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		if isRemote {
 			return e.RemoteQueryMany(ctx, roots, args)
 		}
-		return e.runLocal(ctx, append(args, printed...), 60*time.Second)
+		return e.runLocalIn(ctx, append(args, printed...), stdin, 60*time.Second)
 	}
-	out, err := exec(true)
+	out, err := exec(true, listed)
 	var uo *errUnknownOption
+	if listed && errors.As(err, &uo) {
+		out, err = exec(true, false)
+	}
 	if errors.As(err, &uo) {
-		out, err = exec(false)
+		out, err = exec(false, false)
 	}
 	if err != nil {
 		return nil, err

@@ -601,6 +601,42 @@ func (t *Tags) FolderTotals(ctx context.Context, root, sub string) (map[string][
 	return out, true
 }
 
+// FoldersWithEntries is, from the cache alone, each folder of the index at
+// root that holds entries, the only folders where a walk over its files
+// finds rows: absolute paths in walk order. fill is true when a folder's
+// counts are not cached under its db.db's stamp (FolderTotals reads them).
+// ok is false then, and when the tree cannot be listed or is not plain, or
+// a folder's name holds a line break, which a list of paths can't carry.
+func (t *Tags) FoldersWithEntries(root string) (dirs []string, fill, ok bool) {
+	rels, stamps, ok := folderStamps(root, "")
+	if !ok {
+		return nil, false, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, r := range rels {
+		if strings.ContainsAny(r, "\r\n") {
+			return nil, false, false
+		}
+		s, has := stamps[r]
+		if !has {
+			continue
+		}
+		d := t.dirs[filepath.Join(root, r)]
+		switch {
+		case d == nil || d.stamp != s || (!d.rolled && d.has&partCounts == 0):
+			return nil, true, false
+		case d.rolled:
+			return nil, false, false
+		}
+		// A folder's rows by type come before summaryRows' three.
+		if len(d.counts) > 3 {
+			dirs = append(dirs, filepath.Join(root, r))
+		}
+	}
+	return dirs, false, true
+}
+
 // subtreeDirs is readDirs of every index folder of root/sub.
 func (t *Tags) subtreeDirs(ctx context.Context, root, sub string, parts part) (map[string]*indexDir, bool) {
 	rels, stamps, ok := folderStamps(root, sub)
