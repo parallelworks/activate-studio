@@ -786,6 +786,8 @@ type textScope struct {
 	// keepVectors: the meaning phase updates the vectors kept from
 	// previous in place (WordsOptions.KeepVectors).
 	keepVectors bool
+	// ahead are previous's clones started after names (startClones).
+	ahead *clonesAhead
 }
 
 // text writes the words tables (enrich.py's write step) over an index
@@ -821,7 +823,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, Jobs: c.threads,
+		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
@@ -837,6 +839,16 @@ func (c *jobCtx) text(o textScope) error {
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// startClones starts the text phase's clones of previous, the live index
+// that index replaces, while the documents pass runs; nil where that phase
+// writes no words.
+func (c *jobCtx) startClones(index, previous string, noRecurse bool) *clonesAhead {
+	if c.settings.Depth == DepthNames {
+		return nil
+	}
+	return startClonesAhead(index, previous, noRecurse, c.threads)
 }
 
 // holdForTests holds a job at the start of its text phase while the file
@@ -1069,6 +1081,9 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err != nil {
 		return err
 	}
+	previous := filepath.Join(ix.P.GufiIndex, cleaned)
+	clones := c.startClones(built, previous, false)
+	defer clones.discard()
 	ms := meaningScope{index: built}
 	ms.previous = c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
@@ -1076,7 +1091,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err := c.documents(scope{subdir: cleaned}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned), keepVectors: ms.previous}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
 	if err := c.meaning(ms, early); err != nil {
@@ -1116,6 +1131,9 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err != nil {
 		return err
 	}
+	previous := filepath.Join(ix.P.GufiIndex, rel)
+	clones := c.startClones(built, previous, true)
+	defer clones.discard()
 	ms := meaningScope{index: built, noRecurse: true}
 	ms.previous = c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
@@ -1123,7 +1141,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel), keepVectors: ms.previous}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
 	if err := c.meaning(ms, early); err != nil {

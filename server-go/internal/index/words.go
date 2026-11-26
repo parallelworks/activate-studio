@@ -63,6 +63,9 @@ type WordsOptions struct {
 	// so a folder whose words are kept also keeps its gchunks, gvec and
 	// gvecmodel, for that phase to update in place.
 	KeepVectors bool
+	// ahead holds clones of Previous started before the text phase
+	// (startClonesAhead); those it takes no folder's rows from are removed.
+	ahead *clonesAhead
 	// Progress gets the directories written of those found.
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
@@ -188,8 +191,8 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	if o.Progress != nil {
 		o.Progress(0, len(dirs))
 	}
-	jobs := max(1, min(o.Jobs, 8))
-	sem := make(chan struct{}, jobs)
+	defer o.ahead.discard()
+	sem := make(chan struct{}, wordsJobs(o.Jobs))
 	var wg sync.WaitGroup
 	var firstErr error
 	for _, wd := range dirs {
@@ -312,7 +315,10 @@ const wordsTable = "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fnam
 func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen map[string]*DocCount, err error) {
 	var clone *previousClone
 	if o.Previous != "" && len(wd.files) > 0 {
-		clone = startClone(wd.db, filepath.Join(o.Previous, wd.rel, "db.db"))
+		clone = o.ahead.take(wd.db)
+		if clone == nil {
+			clone = startClone(wd.db, filepath.Join(o.Previous, wd.rel, "db.db"))
+		}
 		defer clone.discard()
 	}
 	texts := make([]string, len(wd.files))
@@ -446,11 +452,17 @@ type previousClone struct {
 	err  error
 }
 
+// cloneStarted, where a test sets it, runs as each clone starts.
+var cloneStarted func()
+
 func startClone(db, prev string) *previousClone {
 	c := &previousClone{file: db + ".keep", done: make(chan struct{})}
 	os.Remove(c.file)
 	go func() {
 		defer close(c.done)
+		if cloneStarted != nil {
+			cloneStarted()
+		}
 		st, err := os.Stat(prev)
 		if err == nil && !st.Mode().IsRegular() {
 			err = errNotKept
@@ -477,6 +489,68 @@ func (c *previousClone) wait() error {
 func (c *previousClone) discard() {
 	<-c.done
 	os.Remove(c.file)
+}
+
+// wordsJobs is how many folders WriteWords writes at once.
+func wordsJobs(jobs int) int { return max(1, min(jobs, 8)) }
+
+// clonesAhead are clones of the previous index's db.db started once a
+// sync's names phase has made its tree, while the documents pass still
+// runs, so the text phase finds them made and read through.
+type clonesAhead struct {
+	mu     sync.Mutex
+	clones map[string]*previousClone
+}
+
+// startClonesAhead starts the clones of previous for the folders of index
+// that WriteWords (with these options) writes first.
+func startClonesAhead(index, previous string, noRecurse bool, jobs int) *clonesAhead {
+	a := &clonesAhead{clones: map[string]*previousClone{}}
+	n := wordsJobs(jobs)
+	filepath.WalkDir(index, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if len(a.clones) == n {
+			return fs.SkipAll
+		}
+		db := filepath.Join(p, "db.db")
+		if _, err := os.Stat(db); err == nil {
+			rel, _ := filepath.Rel(index, p)
+			a.clones[db] = startClone(db, filepath.Join(previous, rel, "db.db"))
+		}
+		if noRecurse {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return a
+}
+
+// take is db's clone started ahead, nil where there is none.
+func (a *clonesAhead) take(db string) *previousClone {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.clones[db]
+	delete(a.clones, db)
+	return c
+}
+
+// discard removes the clones not taken, once they are made.
+func (a *clonesAhead) discard() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	cs := a.clones
+	a.clones = nil
+	a.mu.Unlock()
+	for _, c := range cs {
+		c.discard()
+	}
 }
 
 // wordsShadows are the tables that hold all of an fts5 table.
