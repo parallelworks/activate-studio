@@ -57,13 +57,14 @@ func TestExtractionStartsOnlyWhereSomethingIsRead(t *testing.T) {
 		t.Fatalf("the child started %d times for text alone", n)
 	}
 
-	// A document in one folder: a sync of that folder starts the child, a
-	// sync of another folder does not, a build does.
+	// A document in one folder (downmark reads it as plain text): the child
+	// starts for a sync of that folder while its entry is missing or older
+	// than it, and not for another folder or once the entry is current.
 	time.Sleep(20 * time.Millisecond)
 	write(t, filepath.Join(f.kb, "alpha", "paper.pdf"), "not really a pdf\n")
 	sweep("[alpha]")
 	if n := ran(); n != 1 {
-		t.Fatalf("the child started %d times for a folder with a document", n)
+		t.Fatalf("the child started %d times for a folder with a new document", n)
 	}
 	time.Sleep(20 * time.Millisecond)
 	write(t, filepath.Join(f.kb, "beta", "note.md"), "notes in beta about a numbat\n")
@@ -74,8 +75,43 @@ func TestExtractionStartsOnlyWhereSomethingIsRead(t *testing.T) {
 	if w := words(t, filepath.Join(f.ix.P.GufiIndex, "beta", "db.db")); len(w) != 1 || w[0][2] != "notes in beta about a numbat\n" {
 		t.Fatalf("beta %q", w)
 	}
-	build()
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "alpha", "note.md"), "a note beside the paper\n")
+	sweep("[alpha]")
+	if n := ran(); n != 1 {
+		t.Fatalf("the child started for a document whose entry is current: %d", n)
+	}
+	alpha := fmt.Sprint(words(t, filepath.Join(f.ix.P.GufiIndex, "alpha", "db.db")))
+	if !strings.Contains(alpha, "not really a pdf") || !strings.Contains(alpha, "a note beside the paper") {
+		t.Fatalf("alpha %s", alpha)
+	}
+	j = build()
+	if p := j.Phases[1]; p.ID != "documents" || p.Note == nil || *p.Note != "0 converted, 1 unchanged" {
+		t.Fatalf("documents phase %+v", p)
+	}
+	if n := ran(); n != 1 {
+		t.Fatalf("the child started for a build whose entries are current: %d", n)
+	}
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "alpha", "paper.pdf"), "still not really a pdf\n")
+	sweep("[alpha]")
 	if n := ran(); n != 2 {
-		t.Fatalf("the child started %d times after a build of a tree with a document", n)
+		t.Fatalf("the child started %d times for a document newer than its entry", n)
+	}
+
+	// A document it can't read has no entry: every sync of its folder and
+	// every build starts the child.
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "gamma", "broken.docx"), "PK\x03\x04\x00\x00garbage\x00\x01\x02")
+	sweep("[gamma]")
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "gamma", "note.md"), "a note beside the broken file\n")
+	sweep("[gamma]")
+	if n := ran(); n != 4 {
+		t.Fatalf("the child started %d times for two syncs of a folder with an unreadable document", n)
+	}
+	build()
+	if n := ran(); n != 5 {
+		t.Fatalf("the child started %d times after a build of a tree with an unreadable document", n)
 	}
 }

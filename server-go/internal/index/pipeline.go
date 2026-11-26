@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"io"
 	"io/fs"
 	"os"
@@ -556,11 +555,11 @@ func (c *jobCtx) documents(s scope) error {
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	if nothingToExtract(ix.P.KBRoot, s, extractors, env) {
+	if reused, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR); ok {
 		if c.aborted() {
 			return ErrCancelled
 		}
-		ph.finish("0 converted")
+		ph.finish(convertedNote(0, reused, 0))
 		return nil
 	}
 	out, err := c.runTool(ph, tool{name: "extract", cmd: cmd, args: args, env: env})
@@ -575,46 +574,63 @@ func (c *jobCtx) documents(s scope) error {
 			Failed    int `json:"failed"`
 		}
 		if json.Unmarshal([]byte(out[len(out)-1]), &s) == nil {
-			parts := []string{fmt.Sprintf("%d converted", s.Converted)}
-			if s.Reused > 0 {
-				parts = append(parts, fmt.Sprintf("%d unchanged", s.Reused))
-			}
-			if s.Failed > 0 {
-				parts = append(parts, fmt.Sprintf("%d could not be read", s.Failed))
-			}
-			note = strings.Join(parts, ", ")
+			note = convertedNote(s.Converted, s.Reused, s.Failed)
 		}
 	}
 	ph.finish(note)
 	return nil
 }
 
-// nothingToExtract reports whether the extraction child would find no file
-// in scope to read, so it need not start; it would only print "0
-// converted". What this can't settle (the contributed extractors not
-// read, a folder not listed, a root build, whose pass also makes the
-// cache private) is left to the child, which reports it as before.
-func nothingToExtract(kbRoot string, s scope, extractors string, env []string) bool {
-	if posixaccess.FileLevel() {
-		return false
+// convertedNote is the documents phase's note from the extraction pass's
+// counts.
+func convertedNote(converted, reused, failed int) string {
+	parts := []string{fmt.Sprintf("%d converted", converted)}
+	if reused > 0 {
+		parts = append(parts, fmt.Sprintf("%d unchanged", reused))
 	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d could not be read", failed))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// extractionUnchanged reports whether the extraction child would read
+// nothing: every file in scope it reads has an entry it would keep as it
+// is (or there is none), so it need not start. reused is the count it
+// would report. What this can't settle (the contributed extractors not
+// read, a folder not listed, a root build, whose pass also makes the
+// cache private) is left to the child, which reports it as before. ocr is
+// the OCR setting: where tesseract can't run, a thin PDF entry still
+// starts the child, which then keeps it.
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr bool) (reused int, ok bool) {
+	if posixaccess.FileLevel() {
+		return 0, false
+	}
+	getenv := envLookup(env)
 	var ext []extract.External
-	if path, required := cli.ExtractorsFile(extractors, envLookup(env)); path != "" {
+	if path, required := cli.ExtractorsFile(extractors, getenv); path != "" {
 		var err error
 		if ext, err = extract.LoadExternal(path); err != nil {
 			if required || !errors.Is(err, os.ErrNotExist) {
-				return false
+				return 0, false
 			}
 			ext = nil
 		}
 	}
 	logged := false
-	x, err := extract.ForPlan(extract.Options{External: ext, Log: func(string) { logged = true }})
+	x, err := extract.ForPlan(extract.Options{
+		OCR:      ocr,
+		Vision:   extract.Vision{Model: getenv("ADE_VISION_MODEL")},
+		External: ext,
+		// A thin PDF's page count, as the child counts it.
+		Tools: &extract.Tools{Pdfinfo: extract.LookPathIn("pdfinfo", getenv("PATH"))},
+		Log:   func(string) { logged = true },
+	})
 	if err != nil {
-		return false
+		return 0, false
 	}
-	found, err := x.Any(extract.PassOptions{KBRoot: kbRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
-	return err == nil && !found && !logged
+	reused, ok, err = x.Unchanged(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
+	return reused, err == nil && ok && !logged
 }
 
 // envLookup is os.Getenv for a child's environment: the last value of a

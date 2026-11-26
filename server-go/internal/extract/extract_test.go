@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -472,8 +473,8 @@ func TestPlan(t *testing.T) {
 	}
 }
 
-func TestForPlanAndAnyListAsPlan(t *testing.T) {
-	kb := t.TempDir()
+func TestForPlanListsAsPlan(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
 	for _, rel := range []string{"a.docx", "b.md", "sub/d.pdf", "sub/deeper/e.odt", "node_modules/g.pdf", "img.png",
 		"notes/n.md", "notes/m.txt", "notes/node_modules/z.pdf", "notes/inner/y.pdf", "ext/q.foo", "ext/r.md"} {
 		put(t, filepath.Join(kb, filepath.FromSlash(rel)), []byte("x"))
@@ -483,9 +484,9 @@ func TestForPlanAndAnyListAsPlan(t *testing.T) {
 	}
 	foo := []External{{Name: "foo", Suffixes: []string{".foo"}, Command: []string{"cat"}}}
 	for _, c := range []struct {
-		opt  Options
-		p    PassOptions
-		want bool
+		opt   Options
+		p     PassOptions
+		files bool
 	}{
 		{Options{}, PassOptions{}, true},
 		{Options{}, PassOptions{Subdir: "sub", NoRecurse: true}, true},
@@ -498,7 +499,7 @@ func TestForPlanAndAnyListAsPlan(t *testing.T) {
 		{Options{NoDocuments: true}, PassOptions{Subdir: "sub"}, false},
 		{Options{NoDocuments: true}, PassOptions{}, true},
 	} {
-		c.p.KBRoot = kb
+		c.p.KBRoot, c.p.CacheRoot = kb, cache
 		want, err := newX(t, c.opt).Plan(c.p)
 		if err != nil {
 			t.Fatal(err)
@@ -511,17 +512,205 @@ func TestForPlanAndAnyListAsPlan(t *testing.T) {
 		if err != nil || strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Fatalf("%+v %s: ForPlan lists %v (%v), New %v", c.opt, c.p.Subdir, got, err, want)
 		}
-		found, err := x.Any(c.p)
-		if err != nil || found != c.want || found != (len(want) > 0) {
-			t.Fatalf("%+v %s: Any %v (%v), want %v; Plan %v", c.opt, c.p.Subdir, found, err, c.want, want)
+		// With no entries, a pass is unchanged only where it reads nothing.
+		reused, same, err := x.Unchanged(context.Background(), c.p)
+		if err != nil || same == c.files || same != (len(want) == 0) || reused != 0 {
+			t.Fatalf("%+v %s: Unchanged %d %v (%v); Plan %v", c.opt, c.p.Subdir, reused, same, err, want)
 		}
 	}
 	x, _ := ForPlan(Options{})
-	if _, err := x.Any(PassOptions{KBRoot: kb, Subdir: "../x"}); err == nil {
+	if _, _, err := x.Unchanged(context.Background(), PassOptions{KBRoot: kb, CacheRoot: cache, Subdir: "../x"}); err == nil {
 		t.Fatal("subdir escaped")
 	}
 	if _, err := ForPlan(Options{External: []External{{Name: "md", Suffixes: []string{".md"}, Command: []string{"cat"}}}}); err == nil {
 		t.Fatal("an extractor for a text suffix")
+	}
+}
+
+// TestUnchangedAgreesWithRun checks Unchanged against what a pass then
+// does: it says unchanged exactly when the pass writes, converts, fails,
+// OCRs and rewrites nothing, and counts what the pass reuses.
+func TestUnchangedAgreesWithRun(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
+	tools, log := fakeTools(t, 1)
+	put(t, filepath.Join(kb, "a.docx"), docx(t, "one"))
+	put(t, filepath.Join(kb, "c.ods"), zipOf(t, map[string]string{"content.xml": `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>cell</text:p></office:text></office:body></office:document-content>`}))
+	// Thin for one page (under 120 characters): read with OCR once.
+	put(t, filepath.Join(kb, "thin.pdf"), pdfDoc("Header line"))
+	// Short (its entry is read again) but not thin for one page.
+	put(t, filepath.Join(kb, "short.pdf"), pdfDoc(strings.Repeat("enough words here ", 10)))
+	put(t, filepath.Join(kb, "photo.jpg"), bytes.Repeat([]byte{1}, MinImageBytes+1))
+	put(t, filepath.Join(kb, "icon.png"), bytes.Repeat([]byte{1}, 100))
+	put(t, filepath.Join(kb, "~$a.docx"), []byte("lock"))
+	put(t, filepath.Join(kb, "b.md"), []byte("text"))
+	ctx := context.Background()
+	pass := PassOptions{KBRoot: kb, CacheRoot: cache}
+	type entry struct {
+		text  string
+		mtime time.Time
+	}
+	snapshot := func() map[string]entry {
+		m := map[string]entry{}
+		filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				st, _ := d.Info()
+				b, _ := os.ReadFile(p)
+				m[p] = entry{string(b), st.ModTime()}
+			}
+			return nil
+		})
+		return m
+	}
+	ocrCalls := func() int {
+		b, _ := os.ReadFile(log)
+		return strings.Count(string(b), "pdftoppm") + strings.Count(string(b), "tesseract /")
+	}
+	check := func(step string, opt Options, want bool) {
+		t.Helper()
+		opt.Tools = &tools
+		planner, err := ForPlan(opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reused, same, err := planner.Unchanged(ctx, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, calls := snapshot(), ocrCalls()
+		s, err := newX(t, opt).Run(ctx, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed := 0
+		for _, k := range s.Kinds {
+			failed += k.Failed
+		}
+		after := snapshot()
+		did := s.Written > 0 || s.Converted > 0 || failed > 0 || ocrCalls() != calls || len(after) != len(before)
+		for p, e := range before {
+			if a := after[p]; a.text != e.text || !a.mtime.Equal(e.mtime) {
+				did = true
+			}
+		}
+		if same == did || same != want {
+			t.Fatalf("%s: Unchanged says %v (want %v); the pass %+v, failed %d, OCR calls %d -> %d", step, same, want, s, failed, calls, ocrCalls())
+		}
+		if same && reused != s.Reused {
+			t.Fatalf("%s: Unchanged counts %d reused, the pass %d", step, reused, s.Reused)
+		}
+	}
+	ocr := Options{OCR: true}
+	check("no entries", ocr, false)
+	check("every entry written", ocr, true)
+	check("again", ocr, true)
+
+	past := time.Now().Add(-time.Hour)
+	os.Chtimes(CacheFile(cache, "a.docx"), past, past)
+	check("a document newer than its entry", ocr, false)
+	check("its entry written again", ocr, true)
+
+	short := CacheFile(cache, "short.pdf")
+	b, _ := os.ReadFile(short)
+	old := strings.Replace(string(b), ProvenancePrefix+newX(t, Options{}).Version()+" ", ProvenancePrefix+"0.0.1 ", 1)
+	if old == string(b) {
+		t.Fatalf("no provenance line in %q", b)
+	}
+	os.WriteFile(short, []byte(old), 0o644)
+	check("an entry from another downmark", ocr, false)
+
+	thin := CacheFile(cache, "thin.pdf")
+	b, _ = os.ReadFile(thin)
+	if !strings.Contains(string(b), OCRHeader) {
+		t.Fatalf("thin.pdf was not read with OCR: %q", b)
+	}
+	os.WriteFile(thin, []byte(strings.Split(string(b), OCRHeader)[0]), 0o644)
+	check("a thin entry not yet read with OCR", ocr, false)
+	check("read with OCR", ocr, true)
+
+	os.WriteFile(CacheFile(cache, "icon.png"), nil, 0o644)
+	captions := Options{OCR: true, Vision: Vision{Model: "m"}}
+	check("an empty image entry with a vision model", captions, false)
+	check("an empty image entry without one", ocr, true)
+
+	// Without OCR, a no-OCR entry and a thin one are kept; with OCR, the
+	// no-OCR entry is converted again.
+	put(t, filepath.Join(kb, "late.pdf"), pdfDoc("Late"))
+	check("a new document, without OCR", Options{}, false)
+	check("without OCR", Options{}, true)
+	check("a no-OCR entry, with OCR", ocr, false)
+	check("with OCR", ocr, true)
+
+	put(t, filepath.Join(kb, "bad.docx"), []byte("PK\x03\x04\x00\x00garbage\x00\x01\x02"))
+	check("a document that can't be read", ocr, false)
+	check("still can't be read", ocr, false)
+	os.Remove(filepath.Join(kb, "bad.docx"))
+	check("gone", ocr, true)
+}
+
+// TestUnchangedCountsPagesLast checks that Unchanged finds a new document,
+// or an entry from another downmark, before it counts a short PDF's pages,
+// which starts pdfinfo once for each.
+func TestUnchangedCountsPagesLast(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
+	tools, _ := fakeTools(t, 1)
+	log := filepath.Join(t.TempDir(), "pdfinfo.log")
+	tools.Pdfinfo = filepath.Join(t.TempDir(), "pdfinfo")
+	put(t, tools.Pdfinfo, []byte(fmt.Sprintf("#!/bin/sh\necho \"$1\" >> %s\necho 'Pages:          1'\n", log)))
+	os.Chmod(tools.Pdfinfo, 0o755)
+	short := pdfDoc(strings.Repeat("enough words here ", 10))
+	put(t, filepath.Join(kb, "a.pdf"), short)
+	put(t, filepath.Join(kb, "b.pdf"), short)
+	ctx := context.Background()
+	opt := Options{OCR: true, Tools: &tools}
+	pass := PassOptions{KBRoot: kb, CacheRoot: cache}
+	if _, err := newX(t, opt).Run(ctx, pass); err != nil {
+		t.Fatal(err)
+	}
+	planner, err := ForPlan(opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func(step string, want bool, wantCalls int) {
+		t.Helper()
+		os.Remove(log)
+		_, same, err := planner.Unchanged(ctx, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(log)
+		if calls := strings.Count(string(b), "\n"); same != want || calls != wantCalls {
+			t.Fatalf("%s: Unchanged says %v (want %v) after %d pdfinfo calls (want %d)", step, same, want, calls, wantCalls)
+		}
+	}
+	unchanged("every entry current", true, 2)
+	put(t, filepath.Join(kb, "c.pdf"), short)
+	unchanged("a new document after them", false, 0)
+	os.Remove(filepath.Join(kb, "c.pdf"))
+	unchanged("gone", true, 2)
+	entry := CacheFile(cache, "b.pdf")
+	b, _ := os.ReadFile(entry)
+	old := strings.Replace(string(b), ProvenancePrefix+newX(t, Options{}).Version()+" ", ProvenancePrefix+"0.0.1 ", 1)
+	if old == string(b) {
+		t.Fatalf("no provenance line in %q", b)
+	}
+	os.WriteFile(entry, []byte(old), 0o644)
+	unchanged("an entry from another downmark after them", false, 0)
+}
+
+func TestLookPathIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	a, b := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(a, "tool"), []byte("not executable"))
+	put(t, filepath.Join(b, "tool"), []byte("#!/bin/sh\n"))
+	os.Chmod(filepath.Join(b, "tool"), 0o755)
+	list := strings.Join([]string{"relative", a, b}, string(os.PathListSeparator))
+	if got := LookPathIn("tool", list); got != filepath.Join(b, "tool") {
+		t.Fatalf("found %q", got)
+	}
+	if got := LookPathIn("missing", list); got != "" {
+		t.Fatalf("found %q", got)
 	}
 }
 

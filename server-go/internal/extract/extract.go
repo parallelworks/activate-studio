@@ -111,6 +111,21 @@ func FindTools() Tools {
 	return t
 }
 
+// LookPathIn is exec.LookPath against the folder list pathList instead of
+// this process's PATH: the program a child given that PATH finds.
+func LookPathIn(name, pathList string) string {
+	for _, dir := range filepath.SplitList(pathList) {
+		// exec.LookPath refuses a match in a relative folder (exec.ErrDot).
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 // Options configure an Extractor.
 type Options struct {
 	// OCR reads scanned PDF pages and images with tesseract, where
@@ -190,10 +205,14 @@ func New(opt Options) (*Extractor, error) {
 	return x, nil
 }
 
-// ForPlan returns an Extractor that only lists a pass's files (Plan, Any
-// and KindOf): it looks for no tools and starts no converter.
+// ForPlan returns an Extractor that only plans a pass (Plan, Unchanged
+// and KindOf): it starts no converter and has no tools but opt.Tools. It
+// takes opt.OCR as given, without checking that tesseract runs.
 func ForPlan(opt Options) (*Extractor, error) {
-	x := &Extractor{opt: opt}
+	x := &Extractor{opt: opt, ocr: opt.OCR, version: DownmarkVersion()}
+	if opt.Tools != nil {
+		x.tools = *opt.Tools
+	}
 	var err error
 	if x.external, err = externalBySuffix(opt.External); err != nil {
 		return nil, err
