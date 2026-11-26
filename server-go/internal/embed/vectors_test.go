@@ -476,10 +476,11 @@ func TestAPassageEmbeddedAgainGetsItsNewVector(t *testing.T) {
 	}
 }
 
-// A sync whose folder changed its count writes the vectors whole; where
-// that write fails, none of the vectors it kept stays beside the new
-// passages.
-func TestAFailedWholeWriteLeavesNoKeptVector(t *testing.T) {
+// A folder whose count changed has its vectors written whole; where that
+// write fails, none of its old vectors stays beside the new passages:
+// neither those a sync kept nor the live index's, which a change of the
+// meaning depth writes in place.
+func TestAFailedWholeWriteLeavesNoOldVector(t *testing.T) {
 	sqlite3 := gufiSqlite3(t)
 	cache := filepath.Join(t.TempDir(), "cache.db")
 	more := append(slices.Clone(shelf), doc{"15", "e.txt", paper("wombat")})
@@ -489,17 +490,19 @@ func TestAFailedWholeWriteLeavesNoKeptVector(t *testing.T) {
 	if err := os.WriteFile(rollsBack, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ name, sqlite3 string }{{"the write rolled back", rollsBack}, {"no gufi_sqlite3", "/nonexistent"}} {
-		synced := built(t, sqlite3, cache, shelf)
-		setWords(t, synced, more)
-		if res, out := runPass(t, synced, cache, c.sqlite3, true); res.Errors == 0 {
-			t.Fatalf("%s: no error: %+v\n%s", c.name, res, out)
-		}
-		if v := vectorTables(t, db(synced)); len(v) > 0 {
-			t.Fatalf("%s: the kept vectors stayed: %v", c.name, v)
-		}
-		if s := vectorState(t, db(synced)); !strings.Contains(s, "wombat") {
-			t.Fatalf("%s: the passages were not written:\n%s", c.name, s)
+	for _, previous := range []bool{true, false} {
+		for _, c := range []struct{ name, sqlite3 string }{{"the write rolled back", rollsBack}, {"no gufi_sqlite3", "/nonexistent"}} {
+			synced := built(t, sqlite3, cache, shelf)
+			setWords(t, synced, more)
+			if res, out := runPass(t, synced, cache, c.sqlite3, previous); res.Errors == 0 {
+				t.Fatalf("%s, previous %v: no error: %+v\n%s", c.name, previous, res, out)
+			}
+			if v := vectorTables(t, db(synced)); len(v) > 0 {
+				t.Fatalf("%s, previous %v: the old vectors stayed: %v", c.name, previous, v)
+			}
+			if s := vectorState(t, db(synced)); !strings.Contains(s, "wombat") {
+				t.Fatalf("%s, previous %v: the passages were not written:\n%s", c.name, previous, s)
+			}
 		}
 	}
 }

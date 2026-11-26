@@ -1011,13 +1011,12 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 					}
 					if !ok1 {
 						addErr(fmt.Sprintf("%s: %s", f, err1))
-						// Its passages changed, and the old vectors may
-						// still be there (kept by the sync): none of them
-						// may stay.
-						if updates[f] != nil || o.PreviousVectors {
-							if err := dropVectorsOf(f); err != nil {
-								addErr(fmt.Sprintf("%s: %v", f, err))
-							}
+						// Its passages were written, and its old vectors
+						// may still be there: kept by a sync, or the live
+						// index's, where a change of the meaning depth
+						// writes. None of them may stay.
+						if err := dropVectorsOf(f); err != nil {
+							addErr(fmt.Sprintf("%s: %v", f, err))
 						}
 					}
 				}
