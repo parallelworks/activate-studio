@@ -463,8 +463,10 @@ func TestASyncUpdatesTheVectorsItKept(t *testing.T) {
 	for i, topic := range []string{"bilby", "bandicoot", "numbat", "quoll", "dunnart", "potoroo"} {
 		write(t, filepath.Join(alpha, fmt.Sprintf("p%d.txt", i)), paperOn(topic))
 	}
-	// Enough unchanged text at the top that a sync there keeps its words.
-	for i, topic := range []string{"echidna", "platypus", "kowari", "mulgara", "ningaui"} {
+	// Enough unchanged text at the top that a sync there keeps its words,
+	// and passages enough (25) that one setting eight vectors sets them in
+	// place.
+	for i, topic := range []string{"echidna", "platypus", "kowari", "mulgara", "ningaui", "antechinus"} {
 		write(t, filepath.Join(f.kb, fmt.Sprintf("t%d.txt", i)), paperOn(topic))
 	}
 	write(t, filepath.Join(alpha, "bulk.txt"), bulkOf("zq", 40000))

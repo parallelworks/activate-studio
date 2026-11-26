@@ -100,9 +100,11 @@ type PassOptions struct {
 	Wait func() bool
 	// PreviousVectors: a sync's folders may hold the previous index's
 	// gchunks, gvec and gvecmodel (WordsOptions.KeepVectors). Where they
-	// are what a pass wrote for as many passages, the changed passages and
-	// vectors are updated in place; elsewhere they are written whole, and
-	// a folder with no passages loses them, as a fresh write has none.
+	// are what a pass wrote, and a pass for the passages there are now
+	// would define and fill gvec alike (passages.update), the changed
+	// passages and vectors are updated in place; elsewhere they are
+	// written whole, and a folder with no passages loses them, as a fresh
+	// write has none.
 	PreviousVectors bool
 }
 
@@ -671,7 +673,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	if err != nil {
 		return PassResult{}, err
 	}
-	nChunks, updated := 0, 0
+	nChunks, updated, updatedVectors := 0, 0, 0
 	var withChunks []string
 	vectors := map[string]int{}
 	// updates holds the vector lines of each folder updated in place whose
@@ -693,10 +695,11 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 				}
 			}
 			slices.Sort(redo)
-			if len(redo) > 0 {
+			if len(redo) > 0 || r.old > len(r.hs) {
 				withChunks = append(withChunks, dbs[i])
 				vectors[dbs[i]] = len(r.hs)
-				updates[dbs[i]] = vectorUpdates(redo, r.hs)
+				updates[dbs[i]] = vectorUpdates(redo, r.hs, r.old)
+				updatedVectors += len(redo) + max(0, r.old-len(r.hs))
 			}
 		case len(r.hs) > 0 || r.hasVec:
 			withChunks = append(withChunks, dbs[i])
@@ -1046,12 +1049,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	}
 	fmt.Fprintf(o.Out, "embedded: %d new chunks with %s, %d directory tables written, %d errors\n", nPending, bc.model, len(withChunks), len(errs))
 	if o.PreviousVectors {
-		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, func() (n int) {
-			for _, u := range updates {
-				n += len(u)
-			}
-			return n
-		}())
+		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
 	}
 	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated}
 	if len(errs) > 0 {
@@ -1227,12 +1225,13 @@ func readPassages(file string, o PassOptions) (passages, error) {
 
 // written is what write did to a folder: hs is each gchunks row's hash
 // (cid is its index + 1); inPlace, its rows were updated where they stand,
-// redo the cids whose hash changed.
+// redo the cids whose hash changed or that are new, old how many it had.
 type written struct {
 	hasVec  bool
 	hs      []string
 	inPlace bool
 	redo    []int64
+	old     int
 }
 
 // write keys the passages by model and writes them as gchunks; with
@@ -1243,9 +1242,9 @@ func (p passages) write(model string, previous bool) (written, error) {
 		return written{}, dropAll(db)
 	}
 	if previous && p.hasVec {
-		hs, redo, ok, err := p.update(model)
+		hs, redo, old, ok, err := p.update(model)
 		if err != nil || ok {
-			return written{hasVec: true, hs: hs, inPlace: ok, redo: redo}, err
+			return written{hasVec: true, hs: hs, inPlace: ok, redo: redo, old: old}, err
 		}
 	}
 	var hs []string

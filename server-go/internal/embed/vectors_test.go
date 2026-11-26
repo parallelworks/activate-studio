@@ -270,6 +270,99 @@ func TestASyncUpdatesItsVectorsInPlace(t *testing.T) {
 	}
 }
 
+// note is a text of one passage.
+func note(topic string) string {
+	return fmt.Sprintf("A note on the %s, which says where the %s lives.", topic, topic)
+}
+
+// A sync whose count changed updates its vectors in place where a pass for
+// the new count defines gvec alike and fills as many vec0 chunks: the cids
+// past the old count added, those past the new one removed, and those whose
+// passage moved set again; one that would set more than a third of them
+// writes whole.
+func TestASyncUpdatesItsVectorsInPlaceAsTheCountChanges(t *testing.T) {
+	sqlite3 := gufiSqlite3(t)
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	notes := []doc{{"21", "e1.txt", note("emu")}, {"22", "e2.txt", note("koala")}, {"23", "e3.txt", note("possum")}, {"24", "e4.txt", note("echidna")}, {"25", "e5.txt", note("platypus")}}
+	start := append(slices.Clone(shelf), notes...)
+	end := append(slices.Clone(start), doc{"26", "f.txt", note("wallaby")})
+	near := slices.Insert(slices.Clone(end), len(start)-1, doc{"28", "e45.txt", note("bettong")})
+	among := slices.Insert(slices.Clone(near), len(shelf)+1, doc{"29", "e15.txt", note("kultarr")})
+	before := slices.Insert(slices.Clone(among), len(shelf), doc{"30", "d5.txt", note("woylie")})
+	front := append([]doc{{"27", "0.txt", note("quoll")}}, before...)
+	// moved is among with d.txt renamed: passages are numbered in file-name
+	// order, so its four passages and those of the notes it moves past are
+	// set again.
+	moved := func(name string) []doc {
+		out := slices.Clone(among)
+		out[len(shelf)-1].name = name
+		return out
+	}
+	middle := slices.DeleteFunc(slices.Clone(front), func(d doc) bool { return d.name == "b.txt" })
+	tail := middle[:len(middle)-1]
+	fill(t, cache, front)
+	if n := len(hashes(start)); n != 21 {
+		t.Fatalf("%d passages, want 21", n)
+	}
+	steps := []struct {
+		name    string
+		docs    []doc
+		updated int
+		vectors int
+	}{
+		{"a note added at the end", end, 1, 1},
+		{"a note added near the end", near, 1, 3},
+		{"a note added among the notes", among, 1, 7},
+		{"a paper moved past four notes, a third", moved("e35.txt"), 1, 8},
+		{"the paper moved back", among, 1, 8},
+		{"a paper moved past five notes, past a third", moved("e44.txt"), 0, 0},
+		{"a note added before the notes", before, 0, 0},
+		{"a note added at the front", front, 0, 0},
+		{"a paper gone from the middle", middle, 0, 0},
+		{"a note gone from the end", tail, 1, 1},
+	}
+	synced := built(t, sqlite3, cache, start)
+	for _, c := range steps {
+		setWords(t, synced, c.docs)
+		res, out := runPass(t, synced, cache, sqlite3, true)
+		if want := fmt.Sprintf("updated in place: %d directory tables, %d vectors", c.updated, c.vectors); res.Errors > 0 || res.Updated != c.updated || !strings.Contains(out, want) {
+			t.Fatalf("%s: %+v\n%s\nwant %q", c.name, res, out, want)
+		}
+		if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, c.docs))); a != b {
+			t.Fatalf("%s: updated in place:\n%s\nwant a whole write's\n%s", c.name, a, b)
+		}
+	}
+
+	// Past 1,024 passages vec0 fills a second chunk: a sync within it
+	// updates in place, one that would fill or empty a chunk writes whole.
+	var papers []doc
+	for i := range 258 {
+		papers = append(papers, doc{fmt.Sprint(100 + i), fmt.Sprintf("p%03d.txt", i), paper(fmt.Sprintf("topic %d", i))})
+	}
+	fill(t, cache, papers)
+	synced = built(t, sqlite3, cache, papers[:255])
+	for _, c := range []struct {
+		name    string
+		docs    []doc
+		updated int
+		vectors int
+	}{
+		{"into a second chunk", papers[:257], 0, 0},
+		{"within the second chunk, added", papers[:258], 1, 4},
+		{"within the second chunk, gone", papers[:257], 1, 4},
+		{"out of the second chunk", papers[:255], 0, 0},
+	} {
+		setWords(t, synced, c.docs)
+		res, out := runPass(t, synced, cache, sqlite3, true)
+		if want := fmt.Sprintf("updated in place: %d directory tables, %d vectors", c.updated, c.vectors); res.Errors > 0 || res.Updated != c.updated || !strings.Contains(out, want) {
+			t.Fatalf("%s: %+v\n%s\nwant %q", c.name, res, out, want)
+		}
+		if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, c.docs))); a != b {
+			t.Fatalf("%s:\n%s\nwant a whole write's\n%s", c.name, a, b)
+		}
+	}
+}
+
 func TestASyncWritesVectorsWholeWhereTheKeptOnesDiffer(t *testing.T) {
 	sqlite3 := gufiSqlite3(t)
 	cache := filepath.Join(t.TempDir(), "cache.db")
@@ -281,7 +374,11 @@ func TestASyncWritesVectorsWholeWhereTheKeptOnesDiffer(t *testing.T) {
 		change func(root string)
 	}{
 		{"a file added", more, nil},
-		{"a file gone", shelf[:3], nil},
+		{"a file gone, a smaller vec0 chunk", shelf[:2], nil},
+		{"vec0's slots in another order", shelf[:3], func(root string) {
+			gufiRun(t, sqlite3, root, cache, "DROP TABLE d.gvec;", "CREATE VIRTUAL TABLE d.gvec USING "+gvecUsing(16)+";",
+				"INSERT INTO d.gvec(cid, fp384) SELECT g.cid, e.v FROM d.gchunks g JOIN c.emb e ON e.h = g.h ORDER BY g.cid DESC;")
+		}},
 		{"another model", shelf, func(root string) { execAll(t, db(root), "UPDATE gvecmodel SET model = 'other'") }},
 		{"two models", shelf, func(root string) { execAll(t, db(root), "INSERT INTO gvecmodel VALUES ('other')") }},
 		{"a vector missing", shelf, func(root string) { gufiRun(t, sqlite3, root, cache, "DELETE FROM d.gvec WHERE cid = 3;") }},
