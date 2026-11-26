@@ -82,14 +82,87 @@ func dropAll(db *sql.DB) error {
 	return err
 }
 
+// ForgetPassages clears the hash of tx's gchunks rows of the files names:
+// the words they were cut from are gone, so a sync's pass cuts those files
+// again rather than keep their passages (PassOptions.PreviousVectors).
+func ForgetPassages(tx *sql.Tx, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	if ok, err := hasPassages(tx); !ok || err != nil {
+		return err
+	}
+	for len(names) > 0 {
+		batch := names[:min(len(names), 500)]
+		names = names[len(batch):]
+		args := make([]any, len(batch))
+		for i, n := range batch {
+			args[i] = n
+		}
+		if _, err := tx.Exec("UPDATE main.gchunks SET h = NULL WHERE h IS NOT NULL AND fname IN (?"+strings.Repeat(", ?", len(batch)-1)+")", args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ForgetAllPassages is ForgetPassages for every file, where all of the
+// folder's words are written anew.
+func ForgetAllPassages(tx *sql.Tx) error {
+	if ok, err := hasPassages(tx); !ok || err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE main.gchunks SET h = NULL WHERE h IS NOT NULL")
+	return err
+}
+
+func hasPassages(tx *sql.Tx) (bool, error) {
+	var n int
+	err := tx.QueryRow("SELECT count(*) FROM main.sqlite_master WHERE type = 'table' AND name = 'gchunks'").Scan(&n)
+	return n > 0, err
+}
+
+// prevRow is a gchunks row a sync's folder kept.
+type prevRow struct {
+	cid                     int64
+	tinode, fname, ctext, h sql.NullString
+	seq                     sql.NullInt64
+}
+
+// readPrevious is db's gchunks rows in cid order, where its gchunks is a
+// pass's; nil where not.
+func readPrevious(db *sql.DB) []prevRow {
+	var def string
+	if db.QueryRow("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gchunks'").Scan(&def) != nil || def != gchunksTable {
+		return nil
+	}
+	q, err := db.Query("SELECT cid, tinode, fname, seq, ctext, h FROM gchunks ORDER BY cid")
+	if err != nil {
+		return nil
+	}
+	defer q.Close()
+	var out []prevRow
+	for q.Next() {
+		var r prevRow
+		if q.Scan(&r.cid, &r.tinode, &r.fname, &r.seq, &r.ctext, &r.h) != nil {
+			return nil
+		}
+		out = append(out, r)
+	}
+	if q.Err() != nil {
+		return nil
+	}
+	return out
+}
+
 // update brings a folder's kept tables to its passages in place, when they
-// are what a pass wrote for the m passages it had with model (gchunks
-// numbered 1 to m, one vector for each, gvecmodel model alone) and a pass
-// for the n it has now would define gvec alike and fill as many vec0
-// chunks, and at most a third of the cids need a vector set. The gchunks
-// rows that differ are updated, those past m added and those past n
-// removed; redo is the cids whose vectors the pass writes (a hash changed,
-// or the cid is new) and old is m. ok false: nothing was changed.
+// are what a pass wrote for the m passages it had with model (gchunks,
+// p.prev, numbered 1 to m, one vector for each, gvecmodel model alone) and
+// a pass for the n it has now would define gvec alike and fill as many
+// vec0 chunks, and at most a third of the cids need a vector set. The
+// gchunks rows that differ are updated, those past m added and those past
+// n removed; redo is the cids whose vectors the pass writes (a hash
+// changed, or the cid is new) and old is m. ok false: nothing was changed.
 func (p passages) update(model string) (hs []string, redo []int64, old int, ok bool, err error) {
 	db := p.db
 	n := len(p.rows)
@@ -129,31 +202,14 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 		db.QueryRow("SELECT chunk_id, chunk_offset FROM gvec_rowids WHERE rowid = ?", old).Scan(&slotChunk, &slot) != nil || slotChunk != lastChunk || slot != int64((old-1)%cs) {
 		return nil, nil, 0, false, nil
 	}
-	type row struct {
-		tinode, fname string
-		seq           int
-		ctext, h      string
-	}
-	prev := make([]row, 0, old)
-	q, err := db.Query("SELECT cid, tinode, fname, seq, ctext, h FROM gchunks ORDER BY cid")
-	if err != nil {
+	prev := p.prev
+	if len(prev) != old {
 		return nil, nil, 0, false, nil
 	}
-	for q.Next() {
-		var cid int64
-		var r row
-		var tinode, fname, ctext, h sql.NullString
-		var seq sql.NullInt64
-		if err := q.Scan(&cid, &tinode, &fname, &seq, &ctext, &h); err != nil || cid != int64(len(prev)+1) || !tinode.Valid || !fname.Valid || !seq.Valid || !ctext.Valid || !h.Valid {
-			q.Close()
+	for j, o := range prev {
+		if o.cid != int64(j+1) || !o.tinode.Valid || !o.fname.Valid || !o.seq.Valid || !o.ctext.Valid {
 			return nil, nil, 0, false, nil
 		}
-		r.tinode, r.fname, r.seq, r.ctext, r.h = tinode.String, fname.String, int(seq.Int64), ctext.String, h.String
-		prev = append(prev, r)
-	}
-	q.Close()
-	if q.Err() != nil || len(prev) != old {
-		return nil, nil, 0, false, nil
 	}
 	var changed []int
 	hs = make([]string, n)
@@ -161,9 +217,18 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 		hs[j] = ChunkHash(model, c.text)
 		if j >= old {
 			redo = append(redo, int64(j+1))
-		} else if o := prev[j]; o.tinode != c.tinode || o.fname != c.fname || o.seq != c.seq || o.ctext != c.text || o.h != hs[j] {
+			continue
+		}
+		o := prev[j]
+		// A passage whose words were replaced has no hash; its vector is
+		// still that of its text.
+		was := o.h.String
+		if !o.h.Valid {
+			was = ChunkHash(model, o.ctext.String)
+		}
+		if !o.h.Valid || o.tinode.String != c.tinode || o.fname.String != c.fname || int(o.seq.Int64) != c.seq || o.ctext.String != c.text || was != hs[j] {
 			changed = append(changed, j)
-			if o.h != hs[j] {
+			if was != hs[j] {
 				redo = append(redo, int64(j+1))
 			}
 		}

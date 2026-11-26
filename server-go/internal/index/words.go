@@ -61,7 +61,8 @@ type WordsOptions struct {
 	Previous string
 	// KeepVectors: the meaning phase runs after, with --previous-vectors,
 	// so a folder whose words are kept also keeps its gchunks, gvec and
-	// gvecmodel, for that phase to update in place.
+	// gvecmodel, for that phase to update in place, less the hashes of the
+	// passages of the files whose rows it writes anew (embed.ForgetPassages).
 	KeepVectors bool
 	// ahead holds clones of Previous started before the text phase
 	// (startClonesAhead); those it takes no folder's rows from are removed.
@@ -368,6 +369,11 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec("DROP TABLE IF EXISTS words"); err != nil {
+		return 0, 0, seen, err
+	}
+	// A folder rewritten in place (a change of depth) keeps its passages
+	// for search until the meaning phase writes them again.
+	if err := embed.ForgetAllPassages(tx); err != nil {
 		return 0, 0, seen, err
 	}
 	if len(rows) == 0 {
@@ -751,6 +757,17 @@ func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kep
 	var optimize bool
 	if kept, optimize, err = applyWords(tx, rows, keep, stale); err != nil {
 		return 0, false, err
+	}
+	if keepVectors {
+		var written []string
+		for i, r := range rows {
+			if !keep[i] {
+				written = append(written, r.name)
+			}
+		}
+		if err := embed.ForgetPassages(tx, written); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, false, err

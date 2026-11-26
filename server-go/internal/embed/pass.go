@@ -99,12 +99,14 @@ type PassOptions struct {
 	// (ErrCalledOff).
 	Wait func() bool
 	// PreviousVectors: a sync's folders may hold the previous index's
-	// gchunks, gvec and gvecmodel (WordsOptions.KeepVectors). Where they
-	// are what a pass wrote, and a pass for the passages there are now
-	// would define and fill gvec alike (passages.update), the changed
-	// passages and vectors are updated in place; elsewhere they are
-	// written whole, and a folder with no passages loses them, as a fresh
-	// write has none.
+	// gchunks, gvec and gvecmodel (WordsOptions.KeepVectors). A file whose
+	// kept passages all have their hash, which the text phase clears where
+	// it replaces the words they were cut from (ForgetPassages), takes
+	// them rather than be read and cut again. Where the kept tables are
+	// what a pass wrote, and a pass for the passages there are now would
+	// define and fill gvec alike (passages.update), the changed passages
+	// and vectors are updated in place; elsewhere they are written whole,
+	// and a folder with no passages loses them, as a fresh write has none.
 	PreviousVectors bool
 }
 
@@ -1177,6 +1179,8 @@ type passages struct {
 	db     *sql.DB
 	hasVec bool
 	rows   []chunkRow // h unset
+	// prev is the gchunks rows a sync's folder kept.
+	prev []prevRow
 }
 
 func (p passages) close() {
@@ -1198,29 +1202,113 @@ func readPassages(file string, o PassOptions) (passages, error) {
 	}
 	var one int
 	p.hasVec = db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gvec'").Scan(&one) == nil
-	rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
-	if qerr == nil {
-		for rows.Next() {
-			var tinode, fname, wordf sql.NullString
-			if err := rows.Scan(&tinode, &fname, &wordf); err != nil {
-				continue
-			}
-			if !EmbedsFile(fname.String, o.DocumentsOnly) {
-				continue
-			}
-			for seq, c := range Chunk(indexText(wordf.String), o.MaxChunks) {
-				if pytext.Strip(c) != "" {
-					p.rows = append(p.rows, chunkRow{tinode: tinode.String, fname: fname.String, seq: seq, text: c})
+	if o.PreviousVectors {
+		p.prev = readPrevious(db)
+	}
+	if !p.cutKept(o) {
+		rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
+		if qerr == nil {
+			for rows.Next() {
+				var tinode, fname, wordf sql.NullString
+				if err := rows.Scan(&tinode, &fname, &wordf); err != nil {
+					continue
 				}
+				if !EmbedsFile(fname.String, o.DocumentsOnly) {
+					continue
+				}
+				p.cut(tinode.String, fname.String, wordf.String, o.MaxChunks)
 			}
+			rows.Close()
 		}
-		rows.Close()
 	}
 	// Passages are numbered in file-name order, the order a full write
 	// inserts words rows in, so a sync that kept some rows (and so put the
 	// rest at other rowids) numbers them as a full build does.
 	sort.SliceStable(p.rows, func(i, j int) bool { return p.rows[i].fname < p.rows[j].fname })
 	return p, nil
+}
+
+func (p *passages) cut(tinode, fname, text string, limit int) {
+	for seq, c := range Chunk(indexText(text), limit) {
+		if pytext.Strip(c) != "" {
+			p.rows = append(p.rows, chunkRow{tinode: tinode, fname: fname, seq: seq, text: c})
+		}
+	}
+}
+
+// cutKept reads the words of a folder that kept passages (p.prev) as
+// readPassages does, but a file takes its kept passages, those past
+// MaxChunks left out, where they all have their hash and its words row's
+// inode, and reach MaxChunks: Chunk cut them from its text then, and the
+// first MaxChunks of a longer cut are a cut of MaxChunks. Only the other
+// files are read and cut; their text is most of the folder's bytes.
+// false: p is unchanged, and its words are to be read whole.
+func (p *passages) cutKept(o PassOptions) bool {
+	type kept struct {
+		tinode  string
+		rows    []chunkRow
+		ok      bool
+		reached bool
+	}
+	byName := map[string]*kept{}
+	for _, r := range p.prev {
+		k := byName[r.fname.String]
+		if k == nil {
+			k = &kept{tinode: r.tinode.String, ok: true}
+			byName[r.fname.String] = k
+		}
+		if !r.tinode.Valid || !r.fname.Valid || !r.seq.Valid || !r.ctext.Valid || !r.h.Valid || r.tinode.String != k.tinode {
+			k.ok = false
+		}
+		seq := int(r.seq.Int64)
+		if seq < o.MaxChunks {
+			k.rows = append(k.rows, chunkRow{tinode: r.tinode.String, fname: r.fname.String, seq: seq, text: r.ctext.String})
+		}
+		k.reached = k.reached || seq >= o.MaxChunks-1
+	}
+	if len(byName) == 0 {
+		return false
+	}
+	// words_content is the words fts5 table's own: a scan of words reads
+	// every column.
+	q, err := p.db.Query("SELECT id, c0, c1 FROM words_content")
+	if err != nil {
+		return false
+	}
+	type row struct {
+		id            int64
+		tinode, fname string
+	}
+	var rows []row
+	for q.Next() {
+		var r row
+		var tinode, fname sql.NullString
+		if q.Scan(&r.id, &tinode, &fname) != nil {
+			q.Close()
+			return false
+		}
+		if EmbedsFile(fname.String, o.DocumentsOnly) {
+			r.tinode, r.fname = tinode.String, fname.String
+			rows = append(rows, r)
+		}
+	}
+	q.Close()
+	if q.Err() != nil {
+		return false
+	}
+	for _, r := range rows {
+		if k := byName[r.fname]; k != nil && k.ok && k.reached && k.tinode == r.tinode {
+			p.rows = append(p.rows, k.rows...)
+			continue
+		}
+		var text sql.NullString
+		if p.db.QueryRow("SELECT c2 FROM words_content WHERE id = ?", r.id).Scan(&text) != nil {
+			p.rows = nil
+			return false
+		}
+		p.cut(r.tinode, r.fname, text.String, o.MaxChunks)
+	}
+	return true
 }
 
 // written is what write did to a folder: hs is each gchunks row's hash
