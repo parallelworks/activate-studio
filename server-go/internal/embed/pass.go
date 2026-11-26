@@ -92,7 +92,15 @@ type PassOptions struct {
 	Progress func(step string, done, total int)
 	// Library is the ONNX Runtime library (FindLibrary() when empty).
 	Library string
+	// Wait, when set, is called once the backend has started loading and
+	// before the index is read: a pass started ahead of its turn waits
+	// there. false ends the pass, having read and written nothing
+	// (ErrCalledOff).
+	Wait func() bool
 }
+
+// ErrCalledOff is a pass that Wait ended before it began.
+var ErrCalledOff = errors.New("the pass was called off before it began")
 
 // PassResult is what the pass did (embed.py's --report, and more).
 type PassResult struct {
@@ -486,6 +494,9 @@ func Pass(ctx context.Context, o PassOptions) (PassResult, error) {
 	// it runs while the folders' texts are read and cut into passages;
 	// nothing is written, or printed, before it is chosen.
 	backend := chooseLater(o)
+	if o.Wait != nil && !o.Wait() {
+		return PassResult{}, ErrCalledOff
+	}
 	if o.Subdir != "" || o.NoRecurse {
 		if models := TreeModels(o.Index); len(models) > 0 {
 			bc, err := backend()

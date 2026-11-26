@@ -94,7 +94,7 @@ func (w *LibraryWork) Text(kbRoot, index, cache, previous string, noRecurse bool
 // Meaning embeds index with the library's embedding cache; prune drops
 // cache entries the index no longer uses (a whole build only).
 func (w *LibraryWork) Meaning(index string, noRecurse, prune bool) error {
-	return w.c.meaning(meaningScope{index: index, noRecurse: noRecurse, prune: prune})
+	return w.c.meaning(meaningScope{index: index, noRecurse: noRecurse, prune: prune}, nil)
 }
 
 // VerifyTree checks GUFI reads the tree a build wrote.

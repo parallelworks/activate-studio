@@ -241,7 +241,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		c.phase("text").skip("unchanged")
 	}
 	if ch.Meaning {
-		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}); err != nil {
+		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}, nil); err != nil {
 			return nil, err
 		}
 	} else {

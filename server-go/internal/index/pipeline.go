@@ -67,23 +67,50 @@ func child(sub, override string) (string, []string, error) {
 // file that failed are counted as the job's warnings. It runs in a process
 // group of its own, so stopping the job stops its workers too.
 func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
-	if c.aborted() {
-		return nil, ErrCancelled
-	}
-	cmd := exec.Command(t.cmd, t.args...)
-	cmd.Env = t.env
-	ownGroup(cmd)
-	stdout, err := cmd.StdoutPipe()
+	r, err := c.startTool(t, false)
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
+	return c.waitTool(ph, t, r)
+}
+
+// running is a tool started, its output not yet read.
+type running struct {
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser // nil unless asked for
+	stdout, stderr io.ReadCloser
+}
+
+func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
+	if c.aborted() {
+		return nil, ErrCancelled
+	}
+	r := &running{cmd: exec.Command(t.cmd, t.args...)}
+	cmd := r.cmd
+	cmd.Env = t.env
+	ownGroup(cmd)
+	var err error
+	if withStdin {
+		if r.stdin, err = cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+	}
+	if r.stdout, err = cmd.StdoutPipe(); err != nil {
+		return nil, err
+	}
+	if r.stderr, err = cmd.StderrPipe(); err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
+	return r, nil
+}
+
+// waitTool reads a started tool's output until it exits: runTool's second
+// half.
+func (c *jobCtx) waitTool(ph *phaseH, t tool, r *running) ([]string, error) {
+	cmd, stdout, stderr := r.cmd, r.stdout, r.stderr
 	var mu sync.Mutex
 	var out, errTail, denied []string
 	last := time.Now()
@@ -752,31 +779,24 @@ type meaningScope struct {
 	prune     bool
 }
 
-// meaning is the embedder, `studio-server embed`, over an index tree with
-// the embedding cache.
-func (c *jobCtx) meaning(o meaningScope) error {
+// meaningTool is the embedder, `studio-server embed`, over o's index tree
+// with the embedding cache, or why the meaning phase is skipped.
+func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	ix := c.ix
-	ph := c.phase("meaning")
 	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
 	if level == nil {
-		ph.skip("the index depth stops before search by meaning")
-		return nil
+		return t, "the index depth stops before search by meaning", nil
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
-		ph.skip("no embedding model")
-		return nil
+		return t, "no embedding model", nil
 	}
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
 	if !exists(sqlite3) {
-		ph.skip("no gufi_sqlite3")
-		return nil
-	}
-	if err := ph.start(0); err != nil {
-		return err
+		return t, "no gufi_sqlite3", nil
 	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
 	if err != nil {
-		return err
+		return t, "", err
 	}
 	args := append(pre, "--index", o.index, "--model", ix.P.EmbedModel, "--gufi-sqlite3", sqlite3, "--jobs", strconv.Itoa(c.threads),
 		"--cache", ix.P.EmbedCache, "--progress")
@@ -787,7 +807,85 @@ func (c *jobCtx) meaning(o meaningScope) error {
 	if o.prune {
 		args = append(args, "--prune")
 	}
-	out, err := c.runTool(ph, tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)})
+	return tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)}, "", nil
+}
+
+// earlyEmbedder is a sync's embedder started while its documents and text
+// phases run, so the process's start and the loading of ONNX Runtime are
+// off the job's path: it waits on its input for go before reading the
+// index.
+type earlyEmbedder struct {
+	t    tool
+	r    *running
+	used bool
+}
+
+// startMeaningEarly starts o's embedder ahead of its phase; nil when the
+// phase will be skipped or the start failed, and the phase then starts it
+// as it would have.
+func (c *jobCtx) startMeaningEarly(o meaningScope) *earlyEmbedder {
+	t, skip, err := c.meaningTool(o)
+	if skip != "" || err != nil {
+		return nil
+	}
+	t.args = append(t.args, "--wait-for-go")
+	r, err := c.startTool(t, true)
+	if err != nil {
+		return nil
+	}
+	return &earlyEmbedder{t: t, r: r}
+}
+
+// release ends an embedder never told to go: its input closes, so it exits
+// having read nothing.
+func (e *earlyEmbedder) release() {
+	if e == nil || e.used {
+		return
+	}
+	e.used = true
+	e.r.stdin.Close()
+	exited := make(chan struct{})
+	go func() {
+		e.r.cmd.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		killGroup(e.r.cmd, true)
+		<-exited
+	}
+}
+
+// meaning is the embedder over an index tree, early's when it was started
+// ahead.
+func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
+	defer early.release()
+	ix := c.ix
+	ph := c.phase("meaning")
+	t, skip, err := c.meaningTool(o)
+	if skip != "" {
+		ph.skip(skip)
+		return nil
+	}
+	if err := ph.start(0); err != nil {
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var out []string
+	if early != nil {
+		if c.aborted() {
+			return ErrCancelled
+		}
+		early.used = true
+		io.WriteString(early.r.stdin, "go\n")
+		early.r.stdin.Close()
+		out, err = c.waitTool(ph, early.t, early.r)
+	} else {
+		out, err = c.runTool(ph, t)
+	}
 	if err != nil {
 		return err
 	}
@@ -853,13 +951,16 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err != nil {
 		return err
 	}
+	ms := meaningScope{index: built}
+	early := c.startMeaningEarly(ms)
+	defer early.release()
 	if err := c.documents(scope{subdir: cleaned}); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned)}); err != nil {
 		return err
 	}
-	if err := c.meaning(meaningScope{index: built}); err != nil {
+	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
 	if c.aborted() {
@@ -894,13 +995,16 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err != nil {
 		return err
 	}
+	ms := meaningScope{index: built, noRecurse: true}
+	early := c.startMeaningEarly(ms)
+	defer early.release()
 	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel)}); err != nil {
 		return err
 	}
-	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {
+	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
 	if c.aborted() {
@@ -1292,7 +1396,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if !live {
 		ix.Hooks.InvalidateContext()
 	}
-	if err := c.meaning(meaningScope{index: target, prune: true}); err != nil {
+	if err := c.meaning(meaningScope{index: target, prune: true}, nil); err != nil {
 		return err
 	}
 	if c.aborted() {

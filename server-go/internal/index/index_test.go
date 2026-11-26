@@ -20,14 +20,19 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 )
 
-// The test binary stands in for `studio-server extract` when it is run with
-// INDEX_TEST_CHILD=extract (through a small wrapper script).
+// The test binary stands in for `studio-server extract` and `embed` when it
+// is run with INDEX_TEST_CHILD=extract or embed (through a small wrapper
+// script).
 func TestMain(m *testing.M) {
-	if os.Getenv("INDEX_TEST_CHILD") == "extract" {
+	switch os.Getenv("INDEX_TEST_CHILD") {
+	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
+	case "embed":
+		os.Exit(embedcli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
