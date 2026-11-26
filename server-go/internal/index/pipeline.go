@@ -592,6 +592,8 @@ type textScope struct {
 	kbRoot, index, cache string
 	subdir               string
 	noRecurse            bool
+	// previous is the live index a sync's tree replaces (WordsOptions).
+	previous string
 }
 
 // text writes the words tables (enrich.py's write step) over an index
@@ -627,7 +629,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Jobs: c.threads,
+		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, Jobs: c.threads,
 		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
@@ -786,7 +788,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err := c.documents(scope{subdir: cleaned}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned)}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned)}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built}); err != nil {
@@ -827,7 +829,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel)}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {

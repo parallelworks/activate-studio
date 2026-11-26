@@ -1037,6 +1037,10 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, hs []string, err e
 		}
 		rows.Close()
 	}
+	// Passages are numbered in file-name order, the order a full write
+	// inserts words rows in, so a sync that kept some rows (and so put the
+	// rest at other rowids) numbers them as a full build does.
+	sort.SliceStable(ins, func(i, j int) bool { return ins[i].fname < ins[j].fname })
 	// The vector table is rebuilt from gchunks, so a folder that has one
 	// keeps the table even with no passages left.
 	if len(ins) == 0 && !hasVec {

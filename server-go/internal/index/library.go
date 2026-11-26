@@ -85,9 +85,10 @@ func (w *LibraryWork) Documents(subdir string, noRecurse bool) error {
 }
 
 // Text writes the words tables over index, a tree that mirrors kbRoot,
-// from the files there and the extract cache folder cache.
-func (w *LibraryWork) Text(kbRoot, index, cache string, noRecurse bool) error {
-	return w.c.text(textScope{kbRoot: kbRoot, index: index, cache: cache, noRecurse: noRecurse})
+// from the files there and the extract cache folder cache; a sync passes
+// previous, the live index the tree replaces, to keep unchanged rows.
+func (w *LibraryWork) Text(kbRoot, index, cache, previous string, noRecurse bool) error {
+	return w.c.text(textScope{kbRoot: kbRoot, index: index, cache: cache, previous: previous, noRecurse: noRecurse})
 }
 
 // Meaning embeds index with the library's embedding cache; prune drops

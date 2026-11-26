@@ -687,8 +687,9 @@ func subScan(sc index.Scan, rel string) index.Scan {
 type progressFn func(phase string, done int, current *string)
 
 // enrich reads the text and computes meaning over index, a tree of the
-// whole library (or of rel, or of its top folder's own files).
-func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, rel string, noRecurse, live bool, progress progressFn, s index.Settings) error {
+// whole library (or of rel, or of its top folder's own files); a sync
+// passes previous, the live index the tree replaces.
+func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previous, rel string, noRecurse, live bool, progress progressFn, s index.Settings) error {
 	if s.Depth == index.DepthNames {
 		return nil
 	}
@@ -700,7 +701,7 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, rel s
 	if rel != "" {
 		kbRoot, cache = filepath.Join(kbRoot, rel), filepath.Join(cache, rel)
 	}
-	if err := w.Text(kbRoot, indexTree, cache, noRecurse); err != nil {
+	if err := w.Text(kbRoot, indexTree, cache, previous, noRecurse); err != nil {
 		return err
 	}
 	if index.MeaningArgs(s.Meaning, s.MeaningSpeed) != nil && b.s.meaningModel() {
@@ -1009,7 +1010,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		}
 		replacing := exists(filepath.Join(tree, "db.db"))
 		if replacing {
-			if err := b.enrich(w, d, built, "", false, false, progress, s); err != nil {
+			if err := b.enrich(w, d, built, "", "", false, false, progress, s); err != nil {
 				return err
 			}
 		}
@@ -1030,7 +1031,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		index.RmTree(old)
 		index.RmTree(stage)
 		if !replacing {
-			if err := b.enrich(w, d, tree, "", false, true, progress, s); err != nil {
+			if err := b.enrich(w, d, tree, "", "", false, true, progress, s); err != nil {
 				return err
 			}
 		}
@@ -1117,7 +1118,7 @@ func (b *builds) indexSubtree(w *index.LibraryWork, d *libraries.Def, rel string
 	if err != nil {
 		return err
 	}
-	if err := b.enrich(w, d, built, rel, false, false, func(string, int, *string) {}, s); err != nil {
+	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, false, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
 	target := filepath.Join(d.IndexRoot, rel)
@@ -1142,7 +1143,7 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 	if err != nil {
 		return err
 	}
-	if err := b.enrich(w, d, built, rel, true, false, func(string, int, *string) {}, s); err != nil {
+	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, true, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
 	dest := filepath.Join(d.IndexRoot, rel)
@@ -1178,7 +1179,7 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 		if err := w.Documents("", false); err != nil {
 			return err
 		}
-		if err := w.Text(*d.SourceRoot, d.IndexRoot, d.Build.CacheRoot, false); err != nil {
+		if err := w.Text(*d.SourceRoot, d.IndexRoot, d.Build.CacheRoot, "", false); err != nil {
 			return err
 		}
 	}

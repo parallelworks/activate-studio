@@ -110,3 +110,63 @@ func TestChunkDBKeepsNoChunksWhereThereAreNone(t *testing.T) {
 		}
 	}
 }
+
+// A folder's passages are numbered in file-name order whatever order its
+// words rows were inserted in, so a synced folder (whose rewritten rows sit
+// after the ones it kept) gets the passages a full build gives.
+func TestChunkDBNumbersPassagesInNameOrder(t *testing.T) {
+	texts := map[string]string{
+		"a.txt": strings.Repeat("the quokka keeps field notes on the numbat. ", 80),
+		"b.md":  "a short note on the wombat",
+		"c.txt": strings.Repeat("a third file about delta rivers and their silt. ", 60),
+	}
+	dump := func(order ...string) string {
+		t.Helper()
+		f := filepath.Join(t.TempDir(), "db.db")
+		db, err := sql.Open("sqlite", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"); err != nil {
+			t.Fatal(err)
+		}
+		for i, name := range order {
+			if _, err := db.Exec("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)", fmt.Sprint(10+i), name, texts[name]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		db.Close()
+		if _, _, err := chunkDB(f, "m", PassOptions{MaxChunks: 12}); err != nil {
+			t.Fatal(err)
+		}
+		db, err = sql.Open("sqlite", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		rows, err := db.Query("SELECT cid, fname, seq, ctext, h FROM gchunks ORDER BY cid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			var cid, seq int
+			var fname, ctext, h string
+			if err := rows.Scan(&cid, &fname, &seq, &ctext, &h); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%d %s %d %s %q\n", cid, fname, seq, h, ctext)
+		}
+		return b.String()
+	}
+	want := dump("a.txt", "b.md", "c.txt")
+	if !strings.HasPrefix(want, "1 a.txt 0 ") || !strings.Contains(want, " a.txt 1 ") || !strings.Contains(want, " c.txt 1 ") {
+		t.Fatalf("passages:\n%s", want)
+	}
+	for _, order := range [][]string{{"c.txt", "a.txt", "b.md"}, {"b.md", "c.txt", "a.txt"}} {
+		if got := dump(order...); got != want {
+			t.Fatalf("rows inserted %v:\n%s\nwant\n%s", order, got, want)
+		}
+	}
+}
