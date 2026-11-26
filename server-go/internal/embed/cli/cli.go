@@ -60,6 +60,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Prune, "prune", false, "drop cache entries this index no longer uses (whole-index runs only)")
 	fs.IntVar(&o.MaxChunks, "max-chunks", embed.MaxChunks, "passages embedded per file, from its start")
 	fs.BoolVar(&o.DocumentsOnly, "documents-only", false, "embed documents and images only")
+	fs.BoolVar(&o.PreviousVectors, "previous-vectors", false, "update the vector tables a sync's folders kept from the previous index in place where they match")
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "write what was embedded to this JSON file")
 	wait := fs.Bool("wait-for-go", false, "load, then wait for a line \"go\" on stdin before reading the index")
