@@ -112,7 +112,7 @@ test('the loop starts through the login shell and runs argv as given', async () 
   const n = share('me@linux-box', 2222).length
   assert.deepEqual(argv.slice(0, 11 + n), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes', ...share('me@linux-box', 2222), '-p', '2222'])
   assert.equal(argv[11 + n], 'me@linux-box')
-  assert.match(argv[12 + n], /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.match(argv[12 + n], /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
   // A large output comes back whole: base64 wraps lines on Linux.
   const big = await R.remoteRun(site, '', ['head', '-c', '100000', '/dev/zero'])
   assert.equal(big.raw.length, 100000)
@@ -121,7 +121,7 @@ test('the loop starts through the login shell and runs argv as given', async () 
 })
 
 test('a cluster keeps its pw ssh bootstrap', () => {
-  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
 })
 
 test('on a macOS host the loop decodes with -D and starts GUFI tools with their library path', async () => {

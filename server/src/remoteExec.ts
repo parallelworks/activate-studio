@@ -464,8 +464,10 @@ export function setRemoteSpawn(fn: Spawn): void { spawnSsh = fn }
  *  only; GNU base64 refuses -D at once, before reading its input. */
 export function bootstrapCommand(site: string): string {
   const b64 = Buffer.from(LOOP).toString('base64')
-  if (site.startsWith(SSH_SCHEME)) return `bash -c "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"`
-  return `bash -c "$(echo ${b64} | base64 -d)"`
+  // All in single quotes, so the login shell expands nothing: csh and tcsh
+  // refuse $( with "Illegal variable name".
+  if (site.startsWith(SSH_SCHEME)) return `bash -c 'eval "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"'`
+  return `bash -c 'eval "$(echo ${b64} | base64 -d)"'`
 }
 
 // ---- hosts that run only gufi_query ----

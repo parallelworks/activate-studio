@@ -67,10 +67,12 @@ var loop = strings.Join([]string{
 // BootstrapCommand is bootstrapCommand: the command that starts the loop.
 func BootstrapCommand(site string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(loop))
+	// The whole script is in single quotes, so the login shell expands
+	// nothing: csh and tcsh refuse $( with "Illegal variable name".
 	if IsSSH(site) {
-		return `bash -c "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"`
+		return `bash -c 'eval "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"'`
 	}
-	return `bash -c "$(echo ` + b64 + ` | base64 -d)"`
+	return `bash -c 'eval "$(echo ` + b64 + ` | base64 -d)"'`
 }
 
 // Result is a command's answer (RemoteResult).
