@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.208 (2026-11-30)
+
+### A resource whose host runs a pw code of its own is that pw code (#1014)
+
+A cluster resource and the pw code already running on its host are listed once, under the resource's name, in the machine picker, the Code page and the tools setup, and a chat or session on it runs in the pw code already there, with this Studio's tools. A chat already on the resource moves to the pw code that holds its session when it is opened. When a pw code on another host holds a session, the chat says so and names the commands to run there. A resource whose pw code does not answer is listed as before.
+
 ## v1.207 (2026-11-28)
 
 ### With the on-screen keyboard up, the composer sits on it (#1006)
