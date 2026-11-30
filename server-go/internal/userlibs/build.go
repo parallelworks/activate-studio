@@ -77,7 +77,7 @@ func (m *Module) buildRequest(w who, transport string, b *jsonv.Object) (*buildR
 		}
 		name := remote.ShortName(cluster)
 		r.host = probeHost{Site: cluster, Key: key, Name: name, Reached: name,
-			Advice: func(msg string) string { return pwAdvice(msg, cluster) }}
+			Advice: m.pwAdviceFor(cluster, key)}
 		r.conn = buildConn{SSHOptions: []string{}, Site: cluster}
 	}
 	src, err := remotePath(field(b, "sourceRoot"), "source folder")

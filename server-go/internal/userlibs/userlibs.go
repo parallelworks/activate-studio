@@ -306,16 +306,51 @@ func (m *Module) keyOf(w who, owner string) string {
 	return m.P.GatewayKey()
 }
 
+// refusedRe is the platform turning a key away: an HTTP 401, or the pw
+// CLI's own words for it ("Authentication has expired. Please authenticate
+// again using 'pw auth'.").
+var refusedRe = regexp.MustCompile(`(?i)unauthori[sz]ed|status 401|authentication has expired|please authenticate again`)
+
+// refusedKey is what to do when the platform refused key, used for a
+// person on the cluster named name ("" when it was for no one cluster): sign
+// in again when it came from their ACTIVATE sign-in, else sign in. Running
+// pw auth, as the CLI says, would sign in the Studio's own account.
+func (m *Module) refusedKey(name, key string) string {
+	on, forOn := "", ""
+	if name != "" {
+		on, forOn = " on "+name, " for "+name
+	}
+	if m.FromSignIn != nil && m.FromSignIn(key) {
+		return "The platform refused your ACTIVATE sign-in" + forOn + " (Unauthorized). Sign out under Settings, Accounts, sign in again, then try again."
+	}
+	return "The platform refused the credential the Studio used for you" + on + " (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again."
+}
+
+// personsKey: key is a person's own, not the one the Studio's computer
+// has (the deployment's key or the pw CLI's sign-in), which pw auth renews.
+func (m *Module) personsKey(key string) bool {
+	return key != "" && (m.P == nil || key != m.P.GatewayKey())
+}
+
+// pwAdviceFor is pwAdvice for a session with key: a refused key that is a
+// person's own is said as sessionErr says it, since pw auth on the Studio's
+// computer is not theirs to run.
+func (m *Module) pwAdviceFor(cluster, key string) func(string) string {
+	return func(msg string) string {
+		if m.personsKey(key) && refusedRe.MatchString(msg) {
+			return m.refusedKey(remote.ShortName(cluster), key)
+		}
+		return pwAdvice(msg, cluster)
+	}
+}
+
 // sessionErr is why a person's session with key to the cluster named name
 // did not open, saying what to do when the platform refused the key: sign
 // in again when it came from their ACTIVATE sign-in, else sign in.
 func (m *Module) sessionErr(name, key string, err error) error {
 	msg := err.Error()
-	if l := strings.ToLower(msg); strings.Contains(l, "unauthorized") || strings.Contains(l, "status 401") {
-		if m.FromSignIn != nil && m.FromSignIn(key) {
-			return apierr.New(502, "The platform refused your ACTIVATE sign-in for %s (Unauthorized). Sign out under Settings, Accounts, sign in again, then try again.", name)
-		}
-		return apierr.New(502, "The platform refused the credential the Studio used for you on %s (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again.", name)
+	if l := strings.ToLower(msg); strings.Contains(l, "unauthorized") || strings.Contains(l, "status 401") || (m.personsKey(key) && refusedRe.MatchString(msg)) {
+		return apierr.New(502, "%s", m.refusedKey(name, key))
 	}
 	if why := homeNotShared(name, msg); why != "" {
 		return apierr.New(502, "%s", why)

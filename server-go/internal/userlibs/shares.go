@@ -848,7 +848,7 @@ func (m *Module) addShared(ctx context.Context, w who, shareID string, b *jsonv.
 	bin := f.GufiBin
 	r := &buildReq{owner: owner,
 		host: probeHost{Site: site, Key: key, Name: remote.ShortName(site), Reached: remote.ShortName(site),
-			Advice: func(msg string) string { return pwAdvice(msg, site) }},
+			Advice: m.pwAdviceFor(site, key)},
 		conn: buildConn{SSHOptions: []string{}, Site: site},
 		spec: buildSpec{SourceRoot: f.Real, GufiBin: &bin}}
 	label := s.SpaceLabel
@@ -876,7 +876,7 @@ func (m *Module) addShared(ctx context.Context, w who, shareID string, b *jsonv.
 // and GUFI can run as them.
 func (m *Module) checkShared(ctx context.Context, site, key, folder, from string) (*spaceFound, error) {
 	f, err := m.checkSpace(ctx, probeHost{Site: site, Key: key, Name: remote.ShortName(site), Reached: remote.ShortName(site),
-		Advice: func(msg string) string { return pwAdvice(msg, site) }}, spaceAsk{folder: folder})
+		Advice: m.pwAdviceFor(site, key)}, spaceAsk{folder: folder})
 	if err != nil {
 		return nil, err
 	}

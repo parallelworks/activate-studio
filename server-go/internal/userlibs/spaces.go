@@ -655,7 +655,7 @@ func (m *Module) pwSpaceTarget(w who, owner, site string) (*spaceTarget, error) 
 	}
 	name := remote.ShortName(site)
 	return &spaceTarget{owner: owner, site: site, key: key, transport: "pw", name: name,
-		host: probeHost{Site: site, Key: key, Name: name, Reached: name, Advice: func(msg string) string { return pwAdvice(msg, site) }},
+		host: probeHost{Site: site, Key: key, Name: name, Reached: name, Advice: m.pwAdviceFor(site, key)},
 		conn: buildConn{SSHOptions: []string{}, Site: site}}, nil
 }
 
