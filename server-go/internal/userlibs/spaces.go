@@ -631,7 +631,8 @@ func (m *Module) spaceSession(w who, b *jsonv.Object) (*spaceTarget, error) {
 		site = str(field(b, "cluster"))
 	}
 	if site != "" {
-		if !clusterRe.MatchString(site) {
+		var ok bool
+		if site, ok = clusterSite(site); !ok {
 			return nil, apierr.New(400, "system: the name of one of your clusters")
 		}
 	} else if site = HomeCluster(); site == "" {
@@ -640,8 +641,11 @@ func (m *Module) spaceSession(w who, b *jsonv.Object) (*spaceTarget, error) {
 	return m.pwSpaceTarget(w, owner, site)
 }
 
-// pwSpaceTarget is site over pw ssh with the person's own key.
+// pwSpaceTarget is site over pw ssh with the person's own key. The Studio's
+// own cluster goes by its full name (homeSite), as a share on a space its
+// owner named bare must for anyone else.
 func (m *Module) pwSpaceTarget(w who, owner, site string) (*spaceTarget, error) {
+	site = homeSite(site)
 	key := m.keyOf(w, owner)
 	if key == "" {
 		if owner == single {
@@ -863,7 +867,7 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 		mine = mine && !m.Users.AuthEnabled
 	}
 	for _, d := range m.load(owner) {
-		if d.Build != nil && d.Shared == nil && d.Transport == t.transport && d.Site == t.conn.Site && intOf(d.Port) == t.conn.Port && d.Build.SourceRoot == f.Real {
+		if d.Build != nil && d.Shared == nil && d.Transport == t.transport && sameSite(d.Site, t.conn.Site) && intOf(d.Port) == t.conn.Port && d.Build.SourceRoot == f.Real {
 			return nil, 0, "", apierr.New(409, "%s is already your library %s.", f.Real, d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}

@@ -317,6 +317,9 @@ func (m *Module) sessionErr(name, key string, err error) error {
 		}
 		return apierr.New(502, "The platform refused the credential the Studio used for you on %s (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again.", name)
 	}
+	if why := homeNotShared(name, msg); why != "" {
+		return apierr.New(502, "%s", why)
+	}
 	return apierr.New(502, "Your session to %s did not open: %s", name, msg)
 }
 
@@ -1022,7 +1025,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	indexRoot := deref(p.IndexRoot)
 	defs := m.load(owner)
 	for _, d := range defs {
-		if !d.IsSSH() && d.Site == spec.Cluster && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
+		if !d.IsSSH() && sameSite(d.Site, spec.Cluster) && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
 			return nil, apierr.New(409, "This index is already a library: %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}

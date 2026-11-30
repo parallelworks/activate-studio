@@ -681,6 +681,11 @@ func sshAdvice(message, dest string, port int) string {
 // pwAdvice is what a failed pw ssh session means.
 func pwAdvice(message, cluster string) string {
 	said := strings.Replace(message, cluster+": ", "", 1)
+	if why := homeNotShared(cluster, said); why != "" {
+		return why
+	}
+	cluster = remote.ShortName(cluster)
+	said = strings.Replace(said, cluster+": ", "", 1)
 	switch {
 	case strings.Contains(said, "ENOENT"):
 		return "The pw CLI is not installed on the machine the Studio runs on."
@@ -731,7 +736,8 @@ func (m *Module) probeSSH(ctx context.Context, spec sshSpec, reuse bool) (*probe
 
 // probePw is the connection test over pw ssh, with the owner's key.
 func (m *Module) probePw(ctx context.Context, spec pwSpec, key string, reuse bool) *probe {
-	h := probeHost{Site: spec.Cluster, Key: key, Name: spec.Cluster, Reached: spec.Cluster,
+	name := remote.ShortName(spec.Cluster)
+	h := probeHost{Site: spec.Cluster, Key: key, Name: name, Reached: name,
 		Advice: func(msg string) string { return pwAdvice(msg, spec.Cluster) }}
 	return m.probeIndex(ctx, h, indexSpec{spec.IndexRoot, spec.GufiBin, spec.SourceRoot}, reuse)
 }
