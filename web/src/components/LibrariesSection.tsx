@@ -18,6 +18,7 @@ import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBui
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
 import { ReadThroughControl } from './ReadThroughControl'
+import { InlineLibraryName } from './RenameLibrary'
 import { bytesText } from '../transferApi'
 import { plural } from '../plural'
 import type { MachineRef } from '../machines'
@@ -791,13 +792,17 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             const access = listed ? libraryAccess(listed) : r.access
             const machine = r.machine ?? (listed ? libraryMachine(listed) : null)
             const details = r.details.filter((d): d is Detail => !!d)
+            // Its name as the person sees it, renamed in place by the pencil
+            // beside it.
+            const name = r.name
+            const more = r.more
             return (
               <Card key={r.key} size="fill" padding="none" interactive={false}
                 className={['lib-card', focused === r.key ? 'lib-focus' : ''].filter(Boolean).join(' ')}
-                render={<section aria-label={r.name} data-library={r.key} />}>
+                render={<section aria-label={name} data-library={r.key} />}>
                 <div className="lib-card-head">
                   <div className="lib-card-title">
-                    <h2 className="lib-name">{r.name}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
+                    <h2 className="lib-name">{listed ? <InlineLibraryName library={{ ...listed, label: name }} signIn={!!cfg.signIn} onRenamed={() => { void loadLibs(); void loadUser() }} /> : r.name}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
                     <div className="lib-kind">{r.kind}</div>
                     <div className="lib-state">
                       <StatusBadge variant={r.state.tone} dot={!r.state.pulse} pulse={r.state.pulse} size="sm">{r.state.text}</StatusBadge>
@@ -808,8 +813,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                   </div>
                   <div className="lib-card-actions">
                     {r.actions}
-                    {r.more.length > 0 && (
-                      <ActionMenu label={`More actions for ${r.name}`} align="end" items={r.more}>
+                    {more.length > 0 && (
+                      <ActionMenu label={`More actions for ${name}`} align="end" items={more}>
                         <MoreIcon />
                       </ActionMenu>
                     )}

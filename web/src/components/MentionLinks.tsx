@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { buildOpenHash } from '../nav'
-import type { MentionLibrary } from './MentionPalette'
+import { libraryNamesOf, type MentionLibrary } from './MentionPalette'
 
 /**
  * The @[path] tokens in sent messages read as links and open their file.
@@ -14,16 +14,19 @@ import type { MentionLibrary } from './MentionPalette'
 const TOKEN = /@\[([^\]\n]{1,500})\]/g
 const LIB = /^([a-z0-9][a-z0-9_-]{0,39}):(.+)$/
 
-/** The file a token names: by its library's name as the person sees it
- *  (the longest that fits, in any case; one two libraries share names
- *  neither), or by its id, as messages written before name it. */
+/** The file a token names: by a name of its library's, as the person sees
+ *  it or as it was called before a rename (the longest that fits, in any
+ *  case; one two libraries share names neither), or by its id, as messages
+ *  written before name it. */
 export function parseMention(body: string, libraries: readonly MentionLibrary[]): { path: string; lib?: string } {
   const t = body.trim(), low = t.toLowerCase()
   let best: MentionLibrary | undefined, n = 0
   for (const l of libraries) {
-    const name = l.label.trim().toLowerCase()
-    if (!name || !low.startsWith(`${name}:`)) continue
-    if (name.length > n) { best = l; n = name.length } else if (name.length === n) best = undefined
+    for (const each of libraryNamesOf(l)) {
+      const name = each.toLowerCase()
+      if (!low.startsWith(`${name}:`)) continue
+      if (name.length > n) { best = l; n = name.length } else if (name.length === n && best?.id !== l.id) best = undefined
+    }
   }
   if (best) return { path: t.slice(n + 1).trim(), lib: best.id }
   const m = LIB.exec(t)

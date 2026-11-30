@@ -48,7 +48,7 @@ func (r *Registry) Scope(params []string, viewer Viewer, primaryLabel string) ([
 		return []Library{l}, nil, err
 	}
 	if !all && len(ids) == 1 {
-		l, err := r.Get(ids[0], primaryLabel, viewer)
+		l, err := r.Find(ids[0], primaryLabel, viewer)
 		return []Library{l}, nil, err
 	}
 	var named []Library
@@ -56,7 +56,7 @@ func (r *Registry) Scope(params []string, viewer Viewer, primaryLabel string) ([
 		named = r.List(primaryLabel, viewer)
 	} else {
 		for _, id := range ids {
-			l, err := r.Get(id, primaryLabel, viewer)
+			l, err := r.Find(id, primaryLabel, viewer)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -131,6 +131,12 @@ A name too long for the tree shows whole when the pointer rests on it or the arr
 - The picker above the tree names each library with what you may do in it, **Read/write**, **Read only** or **Shared**, and the system it is on, such as "Runs · Read only (on cluster-a)". **All libraries** shows them as one tree, a folder each. Each browser tab remembers its choice.
 - The Shared library is **Read only** for you unless you administer the Studio. Upload, New folder, New file, Edit, Rename, Cut, Paste, Delete and Labels are shown disabled, with the reason on hover. You can read, search, download and copy from it. Keep your own files in My library.
 
+### Rename a library
+
+Right-click a library in the tree (its row in **All libraries**, or the top of the tree), then **Rename library…**. In **Settings**, **Indexing**, **Libraries**, click the pencil beside its name, type, and press Enter (Escape keeps the name). The name is a label only: files, index, settings, saved queries, links and chats that name it keep working, and the assistant knows it by both names. Clear the name, or click **Use** with the old one, to go back.
+
+On a Studio you sign in to, the dialog says who sees the name. A name you give your own library is yours; the people you shared all of it with see it too. An administrator's name for the Shared library or another library of the Studio's is everyone's. Anyone else's name for those, or for a folder shared with them, is theirs alone.
+
 ### Add a library
 
 Click the arrow beside **+ Add**, then **Add a library…**; **Settings**, **Indexing**, **Libraries**, **Add a library** opens the same form. The arrow shows to those who may add libraries.

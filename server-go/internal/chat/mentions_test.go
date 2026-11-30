@@ -29,13 +29,16 @@ func TestMentionsIn(t *testing.T) {
 	}
 	// By the name the person sees, as the picker writes it now: the longest
 	// name that fits, in any case; one two libraries share names neither.
-	names := map[string]string{"u-space-studio": "My library", "u-space-studio-2": "My library 2", "kb": "Shared library", "a": "Twin", "b": "twin"}
+	names := map[string][]string{"u-space-studio": {"My library"}, "u-space-studio-2": {"My library 2"}, "kb": {"Shared library"}, "a": {"Twin"}, "b": {"twin"},
+		// Renamed: known by its new name and by the one it had.
+		"papers": {"Reading list", "papers"}}
 	for text, want := range map[string][]mention{
 		"see @[My library:notes/a.md]":        {{path: "notes/a.md", lib: "u-space-studio"}},
 		"see @[my library 2:notes/a.md]":      {{path: "notes/a.md", lib: "u-space-studio-2"}},
 		"and @[u-space-studio:notes/a.md]":    {{path: "notes/a.md", lib: "u-space-studio"}},
 		"and @[Shared library: reports/x.md]": {{path: "reports/x.md", lib: "kb"}},
 		"@[Twin:x.md]":                        {{path: "Twin:x.md"}},
+		"@[Reading list:a.md]":                {{path: "a.md", lib: "papers"}},
 	} {
 		if got := mentionsIn(text, names); !reflect.DeepEqual(got, want) {
 			t.Errorf("mentionsIn(%q) = %#v, want %#v", text, got, want)

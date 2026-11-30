@@ -1,5 +1,5 @@
 import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
-import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts } from '../api'
+import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts, type PublicLibrary } from '../api'
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
@@ -30,6 +30,7 @@ import { TransferPanel } from '../components/TransferPanel'
 import { forgetSelectionUnder, renameSelection, selectLibraryEntry } from '../components/LibraryDetails'
 import { libraryWritten } from '../libraryCatchUp'
 import { ShareDialog } from '../components/ShareDialog'
+import { RenameLibraryDialog } from '../components/RenameLibrary'
 import { ResultsTransferDialog, useTransfersShown, type ResultItem } from '../components/ResultsTransfer'
 import { destinationWhy, libraryLocation, transferApi } from '../transferApi'
 import { LockedButton } from '../components/LockedButton'
@@ -91,6 +92,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   const [deleteTarget, setDeleteTarget] = useState<{ path: string; isDir: boolean; error: string } | null>(null)
   /** A folder of the viewer's space being shared: the space and the folder in it. */
   const [shareTarget, setShareTarget] = useState<{ library: string; path: string } | null>(null)
+  // The library being renamed from its menu: its row in All libraries, or
+  // the top of the tree when one library is shown.
+  const [renaming, setRenaming] = useState<PublicLibrary | null>(null)
   /** A menu choice that opens a dialog, run once the menu has closed and
    *  handed focus back, so the dialog keeps the focus it takes. */
   const afterMenu = useRef<(() => void) | null>(null)
@@ -486,6 +490,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     // allowed though changing is not (the main library for everyone).
     const addLocked = isDir ? addWhyAt(path) : locked
     const libraryTop = inAll && !path.includes('/')
+    // A library's own row: its name is the person's to change, read only
+    // or not, since a name is a label only (RenameLibrary.tsx).
+    const named = (libraryTop && path) || (!inAll && !path) ? cfg.libraries?.find(l => l.id === libraryAt(path)) : undefined
+    if (named) items.push({ label: 'Rename library…', description: named.nameSeenBy === 'everyone' && cfg.signIn ? 'Everyone sees the new name' : undefined, onClick: later(() => setRenaming(named)) })
     if (isDir) {
       items.push({ label: 'New folder', disabled: !!addLocked, disabledReason: addLocked ?? undefined, onClick: later(() => setNameDialog({ mode: 'mkdir', path, isDir, value: '', busy: false, error: '' })) })
       // The top of All libraries is no folder: a file needs a library.
@@ -920,6 +928,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       {shareTarget && (
         <ShareDialog open onClose={() => setShareTarget(null)} library={shareTarget.library} path={shareTarget.path} />
       )}
+      {renaming && <RenameLibraryDialog library={renaming} signIn={!!cfg.signIn} onClose={() => setRenaming(null)} />}
       {nameDialog && (
         <Modal
           open

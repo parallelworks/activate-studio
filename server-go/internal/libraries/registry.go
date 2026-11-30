@@ -62,7 +62,10 @@ type Options struct {
 	// then); Learn finds it in the background. Both may be nil.
 	ReachedLabel func(site string) string
 	Learn        func(site string)
-	Log          *slog.Logger
+	// MainDefault is the main library's name with no name saved for it
+	// (KB_LABEL, else the name for the Studio's mode); nil for the latter.
+	MainDefault func() string
+	Log         *slog.Logger
 }
 
 // Registry is the library list and what each tree supports.
@@ -88,6 +91,8 @@ type Registry struct {
 	bucketListing func(id string) bool
 	bucketReading func(id string) bool
 	mapSchedule   func(id string, delay time.Duration)
+	names         namesStore
+	sharedOutFn   func(owner, id string) bool
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a
@@ -854,7 +859,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.IndexRoot == nil || *d.IndexRoot == "" || d.GufiBin == nil {
 			continue
 		}
-		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
+		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), DefaultLabel: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
 			Caps: Caps{Index: true, FullText: d.FullText != nil && *d.FullText, Vectors: d.Vectors != nil && *d.Vectors},
 			Site: d.Site, Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
 		if lbl := r.ReachedLabelOf(d); lbl != "" {
@@ -878,6 +883,10 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		}
 		if d.Shared != nil {
 			l.SharedFrom = d.Shared.From
+			// Shown by its owner's name for it, where they gave one.
+			if n := r.ownerLabelOfShared(d); n != "" {
+				l.Label = n
+			}
 		}
 		if d.Build != nil {
 			k := kb.StateKey(l.ID, l.IndexRoot)
@@ -955,7 +964,18 @@ func (r *Registry) List(primaryLabel string, viewer Viewer) []Library {
 			out = append(out, u)
 		}
 	}
+	r.applyNames(out, viewer, r.mainDefault())
 	return out
+}
+
+// mainDefault is the main library's name with none saved.
+func (r *Registry) mainDefault() string {
+	if r.o.MainDefault != nil {
+		if n := r.o.MainDefault(); n != "" {
+			return n
+		}
+	}
+	return settings.MainLabelFor(r.o.AuthEnabled)
 }
 
 // ProbeAll is probeAll: each library's capabilities refreshed.
@@ -982,6 +1002,50 @@ func (r *Registry) Get(id, primaryLabel string, viewer Viewer) (Library, error) 
 		}
 	}
 	return Library{}, apierr.New(404, "no library named %s", want)
+}
+
+// Find is Get for a library a person or the model names: by its id, else
+// by a name it is known by (Library.Names), the one the person sees, the
+// one everyone else sees, or the one it had before it was renamed, so what
+// was written with either still finds it. A name two libraries share names
+// neither. Routes that act on a library by its id use Get.
+func (r *Registry) Find(name, primaryLabel string, viewer Viewer) (Library, error) {
+	l, err := r.Get(name, primaryLabel, viewer)
+	if err == nil || strings.TrimSpace(name) == "" {
+		return l, err
+	}
+	if strings.ToLower(strings.TrimSpace(name)) == "all" {
+		return l, err
+	}
+	if found, ok := byName(r.List(primaryLabel, viewer), strings.TrimSpace(name)); ok {
+		return found, nil
+	}
+	return l, err
+}
+
+// byName is the one library in libs known by name, its shown name first.
+func byName(libs []Library, name string) (Library, bool) {
+	for _, pick := range []func(Library) []string{
+		func(l Library) []string { return []string{l.Label} },
+		Library.Names,
+	} {
+		var found []Library
+		for _, l := range libs {
+			for _, n := range pick(l) {
+				if strings.EqualFold(strings.TrimSpace(n), name) {
+					found = append(found, l)
+					break
+				}
+			}
+		}
+		if len(found) == 1 {
+			return found[0], true
+		}
+		if len(found) > 1 {
+			return Library{}, false
+		}
+	}
+	return Library{}, false
 }
 
 // RequireWritable is requireWritable.
@@ -1321,6 +1385,7 @@ func (r *Registry) Remove(id string) error {
 	os.Remove(filepath.Join(dir, "labels.json.bak"))
 	// The copies previews were made from: whole files of a place elsewhere.
 	os.RemoveAll(filepath.Join(r.o.IndexBase, "remote-previews", id))
+	r.forgetName(r.deploymentNamesFile(), id, false)
 	for _, fn := range r.removedHooks {
 		fn(id)
 	}

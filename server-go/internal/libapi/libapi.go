@@ -115,6 +115,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("GET /api/query/saved", h(s.savedList))
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))
+	mux.HandleFunc("PUT /api/libraries/{id}/name", h(s.setName))
 	// The library write routes, builds and read-through settings: Go's in
 	// Node-free mode. With Node beside, they stay Node's, which keeps the
 	// libraries it builds and syncs in its own memory.
@@ -331,6 +332,10 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	libs := s.Reg.ProbeAll(r.Context(), s.kbLabel())
+	viewer, verr := s.viewer(r)
+	if verr == nil {
+		s.Reg.NamesFor(libs, viewer)
+	}
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
 	for _, l := range libs {
 		out = append(out, s.Reg.SettingsView(s.forRequest(r, l)))
@@ -338,7 +343,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	// A person's own bucket libraries, where people sign in; those that
 	// waited for them are listed now.
 	s.bucketVisit(r)
-	if v, err := s.viewer(r); err == nil && v != nil {
+	if v := viewer; verr == nil && v != nil {
 		for _, d := range s.Reg.Owned(s.Reg.Users().OwnerOf(*v)) {
 			if l, err := s.Reg.Get(d.ID, s.kbLabel(), v); err == nil {
 				out = append(out, s.Reg.SettingsView(l))
@@ -364,7 +369,16 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 // takes new files and folders from them (AddOnly) where Settings lets
 // everyone who signs in add to it.
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
-	if !l.Primary || !l.Writable || r == nil {
+	if r == nil {
+		return l
+	}
+	// A name an administrator gives the Studio's own library is everyone's.
+	if l.NameSeenBy != "" && !l.Remote() && l.Owner == "" && s.authEnabled(r) {
+		if ok, _ := mainlib.Request(s.a, r); ok {
+			l.NameSeenBy, l.NameBase = libraries.NameSeenByEveryone, l.DefaultLabel
+		}
+	}
+	if !l.Primary || !l.Writable {
 		return l
 	}
 	if write, add, why := mainlib.Access(s.a, r); !write {

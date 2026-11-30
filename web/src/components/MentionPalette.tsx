@@ -21,7 +21,19 @@ import { hideNameTip, nameTip, showNameTip } from './NameTip'
 export interface MentionItem { path: string; name: string; dir: boolean; lib: string; libLabel: string }
 
 /** A library as a mention names it. */
-export type MentionLibrary = Pick<PublicLibrary, 'id' | 'label'> & { primary?: boolean }
+export type MentionLibrary = Pick<PublicLibrary, 'id' | 'label'> & Partial<Pick<PublicLibrary, 'ownerLabel' | 'defaultLabel'>> & { primary?: boolean }
+
+/** The names a library is known by, the one shown first: a renamed library
+ *  is still known by the one everyone else sees and the one it had, so a
+ *  link written before the rename finds it. */
+export function libraryNamesOf(l: MentionLibrary): string[] {
+  const out: string[] = []
+  for (const n of [l.label, l.ownerLabel, l.defaultLabel]) {
+    const t = n?.trim()
+    if (t && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t)
+  }
+  return out
+}
 
 /** The library's name as a person sees it, where it reads back as this
  *  library alone (MentionLinks.parseMention, and the server's mentionsIn):

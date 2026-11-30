@@ -584,6 +584,18 @@ func (c *Core) config(w http.ResponseWriter, r *http.Request) error {
 		libs = []json.RawMessage{}
 	}
 	set("libraries", libs)
+	// The main library by the name this person sees it by: a name of their
+	// own for it, where they gave one (libraries names.go).
+	for _, raw := range libs {
+		var l struct {
+			Label   string `json:"label"`
+			Primary bool   `json:"primary"`
+		}
+		if json.Unmarshal(raw, &l) == nil && l.Primary && l.Label != "" {
+			set("kbLabel", l.Label)
+			break
+		}
+	}
 	if len(eff.Sections) > 0 {
 		set("sections", eff.Sections)
 	}

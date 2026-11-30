@@ -128,6 +128,8 @@ func Of(a *app.App) *Module {
 	m.Users = libraries.Of(a).Users()
 	m.Settings = libraries.Of(a).FileSettings()
 	m.eng = search.Of(a)
+	m.eng.Reg.SetShareSource(m.shareSource)
+	m.eng.Reg.SetSharedOut(m.sharedOut)
 	m.Helpers = os.Getenv("STUDIO_REMOTE_HELPERS")
 	m.GufiBin = a.Cfg.GufiBin
 	m.Jobs = func() *kb.Jobs {
@@ -831,7 +833,7 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	for _, g := range d.Gaps {
 		gaps = append(gaps, g)
 	}
-	o := jsonv.NewObject("id", d.ID, "label", d.ShownLabel(m.Users.AuthEnabled), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
+	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
 		"meaning", meaning, "depth", depth, "site", d.Site, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,

@@ -40,7 +40,7 @@ type mention struct{ path, lib string }
 // mentionsIn is the files text links to, in order, each once, at most
 // maxMentions. names is the libraries' names the person sees, by id, which
 // an @[name:path] may use.
-func mentionsIn(text string, names map[string]string) []mention {
+func mentionsIn(text string, names map[string][]string) []mention {
 	type found struct {
 		at        int
 		path, lib string
@@ -86,19 +86,21 @@ func mentionsIn(text string, names map[string]string) []mention {
 
 // namedIn: body is name:path for one library's name in names (by id),
 // ignoring case; a name two libraries share names neither.
-func namedIn(body string, names map[string]string) (id, rest string, ok bool) {
+func namedIn(body string, names map[string][]string) (id, rest string, ok bool) {
 	low := strings.ToLower(body)
 	best, n := "", 0
-	for lid, name := range names {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name == "" || !strings.HasPrefix(low, name+":") {
-			continue
-		}
-		switch {
-		case len(name) > n:
-			best, n = lid, len(name)
-		case len(name) == n:
-			best = ""
+	for lid, list := range names {
+		for _, name := range list {
+			name = strings.ToLower(strings.TrimSpace(name))
+			if name == "" || !strings.HasPrefix(low, name+":") {
+				continue
+			}
+			switch {
+			case len(name) > n:
+				best, n = lid, len(name)
+			case len(name) == n && best != lid:
+				best = ""
+			}
 		}
 	}
 	if best == "" {
@@ -107,14 +109,17 @@ func namedIn(body string, names map[string]string) (id, rest string, ok bool) {
 	return best, strings.TrimSpace(body[n+1:]), true
 }
 
-// libraryNames is the names of the libraries ctx's person sees, by id.
-func (m *Module) libraryNames(ctx ToolCtx) map[string]string {
+// libraryNames is the names of the libraries ctx's person sees, by id: the
+// one shown first, then the others it is known by (libraries.Library.Names:
+// the one everyone else sees, the one it had before it was renamed), so a
+// message written before a rename still names it.
+func (m *Module) libraryNames(ctx ToolCtx) map[string][]string {
 	if m.Corpus == nil || m.Corpus.Reg == nil {
 		return nil
 	}
-	out := map[string]string{}
+	out := map[string][]string{}
 	for _, l := range m.Corpus.Reg.List(m.primaryLabel(), viewerOfCtx(ctx)) {
-		out[l.ID] = l.Label
+		out[l.ID] = l.Names()
 	}
 	return out
 }
@@ -151,7 +156,8 @@ func (m *Module) mentionBlock(c context.Context, mn mention, ctx ToolCtx, each i
 	var want any
 	if mn.lib != "" {
 		head += " [library " + mn.lib
-		if name := m.libraryNames(ctx)[mn.lib]; name != "" && name != mn.lib {
+		if names := m.libraryNames(ctx)[mn.lib]; len(names) > 0 && names[0] != mn.lib {
+			name := names[0]
 			head += ", " + name
 		}
 		head += "]"

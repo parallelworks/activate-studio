@@ -316,6 +316,15 @@ type Library struct {
 	// Access is what the library is and how the viewer reaches it
 	// (access.go); set for every library listed.
 	Access Access
+	// DefaultLabel is the name it has when nobody has named it (names.go);
+	// OwnerLabel the one everyone else sees, set where the viewer's own
+	// name hides it; NameSeenBy who sees a name the viewer gives it.
+	DefaultLabel string
+	OwnerLabel   string
+	NameSeenBy   string
+	// NameBase is the name the viewer sees once their name is cleared.
+	NameBase    string
+	sharedLabel string
 }
 
 // Remote reports whether the library is on another system.
@@ -366,6 +375,16 @@ type PublicLibrary struct {
 	// shared Studio for everyone who signs in, unless Settings keeps it
 	// to its administrators). Nothing there is written over.
 	AddOnly bool `json:"addOnly,omitempty"`
+	// DefaultLabel is its name when nobody has named it; OwnerLabel the
+	// name everyone else sees, where the viewer's own name hides it;
+	// NameSeenBy who sees a name the viewer gives it: everyone, the
+	// people it is shared with as well, or the viewer alone.
+	DefaultLabel string `json:"defaultLabel,omitempty"`
+	OwnerLabel   string `json:"ownerLabel,omitempty"`
+	NameSeenBy   string `json:"nameSeenBy,omitempty"`
+	// NameBase is the name it is shown by once the viewer's name for it is
+	// cleared: its own, or the one everyone else sees.
+	NameBase string `json:"nameBase,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -382,7 +401,8 @@ func Public(l Library) PublicLibrary {
 	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
-		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly}
+		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

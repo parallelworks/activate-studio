@@ -61,6 +61,15 @@ export interface PublicLibrary {
   sharedFrom?: string
   /** A bucket library: its files are objects read one at a time. */
   fromBucket?: boolean
+  /** Its name when nobody has named it, which clearing a name brings back. */
+  defaultLabel?: string
+  /** The name everyone else sees it by, where the viewer's own name hides it. */
+  ownerLabel?: string
+  /** Who sees a name the viewer gives it: everyone who sees the library, the
+   *  people it is shared with as well, or the viewer alone. */
+  nameSeenBy?: 'everyone' | 'shared' | 'you'
+  /** The name it is shown by once the viewer's name for it is cleared. */
+  nameBase?: string
 }
 /** How much of a library search by meaning covers; follows the depth. */
 export type MeaningLevel = 'off' | 'documents' | 'full'
@@ -1003,6 +1012,10 @@ export const api = {
   },
   revealIndexLog: () => postJson<{ opened: string }>('/api/index/log/reveal', {}),
   indexSettings: () => getJson<IndexSettingsInfo>('/api/index/settings'),
+  /** The name the person gives a library, or null for the one it had. Its
+   *  id, index and everything kept under them stay. */
+  renameLibrary: (id: string, name: string | null) =>
+    sendJson<{ library: PublicLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/name`, { name }),
   setLibraryDepth: async (id: string, depth: IndexDepth) => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/depth`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ depth }) })
     const data = await res.json().catch(() => ({}))
