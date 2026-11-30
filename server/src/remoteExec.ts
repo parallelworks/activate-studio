@@ -501,8 +501,10 @@ export function shellWord(a: string): string {
 export function directCommand(argv: string[]): string {
   const line = argv.map(shellWord).join(' ')
   if (!argv.length || QUERY_TOOL.test(argv[0]) || !/[\n!]/.test(line)) return line
-  const b64 = Buffer.from(line).toString('base64')
-  return `sh -c 'eval "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"'`
+  // The encoding goes as words of its own, which sh joins: BSD csh refuses
+  // any word of 8 KB or more ("Word too long.").
+  const words = Buffer.from(line).toString('base64').match(/.{1,2048}/g) ?? ['']
+  return `sh -c 'eval "$(printf %s "$@" | base64 -D 2>/dev/null || printf %s "$@" | base64 -d)"' sh ${words.join(' ')}`
 }
 
 /** ssh's own notices on stderr that are not errors: OpenSSH's warnings

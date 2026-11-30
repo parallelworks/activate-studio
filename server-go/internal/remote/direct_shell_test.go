@@ -19,11 +19,15 @@ func TestDirectCommandThroughEachLoginShell(t *testing.T) {
 		{"sh", "-c", script, "_", "plain", "it's", "a b", "$HOME", "wow!", "two\nlines", "!!", "`x`", "{a,b}", "*"},
 		{"bash", "-c", "trap 'echo done' EXIT\necho \"$1\"", "_", "one!"},
 		{"printf", "%s|", "no newline here", "$(id)"},
+		// A transfer's helper runs to tens of KB encoded: BSD csh said
+		// "Word too long." when it went as one word.
+		{"sh", "-c", "# " + strings.Repeat("a helper script line\n# ", 2000) + "\nprintf '%s' \"$1\"", "_", "long!"},
 	}
 	want := []string{
 		"[plain][it's][a b][$HOME][wow!][two\nlines][!!][`x`][{a,b}][*]",
 		"one!\ndone\n",
 		"no newline here|$(id)|",
+		"long!",
 	}
 	for _, login := range []string{"sh", "bash", "dash", "zsh", "csh", "tcsh"} {
 		p, err := exec.LookPath(login)
@@ -56,10 +60,17 @@ func TestDirectCommandEncodesOnlyWhatCshRefuses(t *testing.T) {
 		t.Errorf("plain: %q", got)
 	}
 	got := DirectCommand([]string{"sh", "-c", "a\nb"})
-	if !strings.HasPrefix(got, "sh -c 'eval \"$(echo ") || strings.ContainsAny(got, "\n!") {
+	if !strings.HasPrefix(got, "sh -c 'eval \"$(printf %s \"$@\" | ") || strings.ContainsAny(got, "\n!") {
 		t.Errorf("encoded: %q", got)
 	}
 	if strings.Count(got, "'") != 2 {
 		t.Errorf("one single-quoted word for the login shell: %q", got)
+	}
+	// A long script goes as words BSD csh takes: none of 8 KB or more.
+	long := DirectCommand([]string{"sh", "-c", strings.Repeat("echo a long helper\n", 4000)})
+	for _, w := range strings.Fields(long) {
+		if len(w) > directWord {
+			t.Fatalf("a word of %d bytes", len(w))
+		}
 	}
 }
