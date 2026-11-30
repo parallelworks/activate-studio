@@ -398,18 +398,28 @@ func ShellWord(a string) string {
 var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 
 // DirectCommand is directCommand: the command line a direct call sends.
-// The login shell reads it. A login shell of csh or tcsh refuses a newline
-// inside quotes ("Unmatched '.") and expands ! even there ("Event not
-// found"), so a line holding either is sent encoded, as the session's
-// bootstrap is, in words short enough for any csh, and sh reads it. A query tool's line is sent as it is, for
-// a forced command that checks for a leading "gufi_query ".
+// The login shell reads it, and that may be sh, bash, zsh, csh or tcsh.
+// Each word is in single quotes, which all of them take as they are, with
+// these exceptions in csh and tcsh: a newline inside quotes ("Unmatched
+// '."), ! even there ("Event not found."), and, with tcsh's
+// backslash_quote set, a backslash. A line whose words hold any of them is
+// sent encoded, as the session's bootstrap is, in words short enough for
+// any csh, and sh reads it. A query tool's line is sent as it is, for a
+// forced command that checks for a leading "gufi_query ".
+//
+// Every command line the Studio sends to a host's login shell, through ssh
+// or pw ssh, is made here or by Sh, and so is every line it shows a person
+// to paste in a terminal there: the line never holds a newline or !, so it
+// pastes into an interactive csh as into bash.
 func DirectCommand(argv []string) string {
 	w := make([]string, len(argv))
+	encode := false
 	for i, a := range argv {
 		w[i] = ShellWord(a)
+		encode = encode || strings.ContainsAny(a, "\n!\\")
 	}
 	line := strings.Join(w, " ")
-	if len(argv) == 0 || queryTool.MatchString(argv[0]) || !strings.ContainsAny(line, "\n!") {
+	if len(argv) == 0 || queryTool.MatchString(argv[0]) || !encode {
 		return line
 	}
 	b64 := base64.StdEncoding.EncodeToString([]byte(line))
@@ -426,6 +436,12 @@ func DirectCommand(argv []string) string {
 
 // directWord is the longest word of an encoded direct command.
 const directWord = 2048
+
+// Sh is script run by sh on a host, with args as $1 and on, as the one
+// command line the host's login shell is given (DirectCommand).
+func Sh(script string, args ...string) string {
+	return DirectCommand(append([]string{"sh", "-c", script, "studio"}, args...))
+}
 
 var quietWarn = regexp.MustCompile(`^\*\* `)
 

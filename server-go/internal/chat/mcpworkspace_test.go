@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // bobsWorkspace is Bob's user workspace as the platform's pw code listing
@@ -153,15 +154,32 @@ func TestTheWorkspaceSiteIsTheWordPwSSHTakes(t *testing.T) {
 // that fetches the setup from the Studio with that machine's own pw
 // sign-in: the token goes to curl on its input, and what comes back is the
 // same entry Set up for me writes.
+//
+// The line is pasted into whatever shell the person has there: it works run
+// by each login shell, and pasted into an interactive one.
 func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("no sh")
-	}
 	const url = "https://platform.example/me/session/ada/studio/api/mcp"
 	line := bridgeFetch(url, "m-laptop")
-	if strings.Contains(line, "\n") || len(line) > 260 {
-		t.Fatalf("not one short line (%d): %s", len(line), line)
+	if strings.ContainsAny(line, "\n!") || len(line) > 260 {
+		t.Fatalf("not one short line to paste (%d): %s", len(line), line)
 	}
+	for _, name := range testshells.Names {
+		path := testshells.Path(t, name)
+		if path == "" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) { fetchSetup(t, url, exec.Command(path, "-c", line)) })
+		if name != "sh" && name != "dash" {
+			pasted := exec.Command(path, "-i")
+			pasted.Stdin = strings.NewReader(line + "\nexit\n")
+			t.Run(name+"-pasted", func(t *testing.T) { fetchSetup(t, url, pasted) })
+		}
+	}
+}
+
+// fetchSetup runs cmd, which runs the line, with a pw and a curl that keep what
+// they are given, and checks that the setup the Studio served ran.
+func fetchSetup(t *testing.T, url string, cmd *exec.Cmd) {
 	dir := t.TempDir()
 	argvFile, inFile := filepath.Join(dir, "argv"), filepath.Join(dir, "stdin")
 	pw := "#!/bin/sh\nif [ \"$1 $2 $3\" = 'auth token --print' ]; then echo 'renewing'; echo tok-123; exit 0; fi\nprintf '%s\\000' \"$@\" >" + filepath.Join(dir, "pwargs") + "\n"
@@ -185,7 +203,7 @@ func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", line)
+	os.WriteFile(filepath.Join(dir, ".zshrc"), nil, 0o644)
 	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "has this Studio's tools") {
 		t.Fatalf("%v: %s", err, out)

@@ -8,18 +8,19 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // shSSH is a pw whose ssh runs the command here, after a login message, as
 // the person's shell on the machine would.
-func shSSH(t *testing.T) string {
+func shSSH(t *testing.T, login, home string) string {
 	p := filepath.Join(t.TempDir(), "pw")
 	os.WriteFile(p, []byte(`#!/bin/sh
 [ "$1" = ssh ] || exit 0
 [ "$PW_API_KEY" = user-key ] || { echo "wrong key" >&2; exit 1; }
 shift; [ "$1" = --platform-host ] && shift 2; shift
 echo 'Welcome to the cluster.'
-sh -c "$*"
+HOME=`+home+` `+login+` -c "$*"
 `), 0o755)
 	return p
 }
@@ -27,9 +28,15 @@ sh -c "$*"
 // The Studio's section goes into ~/studio-chat as the person, over pw ssh:
 // their text is kept, a file that has it already is left, a link is refused
 // and so is a file that changed after it was read.
+//
+// It runs through each login shell the account may have.
 func TestOwnFolderTakesTheStudiosSection(t *testing.T) {
-	f := newFixture(t, map[string]string{"PW_CLI": shSSH(t)})
-	dir := filepath.Join(t.TempDir(), "it's mine", "studio-chat")
+	testshells.Each(t, func(t *testing.T, _, login string) { ownFolderTakesTheStudiosSection(t, login) })
+}
+
+func ownFolderTakesTheStudiosSection(t *testing.T, login string) {
+	f := newFixture(t, map[string]string{"PW_CLI": shSSH(t, login, t.TempDir())})
+	dir := filepath.Join(t.TempDir(), "it's mine!1", "studio-chat")
 	os.MkdirAll(dir, 0o755)
 	file := filepath.Join(dir, "AGENTS.md")
 	own := func() *OwnFolder { return f.s.OwnFolder(context.Background(), "cluster-a", "user-key", dir) }

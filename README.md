@@ -75,7 +75,7 @@ The same documents, grouped by what you want to do, are listed in [`docs/README.
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | the details behind the user guide, part by part |
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | running it on ACTIVATE, in a container, or as a plain server, and connecting models |
 | [`docs/CUSTOMIZATION.md`](docs/CUSTOMIZATION.md) | settings, branding, identity, and the assistant's tools |
-| [`docs/LIBRARIES.md`](docs/LIBRARIES.md) | several indexes at once, building an index of a folder here or on a remote computer over ssh or pw ssh, library lists to export and import, the Library's Details card, and which parts of the app appear |
+| [`docs/LIBRARIES.md`](docs/LIBRARIES.md) | several indexes at once, building an index of a folder here or on a remote computer over ssh or pw ssh (whose login shell may be sh, bash, zsh, csh or tcsh), library lists to export and import, the Library's Details card, and which parts of the app appear |
 | [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) | the Workflows tab |
 | [`docs/AGENTS.md`](docs/AGENTS.md) | delegated agents, and agent instructions in AGENTS.md |
 | [`docs/ACCESS-CONTROL.md`](docs/ACCESS-CONTROL.md) | who can find what: GUFI and the file system's permissions, deploying for user and group access, and an administrator's index |

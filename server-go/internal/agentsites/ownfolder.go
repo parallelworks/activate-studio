@@ -3,6 +3,7 @@ package agentsites
 import (
 	"context"
 	"encoding/base64"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"path"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ func (f *OwnFolder) run(script string) (string, error) {
 	if h := f.s.platformHost(); h != "" {
 		args = append(args, "--platform-host", h)
 	}
-	out, err := f.s.pwWithKey(f.ctx, append(args, f.site, "sh -c "+shq("cd -- "+shq(f.dir)+" && "+script)), f.key)
+	out, err := f.s.pwWithKey(f.ctx, append(args, f.site, remote.Sh(`cd -- "$1" && `+script, f.dir)), f.key)
 	return trimJS(out), err
 }
 

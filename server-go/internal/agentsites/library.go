@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"os"
 	"path"
 	"path/filepath"
@@ -66,8 +67,7 @@ func (s *Sites) placeInLibrary(ctx context.Context, site, key, root, rel string)
 	if h := s.platformHost(); h != "" {
 		args = append(args, "--platform-host", h)
 	}
-	q := shq(dir)
-	args = append(args, site, `if [ "$(cat -- `+q+`/`+LibraryMark+` 2>/dev/null)" = `+shq(nonce)+` ]; then cd -- `+q+` && pwd; fi`)
+	args = append(args, site, remote.Sh(`if [ "$(cat -- "$1"/`+LibraryMark+` 2>/dev/null)" = "$2" ]; then cd -- "$1" && pwd; fi`, dir, nonce))
 	out, err := s.pwWithKey(ctx, args, key)
 	os.Remove(mark)
 	lines := strings.Split(trimJS(out), "\n")
