@@ -57,28 +57,54 @@ const bridgeShimName = "studio-mcp"
 // CLI's token (fetched again every four minutes, and once more on a 401),
 // and writes the Studio's answer as one line. A notification has no
 // answer; a request the Studio did not answer gets a JSON-RPC error, so
-// pw code is not left waiting. ${...} is not used, since pw code would
-// read ${NAME} as its own.
+// pw code is not left waiting. The error says why, from curl's own exit
+// code and message when no HTTP answer came (DNS, a refused or timed out
+// connection, TLS, a proxy), and the same line goes to stderr, which pw
+// code logs. ${...} is not used, since pw code would read ${NAME} as its
+// own.
 const bridgeShim = `u=$1; p=$2
 umask 077
 d=$(mktemp -d 2>/dev/null) || { d="$TMPDIR"; [ -n "$d" ] || d=/tmp; d="$d/studio-mcp.$$"; mkdir -p "$d" || exit 1; }
 trap 'rm -rf "$d"' EXIT
 trap 'exit 0' HUP INT TERM
+h=$(printf '%s' "$u" | sed 's|^[A-Za-z]*://||; s|[/?#].*||')
 t=; a=0
 tok() { t=$("$p" auth token --print 2>/dev/null | tail -n 1); a=$(date +%s); printf 'Authorization: Bearer %s\n' "$t" >"$d/h"; }
-post() { curl -sS --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
+post() { curl -sS --connect-timeout 30 --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
+why() {
+  case "$c" in
+  000|'') e=$(grep '^curl: (' "$d/e" | tail -n 1); [ -n "$e" ] || e=$(grep . "$d/e" | tail -n 1)
+    e=$(printf '%s' "$e" | tr '\r\t' '  ' | tr -d '\000-\037"\\' | cut -c1-300 | sed 's/ *$//')
+    case "$x" in
+    5) w="curl here could not resolve the proxy it is set to use (https_proxy, HTTPS_PROXY or all_proxy)" ;;
+    6) w="This machine cannot resolve $h (DNS)" ;;
+    7) w="This machine cannot connect to $h: the connection was refused or there is no route to it (a firewall, or a proxy this machine needs)" ;;
+    28) w="The connection to $h timed out (a firewall that drops it, or a proxy this machine needs)" ;;
+    35|51|53|54|58|59|60|64|66|77|80|82|83|90|91) w="TLS with $h failed: curl here does not trust its certificate or cannot complete the handshake (its CA bundle, an old curl, or a proxy that inspects TLS)" ;;
+    52|56) w="The connection to $h closed with no answer (a proxy or firewall in between)" ;;
+    *) w="curl here could not reach $h" ;;
+    esac
+    w="$w. curl exit $x: $e" ;;
+  401|403) w="ACTIVATE did not take this machine's pw sign-in for the Studio (HTTP $c). On this machine, pw auth token --print must give your own ACTIVATE sign-in." ;;
+  404) w="Nothing answers at $u (HTTP 404): the Studio may be stopped, or at another address." ;;
+  502|503|504) w="ACTIVATE reached no Studio at $u (HTTP $c): it may be stopped or still starting." ;;
+  *) w="The Studio did not answer (HTTP $c)." ;;
+  esac
+  printf 'studio-mcp: %s\n' "$w" >&2
+}
 while IFS= read -r l || [ -n "$l" ]; do
   [ -n "$l" ] || continue
   printf '%s' "$l" >"$d/b"
   n=$(date +%s)
   if [ -z "$t" ] || [ $((n - a)) -ge 240 ]; then tok; fi
-  c=$(post)
-  if [ "$c" = 401 ]; then tok; c=$(post); fi
+  c=$(post); x=$?
+  if [ "$c" = 401 ]; then tok; c=$(post); x=$?; fi
   case "$c" in
   200) tr -d '\r\n' <"$d/o"; echo ;;
   202|204) ;;
-  *) i=$(sed -nE 's/^\{"jsonrpc":"2\.0","id":(-?[0-9]+|"[^"\\]*")[,}].*/\1/p' "$d/b")
-     [ -z "$i" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"The Studio did not answer (HTTP %s). On this machine, pw auth token --print must give your own ACTIVATE sign-in."}}\n' "$i" "$c" ;;
+  *) why
+     i=$(sed -nE 's/^\{"jsonrpc":"2\.0","id":(-?[0-9]+|"[^"\\]*")[,}].*/\1/p' "$d/b")
+     [ -z "$i" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"%s"}}\n' "$i" "$w" ;;
   esac
 done
 `
@@ -562,7 +588,9 @@ func (e *bridgeEntry) target() (url string, ours, current bool) {
 	c := e.Config
 	if c.Command == "sh" && len(c.Args) >= 4 && c.Args[0] == "-c" && c.Args[2] == bridgeShimName {
 		at, _, _ := strings.Cut(c.Args[3], bridgeMachineParam)
-		return at, true, c.Args[1] == bridgeShim
+		// An entry made through the session loop has lost the shim's
+		// final newline.
+		return at, true, strings.TrimRight(c.Args[1], "\n") == strings.TrimRight(bridgeShim, "\n")
 	}
 	if c.URL != "" {
 		return c.URL, false, false
