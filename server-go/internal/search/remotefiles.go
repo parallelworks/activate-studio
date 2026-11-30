@@ -294,7 +294,7 @@ const noSourceRoot = "the library's folder on that host is not known: remove the
 // its size and time from the file itself, and its text when it is a text
 // file, in one round trip.
 func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (*kb.Obj, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -344,7 +344,7 @@ type RemoteStat struct{ Size, Mtime int64 }
 // StatRemoteFile is the size and time of one file under sourceRoot on a
 // host, in one round trip.
 func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (RemoteStat, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return RemoteStat{}, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -384,7 +384,7 @@ func (e *Engine) RemoteDownload(ctx context.Context, root, rel string) (string, 
 // DownloadRemoteFile is downloadRemoteFile: a file under sourceRoot on a
 // host, whole, up to DownloadMax.
 func (e *Engine) DownloadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string) (string, []byte, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return "", nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {

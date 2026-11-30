@@ -474,9 +474,12 @@ export function bootstrapCommand(site: string): string {
 
 /** Sites whose login runs nothing but gufi_query, learned when the loop
  *  could not start there or from a library's last connection test. */
+// By the key's account and the site: it is an account's login that runs
+// only gufi_query (a forced command), so one person's mark is not another's.
 const directSites = new Set<string>()
-export function setDirect(site: string, on: boolean): void { if (on) directSites.add(site); else directSites.delete(site) }
-export function isDirect(site: string): boolean { return directSites.has(site) }
+const directId = (site: string, key: string) => `${(key || '').slice(-16)}|${site}`
+export function setDirect(site: string, key: string, on: boolean): void { if (on) directSites.add(directId(site, key)); else directSites.delete(directId(site, key)) }
+export function isDirect(site: string, key: string): boolean { return directSites.has(directId(site, key)) }
 
 /** What may run on such a host: GUFI's query tools, by name or by path. */
 const QUERY_TOOL = /(?:^|\/)gufi_(?:query|sqlite3)$/
@@ -583,7 +586,7 @@ function open(id: string, site: string, key: string): Channel {
     // The login would not start the loop: the host runs only gufi_query.
     // Its query commands go again as direct calls; anything else cannot run.
     if (!ch.started && refusedLoop(site, code, ch.stderr)) {
-      setDirect(site, true)
+      setDirect(site, key, true)
       for (const p of waiting) {
         clearTimeout(p.timer)
         if (QUERY_TOOL.test(p.argv[0])) remoteRunOnce(site, key, p.argv, p.timeoutMs).then(p.resolve, p.reject)
@@ -633,7 +636,7 @@ function open(id: string, site: string, key: string): Channel {
  *  tool runs as its own call and anything else is refused. */
 export function remoteRun(site: string, key: string, argv: string[], timeoutMs = 120_000): Promise<RemoteResult> {
   if (!argv.length) return Promise.reject(new KbError(400, 'no command'))
-  if (directSites.has(site)) {
+  if (isDirect(site, key)) {
     return QUERY_TOOL.test(argv[0]) ? remoteRunOnce(site, key, argv, timeoutMs) : Promise.reject(new KbError(409, noShell(site)))
   }
   const id = `${key.slice(-16)}|${site}`
@@ -690,7 +693,7 @@ export function closeRemoteChannels(): void {
  *  where none of them may run. */
 const cpus = new Map<string, Promise<number>>()
 export function remoteCpus(site: string, key: string): Promise<number> {
-  if (directSites.has(site)) return Promise.resolve(4)
+  if (isDirect(site, key)) return Promise.resolve(4)
   const id = `${key.slice(-16)}|${site}`
   let p = cpus.get(id)
   if (!p) {

@@ -85,12 +85,12 @@ test('only gufi_query with the stages gufi_vt sends, on the token\'s own index',
 
 test('the script has a table per location and the order outside the union', () => {
   const plan = { stages: { E: "SELECT name FROM vrpentries;" }, columns: ['name'] }
-  const s = V.vtScript([{ id: 'kb', index: '/ix/kb', plan }, { id: 'u-p', index: '/c/idx', plan, remote: { token: 'tok', site: 'cluster-a', gufiBin: '/c/bin' } }], { col: 1, desc: true, limit: 5 })
+  const s = V.vtScript([{ id: 'kb', index: '/ix/kb', plan }, { id: 'u-p', index: '/c/idx', plan, remote: { token: 'tok', site: 'cluster-a', key: '', gufiBin: '/c/bin' } }], { col: 1, desc: true, limit: 5 })
   assert.match(s, /CREATE VIRTUAL TABLE temp\.loc_0 USING gufi_vt\(index='\/ix\/kb', threads=4, E="SELECT name FROM vrpentries;"\);/)
   assert.match(s, /temp\.loc_1 USING gufi_vt\(index='\/c\/idx'.*remote_arg='tok'\);/)
   assert.match(s, /SELECT 'kb', \* FROM temp\.loc_0 UNION ALL SELECT 'u-p', \* FROM temp\.loc_1 ORDER BY 3 DESC LIMIT 5;$/)
   // As a person runs it: over pw ssh, with the cluster's GUFI on the PATH.
-  assert.match(V.vtScript([{ id: 'u-p', index: '/c/idx', plan, remote: { token: 'tok', site: 'cluster-a', gufiBin: '/c/bin' } }], null, V.viaShell),
+  assert.match(V.vtScript([{ id: 'u-p', index: '/c/idx', plan, remote: { token: 'tok', site: 'cluster-a', key: '', gufiBin: '/c/bin' } }], null, V.viaShell),
     /remote_cmd='pw', remote_arg='ssh', remote_arg='cluster-a', remote_arg='env', remote_arg='PATH=\/c\/bin:\$PATH'\);/)
   assert.equal(V.vtEligible({ stages: { E: 'SELECT "name" FROM vrpentries;' }, columns: [] }), false)
 })
@@ -107,7 +107,7 @@ test('commands are shown as a shell takes them', async () => {
     { engine: 'gufi_query', site: 'cluster-a', shell: 'pw ssh cluster-a', command: "gufi_query -E 'SELECT '\\''a'\\'' FROM t;' /i <<'SQL'\nSELECT 1;\nSQL" },
     { engine: 'gufi_query', site: 'alex@hpc.example:2222', shell: 'ssh -p 2222 alex@hpc.example', command: 'gufi_query -E x /i' },
   ])
-  assert.deepEqual(V.viaShell({ token: 't', site: 'ssh://hpc.example', gufiBin: '/g/bin' }), ['ssh', 'hpc.example', 'env', 'PATH=/g/bin:$PATH'])
+  assert.deepEqual(V.viaShell({ token: 't', site: 'ssh://hpc.example', key: '', gufiBin: '/g/bin' }), ['ssh', 'hpc.example', 'env', 'PATH=/g/bin:$PATH'])
 })
 
 test('the way in refuses a wrong secret, an unknown token, and other commands', async () => {

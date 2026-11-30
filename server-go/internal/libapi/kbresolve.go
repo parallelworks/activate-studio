@@ -122,7 +122,7 @@ func (k kbResolver) Stat(r *http.Request, lib kb.Library, rel string) (int64, in
 	if err != nil {
 		return 0, 0, err
 	}
-	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site) {
+	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site, t.Key) {
 		return -1, 0, nil
 	}
 	o, err := k.s.Engine.StatRemoteFile(r.Context(), t.Site, t.Key, t.SourceRoot, rel, 60*time.Second)

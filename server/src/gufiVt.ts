@@ -157,7 +157,7 @@ export function vtLocatable(lib: Library): boolean {
 /** One gufi_vt table: its index, or `indexes` when libraries on one host
  *  share it (gufi_vt takes index= more than once, and hands a remote
  *  command every root, in order, at the end of its line). */
-interface VtLocation { id: string; index: string; indexes?: string[]; plan: Plan; remote?: { token: string; site: string; gufiBin: string } }
+interface VtLocation { id: string; index: string; indexes?: string[]; plan: Plan; remote?: { token: string; site: string; key: string; gufiBin: string } }
 
 /** The program gufi_vt runs for a remote location: this node and the
  *  wrapper beside this module. */
@@ -170,7 +170,7 @@ const viaStudio = (r: NonNullable<VtLocation['remote']>) => [vtCommand.node, vtC
  *  where the login runs only gufi_query (or GUFI is on its PATH), with
  *  nothing before gufi_query, since such a login refuses env. */
 export const viaShell = (r: NonNullable<VtLocation['remote']>) =>
-  [...shellFor(r.site), ...(r.gufiBin && !isDirect(r.site) ? ['env', `PATH=${r.gufiBin}:$PATH`] : [])]
+  [...shellFor(r.site), ...(r.gufiBin && !isDirect(r.site, r.key) ? ['env', `PATH=${r.gufiBin}:$PATH`] : [])]
 
 /** The script for a set of locations: one table each, then the union. */
 export function vtScript(locs: VtLocation[], order: VtOrder | null, remoteCmd = viaStudio): string {
@@ -250,7 +250,7 @@ export async function runAcross(items: { lib: Library; plan: Plan }[], order: Vt
     const label = answering.map(m => m.label).join(', ')
     tokens.set(token, { site: g.site, key: g.key, gufiBin: g.gufiBin, index: indexes[0], indexes, label, at: Date.now() })
     const id = answering.length === 1 ? answering[0].id : `stack${stacks++}`
-    locs.push({ id, label, index: indexes[0], ...(indexes.length > 1 ? { indexes } : {}), plan: g.plan, members: answering, remote: { token, site: g.site, gufiBin: g.gufiBin } })
+    locs.push({ id, label, index: indexes[0], ...(indexes.length > 1 ? { indexes } : {}), plan: g.plan, members: answering, remote: { token, site: g.site, key: g.key, gufiBin: g.gufiBin } })
   }))
   // The union follows the libraries' order, not the order the checks ended in.
   const at = (id: string) => items.findIndex(i => i.lib.id === id)

@@ -80,7 +80,7 @@ func TestVtScript(t *testing.T) {
 	plan := gufi.Plan{Stages: gufi.Stages{E: "SELECT name FROM vrpentries;"}, Columns: []string{"name"}}
 	SetVtCommandForTests([]string{"/usr/bin/studio", VtSubcommand})
 	defer SetVtCommandForTests(nil)
-	locs := []vtLoc{{id: "kb", indexes: []string{"/ix/kb"}, plan: plan}, {id: "u-p", indexes: []string{"/c/idx"}, plan: plan, remote: &vtRemote{"tok", "cluster-a", "/c/bin"}}}
+	locs := []vtLoc{{id: "kb", indexes: []string{"/ix/kb"}, plan: plan}, {id: "u-p", indexes: []string{"/c/idx"}, plan: plan, remote: &vtRemote{"tok", "cluster-a", "", "/c/bin"}}}
 	s, err := vtScript(locs, &VtOrder{Col: 1, Desc: true, Limit: 5}, viaStudio)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestVtScript(t *testing.T) {
 	if err != nil || !strings.Contains(shell, `remote_cmd='pw', remote_arg='ssh', remote_arg='cluster-a', remote_arg='env', remote_arg='PATH=/c/bin:$PATH');`) {
 		t.Fatalf("%s %v", shell, err)
 	}
-	if got := e.viaShell(vtRemote{"t", "ssh://hpc.example", "/g/bin"}); !reflect.DeepEqual(got, []string{"ssh", "hpc.example", "env", "PATH=/g/bin:$PATH"}) {
+	if got := e.viaShell(vtRemote{"t", "ssh://hpc.example", "", "/g/bin"}); !reflect.DeepEqual(got, []string{"ssh", "hpc.example", "env", "PATH=/g/bin:$PATH"}) {
 		t.Fatalf("%q", got)
 	}
 	if VtEligible(gufi.Plan{Stages: gufi.Stages{E: `SELECT "name" FROM vrpentries;`}}) {
