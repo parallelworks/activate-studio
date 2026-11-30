@@ -41,3 +41,27 @@ export function useInstall(): { canInstall: boolean; install: () => Promise<void
   }
   return { canInstall, install }
 }
+
+/** The display modes an installed app runs in, as against a browser tab. */
+const INSTALLED = '(display-mode: standalone), (display-mode: window-controls-overlay), (display-mode: fullscreen)'
+
+/** Whether the Studio runs as an installed app (a PWA's own window, or one
+ *  added to an iPad's or iPhone's home screen), which has no address bar
+ *  and so no reload of its own. */
+export function runsInstalled(): boolean {
+  if (typeof window === 'undefined') return false
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return true
+  try { return matchMedia(INSTALLED).matches } catch { return false }
+}
+
+const subscribeInstalled = (l: () => void) => {
+  let q: MediaQueryList | null = null
+  try { q = matchMedia(INSTALLED) } catch { /* no media queries */ }
+  q?.addEventListener?.('change', l)
+  return () => q?.removeEventListener?.('change', l)
+}
+
+/** runsInstalled, kept current as the app is installed or opened in a tab. */
+export function useRunsInstalled(): boolean {
+  return useSyncExternalStore(subscribeInstalled, runsInstalled, () => false)
+}
