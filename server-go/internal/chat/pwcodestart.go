@@ -90,10 +90,16 @@ func (m *Module) startFor(r *http.Request, body *streamBody, c *conversations.Co
 	if p.machine != "" {
 		return p, nil
 	}
-	if p.folder == "" || p.folder == m.startFolder(r, "") {
-		return startPick{}, nil
+	// On the Studio's own machine the mode is any the Studio knows: the
+	// Studio holds a session it drives there to no ceiling (as its terminal
+	// is not), and the composer offers what the machine's pw code takes.
+	if _, ok := modeRank[p.mode]; p.mode != "" && !ok {
+		return startPick{}, pwErr(400, "The Studio does not start a session in "+p.mode+" mode.")
 	}
-	return startPick{folder: p.folder}, nil
+	if p.folder == "" || p.folder == m.startFolder(r, "") {
+		return startPick{mode: p.mode}, nil
+	}
+	return startPick{folder: p.folder, mode: p.mode}, nil
 }
 
 // startFolder is the folder pwcodeTarget gives a new chat with persona,

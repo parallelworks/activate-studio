@@ -204,3 +204,40 @@ func TestANewPWCodeChatStartsOnTheModelPickedBeforeItsFirstMessage(t *testing.T)
 		t.Errorf("no pick: %v", f.created[0]["model"])
 	}
 }
+
+// The permission mode chosen in a new chat's composer for the Studio's own
+// machine is the one its session starts in, over the mode Settings names;
+// without one, Settings' mode holds, and one the Studio does not know is
+// refused before a session is made.
+func TestANewPWCodeChatOnTheStudiosMachineStartsInTheModePicked(t *testing.T) {
+	first := func(t *testing.T, env map[string]string, pick map[string]any) (*fakePW, string) {
+		t.Helper()
+		f := &fakePW{script: helloTurn}
+		m, base := pwModule(t, f, env)
+		c := m.Conv.Create(nil, "")
+		body := map[string]any{"conversationId": c.ID, "userMessageId": "u1",
+			"messages": []any{map[string]any{"role": "user", "content": "Hi"}}}
+		for k, v := range pick {
+			body[k] = v
+		}
+		return f, post(t, base, body)
+	}
+	for _, mode := range []string{"read-only", "accept-edits", "auto", "bypass-permissions"} {
+		f, _ := first(t, map[string]string{"PWCODE_PERMISSION_MODE": "auto"}, map[string]any{"pwcodeMode": mode})
+		if len(f.created) != 1 || f.created[0]["permissionMode"] != mode {
+			t.Errorf("%s: created %v", mode, f.created)
+		}
+	}
+	// The Studio's machine named by its id is the same machine.
+	if f, _ := first(t, nil, map[string]any{"pwcodeMachine": "studio", "pwcodeMode": "read-only"}); len(f.created) != 1 || f.created[0]["permissionMode"] != "read-only" {
+		t.Errorf("named studio: %v", f.created)
+	}
+	if f, _ := first(t, map[string]string{"PWCODE_PERMISSION_MODE": "accept-edits"}, nil); len(f.created) != 1 || f.created[0]["permissionMode"] != "accept-edits" {
+		t.Errorf("no pick: %v", f.created)
+	}
+	for _, mode := range []string{"plan", "everything"} {
+		if f, sse := first(t, nil, map[string]any{"pwcodeMode": mode}); len(f.created) != 0 || !strings.Contains(sse, "does not start a session in "+mode+" mode") {
+			t.Errorf("%s: created %v, %s", mode, f.created, sse)
+		}
+	}
+}

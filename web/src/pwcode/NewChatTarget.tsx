@@ -1,19 +1,18 @@
 import { type RefObject, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import createClient from 'openapi-fetch'
-import { createPwCodeApi, type PwCodePaths, useStartLocation, useStartPermissionMode } from '@parallelworks/code'
-import { PermissionPicker, useChat } from '@parallelworks/ui/ai'
+import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/code'
+import { useChat } from '@parallelworks/ui/ai'
 import { useTranslations } from 'use-intl'
 import { type Machine, MachineChip, machineMenuEntries } from '../code/CodeStart'
 import { DirectoryPicker } from '../code/DirectoryPicker'
 import { asksTools, ToolsChoice, ToolsMarkButton, useMachineTools } from '../code/machineTools'
-import { useStartMode } from '../code/parts'
 import type { PageSession } from '../code/api'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { useAnsweredByPWCode } from './NewChatModel'
 import { HELD_SAY, useModelHeld } from './ownModel'
 import { clearModelPick } from './newChatPick'
-import { onStart, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { modeOf, onStart, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
 import { PwCodeWords } from './PWCodeSession'
 import { MachineLabel } from '../components/MachineLabel'
 
@@ -71,11 +70,12 @@ function useStartListing(persona: string | null): StartListing | null {
 
 /**
  * Where a new pw code chat starts, over its composer until its first
- * message: the machine and the folder, with the Code page's own controls,
- * and, on another of the person's machines, the permission mode, held to
- * what that machine takes from ACTIVATE. They start at what the Studio does
- * by default, and the first message carries a choice (newChatStart.ts).
- * From then on the session's own composer names them.
+ * message: the machine and the folder, with the Code page's own controls.
+ * They start at what the Studio does by default, and the first message
+ * carries a choice (newChatStart.ts). The permission mode is picked beside
+ * the effort (NewChatModel.tsx), held to what the machine here takes, whose
+ * limits this keeps from the listing. From then on the session's own
+ * composer names them.
  */
 export function NewChatTarget({ conversationId, persona }: { conversationId: string | null; persona: string | null }) {
   const t = useTranslations('agents')
@@ -92,7 +92,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const at = useStartLocation(machines, sessions, { saved: start.machine?.id ?? STUDIO_MACHINE, remember: () => {} })
   const machine = at.machine
   const other = !!machine && machine.id !== STUDIO_MACHINE
-  const permission = useStartPermissionMode(useStartMode(), other ? machine : undefined)
+  const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
+  useEffect(() => { setMachineLimits(machines) }, [machines])
   const waits = useModelHeld()
   const tools = useMachineTools(isOwn)
   const toolsThere = tools.view(machine)
@@ -124,8 +125,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     : start.folder || listing?.folder || ''
   // What the row shows on another machine is what the message carries.
   useEffect(() => {
-    if (other && start.machine?.id === machine.id) setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), mode: permission.mode, ...(asks ? { tools: ticked } : {}) })
-  }, [other, machine, start.machine, start.library, folder, permission.mode, asks, ticked, conversationId])
+    if (other && start.machine?.id === machine.id) setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
+  }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
 
   if (!listing?.available) return null
   const location = { ...at, pickMachine, directory: folder }
@@ -152,9 +153,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
         <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
       )}
       <MachineChip finding={false} machine={lost ? undefined : machine} items={machineMenuEntries(location, t, tools)} t={t} />
-      {machine && !lost && <ToolsMarkButton machine={machine} control={tools} mode={permission.mode} />}
+      {machine && !lost && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
       {machine && !lost && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} onPick={pickFolder} />}
-      {other && !lost && <PermissionPicker mode={permission.mode} ceiling={permission.ceiling} accepted={permission.accepted} onPick={permission.pick} />}
       {asks && toolsThere?.tools && <ToolsChoice tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />}
       {tools.dialog}
     </fieldset>

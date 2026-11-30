@@ -2,6 +2,7 @@
 // message (NewChatTarget.tsx). The first message carries it, and the Studio
 // makes the chat's session there (server-go chat, pwcodestart.go); with
 // nothing chosen, where the Studio always did.
+import { startingMode } from '@parallelworks/code'
 import { NEW_CHAT } from './newChatPick'
 
 /** The Studio's own pw code machine, as the server names it. */
@@ -15,8 +16,6 @@ export interface NewChatStart {
   machine?: MachineFacts & { id: string }
   /** The folder; none is the default on the Studio's own machine. */
   folder?: string
-  /** The permission mode, on another machine. */
-  mode?: string
   /** Whether to add the Studio's tools there first, where it was asked. */
   tools?: boolean
   /** The Library's folder or file the chat was started at (chatHere.ts),
@@ -28,6 +27,61 @@ export interface NewChatStart {
 const starts = new Map<string, NewChatStart>()
 const listeners = new Set<() => void>()
 const NONE: NewChatStart = {}
+
+/** What a machine's pw code takes from the Studio, as its listing says:
+ *  its remote permission ceiling and the modes it knows. */
+export interface ModeLimits { ceiling?: string; accepted?: readonly string[] }
+
+/** The mode picked for each new chat, apart from where it starts, so that
+ *  choosing a machine or a folder keeps it. */
+const modes = new Map<string, string>()
+const limits = new Map<string, ModeLimits>()
+
+/** The mode a new chat starts in where the person picked none. */
+export const DEFAULT_START_MODE = 'read-only'
+
+function notify(): void {
+  for (const l of [...listeners]) l()
+}
+
+/** Keeps what each machine the composer lists takes (NewChatTarget.tsx). */
+export function setMachineLimits(machines: readonly ({ id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null })[]): void {
+  let changed = false
+  for (const m of machines) {
+    const next: ModeLimits = { ceiling: m.remoteMaxPermissionMode ?? undefined, accepted: m.permissionModes ?? undefined }
+    if (JSON.stringify(limits.get(m.id)) !== JSON.stringify(next)) { limits.set(m.id, next); changed = true }
+  }
+  if (changed) notify()
+}
+
+/** What the machine takes, or nothing where the composer has not listed it. */
+export function limitsOf(machineId: string): ModeLimits | undefined {
+  return limits.get(machineId)
+}
+
+/** The machine a chat is set to start on: another of the person's, or the
+ *  Studio's own. */
+function machineOf(conversationId: string | null | undefined): string {
+  return startOf(conversationId).machine?.id ?? STUDIO_MACHINE
+}
+
+/** The mode the chat's session starts in: the one picked, else the most
+ *  restrictive, held to what the machine takes; read-only where that is
+ *  not known yet. */
+export function modeOf(conversationId: string | null | undefined): string {
+  const picked = modes.get(conversationId ?? NEW_CHAT) ?? (conversationId && !starts.has(conversationId) ? modes.get(NEW_CHAT) : undefined)
+  const on = limits.get(machineOf(conversationId))
+  if (!on) return DEFAULT_START_MODE
+  return startingMode((picked ?? DEFAULT_START_MODE) as Parameters<typeof startingMode>[0], { remoteMaxPermissionMode: on.ceiling, permissionModes: on.accepted as string[] | undefined })
+}
+
+/** Picks the mode the chat's session starts in. */
+export function setMode(conversationId: string | null | undefined, mode: string): void {
+  const key = conversationId ?? NEW_CHAT
+  if (modes.get(key) === mode) return
+  modes.set(key, mode)
+  notify()
+}
 
 export function startOf(conversationId: string | null | undefined): NewChatStart {
   const own = starts.get(conversationId ?? NEW_CHAT)
@@ -44,8 +98,17 @@ export function bindLibraryStart(conversationId: string): boolean {
   if (!s?.library) return false
   starts.set(conversationId, s)
   starts.delete(NEW_CHAT)
-  for (const l of [...listeners]) l()
+  moveMode(conversationId)
+  notify()
   return true
+}
+
+/** The new chat's mode goes with its start to the conversation made for it. */
+function moveMode(conversationId: string): void {
+  const m = modes.get(NEW_CHAT)
+  if (m === undefined || modes.has(conversationId)) return
+  modes.set(conversationId, m)
+  modes.delete(NEW_CHAT)
 }
 
 /** Sets where the chat starts, whole: {} is the default. */
@@ -53,19 +116,24 @@ export function setStart(conversationId: string | null | undefined, next: NewCha
   const had = startOf(conversationId)
   if (JSON.stringify(had) === JSON.stringify(next)) return
   starts.set(conversationId ?? NEW_CHAT, next)
-  for (const l of [...listeners]) l()
+  notify()
 }
 
 /** What a message to the Studio carries for the session it makes: the
  *  choice of a chat with no conversation yet moves to the one it gets. */
 export function firstMessageStart(conversationId: string | null | undefined): { pwcodeMachine?: string; pwcodeFolder?: string; pwcodeMode?: string; pwcodeTools?: boolean; pwcodeLibrary?: string; pwcodePath?: string } {
   const s = startOf(conversationId)
-  if (conversationId && !starts.has(conversationId) && starts.has(NEW_CHAT) && !starts.get(NEW_CHAT)?.library) {
-    starts.set(conversationId, s)
-    starts.delete(NEW_CHAT)
+  const mode = modeOf(conversationId)
+  if (conversationId && !starts.has(conversationId) && !starts.get(NEW_CHAT)?.library) {
+    if (starts.has(NEW_CHAT)) {
+      starts.set(conversationId, s)
+      starts.delete(NEW_CHAT)
+    }
+    moveMode(conversationId)
   }
   return {
-    ...(s.machine ? { pwcodeMachine: s.machine.id, ...(s.mode ? { pwcodeMode: s.mode } : {}), ...(s.tools !== undefined ? { pwcodeTools: s.tools } : {}) } : {}),
+    pwcodeMode: mode,
+    ...(s.machine ? { pwcodeMachine: s.machine.id, ...(s.tools !== undefined ? { pwcodeTools: s.tools } : {}) } : {}),
     ...(s.folder ? { pwcodeFolder: s.folder } : {}),
     ...(s.library ? { pwcodeLibrary: s.library.id, pwcodePath: s.library.path } : {}),
   }
@@ -85,5 +153,7 @@ export function onStart(listener: () => void): () => void {
  *  sign-in changed (viewerCache.ts). */
 export function forgetStarts(): void {
   starts.clear()
-  for (const l of [...listeners]) l()
+  modes.clear()
+  limits.clear()
+  notify()
 }
