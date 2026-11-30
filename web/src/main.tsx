@@ -10,6 +10,7 @@ import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
 import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
 import { installClipboardFallback } from './clipboard'
 import { installDownloadNotices } from './downloadNotice'
+import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
 import { registerShellWorker } from './shellWorker'
 // Geist Sans and Geist Mono, the platform's typefaces, from the shared package.
@@ -29,6 +30,8 @@ fitToVisualViewport()
 installClipboardFallback()
 // A notice for each file the page saves (an exported conversation, a CSV).
 installDownloadNotices()
+// A link to the Studio's API never takes the app's window to it.
+guardApiLinks()
 // The app shell on the device, so the next open starts without waiting on
 // the network (web/shell/sw.js).
 registerShellWorker()
