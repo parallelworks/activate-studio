@@ -6,6 +6,7 @@ import type { ChatMessage } from '@parallelworks/ui/ai'
 import { breakable } from './components/breakable'
 import { InLink } from './chatLinks'
 import { useAppConfig } from './config'
+import { libraryLabel } from './libraryLabel'
 import { buildOpenHash } from './nav'
 
 /**
@@ -268,7 +269,9 @@ function useCited(paths: readonly string[]): (path: string) => CitedFile | null 
 /* ---- drawing ---- */
 
 function CitedLink({ file, children }: { file: CitedFile; children: ReactNode }) {
-  const label = useAppConfig().libraries?.find(l => l.id === (file.lib ?? 'kb'))?.label ?? 'the Library'
+  const { libraries, signIn } = useAppConfig()
+  const lib = libraries?.find(l => l.id === (file.lib ?? 'kb'))
+  const label = lib ? libraryLabel(lib, signIn) : 'the Library'
   return (
     <a className="link wrap-break-word cited-path" title={`Open ${file.path} in ${label}`}
       href={buildOpenHash({ kind: 'file', target: file.path, ...(file.lib ? { lib: file.lib } : {}) })}>{children}</a>

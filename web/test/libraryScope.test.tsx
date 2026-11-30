@@ -62,7 +62,7 @@ describe('the library picker', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Libraries to include' })).getByRole('checkbox', { name: 'Papers · Read only' }))
     expect(changes.pop()).toEqual('all', 'every one ticked again is All')
     rerender(<LibraryScope libraries={LIBS} value={['site']} onChange={s => changes.push(s)} hint="Which libraries to search" />)
-    expect(screen.getByRole('button', { name: 'Libraries: Site index' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Libraries: Site index (on cluster-a)' })).toBeInTheDocument()
     const group2 = screen.getByRole('group', { name: 'Libraries to include' })
     expect(within(group2).getByRole('checkbox', { name: 'Site index · Read only (on cluster-a)' })).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(within(group2).getByRole('checkbox', { name: 'All libraries' }))

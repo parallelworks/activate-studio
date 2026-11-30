@@ -599,7 +599,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const libraries = useMemo(() => cfg.libraries ?? [], [cfg.libraries])
   const hasLibraries = libraries.length > 1
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
-  const libLabel = scopeLabel(libraries, chatScope)
+  const libLabel = scopeLabel(libraries, chatScope, cfg.signIn)
 
   const canvasRef = useRef<HTMLDivElement>(null)
   // The Persona and Scope buttons float over the top right of the thread,

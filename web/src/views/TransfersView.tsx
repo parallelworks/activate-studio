@@ -8,6 +8,7 @@ import { TransferPlanDialog } from '../components/TransferPlanDialog'
 import { TransferActivity } from '../components/TransferActivity'
 import { KeepCopyDialog } from '../components/KeepCopyDialog'
 import { api } from '../api'
+import { useNamedLocations } from '../libraryLabel'
 import {
   ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, sourcePaths, testText, transferApi,
   type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
@@ -167,7 +168,9 @@ export function TransfersView() {
     })
   }, [])
 
-  const locOf = (s: Side) => locations?.find(l => l.id === panes[s].locationId) ?? null
+  // A library's name with its mark, as the panes show it (libraryLabel.tsx).
+  const named = useNamedLocations(locations ?? [])
+  const locOf = (s: Side) => named.find(l => l.id === panes[s].locationId) ?? null
   const check = (from: Side): { request: PlanRequest } | { why: string } => {
     const src = sourcePaths(action, { location: locOf(from), path: panes[from].path, selected: panes[from].selected, entries: handles[from].entries })
     if ('why' in src) return src

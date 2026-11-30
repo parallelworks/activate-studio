@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Checkbox, IconButton } from '@parallelworks/ui'
-import { api, KbEntry } from '../api'
+import { api, currentLibrary, KbEntry } from '../api'
+import { useAppConfig } from '../config'
+import { libraryLabel, libraryMark } from '../libraryLabel'
 import { useShownPath } from '../libraryPath'
 import { nameTip } from './NameTip'
 
@@ -215,6 +217,15 @@ export function visibleRowPaths(): string[] {
 
 function DirNode(props: NodeProps) {
   const shown = useShownPath()
+  const { libraries, signIn } = useAppConfig()
+  // In All libraries, a library's folder at the top is named as the
+  // library is everywhere, with its mark (libraryLabel.tsx). The server
+  // names one on a machine with it already.
+  const entryName = (e: KbEntry) => {
+    const lib = depth === 0 && currentLibrary() === 'all' ? libraries?.find(l => l.id === e.path) : undefined
+    const mark = lib && libraryMark(lib, signIn)
+    return lib && mark && mark.kind !== 'on' ? libraryLabel(lib, signIn) : e.name
+  }
   const { path, name, depth, onOpen, onDirFocus, selected, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, tags, dragKind, dropKind, dragging, onDragging, reveal } = props
   const [open, setOpen] = useState(depth === 0)
   const [entries, setEntries] = useState<KbEntry[] | null>(null)
@@ -319,7 +330,7 @@ function DirNode(props: NodeProps) {
       )}
       {open && entries?.map(e =>
         e.type === 'dir' ? (
-          <DirNode key={e.path} {...props} path={e.path} name={e.name} depth={depth + 1} tags={e.tags} />
+          <DirNode key={e.path} {...props} path={e.path} name={entryName(e)} depth={depth + 1} tags={e.tags} />
         ) : (
           <div
             key={e.path}

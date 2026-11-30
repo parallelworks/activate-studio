@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PublicLibrary } from '../api'
 import { useAppConfig } from '../config'
+import { labelOfId } from '../libraryLabel'
 import { getChatLibrary } from '../labelScope'
 import { hideNameTip, nameTip, showNameTip } from './NameTip'
 
@@ -87,7 +88,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const chosen = Array.isArray(chatLib) ? chatLib : chatLib && chatLib !== 'all' ? [chatLib] : []
   const libId = !chosen.length || chosen.includes(primaryId) ? primaryId : chosen[0]
   const chatLibKey = Array.isArray(chatLib) ? chatLib.join(',') : chatLib
-  const labelOf = (id: string) => libs.find(l => l.id === id)?.label ?? id
+  // A library's name with its mark (libraryLabel.tsx).
+  const labelOf = (id: string) => labelOfId(id, libs, cfg.signIn)
 
   useEffect(() => {
     if (!open) return
@@ -122,7 +124,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
             .slice(0, 40)
             .map(h => {
               const lib = h.library?.id ?? libId
-              return { path: h.path, name: h.name ?? h.path.split('/').pop() ?? h.path, dir: false, lib, libLabel: h.library?.label ?? labelOf(lib) }
+              return { path: h.path, name: h.name ?? h.path.split('/').pop() ?? h.path, dir: false, lib, libLabel: labelOf(lib) }
             })
           // No index, or nothing by that name in it: the folder's listing.
           if (!next.length) next = await listFolder(folderOf(query), base)

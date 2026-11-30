@@ -5,6 +5,7 @@ import { currentLibrary, onLibraryChange, setLibrary, type PublicLibrary } from 
 import { libraryAccess, LibraryAccessText } from './LibraryScope'
 import { LibraryGlyph, libraryMachine } from './MachineLabel'
 import { leaveUnsaved } from '../unsaved'
+import { useLibraryLabel } from '../libraryLabel'
 
 /**
  * The library picker in the Library rail header. Only rendered when more
@@ -13,6 +14,7 @@ import { leaveUnsaved } from '../unsaved'
  * file into it.
  */
 export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
+  const named = useLibraryLabel()
   const [id, setId] = useState(currentLibrary())
   useEffect(() => onLibraryChange(setId), [])
   const known = id === ALL_LIBRARIES || libraries.some(l => l.id === id) ? id : (libraries[0]?.id ?? 'kb')
@@ -22,7 +24,7 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
   // so neither is cut off in a narrow tree pane.
   const marked = libraries.some(l => libraryMachine(l))
   const items = [
-    ...libraries.map(l => ({ value: l.id, label: l.label, description: libraryAccess(l) as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
+    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: libraryAccess(l) as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
     { value: ALL_LIBRARIES, label: 'All libraries', description: undefined, icon: marked ? <LibraryGlyph /> : undefined },
   ]
   const shown = items.find(i => i.value === known)
