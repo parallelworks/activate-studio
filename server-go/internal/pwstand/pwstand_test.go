@@ -137,3 +137,12 @@ func TestSSHArgs(t *testing.T) {
 		}
 	}
 }
+
+// Global flags before the command, and the bucket listing (empty).
+func TestGlobalFlagsAndBuckets(t *testing.T) {
+	c := &Config{Accounts: []Account{{Name: "ada", Key: "k-ada"}}}
+	var out, errb strings.Builder
+	if code := c.Run([]string{"--context", "studio", "--platform-host", "h", "buckets", "ls", "-o", "json"}, "k-ada", Stdio{Out: &out, Err: &errb}); code != 0 || strings.TrimSpace(out.String()) != "[]" {
+		t.Fatalf("%d %q %q", code, out.String(), errb.String())
+	}
+}

@@ -148,7 +148,6 @@ def steps_for(name, who):
 
 def own_flow(area, who, name, build=True):
     """Every step as someone the cluster is shared with (or its owner)."""
-    start = len(pwlog())
     ok_all = True
     for what, method, path, body in steps_for(name, who):
         st, j, b = call(who, method, path, body)
@@ -190,7 +189,9 @@ def own_flow(area, who, name, build=True):
     st, j, b = call(who, "GET", "/api/user-libraries")
     left = [l["id"] for l in (j or {}).get("libraries", []) if l.get("id") in ids]
     rec(area, f"{who} by {name}: nothing left after Remove", not left, left)
-    sessions = [e for e in pwlog()[start:] if e.get("key") == who and e.get("args", "").startswith("ssh")]
+    # A second name for the same cluster reuses the session the first opened,
+    # so the person's sessions so far are checked, not only this name's.
+    sessions = [e for e in pwlog() if e.get("key") == who and e.get("args", "").startswith("ssh")]
     wrong = [e for e in sessions if e.get("as") != who or e.get("site") != FULL or e.get("home") != f"/home/{who}"]
     rec(area, f"{who} by {name}: every session ran as {who}, on {FULL}, in their home", sessions and not wrong, wrong[:2] or "no session")
     return ok_all
@@ -319,11 +320,18 @@ def sharedcluster():
     names = [s.get("name") for s in (j or {}).get("systems", [])]
     rec(area, "bob's list names olivia's gpu-b in full", "pw://olivia/gpu-b" in names, names)
     rec(area, "bob's list has nothing of eve's", not any("eve" in (n or "") for n in names), names)
-    for name in ("pw://olivia/gpu-b",):
-        st, j, b = call("bob", "POST", "/api/user-libraries/space/test", {"cluster": name, "sourceRoot": "~/work"})
-        rec(area, f"bob by {name}: check passes", st == 200 and (j or {}).get("ok") is True, f"{st} {failed_detail(j) or b[:300]}")
-    st, j, b = call("eve", "POST", "/api/user-libraries/space/test", {"cluster": "pw://olivia/gpu-b", "sourceRoot": "~/work"})
-    rec(area, "eve by pw://olivia/gpu-b: refused", (j or {}).get("ok") is not True and not leaks("eve", b), f"{st} {b[:300]}")
+    st, j, b = call("bob", "POST", "/api/user-libraries/space/test", {"cluster": "pw://olivia/gpu-b", "sourceRoot": "~/work"})
+    rec(area, "bob by pw://olivia/gpu-b: check passes", st == 200 and (j or {}).get("ok") is True, f"{st} {failed_detail(j) or b[:300]}")
+    gone = [e for e in pwlog() if e.get("key") == "bob" and e.get("full") == "pw://olivia/gpu-b" and e.get("as") not in (None, "bob")]
+    rec(area, "bob by pw://olivia/gpu-b: ran as bob", not gone, gone[:2])
+    whose = ("gpu-b belongs to olivia on ACTIVATE, and it is not shared with your account or not running. Ask olivia to share "
+             "gpu-b with you on ACTIVATE and start it, or choose another.")
+    mine = "gpu-b is not one of your running clusters. Start it on ACTIVATE, or choose another."
+    for who, name, want in (("bob", "gpu-b", mine), ("eve", "pw://olivia/gpu-b", whose), ("eve", "gpu-b", mine)):
+        for what, method, path, body in steps_for(name, who) + [("build", "POST", "/api/user-libraries/space", {"cluster": name, "sourceRoot": "~/work", "create": True})]:
+            st, j, b = call(who, method, path, body)
+            rec(area, f"{who} by {name}: {what} says {want[:40]}...", failed_detail(j) == want, f"{st} {failed_detail(j) or b[:300]}")
+            rec(area, f"{who} by {name}: {what} shows no one's files", not leaks(who, b), leaks(who, b))
 
 
 PHASES = {"setup": setup, "matrix": matrix, "shells": shells, "queryonly": queryonly, "refused": refused, "shared": shared,

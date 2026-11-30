@@ -42,6 +42,6 @@ status=0
 BED="$BED" STUDIO="http://127.0.0.1:$PORT" python3 -I "$here/matrix.py" "$@" || status=$?
 if [ "${WALK:-0}" = 1 ]; then
   echo "== the browser walk"
-  BED="$BED" STUDIO="http://127.0.0.1:$PORT" node "$here/walk.mjs" || status=1
+  BED="$BED" STUDIO="http://127.0.0.1:$PORT" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 node "$here/walk.mjs" || status=1
 fi
 exit $status

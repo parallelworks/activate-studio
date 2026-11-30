@@ -267,6 +267,10 @@ func (c *Config) Run(args []string, key string, io Stdio) int {
 		fmt.Fprintln(io.Err, logLine(msg))
 		return code
 	}
+	// Global flags may come before the command, as the CLI takes them.
+	for len(args) >= 2 && (args[0] == "--context" || args[0] == "--platform-host") {
+		args = args[2:]
+	}
 	if len(args) == 0 {
 		return fail(1, "no command")
 	}
@@ -292,6 +296,14 @@ func (c *Config) Run(args []string, key string, io Stdio) int {
 		e.As, e.Home = a.Name, k.Home(a.Name)
 		c.log(e)
 		return c.exec(a, k, command, io)
+	case len(args) >= 2 && (args[0] == "bucket" || args[0] == "buckets") && (args[1] == "ls" || args[1] == "list"):
+		// No account here has a bucket.
+		if a == nil {
+			return fail(1, why)
+		}
+		c.log(e)
+		fmt.Fprintln(io.Out, "[]")
+		return 0
 	case len(args) >= 2 && (args[0] == "cluster" || args[0] == "clusters") && (args[1] == "ls" || args[1] == "list"):
 		if a == nil {
 			return fail(1, why)
