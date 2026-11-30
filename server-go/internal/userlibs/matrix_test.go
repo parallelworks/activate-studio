@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwstand"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // Adding a library on a Studio with sign-in, as each kind of person, by
@@ -394,16 +395,7 @@ var loginShells = []loginShell{
 
 // shellPath is the shell's path here; "" when it is not installed. CI
 // installs them all (STUDIO_TEST_SHELLS=all), and then none may be missing.
-func shellPath(t *testing.T, name string) string {
-	p, err := exec.LookPath(name)
-	if err != nil {
-		if os.Getenv("STUDIO_TEST_SHELLS") == "all" {
-			t.Fatalf("%s is not installed, and STUDIO_TEST_SHELLS=all", name)
-		}
-		return ""
-	}
-	return p
-}
+func shellPath(t *testing.T, name string) string { return testshells.Path(t, name) }
 
 // bob, who the cluster is shared with, adds a library with each login
 // shell: the session opens, the folder is checked, listed and counted, and

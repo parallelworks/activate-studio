@@ -3,10 +3,11 @@
 package remote
 
 import (
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // A direct call's command line is read by the login shell on the host, as
@@ -25,15 +26,7 @@ func TestDirectCommandThroughEachLoginShell(t *testing.T) {
 		"one!\ndone\n",
 		"no newline here|$(id)|",
 	}
-	for _, login := range []string{"sh", "bash", "dash", "zsh", "csh", "tcsh"} {
-		p, err := exec.LookPath(login)
-		if err != nil {
-			if os.Getenv("STUDIO_TEST_SHELLS") == "all" {
-				t.Fatalf("%s is not installed, and STUDIO_TEST_SHELLS=all", login)
-			}
-			t.Logf("%s is not installed here", login)
-			continue
-		}
+	testshells.Each(t, func(t *testing.T, login, p string) {
 		for i, argv := range cases {
 			line := DirectCommand(argv)
 			cmd := exec.Command(p, "-c", line)
@@ -43,7 +36,7 @@ func TestDirectCommandThroughEachLoginShell(t *testing.T) {
 				t.Errorf("%s -c %q: %v\n got %q\nwant %q", login, line, err, out, want[i])
 			}
 		}
-	}
+	})
 }
 
 // A line with nothing csh refuses, and any query tool's line, is sent as
