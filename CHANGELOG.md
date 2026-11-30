@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.209 (2026-11-30)
+
+### A session opens on a host whose login shell is csh or tcsh (#1016)
+
+The command that starts a remote session is now all in single quotes, so a login shell of csh or tcsh expands nothing in it. Before, every session there failed at once with "Illegal variable name.", so a library could not be added or opened on such a host.
+
 ## v1.208 (2026-11-30)
 
 ### A resource whose host runs a pw code of its own is that pw code (#1014)
