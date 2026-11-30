@@ -754,10 +754,15 @@
   },
   {
    "name": "save_chat_to_library",
-   "description": "Save this conversation's transcript to a library as Markdown, for the user to keep. Use it only when the user asks to save, keep or remember this chat or conversation. It goes to chat-sessions/ in the user's own space when they have one (only they can read it), otherwise in the main library, named for the day the chat started; saving the chat again replaces that copy. The transcript holds the conversation up to the user's last message. Chats are not saved anywhere unless someone asks.",
+   "description": "Save this conversation's transcript to a library as Markdown, for the user to keep. Use it only when the user asks to save, keep or remember this chat or conversation. It goes to chat-sessions/ in a library, named for the day the chat started: by default the user's own library (only they can read it), or the library they name. On a Studio people sign in to, the main library is shared and everyone who uses the Studio can read it: never choose it yourself, and name it in library only when the user asked to save the chat there; the tool refuses it otherwise. Saving the chat again replaces that copy, except in a library where the user may only add files. The transcript holds the conversation up to the user's last message. Chats are not saved anywhere unless someone asks.",
    "parameters": {
     "type": "object",
-    "properties": {}
+    "properties": {
+     "library": {
+      "type": "string",
+      "description": "The library to save to, by its id or name, when the user named one. Leave it out to save to the user's own library."
+     }
+    }
    }
   },
   {
@@ -1485,7 +1490,7 @@
   "query_corpus": "canned gufi_query aggregations over the per-directory index databases",
   "get_labels": "reads the user.studio.tags xattr maps cached from the filesystem",
   "write_kb_file": "fs write into the knowledge base (path-checked, excluded dirs refused) followed by an incremental reindex of the touched subtree; a .pdf or .docx is rendered from Markdown (docwrite), embedding the library images it refers to; with also, the same Markdown is also rendered to the named formats beside it, and with source the content is read from a text file in the library; each document made that way is recorded with its source (made-documents.json beside the index)",
-  "save_chat_to_library": "writes the conversation's Markdown transcript to chat-sessions/ in the viewer's own space (SpaceFiles, as them), or in the main library with the chat-session and owner labels and a reindex of the folder",
+  "save_chat_to_library": "writes the conversation's Markdown transcript to chat-sessions/ in the library the viewer chose among those they may write in, by default their own space (SpaceFiles, as them), or in the main library with the chat-session and owner labels and a reindex of the folder; the shared main library only when the user asked for it",
   "edit_kb_file": "reads the text file in the main library, applies each find and replace (exact, then ignoring spacing) and the appended text, all or none, writes it back and re-indexes; then renders again the .pdf and .docx recorded as made from it whose bytes are still the ones written here",
   "suggest_labels": "reads the first ~1200 characters of each unlabelled file and asks the deployment model to propose labels from the existing vocabulary (proposals only, nothing applied)",
   "apply_labels": "setfattr user.studio.tags on the main library's paths plus an in-place upsert into the index databases; another library's labels are kept by the Studio",

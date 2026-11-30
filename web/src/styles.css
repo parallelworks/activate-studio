@@ -2847,7 +2847,13 @@ a.identity-btn { text-decoration: none; }
 .scope-sub { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--pw-border); font-weight: 500; }
 .chat-scope-menu { width: 270px; max-height: min(70vh, 560px, var(--available-height)); }
 /* Save to library: where the copy goes, then where it went. */
-.save-chat-menu { width: 300px; }
+.save-chat-menu { width: min(340px, calc(100vw - 32px)); }
+.save-chat-places { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; }
+.save-chat-place { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; border-radius: 6px; cursor: pointer; }
+.save-chat-place:hover { background: var(--pw-hover-row); }
+.save-chat-place > span { display: flex; flex-direction: column; min-width: 0; }
+.save-chat-place-name { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.save-chat-place-note { font-size: 12px; line-height: 1.4; }
 .save-chat-body p { margin: 0 0 6px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .save-chat-body p:last-child { margin-bottom: 0; }
 /* The menu's library ticks are Search's list (LibraryScope.tsx), fitted to
