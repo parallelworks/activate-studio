@@ -35,7 +35,7 @@ var deploymentUses = map[string]struct {
 	"libapi/pwbucket.go":         {1, "storedKey: a Studio of one only"},
 	"ragendpoint/ragendpoint.go": {2, "housekeeping: registering the grounded model at /v1 as the deployment, which the administrator turns on"},
 	"search/of.go":               {1, "OwnerKeys: a Studio of one only"},
-	"userlibs/userlibs.go":       {1, "keyOf: a Studio of one only"},
+	"userlibs/userlibs.go":       {2, "keyOf: a Studio of one only; personsKey compares a key with it to word a refusal, never acts with it"},
 	"workflows/runs/runs.go":     {1, "SessionKey on a Studio of one only"},
 	"workflows/tab.go":           {5, "the Studio's workflow collection: reading the definitions kept in the deployment's account (never running or writing as it)"},
 	"platform/token.go":          {1, "housekeeping: renewing the deployment's own pw CLI sign-in"},

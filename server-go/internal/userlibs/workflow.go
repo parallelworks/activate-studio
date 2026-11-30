@@ -284,6 +284,9 @@ func (m *Module) listPwSystems(ctx context.Context, w who) ([]any, error) {
 	}
 	out, err := m.pw(ctx, []string{"clusters", "ls", "-o", "json"}, key, 60*time.Second)
 	if err != nil {
+		if m.personsKey(key) && refusedRe.MatchString(err.Error()) {
+			return nil, apierr.New(502, "%s", m.refusedKey("", key))
+		}
 		return nil, err
 	}
 	doc, err := firstJSON(out)

@@ -738,6 +738,6 @@ func (m *Module) probeSSH(ctx context.Context, spec sshSpec, reuse bool) (*probe
 func (m *Module) probePw(ctx context.Context, spec pwSpec, key string, reuse bool) *probe {
 	name := remote.ShortName(spec.Cluster)
 	h := probeHost{Site: spec.Cluster, Key: key, Name: name, Reached: name,
-		Advice: func(msg string) string { return pwAdvice(msg, spec.Cluster) }}
+		Advice: m.pwAdviceFor(spec.Cluster, key)}
 	return m.probeIndex(ctx, h, indexSpec{spec.IndexRoot, spec.GufiBin, spec.SourceRoot}, reuse)
 }
