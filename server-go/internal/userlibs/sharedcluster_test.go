@@ -50,7 +50,8 @@ func TestASharedClusterIsListedAndReachedByItsFullName(t *testing.T) {
 	eq(t, names, []any{"pw://olivia/gpu-b", "own-box", "team-cluster"}, "listed")
 
 	r := h.post("/api/user-libraries/space/test", map[string]any{"cluster": "pw://olivia/gpu-b", "sourceRoot": "~/work"})
-	if r.Body["ok"] != true {
+	// Reached as bob: the steps past the session ran (GUFI there or not).
+	if r.Body["error"] != nil || stepOf(r, "account") != true {
 		t.Fatalf("check: %v", r.Body)
 	}
 	if !h.sawSession("pw://olivia/gpu-b", "key-bob") || h.sawSession("gpu-b", "key-bob") {
