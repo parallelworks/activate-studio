@@ -71,11 +71,12 @@ func (m *Module) buildRequest(w who, transport string, b *jsonv.Object) (*buildR
 			return nil, err
 		}
 		r.owner = owner
-		cluster := str(field(b, "cluster"))
-		if !clusterRe.MatchString(cluster) {
+		cluster, ok := clusterSite(str(field(b, "cluster")))
+		if !ok {
 			return nil, apierr.New(400, "system: the name of one of your running clusters")
 		}
-		r.host = probeHost{Site: cluster, Key: key, Name: cluster, Reached: cluster,
+		name := remote.ShortName(cluster)
+		r.host = probeHost{Site: cluster, Key: key, Name: name, Reached: name,
 			Advice: func(msg string) string { return pwAdvice(msg, cluster) }}
 		r.conn = buildConn{SSHOptions: []string{}, Site: cluster}
 	}
@@ -440,7 +441,7 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	}
 	defs := m.load(r.owner)
 	for _, d := range defs {
-		if d.Build != nil && d.Transport == transport && d.Site == r.conn.Site && intOf(d.Port) == r.conn.Port && d.Build.IndexDir == *p.IndexDir {
+		if d.Build != nil && d.Transport == transport && sameSite(d.Site, r.conn.Site) && intOf(d.Port) == r.conn.Port && d.Build.IndexDir == *p.IndexDir {
 			return nil, 0, apierr.New(409, "This index folder is already used by %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}
