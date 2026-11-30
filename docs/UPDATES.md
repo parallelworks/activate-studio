@@ -100,6 +100,8 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 
 Promoting a Preview to Stable is a new release with a new version, signed without the channel or with `stable`. A published manifest cannot be edited, since the signature covers its bytes.
 
+Before a Preview becomes Stable, run the libraries bed on its Linux build: `testdata/libraries-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/libraries-bed/README.md](../testdata/libraries-bed/README.md)). It adds libraries through the HTTP API as ten people on one cluster, with bash, sh, zsh, csh and tcsh logins, a key the platform refuses, a login that runs only gufi_query, and a person the cluster is not shared with. Every check must pass. CI runs a smaller slice of it, in Go, on every pull request (`server-go/internal/userlibs/matrix_test.go`).
+
 ## The Go version
 
 The Go version runs the Go server (`app/bin/studio-server`) with no Node and no Python, here or on the other systems it builds libraries on: there it sends its helper (`app/bin/remote`) and, for search by meaning, ONNX Runtime from the onnxruntime wheel pinned in `indexer/embed_deps.json`, which it downloads and checks in Go. It ships to Preview first, as an ordinary update, and every install can move between it and the Node versions.
