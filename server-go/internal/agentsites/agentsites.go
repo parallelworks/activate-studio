@@ -13,6 +13,7 @@ package agentsites
 import (
 	"context"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"math"
 	"net/http"
 	"os"
@@ -320,7 +321,7 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 	if h := s.platformHost(); h != "" {
 		args = append(args, "--platform-host", h)
 	}
-	args = append(args, site, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd")
+	args = append(args, site, remote.Sh("mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
 	out, err := s.pwWithKey(ctx, args, key)
 	if err != nil {
 		return "", err

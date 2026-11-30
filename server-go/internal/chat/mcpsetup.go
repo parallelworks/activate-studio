@@ -118,13 +118,15 @@ const bridgeScriptPath = "/api/mcp/bridge/setup.sh"
 // from the Studio, through the session proxy with the person's own pw
 // sign-in on that machine, and runs it. The token goes to curl on its
 // input (-H @-), never on a command line there. url is the Studio's MCP
-// endpoint, as bridgeURL gives it.
+// endpoint, as bridgeURL gives it. The line is one sh -c in single quotes
+// (remote.Sh), so it pastes into csh and tcsh as into bash or zsh, and
+// what it fetches runs only when the fetch worked.
 func bridgeFetch(url, machine string) string {
 	at := strings.TrimSuffix(url, "/api/mcp") + bridgeScriptPath
 	if pwcode.IsRouteID(machine) {
 		at += bridgeMachineParam + machine
 	}
-	return `sh -c "$(pw auth token --print | tail -n 1 | sed 's/^/Authorization: Bearer /' | curl -fsS -H @- ` + bridgeQuote(at) + `)"`
+	return remote.Sh(`s=$(pw auth token --print | tail -n 1 | sed "s/^/Authorization: Bearer /" | curl -fsS -H @- "$1") && sh -c "$s"`, at)
 }
 
 // bridgeScript is GET /api/mcp/bridge/setup.sh?machine=: bridgePaste for

@@ -13,9 +13,9 @@ import (
 // fakeSSH is a pw whose ssh runs the command here, as on a cluster that
 // shares this machine's files; with blind set it answers as one that does
 // not, printing nothing for the library check.
-func fakeSSH(t *testing.T, blind bool) string {
+func fakeSSH(t *testing.T, blind bool, login string) string {
 	p := filepath.Join(t.TempDir(), "pw")
-	check := `sh -c "$1"`
+	check := login + ` -c "$1"`
 	if blind {
 		check = `case "$1" in *` + LibraryMark + `*) ;; *) echo /home/u/studio-agents/ws ;; esac`
 	}
@@ -27,12 +27,19 @@ esac
 	return p
 }
 
+// The check runs through each login shell the cluster account may have.
 func TestStartInLibrary(t *testing.T) {
+	for _, sh := range loginShells(t) {
+		t.Run(sh[0], func(t *testing.T) { startInLibrary(t, sh[1]) })
+	}
+}
+
+func startInLibrary(t *testing.T, login string) {
 	ctx := context.Background()
-	lib := filepath.Join(t.TempDir(), "my library")
+	lib := filepath.Join(t.TempDir(), "it's $my library")
 	os.MkdirAll(lib, 0o755)
 
-	f := newFixture(t, map[string]string{"PW_CLI": fakeSSH(t, false)})
+	f := newFixture(t, map[string]string{"PW_CLI": fakeSSH(t, false, login)})
 	r, err := f.s.Start(ctx, StartAgent{Site: "cluster-a", Key: "user-key", Objective: "Write the survey report", Library: lib}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +69,7 @@ func TestStartInLibrary(t *testing.T) {
 	// A cluster that does not see the library works in ~/studio-agents,
 	// and the folder made here for the check is gone again.
 	lib2 := t.TempDir()
-	g := newFixture(t, map[string]string{"PW_CLI": fakeSSH(t, true)})
+	g := newFixture(t, map[string]string{"PW_CLI": fakeSSH(t, true, login)})
 	r, err = g.s.Start(ctx, StartAgent{Site: "cluster-a", Key: "user-key", Objective: "x", Library: lib2}, false)
 	if err != nil || jsonv.Path(r, "workspace") != "/home/u/studio-agents/ws" || jsonv.Path(r, "library") != jsonv.Undefined {
 		t.Fatal(string(jsonv.MustMarshal(r)), err)

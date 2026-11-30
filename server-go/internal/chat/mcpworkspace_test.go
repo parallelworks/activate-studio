@@ -153,15 +153,28 @@ func TestTheWorkspaceSiteIsTheWordPwSSHTakes(t *testing.T) {
 // that fetches the setup from the Studio with that machine's own pw
 // sign-in: the token goes to curl on its input, and what comes back is the
 // same entry Set up for me writes.
+//
+// The line is pasted into whatever shell the person has there: it works run
+// by each login shell, and pasted into an interactive one.
 func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("no sh")
-	}
 	const url = "https://platform.example/me/session/ada/studio/api/mcp"
 	line := bridgeFetch(url, "m-laptop")
-	if strings.Contains(line, "\n") || len(line) > 260 {
-		t.Fatalf("not one short line (%d): %s", len(line), line)
+	if strings.ContainsAny(line, "\n!") || len(line) > 260 {
+		t.Fatalf("not one short line to paste (%d): %s", len(line), line)
 	}
+	for _, sh := range loginShells(t) {
+		t.Run(sh[0], func(t *testing.T) { fetchSetup(t, url, exec.Command(sh[1], "-c", line)) })
+		if sh[0] != "sh" && sh[0] != "dash" {
+			pasted := exec.Command(sh[1], "-i")
+			pasted.Stdin = strings.NewReader(line + "\nexit\n")
+			t.Run(sh[0]+"-pasted", func(t *testing.T) { fetchSetup(t, url, pasted) })
+		}
+	}
+}
+
+// fetchSetup runs cmd, which runs the line, with a pw and a curl that keep what
+// they are given, and checks that the setup the Studio served ran.
+func fetchSetup(t *testing.T, url string, cmd *exec.Cmd) {
 	dir := t.TempDir()
 	argvFile, inFile := filepath.Join(dir, "argv"), filepath.Join(dir, "stdin")
 	pw := "#!/bin/sh\nif [ \"$1 $2 $3\" = 'auth token --print' ]; then echo 'renewing'; echo tok-123; exit 0; fi\nprintf '%s\\000' \"$@\" >" + filepath.Join(dir, "pwargs") + "\n"
@@ -185,7 +198,7 @@ func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", line)
+	os.WriteFile(filepath.Join(dir, ".zshrc"), nil, 0o644)
 	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "has this Studio's tools") {
 		t.Fatalf("%v: %s", err, out)

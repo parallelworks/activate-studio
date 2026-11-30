@@ -92,7 +92,7 @@ test('an agent starts at the site with its objective and a bounded goal, over on
   assert.match(goal, /^make test passes\n\nIf this is not met within 8 turns, stop and say what remains\.$/)
   assert.ok(c.indexOf(c.find(x => x.url.endsWith('/messages'))) < c.indexOf(c.find(x => x.url.endsWith('/goal'))), 'the objective goes first, then the goal')
   const ssh = fs.readFileSync(pwLog, 'utf8').split('\n').find(l => l.startsWith('ssh'))
-  assert.match(ssh, /--platform-host platform\.test cluster-a mkdir -p -- ~\/studio-agents\/\S+ && cd -- ~\/studio-agents\/\S+ && pwd/)
+  assert.match(ssh, /--platform-host platform\.test cluster-a sh -c 'mkdir -p -- ~\/studio-agents\/\S+ && cd -- ~\/studio-agents\/\S+ && pwd' studio$/)
   assert.equal(spawns, 1, 'every daemon call shared one ssh bridge')
 })
 

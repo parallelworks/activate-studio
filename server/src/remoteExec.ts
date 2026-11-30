@@ -498,16 +498,24 @@ export function shellWord(a: string): string {
 }
 
 /** The command line a direct call sends: each argument a shell word. A
- *  login shell of csh or tcsh refuses a newline inside quotes and expands !
- *  even there, so a line holding either is sent encoded, as the bootstrap
- *  is, for sh to read; a query tool's line is sent as it is. */
+ *  login shell of csh or tcsh refuses a newline inside quotes, expands !
+ *  even there, and with backslash_quote set reads a backslash there, so a
+ *  line whose words hold any of them is sent encoded, as the bootstrap is,
+ *  for sh to read; a query tool's line is sent as it is. Every line sent to
+ *  a login shell, or shown to paste in one, is made here or by shCommand(). */
 export function directCommand(argv: string[]): string {
   const line = argv.map(shellWord).join(' ')
-  if (!argv.length || QUERY_TOOL.test(argv[0]) || !/[\n!]/.test(line)) return line
+  if (!argv.length || QUERY_TOOL.test(argv[0]) || !argv.some(a => /[\n!\\]/.test(a))) return line
   // The encoding goes as words of its own, which sh joins: BSD csh refuses
   // any word of 8 KB or more ("Word too long.").
   const words = Buffer.from(line).toString('base64').match(/.{1,2048}/g) ?? ['']
   return `sh -c 'eval "$(printf %s "$@" | base64 -D 2>/dev/null || printf %s "$@" | base64 -d)"' sh ${words.join(' ')}`
+}
+
+/** script run by sh on a host, with args as $1 and on, as the one command
+ *  line the host's login shell is given (directCommand). */
+export function shCommand(script: string, ...args: string[]): string {
+  return directCommand(['sh', '-c', script, 'studio', ...args])
 }
 
 /** ssh's own notices on stderr that are not errors: OpenSSH's warnings
