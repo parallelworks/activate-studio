@@ -54,7 +54,9 @@ func Of(a *app.App) *Registry {
 			pool, _ := SharedRemote(a)
 			pool.Warm(site)
 		},
+		MainDefault: func() string { return a.Settings.MainDefaultLabel() },
 	})
+	r.o.Users.OnRemoved(r.forgetUserName)
 	ofs[a] = r
 	return r
 }

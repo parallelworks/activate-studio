@@ -200,6 +200,10 @@ func MainLabelFor(signIn bool) string {
 
 func (s *Store) MainLabel() string { return MainLabelFor(s.authEnabled) }
 
+// MainDefaultLabel is the main library's name with no kbLabel saved: the
+// deployment's KB_LABEL, else the name for the Studio's mode.
+func (s *Store) MainDefaultLabel() string { return s.envOr("KB_LABEL", s.MainLabel()) }
+
 // SignIn is whether people sign in to this Studio.
 func (s *Store) SignIn() bool { return s.authEnabled }
 

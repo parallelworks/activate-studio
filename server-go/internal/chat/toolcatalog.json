@@ -118,7 +118,7 @@
   },
   {
    "name": "list_libraries",
-   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Search, read, list, and query tools take a library id; search and query also take \"all\".",
+   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Each is listed by its id and the name the user sees, and by any other name it is known by (a library renamed is still known by the name it had). Search, read, list, and query tools take a library id or one of its names; search and query also take \"all\".",
    "parameters": {
     "type": "object",
     "properties": {},

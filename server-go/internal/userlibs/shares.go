@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -70,8 +71,12 @@ func (s Share) who() string { return s.Kind + ":" + s.Name }
 // shareStore guards INDEX_BASE/shares.json.
 type shareStore struct {
 	sharesMu sync.Mutex
-	idents   map[string]clusterIdent
-	looks    map[string]*shareLook
+	// The registry as last read, for the listings (cachedShares).
+	sharesCacheMu    sync.Mutex
+	sharesCache      []Share
+	sharesCacheStamp string
+	idents           map[string]clusterIdent
+	looks            map[string]*shareLook
 }
 
 type clusterIdent struct {
@@ -288,6 +293,62 @@ func (s Share) json(adopted string) *jsonv.Object {
 	return o
 }
 
+// named is s with its library's name as its owner names it now, which a
+// rename since it was shared changed (internal/libraries names.go).
+func (m *Module) named(s Share) Share {
+	if m.eng != nil && m.eng.Reg != nil {
+		if n := m.eng.Reg.OwnName(s.Owner, s.Space); n != "" {
+			s.SpaceLabel = n
+		}
+	}
+	return s
+}
+
+// userLabel is the name a library of owner's is shown by to them.
+func (m *Module) userLabel(owner string, d *libraries.UserDef) string {
+	if m.eng != nil && m.eng.Reg != nil {
+		return m.eng.Reg.UserLabel(owner, d)
+	}
+	return d.ShownLabel(m.Users.AuthEnabled)
+}
+
+// shareSource is where a folder shared with someone comes from, for the
+// name its owner gives it (libraries.Registry.SetShareSource).
+func (m *Module) shareSource(id string) (owner, space, rel, account string, ok bool) {
+	for _, s := range m.cachedShares() {
+		if s.ID == id {
+			return s.Owner, s.Space, s.Rel, s.OwnerAccount, true
+		}
+	}
+	return "", "", "", "", false
+}
+
+// sharedOut: owner shared all of their library id with someone.
+func (m *Module) sharedOut(owner, id string) bool {
+	for _, s := range m.cachedShares() {
+		if s.Owner == owner && s.Space == id && s.Rel == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// cachedShares is the registry, read again when the file changes: the
+// libraries are listed on most requests.
+func (m *Module) cachedShares() []Share {
+	st, err := os.Stat(m.sharesFile())
+	if err != nil {
+		return nil
+	}
+	stamp := fmt.Sprintf("%d:%d", st.Size(), st.ModTime().UnixNano())
+	m.sharesCacheMu.Lock()
+	defer m.sharesCacheMu.Unlock()
+	if stamp != m.sharesCacheStamp {
+		m.sharesCache, m.sharesCacheStamp = m.loadShares(), stamp
+	}
+	return m.sharesCache
+}
+
 // spaceRoot is the folder of a space or shared library.
 func spaceRoot(d *libraries.UserDef) string {
 	if d.SourceRoot != nil && *d.SourceRoot != "" {
@@ -334,7 +395,7 @@ func (m *Module) listShares(w who, id string) (*jsonv.Object, error) {
 	list := []any{}
 	for _, s := range m.loadShares() {
 		if s.Owner == owner && s.Space == id {
-			list = append(list, s.json(""))
+			list = append(list, m.named(s).json(""))
 		}
 	}
 	return jsonv.NewObject("shares", list, "acl", d.Shareable().ACL, "fs", d.Shareable().FS, "account", d.Shareable().Account), nil
@@ -565,7 +626,7 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 			})
 		}
 	}
-	return s.json(""), nil
+	return m.named(s).json(""), nil
 }
 
 // keepFor is what other shares to the same recipient by the same owner
@@ -791,7 +852,7 @@ func (m *Module) sharedWithMe(ctx context.Context, w who) (*jsonv.Object, error)
 				adopted = a.Library
 			}
 		}
-		list = append(list, s.json(adopted))
+		list = append(list, m.named(s).json(adopted))
 	}
 	return jsonv.NewObject("shares", list, "account", account, "unreached", unreached), nil
 }

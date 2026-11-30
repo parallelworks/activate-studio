@@ -3864,3 +3864,11 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 @media (hover: none) and (pointer: coarse) and (max-width: 760px) {
   html[data-keyboard] .sidenav { display: none; }
 }
+
+/* Renaming a library (RenameLibrary.tsx): the name and its pencil in
+   Settings, Libraries, and the field it turns into. */
+.lib-name-pencil { opacity: 0.6; margin-left: 4px; vertical-align: middle; }
+.lib-name-pencil:hover, .lib-name-pencil:focus-visible { opacity: 1; }
+.lib-name-edit { display: inline-flex; flex-direction: column; gap: 4px; width: min(100%, 18rem); vertical-align: middle; font-size: 14px; font-weight: 400; }
+.lib-name-note { font-size: 12px; }
+.rename-note { margin: 8px 0 0; font-size: 12px; }

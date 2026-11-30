@@ -85,7 +85,7 @@ func (m *Module) namedLibrary(v any, ctx ToolCtx) (libraries.Library, error) {
 	if strings.ToLower(want) == "all" {
 		return libraries.Library{}, &toolError{errOneLibrary}
 	}
-	l, err := m.Corpus.Reg.Get(want, m.primaryLabel(), viewerOfCtx(ctx))
+	l, err := m.Corpus.Reg.Find(want, m.primaryLabel(), viewerOfCtx(ctx))
 	if err != nil {
 		// A library named as the person sees it, as a message's @[name:path]
 		// names it: one name, one library.
@@ -418,7 +418,13 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		case l.Site != "":
 			kind = " (your library on " + l.Site + ", read only)"
 		}
-		s := l.ID + ": " + l.Label + kind + "; search: names"
+		s := l.ID + ": " + l.Label + kind
+		// The other names it answers to: the one everyone else sees, and the
+		// one it had before it was renamed.
+		if names := l.Names(); len(names) > 1 {
+			s += "; also called " + strings.Join(names[1:], ", ")
+		}
+		s += "; search: names"
 		if reg.WordsSearched(l) {
 			s += ", full text"
 		}

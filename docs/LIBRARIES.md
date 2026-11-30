@@ -33,6 +33,34 @@ A name set in Settings, General (`kbLabel`) or by `KB_LABEL` is used in
 either mode. `/api/config` answers `signIn`, and the web app's
 `libraryNames()` (`web/src/libraryNames.ts`) gives the names the pages use.
 
+### Names
+
+Any library can be renamed: from its menu in the Library's tree, and in
+Settings, Indexing, Libraries (the pencil by its name). `PUT /api/libraries/{id}/name` takes `{"name": "..."}`, or an empty
+name or `null` to clear it. A name is a label only. The library's id,
+index root, `kb.StateKey`, and everything kept under them (labels, index
+settings, saved queries, links, chats) stay. What a name is kept in
+(`server-go/internal/libraries/names.go`):
+
+- The main library: the `kbLabel` setting, when its administrators (or
+  the one person of a Studio without sign-in) rename it.
+- A deployment library, pinned or added: `INDEX_BASE/library-names.json`,
+  by id, set by the same people.
+- Every other name: the person's own `INDEX_BASE/users/<hash>/library-names.json`
+  (mode 600 in a 700 folder), by the library's StateKey. That is their name for a
+  library of theirs, and their private name for one that is someone
+  else's: the main library, a deployment library, or a folder shared with
+  them. Two people's libraries never share a name, even with one id.
+
+A folder shared whole is shown to the people who added it by its owner's
+name for it, with the owner's account, unless they keep a name of their
+own. Each library listed says `defaultLabel` (its name with none given),
+`ownerLabel` (what everyone else sees, where the person's own name hides
+it), `nameBase` (what clearing the name brings back) and `nameSeenBy`
+(`everyone`, `shared` or `you`). Search, the chat tools and `@[name:path]`
+links find a library by its id or any of its names; a name two libraries
+share finds neither. Removing a library drops its names.
+
 ## What a library carries
 
 | Field | Decides |

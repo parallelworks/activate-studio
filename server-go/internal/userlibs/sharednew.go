@@ -108,7 +108,7 @@ func (m *Module) SharedNew(r *http.Request) (list []SharedNew, looking bool) {
 			if !s.tells(id) || !open[s.ID] {
 				continue
 			}
-			n := SharedNew{ID: s.ID, From: s.OwnerAccount, Label: s.SpaceLabel, Folder: s.Folder, Site: s.Site, System: remote.ShortName(s.Site), Access: s.Access, At: s.CreatedAt}
+			n := SharedNew{ID: s.ID, From: s.OwnerAccount, Label: m.named(s).SpaceLabel, Folder: s.Folder, Site: s.Site, System: remote.ShortName(s.Site), Access: s.Access, At: s.CreatedAt}
 			if s.Rel != "" {
 				n.Label = path.Base(s.Rel)
 			}
