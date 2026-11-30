@@ -103,7 +103,8 @@ jobs:
     timeout-minutes: 30
     steps:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
-      # download host, and the module proxy and checksum database.
+      # download host, the module proxy and checksum database, and the
+      # Ubuntu mirrors for the login shells below.
       - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
         with:
           egress-policy: block
@@ -119,6 +120,14 @@ jobs:
             storage.googleapis.com:443
             proxy.golang.org:443
             sum.golang.org:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            packages.microsoft.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -129,8 +138,17 @@ jobs:
       - name: go vet
         working-directory: server-go
         run: go vet ./...
+      # Login shells a cluster account may have besides bash, sh and dash.
+      # Tests that run the Studio's commands through each one skip a shell
+      # that is missing; STUDIO_TEST_SHELLS=all makes a missing one fail.
+      - name: install the login shells
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tcsh csh zsh
       - name: go test
         working-directory: server-go
+        env:
+          STUDIO_TEST_SHELLS: all
         run: go test -p 4 ./...
       # As deploy/linux/build_app.sh and deploy/mac/build_app.sh build them
       # (static, no cgo); the Linux server must list its routes.

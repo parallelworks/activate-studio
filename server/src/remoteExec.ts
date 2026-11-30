@@ -494,8 +494,16 @@ export function shellWord(a: string): string {
   return `'${a.replace(/'/g, `'\\''`)}'`
 }
 
-/** The command line a direct call sends: each argument a shell word. */
-export function directCommand(argv: string[]): string { return argv.map(shellWord).join(' ') }
+/** The command line a direct call sends: each argument a shell word. A
+ *  login shell of csh or tcsh refuses a newline inside quotes and expands !
+ *  even there, so a line holding either is sent encoded, as the bootstrap
+ *  is, for sh to read; a query tool's line is sent as it is. */
+export function directCommand(argv: string[]): string {
+  const line = argv.map(shellWord).join(' ')
+  if (!argv.length || QUERY_TOOL.test(argv[0]) || !/[\n!]/.test(line)) return line
+  const b64 = Buffer.from(line).toString('base64')
+  return `sh -c 'eval "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"'`
+}
 
 /** ssh's own notices on stderr that are not errors: OpenSSH's warnings
  *  (the post-quantum key exchange note starts "** "), a host key added to
