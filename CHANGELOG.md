@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.209 (2026-11-30)
+
+### A session opens on a host whose login shell is csh or tcsh (#1016)
+
+The command that starts a remote session is now all in single quotes, so a login shell of csh or tcsh expands nothing in it. Before, every session there failed at once with "Illegal variable name.", so a library could not be added or opened on such a host.
+
+### Reach the Studio's own cluster by its full name for everyone (#1017)
+
+On a Studio people sign in to, a person other than the one who deployed it can add a library on the cluster the Studio runs on. The Studio reaches that cluster as `pw://owner/name` with the person's own key. Before, it used the bare name, which ACTIVATE looks up among the person's own clusters, so it failed with "Cluster not found". When the cluster is not shared with the person, the message says so and names the owner to ask.
+
 ## v1.208 (2026-11-30)
 
 ### A resource whose host runs a pw code of its own is that pw code (#1014)
