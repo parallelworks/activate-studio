@@ -883,6 +883,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		t.picked, t.pickedAlloc = strings.TrimSpace(deref(body.PWCodeModel)), body.PWCodeAllocation
 		t.start.effort = pwcodeEffort(body.PWCodeEffort)
 		t.last = m.startModel(r)
+		// The mode chosen for the Studio's own machine (startFor); another
+		// machine's session started with its own (startElsewhere).
+		if start.machine == "" {
+			t.start.mode = start.mode
+		}
 	}
 	if old := c.PWCode; old != nil && prior == nil && !old.Continued && old.Session != "" && old.Site == t.site {
 		_, _ = pwcode.ArchiveSession(ctx, t.client, old.Session)
