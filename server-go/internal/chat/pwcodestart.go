@@ -135,6 +135,14 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 		return nil, err
 	}
 	str := func(k string) string { return jsonv.String(jsonv.Path(mach, k)) }
+	// A resource whose host runs a pw code daemon of its own starts there,
+	// on that daemon (codesessions.MergeTwins).
+	if id := str("id"); id != "" && id != p.machine {
+		p.machine = id
+		if client, err = m.relayClient(r, id); err != nil {
+			return nil, err
+		}
+	}
 	name := firstNonEmpty(str("name"), p.machine)
 	if persona != "" {
 		return nil, pwErr(409, personaElsewhere(persona, name))
@@ -315,6 +323,11 @@ func (m *Module) relayInstructions(r *http.Request) string {
 // its agent; on another of theirs it starts through ACTIVATE (startRelayed).
 func (m *Module) startFromCode(r *http.Request, machine string, mach, body *jsonv.Object) (*jsonv.Object, bool, error) {
 	ctx := r.Context()
+	// A resource whose host runs a pw code daemon of its own is that
+	// daemon's machine (codesessions.MergeTwins).
+	if id := jsonv.String(jsonv.Path(mach, "id")); id != "" && id != machine && machine != directMachine {
+		machine = id
+	}
 	str := func(k string) string { return jsonv.String(jsonv.Path(body, k)) }
 	p := startPick{machine: machine, folder: path.Clean(str("workspace")), mode: str("permissionMode"), model: str("model"), effort: str("effort"), account: str("claudeAccount"), prompt: str("prompt")}
 	if a := str("allocation"); a != "" {
@@ -492,8 +505,10 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 	hereCh := m.startHere(r)
 	var ms, ss []*jsonv.Object
 	if m.relayUnavailable(r) == "" {
-		ms, ss, _ = codesessions.PlatformListing(r, m.pf)
+		var alias map[string]string
+		ms, ss, alias, _ = codesessions.MergedListing(r, m.pf)
 		m.sawReleases(r, ms)
+		m.twinPrefs(r, alias)
 	}
 	here := <-hereCh
 	own := m.startMachine(r, here)

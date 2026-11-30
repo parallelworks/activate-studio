@@ -116,7 +116,7 @@ func (m *Module) proxiedSession(r *http.Request) (*conversations.Conversation, *
 	if c == nil || c.PWCode == nil {
 		return m.pageSession(r)
 	}
-	if r.PathValue("machine") != proxyMachine(c.PWCode) {
+	if m := r.PathValue("machine"); m != proxyMachine(c.PWCode) && !movedFrom(c, m) {
 		return nil, nil, pwErr(404, "That pw code session is not on this machine.")
 	}
 	if _, err := m.ownPWChat(r, c.ID); err != nil {
@@ -522,6 +522,15 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	}
 	if f := misnamedField(body); f != "" {
 		return writeProblem(w, http.StatusBadRequest, "Not a field of this request: "+f+".")
+	}
+	// The view's first reads: a relayed session another pw code has open
+	// on the host of the chat's machine moves the chat there, and the page
+	// reads the chat again (X-Studio-Chat-Moved).
+	if key == "GET " || key == "GET /transcript" {
+		if nt, moved := m.holderCheck(r, c, t); moved {
+			t = nt
+			w.Header().Set("X-Studio-Chat-Moved", c.ID)
+		}
 	}
 	if key == "GET /images/{ref}" || key == "GET /github-images/{asset}" {
 		route := "/v1/sessions/" + url.PathEscape(id) + suffix

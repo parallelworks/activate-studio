@@ -10,6 +10,12 @@ export interface ChatLink {
   relay?: boolean
   machine?: string
   machineName?: string
+  /** The resource the chat started on, before it moved to the pw code on
+   *  that resource's host that had its session open. */
+  hostOf?: string
+  /** Where another pw code has the session open, which the chat cannot
+   *  move to (PWCodeHeldNote). */
+  heldOn?: string
   continued?: boolean
   toolsError?: string
   /** On another machine: the session started with the Studio's tools. */

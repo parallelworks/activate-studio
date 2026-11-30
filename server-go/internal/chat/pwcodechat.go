@@ -82,6 +82,9 @@ type pwState struct {
 	// sections: what the Studio's section of AGENTS.md was last written as, by
 	// person, machine and folder.
 	sections map[string]string
+	// held is when each chat's session was last checked for another pw
+	// code holding it (holderCheck).
+	held map[string]time.Time
 	// bg is what writes to the chats past the request that began it.
 	bg sync.WaitGroup
 }

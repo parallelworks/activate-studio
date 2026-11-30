@@ -250,10 +250,13 @@ func (m *Module) bridgeMachines(r *http.Request) ([]bridgeMach, error) {
 	if m.bridgeMachinesFn != nil {
 		return m.bridgeMachinesFn(r)
 	}
-	machines, _, err := codesessions.PlatformListing(r, m.pf)
+	// A resource whose host runs a pw code daemon of its own is that
+	// daemon's machine, set up through the resource (codesessions.MergeTwins).
+	machines, _, alias, err := codesessions.MergedListing(r, m.pf)
 	if err != nil {
 		return nil, err
 	}
+	m.twinPrefs(r, alias)
 	out := make([]bridgeMach, 0, len(machines))
 	for _, o := range machines {
 		out = append(out, machOf(o))

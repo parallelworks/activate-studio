@@ -419,6 +419,14 @@ type PWCodeLink struct {
 	Relay       bool   `json:"relay,omitempty"`
 	Machine     string `json:"machine,omitempty"`
 	MachineName string `json:"machineName,omitempty"`
+	// HostOf is the machine a relayed chat started on, a resource, when the
+	// chat moved to the pw code daemon on that resource's host that had its
+	// session open (chat/pwcodehost.go); Machine is then that daemon's.
+	HostOf string `json:"hostOf,omitempty"`
+	// HeldOn is the host where another pw code has the session open, which
+	// is none of the person's machines the Studio could move the chat to;
+	// empty once the session is free.
+	HeldOn string `json:"heldOn,omitempty"`
 	// ToolsError is why the session lacked the Studio's tools at the last
 	// message, after a retry; empty when it had them.
 	ToolsError string `json:"toolsError,omitempty"`

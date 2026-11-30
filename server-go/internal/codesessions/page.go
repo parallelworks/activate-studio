@@ -220,6 +220,7 @@ func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, 
 	}
 	if method == http.MethodGet && path == "/api/code/sessions" && res.StatusCode == http.StatusOK {
 		raw = claudeCodeListing(r, raw)
+		raw = twinListing(raw)
 		signIn := s.a.Cfg.AuthEnabled()
 		var viewer string
 		if v, err := s.p.ViewerOf(r); err == nil {
@@ -333,7 +334,9 @@ func Listing(r *http.Request) (machines, sessions []any, err error) {
 	if t.local != nil {
 		return t.localListing(r)
 	}
-	ms, ss, err := PlatformListing(r, s.p)
+	// A resource whose host runs a pw code daemon of its own is listed once,
+	// as that daemon's machine (MergeTwins).
+	ms, ss, _, err := MergedListing(r, s.p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -565,6 +568,11 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if machErr == nil {
+		// A resource whose host runs a pw code daemon of its own starts
+		// there, on that daemon (MergeTwins).
+		if id := jsonv.String(jsonv.Path(mach, "id")); id != "" {
+			machine = id
+		}
 		chat := body
 		if choseTools {
 			chat = body.Clone()
