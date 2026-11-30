@@ -320,8 +320,17 @@ func (m *Module) sessionErr(name, key string, err error) error {
 	if why := homeNotShared(name, msg); why != "" {
 		return apierr.New(502, "%s", why)
 	}
+	// The platform has no such cluster for this key: said as the connect
+	// check says it, with whose it is when it was named in full.
+	if m := clusterNotFoundRe.FindStringSubmatch(msg); m != nil {
+		return apierr.New(502, "%s", pwAdvice(msg, m[1]))
+	}
 	return apierr.New(502, "Your session to %s did not open: %s", name, msg)
 }
+
+// clusterNotFoundRe is pw ssh's answer for a cluster the key cannot reach,
+// after the site the pool names it by.
+var clusterNotFoundRe = regexp.MustCompile(`^(\S+): (?:\S+ )?\[ERROR\] Cluster not found`)
 
 // sshAllowed: libraries over ssh only for the one user of a Studio with
 // sign-in off.

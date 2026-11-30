@@ -82,3 +82,20 @@ func stepOf(a answer, name string) any {
 	}
 	return nil
 }
+
+// Every step, not only the connect check, says it in those words.
+func TestEveryStepSaysAClusterWasNotFoundPlainly(t *testing.T) {
+	h, _ := sharedClusterHarness(t)
+	full := "other belongs to olivia on ACTIVATE, and it is not shared with your account or not running. Ask olivia to share other with you on ACTIVATE and start it, or choose another."
+	bare := "gpu-b is not one of your running clusters. Start it on ACTIVATE, or choose another."
+	for cluster, want := range map[string]string{"pw://olivia/other": full, "gpu-b": bare} {
+		for what, r := range map[string]answer{
+			"check":   h.post("/api/user-libraries/space/test", map[string]any{"cluster": cluster, "sourceRoot": "~/work"}),
+			"folders": h.do(http.MethodGet, "/api/user-libraries/folders?cluster="+cluster+"&path=~", nil),
+			"count":   h.post("/api/user-libraries/space/count", map[string]any{"cluster": cluster, "sourceRoot": "~/work"}),
+			"build":   h.post("/api/user-libraries/space", map[string]any{"cluster": cluster, "sourceRoot": "~/work", "create": true}),
+		} {
+			eq(t, r.Body["error"], want, cluster+" "+what)
+		}
+	}
+}

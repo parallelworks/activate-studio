@@ -138,7 +138,7 @@ func TestSomeoneElseIsToldToAskForTheStudiosCluster(t *testing.T) {
 	}
 	h.failing["cluster-b"] = "cluster-b: [ERROR] Cluster not found"
 	o := h.post("/api/user-libraries/space/test", map[string]any{"cluster": "cluster-b", "sourceRoot": "~/studio"})
-	match(t, o.Body["error"], `^Your session to cluster-b did not open`, "another cluster as before")
+	eq(t, o.Body["error"], "cluster-b is not one of your running clusters. Start it on ACTIVATE, or choose another.", "another cluster: not the Studio's")
 }
 
 func TestTheOwnerReachesTheirClusterAsBefore(t *testing.T) {
