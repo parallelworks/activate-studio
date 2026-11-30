@@ -7,7 +7,7 @@ import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
 import { BUCKET_EVERY, COPY_EVERY, api, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { reloadAppConfig, useAppConfig } from '../config'
-import { libraryLabel } from '../libraryLabel'
+import { LibraryMark } from '../libraryLabel'
 import { reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
 import { AddLibrary } from './AddLibrary'
@@ -448,7 +448,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       if (l.readOnlyWhy) notes.push(l.readOnlyWhy)
       const canDelete = !!standalone && !!indexed && !ix?.running
       rows.push({
-        key: l.id, name: libraryLabel(l, cfg.signIn, { machine: false }), kind: l.readOnlyWhy ? 'Main folder, read only for you' : 'Main folder', access: libraryAccess(l),
+        key: l.id, name: l.label, kind: l.readOnlyWhy ? 'Main folder, read only for you' : 'Main folder', access: libraryAccess(l),
         details: [
           { label: 'Folder', path: l.sourceRoot ?? undefined },
           { label: 'Index', path: l.indexRoot },
@@ -490,7 +490,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       ].filter(Boolean)
       const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
-        key: l.id, name: libraryLabel(l, cfg.signIn, { machine: false }), kind: pw ? `Index of the ACTIVATE bucket ${from}, from its listing` : `Index of ${from}, from its listing`, access: libraryAccess(l),
+        key: l.id, name: l.label, kind: pw ? `Index of the ACTIVATE bucket ${from}, from its listing` : `Index of ${from}, from its listing`, access: libraryAccess(l),
         details: [
           { label: 'Listed from', value: pw ? `${k.location}${k.path ? `/${k.path}` : ''}` : from, mono: true },
           { label: 'Index', path: l.indexRoot },
@@ -803,7 +803,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                 render={<section aria-label={name} data-library={r.key} />}>
                 <div className="lib-card-head">
                   <div className="lib-card-title">
-                    <h2 className="lib-name">{listed ? <InlineLibraryName library={{ ...listed, label: name }} signIn={!!cfg.signIn} onRenamed={() => { void loadLibs(); void loadUser() }} /> : r.name}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
+                    <h2 className="lib-name">{listed ? <InlineLibraryName library={{ ...listed, label: name }} signIn={!!cfg.signIn} onRenamed={() => { void loadLibs(); void loadUser() }} /> : r.name}{listed && <LibraryMark library={listed} machine={false} />}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
                     <div className="lib-kind">{r.kind}</div>
                     <div className="lib-state">
                       <StatusBadge variant={r.state.tone} dot={!r.state.pulse} pulse={r.state.pulse} size="sm">{r.state.text}</StatusBadge>

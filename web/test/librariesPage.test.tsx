@@ -795,8 +795,10 @@ describe('Settings, Indexing, Libraries', () => {
     fireEvent.click(screen.getByRole('button', { name: 'List and index' }))
     await waitFor(() => expect(posted(s, '/api/libraries/bucket')).toHaveLength(1))
     expect(posted(s, '/api/libraries/bucket')[0].body).toEqual({ location: 'rclone:store', path: 'upload', every: 1440 })
-    const row = await waitFor(() => rowOf('research (bucket)'))
+    const row = await waitFor(() => rowOf('research'))
     expect(within(row).getByText('Index of store, research, from its listing')).toBeInTheDocument()
+    // Its name is marked as a bucket's, beside the name the pencil renames.
+    expect(row.querySelector('h2.lib-name')).toHaveTextContent(/^research \(bucket\)/)
     expect(within(row).getByText('Listing and indexing')).toBeInTheDocument()
   })
 
@@ -804,7 +806,7 @@ describe('Settings, Indexing, Libraries', () => {
     const pw = { ...BUCKET, bucket: { ...BUCKET.bucket!, location: 'pw://ada/papers', csp: 'aws', region: 'us-east-1' } }
     const s = server({ libs: [PRIMARY, pw], canBuild: false, endpoints: ['https://s3.gateway.example.com'] })
     await renderPage(s)
-    const row = await waitFor(() => rowOf('research (bucket)'))
+    const row = await waitFor(() => rowOf('research'))
     expect(within(row).queryByRole('textbox', { name: 'Endpoint of research' })).toBeNull()
     await pickOption('Endpoint of research', 's3.gateway.example.com')
     await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/research/bucket')?.body).toEqual({ endpoint: 'https://s3.gateway.example.com' }))
@@ -813,14 +815,14 @@ describe('Settings, Indexing, Libraries', () => {
   it('an ACTIVATE bucket has no endpoint to choose where the administrator lists none', async () => {
     const pw = { ...BUCKET, bucket: { ...BUCKET.bucket!, location: 'pw://ada/papers', csp: 'aws', region: 'us-east-1' } }
     await renderPage(server({ libs: [PRIMARY, pw], canBuild: false }))
-    const row = await waitFor(() => rowOf('research (bucket)'))
+    const row = await waitFor(() => rowOf('research'))
     expect(within(row).queryByLabelText('Endpoint of research')).toBeNull()
   })
 
   it('a bucket library says what it holds and what a listing costs, lists again when asked, and takes another interval', async () => {
     const s = server({ libs: [PRIMARY, BUCKET] })
     await renderPage(s)
-    const row = await waitFor(() => rowOf('research (bucket)'))
+    const row = await waitFor(() => rowOf('research'))
     expect(within(row).getByText('Ready')).toBeInTheDocument()
     expect(row.textContent).toMatch(/2,500,000 objects, 3(\.0)? TB, listed /)
     expect(row.textContent).toContain('2,500 list requests a listing, about $0.01 at S3 Standard prices, about $9.00 a month at this interval')
@@ -830,7 +832,7 @@ describe('Settings, Indexing, Libraries', () => {
     await waitFor(() => expect(posted(s, '/api/libraries/research/rebuild')).toHaveLength(1))
     await pickOption('How often research is listed again', 'Once a day')
     await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/research/bucket')?.body).toEqual({ every: 1440 }))
-    await moreAction('research (bucket)', 'Remove')
+    await moreAction('research', 'Remove')
     const ask = await screen.findByRole('alertdialog', { name: 'Remove research?' })
     expect(ask.textContent).toMatch(/Its index, which .* keeps in a folder of its own, is deleted\. The objects in store, research are not touched\./)
   })
@@ -838,7 +840,7 @@ describe('Settings, Indexing, Libraries', () => {
   it('a bucket library whose last listing failed says why and stays Ready', async () => {
     const s = server({ libs: [PRIMARY, { ...BUCKET, bucket: { ...BUCKET.bucket, provider: 'Minio', error: 'rclone: directory not found' } }] })
     await renderPage(s)
-    const row = await waitFor(() => rowOf('research (bucket)'))
+    const row = await waitFor(() => rowOf('research'))
     expect(within(row).getByText('Ready; the last listing failed')).toBeInTheDocument()
     expect(row.textContent).toContain('the last listing failed: rclone: directory not found')
     expect(row.textContent).toContain("2,500 list requests a listing; Minio's own request prices apply, and a store on premises has none")

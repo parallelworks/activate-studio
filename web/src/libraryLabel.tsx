@@ -76,6 +76,15 @@ export function LibraryLabel({ library, machine = true }: { library: Marked } & 
   return <>{library.label} <span className="library-mark">(on <MachineLabel machine={m.machine} />)</span></>
 }
 
+/** The mark alone, after a name drawn by something else, such as the
+ *  field that renames it, which must hold the name without the mark. */
+export function LibraryMark({ library, machine = true }: { library: Marked } & LabelOptions) {
+  const signIn = useAppConfig().signIn
+  const m = shownMark(library, signIn, { machine })
+  if (!m) return null
+  return <span className="library-mark"> {m.kind === 'on' ? <>(on <MachineLabel machine={m.machine} />)</> : markText(m)}</span>
+}
+
 /** Transfers' locations with each library's name as people read it, from
  *  the library itself, so naming them twice changes nothing. Its line
  *  under the name says where it is, so "(on <machine>)" is left out. */
