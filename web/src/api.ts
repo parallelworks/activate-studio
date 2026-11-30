@@ -374,6 +374,17 @@ export interface FolderCount { files: number; bytes: number; kinds: { name: stri
 /** A folder to index on one of the viewer's systems. */
 export interface SpaceAsk { sourceRoot: string; cluster?: string; destination?: string; sshOptions?: string; indexRoot?: string; gufiBin?: string }
 /** A folder of a space shared with an account, a group or every account. */
+/** A cluster's people and groups to share with (GET
+ *  /api/user-libraries/share-names). Partial is a list the cluster gave
+ *  only part of, or none of, with why; a typed name still goes. */
+export interface ShareNames {
+  cluster: string
+  users: { name: string; full?: string }[]
+  groups: { name: string; mine?: boolean }[]
+  partial: boolean
+  why?: string
+}
+
 export interface FolderShare {
   id: string; from: string; space: string; path: string; label: string; folder: string
   kind: 'user' | 'group' | 'everyone'; name: string; access: 'read' | 'write'; createdAt: string
@@ -1076,6 +1087,11 @@ export const api = {
   spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
+  /** The people and groups of the cluster a share is on, listed there as
+   *  the viewer: by a space's library id, or a cluster's name for a space
+   *  not made yet. */
+  shareNames: (by: { library: string } | { cluster: string }) =>
+    sendJson<ShareNames>('GET', `/api/user-libraries/share-names?${'library' in by ? `library=${encodeURIComponent(by.library)}` : `cluster=${encodeURIComponent(by.cluster)}`}`),
   spaceShares: (id: string) =>
     sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`),
   addShare: (id: string, body: { path: string; kind: FolderShare['kind']; name?: string; access: FolderShare['access'] }) =>

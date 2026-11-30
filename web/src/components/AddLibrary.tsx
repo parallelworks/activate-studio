@@ -18,6 +18,7 @@ import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
 import { NeedsActivate } from './NeedsActivate'
 import { PwBucketForm } from './PwBucketForm'
 import { PlatformSignInPanel } from './PlatformSignInPanel'
+import { ShareNameField } from './ShareNameField'
 import { SharedWithMe } from './SharedWithMe'
 import { PwBlocked } from './SshLibraryForm'
 import { SystemChip } from './SystemChip'
@@ -530,8 +531,8 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                   <div className="lib-review-row">
                     <SegmentedControl size="sm" label="Shared with" value={shownKind} onValueChange={setKind} options={kinds.map(k => ({ value: k, label: KIND_LABEL[k] }))} />
                     {shownKind !== 'everyone' && (
-                      <Input size="sm" mono spellCheck={false} autoComplete="off" aria-label={shownKind === 'user' ? `Account on ${place}` : 'Group'} value={account}
-                        placeholder={shownKind === 'user' ? 'their account' : 'a group you are in'} onChange={e => setAccount(e.target.value)} />
+                      <ShareNameField bare size="sm" by={cluster ? { cluster } : null} kind={shownKind} value={account} onChange={setAccount}
+                        label={shownKind === 'user' ? `Account on ${place}` : 'Group'} />
                     )}
                   </div>
                 </Field>

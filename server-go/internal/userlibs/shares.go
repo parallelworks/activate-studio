@@ -77,6 +77,8 @@ type shareStore struct {
 	sharesCacheStamp string
 	idents           map[string]clusterIdent
 	looks            map[string]*shareLook
+	// shareNames is each cluster's names to share with (sharenames.go).
+	shareNames shareNameCache
 }
 
 type clusterIdent struct {

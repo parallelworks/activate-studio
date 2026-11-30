@@ -164,7 +164,7 @@ In **Add a library…** (Preview), choose the bucket from the same list as the c
 
 ### Share a folder
 
-Right-click a folder you own in My library or a library of yours on a cluster, then **Share…**. Choose **A person**, **A group** you are in, or **Every account**; a person is named by their account on the cluster. Choose **Read** or **Read and write** (everyone only reads) and click **Share**. The Studio sets the access as you with the cluster's own permissions. **Stop sharing**, in the same dialog, takes it back.
+Right-click a folder you own in My library or a library of yours on a cluster, then **Share…**. Choose **A person**, **A group**, or **Every account**. The name field lists the people and groups of the cluster the folder is on, as your account there sees them, with your own groups first; type to narrow it, or type any name it does not list. Where the cluster does not list its accounts, the field says so and takes a typed name. Choose **Read** or **Read and write** (everyone only reads) and click **Share**. The Studio sets the access as you with the cluster's own permissions. **Stop sharing**, in the same dialog, takes it back.
 
 The people you share with, by name or through a group, get a notice with **Add to my libraries**, and find it in **Add a library…**, once they choose the same cluster, under **Shared with me**. The notice shows once they sign in with ACTIVATE, and goes if you stop sharing. A folder shared with every account sends none. On a host over ssh **Share…** is not offered. Details are in `docs/MULTI-USER.md`.
 

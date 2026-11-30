@@ -663,6 +663,9 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		}
 		return o, nil
 	}))
+	mux.HandleFunc("GET "+base+"/share-names", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.shareNamesFor(r, w)
+	}))
 	mux.HandleFunc("GET "+base+"/{id}/shares", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return m.listShares(w, r.PathValue("id"))
 	}))

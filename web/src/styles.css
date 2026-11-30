@@ -3878,3 +3878,8 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .lib-name-edit { display: inline-flex; flex-direction: column; gap: 4px; width: min(100%, 18rem); vertical-align: middle; font-size: 14px; font-weight: 400; }
 .lib-name-note { font-size: 12px; }
 .rename-note { margin: 8px 0 0; font-size: 12px; }
+
+/* The account or group a share names (ShareNameField), beside its kind in
+   Add a library's review row; a note under it says when names are typed. */
+.share-name-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 14rem; }
+.share-name-note { font-size: 12px; }
