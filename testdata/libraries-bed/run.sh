@@ -2,9 +2,11 @@
 # Runs the libraries matrix (matrix.py) against a Linux build of the Studio
 # in the bed (Dockerfile): see README.md.
 #
-# Usage: testdata/libraries-bed/run.sh PAYLOAD [PHASE ...]
+# Usage: testdata/libraries-bed/run.sh PAYLOAD|RELEASE [PHASE ...]
 #   PAYLOAD  an unpacked Linux build: the activate-studio folder of
 #            activate-studio-linux-x86_64.tar.gz
+#   RELEASE  a release's tag (v1.209.1): its Linux build is downloaded with
+#            gh and checked against its .sha256 first
 # Environment:
 #   SERVER=FILE   a studio-server to run in place of the payload's (a build
 #                 of the branch under test: CGO_ENABLED=0 go build ./cmd/studio-server)
@@ -15,8 +17,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-[ $# -ge 1 ] && [ -x "$1/app/bin/studio-server" ] || { echo "usage: $0 PAYLOAD [PHASE ...] (PAYLOAD holds app/bin/studio-server)" >&2; exit 2; }
-payload="$(cd "$1" && pwd)"; shift
+[ $# -ge 1 ] || { echo "usage: $0 PAYLOAD|RELEASE [PHASE ...]" >&2; exit 2; }
 PORT="${PORT:-7790}"; BED="${BED:-studio-libbed}"
 work="$(mktemp -d)"
 cleanup() {
@@ -24,6 +25,17 @@ cleanup() {
   docker rm -f "$BED" >/dev/null 2>&1 || true; rm -rf "$work"
 }
 trap cleanup EXIT
+
+if [[ "$1" =~ ^v[0-9]+\.[0-9]+ ]]; then
+  echo "== the Linux build of $1"
+  mkdir -p "$work/dl" "$work/payload"
+  gh release download "$1" -R "${STUDIO_RELEASE_REPO:-parallelworks/activate-studio}" -D "$work/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
+  (cd "$work/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256 >/dev/null) || { echo "$1: the tarball does not match its .sha256" >&2; exit 1; }
+  tar -xzf "$work/dl/activate-studio-linux-x86_64.tar.gz" -C "$work/payload"
+  set -- "$work/payload/activate-studio" "${@:2}"
+fi
+[ -x "$1/app/bin/studio-server" ] || { echo "$1 holds no app/bin/studio-server" >&2; exit 2; }
+payload="$(cd "$1" && pwd)"; shift
 
 echo "== the platform stand-in"
 (cd "$root/server-go" && CGO_ENABLED=0 go build -o "$work/stand/pw-stand" ./cmd/pw-stand)
