@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Button, Popover, PopoverClose } from '@parallelworks/ui'
+import { Button, Popover, PopoverClose, Radio, RadioGroup } from '@parallelworks/ui'
 
-/** Where a chat is saved, as GET and POST /api/chat/conversations/{id}/save give it. */
+/** A place a chat is saved, as GET and POST /api/chat/conversations/{id}/save give it. */
 export interface ChatDest {
   library: string
   label: string
@@ -11,13 +11,27 @@ export interface ChatDest {
   space: boolean
   /** The main library of a Studio others sign in to. */
   shared: boolean
+  /** Who can read the copy there, in a sentence; "" where it is the person's alone on a Studio of one. */
+  readers?: string
+  /** Saving again replaces the copy there; false where the person may only add files. */
+  replaces?: boolean
 }
 
-async function call(id: string, method: 'GET' | 'POST'): Promise<ChatDest> {
-  const r = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/save`, { method })
+/** The routes' answer: the place chosen (or the default) and every place the person may choose. */
+export interface ChatSave extends ChatDest {
+  choices?: ChatDest[]
+}
+
+async function call(id: string, method: 'GET' | 'POST', library?: string): Promise<ChatSave> {
+  const init: RequestInit = { method }
+  if (method === 'POST' && library) {
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify({ library })
+  }
+  const r = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/save`, init)
   const body = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(typeof body?.error === 'string' ? body.error : `the Studio answered ${r.status}`)
-  return body as ChatDest
+  return body as ChatSave
 }
 
 /** A message as one sentence, ending with one period. */
@@ -25,21 +39,31 @@ const sentence = (m: string) => m.replace(/[.\s]*$/, '.')
 
 /** Who can read the saved copy, in a sentence. */
 export function readersNote(d: ChatDest): string {
+  if (d.readers !== undefined) return d.readers
   if (d.space) return 'Only you can read it there.'
   if (d.shared) return 'Everyone who uses this Studio can read it there.'
   return ''
 }
 
+/** What saving again does there, in a sentence. */
+export function againNote(d: ChatDest): string {
+  return d.replaces === false
+    ? 'A copy saved there before stays; only an administrator can replace it.'
+    : 'Saving again replaces the copy.'
+}
+
 /**
  * Save to library: chats are not added to a library on their own, so this
- * saves a copy of the open one as Markdown in chat-sessions/ of the
- * person's own space, or of the main library when they have none. The
- * popover says where before anything is written. Saving again replaces
- * the copy.
+ * saves a copy of the open one as Markdown in chat-sessions/ of a library
+ * the person chooses: their own library by default, the shared main
+ * library (which everyone who uses the Studio can read), or another they
+ * may write in. The popover says where, and who can read it there, before
+ * anything is written.
  */
 export function SaveChatButton({ conversationId }: { conversationId: string }) {
   const [open, setOpen] = useState(false)
-  const [dest, setDest] = useState<ChatDest | null>(null)
+  const [where, setWhere] = useState<ChatSave | null>(null)
+  const [choice, setChoice] = useState('')
   const [saved, setSaved] = useState<ChatDest | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,17 +71,21 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
   useEffect(() => {
     if (!open) return
     let live = true
-    setDest(null); setSaved(null); setError('')
+    setWhere(null); setSaved(null); setError('')
     call(conversationId, 'GET')
-      .then(d => { if (live) setDest(d) })
+      .then(d => { if (live) { setWhere(d); setChoice(d.library) } })
       .catch(e => { if (live) setError(`Cannot save this chat: ${sentence((e as Error).message)}`) })
     return () => { live = false }
   }, [open, conversationId])
 
+  const choices = where ? (where.choices?.length ? where.choices : [where]) : []
+  const dest = choices.find(d => d.library === choice) ?? choices[0] ?? null
+
   const save = async () => {
+    if (!dest) return
     setBusy(true); setError('')
     try {
-      setSaved(await call(conversationId, 'POST'))
+      setSaved(await call(conversationId, 'POST', dest.library))
     } catch (e) {
       setError(`Not saved: ${sentence((e as Error).message)}`)
     } finally {
@@ -85,8 +113,21 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
           <p>Saved to {saved.label} as <code>{saved.path}</code>. {readersNote(saved)}</p>
         ) : dest ? (
           <>
-            <p>Saves a copy of this chat to {dest.label} as <code>{dest.path}</code>. {readersNote(dest)}</p>
-            <p className="muted">Chats are not added to a library unless you save them. Saving again replaces the copy.</p>
+            {choices.length > 1 && (
+              <RadioGroup className="save-chat-places" aria-label="Save to" value={dest.library} onValueChange={v => setChoice(String(v))}>
+                {choices.map(d => (
+                  <label key={d.library} className="save-chat-place">
+                    <Radio value={d.library} aria-label={d.label} />
+                    <span>
+                      <span className="save-chat-place-name">{d.label}</span>
+                      {readersNote(d) && <span className="save-chat-place-note muted">{readersNote(d)}</span>}
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+            )}
+            <p>Saves a copy of this chat to {dest.label} as <code>{dest.path}</code>.{choices.length > 1 ? '' : ` ${readersNote(dest)}`}</p>
+            <p className="muted">Chats are not added to a library unless you save them. {againNote(dest)}</p>
           </>
         ) : !error ? <p className="muted">Finding where it goes…</p> : null}
         {error && <p role="alert">{error}</p>}
