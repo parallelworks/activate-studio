@@ -386,13 +386,47 @@ func PlatformMachine(r *http.Request, p *platform.Platform, machineID string) (*
 	if err := fetch(r, p, "/api/code/sessions", &body); err != nil {
 		return nil, err
 	}
+	var ms []*jsonv.Object
 	for _, raw := range body.Machines {
 		v, err := jsonv.Decode(raw)
-		if o := jsonv.Obj(v); err == nil && o != nil && jsonv.String(jsonv.Path(o, "id")) == machineID {
+		if o := jsonv.Obj(v); err == nil && o != nil {
+			ms = append(ms, o)
+		}
+	}
+	// A computer that is a resource's host is named as the resource, and a
+	// resource with such a computer is that computer (MergeTwins), for a
+	// chat that started on the resource before as for a new one.
+	merged, alias := MergeTwins(ms)
+	want := machineID
+	if to := alias[machineID]; to != "" {
+		want = to
+	}
+	for _, o := range merged {
+		if jsonv.String(jsonv.Path(o, "id")) == want {
 			return o, nil
 		}
 	}
 	return nil, platform.KbError(404, "The platform does not list that machine as yours.")
+}
+
+// MergedListing is PlatformListing with each resource whose host has a pw
+// code daemon of its own listed once, as that daemon's machine
+// (MergeTwins), and its sessions under that machine's id. alias maps each
+// such resource's id to the machine it is listed as.
+func MergedListing(r *http.Request, p *platform.Platform) (machines, sessions []*jsonv.Object, alias map[string]string, err error) {
+	ms, ss, err := PlatformListing(r, p)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	machines, alias = MergeTwins(ms)
+	for _, s := range ss {
+		if to := alias[jsonv.String(jsonv.Path(s, "machineId"))]; to != "" {
+			s = s.Clone()
+			s.Set("machineId", to)
+		}
+		sessions = append(sessions, s)
+	}
+	return machines, sessions, alias, nil
 }
 
 // PlatformListing is the viewer's machines and sessions as the platform

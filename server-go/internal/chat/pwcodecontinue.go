@@ -312,7 +312,7 @@ func continueConfirm(status, liveHost string) string {
 		if liveHost != "" {
 			where = liveHost
 		}
-		return "This session is open on " + where + ". Continuing it here takes it over from there. " + base
+		return "This session is open in another pw code on " + where + ", and pw code lets only one run it at a time: the chat can drive it once that one lets it go (pw code daemon status there shows it, pw code daemon stop closes it). " + base
 	case "running":
 		return "This session is working on a reply now. The chat follows from your next message. " + base
 	case "awaiting_approval":
@@ -418,6 +418,9 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		// The session is loaded into this daemon, which takes it from a
 		// daemon on another host that had it open.
 		if _, err := pwcode.AttachSession(ctx, here.client, in.Session); err != nil {
+			if status == "live_elsewhere" {
+				return pwErr(409, heldWhy(liveHost))
+			}
 			return pwErr(502, "pw code did not open the session here: "+apiMessage(err))
 		}
 		model := jsonv.String(jsonv.Path(d, "model"))
@@ -480,11 +483,24 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, "The pw code session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
 	}
+	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	if t.relay {
+		// Open in the pw code on its host's own computer: the chat moves
+		// there. Open elsewhere: the message would not reach it.
+		if c := m.chatOfLink(r, l); c != nil {
+			if nt, moved := m.followHolder(r, c, status, liveHost); moved {
+				*t = *nt
+				*l = *c.PWCode
+				return nil
+			}
+		}
+		if status == "live_elsewhere" {
+			return pwErr(409, heldWhy(liveHost))
+		}
 		return nil
 	}
-	if jsonv.String(jsonv.Path(d, "status")) == "live_elsewhere" {
-		return pwErr(409, "The pw code session this chat continues is now open on "+firstNonEmpty(jsonv.String(jsonv.Path(d, "liveHost")), "another machine")+". Continue it again from the Code page to take it back.")
+	if status == "live_elsewhere" {
+		return pwErr(409, heldWhy(liveHost))
 	}
 	if _, err := pwcode.SessionMCP(ctx, t.client, l.Session); err != nil {
 		var de *pwcode.DaemonError

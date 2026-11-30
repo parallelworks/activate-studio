@@ -4,6 +4,7 @@ import type { ChatLink } from './useChatLink'
 import { StudioToolsSetup } from '../components/StudioToolsSetup'
 import { autoSetupWaits } from '../components/studioTools'
 import { MachineLabel } from '../components/MachineLabel'
+import { PWCodeHeldNote } from './HeldNote'
 
 const SEEN = 'ade-pwcode-tools-note-seen'
 
@@ -27,6 +28,13 @@ function markSeen(conversationId: string): void {
  * Studio, until ACTIVATE can give them to the session itself.
  */
 export function PWCodeToolsNote({ conversationId, link }: { conversationId: string; link: ChatLink }) {
+  return <>
+    <PWCodeHeldNote link={link} />
+    <ToolsLine conversationId={conversationId} link={link} />
+  </>
+}
+
+function ToolsLine({ conversationId, link }: { conversationId: string; link: ChatLink }) {
   const [hidden, setHidden] = useState(() => !!link.relay && seen(conversationId))
   // The chat whose setup card is open.
   const [open, setOpen] = useState(() => (autoSetupWaits(conversationId) ? conversationId : ''))

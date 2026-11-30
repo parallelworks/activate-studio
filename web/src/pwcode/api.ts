@@ -65,6 +65,18 @@ pwClient.use({
   },
 })
 
+// A relayed chat whose session another pw code had open on its host moved
+// to that pw code as the view read it (server-go chat/pwcodehost.go): the
+// chat reads its link again, and its view follows the machine it is on now.
+pwClient.use({
+  onResponse({ request, response }) {
+    const moved = response.headers.get('X-Studio-Chat-Moved')
+    const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
+    if (moved && session) window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: moved, session: decodeURIComponent(session) } }))
+    return undefined
+  },
+})
+
 /** The Studio's address for a feed the package names by its platform path. */
 export function feedURL(path: string, origin = location.origin): string {
   return origin.replace(/^http/, 'ws') + '/api/pwcode-feed' + path.replace(/^\/ws\/code/, '')
