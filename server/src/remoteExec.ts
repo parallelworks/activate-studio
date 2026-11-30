@@ -477,7 +477,7 @@ export function bootstrapCommand(site: string): string {
 // By the key's account and the site: it is an account's login that runs
 // only gufi_query (a forced command), so one person's mark is not another's.
 const directSites = new Set<string>()
-const directId = (site: string, key: string) => `${(key || "").slice(-16)}|${site}`
+const directId = (site: string, key: string) => `${(key || '').slice(-16)}|${site}`
 export function setDirect(site: string, key: string, on: boolean): void { if (on) directSites.add(directId(site, key)); else directSites.delete(directId(site, key)) }
 export function isDirect(site: string, key: string): boolean { return directSites.has(directId(site, key)) }
 
