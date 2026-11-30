@@ -25,8 +25,13 @@ func TestHomeSiteNames(t *testing.T) {
 		{"team-cluster", "pw://olivia/team-cluster", true},
 		{"pw://olivia/team-cluster", "pw://olivia/team-cluster", true},
 		{"cluster-b", "cluster-b", true},
-		{"pw://eve/team-cluster", "", false},
-		{"pw://eve/cluster-b", "", false},
+		// Someone else's cluster by its full name, as one shared with the
+		// person is reached; pw ssh decides whether they may.
+		{"pw://eve/team-cluster", "pw://eve/team-cluster", true},
+		{"pw://eve/cluster-b", "pw://eve/cluster-b", true},
+		{"pw://-oProxyCommand=x/b", "", false},
+		{"pw://eve/b/c", "", false},
+		{"pw://eve/", "", false},
 		{"-oProxyCommand=x", "", false},
 		{"", "", false},
 	} {

@@ -576,7 +576,9 @@ esac
 		map[string]any{"name": "beta", "label": "Beta", "status": "off", "running": false, "type": "aws-slurm"},
 	}, "systems")
 	b, _ := os.ReadFile(log)
-	eq(t, strings.TrimSpace(string(b)), "cli-key clusters ls -o json --platform-host platform.test", "the CLI's arguments")
+	// whoami names the key's own account, so another's cluster is listed
+	// by its full name.
+	eq(t, strings.TrimSpace(string(b)), "cli-key clusters ls -o json --platform-host platform.test\ncli-key auth whoami --platform-host platform.test", "the CLI's arguments")
 
 	write(t, fail, "")
 	s = h.do(http.MethodGet, "/api/user-libraries/pw/systems", nil).Body

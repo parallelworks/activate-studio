@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -15,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // The pw CLI, for the index workflow and the list of systems.
@@ -275,6 +277,40 @@ func clusterOwner(r *jsonv.Object) string {
 	return ""
 }
 
+// accounts is the platform account each key acts as (pw auth whoami), by
+// the key's id, kept for a while.
+var accounts sync.Map
+
+type accountSeen struct {
+	name string
+	at   time.Time
+}
+
+// accountOf is the account key acts as on the platform, "" when the CLI
+// does not say.
+func (m *Module) accountOf(ctx context.Context, key string) string {
+	id := remote.KeyID(key)
+	if v, ok := accounts.Load(id); ok && time.Since(v.(accountSeen).at) < 10*time.Minute {
+		return v.(accountSeen).name
+	}
+	out, err := m.pw(ctx, []string{"auth", "whoami"}, key, 30*time.Second)
+	if err != nil {
+		return ""
+	}
+	name := ""
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			name = l
+			break
+		}
+	}
+	if !platformUserRe.MatchString(name) {
+		return ""
+	}
+	accounts.Store(id, accountSeen{name, time.Now()})
+	return name
+}
+
 // listPwSystems is the viewer's systems on the platform, with their own
 // key, running ones first. Names pw ssh cannot take are left out.
 func (m *Module) listPwSystems(ctx context.Context, w who) ([]any, error) {
@@ -290,6 +326,7 @@ func (m *Module) listPwSystems(ctx context.Context, w who) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	self := m.accountOf(ctx, key)
 	rows := jsonv.Arr(doc)
 	if rows == nil {
 		rows = jsonv.Arr(get(jsonv.Obj(doc), "clusters"))
@@ -325,7 +362,14 @@ func (m *Module) listPwSystems(ctx context.Context, w who) ([]any, error) {
 				looks.Set(k, v)
 			}
 		}
-		list = append(list, system{name, lbl, status, typ, clusterOwner(r), status == "active", looks})
+		owner := clusterOwner(r)
+		if owner != "" && self != "" && !strings.EqualFold(owner, self) && !sameSite(name, "pw://"+owner+"/"+name) {
+			// Someone else's, shared with the person: pw ssh finds it
+			// only by its full name. (The Studio's own cluster is found
+			// by either.)
+			name = "pw://" + owner + "/" + name
+		}
+		list = append(list, system{name, lbl, status, typ, owner, status == "active", looks})
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		if list[i].running != list[j].running {

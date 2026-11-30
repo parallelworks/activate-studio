@@ -684,8 +684,12 @@ func pwAdvice(message, cluster string) string {
 	if why := homeNotShared(cluster, said); why != "" {
 		return why
 	}
+	owner, _, full := fullCluster(cluster)
 	cluster = remote.ShortName(cluster)
 	said = strings.Replace(said, cluster+": ", "", 1)
+	if full && regexp.MustCompile(`(?i)not found|no such (?:cluster|resource)|could not find`).MatchString(said) {
+		return fmt.Sprintf("%s belongs to %s on ACTIVATE, and it is not shared with your account or not running. Ask %s to share %s with you on ACTIVATE and start it, or choose another.", cluster, owner, owner, cluster)
+	}
 	switch {
 	case strings.Contains(said, "ENOENT"):
 		return "The pw CLI is not installed on the machine the Studio runs on."
