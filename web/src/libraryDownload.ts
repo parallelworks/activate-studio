@@ -115,21 +115,63 @@ export async function downloadPath(path: string, isDir: boolean, shown = path, o
     return
   }
   const url = `${api.downloadUrl(path)}&folder=1`
-  let zip: FolderZip
-  try {
-    const res = await fetch(`${url}&check=1`)
-    const body = await res.json().catch(() => null) as (FolderZip & { error?: string }) | null
-    if (!res.ok || !body) throw new Error(body?.error ?? `the Studio answered ${res.status}`)
-    zip = body
-  } catch (e) {
-    toast.error(`Could not download ${name}: ${(e as Error).message}`)
-    return
-  }
+  const zip = await listed(name, () => fetch(`${url}&check=1`), opts)
+  if (!zip) return
   if (!zip.files) {
     toast.error(`${name} has no files to download.`)
     return
   }
   saveFromStudio(url, zip.name)
+  toast.success(zipNotice(zip))
+}
+
+/** What the Studio said a download would hold, or null after a notice of
+ *  why it will not: one over the size limit (413) offers Transfers. */
+async function listed<T extends FolderZip>(name: string, ask: () => Promise<Response>, opts: SaveOptions): Promise<T | null> {
+  let res: Response
+  try {
+    res = await ask()
+  } catch (e) {
+    toast.error(`Could not download ${name}: ${(e as Error).message}`)
+    return null
+  }
+  if (!res.ok) {
+    const copy = res.status === 413 ? opts.copyWithTransfers : undefined
+    const text = `Could not download ${name}: ${await refusal(res)}`
+    if (copy) toast.error(text, { action: { label: 'Copy with Transfers', onClick: copy }, timeout: false })
+    else toast.error(text)
+    return null
+  }
+  const body = await res.json().catch(() => null) as T | null
+  if (!body) toast.error(`Could not download ${name}: the Studio's answer could not be read`)
+  return body
+}
+
+/** What a download of picked items holds: an id to download the zip by,
+ *  or, for one file alone, file, which downloads as itself. */
+interface PickedZip extends FolderZip { id?: string; file?: boolean }
+
+/**
+ * Downloads what is picked in the Library: one file as itself, anything
+ * else (a folder, or several items) as one zip the Studio streams, after
+ * it has said what the zip holds. The Studio reads each item as the person
+ * reads it, and refuses a zip over its limits, which offers Transfers.
+ */
+export async function downloadItems(paths: string[], shown: (path: string) => string, opts: SaveOptions = {}): Promise<void> {
+  if (!paths.length) return
+  const one = shown(paths[0]).split('/').filter(Boolean).pop() || 'library'
+  const name = paths.length === 1 ? one : `${paths.length} items`
+  const zip = await listed<PickedZip>(name, () => api.listDownload(paths), opts)
+  if (!zip) return
+  if (zip.file) {
+    await saveChecked(api.downloadUrl(paths[0]), one, opts)
+    return
+  }
+  if (!zip.files || !zip.id) {
+    toast.error(paths.length === 1 ? `${name} has no files to download.` : 'The items picked have no files to download.')
+    return
+  }
+  saveFromStudio(`/api/kb/download-items/${encodeURIComponent(zip.id)}`, zip.name)
   toast.success(zipNotice(zip))
 }
 

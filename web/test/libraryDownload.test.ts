@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as ui from '@parallelworks/ui'
-import { downloadPath, guardApiLinks, IN_PAGE_MAX, saveChecked, zipNotice } from '../src/libraryDownload'
+import { downloadItems, downloadPath, guardApiLinks, IN_PAGE_MAX, saveChecked, zipNotice } from '../src/libraryDownload'
 
 let success: ReturnType<typeof vi.spyOn>
 let error: ReturnType<typeof vi.spyOn>
@@ -138,5 +138,56 @@ describe('a link to the Studio\'s API, followed in the app', () => {
     taken.addEventListener('click', e => e.preventDefault())
     press(taken)
     expect(f).not.toHaveBeenCalled()
+  })
+})
+
+describe('Download of what is picked in the Library', () => {
+  const shown = (p: string) => p
+
+  it('lists several items once, then downloads their zip by the id the Studio gave', async () => {
+    const f = answer(200, { id: 'abc123', name: 'reports.zip', files: 3, bytes: 2048 })
+    await downloadItems(['reports/plan.md', 'reports/q1'], shown)
+    expect(f).toHaveBeenCalledTimes(1)
+    const [url, init] = f.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/kb/download-items')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ paths: ['reports/plan.md', 'reports/q1'] })
+    expect(clicked).toEqual([{ href: '/api/kb/download-items/abc123', download: 'reports.zip' }])
+    expect(success).toHaveBeenCalledWith('Downloading reports.zip: 3 files, 2 KB.')
+  })
+
+  it('downloads one file picked alone as itself', async () => {
+    const f = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ file: true, name: 'plan.md', files: 1, bytes: 6 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response('# Plan', { status: 200, headers: { 'Content-Length': '6' } }))
+    await downloadItems(['reports/plan.md'], shown)
+    expect(String(f.mock.calls[1]![0])).toBe('/api/kb/download?path=reports%2Fplan.md')
+    expect(clicked).toEqual([{ href: 'blob:studio/1', download: 'plan.md' }])
+  })
+
+  it('says plainly when the items are too large together, and offers Transfers', async () => {
+    answer(413, { error: 'these items are over 50000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time' })
+    const copy = vi.fn()
+    await downloadItems(['a', 'b'], shown, { copyWithTransfers: copy })
+    expect(clicked).toEqual([])
+    const [text, options] = error.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]
+    expect(text).toBe('Could not download 2 items: these items are over 50000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time')
+    options.action.onClick()
+    expect(copy).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Transfers for a folder too large to zip', async () => {
+    answer(413, { error: 'this folder is over 50000 files or 8 GB, too large to download as a zip' })
+    const copy = vi.fn()
+    await downloadPath('archive', true, 'archive', { copyWithTransfers: copy })
+    const [, options] = error.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]
+    expect(options.action.label).toBe('Copy with Transfers')
+  })
+
+  it('saves nothing for picked folders with no files', async () => {
+    answer(200, { id: 'x', name: 'empty.zip', files: 0, bytes: 0 })
+    await downloadItems(['empty', 'empty2'], shown)
+    expect(clicked).toEqual([])
+    expect(error).toHaveBeenCalledWith('The items picked have no files to download.')
   })
 })

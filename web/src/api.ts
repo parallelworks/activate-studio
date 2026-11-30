@@ -764,6 +764,13 @@ export const api = {
   tree: (path: string, hidden = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
   file: (path: string) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`),
   downloadUrl: (path: string) => withLibrary(`/api/kb/download?path=${encodeURIComponent(path)}`),
+  /** Lists several picked items for one download (POST
+   *  /api/kb/download-items); the answer is read by libraryDownload.ts. */
+  listDownload: (paths: string[]) => fetch('/api/kb/download-items', {
+    method: 'POST',
+    headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
+    body: JSON.stringify(withLib({ paths })),
+  }),
   rawUrl: (path: string, version?: number) => withLibrary(`/api/kb/raw?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ''}`),
   pdfUrl: (path: string) => withLibrary(`/api/kb/pdf?path=${encodeURIComponent(path)}`),
   deleteFiles: async (paths: string[]) => {

@@ -37,6 +37,8 @@ type Module struct {
 	Jobs     *Jobs
 	// Fetch is the client /api/kb/upload-url fetches with.
 	Fetch *http.Client
+	// sel holds selections listed for a download (selectionzip.go).
+	sel selections
 
 	// Links is the IDs Copy link gives, and Audit who made and opened them.
 	Links *links.Store
@@ -145,6 +147,8 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/text", m.openText)
 	h("PUT /api/kb/text", m.saveText)
 	h("GET /api/kb/download", m.download)
+	h("POST /api/kb/download-items", m.downloadItems)
+	h("GET /api/kb/download-items/{id}", m.downloadSelection)
 	h("GET /api/kb/raw", m.raw)
 	h("GET /api/kb/html", m.html)
 	h("GET /api/kb/pdf", m.pdf)
