@@ -60,6 +60,10 @@ type Location struct {
 	// ReadOnly is why a reachable library is read only for transfers
 	// (also in Detail); "" otherwise.
 	ReadOnly string `json:"readOnly,omitempty"`
+	// AddOnly: a writable library that takes new files only: a transfer
+	// copies into it but writes over nothing there and moves nothing out
+	// (the main library for a signed-in person who may add to it).
+	AddOnly bool `json:"addOnly,omitempty"`
 	// Suggest is what Studio knows of where a library's files are, so the
 	// page and the assistant can offer to save a location for them. It is
 	// set with sign-in off for a library whose files Studio cannot reach

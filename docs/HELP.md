@@ -197,6 +197,8 @@ The people you share with, by name or through a group, get a notice with **Add t
 
 ### Your libraries in Settings
 
+On a Studio people sign in to, **Settings**, **Indexing**, **Libraries** also has **Who may add files** to the main library, for its administrators to set: **Everyone who signs in** (the default) or **Administrators only**. Files a person adds are written by the Studio's account and everyone who signs in can read them.
+
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, and the action that keeps its index current (**Update index**, **Rebuild**, **List again**, **Check** or **Refresh**). **Delete index** and **Remove** are under **More** (**⋯**) and ask first.
 
 - **Originals via**, on a library whose files are not on the host that holds its index, names another host over ssh that has them. The viewer, download and **read_original** then try both.
@@ -258,7 +260,7 @@ Search by name works first, then text, then meaning in the background; the line 
 
 ## Adding material
 
-Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, add to My library or your other libraries unless you administer it. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
+Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, you can add new files and folders to the main library unless its administrators keep that to themselves: what you add is written by the Studio's own account, everyone who uses the Studio can read it, and a name already taken there is refused, never replaced. Renaming, moving, deleting, labelling and editing what is in the main library stay with its administrators, so keep files you will change in My library. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
 
 # Organize and analyze
 

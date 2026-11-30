@@ -61,6 +61,12 @@ export function libraryReadOnlyWhy(libraries: PublicLibrary[] | undefined, id: s
   return libraries?.find(l => l.id === id)?.readOnlyWhy || null
 }
 
+/** Whether the viewer may only add new files and folders to a library
+ *  (the main library on a shared Studio, where everyone may add). */
+export function libraryAddOnly(libraries: PublicLibrary[] | undefined, id: string): boolean {
+  return !!libraries?.find(l => l.id === id)?.addOnly
+}
+
 /** Whether the library currently selected may be written to. */
 export function libraryWritable(libraries: PublicLibrary[] | undefined, id: string): boolean {
   if (id === ALL_LIBRARIES) return false

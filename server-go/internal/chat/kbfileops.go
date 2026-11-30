@@ -91,6 +91,26 @@ func mainLibraryWritable(r *http.Request) error {
 	return nil
 }
 
+// mainLibraryAddable is mainLibraryWritable for a call that only adds new
+// files or folders to the main library (a copy): a person who may only add
+// there is let through.
+func mainLibraryAddable(r *http.Request) error {
+	if kb.Default == nil {
+		return errNotHere
+	}
+	lib, ok, err := kb.Default.Libs.Get("")
+	if err != nil {
+		return &toolError{err.Error()}
+	}
+	if !ok {
+		return &toolError{"the main library is not set up here"}
+	}
+	if err := kb.RequireAddable(kb.ForRequest(r, lib)); err != nil {
+		return &toolError{err.Error()}
+	}
+	return nil
+}
+
 // folderArg is a destination folder: "", "/" and "." are the library's top.
 func folderArg(s string) string {
 	s = edgeSlashes.ReplaceAllString(jsTrim(s), "")
@@ -271,7 +291,7 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if err != nil {
 		return nil, err
 	}
-	if err := p.writable(); err != nil {
+	if err := p.addable(); err != nil {
 		return nil, err
 	}
 	rawDest, _ := args["dest"].(string)

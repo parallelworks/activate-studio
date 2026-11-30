@@ -45,6 +45,7 @@ var deploymentChanges = map[string]any{
 	"aiEnabled":            false,
 	"ragEndpointName":      "lab-model",
 	"chatEngine":           "studio",
+	"mainLibraryAdders":    "admins",
 	"bannerText":           "NOTICE",
 	"theme":                "dark",
 	"navWidth":             300,
@@ -342,5 +343,30 @@ func TestCustomToolsOnBySettingsDefault(t *testing.T) {
 	e := signedIn(t)
 	if r := e.doAs("boss", "GET", "/api/settings", nil); r.body["customToolsOff"] != nil {
 		t.Fatalf("customToolsOff: %v", r.body["customToolsOff"])
+	}
+}
+
+// Who adds files to the main library is everyone signed in until an
+// administrator says otherwise; only administrators change it, to one of
+// its two values.
+func TestWhoAddsToTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
+	e := signedIn(t)
+	eff := func() any {
+		return e.doAs("boss", "GET", "/api/settings", nil).body["effective"].(map[string]any)["mainLibraryAdders"]
+	}
+	if got := eff(); got != "everyone" {
+		t.Fatalf("default: %v", got)
+	}
+	if r := e.doAs("sam", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "admins"}); r.status != 403 {
+		t.Fatalf("sam: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "anyone"}); r.status != 400 {
+		t.Fatalf("an unknown value: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "admins"}); r.status != 200 || eff() != "admins" {
+		t.Fatalf("admins: %d %s %v", r.status, r.raw, eff())
+	}
+	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "everyone"}); r.status != 200 || eff() != "everyone" {
+		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
 	}
 }

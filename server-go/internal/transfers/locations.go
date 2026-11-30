@@ -70,7 +70,7 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 	if want(KindLibrary) && s.d.Libraries != nil {
 		for _, l := range s.d.Libraries(ctx, v) {
 			x := &loc{Location: Location{ID: KindLibrary + ":" + l.ID, Kind: KindLibrary, Label: l.Label,
-				Writable: l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
+				Writable: l.Writable && l.FS != nil, AddOnly: l.AddOnly && l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
 				fs: l.FS, libID: l.ID, refresh: l.Refresh, reindexed: l.Reindexed, space: l.Space}
 			if l.FS != nil {
 				x.Detail = l.FS.Where() + ", " + l.FS.Root()

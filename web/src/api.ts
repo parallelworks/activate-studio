@@ -26,6 +26,11 @@ export interface PublicLibrary {
    *  for a signed-in person on a shared Studio, where only its
    *  administrators change it (labels included). */
   readOnlyWhy?: string
+  /** The viewer may add new files and folders, though the library is
+   *  otherwise read only for them (readOnlyWhy says why): the main library
+   *  on a shared Studio, where Settings lets everyone who signs in add to
+   *  it. Nothing there is replaced. */
+  addOnly?: boolean
   pinned: boolean
   source: boolean
   caps: { index: boolean; fullText: boolean; vectors: boolean }

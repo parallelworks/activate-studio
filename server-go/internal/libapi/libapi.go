@@ -67,6 +67,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
+	kb.MainAdder = func(r *http.Request) (bool, string) {
+		_, add, why := mainlib.Access(a, r)
+		return add, why
+	}
 	// remote-stats.json keeps counts only for libraries that still exist:
 	// a removed library's entry goes with it, and entries left by earlier
 	// removals are dropped when the file is read.
@@ -356,13 +360,16 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 }
 
 // forRequest is l as the person in r may use it: the main library is read
-// only for a signed-in person who does not administer the Studio.
+// only for a signed-in person who does not administer the Studio, and
+// takes new files and folders from them (AddOnly) where Settings lets
+// everyone who signs in add to it.
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
 	if !l.Primary || !l.Writable || r == nil {
 		return l
 	}
-	if ok, why := mainlib.Request(s.a, r); !ok {
-		return libraries.ReadOnlyFor(l, why)
+	if write, add, why := mainlib.Access(s.a, r); !write {
+		l = libraries.ReadOnlyFor(l, why)
+		l.AddOnly = add
 	}
 	return l
 }

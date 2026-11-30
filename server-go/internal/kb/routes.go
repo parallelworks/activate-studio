@@ -898,6 +898,31 @@ func (m *Module) writableLib(r *http.Request, b body) error {
 	return RequireWritable(lib)
 }
 
+// addableLib is the library of a request that only adds new files or
+// folders, checked as RequireAddable checks it.
+func (m *Module) addableLib(r *http.Request, b body) (Library, error) {
+	lib, err := m.lib(r, b)
+	if err != nil {
+		return lib, err
+	}
+	return lib, RequireAddable(lib)
+}
+
+// addition is mutation for a request that only adds new files or folders:
+// a person who may only add to the library is let through, and fn is told
+// so (noReplace), so nothing there is written over.
+func (m *Module) addition(w http.ResponseWriter, r *http.Request, fn func(b body, noReplace bool) error) error {
+	b, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	lib, err := m.addableLib(r, b)
+	if err != nil {
+		return m.handled(w, r, err)
+	}
+	return fn(b, lib.AddOnly)
+}
+
 // mutation reads the body and checks the library is writable.
 func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body) error) error {
 	b, err := readBody(r)
@@ -950,7 +975,9 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	// A copy never writes over a file: it is named "<name> copy" where the
+	// name is taken, so a person who may only add to the library copies.
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1138,7 +1165,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 /* ---- uploads ---- */
 
 func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1161,14 +1188,15 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
-	if err := m.writableLib(r, body{}); err != nil {
+	lib, err := m.addableLib(r, body{})
+	if err != nil {
 		return m.handled(w, r, err)
 	}
 	dir := "uploads"
 	if v, ok := q(r, "dir"); ok {
 		dir = v
 	}
-	saved, rel, err := m.Files.Upload(r, dir)
+	saved, rel, err := m.Files.upload(r, dir, lib.AddOnly)
 	if err != nil {
 		return err
 	}
@@ -1192,7 +1220,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, noReplace bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1201,7 +1229,7 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 		if v, ok := b.str("dir"); ok {
 			dir = v
 		}
-		saved, rel, err := m.Files.FetchURL(r.Context(), u, dir, m.Fetch)
+		saved, rel, err := m.Files.fetchURL(r.Context(), u, dir, m.Fetch, noReplace)
 		if err != nil {
 			return err
 		}

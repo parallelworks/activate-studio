@@ -2,12 +2,16 @@
 // base at KB_ROOT, library id "kb").
 //
 // On a Studio without sign-in it is its one person's folder, and they may
-// write in it. On a Studio with sign-in it is read with the Studio's own
-// account by everyone, so it is read only for each person who signs in,
-// and only its administrators change it: the deployment's owner (PW_USER)
-// and the accounts STUDIO_ADMINS names. A request with no signed-in person
-// on such a Studio never writes. People keep their own writable libraries
-// (My library, and libraries they build on their systems), written as them.
+// write in it. On a Studio with sign-in it is written and read with the
+// Studio's own account for everyone, and only its administrators change
+// what is in it: the deployment's owner (PW_USER) and the accounts
+// STUDIO_ADMINS names. Everyone else who signs in may add new files and
+// folders to it, unless Settings (mainLibraryAdders) keeps that to its
+// administrators too: what they add is the Studio's, read by everyone
+// there, and they replace, rename, move, label, edit or remove nothing.
+// A request with no signed-in person on such a Studio never writes.
+// People keep their own writable libraries (My library, and libraries they
+// build on their systems), written as them.
 package mainlib
 
 import (
@@ -23,6 +27,11 @@ import (
 // ReadOnly is the reason a signed-in person who is not an administrator
 // is given for a refused write in the main library.
 const ReadOnly = "On a Studio with sign-in, the main library is read only: only its administrators change it. Use My library, or a library of your own on one of your remote computers, for your files."
+
+// AddsOnly is the reason a signed-in person who may add files to the main
+// library, but is not one of its administrators, is given for a refused
+// change to what is there.
+const AddsOnly = "On a Studio with sign-in, you can add files and folders to the main library; only its administrators replace, rename, move, label, edit or delete what is there."
 
 // Settings is the refusal of a change to how one of the deployment's
 // libraries is indexed (its depth or meaning) by a signed-in person who
@@ -91,6 +100,26 @@ func MayWrite(p Person) (bool, string) {
 	return false, ReadOnly
 }
 
+// Adders is who adds files to the main library on a Studio with sign-in
+// (Settings, mainLibraryAdders): "everyone" who signs in, or "admins".
+const (
+	AddersEveryone = "everyone"
+	AddersAdmins   = "admins"
+)
+
+// MayAdd says whether p may add new files and folders to the main library,
+// with adders as Settings has it, and why not. Whoever may change it may
+// add; otherwise a signed-in person may when adders is not "admins".
+func MayAdd(p Person, adders string) (bool, string) {
+	if ok, _ := MayWrite(p); ok {
+		return true, ""
+	}
+	if adders != AddersAdmins && (p.ID != "" || p.Username != "") {
+		return true, ""
+	}
+	return false, ReadOnly
+}
+
 // User is the person u on a Studio with sign-in on or off, as an agent
 // that acts for them later (a Fleet wake) knows them.
 func User(authEnabled bool, u *auth.User) Person {
@@ -133,4 +162,31 @@ func Of(a *app.App, r *http.Request) Person {
 // why not.
 func Request(a *app.App, r *http.Request) (bool, string) {
 	return MayWrite(Of(a, r))
+}
+
+// AddRequest says whether the person in r may add files and folders to the
+// main library, and why not.
+func AddRequest(a *app.App, r *http.Request) (bool, string) {
+	return MayAdd(Of(a, r), adders(a))
+}
+
+// Access is what the person in r may do in the main library: change it
+// (write), only add to it (add, with why the rest is refused in why), or
+// neither (why says so).
+func Access(a *app.App, r *http.Request) (write, add bool, why string) {
+	p := Of(a, r)
+	if ok, _ := MayWrite(p); ok {
+		return true, true, ""
+	}
+	if ok, _ := MayAdd(p, adders(a)); ok {
+		return false, true, AddsOnly
+	}
+	return false, false, ReadOnly
+}
+
+func adders(a *app.App) string {
+	if a == nil || a.Settings == nil {
+		return AddersEveryone
+	}
+	return a.Settings.Effective().MainLibraryAdders
 }

@@ -1,4 +1,4 @@
-import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyWhy, libraryWritable } from '../components/LibrarySwitch'
+import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
 import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts } from '../api'
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -225,6 +225,12 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // Why labels cannot be set at a path: the main library on a shared
   // Studio, read only for everyone but its administrators.
   const labelsLockedAt = (p: string): string | null => libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
+  // Whether new files and folders may go in at a path: where it is
+  // writable, and in the main library on a shared Studio where everyone
+  // who signs in may add to it (addOnly), though not change what is there.
+  const addableAt = (p: string) => writableAt(p) || (!(inAll && !p.replace(/^\/+/, '')) && libraryAddOnly(cfg.libraries, libraryAt(p)))
+  // Why nothing may be added at a path; null when it may.
+  const addWhyAt = (p: string): string | null => (addableAt(p) ? null : readOnlyAt(p))
   // A folder the viewer owns, which they can share: its library and
   // the folder within it ('' for all of it).
   const spaceAt = (p: string): { library: string; path: string } | null => {
@@ -284,7 +290,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     if (!paths.length || (inAll && !dir)) return 'none'
     const target = libOf(dir)
     if (paths.some(p => libOf(p) !== target)) {
-      const takes = xferInto ? xferInto.has(libraryLocation(target)) : writableAt(dir)
+      const takes = xferInto ? xferInto.has(libraryLocation(target)) : addableAt(dir)
       return canCopyOut && takes ? 'copy' : 'none'
     }
     if (!writableAt(dir) || paths.some(p => p === dir || dir.startsWith(`${p}/`))) return 'none'
@@ -468,9 +474,12 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     let hereAt = -1
     if (!isDir) items.push({ label: 'Open', onClick: () => onDisplay({ kind: 'file', target: path }) })
     const locked = readOnlyAt(path)
+    // New files and folders, and a copy pasted in, go where adding is
+    // allowed though changing is not (the main library for everyone).
+    const addLocked = isDir ? addWhyAt(path) : locked
     const libraryTop = inAll && !path.includes('/')
     if (isDir) {
-      items.push({ label: 'New folder', disabled: !!locked, disabledReason: locked ?? undefined, onClick: later(() => setNameDialog({ mode: 'mkdir', path, isDir, value: '', busy: false, error: '' })) })
+      items.push({ label: 'New folder', disabled: !!addLocked, disabledReason: addLocked ?? undefined, onClick: later(() => setNameDialog({ mode: 'mkdir', path, isDir, value: '', busy: false, error: '' })) })
       // The top of All libraries is no folder: a file needs a library.
       if (!inAll || path) items.push({ label: 'New file…', disabled: !!locked, disabledReason: locked ?? undefined, onClick: later(() => newFile(path)) })
     }
@@ -481,9 +490,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       // The choosers open from the click itself, which a browser requires.
       const choose = (input: RefObject<HTMLInputElement | null>) => () => { uploadDir.current = path; input.current?.click() }
       items.push(
-        { label: 'Upload files…', disabled: !!locked, disabledReason: locked ?? undefined, onClick: choose(filesInput) },
+        { label: 'Upload files…', disabled: !!addLocked, disabledReason: addLocked ?? undefined, onClick: choose(filesInput) },
         {
-          label: 'Upload a folder…', disabled: !!locked, disabledReason: locked ?? undefined,
+          label: 'Upload a folder…', disabled: !!addLocked, disabledReason: addLocked ?? undefined,
           // The Linux and Windows window's chooser cannot pick a folder, so
           // the window lists one itself.
           onClick: shellListsFolders()
@@ -532,7 +541,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     }
     if (isDir && clipboard?.paths.length) {
       const n = clipboard.paths.length
-      items.push({ label: `Paste ${n} ${n === 1 ? 'item' : 'items'}`, disabled: !!locked, disabledReason: locked ?? undefined, onClick: () => void pasteInto(path) })
+      const pasteLocked = clipboard.mode === 'copy' ? addLocked : locked
+      items.push({ label: `Paste ${n} ${n === 1 ? 'item' : 'items'}`, disabled: !!pasteLocked, disabledReason: pasteLocked ?? undefined, onClick: () => void pasteInto(path) })
     }
     if (path) {
       items.push({ label: 'Labels…', disabled: !!labelsLocked, disabledReason: labelsLocked ?? undefined, onClick: later(() => { setMultiSel(new Set([path])); setTagMenuOpen(true); setSelectMode(true) }) })
@@ -591,12 +601,12 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const text = await one.file.text().catch(() => '')
       const check = text.includes(LIST_FORMAT) ? await checkList(text).catch(() => null) : null
       if (check) {
-        setImporting({ dropped: { text, check, upload: writableAt(dir) ? () => void uploadItems(dir, files) : undefined } })
+        setImporting({ dropped: { text, check, upload: addableAt(dir) ? () => void uploadItems(dir, files) : undefined } })
         return
       }
     }
-    if (writableAt(dir)) await uploadItems(dir, files)
-  }, [libOffer.allowed, uploadItems, writableAt])
+    if (addableAt(dir)) await uploadItems(dir, files)
+  }, [libOffer.allowed, uploadItems, addableAt])
 
   const uploadTo = useCallback(async (dir: string, items: DataTransferItemList) => {
     await dropped(dir, await collectDropped(items))
@@ -611,8 +621,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('.tree-row[data-path]')
     const at = row?.dataset.path
     const dir = at === undefined ? targetDir : row?.classList.contains('dir') ? at : at.split('/').slice(0, -1).join('/')
-    if (writableAt(dir)) void uploadItems(dir, collectListed(files))
-  }), [targetDir, uploadItems, writableAt, dialogOpen])
+    if (addableAt(dir)) void uploadItems(dir, collectListed(files))
+  }), [targetDir, uploadItems, addableAt, dialogOpen])
 
   const selectedFile = display?.kind === 'file' ? display.target : null
   // The folder a link led to, until another row is chosen.
@@ -685,7 +695,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       className={`library${display ? ' has-open' : ''}${dropOver ? ' drop-over' : ''}`}
       onDragOver={e => { e.preventDefault(); setDropOver(true) }}
       onDragLeave={() => setDropOver(false)}
-      onDrop={e => { e.preventDefault(); setDropOver(false); if (writableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items) }}
+      onDrop={e => { e.preventDefault(); setDropOver(false); if (addableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items) }}
     >
       <div ref={cardRef} className="library-card card">
         {collapsed && (
@@ -723,7 +733,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   <LibraryAddMenu
                     onAddLibrary={libOffer.allowed ? () => setAddingLibrary(true) : undefined}
                     onImport={libOffer.allowed ? () => setImporting({ dropped: null }) : undefined}
-                    readOnly={inAll ? null : readOnlyAt('')}
+                    readOnly={inAll ? null : addWhyAt('')}
                     targetDir={targetDir}
                     onTargetDir={setTargetDir}
                     onNewFile={() => newFile(targetDir)}
@@ -782,12 +792,12 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                 selected={selectedFile}
                 reveal={revealed}
                 rootLabel={cfg.kbLabel}
-                emptyHint={writable
+                emptyHint={writable || addableAt('')
                   ? 'Nothing here yet. Add files with + Add, by dropping them here, or with Transfers.'
                   : 'Nothing here yet.'}
                 multiSelected={multiSel}
                 onToggleMulti={toggleMulti}
-                onDropInto={(dir, items) => { if (writableAt(dir) || libOffer.allowed) void uploadTo(dir, items) }}
+                onDropInto={(dir, items) => { if (addableAt(dir) || libOffer.allowed) void uploadTo(dir, items) }}
                 onSelectRange={selectRange}
                 onMoveInto={(dir, paths) => void moveInto(dir, paths)}
                 onCopyInto={copyInto}

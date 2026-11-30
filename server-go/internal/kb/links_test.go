@@ -140,7 +140,7 @@ func TestLinksFollowWhatTheLibraryDoes(t *testing.T) {
 	}
 	abs := filepath.Join(h.kb, "archive/plans/2027.md")
 	done := h.m.Files.rewriting("archive/plans/2027.md", abs)
-	if err := saveLimited(abs, strings.NewReader("two"), 100); err != nil {
+	if err := saveLimited(abs, strings.NewReader("two"), 100, false); err != nil {
 		t.Fatal(err)
 	}
 	done()

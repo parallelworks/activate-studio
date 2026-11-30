@@ -100,6 +100,11 @@ type Effective struct {
 	// where several people sign in or the platform deployed it, except for
 	// a person already using them). See ClaudeCodeModes.
 	ClaudeCodeAccounts string `json:"claudeCodeAccounts"`
+	// MainLibraryAdders is who adds files to the main library on a Studio
+	// with sign-in: "everyone" who signs in (the default) or its "admins"
+	// alone. Replacing, renaming, moving, labeling, editing and removing
+	// what is there stay with its administrators either way (mainlib).
+	MainLibraryAdders string `json:"mainLibraryAdders"`
 	// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0 (Store.CustomToolsOff); not
 	// a setting, so not in the JSON.
 	CustomToolsOff bool `json:"-"`
@@ -109,7 +114,9 @@ type Effective struct {
 // pwcodePermissionMode's (never bypass-permissions).
 var (
 	ChatEngines = []string{"auto", "pwcode", "studio"}
-	PWCodeModes = []string{"", "read-only", "accept-edits", "auto", "plan"}
+	// MainLibraryAdderModes are mainLibraryAdders' values.
+	MainLibraryAdderModes = []string{"everyone", "admins"}
+	PWCodeModes           = []string{"", "read-only", "accept-edits", "auto", "plan"}
 	// ClaudeCodeModes are claudeCodeAccounts's values.
 	ClaudeCodeModes = []string{"auto", "on", "off"}
 )
@@ -391,6 +398,10 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.ChatEngine = or(str("chatEngine"), env("CHAT_ENGINE"))
 	if !slices.Contains(ChatEngines, e.ChatEngine) {
 		e.ChatEngine = "auto"
+	}
+	e.MainLibraryAdders = or(str("mainLibraryAdders"), env("MAIN_LIBRARY_ADDERS"))
+	if !slices.Contains(MainLibraryAdderModes, e.MainLibraryAdders) {
+		e.MainLibraryAdders = "everyone"
 	}
 	e.PWCodeModel = or(str("pwcodeModel"), env("PWCODE_MODEL"))
 	e.PWCodePermissionMode = or(str("pwcodePermissionMode"), env("PWCODE_PERMISSION_MODE"))

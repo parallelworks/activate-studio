@@ -480,6 +480,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set(f.key, raw)
 	}
+	if _, ok := in("mainLibraryAdders"); ok {
+		v := jsval.Trim(str("mainLibraryAdders"))
+		if !slices.Contains(settings.MainLibraryAdderModes, v) {
+			return bad("mainLibraryAdders must be everyone or admins")
+		}
+		set("mainLibraryAdders", v)
+	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))
 		if !slices.Contains(settings.ChatEngines, v) {
