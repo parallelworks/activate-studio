@@ -250,6 +250,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // Copy to another library: with Transfers shown and another library to
   // copy to; never a library's own top folder in All libraries.
   const canCopyOut = transfersShown && (cfg.libraries?.length ?? 0) > 1
+  // A file the Studio will not download (over its size limit) is copied
+  // with Transfers, from the notice that says so.
+  const copyOut = (p: string, isDir: boolean) => transfersShown ? () => setCopyTo({ items: [itemAt(p)], noun: isDir ? 'folder' : 'file' }) : undefined
   // Which libraries a transfer can write in, as Transfers lists them: this
   // follows who reaches the files, which can differ from the Library's own
   // writes (a library on this computer with sign-in off takes a transfer,
@@ -501,7 +504,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         },
       )
     }
-    if (!allTop) items.push({ label: isDir ? 'Download as zip' : 'Download', onClick: () => void downloadPath(path, isDir, shownPath(path, cfg.libraries)) })
+    if (!allTop) items.push({ label: isDir ? 'Download as zip' : 'Download', onClick: () => void downloadPath(path, isDir, shownPath(path, cfg.libraries), { copyWithTransfers: copyOut(path, isDir) }) })
     if (path && !libraryTop) {
       items.push({ label: 'Rename…', disabled: !!locked, disabledReason: locked ?? undefined, onClick: later(() => leaveUnsaved(() => setNameDialog({ mode: 'rename', path, isDir, value: path.split('/').pop() ?? '', busy: false, error: '' }), [path])) })
     }
@@ -886,6 +889,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
               startEditing={startEditing}
               readOnly={selectedFile ? readOnlyAt(selectedFile) : null}
               labelsLocked={selectedFile ? labelsLockedAt(selectedFile) : null}
+              onCopyWithTransfers={selectedFile ? copyOut(selectedFile, false) : undefined}
             />
           )}
         </section>

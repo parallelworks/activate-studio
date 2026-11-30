@@ -3,6 +3,7 @@ import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
 import { api, itemOf, withLibrary, FileContent, type OfficeBlock, type OfficeOutline } from '../api'
+import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
 import { TagMenu } from './TagMenu'
 const ModelViewer = lazy(() => import('./ModelViewer').then(m => ({ default: m.ModelViewer })))
@@ -448,13 +449,15 @@ function ZoomImage({ src, alt, fit, zoom, onError }: { src: string; alt: string;
   )
 }
 
-export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, labelsLocked }: {
+export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, labelsLocked, onCopyWithTransfers }: {
   path: string | null
   /** Text to land on and highlight, typically the search query that led here. */
   find?: string
   onDeleted: (path: string) => void
   /** Opens another file here; text files are edited where it is given. */
   onOpen?: (path: string) => void
+  /** Copies the file with Transfers, offered where it is too large to download. */
+  onCopyWithTransfers?: (() => void) | undefined
   /** A file just made, which opens in the editor, once for each value. */
   startEditing?: { path: string } | null
   /** Why the file cannot be deleted here, for a file in a read-only
@@ -512,6 +515,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const [gridFailed, setGridFailed] = useState('')
   const [printGone, setPrintGone] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [tags, setTags] = useState<{ own: string[]; inherited: string[] }>({ own: [], inherited: [] })
   // Find in this file. Matches are painted with the CSS Custom Highlight
   // API rather than by wrapping text in <mark>, because the rendered
@@ -929,7 +933,11 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
             // dialog (Save as PDF among its destinations).
             <Button variant="secondary" size="sm" href={withLibrary(`/api/kb/html?path=${encodeURIComponent(path)}&print=1`)} target="_blank" rel="noopener" reloadDocument title="Open the page in a new tab and print it, or save it as a PDF">Print</Button>
           )}
-          <Button variant="primary" size="sm" href={api.downloadUrl(file.path)} reloadDocument>Download</Button>
+          <Button variant="primary" size="sm" loading={downloading} onClick={() => {
+            setDownloading(true)
+            void saveChecked(api.downloadUrl(file.path), file.path.split('/').pop() || 'download', { copyWithTransfers: onCopyWithTransfers })
+              .finally(() => setDownloading(false))
+          }}>Download</Button>
           {readOnly
             ? (
               <LockedButton reason={readOnly} variant="outline">Delete</LockedButton>
