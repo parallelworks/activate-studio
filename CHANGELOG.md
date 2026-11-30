@@ -2,6 +2,64 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.210 (2026-11-30)
+
+### A library builds on a host whose login shell is csh or tcsh (#1020)
+
+Commands sent to a host as one direct call (copying GUFI, the write helper, sharing a folder, sending embeddings, transfers) are now base64-encoded inside one single-quoted word, so csh and tcsh have nothing to expand. Before, building failed with "Unmatched '." after the session itself opened.
+
+### A refused key is told to sign in (#1021)
+
+When the platform turns a person's key away, Add a library says to sign in to the Studio again. Before, it showed the pw CLI's line telling them to run pw auth.
+
+### A cluster shared with you is listed and reached by its full name (#1022)
+
+The cluster list names another person's cluster as `pw://owner/name`, and typing that name is accepted. Before, picking a shared cluster failed with "Cluster not found".
+
+### One person's gufi_query-only login leaves others alone (#1024)
+
+The query-only mark is kept per key and cluster. Before, one person whose login runs only gufi_query made the cluster query-only for everyone until a restart.
+
+### Transfers work for people whose login shell is csh or tcsh (#1025)
+
+Transfer steps are sent as short encoded words, which BSD csh accepts. Before, every transfer touching My library failed with an "Unmatched" or "Word too long." error.
+
+### Tests for adding a library as many people (#1026)
+
+A platform stand-in for tests answers `pw ssh`, cluster and bucket listings and `pw auth whoami` as ACTIVATE does. The tests add libraries as several people, by each kind of name, with bash, csh and tcsh logins.
+
+### Downloads run from the page (#1027)
+
+A refused download shows a notice in place, and a file over the limit offers Copy with Transfers. Before, the server's error replaced the whole app, with no way back in an installed app.
+
+### Every remote command works in csh and tcsh (#1028)
+
+Starting an agent in a library or workspace on a cluster, the Studio's section in `AGENTS.md`, and the paste line that adds the Studio's tools to pw code now work under csh and tcsh logins.
+
+### Everyone signed in can add files to the main library (#1030)
+
+A setting under Settings, Indexing, Libraries says who may add to the main library: everyone who signs in (the default) or administrators only. Adding never replaces a file, and moving within the main library stays an administrator's change.
+
+### Reload in the installed app (#1032)
+
+An installed Studio shows Reload in the sidebar foot, and the phone More sheet always has it. It keeps the current page and picks up a newer version.
+
+### A new pw code chat picks its permission mode (#1033)
+
+A new pw code chat has a permission mode picker beside the effort. It starts at Read only and offers the modes the chosen machine allows, up to its remote permission ceiling.
+
+### Rename any library (#1034)
+
+Rename library… in a library's menu, or the pencil in Settings, gives a library a display name. Clearing it goes back to the default. Ids and everything kept under them are unchanged.
+
+### Choose where a saved chat goes (#1035)
+
+Save lists every library the person may write in, with a line saying who can read a copy there. My library is first and chosen by default.
+
+### Download several files and folders as one zip (#1036)
+
+Select mode and the right-click menu offer Download for several picked items. One file downloads as itself, and anything else is one zip that the server streams, read as the viewer.
+
 ## v1.209 (2026-11-30)
 
 ### A session opens on a host whose login shell is csh or tcsh (#1016)
