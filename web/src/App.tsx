@@ -16,7 +16,8 @@ import { SearchView } from './views/SearchView'
 import { QueryView } from './views/QueryView'
 import { OverviewView } from './views/OverviewView'
 import { HistoryView } from './views/HistoryView'
-import { useInstall } from './install'
+import { useInstall, useRunsInstalled } from './install'
+import { reloadOntoNewest } from './shellWorker'
 import { WorkflowsView } from './views/WorkflowsView'
 import { CodePage } from './code/CodePage'
 import { useCodeWaiting } from './code/waiting'
@@ -172,6 +173,18 @@ function inOpenLibrary(d: Display | null): Display | null {
   }
   return { ...d, target: linkTarget(d.target, d.lib), lib: 'all' }
 }
+/** Reloads the page where it is (the hash keeps the view and what is open),
+ *  onto the newest build the Studio serves. */
+function ReloadItem({ onDone }: { onDone?: () => void }) {
+  return (
+    <button className="sidenav-item nav-reload" title="Reload the page, staying where you are" data-testid="nav-reload"
+      onClick={() => { onDone?.(); void reloadOntoNewest() }}>
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75"/><path d="M13.4 2.6v3.2h-3.2"/></svg>
+      <span>Reload</span>
+    </button>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState<ViewId>('chat')
   const [display, setDisplay] = useState<Display | null>(null)
@@ -224,6 +237,7 @@ export default function App() {
   })
   const cfg = useAppConfig()
   const { canInstall, install } = useInstall()
+  const installedApp = useRunsInstalled()
   // A deployment can leave sections out, which is how the Studio becomes an
   // index viewer with no assistant. Settings and Help always stay reachable.
   // The Workflows tab lists platform workflows, so it exists only there, or
@@ -728,6 +742,9 @@ export default function App() {
                   {navMark(item.id)}
                 </button>
               ))}
+              {/* A phone's installed app has no other way to reload; it fits
+                  here in a phone's browser too. */}
+              <ReloadItem onDone={() => setMoreOpen(false)} />
               <StatusFooter />
             </div>
           </>
@@ -761,6 +778,8 @@ export default function App() {
               : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>}
             <span>{effectiveTheme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </button>
+          {/* An installed app has no address bar, so no reload of its own. */}
+          {installedApp && <ReloadItem />}
         </div>
         <StatusFooter collapsed={navCollapsed} />
       </nav>
