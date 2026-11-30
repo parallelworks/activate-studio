@@ -114,7 +114,8 @@ const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 const snapshot = () => systems
 
-const ofSystem = (s: PwSystem): KnownMachine => ({ name: s.name, owner: s.owner, ...systemLooks(s) })
+/** A cluster someone shared is listed by its full name, pw://owner/name. */
+const ofSystem = (s: PwSystem): KnownMachine => ({ name: s.name.replace(/^pw:\/\/[^/]+\//, ''), owner: s.owner, ...systemLooks(s) })
 
 /** A cluster as its icon is picked: a resource the person added, or one of
  *  a cloud's, by what the platform says of it. */

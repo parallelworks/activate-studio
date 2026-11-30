@@ -29,8 +29,9 @@ func homeSite(name string) string {
 }
 
 // clusterSite is the pw ssh site of the cluster a request names, or false
-// when the name is not a cluster's: a name pw ssh takes, or the Studio's own
-// cluster by its full name.
+// when the name is not a cluster's: a name pw ssh takes, bare, or in full
+// as pw://<owner>/<name>, which is how a cluster someone shared with the
+// person is reached (a bare name is looked up among the key's own).
 func clusterSite(name string) (string, bool) {
 	site := homeSite(name)
 	if site != "" && site == HomeCluster() {
@@ -39,7 +40,24 @@ func clusterSite(name string) (string, bool) {
 	if clusterRe.MatchString(site) {
 		return site, true
 	}
+	if owner, short, ok := fullCluster(site); ok && platformUserRe.MatchString(owner) && clusterRe.MatchString(short) {
+		return site, true
+	}
 	return "", false
+}
+
+// platformUserRe is an account's name on the platform, as a cluster's full
+// name holds it.
+var platformUserRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@+-]{0,119}$`)
+
+// fullCluster is the owner and name of pw://<owner>/<name>.
+func fullCluster(site string) (owner, name string, ok bool) {
+	rest, found := strings.CutPrefix(site, "pw://")
+	if !found {
+		return "", "", false
+	}
+	owner, name, found = strings.Cut(rest, "/")
+	return owner, name, found && owner != "" && name != "" && !strings.Contains(name, "/")
 }
 
 // sameSite: a and b name one cluster, the Studio's own named bare or in full
