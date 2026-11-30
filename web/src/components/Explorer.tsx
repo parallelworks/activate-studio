@@ -33,8 +33,8 @@ const FileIcon = () => (
 /** A row's selection box. The span keeps a press on the box from also
  *  reaching the row, which would open the file. */
 export const RowCheck = ({ checked, onToggle }: { checked: boolean; onToggle: () => void }) => (
-  <span className="row-check" title="Select for multi-item labeling" onClick={e => e.stopPropagation()}>
-    <Checkbox checked={checked} onCheckedChange={() => onToggle()} aria-label="Select for multi-item labeling" />
+  <span className="row-check" title="Select" onClick={e => e.stopPropagation()}>
+    <Checkbox checked={checked} onCheckedChange={() => onToggle()} aria-label="Select" />
   </span>
 )
 

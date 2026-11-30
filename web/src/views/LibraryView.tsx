@@ -22,7 +22,7 @@ import { copyItemLink, copyLinkLabel } from '../itemLinks'
 import { askPlace, CHAT_HERE, chatHere, knownPlace, stalePlace } from '../pwcode/chatHere'
 import { collectChosen, collectDropped, collectListed, type UploadItem } from '../upload'
 import { chooseUpload, onShellDrop, shellListsFolders } from '../nativeShell'
-import { downloadPath } from '../libraryDownload'
+import { downloadItems, downloadPath } from '../libraryDownload'
 import { indexText, startPathJob, startUpload } from '../transfers'
 import { NO_BASE, TextConflict } from '../textFiles'
 import { leaveUnsaved } from '../unsaved'
@@ -253,6 +253,11 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // A file the Studio will not download (over its size limit) is copied
   // with Transfers, from the notice that says so.
   const copyOut = (p: string, isDir: boolean) => transfersShown ? () => setCopyTo({ items: [itemAt(p)], noun: isDir ? 'folder' : 'file' }) : undefined
+  /** Downloads picked items: one file as itself, else one zip; one over
+   *  the size limit offers to copy them with Transfers. */
+  const downloadPicked = (paths: string[]) => void downloadItems(paths, p => shownPath(p, cfg.libraries), {
+    copyWithTransfers: transfersShown ? () => setCopyTo({ items: paths.map(itemAt), noun: paths.length > 1 ? 'item' : 'folder' }) : undefined,
+  })
   // Which libraries a transfer can write in, as Transfers lists them: this
   // follows who reaches the files, which can differ from the Library's own
   // writes (a library on this computer with sign-in off takes a transfer,
@@ -504,7 +509,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         },
       )
     }
-    if (!allTop) items.push({ label: isDir ? 'Download as zip' : 'Download', onClick: () => void downloadPath(path, isDir, shownPath(path, cfg.libraries), { copyWithTransfers: copyOut(path, isDir) }) })
+    if (group) items.push({ label: `Download${group} as zip`, onClick: () => downloadPicked(targets()) })
+    else if (!allTop) items.push({ label: isDir ? 'Download as zip' : 'Download', onClick: () => void downloadPath(path, isDir, shownPath(path, cfg.libraries), { copyWithTransfers: copyOut(path, isDir) }) })
     if (path && !libraryTop) {
       items.push({ label: 'Rename…', disabled: !!locked, disabledReason: locked ?? undefined, onClick: later(() => leaveUnsaved(() => setNameDialog({ mode: 'rename', path, isDir, value: path.split('/').pop() ?? '', busy: false, error: '' }), [path])) })
     }
@@ -727,7 +733,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     icon={<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>}
                   />
                   <IconButton
-                    label="Select multiple items for labeling or deletion"
+                    label="Select multiple items to download, label, move or delete"
                     pressed={selectMode}
                     onClick={() => { setSelectMode(m => !m); setMultiSel(new Set()); setTagMenuOpen(false); setConfirmDelete(false) }}
                     icon={<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="8" height="8" rx="2"/><path d="M4.5 6l1.6 1.6L9 4.7"/><path d="M12.5 6.5v5a1.5 1.5 0 0 1-1.5 1.5H6"/></svg>}
@@ -753,6 +759,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
               {selectMode && (
                 <div className="multi-bar">
                   <span>{multiSel.size} selected</span>
+                  <Button variant="secondary" size="sm" disabled={!multiSel.size} onClick={() => downloadPicked(selPaths)}
+                    title="One file downloads as itself; several items, or a folder, as one zip">Download</Button>
                   {selLabelsLocked
                     ? <LockedButton reason={selLabelsLocked}>Labels…</LockedButton>
                     : (
