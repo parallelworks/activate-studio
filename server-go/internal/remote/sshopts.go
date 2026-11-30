@@ -398,12 +398,22 @@ func ShellWord(a string) string {
 var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 
 // DirectCommand is directCommand: the command line a direct call sends.
+// The login shell reads it. A login shell of csh or tcsh refuses a newline
+// inside quotes ("Unmatched '.") and expands ! even there ("Event not
+// found"), so a line holding either is sent encoded, as the session's
+// bootstrap is, and sh reads it. A query tool's line is sent as it is, for
+// a forced command that checks for a leading "gufi_query ".
 func DirectCommand(argv []string) string {
 	w := make([]string, len(argv))
 	for i, a := range argv {
 		w[i] = ShellWord(a)
 	}
-	return strings.Join(w, " ")
+	line := strings.Join(w, " ")
+	if len(argv) == 0 || queryTool.MatchString(argv[0]) || !strings.ContainsAny(line, "\n!") {
+		return line
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte(line))
+	return `sh -c 'eval "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"'`
 }
 
 var quietWarn = regexp.MustCompile(`^\*\* `)
