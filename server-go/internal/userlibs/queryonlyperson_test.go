@@ -44,10 +44,21 @@ func TestOnePersonsQueryOnlyLoginLeavesOthersShells(t *testing.T) {
 	match(t, h.post("/api/user-libraries/space/test", check).Body["error"], `runs only gufi_query`, "quinn")
 
 	h.user = &auth.User{ID: "dot", Username: "dot"}
+	// dot's session runs a shell: the steps past it ran (GUFI there or not).
 	r := h.post("/api/user-libraries/space/test", check)
-	if r.Body["ok"] != true {
+	if r.Body["error"] != nil || stepOk(r, "account") != true {
 		t.Fatalf("dot, after quinn: %v", r.Body)
 	}
 	eq(t, h.do("GET", "/api/user-libraries/folders?cluster=team-cluster&path=~", nil).Status, 200, "dot's folder list")
 	eq(t, h.post("/api/user-libraries/space/count", check).Status, 200, "dot's count")
+}
+
+func stepOk(a answer, name string) any {
+	steps, _ := a.Body["steps"].([]any)
+	for _, s := range steps {
+		if m := s.(map[string]any); m["name"] == name {
+			return m["ok"]
+		}
+	}
+	return nil
 }
