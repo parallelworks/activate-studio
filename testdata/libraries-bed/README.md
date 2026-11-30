@@ -14,7 +14,7 @@ WALK=1 PLAYWRIGHT_DIR=dir testdata/libraries-bed/run.sh v1.209.1   # and the bro
 testdata/libraries-bed/run.sh v1.209.1 shells refused  # some phases only (setup always runs)
 ```
 
-It needs Docker, Go (to build the stand-in), Python 3 and, for a release, `gh`. The walk needs Node and a folder whose `node_modules` holds Playwright with its WebKit and Chromium; the repository does not depend on it. The Studio listens on 127.0.0.1:7790 (`PORT`), and the container is `studio-libbed` (`BED`), removed afterwards unless `KEEP=1`. A run takes about five minutes. The exit status is 0 only when every check passed.
+It needs Docker, Go (to build the stand-in), Python 3 and, for a release, `gh`. The walk needs Node and a folder whose `node_modules` holds Playwright with its WebKit and Chromium; the repository does not depend on it. The Studio listens on 127.0.0.1:7790 (`PORT`), and the container is `studio-libbed` (`BED`), removed afterwards unless `KEEP=1`. A run takes about two minutes. The exit status is 0 only when every check passed.
 
 To build a server for `SERVER`: `cd server-go && CGO_ENABLED=0 go build -trimpath -o /tmp/studio-server ./cmd/studio-server`.
 
