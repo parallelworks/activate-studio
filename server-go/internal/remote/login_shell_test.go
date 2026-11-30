@@ -9,27 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// loginShells is each login shell a host account may have that is
-// installed here, by name and path. One that is missing is skipped, or
-// fails the test when STUDIO_TEST_SHELLS=all (CI's go job installs them).
-func loginShells(t *testing.T) [][2]string {
-	t.Helper()
-	var out [][2]string
-	for _, name := range []string{"sh", "bash", "dash", "zsh", "csh", "tcsh"} {
-		p, err := exec.LookPath(name)
-		if err != nil {
-			if os.Getenv("STUDIO_TEST_SHELLS") == "all" {
-				t.Fatalf("%s is not installed, and STUDIO_TEST_SHELLS=all", name)
-			}
-			t.Logf("%s is not installed here", name)
-			continue
-		}
-		out = append(out, [2]string{name, p})
-	}
-	return out
-}
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
+)
 
 // awkward is every kind of argument a command carries that a login shell
 // might read for itself: quotes, $, `, !, history and brace forms, a
@@ -51,14 +33,18 @@ func TestEveryCallThroughEachLoginShell(t *testing.T) {
 	show := `for a in "$@"; do printf '[%s]' "$a"; done`
 	type login struct{ name, path, home string }
 	var logins []login
-	for _, sh := range loginShells(t) {
-		logins = append(logins, login{sh[0], sh[1], "/nowhere"})
-		if sh[0] == "tcsh" {
+	for _, name := range testshells.Names {
+		path := testshells.Path(t, name)
+		if path == "" {
+			continue
+		}
+		logins = append(logins, login{name, path, "/nowhere"})
+		if name == "tcsh" {
 			// A tcsh whose ~/.tcshrc sets backslash_quote reads a
 			// backslash even inside single quotes.
 			home := t.TempDir()
 			os.WriteFile(home+"/.tcshrc", []byte("set backslash_quote\n"), 0o644)
-			logins = append(logins, login{"tcsh-backslash_quote", sh[1], home})
+			logins = append(logins, login{"tcsh-backslash_quote", path, home})
 		}
 	}
 	for _, l := range logins {
@@ -114,10 +100,10 @@ func TestShStaysReadable(t *testing.T) {
 	if got := Sh(`mkdir -p -- "$1" && cd -- "$1" && pwd`, "/tmp/it's here"); got != `sh -c 'mkdir -p -- "$1" && cd -- "$1" && pwd' studio '/tmp/it'\''s here'` {
 		t.Errorf("readable: %q", got)
 	}
-	for _, sh := range loginShells(t) {
-		out, err := exec.Command(sh[1], "-c", "printf '%s' "+ShellWord("it's 'quoted'")).CombinedOutput()
+	testshells.Each(t, func(t *testing.T, name, path string) {
+		out, err := exec.Command(path, "-c", "printf '%s' "+ShellWord("it's 'quoted'")).CombinedOutput()
 		if err != nil || string(out) != "it's 'quoted'" {
-			t.Errorf("%s: %v %q", sh[0], err, out)
+			t.Errorf("%s: %v %q", name, err, out)
 		}
-	}
+	})
 }

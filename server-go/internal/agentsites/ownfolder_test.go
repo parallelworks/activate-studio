@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // shSSH is a pw whose ssh runs the command here, after a login message, as
@@ -30,9 +31,7 @@ HOME=`+home+` `+login+` -c "$*"
 //
 // It runs through each login shell the account may have.
 func TestOwnFolderTakesTheStudiosSection(t *testing.T) {
-	for _, sh := range loginShells(t) {
-		t.Run(sh[0], func(t *testing.T) { ownFolderTakesTheStudiosSection(t, sh[1]) })
-	}
+	testshells.Each(t, func(t *testing.T, _, login string) { ownFolderTakesTheStudiosSection(t, login) })
 }
 
 func ownFolderTakesTheStudiosSection(t *testing.T, login string) {

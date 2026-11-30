@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // fakeSSH is a pw whose ssh runs the command here, as on a cluster that
@@ -29,9 +30,7 @@ esac
 
 // The check runs through each login shell the cluster account may have.
 func TestStartInLibrary(t *testing.T) {
-	for _, sh := range loginShells(t) {
-		t.Run(sh[0], func(t *testing.T) { startInLibrary(t, sh[1]) })
-	}
+	testshells.Each(t, func(t *testing.T, _, login string) { startInLibrary(t, login) })
 }
 
 func startInLibrary(t *testing.T, login string) {

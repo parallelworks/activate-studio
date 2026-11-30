@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/testshells"
 )
 
 // bobsWorkspace is Bob's user workspace as the platform's pw code listing
@@ -162,12 +163,16 @@ func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
 	if strings.ContainsAny(line, "\n!") || len(line) > 260 {
 		t.Fatalf("not one short line to paste (%d): %s", len(line), line)
 	}
-	for _, sh := range loginShells(t) {
-		t.Run(sh[0], func(t *testing.T) { fetchSetup(t, url, exec.Command(sh[1], "-c", line)) })
-		if sh[0] != "sh" && sh[0] != "dash" {
-			pasted := exec.Command(sh[1], "-i")
+	for _, name := range testshells.Names {
+		path := testshells.Path(t, name)
+		if path == "" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) { fetchSetup(t, url, exec.Command(path, "-c", line)) })
+		if name != "sh" && name != "dash" {
+			pasted := exec.Command(path, "-i")
 			pasted.Stdin = strings.NewReader(line + "\nexit\n")
-			t.Run(sh[0]+"-pasted", func(t *testing.T) { fetchSetup(t, url, pasted) })
+			t.Run(name+"-pasted", func(t *testing.T) { fetchSetup(t, url, pasted) })
 		}
 	}
 }
