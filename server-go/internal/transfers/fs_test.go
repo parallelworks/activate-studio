@@ -22,6 +22,16 @@ type localRunner struct {
 	calls atomic.Int32
 	// home is HOME for the commands, "" for this process's.
 	home string
+	// login is the host's login shell, which reads each command line as
+	// sshd hands it over (<login> -c <line>); "" is bash.
+	login string
+}
+
+func (l *localRunner) shell() string {
+	if l.login != "" {
+		return l.login
+	}
+	return "bash"
 }
 
 func (l *localRunner) env(cmd *exec.Cmd) {
@@ -32,7 +42,7 @@ func (l *localRunner) env(cmd *exec.Cmd) {
 
 func (l *localRunner) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (remote.Result, error) {
 	l.calls.Add(1)
-	cmd := exec.CommandContext(ctx, "bash", "-c", remote.DirectCommand(argv))
+	cmd := exec.CommandContext(ctx, l.shell(), "-c", remote.DirectCommand(argv))
 	l.env(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -53,7 +63,7 @@ func (l *localRunner) RunOnce(ctx context.Context, site, key string, argv []stri
 
 func (l *localRunner) Command(site, key string, argv []string) (Cmd, error) {
 	// A login that prints first, as some do: the marker must skip it.
-	cmd := exec.Command("bash", "-c", "echo 'welcome to the host'; "+remote.DirectCommand(argv))
+	cmd := exec.Command(l.shell(), "-c", "echo 'welcome to the host'; "+remote.DirectCommand(argv))
 	l.env(cmd)
 	return ExecCmd(cmd), nil
 }

@@ -401,7 +401,7 @@ var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 // The login shell reads it. A login shell of csh or tcsh refuses a newline
 // inside quotes ("Unmatched '.") and expands ! even there ("Event not
 // found"), so a line holding either is sent encoded, as the session's
-// bootstrap is, and sh reads it. A query tool's line is sent as it is, for
+// bootstrap is, in words short enough for any csh, and sh reads it. A query tool's line is sent as it is, for
 // a forced command that checks for a leading "gufi_query ".
 func DirectCommand(argv []string) string {
 	w := make([]string, len(argv))
@@ -413,8 +413,19 @@ func DirectCommand(argv []string) string {
 		return line
 	}
 	b64 := base64.StdEncoding.EncodeToString([]byte(line))
-	return `sh -c 'eval "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"'`
+	// The encoding goes as words of its own after the script, which sh
+	// joins: BSD csh refuses any word of 8 KB or more ("Word too long."),
+	// and a transfer's helper encodes to tens of KB.
+	var words []string
+	for len(b64) > directWord {
+		words, b64 = append(words, b64[:directWord]), b64[directWord:]
+	}
+	words = append(words, b64)
+	return `sh -c 'eval "$(printf %s "$@" | base64 -D 2>/dev/null || printf %s "$@" | base64 -d)"' sh ` + strings.Join(words, " ")
 }
+
+// directWord is the longest word of an encoded direct command.
+const directWord = 2048
 
 var quietWarn = regexp.MustCompile(`^\*\* `)
 
