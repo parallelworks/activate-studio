@@ -5,7 +5,7 @@ import { ShareNameField, forgetShareNames } from '../src/components/ShareNameFie
 import { ShareDialog } from '../src/components/ShareDialog'
 
 // The account or group a share names is offered from the cluster the share
-// is on, as the viewer lists it there, with their own groups first; a typed
+// is on, as the viewer lists it there, with only their own groups; a typed
 // name still goes, and a cluster that does not list its directory says so.
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 const A = { cluster: 'cluster-a', users: [{ name: 'ada', full: 'Ada Example' }, { name: 'cy' }], groups: [{ name: 'team', mine: true }, { name: 'lab' }], partial: false }
@@ -64,14 +64,13 @@ describe('the name a share is for', () => {
     expect(set).toHaveBeenLastCalledWith('someone-new')
   })
 
-  it('lists the person’s own groups first', async () => {
+  it('offers only the person’s own groups', async () => {
     answers['cluster=cluster-a'] = json(A)
     render(<ShareNameField by={{ cluster: 'cluster-a' }} kind="group" value="" onChange={() => {}} label="Group" />)
     await settle()
     await open('Group')
     const options = await screen.findAllByRole('option')
-    expect(options.map(o => o.textContent)).toEqual(['team', 'lab'])
-    expect(screen.getByText('Your groups')).toBeInTheDocument()
+    expect(options.map(o => o.textContent)).toEqual(['team'])
   })
 
   it('offers only the names of the cluster the share is on', async () => {

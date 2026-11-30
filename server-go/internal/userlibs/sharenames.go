@@ -17,12 +17,12 @@ import (
 // share is on, as the person sharing: getent passwd and getent group there,
 // with system accounts and groups left out (an id under the cluster's
 // UID_MIN and GID_MIN, 1000 where login.defs does not say; nobody; an
-// account with no home or no login shell). The person's own groups come
-// first. A cluster that does not enumerate its directory (SSSD or LDAP with
+// account with no home or no login shell). A cluster that does not enumerate its directory (SSSD or LDAP with
 // enumerate off) lists only its local accounts, so the person's own
 // account missing from the list marks it partial, and the page says to
-// type a name. Names are kept briefly per cluster and key, and never mixed
-// across clusters.
+// type a name. Only the person's own groups are offered, since a folder is
+// shared only with a group its owner is in. Names are kept briefly per
+// cluster and key, and never mixed across clusters.
 
 // shareNamesTTL is how long a cluster's names are kept.
 const shareNamesTTL = 2 * time.Minute
@@ -57,7 +57,7 @@ type shareName struct {
 	Name string `json:"name"`
 	// Full is the account's full name (GECOS), where the cluster has one.
 	Full string `json:"full,omitempty"`
-	// Mine marks a group the person is in.
+	// Mine marks a group the person is in, which every group listed is.
 	Mine bool `json:"mine,omitempty"`
 }
 
@@ -106,8 +106,9 @@ func parseShareNames(out string) *shareNames {
 			others = append(others, shareName{Name: name})
 		}
 	}
-	// The person's own groups first, then the rest; a group of theirs the
-	// listing left out (below GID_MIN) is not offered, as no other is.
+	// Only the person's own groups: a share with a group its owner is not
+	// in is refused. A group of theirs below GID_MIN is a system group and
+	// is not offered.
 	in := map[string]bool{}
 	for _, g := range mine {
 		in[g] = true
@@ -115,11 +116,6 @@ func parseShareNames(out string) *shareNames {
 	for _, g := range others {
 		if in[g.Name] {
 			n.Groups = append(n.Groups, shareName{Name: g.Name, Mine: true})
-		}
-	}
-	for _, g := range others {
-		if !in[g.Name] {
-			n.Groups = append(n.Groups, g)
 		}
 	}
 	sort.SliceStable(n.Users, func(i, j int) bool { return n.Users[i].Name < n.Users[j].Name })

@@ -93,14 +93,14 @@ func groupNames(n *shareNames) string {
 }
 
 // A cluster's people are its accounts from UID_MIN with a home and a login
-// shell, without the person sharing; its groups are from GID_MIN, the
-// person's own first.
+// shell, without the person sharing; its groups are the person's own from
+// GID_MIN, since a folder is shared only with a group its owner is in.
 func TestShareNamesAreTheClustersPeopleAndGroups(t *testing.T) {
 	n := runNames(t, fakeDirectory(t, "ada", "ada sudo docker team", passwdFile, groupFile))
 	if got := userNames(n); got != "bob=Bob Example cy=" {
 		t.Errorf("people: %q", got)
 	}
-	if got := groupNames(n); got != "ada* team* bob lab" {
+	if got := groupNames(n); got != "ada* team*" {
 		t.Errorf("groups: %q", got)
 	}
 	if n.Partial || n.Why != "" {
@@ -141,7 +141,7 @@ func TestShareNamesThroughEachLoginShell(t *testing.T) {
 			t.Fatalf("%s: %v %s", name, err, out)
 		}
 		n := parseShareNames(string(out))
-		if got := userNames(n); got != "bob=Bob Example cy=" || groupNames(n) != "ada* team* bob lab" {
+		if got := userNames(n); got != "bob=Bob Example cy=" || groupNames(n) != "ada* team*" {
 			t.Errorf("%s: %q %q", name, got, groupNames(n))
 		}
 	})
@@ -181,7 +181,7 @@ func TestShareNamesComeFromTheShareCluster(t *testing.T) {
 	if u, g, c := got("cluster=cluster-a"); c != 200 || u != "ada" || g != "bob team" {
 		t.Fatalf("cluster-a: %d %q %q", c, u, g)
 	}
-	if u, g, c := got("cluster=cluster-b"); c != 200 || u != "zed" || g != "bob far" {
+	if u, g, c := got("cluster=cluster-b"); c != 200 || u != "zed" || g != "bob" {
 		t.Fatalf("cluster-b: %d %q %q", c, u, g)
 	}
 	// Kept briefly: a change on cluster-a shows after the cache, and

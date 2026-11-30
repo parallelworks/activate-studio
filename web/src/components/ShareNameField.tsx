@@ -24,7 +24,7 @@ function namesFor(by: { library: string } | { cluster: string }): Promise<ShareN
 /**
  * The account or group a share names: a field that suggests the people and
  * groups of the cluster the share is on, listed there as the viewer (the
- * viewer's own groups first), and that takes any typed name too. Where the
+ * viewer's own groups only, the groups a folder can be shared with), and that takes any typed name too. Where the
  * cluster does not list its directory, or could not be asked, the field is
  * for typing, and says so.
  */
@@ -56,17 +56,13 @@ export function ShareNameField({ by, kind, value, onChange, label, size, descrip
   const items: ComboboxItems<string> = useMemo(() => {
     if (!names) return []
     if (kind === 'user') return names.users.map(u => ({ value: u.name, label: u.name, ...(u.full && u.full !== u.name ? { description: u.full } : {}) }))
-    const mine = names.groups.filter(g => g.mine).map(g => g.name)
-    const rest = names.groups.filter(g => !g.mine).map(g => g.name)
-    return [
-      ...(mine.length ? [{ label: 'Your groups', items: mine }] : []),
-      ...(rest.length ? [{ label: mine.length ? 'Other groups' : 'Groups', items: rest }] : []),
-    ]
+    // A folder is shared only with a group its owner is in.
+    return names.groups.filter(g => g.mine).map(g => ({ value: g.name, label: g.name }))
   }, [names, kind])
 
-  const listed = kind === 'user' ? names?.users.length ?? 0 : names?.groups.length ?? 0
-  const note = why || (names?.partial ? names.why : '') || (names && !listed ? `${names.cluster} listed no ${kind === 'user' ? 'accounts' : 'groups'} to choose from, so type a name.` : '')
-  const placeholder = !by ? (kind === 'user' ? 'their account' : 'a group') : !names && !why ? 'Loading names…' : listed ? (kind === 'user' ? 'Search or type an account' : 'Search or type a group') : (kind === 'user' ? 'their account on the cluster' : 'a group on the cluster')
+  const listed = kind === 'user' ? names?.users.length ?? 0 : names?.groups.filter(g => g.mine).length ?? 0
+  const note = why || (names?.partial ? names.why : '') || (names && !listed ? (kind === 'user' ? `${names.cluster} listed no accounts to choose from, so type a name.` : `${names.cluster} listed no groups of yours to choose from, so type a name.`) : '')
+  const placeholder = !by ? (kind === 'user' ? 'their account' : 'a group') : !names && !why ? 'Loading names…' : listed ? (kind === 'user' ? 'Search or type an account' : 'Search or type a group of yours') : (kind === 'user' ? 'their account on the cluster' : 'a group on the cluster')
   const control = (
     <Autocomplete items={items} value={value} size={size} placeholder={placeholder} aria-label={label}
       onValueChange={v => onChange(v)} />
