@@ -228,7 +228,7 @@ export function remoteTarget(root: string | undefined | null): { site: string; k
   }
   // A host found to run only gufi_query is asked directly from the start,
   // after a restart too, rather than first trying the session loop.
-  if (d.shell === false) setDirect(site, true)
+  if (d.shell === false) setDirect(site, key, true)
   return { site, key, gufiBin: d.gufiBin, indexRoot: d.indexRoot, sourceRoot: d.sourceRoot, builtAt: d.builtAt, dyldLib }
 }
 
@@ -358,7 +358,7 @@ export async function remoteFile(root: string, rel: string): Promise<FileContent
  *  of a remote command is sent encoded, so no file name is ever read by a
  *  shell), joined to the root after the checks in cleanRel. */
 export async function readRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string, timeoutMs = 120_000): Promise<FileContent> {
-  if (isDirect(site)) throw new KbError(409, noFilesThere(site))
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
   if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
   const abs = path.posix.join(sourceRoot, sub)
@@ -386,7 +386,7 @@ export async function remoteDownload(root: string, rel: string): Promise<{ name:
 }
 
 export async function downloadRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string): Promise<{ name: string; body: Buffer }> {
-  if (isDirect(site)) throw new KbError(409, noFilesThere(site))
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
   if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
   const abs = path.posix.join(sourceRoot, sub)
@@ -681,10 +681,10 @@ export const ONLY_GUFI_QUERY = 'This host runs only gufi_query: connect existing
  *  shell there. */
 export async function connectStep(h: ProbeHost, run: Run, steps: SshStep[]) {
   // A test finds out afresh whether the login runs a shell.
-  setDirect(h.site, false)
+  setDirect(h.site, h.key, false)
   const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
   if (hello.code !== 0) {
-    steps.push({ name: 'ssh', ok: false, detail: isDirect(h.site) ? ONLY_GUFI_QUERY : h.advice(hello.stderr || `exit ${hello.code}`) })
+    steps.push({ name: 'ssh', ok: false, detail: isDirect(h.site, h.key) ? ONLY_GUFI_QUERY : h.advice(hello.stderr || `exit ${hello.code}`) })
     return null
   }
   const [os = '', home = ''] = hello.stdout.trim().split('\n')
@@ -878,9 +878,9 @@ async function probeIndexNow(h: ProbeHost, spec: { indexRoot: string; gufiBin: s
   // gufi_query (remoteExec.ts), not failed: a connected index needs nothing
   // else, so the test goes on with gufi_query --version as its own call,
   // in the directory given, else from the login's PATH.
-  setDirect(h.site, false)
+  setDirect(h.site, h.key, false)
   const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
-  if (hello.code !== 0 && isDirect(h.site)) {
+  if (hello.code !== 0 && isDirect(h.site, h.key)) {
     const given = spec.gufiBin && spec.gufiBin.startsWith('/') ? spec.gufiBin : null
     let first: RemoteResult
     try {

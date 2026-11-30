@@ -172,7 +172,7 @@ func (m *Module) remoteTarget(root string) (*libraries.Target, error) {
 		return t, err
 	}
 	if t.Def.Shell != nil && !*t.Def.Shell && m.Pool != nil {
-		m.Pool.SetDirect(t.Site, true)
+		m.Pool.SetDirect(t.Site, t.Key, true)
 	}
 	return t, nil
 }

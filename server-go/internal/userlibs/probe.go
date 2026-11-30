@@ -205,11 +205,11 @@ func lastOrExit(stderr string, code int) string {
 // host. Nil when it failed, or when the login runs only gufi_query.
 func (m *Module) connectStep(h probeHost, run runFn, steps *[]step) *connected {
 	// A test finds out afresh whether the login runs a shell.
-	m.Pool.SetDirect(h.Site, false)
+	m.Pool.SetDirect(h.Site, h.Key, false)
 	r := run([]string{"sh", "-c", hello}, 45*time.Second)
 	if r.Code != 0 {
 		detail := onlyGufiQuery
-		if !m.Pool.IsDirect(h.Site) {
+		if !m.Pool.IsDirect(h.Site, h.Key) {
 			detail = h.Advice(exitText(r.Stderr, r.Code))
 		}
 		*steps = append(*steps, step{Name: "ssh", Detail: detail})
@@ -550,9 +550,9 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 	// The session first, which needs a shell there. A login that refuses it
 	// is marked to run only gufi_query, not failed: the test goes on with
 	// gufi_query --version as its own call.
-	m.Pool.SetDirect(h.Site, false)
+	m.Pool.SetDirect(h.Site, h.Key, false)
 	hi := run([]string{"sh", "-c", hello}, 45*time.Second)
-	if hi.Code != 0 && m.Pool.IsDirect(h.Site) {
+	if hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key) {
 		given := ""
 		if spec.GufiBin != nil && strings.HasPrefix(*spec.GufiBin, "/") {
 			given = *spec.GufiBin

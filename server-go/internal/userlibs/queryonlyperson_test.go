@@ -1,0 +1,53 @@
+//go:build !windows
+
+package userlibs
+
+import (
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// On a Studio with sign-in, quinn's login on team-cluster runs only
+// gufi_query (a forced command in quinn's authorized_keys); dot's runs a
+// shell. Once quinn has tried, dot still adds a library there: the mark is
+// quinn's, not the cluster's.
+func TestOnePersonsQueryOnlyLoginLeavesOthersShells(t *testing.T) {
+	h := newHarness(t, nil)
+	t.Setenv("STUDIO_HOME_CLUSTER", "pw://olivia/team-cluster")
+	homes := map[string]string{"key-quinn": filepath.Join(h.dir, "quinn"), "key-dot": filepath.Join(h.dir, "dot")}
+	for _, home := range homes {
+		write(t, filepath.Join(home, "work", "notes.txt"), "notes\n")
+	}
+	h.m.Pool = remote.New(remote.Options{IndexBase: h.m.IndexBase, Getenv: func(k string) string { return h.env[k] },
+		SSHLocal: func([]string, time.Duration) remote.LocalResult { return remote.LocalResult{Code: 255} },
+		Spawn: func(site, key, command string) *exec.Cmd {
+			cmd := exec.Command("bash", "-c", command)
+			if key == "key-quinn" {
+				cmd = exec.Command("bash", "-c", `case "$CMD" in gufi_query|"gufi_query "*) eval "$CMD" ;; *) echo "This account runs only gufi_query." >&2; exit 1 ;; esac`)
+			}
+			cmd.Env = append([]string{"HOME=" + homes[key], "PATH=/usr/bin:/bin", "CMD=" + command}, noNetwork...)
+			return cmd
+		}})
+	t.Cleanup(h.m.Pool.Close)
+	h.m.eng = nil
+	h.m.Runners = &remote.Runners{Pool: h.m.Pool}
+	h.auth = true
+	h.m.OwnerKey = func(owner, _ string) (string, bool) { return "key-" + owner, true }
+	check := map[string]any{"cluster": "team-cluster", "sourceRoot": "~/work"}
+
+	h.user = &auth.User{ID: "quinn", Username: "quinn"}
+	match(t, h.post("/api/user-libraries/space/test", check).Body["error"], `runs only gufi_query`, "quinn")
+
+	h.user = &auth.User{ID: "dot", Username: "dot"}
+	r := h.post("/api/user-libraries/space/test", check)
+	if r.Body["ok"] != true {
+		t.Fatalf("dot, after quinn: %v", r.Body)
+	}
+	eq(t, h.do("GET", "/api/user-libraries/folders?cluster=team-cluster&path=~", nil).Status, 200, "dot's folder list")
+	eq(t, h.post("/api/user-libraries/space/count", check).Status, 200, "dot's count")
+}

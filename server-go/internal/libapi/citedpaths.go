@@ -480,7 +480,7 @@ func (c *citing) has(ctx context.Context, l citedLib, rels []string) []bool {
 		for i, rel := range rels {
 			out[i] = localFile(l, rel)
 		}
-	case l.target != nil && l.ReadThrough == nil && l.root != "" && !c.s.Engine.Pool.IsDirect(l.target.Site):
+	case l.target != nil && l.ReadThrough == nil && l.root != "" && !c.s.Engine.Pool.IsDirect(l.target.Site, l.target.Key):
 		for at := 0; at < len(rels); at += 100 {
 			part := rels[at:min(at+100, len(rels))]
 			r, err := c.s.Engine.Pool.Run(ctx, l.target.Site, l.target.Key, append([]string{"sh", "-c", citedScript, "studio-cited", l.root}, part...), 30*time.Second)

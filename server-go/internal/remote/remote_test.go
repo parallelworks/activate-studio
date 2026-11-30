@@ -100,8 +100,11 @@ func TestRefusedLoopMarksTheHostDirect(t *testing.T) {
 	if err != nil || !strings.Contains(r.Stdout, "gufi_query 0.8") {
 		t.Fatalf("query tool on a direct host: %+v %v", r, err)
 	}
-	if !p.IsDirect(site) {
+	if !p.IsDirect(site, "") {
 		t.Fatal("not marked direct")
+	}
+	if p.IsDirect(site, "another-key") {
+		t.Fatal("marked direct for another account's sessions")
 	}
 	_, err = p.Run(context.Background(), site, "", []string{"cat", "/etc/hostname"}, 10*time.Second)
 	var ae *apierr.Error
