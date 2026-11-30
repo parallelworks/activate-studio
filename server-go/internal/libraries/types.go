@@ -270,9 +270,11 @@ type Def struct {
 type Library struct {
 	// ReadOnlyWhy: see PublicLibrary.
 	ReadOnlyWhy string `json:"-"`
-	ID          string
-	Label       string
-	IndexRoot   string
+	// AddOnly: see PublicLibrary.
+	AddOnly   bool `json:"-"`
+	ID        string
+	Label     string
+	IndexRoot string
 	// SourceRoot is where the files are, when reachable from this host.
 	SourceRoot string
 	CacheRoot  string
@@ -359,6 +361,11 @@ type PublicLibrary struct {
 	// the main library for a signed-in person on a shared Studio, or a
 	// library of theirs that another account could send a write out of.
 	ReadOnlyWhy string `json:"readOnlyWhy,omitempty"`
+	// AddOnly: the viewer may add new files and folders, though the
+	// library is read only for them otherwise (the main library on a
+	// shared Studio for everyone who signs in, unless Settings keeps it
+	// to its administrators). Nothing there is written over.
+	AddOnly bool `json:"addOnly,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -375,7 +382,7 @@ func Public(l Library) PublicLibrary {
 	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
-		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy}
+		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

@@ -1,11 +1,13 @@
 package kb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -100,6 +102,12 @@ var errInternal = errors.New("internal")
 // Upload saves a multipart request's files under dir: names from the
 // "paths" field ahead of them where given, else each file's own name.
 func (f *Files) Upload(r *http.Request, dir string) (saved []string, cleaned string, err error) {
+	return f.upload(r, dir, false)
+}
+
+// upload is Upload; with noReplace, a file whose name is taken is refused
+// (NoReplace) rather than written over.
+func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []string, cleaned string, err error) {
 	abs, cleaned, err := f.TargetDir(dir)
 	if err != nil {
 		return nil, "", err
@@ -151,7 +159,7 @@ func (f *Files) Upload(r *http.Request, dir string) (saved []string, cleaned str
 			return saved, cleaned, err
 		}
 		rewrote := f.rewriting(path.Join(cleaned, rel), dest)
-		if err := saveLimited(dest, part, maxUploadBytes); err != nil {
+		if err := saveLimited(dest, part, maxUploadBytes, noReplace); err != nil {
 			return saved, cleaned, err
 		}
 		rewrote()
@@ -165,8 +173,9 @@ func (f *Files) Upload(r *http.Request, dir string) (saved []string, cleaned str
 }
 
 // saveLimited writes r to dest whole or not at all: a file past max is
-// refused, as Node's buffer of the part is, and nothing is left.
-func saveLimited(dest string, r io.Reader, max int64) error {
+// refused, as Node's buffer of the part is, and nothing is left. With
+// noReplace, nothing already at dest is written over.
+func saveLimited(dest string, r io.Reader, max int64, noReplace bool) error {
 	tmp, err := os.CreateTemp(filepath.Dir(dest), ".upload-*")
 	if err != nil {
 		return err
@@ -184,7 +193,32 @@ func saveLimited(dest string, r io.Reader, max int64) error {
 		return err
 	}
 	os.Chmod(tmp.Name(), 0o666&^umask())
+	if noReplace {
+		return placeNew(tmp.Name(), dest)
+	}
 	return os.Rename(tmp.Name(), dest)
+}
+
+// placeNew gives the file at tmp the name dest only where nothing has it,
+// and removes tmp either way: a hard link is made, which fails where the
+// name is taken, so two people adding the same name at once never write
+// over each other. A file system without hard links is checked, then the
+// file named.
+func placeNew(tmp, dest string) error {
+	err := os.Link(tmp, dest)
+	if err == nil {
+		os.Remove(tmp)
+		return nil
+	}
+	if _, serr := os.Lstat(dest); errors.Is(err, fs.ErrExist) || serr == nil {
+		os.Remove(tmp)
+		return Error(409, NoReplace, filepath.Base(dest))
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func jsString(v any) string {
@@ -261,6 +295,12 @@ func slugFromURL(u *url.URL) string {
 // followed, 30 seconds, at most 50 MB. A PDF is saved as it is, a page
 // reduced to text with where it came from, other text with a suffix.
 func (f *Files) FetchURL(ctx context.Context, raw, dir string, client *http.Client) (string, string, error) {
+	return f.fetchURL(ctx, raw, dir, client, false)
+}
+
+// fetchURL is FetchURL; with noReplace, a page whose name is taken is
+// refused (NoReplace) rather than written over.
+func (f *Files) fetchURL(ctx context.Context, raw, dir string, client *http.Client, noReplace bool) (string, string, error) {
 	raw = JSTrim(raw)
 	if !regexp.MustCompile(`(?i)^https?://`).MatchString(raw) {
 		return "", "", Error(400, "url must be http(s)")
@@ -328,7 +368,11 @@ func (f *Files) FetchURL(ctx context.Context, raw, dir string, client *http.Clie
 			name += ".txt"
 		}
 	}
-	if err := os.WriteFile(filepath.Join(abs, name), data, 0o666); err != nil {
+	if noReplace {
+		if err := saveLimited(filepath.Join(abs, name), bytes.NewReader(data), int64(len(data)), true); err != nil {
+			return "", "", err
+		}
+	} else if err := os.WriteFile(filepath.Join(abs, name), data, 0o666); err != nil {
 		return "", "", err
 	}
 	saved := name

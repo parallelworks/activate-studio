@@ -133,6 +133,12 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 	if req.Action == ActionMove && !src.Writable {
 		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", src.Label, readOnlyWhy(src))
 	}
+	if req.Action == ActionMove && src.AddOnly {
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators move anything out of it; copy instead", src.Label)
+	}
+	if dst.AddOnly && req.Options.Replace {
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators replace what is there; send it to another folder, or under another name", dst.Label)
+	}
 	dstPath, err := CleanRel(req.Destination.Path)
 	if err != nil {
 		return nil, err

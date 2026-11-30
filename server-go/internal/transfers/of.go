@@ -119,8 +119,8 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 		own = v.PlatformKey()
 	}
 	out := Viewer{ID: v.UserID(), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
-	if ok, why := mainlib.Request(a, r); !ok {
-		out.MainReadOnly = why
+	if write, add, why := mainlib.Access(a, r); !write {
+		out.MainReadOnly, out.MainAddOnly = why, add
 	}
 	return out, nil
 }
@@ -210,6 +210,8 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 		x.Writable, x.ReadOnly = LibraryWritable(l.Writable, by, v.AuthOn)
 		if why := libraryReadOnly(l, v); why != "" {
 			x.Writable, x.ReadOnly = false, why
+		} else if l.Primary && v.MainAddOnly {
+			x.AddOnly = x.Writable
 		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
@@ -253,6 +255,10 @@ func userFS(run Runner, t *libraries.Target, l libraries.Library, p app.Provider
 // account could send what lands elsewhere. "" where neither holds.
 func libraryReadOnly(l libraries.Library, v Viewer) string {
 	if l.Primary {
+		if v.MainAddOnly {
+			// It takes new files: plan refuses the rest (AddOnly).
+			return ""
+		}
 		return v.MainReadOnly
 	}
 	return l.ReadOnlyWhy

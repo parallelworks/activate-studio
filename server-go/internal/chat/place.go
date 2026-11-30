@@ -92,6 +92,16 @@ func (p place) writable() error {
 	return mainLibraryWritable(p.r)
 }
 
+// addable is nil when the person may add new files and folders to this
+// library: writable, or the main library where they may only add to it
+// (kb.RequireAddable); a copy writes over nothing.
+func (p place) addable() error {
+	if p.space {
+		return p.writable()
+	}
+	return mainLibraryAddable(p.r)
+}
+
 // check refuses a path that leaves the library or names a hidden or
 // excluded folder.
 func (p place) check(rel string) error {

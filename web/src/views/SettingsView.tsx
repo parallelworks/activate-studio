@@ -63,6 +63,9 @@ interface Effective {
    *  Studio of one and off where people sign in or ACTIVATE deployed it,
    *  except for someone already using them. */
   claudeCodeAccounts?: 'auto' | 'on' | 'off'
+  /** Who adds files to the main library where people sign in: everyone
+   *  signed in (the default) or its administrators alone. */
+  mainLibraryAdders?: 'everyone' | 'admins'
   voiceEnabled: boolean
   voiceUrl: string
   ragProxyEnabled: boolean
@@ -157,6 +160,11 @@ const CLAUDE_CODE: SelectItem<NonNullable<Effective['claudeCodeAccounts']>>[] = 
   { value: 'auto', label: 'Automatic' },
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
+]
+
+const MAIN_LIBRARY_ADDERS: SelectItem<NonNullable<Effective['mainLibraryAdders']>>[] = [
+  { value: 'everyone', label: 'Everyone who signs in' },
+  { value: 'admins', label: 'Administrators only' },
 ]
 
 /** Claude Code accounts as they stand for the viewer (GET /api/settings). */
@@ -836,6 +844,25 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <Tabs label="Indexing settings" items={[...INDEXING_TABS]} value={tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="libraries">
                   <LibrariesSection heading={false} />
+                  {me?.authEnabled && (
+                    <Locked why={locked}>
+                      <div className="ix-cards" data-testid="main-library-adders">
+                        <IndexGroup title="Adding to the main library" help="Who may add files and folders to the main library.">
+                          <Field label="Who may add files"
+                            description={<>
+                              Files a person adds are written by the Studio's own account into the main library, which
+                              everyone who signs in to this Studio can read. Adding covers uploads, new folders, copies and
+                              transfers into it. Only administrators replace, rename, move, label, edit or delete what is
+                              there.
+                            </>}>
+                            <Select items={MAIN_LIBRARY_ADDERS} value={form.mainLibraryAdders ?? 'everyone'} aria-label="Who may add files to the main library"
+                              onValueChange={v => v && setForm({ ...form, mainLibraryAdders: v })} />
+                          </Field>
+                        </IndexGroup>
+                      </div>
+                      {saveRow('main-adders', false)}
+                    </Locked>
+                  )}
                 </TabPanel>
 
                 <TabPanel value="sync-search">

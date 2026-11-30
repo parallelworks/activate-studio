@@ -31,3 +31,35 @@ func TestWhoMayWriteTheMainLibrary(t *testing.T) {
 		t.Error("with no owner or administrators named, nobody signed in writes")
 	}
 }
+
+// Who adds to the main library: whoever changes it, and, unless Settings
+// keeps it to its administrators, everyone signed in; never nobody.
+func TestWhoMayAddToTheMainLibrary(t *testing.T) {
+	env := map[string]string{"PW_USER": "owner", "STUDIO_ADMINS": "cy"}
+	defer func(g func(string) string) { Getenv = g }(Getenv)
+	Getenv = func(k string) string { return env[k] }
+	for _, c := range []struct {
+		name     string
+		p        Person
+		everyone bool
+		admins   bool
+	}{
+		{"sign-in off", Person{}, true, true},
+		{"the owner", Person{AuthEnabled: true, Username: "owner"}, true, true},
+		{"an administrator", Person{AuthEnabled: true, Username: "cy"}, true, true},
+		{"a person signed in", Person{AuthEnabled: true, ID: "a1", Username: "ada"}, true, false},
+		{"by id alone", Person{AuthEnabled: true, ID: "a1"}, true, false},
+		{"nobody signed in", Person{AuthEnabled: true}, false, false},
+	} {
+		if got, why := MayAdd(c.p, AddersEveryone); got != c.everyone || (!got && why != ReadOnly) {
+			t.Errorf("%s, everyone adds: %v %q", c.name, got, why)
+		}
+		if got, why := MayAdd(c.p, AddersAdmins); got != c.admins || (!got && why != ReadOnly) {
+			t.Errorf("%s, administrators add: %v %q", c.name, got, why)
+		}
+		// An unknown value is everyone, the default.
+		if got, _ := MayAdd(c.p, ""); got != c.everyone {
+			t.Errorf("%s, no setting: %v", c.name, got)
+		}
+	}
+}

@@ -93,13 +93,27 @@ func (m *Module) allLibs(r *http.Request) ([]Library, error) {
 // Studio without sign-in.
 var MainWriter func(r *http.Request) (bool, string)
 
+// MainAdder says whether the person in a request may add new files and
+// folders to the main library though they may not change it, and why the
+// rest is refused (mainlib.Access); nil adds nothing to MainWriter.
+var MainAdder func(r *http.Request) (bool, string)
+
 // ForRequest is lib as the person in r may use it: the main library is
-// read only for one who may not change it.
+// read only for one who may not change it, and takes only new files and
+// folders (AddOnly) from one who may add to it.
 func ForRequest(r *http.Request, lib Library) Library {
 	if lib.Primary && lib.Writable && MainWriter != nil && r != nil {
 		if ok, why := MainWriter(r); !ok {
 			lib.Writable = false
 			lib.ReadOnlyWhy = why
+			if MainAdder != nil {
+				if add, rest := MainAdder(r); add {
+					lib.AddOnly = true
+					if rest != "" {
+						lib.ReadOnlyWhy = rest
+					}
+				}
+			}
 		}
 	}
 	return lib

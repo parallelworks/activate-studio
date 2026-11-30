@@ -78,6 +78,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -144,6 +145,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -210,6 +212,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -282,6 +285,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -366,6 +370,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -443,6 +448,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -516,6 +522,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -600,6 +607,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -684,6 +692,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -768,6 +777,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -852,6 +862,7 @@
    "chatModelWindows": "{\"qwen\":57344,\"gpt-oss\":65536}",
    "serveWorkflows": "{\"vllm\":{\"workflow\":\"vllm-endpoint\",\"inputs\":{}},\"ollama\":{\"workflow\":\"ollama-endpoint\",\"inputs\":{}}}",
    "chatEngine": "auto",
+   "mainLibraryAdders": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"

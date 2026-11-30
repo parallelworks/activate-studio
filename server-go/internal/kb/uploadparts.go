@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -58,6 +59,9 @@ type partUpload struct {
 	dir       string   // its parts' folder: absolute here, in the library for a space
 	file      *os.File // the file that takes them, here
 	dest      string   // where it goes, absolute, here
+	// noReplace: the person may only add to the library (Library.AddOnly),
+	// so the file never takes the place of one there.
+	noReplace atomic.Bool
 
 	mu     sync.Mutex
 	got    []bool
@@ -131,7 +135,13 @@ func (m *Module) uploadOf(r *http.Request) (*partUpload, error) {
 		}
 		return u, nil
 	}
-	return u, RequireWritable(lib)
+	if err := RequireAddable(lib); err != nil {
+		return u, err
+	}
+	if lib.AddOnly {
+		u.noReplace.Store(true)
+	}
+	return u, nil
 }
 
 // startParts begins a large file: {path, size} in the body, the folder and
@@ -173,12 +183,11 @@ func (m *Module) startParts(w http.ResponseWriter, r *http.Request) error {
 		u.lib, u.space = lib, true
 		err = m.startSpaceParts(r, u, dir, rel)
 	} else {
-		if err := m.writableLib(r, body{}); err != nil {
+		if u.lib, err = m.addableLib(r, body{}); err != nil {
 			return m.handled(w, r, err)
 		}
-		if u.lib, err = m.lib(r, body{}); err == nil {
-			err = m.startMainParts(u, dir, rel)
-		}
+		u.noReplace.Store(u.lib.AddOnly)
+		err = m.startMainParts(u, dir, rel)
 	}
 	if err != nil {
 		return err
@@ -234,6 +243,8 @@ func (m *Module) startMainParts(u *partUpload, dir, rel string) error {
 	u.dest = filepath.Join(abs, rel)
 	if st, err := os.Lstat(u.dest); err == nil && st.IsDir() {
 		return Error(409, "%s is already there and is a folder", u.rel)
+	} else if err == nil && u.noReplace.Load() {
+		return Error(409, NoReplace, filepath.Base(u.dest))
 	}
 	need, err := m.up.need(u)
 	if err != nil {
@@ -689,6 +700,12 @@ func (u *partUpload) land() error {
 	// Closed first: Windows does not rename an open file.
 	if err := u.file.Close(); err != nil {
 		return partError(err)
+	}
+	if u.noReplace.Load() {
+		// Named only where nothing has the name; data goes either way.
+		err := placeNew(data, u.dest)
+		os.Remove(u.dir)
+		return err
 	}
 	if err := os.Rename(data, u.dest); err != nil {
 		if f, err2 := os.OpenFile(data, os.O_WRONLY, 0); err2 == nil {

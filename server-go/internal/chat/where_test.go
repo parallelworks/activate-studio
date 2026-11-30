@@ -133,12 +133,15 @@ func newWhereBed(t *testing.T) *whereBed {
 		{ID: kbpkg.PrimaryID, Label: "Team library", Writable: true, Primary: true},
 		{ID: "space-ada", Label: "My library", Space: true, Writable: true},
 	}}
-	prevR, prevS, prevW := kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter
+	prevR, prevS, prevW, prevA := kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter, kbpkg.MainAdder
+	kbpkg.MainAdder = nil
 	kbpkg.LibraryResolver, kbpkg.SpaceFiles = space, space
 	kbpkg.MainWriter = func(r *http.Request) (bool, string) {
 		return r.Header.Get("X-Admin") == "1", "On a Studio with sign-in, the main library is read only: only its administrators change it."
 	}
-	t.Cleanup(func() { kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter = prevR, prevS, prevW })
+	t.Cleanup(func() {
+		kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter, kbpkg.MainAdder = prevR, prevS, prevW, prevA
+	})
 	return &whereBed{m: Default, kb: kb, space: space}
 }
 
