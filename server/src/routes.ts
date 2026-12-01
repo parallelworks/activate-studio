@@ -179,7 +179,7 @@ export function webManifest(o: { name: string; dark: boolean; brand: WebManifest
   // ground the person last saw, so a person on the light theme of a dark
   // deployment does not open on a dark screen; without it, the
   // deployment's default theme's.
-  const bg = o.ground && /^#[0-9a-f]{6}$/i.test(o.ground) ? o.ground.toLowerCase() : o.dark ? '#0c1320' : '#f3f4f6'
+  const bg = o.ground && /^#[0-9a-f]{6}$/i.test(o.ground) ? o.ground.toLowerCase() : o.dark ? '#1f1f1e' : '#f8f8f6'
   // With a classification banner, the title bar takes the banner's color so
   // the two read as one strip from the first frame of an installed launch.
   const bar = o.banner && /^#[0-9a-f]{6}$/i.test(o.banner) ? o.banner : bg

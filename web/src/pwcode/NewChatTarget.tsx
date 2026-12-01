@@ -5,6 +5,7 @@ import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelwo
 import { useChat } from '@parallelworks/ui/ai'
 import { useTranslations } from 'use-intl'
 import { type Machine, MachineChip, machineMenuEntries } from '../code/CodeStart'
+import { Loader, type MenuEntry, menuDivider } from '@parallelworks/ui'
 import { DirectoryPicker } from '../code/DirectoryPicker'
 import { asksTools, ToolsChoice, ToolsMarkButton, useMachineTools } from '../code/machineTools'
 import type { PageSession } from '../code/api'
@@ -36,27 +37,74 @@ interface StartListing {
   /** Where it starts by default. */
   machine?: string
   folder?: string
+  /** The platform was asked for the person's other machines. */
+  remote?: boolean
+  /** Why the platform did not list them. */
+  remoteError?: string
+  /** The Studio's own machine alone (machines=own), before the others. */
+  partial?: boolean
 }
 
 const isOwn = (m: { id: string }) => m.id === STUDIO_MACHINE
 
 const REREAD_MS = 5_000
 
-function useStartListing(persona: string | null): StartListing | null {
+/** The person's other machines, as the picker says them: still on their
+ *  way, not to be had (with why), or here, however many. */
+export type RemoteState = { state: 'loading' } | { state: 'failed'; why: string } | { state: 'done' }
+
+export interface StartRead {
+  listing: StartListing | null
+  remote: RemoteState
+  /** Asks for the whole listing again. */
+  retry: () => void
+}
+
+const startUrl = (persona: string | null, own: boolean) => {
+  const q = new URLSearchParams()
+  if (persona) q.set('persona', persona)
+  if (own) q.set('machines', 'own')
+  const s = q.toString()
+  return `/api/chat/pwcode/start${s ? `?${s}` : ''}`
+}
+
+/** The listing, in two reads at once: the Studio's own machine, which the
+ *  Studio answers without the platform, so it can be chosen at once, and
+ *  the whole listing, which waits on the platform and may be slow. */
+export function useStartListing(persona: string | null): StartRead {
   const [listing, setListing] = useState<StartListing | null>(null)
+  const [remote, setRemote] = useState<RemoteState>({ state: 'loading' })
+  const [tries, setTries] = useState(0)
   useEffect(() => {
-    let gone = false, at = 0
-    const read = () => {
+    let gone = false, at = 0, whole = false
+    const read = (first: boolean) => {
       at = Date.now()
-      fetch(`/api/chat/pwcode/start${persona ? `?persona=${encodeURIComponent(persona)}` : ''}`)
-        .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
-        .then(d => { if (!gone && d) setListing(d) })
-        .catch(() => {})
+      if (first) {
+        fetch(startUrl(persona, true))
+          .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
+          .then(d => { if (!gone && d && !whole) setListing(d) })
+          .catch(() => {})
+      }
+      fetch(startUrl(persona, false))
+        .then(async r => {
+          if (!r.ok) throw new Error(`The Studio answered ${r.status}.`)
+          return r.json() as Promise<StartListing>
+        })
+        .then(d => {
+          if (gone) return
+          whole = true
+          setListing(d)
+          setRemote(d.remoteError ? { state: 'failed', why: d.remoteError } : { state: 'done' })
+        })
+        .catch((e: Error) => {
+          if (gone || whole) return
+          setRemote({ state: 'failed', why: e.message.startsWith('The Studio') ? e.message : 'The Studio could not be reached.' })
+        })
     }
-    read()
+    read(true)
     // A machine may have come on while the person was away from the tab.
-    const back = () => { if (!document.hidden && Date.now() - at > REREAD_MS) read() }
-    const changed = () => { setListing(null); read() }
+    const back = () => { if (!document.hidden && Date.now() - at > REREAD_MS) read(false) }
+    const changed = () => { whole = false; setListing(null); setRemote({ state: 'loading' }); read(true) }
     document.addEventListener('visibilitychange', back)
     window.addEventListener(VIEWER_CACHES_CLEARED, changed)
     return () => {
@@ -64,8 +112,39 @@ function useStartListing(persona: string | null): StartListing | null {
       document.removeEventListener('visibilitychange', back)
       window.removeEventListener(VIEWER_CACHES_CLEARED, changed)
     }
-  }, [persona])
-  return listing
+  }, [persona, tries])
+  const retry = useCallback(() => { setRemote({ state: 'loading' }); setTries(n => n + 1) }, [])
+  return { listing, remote, retry }
+}
+
+/** What the machine menu says of the person's other machines, after the
+ *  Studio's own: that they are loading, that they could not be listed
+ *  (with Retry), or that there are none. Nothing where the platform is not
+ *  asked for them. */
+export function remoteEntries(read: StartRead): MenuEntry[] {
+  const { listing, remote, retry } = read
+  const none = () => {}
+  if (remote.state === 'loading') {
+    return [{ label: 'Loading clusters…', icon: <Loader inline decorative size={12} />, disabled: true, onClick: none }]
+  }
+  if (remote.state === 'failed') {
+    return [
+      { label: 'Could not list your clusters', description: remote.why, disabled: true, onClick: none },
+      { label: 'Retry', onClick: retry },
+    ]
+  }
+  if (listing?.remote && !listing.machines.some(m => m.id !== STUDIO_MACHINE)) {
+    return [{ label: 'No clusters', description: 'None of your clusters takes new sessions from ACTIVATE now.', disabled: true, onClick: none }]
+  }
+  return []
+}
+
+/** entries with the remote ones after the Studio's own machine, before what
+ *  can be done with the one chosen. */
+function withRemote(entries: MenuEntry[], extra: MenuEntry[]): MenuEntry[] {
+  if (!extra.length) return entries
+  const at = entries.indexOf(menuDivider)
+  return at < 0 ? [...entries, ...extra] : [...entries.slice(0, at), ...extra, ...entries.slice(at)]
 }
 
 /**
@@ -80,7 +159,8 @@ function useStartListing(persona: string | null): StartListing | null {
 export function NewChatTarget({ conversationId, persona }: { conversationId: string | null; persona: string | null }) {
   const t = useTranslations('agents')
   const { isStreaming } = useChat()
-  const listing = useStartListing(persona)
+  const read = useStartListing(persona)
+  const { listing, remote } = read
   const start = useSyncExternalStore(onStart, () => startOf(conversationId))
   const machines = useMemo(() => listing?.machines ?? [], [listing])
   const sessions = useMemo(() => listing?.sessions ?? [], [listing])
@@ -101,10 +181,14 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const ticked = start.tools ?? true
 
   // The machine chosen is no longer there to start on: back to the default,
-  // as the row shows it.
+  // as the row shows it. Not before the whole listing has said so.
+  const listed = remote.state === 'done'
   useEffect(() => {
-    if (listing && start.machine && !start.library && machine?.id !== start.machine.id) setStart(conversationId, {})
-  }, [listing, start.machine, start.library, machine?.id, conversationId])
+    if (listed && listing && start.machine && !start.library && machine?.id !== start.machine.id) setStart(conversationId, {})
+  }, [listed, listing, start.machine, start.library, machine?.id, conversationId])
+  // A machine of the person's chosen already, as from the Library, that the
+  // whole listing has yet to bring: the chip waits for it.
+  const waiting = !!start.machine && remote.state === 'loading' && machine?.id !== start.machine.id
 
   // On another machine nothing is the default: the folder used there last,
   // else the home folder where it lists its folders.
@@ -128,11 +212,20 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     if (other && start.machine?.id === machine.id) setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
   }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
 
-  if (!listing?.available) return null
+  if (!listing) {
+    // Until the Studio says where a chat may start, the chip says it is
+    // looking, so the row does not appear out of nothing.
+    return (
+      <fieldset className="pwcode-start" data-testid="pwcode-start" disabled aria-label="Where this chat starts" aria-busy="true">
+        <MachineChip finding machine={undefined} items={[]} t={t} />
+      </fieldset>
+    )
+  }
+  if (!listing.available) return null
   const location = { ...at, pickMachine, directory: folder }
   // The machine that holds the Library's folder is not there to start on:
   // the chat says so, and takes the place of neither by itself.
-  const lost = !!start.library && (start.machine ? machine?.id !== start.machine.id : other)
+  const lost = !waiting && !!start.library && (start.machine ? machine?.id !== start.machine.id : other)
   const pickFolder = (path: string) => {
     if (other) setStart(conversationId, { ...start, library: undefined, folder: path })
     else setStart(conversationId, path === listing.folder ? {} : { folder: path })
@@ -152,9 +245,9 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       {waits && conversationId && (
         <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
       )}
-      <MachineChip finding={false} machine={lost ? undefined : machine} items={machineMenuEntries(location, t, tools)} t={t} />
-      {machine && !lost && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
-      {machine && !lost && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} onPick={pickFolder} />}
+      <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} />
+      {machine && !lost && !waiting && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
+      {machine && !lost && !waiting && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} onPick={pickFolder} />}
       {asks && toolsThere?.tools && <ToolsChoice tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />}
       {tools.dialog}
     </fieldset>

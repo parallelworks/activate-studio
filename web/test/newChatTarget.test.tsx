@@ -86,7 +86,11 @@ describe('where a new pw code chat starts', () => {
     expect(screen.queryByRole('button', { name: /permission/i })).toBeNull()
     expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only' })
     await act(async () => { await new Promise(r => setTimeout(r, 100)) })
-    expect(asked.filter(a => a.includes('/api/chat/pwcode/start')).length).toBe(1)
+    // Read once whole, and once for the Studio's own machine alone, which
+    // the Studio answers without the platform.
+    const reads = asked.filter(a => /\/api\/chat\/pwcode\/start(\?|$)/.test(a))
+    expect(reads.filter(a => a.includes('machines=own'))).toHaveLength(1)
+    expect(reads.filter(a => !a.includes('machines=own'))).toHaveLength(1)
   })
 
   it('names the Studio\'s own machine as this Studio\'s, first and chosen ahead of the workspace, and says it runs as the person', async () => {
@@ -299,5 +303,93 @@ describe('where a chat started from the Library starts', () => {
     expect(startOf('c-new')).toEqual(start)
     expect(startOf(null)).toEqual({})
     expect(bindLibraryStart('c-next')).toBe(false)
+  })
+})
+
+describe('the machines while the platform lists them', () => {
+  /** The Studio with its whole listing held until released: the own-only
+   *  read answers at once, as the Studio does without the platform. */
+  function slowStudio() {
+    const asked: string[] = []
+    let release: (r: Response) => void = () => {}
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
+    const ownOnly = { available: true, machine: 'studio', machines: [own], sessions: [], folder: '/home/me/kb', remote: false, partial: true }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+      const url = new URL(req.url, 'http://studio.example')
+      asked.push(`${req.method} ${url.pathname}${url.search}`)
+      if (url.pathname === '/api/chat/pwcode/start') {
+        if (url.searchParams.get('machines') === 'own') return json(ownOnly)
+        return new Promise<Response>(r => { release = r })
+      }
+      if (url.pathname === '/api/chat/pwcode/start/machines/studio/directories') return json({ path: '/home/me/kb', home: '/home/me', entries: [] })
+      return json({})
+    }))
+    return {
+      asked,
+      answer: (v: Record<string, unknown>, status = 200) => act(async () => { release(json({ ...ownOnly, partial: undefined, remote: true, ...v }, status)); await new Promise(r => setTimeout(r, 0)) }),
+    }
+  }
+  const rowNames = async () => (await menuRows()).map(r => r.textContent ?? '')
+
+  it('offers the Studio\'s own machine at once, and says the clusters are loading', async () => {
+    const s = slowStudio()
+    render(<Chat />)
+    expect(await machineChip()).toHaveTextContent('box')
+    expect(await folderChip()).toHaveTextContent('kb')
+    fireEvent.click(await machineChip())
+    const rows = await rowNames()
+    expect(rows[0]).toContain('box')
+    expect(rows.some(r => r.includes('Loading clusters…'))).toBe(true)
+    expect(rows.some(r => r.includes('No clusters'))).toBe(false)
+    // The others arrive in the same menu.
+    await s.answer({ machines: [own, gpu] })
+    await waitFor(() => expect(document.body.textContent).toContain('gpu'))
+    expect(document.body.textContent).not.toContain('Loading clusters…')
+  })
+
+  it('says why they could not be listed, with Retry, which asks again', async () => {
+    const s = slowStudio()
+    render(<Chat />)
+    expect(await machineChip()).toHaveTextContent('box')
+    await s.answer({ remoteError: 'ACTIVATE did not list your clusters just now.' })
+    fireEvent.click(await machineChip())
+    const rows = await rowNames()
+    expect(rows.some(r => r.includes('Could not list your clusters') && r.includes('ACTIVATE did not list your clusters just now.'))).toBe(true)
+    const whole = () => s.asked.filter(a => a === 'GET /api/chat/pwcode/start').length
+    expect(whole()).toBe(1)
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Retry/ }))
+    await waitFor(() => expect(whole()).toBe(2))
+    // The Studio's own machine stays chosen and usable meanwhile.
+    expect(await machineChip()).toHaveTextContent('box')
+  })
+
+  it('says so when the Studio cannot answer at all', async () => {
+    const s = slowStudio()
+    render(<Chat />)
+    expect(await machineChip()).toHaveTextContent('box')
+    await s.answer({}, 502)
+    fireEvent.click(await machineChip())
+    expect((await rowNames()).some(r => r.includes('Could not list your clusters') && r.includes('502'))).toBe(true)
+  })
+
+  it('says No clusters only once the listing has come back with none', async () => {
+    const s = slowStudio()
+    render(<Chat />)
+    fireEvent.click(await machineChip())
+    expect((await rowNames()).some(r => r.includes('No clusters'))).toBe(false)
+    await s.answer({ machines: [own] })
+    await waitFor(() => expect(document.body.textContent).toContain('No clusters'))
+  })
+
+  it('keeps a machine chosen from the Library until the listing brings it', async () => {
+    const s = slowStudio()
+    setStart(null, { machine: { id: 'm2' }, folder: '/data/runs' })
+    render(<Chat />)
+    await screen.findByTestId('agents-finding-machines', {}, { timeout: 5000 }).catch(() => null)
+    expect(startOf(null).machine?.id).toBe('m2')
+    await s.answer({ machines: [own, gpu] })
+    await waitFor(() => expect(screen.getByTestId('agents-machine-chip')).toHaveTextContent('gpu'))
+    expect(startOf(null).machine?.id).toBe('m2')
   })
 })

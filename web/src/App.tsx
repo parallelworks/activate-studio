@@ -436,7 +436,9 @@ export default function App() {
       const meta = document.querySelector('meta[name="theme-color"]')
       const color = bannerShownColor(cfg) ?? getComputedStyle(document.documentElement).getPropertyValue('--pw-bg').trim()
       if (meta && color) meta.setAttribute('content', color)
-      if (cfg.loaded && color) { try { localStorage.setItem('ade-theme-color', color) } catch { /* ignore */ } }
+      // With the theme it is for: the next launch paints it only in that one
+      // (index.html, theme-boot).
+      if (cfg.loaded && color) { try { localStorage.setItem('ade-theme-color', color); localStorage.setItem('ade-theme-color-for', effective) } catch { /* ignore */ } }
       // The splash of the next launch takes this ground (the manifest's
       // background_color). Not from a document whose theme its host chose.
       if (cfg.loaded && told !== 'dark' && told !== 'light') rememberGround(getComputedStyle(document.documentElement).getPropertyValue('--pw-bg'))

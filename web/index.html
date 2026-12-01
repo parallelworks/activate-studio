@@ -8,7 +8,11 @@
          and behind the platform's session proxy that is a sign-in redirect. -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#f3f4f6" />
+    <!-- The ground before the page's own styles and script: the device's
+         theme, which the script below replaces with the person's. -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f8f6" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f1f1e" />
     <title>Studio</title>
     <script id="intl-guard">
       // Some WebKitGTK builds ship a JavaScriptCore that cannot construct
@@ -148,19 +152,29 @@
         window.__intlGuard = true
       })()
     </script>
-    <script>
-      // Paint in the right theme immediately. Everything below is a cache of
-      // what the app applied last time; the app still fetches the real
-      // configuration and overwrites these, but without this the first paint
-      // uses stock light-mode defaults and visibly flips once config lands.
-      try {
+    <script id="theme-boot">
+      // Paint in the right theme immediately, deciding it as the app does
+      // (App.tsx): the theme the page hosting an embed names, else the
+      // person's own choice, else dark on a device set to dark, else the
+      // deployment's default as the last visit saw it. The rest is a cache
+      // of what the app applied last time; the app still fetches the real
+      // configuration and overwrites it. Without this the first frame is
+      // light and flips once the app mounts (web/test/themeBoot.test.ts).
+      (function () {
+        var get = function (k) { try { return localStorage.getItem(k) } catch (e) { return null } }
         var d = document.documentElement
-        var t = localStorage.getItem('ade-theme') || localStorage.getItem('ade-theme-default')
-        if (t === 'dark' || t === 'light') {
-          d.dataset.theme = t
-          d.classList.toggle('dark', t === 'dark')
-          d.style.colorScheme = t
-        }
+        var told = null
+        try { told = new URLSearchParams(location.search).get('theme') } catch (e) { /* no URL API */ }
+        var stored = get('ade-theme')
+        var sysDark = false
+        try { sysDark = matchMedia('(prefers-color-scheme: dark)').matches } catch (e) { /* no matchMedia */ }
+        var t = told === 'dark' || told === 'light' ? told
+          : stored === 'dark' || stored === 'light' ? stored
+          : sysDark ? 'dark'
+          : get('ade-theme-default') === 'dark' ? 'dark' : 'light'
+        d.dataset.theme = t
+        d.classList.toggle('dark', t === 'dark')
+        d.style.colorScheme = t
         var put = function (id, css) {
           if (!css) return
           var el = document.createElement('style')
@@ -168,12 +182,20 @@
           el.textContent = css
           document.head.appendChild(el)
         }
-        put('accent-style', localStorage.getItem('ade-accent-css'))
-        var tc = localStorage.getItem('ade-theme-color')
-        var tm = document.querySelector('meta[name="theme-color"]')
-        if (tc && tm) tm.setAttribute('content', tc)
-        put('surface-style', localStorage.getItem('ade-surface-css'))
-      } catch (e) { /* first visit, or storage unavailable */ }
+        put('accent-style', get('ade-accent-css'))
+        put('surface-style', get('ade-surface-css'))
+        // One theme-color tag from here on, in this theme's color: the one
+        // the app drew last for it, else this theme's default ground. The
+        // app and the desktop window's title bar (shim.js) follow that tag.
+        var tc = get('ade-theme-color')
+        var color = tc && get('ade-theme-color-for') === t ? tc : t === 'dark' ? '#1f1f1e' : '#f8f8f6'
+        var tags = document.querySelectorAll('meta[name="theme-color"]')
+        for (var i = 1; i < tags.length; i++) tags[i].parentNode.removeChild(tags[i])
+        if (tags[0]) {
+          tags[0].removeAttribute('media')
+          tags[0].setAttribute('content', color)
+        }
+      })()
     </script>
   </head>
   <body>
