@@ -18,6 +18,8 @@ import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
+import { useShownSessionTokens } from '../pwcode/session/sessionTokens'
+import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
 /**
  * The status panel at the right of every page: what is running, the
@@ -312,7 +314,7 @@ function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp =
 // ---- the parts ----
 
 const CARDS_KEY = 'ade-status-cards'
-const CARD_DEFAULTS: Record<string, boolean> = { activity: true, details: true }
+const CARD_DEFAULTS: Record<string, boolean> = { activity: true, details: true, tokens: true }
 function readCards(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(CARDS_KEY) ?? '{}') as Record<string, boolean> } catch { return {} }
 }
@@ -415,6 +417,8 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const shared = useShared()
   // On the Library page, what is selected in its tree (LibraryDetails.tsx).
   const details = useEntryDetails(view === 'library')
+  // In a pw code chat or session, what it has spent (pwcode/session/sessionTokens.ts).
+  const tokens = useShownSessionTokens(view)
   const [syncing, setSyncing] = useState(false)
   const sync = async () => {
     setSyncing(true)
@@ -451,6 +455,11 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
       {view === 'library' && (
         <Card id="details" title="Details" summary={{ text: detailsSummary(details), tone: null }}>
           <DetailsBody state={details} />
+        </Card>
+      )}
+      {tokens && (
+        <Card id="tokens" title="Tokens" summary={{ text: tokensSummary(tokens), tone: null }}>
+          <SessionTokensBody tokens={tokens} />
         </Card>
       )}
       {hasActivity && (

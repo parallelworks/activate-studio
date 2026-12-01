@@ -1,4 +1,4 @@
-import { Fragment, memo, useId, type ReactElement } from 'react'
+import { Fragment, memo, useId, type ReactElement, type ReactNode } from 'react'
 import {
   donePullRequestsToFold,
   foldPullRequests,
@@ -43,6 +43,8 @@ export interface SessionContextRowProps {
   pullRequests: string[] | null | undefined
   /** Words a failed removal; the session view's own by default. */
   describeError?: (e: unknown) => string
+  /** Drawn at the row's end, such as the phone's tokens chip. */
+  extra?: ReactNode
 }
 
 // Pull requests shown before the rest fold into counts; done ones always fold.
@@ -63,6 +65,7 @@ export const SessionContextRow = memo(function SessionContextRow({
   allowed,
   pullRequests,
   describeError = describeDefault,
+  extra,
 }: SessionContextRowProps) {
   const states = pwCode.useSessionPullRequestStates(machine, sessionId, pullRequests)
   const context = sessionContextRow({ added, allowed, pullRequests, states })
@@ -82,6 +85,7 @@ export const SessionContextRow = memo(function SessionContextRow({
       <WorkspaceChip machine={{ ...on, id: machine, name: machineName }} workspace={workspace} opens={opens} />
       {context.added.length > 0 && <AddedDirectoryChips dirs={context.added} opens={opens} />}
       {context.pullRequests.length > 0 && <PullRequestPills ordered={context.pullRequests} stateOf={context.stateOf} />}
+      {extra}
     </div>
   )
 })

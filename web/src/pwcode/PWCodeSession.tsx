@@ -44,6 +44,8 @@ import { PwUpdateNotice } from './session/PwUpdateNotice'
 import { SessionContextRow } from './session/ContextRow'
 import { GoalControl } from './session/GoalControl'
 import { SessionTasks } from './session/SessionTasks'
+import { SessionTokensChip } from './session/SessionTokens'
+import { hideSessionTokens, sessionTokens, showSessionTokens } from './session/sessionTokens'
 import { SubagentView, type SubagentTasks } from './session/SubagentView'
 import { TerminalHandoff } from './session/TerminalHandoff'
 import { UsageLimitWait } from './session/UsageLimitWait'
@@ -363,6 +365,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // thread goes to it, as it would while following the turn, even when a
   // note over the composer moved the thread off its end meanwhile.
   const pane = useRef<HTMLDivElement>(null)
+  // What the session has spent, for the status panel and the phone's chip:
+  // its stored totals until a state frame on its feed brings the latest.
+  const tokens = useMemo(() => sessionTokens({ live: liveState, stored: [listed, detail], subagents: conversation.subagents }),
+    [liveState, listed, detail, conversation.subagents])
+  const tokensKey = `${machine}/${sessionId}`
+  useEffect(() => { showSessionTokens(tokensKey, tokens, () => pane.current) }, [tokensKey, tokens])
+  useEffect(() => () => hideSessionTokens(tokensKey), [tokensKey])
   const waiting = transcript ? pendingApprovals(transcript).length : 0
   const waited = useRef(waiting)
   // Whether the session's transcript has been seen yet: a card already
@@ -407,7 +416,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const banner = <SessionBanner banner={screen.banner} />
   const contextRow = detail && (
     <SessionContextRow machine={machine} sessionId={sessionId} machineName={page.machineName} on={machineRead.machine ?? undefined}
-      workspace={detail.workspace} added={addDirs} allowed={allowedDirs} pullRequests={detail.pullRequests} />
+      workspace={detail.workspace} added={addDirs} allowed={allowedDirs} pullRequests={detail.pullRequests}
+      extra={<SessionTokensChip tokens={tokens} />} />
   )
   const viewing = agent ? agents.find(a => a.id === agent) : undefined
   // A plan waiting on an answer is answered here (session/PlanAnswer.tsx).
