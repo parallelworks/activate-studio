@@ -382,7 +382,7 @@ The address bar follows what you are looking at, so back and forward work.
 - The bottom of the navigation shows who you are signed in as, whether the models are reachable, the index's file count for the library selected, and when the background sync last ran, with **Sync now** for those who may change the main library. Click any of them for details.
 - A machine or cluster of yours shows its icon and name wherever the Studio names one; point at it for its host name.
 - A status reads the same everywhere: a blue pulsing lamp is work under way, green is done or ready, red is a failure, amber needs a look or an answer, and an unlit ring is idle.
-- The **status panel** at the right shows what is running, your libraries, the model in use and **Connections**. The panel button at the top right of each page opens it, and a card's header opens its detail.
+- The **status panel** at the right shows what is running, your libraries, the model in use and **Connections**. The panel button at the top right of each page opens it, and a card's header opens its detail. Connections lists each machine once, named by the account and host ssh reaches, whether its libraries were added as `host`, `user@host` or a Host alias.
 - **About**, at the foot of Help's list, shows the version and license. ACTIVATE Studio is built and maintained by Parallel Works.
 
 ## Setup and the sidebar

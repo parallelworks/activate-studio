@@ -103,8 +103,8 @@ func (s *Service) detect(ctx context.Context, v Viewer, set Settings) Detected {
 		}
 	}
 	if !v.AuthOn {
-		for _, r := range s.libraryHosts(c, v) {
-			d.LibraryHosts = append(d.LibraryHosts, remote.SiteName(r.SiteID))
+		for _, h := range s.libraryHosts(c, v) {
+			d.LibraryHosts = append(d.LibraryHosts, h.name)
 		}
 	}
 	d.Rclone = s.detectRclone(c, v, set)

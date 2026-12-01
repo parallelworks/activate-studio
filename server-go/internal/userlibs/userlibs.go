@@ -751,14 +751,31 @@ func (m *Module) listDefs(ctx context.Context, w who) []libraries.UserDef {
 		}
 	}
 	defs := m.load(owner)
-	// Where each ssh library lands, so the next listing names the account
-	// and host reached. Never waited on.
+	// Where each ssh library lands (ssh -G, read from the local ssh config
+	// and kept ten minutes), so this listing names the account and host
+	// reached, as the library list does (libraries.ReachedLabel). Two
+	// libraries added as host, user@host or a config alias are then on one
+	// machine wherever machines are listed.
+	var wg sync.WaitGroup
+	for _, site := range sshSitesOf(defs) {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.Pool.ReachedHost(site) }()
+	}
+	wg.Wait()
+	return defs
+}
+
+// sshSitesOf is each ssh site among defs, once.
+func sshSitesOf(defs []libraries.UserDef) []string {
+	var out []string
+	seen := map[string]bool{}
 	for i := range defs {
-		if site := sshSiteOf(&defs[i]); site != "" {
-			go m.Pool.ReachedHost(site)
+		if site := sshSiteOf(&defs[i]); site != "" && !seen[site] {
+			seen[site] = true
+			out = append(out, site)
 		}
 	}
-	return defs
+	return out
 }
 
 func (m *Module) pwSystems(r *http.Request, w who, _ *jsonv.Object) (any, error) {
@@ -784,9 +801,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 		meaning, depth = m.Settings.Meaning(settingsKey(owner, d.ID)), m.Settings.Depth(settingsKey(owner, d.ID))
 	}
 	var reached any
+	machine := d.Site
 	if site := sshSiteOf(d); site != "" {
 		if r := m.Pool.ReachedKnown(site); r != nil {
-			reached = r.Label
+			reached, machine = r.Label, r.Label
 		}
 	}
 	var sshOptions, jump any
@@ -838,7 +856,7 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 		gaps = append(gaps, g)
 	}
 	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
-		"meaning", meaning, "depth", depth, "site", d.Site, "destination", optional(d.Destination), "reached", reached,
+		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,
 		"run", run, "error", optional(d.Error), "builtAt", optional(d.BuiltAt),
