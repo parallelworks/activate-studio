@@ -24,6 +24,10 @@ type Caps struct {
 	Index    bool `json:"index"`
 	FullText bool `json:"fullText"`
 	Vectors  bool `json:"vectors"`
+	// ExtVectors: external databases beside its db.db files hold vectors
+	// in GUFI's common schema (ext_vectors), which a search by meaning
+	// reads; Vectors is the Studio's own (gvec) alone.
+	ExtVectors bool `json:"extVectors,omitempty"`
 }
 
 // LocalBuild is an index the Studio builds of a folder on this computer.

@@ -144,6 +144,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
 		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
 		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))
+		// The GUFI common external database preview (extdbpreview.go).
+		mux.HandleFunc("GET /api/extdb", h(s.extdbStatus))
+		mux.HandleFunc("POST /api/extdb/{id}/write", h(s.extdbWrite))
+		index.Of(a).OnChange(func(string) { s.builds.extChanged(libraries.PrimaryID) })
 		index.Of(a).Hooks.RequestAllLibrarySyncs = s.builds.requestAllSyncs
 		index.Of(a).Hooks.JobAllowed = s.jobAllowed
 		changed := a.Providers.CredentialChanged

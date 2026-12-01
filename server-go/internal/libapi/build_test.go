@@ -45,7 +45,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const testGufi = "/opt/gufi/bin"
+// testGufi is GUFI's programs: STUDIO_GUFI_BIN, else /opt/gufi/bin.
+var testGufi = func() string {
+	if v := os.Getenv("STUDIO_GUFI_BIN"); v != "" {
+		return v
+	}
+	return "/opt/gufi/bin"
+}()
 
 type buildFixture struct {
 	t                 *testing.T

@@ -5,10 +5,11 @@ describe('the settings rail', () => {
   it('offers Feature previews as its own section, not a heading inside another', () => {
     const ids = settingsSections({ authEnabled: false }).map(s => s.id)
     expect(ids).toContain('previews')
-    // It sits with the other capability sections, after the assistant's
-    // tools and before extensions.
-    expect(ids.indexOf('previews')).toBeGreaterThan(ids.indexOf('tools'))
-    expect(ids.indexOf('previews')).toBeLessThan(ids.indexOf('ext'))
+    // It closes the Studio group, before the assistant's sections, and
+    // stays with AI features off.
+    expect(ids.indexOf('previews')).toBeGreaterThan(ids.indexOf('indexing'))
+    expect(ids.indexOf('previews')).toBeLessThan(ids.indexOf('tools'))
+    expect(settingsSections({ authEnabled: false, aiEnabled: false }).map(s => s.id)).toContain('previews')
   })
 
   it('shows Accounts and Model access where the deployment signs users in, and on a single-user install', () => {
@@ -34,8 +35,8 @@ describe('the settings rail groups', () => {
   it('groups the Studio and Assistant sections, and leaves External access on its own', () => {
     const rows = settingsSections({ authEnabled: true, platform: true })
     const by = (g: string | null) => rows.filter(r => r.group === g).map(r => r.id)
-    expect(by('Studio')).toEqual(['general', 'indexing', 'workflows', 'accounts'])
-    expect(by('Assistant')).toEqual(['access', 'tools', 'previews', 'ext'])
+    expect(by('Studio')).toEqual(['general', 'indexing', 'workflows', 'accounts', 'previews'])
+    expect(by('Assistant')).toEqual(['access', 'tools', 'ext'])
     expect(by(null)).toEqual(['rag'])
   })
 })

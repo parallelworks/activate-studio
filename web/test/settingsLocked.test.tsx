@@ -94,6 +94,17 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
     expect(await screen.findByText(/Tool files do not run on this Studio/)).toBeInTheDocument()
   })
 
+  it('shows no feature preview switch, and reads nothing of the GUFI preview', async () => {
+    stub(true)
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    expect(await screen.findByTestId('previews-admins')).toHaveTextContent("Feature previews are set by this Studio's administrators.")
+    expect(screen.queryByRole('switch', { name: 'GUFI common external database schema' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull()
+    const gets = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(c => String(c[0]))
+    expect(gets.some(u => u.startsWith('/api/extdb'))).toBe(false)
+  })
+
   it('shows the workflow collection read only', async () => {
     stub(true)
     render(<WorkflowsSection />)
@@ -103,6 +114,13 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
 })
 
 describe('An administrator', () => {
+  it('sees the GUFI preview switch', async () => {
+    stub(false)
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    expect(await screen.findByRole('switch', { name: 'GUFI common external database schema' })).toBeEnabled()
+  })
+
   it('changes them as before', async () => {
     stub(false)
     at('#view=settings:ai')

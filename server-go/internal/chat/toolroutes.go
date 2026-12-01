@@ -120,6 +120,7 @@ var goExecutors = map[string]func(m *Module, r *http.Request, args map[string]an
 var studioDocs = map[string]string{
 	"help": "HELP.md", "reference": "REFERENCE.md", "deploy": "DEPLOY.md", "architecture": "ARCHITECTURE.md", "customization": "CUSTOMIZATION.md", "libraries": "LIBRARIES.md",
 	"workflows": "WORKFLOWS.md", "agents": "AGENTS.md", "multi-user": "MULTI-USER.md", "access-control": "ACCESS-CONTROL.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
+	"extdb-preview": "EXTDB-PREVIEW.md",
 }
 
 // toolError is a failure the tool reports as its result.

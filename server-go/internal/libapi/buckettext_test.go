@@ -167,7 +167,8 @@ func TestBucketText(t *testing.T) {
 	if h := f.hits("marmoset", id); len(h) != 1 {
 		t.Fatalf("the text read before is kept: %v", h)
 	}
-	if _, err := os.Stat(filepath.Join(f.s.Reg.BuiltLibraryDir(id), "spread", extdb.Prefix)); err != nil {
+	// The Studio's own format, the GUFI preview being off.
+	if _, err := os.Stat(filepath.Join(f.s.Reg.BuiltLibraryDir(id), "spread", extdb.LegacyPrefix)); err != nil {
 		t.Fatalf("no spread tree: %v", err)
 	}
 }

@@ -205,6 +205,7 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 				Index    *bool `json:"index"`
 				FullText any   `json:"fullText"`
 				Vectors  any   `json:"vectors"`
+				ExtVec   any   `json:"extVectors"`
 			} `json:"caps"`
 			ProbedAt any           `json:"probedAt"`
 			Stale    any           `json:"stale"`
@@ -215,7 +216,7 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 		if json.Unmarshal(raw.vals[root], &rec) != nil || rec.Caps == nil || rec.Caps.Index == nil {
 			continue
 		}
-		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors)},
+		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec)},
 			ProbedAt: jsString(rec.ProbedAt), Stale: jsTruthy(rec.Stale), Format: validFormat(rec.Format)}
 		if jsTruthy(rec.Error) {
 			k.Error = jsString(rec.Error)
@@ -435,18 +436,23 @@ func sampleDbs(root string, max int) []string {
 }
 
 var extTextRe = regexp.MustCompile(`\bext_bm25(_by_file)?\b`)
+var extVecRe = regexp.MustCompile(`\bext_vectors\b`)
 
-// externalText says whether an external database beside db (a db.db), one
-// a search walk attaches (gufi.ExternalPattern), holds text a search reads:
-// GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file. The
-// first such file in the folder is looked at.
-func (r *Registry) externalText(ctx context.Context, db string) bool {
+// externalTables says whether an external database beside db (a db.db),
+// one a search walk attaches (gufi.ExternalPattern), holds text a search
+// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file)
+// and vectors (ext_vectors). The first such file in the folder is looked
+// at.
+func (r *Registry) externalTables(ctx context.Context, db string) (text, vectors bool) {
 	ext := externalBeside(filepath.Dir(db))
 	if ext == "" {
-		return false
+		return false, false
 	}
-	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file');\n")
-	return err == nil && extTextRe.MatchString(out)
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
+	if err != nil {
+		return false, false
+	}
+	return extTextRe.MatchString(out), extVecRe.MatchString(out)
 }
 
 // externalBeside is the first file in dir, other than db.db, whose name
@@ -596,8 +602,10 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 				if wordsRe.MatchString(out) {
 					caps.FullText = true
 				}
-				if !caps.FullText && r.externalText(ctx, db) {
-					caps.FullText = true
+				if !caps.FullText || !caps.ExtVectors {
+					text, vecs := r.externalTables(ctx, db)
+					caps.FullText = caps.FullText || text
+					caps.ExtVectors = caps.ExtVectors || vecs
 				}
 				if gvecRe.MatchString(out) {
 					caps.Vectors = true
@@ -618,6 +626,7 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 				if recent {
 					caps.FullText = caps.FullText || was.Caps.FullText
 					caps.Vectors = caps.Vectors || was.Caps.Vectors
+					caps.ExtVectors = caps.ExtVectors || was.Caps.ExtVectors
 					exactAt = was.ExactAt
 				} else {
 					count = true

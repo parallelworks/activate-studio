@@ -63,12 +63,14 @@ describe('the settings rail with AI features off', () => {
   it('leaves out the assistant sections and Model access, and keeps Accounts for the ACTIVATE account', () => {
     const on = settingsSections({ authEnabled: false, single: true, platform: true })
     const off = settingsSections({ authEnabled: false, single: true, platform: true, aiEnabled: false })
-    expect(on.map(s => s.id)).toEqual(['general', 'indexing', 'workflows', 'accounts', 'access', 'tools', 'previews', 'ext', 'rag'])
-    expect(off.map(s => s.id)).toEqual(['general', 'indexing', 'workflows', 'accounts', 'rag'])
+    expect(on.map(s => s.id)).toEqual(['general', 'indexing', 'workflows', 'accounts', 'previews', 'access', 'tools', 'ext', 'rag'])
+    expect(off.map(s => s.id)).toEqual(['general', 'indexing', 'workflows', 'accounts', 'previews', 'rag'])
+    // Feature previews is the Studio's, AI features on or off.
+    expect(off.find(s => s.id === 'previews')).toEqual({ id: 'previews', label: 'Feature previews', group: 'Studio' })
     expect(off.find(s => s.id === 'accounts')).toEqual({ id: 'accounts', label: 'Accounts', group: 'Studio' })
     expect(off.some(s => s.group === 'Assistant')).toBe(false)
     // Without sign-in or a single user there is no access section either way.
-    expect(settingsSections({ authEnabled: false, aiEnabled: false }).map(s => s.id)).toEqual(['general', 'indexing', 'rag'])
+    expect(settingsSections({ authEnabled: false, aiEnabled: false }).map(s => s.id)).toEqual(['general', 'indexing', 'previews', 'rag'])
   })
 
   it('sends an AI-only section to General, AI features, only while AI features are off', () => {
@@ -90,7 +92,7 @@ describe('Settings with AI features off', () => {
     render(<SettingsView />)
     const sw = await screen.findByRole('switch', { name: 'AI features' })
     expect(sw).toHaveAttribute('aria-checked', 'false')
-    expect(rail()).toEqual(['General', 'Indexing', 'Workflows', 'Accounts', 'External access'])
+    expect(rail()).toEqual(['General', 'Indexing', 'Workflows', 'Accounts', 'Feature previews', 'External access'])
     const panel = screen.getByRole('tabpanel')
     expect(within(panel).getByText(/^Off\. On adds Assistant and Agents/)).toBeInTheDocument()
     for (const label of ['Mission and context', 'Suggested questions (one per line)', 'Vision model for image captioning']) {
@@ -117,15 +119,24 @@ describe('Settings with AI features off', () => {
 
   it('an AI-only address lands on General, AI features, with the switch', async () => {
     stub()
-    for (const id of ['tools', 'previews', 'ext']) {
+    for (const id of ['tools', 'ext']) {
       at(`#view=settings:${id}`)
       const { unmount } = render(<SettingsView />)
       expect(await screen.findByRole('switch', { name: 'AI features' })).toBeInTheDocument()
       expect(screen.getByRole('tab', { name: 'AI features' })).toHaveAttribute('aria-selected', 'true')
       await waitFor(() => expect(location.hash).toBe('#view=settings:ai'))
-      expect(screen.queryByRole('heading', { level: 1, name: /Assistant tools|Feature previews|Extensions/ })).toBeNull()
+      expect(screen.queryByRole('heading', { level: 1, name: /Assistant tools|Extensions/ })).toBeNull()
       unmount()
     }
+  })
+
+  it('keeps Feature previews, with the GUFI switch', async () => {
+    stub()
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Feature previews' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'GUFI common external database schema' })).toBeInTheDocument()
+    expect(location.hash).toBe('#view=settings:previews')
   })
 
   it('switching AI features on brings every section and field back at once, without a reload', async () => {
@@ -141,7 +152,7 @@ describe('Settings with AI features off', () => {
     // The Assistant group is back, closed as groups are when they do not
     // hold the page open, which stays General, AI features.
     fireEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
-    await waitFor(() => expect(rail()).toEqual(['General', 'Indexing', 'Workflows', 'Accounts', 'Model access', 'Assistant tools', 'Feature previews', 'Extensions', 'External access']))
+    await waitFor(() => expect(rail()).toEqual(['General', 'Indexing', 'Workflows', 'Accounts', 'Feature previews', 'Model access', 'Assistant tools', 'Extensions', 'External access']))
     expect(screen.getByRole('tab', { name: 'AI features' })).toHaveAttribute('aria-selected', 'true')
     const panel = screen.getByRole('tabpanel')
     for (const label of ['Mission and context', 'Suggested questions (one per line)', 'Vision model for image captioning']) {

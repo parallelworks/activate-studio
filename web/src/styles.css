@@ -2117,6 +2117,18 @@ a.identity-btn { text-decoration: none; }
 .persona-row .muted { font-size: 12px; line-height: 1.4; }
 .access-compare { margin: 0 0 14px; }
 .access-switch { display: flex; align-items: center; gap: 10px; margin: 10px 0 8px; font-size: 13px; }
+/* Feature previews, GUFI external databases: each library's paths. */
+.extdb-libraries { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.extdb-library { border: 1px solid var(--color-border); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.extdb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.extdb-head > button { margin-left: auto; }
+.extdb-path { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 13px; }
+.extdb-path code { overflow-wrap: anywhere; min-width: 0; }
+.extdb-facts { margin: 0; font-size: 12px; }
+@media (max-width: 600px) {
+  .extdb-path { grid-template-columns: minmax(0, 1fr) auto; }
+  .extdb-path > span { grid-column: 1 / -1; }
+}
 .mcp-snippet { margin-bottom: 6px; }
 
 /* The More button and its sheet are phone furniture; at desktop width

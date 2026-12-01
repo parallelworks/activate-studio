@@ -7,6 +7,7 @@ import { WorkflowsSection } from '../components/WorkflowsSection'
 import { TransfersSettingsSection } from '../components/TransfersSettingsSection'
 import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
+import { ExtdbPreview } from '../components/ExtdbPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON } from '../api'
 import {
@@ -66,8 +67,8 @@ interface Effective {
   /** Who adds files to the main library where people sign in: everyone
    *  signed in (the default) or its administrators alone. */
   mainLibraryAdders?: 'everyone' | 'admins'
-  voiceEnabled: boolean
-  voiceUrl: string
+  /** Feature previews: the GUFI common external database schema. */
+  extdbPreview?: boolean
   ragProxyEnabled: boolean
   ragEndpointAutoStart: boolean
   ragEndpointName: string
@@ -226,9 +227,10 @@ export function settingsTarget(id: string | null | undefined): { section: Sectio
  *  them is the assistant's. Their addresses open General, AI features, where
  *  the switch is. External access stays (MCP serves outside clients with no
  *  model here), and so does Accounts, which holds the ACTIVATE account the
- *  Workflows page and ACTIVATE libraries use. Model access, which says
- *  where models come from, opens Accounts. */
-export const AI_ONLY_SECTIONS: readonly SectionId[] = ['tools', 'previews', 'ext']
+ *  Workflows page and ACTIVATE libraries use. Feature previews stays too: it
+ *  is in the Studio group, and its GUFI switch is the index's. Model access,
+ *  which says where models come from, opens Accounts. */
+export const AI_ONLY_SECTIONS: readonly SectionId[] = ['tools', 'ext']
 
 /** The section and tab to show for a target: an AI-only section, while AI
  *  features are off, is General, AI features; Model access is Accounts. */
@@ -257,6 +259,9 @@ export function settingsSections(opts: { authEnabled: boolean; platform?: boolea
     ...xfer,
     ...(opts.platform || accounts ? [{ id: 'workflows' as SectionId, label: 'Workflows', group: 'Studio' }] : []),
     ...(accounts ? [{ id: 'accounts' as SectionId, label: 'Accounts', group: 'Studio' }] : []),
+    // Feature previews holds the Studio's previews, whether AI features are
+    // on or off.
+    { id: 'previews' as SectionId, label: 'Feature previews', group: 'Studio' },
   ]
   // With AI features off, the assistant's sections leave the rail, and so
   // does Model access: there are no models to choose.
@@ -265,7 +270,6 @@ export function settingsSections(opts: { authEnabled: boolean; platform?: boolea
     ...studio,
     ...(accounts ? [{ id: 'access' as SectionId, label: 'Model access', group: 'Assistant' }] : []),
     { id: 'tools', label: 'Assistant tools', group: 'Assistant' },
-    { id: 'previews', label: 'Feature previews', group: 'Assistant' },
     { id: 'ext', label: 'Extensions', group: 'Assistant' },
     { id: 'rag', label: 'External access', group: null },
   ]
@@ -308,6 +312,8 @@ export function navWidthPreset(px: number): keyof typeof NAV_WIDTHS | null {
 export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
   const [form, setForm] = useState<Effective | null>(null)
+  // The GUFI preview as saved: its library list shows only once it is on.
+  const [savedExtdb, setSavedExtdb] = useState(false)
   // Agent mode is refused, and not listed, where people sign in.
   const agentListed = !!form?.ragAdvertiseAgentModel && !cfg.signIn
   const [deploymentCred, setDeploymentCred] = useState<boolean | null>(null)
@@ -459,7 +465,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const loadForm = () => {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
-      .then(d => { setForm(d.effective); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -1323,38 +1329,18 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
           )}
 
           {section === 'previews' && (
-            <Locked why={locked}>
+            <>
               <h1>Feature previews</h1>
               <p className="muted view-sub">
-                Capabilities that work end to end but are still being shaped. Each is off until switched on here, and each
-                shows its control in the interface only when it is on and configured.
+                Capabilities that work end to end but are still being shaped. Each is off until switched on here.
               </p>
-              <div className="access-switch">
-                <Switch disabled={!!locked} checked={form.voiceEnabled} onCheckedChange={v => setForm({ ...form, voiceEnabled: v })} onLabel="On" offLabel="Off" aria-label="Voice conversations" />
-                <span>Voice conversations: talk with the assistant out loud, through a speech service you deploy</span>
-              </div>
-              {cfg.signIn && (
-                <p className="muted key-note" data-testid="voice-signin">
-                  Where people sign in to this Studio, the Voice button is not offered: voice answers through <code>studio-voice</code>,
-                  which runs the Studio's tools for whoever calls it, and this Studio refuses it.
-                </p>
-              )}
-              {form.voiceEnabled && (
-                <>
-                  <p className="muted view-sub">
-                    Voice runs on an Unmute deployment (Kyutai, MIT), which adds speech recognition, turn-taking and speech
-                    synthesis around a text model; only the speech services need a GPU. Deploy it with
-                    the <code>unmute</code> workflow pointed at this Studio and the <code>studio-voice</code> model, which is
-                    the assistant with its tools and knowledge base answering in spoken sentences
-                    (<code>studio-voice/&lt;gateway-model-id&gt;</code> picks the model behind it). Then put the deployment's
-                    session URL here, and a Voice button appears above the chat. The browser you use has to reach the
-                    deployment, so a closed network needs its own.
-                  </p>
-                  <Input label="Unmute session URL" value={form.voiceUrl} placeholder="https://unmute.example" onChange={e => setForm({ ...form, voiceUrl: e.target.value })} />
-                </>
-              )}
-              {saveRow('previews')}
-            </Locked>
+              {locked
+                ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
+                : <>
+                    <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
+                    {saveRow('previews')}
+                  </>}
+            </>
           )}
 
           {section === 'workflows' && <WorkflowsSection />}

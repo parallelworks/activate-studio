@@ -306,8 +306,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("agentExecution", s)
 	}
-	if v, ok := in("voiceEnabled"); ok {
-		set("voiceEnabled", jsval.Truthy(v))
+	// voiceEnabled is no longer taken: voice is VOICE_ENABLED's alone.
+	if v, ok := in("extdbPreview"); ok {
+		set("extdbPreview", jsval.Truthy(v))
 	}
 	if _, ok := in("voiceUrl"); ok {
 		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceUrl")), "")

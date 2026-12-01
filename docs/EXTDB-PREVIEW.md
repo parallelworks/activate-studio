@@ -1,0 +1,96 @@
+# Feature preview: GUFI common external database schema
+
+The Studio keeps each library's text beside its GUFI index in external databases, small SQLite files next to each folder's `db.db` that a search attaches. This preview writes them in the common external database schema GUFI is adopting, so GUFI's own tools (`gufi_query`, `gufi_vt`) read them with `--external-copy ext`. It is off by default. Tracking issue: [#1048](https://github.com/parallelworks/activate-studio/issues/1048).
+
+Do not turn it on for a shared deployment people depend on. The schema is not released, and a later Studio may rewrite these files.
+
+## Turning it on and off
+
+Settings, Feature previews, **GUFI common external database schema**, then Save settings. `EXTDB_PREVIEW=1` in the environment (in the macOS app, a line in `~/Library/Application Support/ACTIVATE Studio/studio.env`) turns it on the same way. Where people sign in, only an administrator sees the switch, the library list and Write now (`GET /api/extdb` and `POST /api/extdb/{id}/write` answer 403 to anyone else). Feature previews is in the Studio group of Settings and shows whether AI features are on or off.
+
+On, nothing is converted at once. A library is written in GUFI's format after its next index update (a sync, a rebuild, an index job, or a bucket library's next listing), or now with **Write now** beside it in Feature previews. The writes come from what the index already holds: no file is read again. Each converted library is recorded in its `extdb.json`.
+
+Off, the Studio stops converting libraries. A library already converted stays in GUFI's format, is kept up to date after each index update as before, and stays searchable by words and by meaning; nothing is rewritten back and nothing is read again. A library never converted stays in the Studio's own format, written exactly as before the preview. This preview has no way to convert a library back.
+
+With the switch off and no library converted, nothing about the external databases changes: every deployment takes this release with it off.
+
+## What is written, and where
+
+| | Studio's own format | GUFI format |
+| --- | --- | --- |
+| Shards beside each `db.db` | `studio_OR_<uid>_<gid>.db`, `studio_GR_…`, `studio_UR_…`, `studio_NA_…` | `ext_or.db`, `ext_gr.db`, `ext_ur.db`, else `ext_<uid>_<gid>.db` |
+| Spread tree | `<spread>/studio/<fsid>/NN/NN/NN.db` | `<spread>/ext/<fsid>/NN/NN/NN.db` |
+| Spread configuration | `fsid.db`, `extdbprefix.db`, `studio.sql` | `fsid.db`, `extdbprefix.db`, `ext.sql` |
+| `extra_info` | empty | the file system id |
+| Schema | the Studio's earlier one | the common schema, below |
+
+Each library keeps its spread tree and records in a folder of its own, and its shards beside the `db.db` files of its GUFI index. Feature previews lists both paths for each library, with copy buttons. In the macOS app, `<data>` is `~/Library/Application Support/ACTIVATE Studio`:
+
+| Library | GUFI index | Spread tree, artifact, record |
+| --- | --- | --- |
+| The main library (default `~/Documents/ACTIVATE Studio`) | `<data>/index/gufi/ACTIVATE Studio` (the folder's name) | `<data>/index/extdb/spread/ext`, `<data>/index/extdb/ext-text.db`, `<data>/index/extdb/extdb.json` |
+| A folder built here | the index it was built into (the library's Details card) | `<data>/index/libraries/<id>/spread/ext`, `…/ext-text.db`, `…/extdb.json` |
+| A bucket library | `<data>/index/libraries/<id>/index/files` | `<data>/index/libraries/<id>/spread/ext`, `…/text.db`, `…/extdb.json` |
+
+On another install, `<data>/index` is `INDEX_BASE`. An index the Studio only reads (connected, or on another computer) is not written.
+
+**Shard classes and modes.** Each file's text goes into one shard of its folder, chosen against the folder's owner and group in GUFI's order: `ext_or.db` when others may read the file, `ext_gr.db` when the folder's group may, `ext_ur.db` when the folder's owner owns and may read it, else `ext_<uid>_<gid>.db` for the file's owner and group. The modes are 0644, 0640, 0600, and for `ext_<uid>_<gid>.db` the file's own; unlike GUFI's `spread_to_external` (0060, 0006), the owner keeps read and write, so a Studio that is not root can read what it writes.
+
+**File system id.** For a folder library, `extra_info` is `STUDIO_FSID` when set, else the host's name and the mount point of the library's folder (`laptop:/System/Volumes/Data` on a Mac, from `statfs`; `/proc/self/mountinfo` on Linux). For a bucket library it is the bucket's endpoint and path as one name (`s3.us-east-1.amazonaws.com_research-data_projects`). It is recorded at a library's first conversion and kept, so a later change of host name does not re-key it. The spread tree's folder for it is the same id in lower case with `/` and `:` replaced by `_`.
+
+## The schema
+
+The tables and views are those of GUFI's reference external databases:
+
+- `ext_assets`: one row per file (`component_type` `file`, `asset_id` equal to `outer_file_uuid`), keyed by `inode`, `mtime` and `extra_info`. `file_metadata` holds the Studio's extraction facts (`bytes`, `chars`, `chunks`, `reader`, `extension`), and `indexing_provenance` names the reader and the chunking.
+- `ext_bm25`: fts5, the file's text in chunks of about 2,000 characters, one row per chunk.
+- `ext_vectors`: vec0, `FLOAT32[4096] distance_metric=cosine`, unit length, the native 384 dimensions first and zeros after. Written only with `EXTDB_VECTORS=1` (see Vectors).
+- Views `ext_bm25_v`, `ext_vectors_v` (with vectors), `ext_assets_by_file_v` (`assets_json`), `ext_assets_by_file_sv` (`file_metadata_jsons` and the other per-file arrays), `ext_assets_by_file_flat_sv`.
+
+The spread configuration is the older `prefix` and `prefixtables` tables in `extdbprefix.db`, with `ext.sql` holding the schema, since GUFI's `extdb` configuration table format is not settled.
+
+## Pointing GUFI's tools at it
+
+The macOS app carries GUFI 0.8.1 (with sqlite-vec, without sqlite-lembed) in `/Applications/ACTIVATE Studio.app/Contents/Resources/gufi/bin`. Its `gufi_query` reads the shards. The words in the files, ranked, with the path of each:
+
+```sh
+GUFI="/Applications/ACTIVATE Studio.app/Contents/Resources/gufi/bin"
+INDEX="$HOME/Library/Application Support/ACTIVATE Studio/index/gufi/ACTIVATE Studio"
+"$GUFI/gufi_query" -n 4 -d '|' \
+  -I "CREATE TABLE hits (path TEXT, rank REAL);" \
+  --external-copy ext "INSERT INTO hits SELECT rpath(e.sname, e.sroll)||'/'||e.name, b.rank FROM extdb.ext_bm25_v b JOIN vrpentries e ON CAST(b.inode AS INT64) = e.inode AND CAST(b.mtime AS INT64) = e.mtime WHERE b.content MATCH 'budget';" \
+  -E "SELECT path, rank FROM hits; DELETE FROM hits;" \
+  "$INDEX"
+```
+
+`--external-copy` takes a pattern, so `ext` also matches other files with "ext" in their name in an index folder, such as the Studio's `.studio-text-clean` at the top, and GUFI warns that it cannot attach it. `--external-copy '^ext_'` matches the shards alone. A query that reads `ext_vectors_v` warns for each shard without vectors, which has no such view.
+
+GUFI's two example queries (`baseormetaortextorvector.py` and `baseandtextorbaseandvec.py`, in `examples/ccnext.tar` of GUFI's repository) run on GUFI main's `gufi_vt` against an index the Studio wrote, with four edits:
+
+1. The path of `gufi_vt` in `conn.load_extension`.
+2. No `import sqlite_vec` (unused).
+3. The model list in `global_db_insert`: one row for the Studio's model, `'sentence-transformers/all-MiniLM-L6-v2','sentence_transformer',384`, in place of the two in the script, with a txt2vec helper that returns that model's vector.
+4. `ext_assets_by_file_sv` in place of `ext_assets_by_file_v`: the scripts read `file_metadata_jsons`, which the current reference schema has in the `_sv` view.
+
+Run as `python3 baseormetaortextorvector.py budget "" "" "how much money will we spend" "$INDEX"` and `python3 baseandtextorbaseandvec.py budget reports text "how much money will we spend" "$INDEX"`, against a test library written with `EXTDB_VECTORS=1`, both finished and returned the HEADER, STATS, INPUTEMBED, BM25, VECTORS, ENTRIES and META rows and the per-file RRF ranking. Those scripts run shell commands from SQL (see Risks).
+
+## Vectors
+
+`ext_vectors` is written only where the server's environment sets `EXTDB_VECTORS=1`; without it the shards hold text alone. With it, a folder library's vectors are the ones its index already holds for search by meaning (`gvec`, each with its passage in `chunk_content`), and a bucket library's chunks are embedded by the Studio, the first 800 characters of each. Both use the Studio's embedder, ONNX all-MiniLM-L6-v2 with mean pooling, named `sentence-transformers/all-MiniLM-L6-v2` with mechanism `semantic`.
+
+They are off by default because they do not match the vectors GUFI's tools make for that model with sqlite-lembed and the GGUF file. Over ten sample texts, the cosine between the two was 0.34 to 0.63 with the GGUF as distributed, which has no `bert.pooling_type` (lembed then takes the first token, CLS pooling), and 0.985 to 0.993 with `bert.pooling_type` set to mean. A query embedded one way ranks vectors made the other way badly. `go test ./internal/embed -run TestOnnxMatchesGGUF` repeats the check (`EMBED_MODEL_DIR`, `STUDIO_TEST_GGUF`, `STUDIO_LEMBED_SQLITE3`, `STUDIO_ORT_LIB`).
+
+## Studio's own search
+
+Search reads both formats, by words and by meaning, before, during and after a switch in either direction. Words come from the Studio's `words` tables and from `ext_bm25` in any external database a walk attaches; meaning comes from the Studio's `gvec` and from `ext_vectors`, and a hit found in both is shown once. A bucket library in GUFI's format is searched by meaning only where its shards have vectors.
+
+## Risks
+
+- GUFI has not released this schema, and the `extdb` configuration table format is not settled, so the Studio writes the older `prefix` and `prefixtables` tables. A later Studio may rewrite the shards again.
+- Turning it on changes existing indexes: a converted bucket library's `studio_*` shards are removed, its spread tree's `studio` folder is renamed `ext`, and its records get new keys from the file system id. Folder libraries gain `ext_*.db` files beside each `db.db`. Turning it off does not undo this.
+- Vectors are off by default and MiniLM only when on, and `vector_model_name` naming is not agreed across tools (see Vectors).
+- Shard modes keep the owner's read and write (0600, 0640, 0644), unlike GUFI's 0060 and 0006.
+- There is no derived asset row and no document metadata chunk; `file_metadata` holds the Studio's extraction facts.
+- `extra_info` is one id per file system, recorded at a library's first conversion, not a value per file.
+- GUFI's example queries put the search phrase into a shell command (`blobop`, and the `strop`, `intop` and `lineop` functions run commands too). The Studio never uses these functions; run those queries on trusted input only.
+- It is a preview: do not turn it on for a shared deployment people depend on.
