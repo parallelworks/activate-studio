@@ -11,7 +11,8 @@ import { api } from '../api'
 import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
-import { LibraryAddMenu } from '../components/UploadMenu'
+import { ADD_LIBRARY_HASH, LibraryAddMenu } from '../components/UploadMenu'
+import { LIBRARY_ACTION_EVENT, type LibraryAction } from '../gettingStarted'
 import { AddLibraryDialog, ImportLibrariesDialog, useLibraryAddOffer, type DroppedList } from '../components/LibraryAddDialogs'
 import { checkList, LIST_FORMAT } from '../libraryLists'
 import { TagMenu } from '../components/TagMenu'
@@ -609,6 +610,23 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   const [addingLibrary, setAddingLibrary] = useState(false)
   const [importing, setImporting] = useState<{ dropped: DroppedList | null } | null>(null)
   const libraryAdded = () => { libOffer.reload(); setRefreshKey(k => k + 1) }
+  // Upload files and Add a library, asked for from another page (the
+  // getting-started checklist). Add a library is Settings' form for a
+  // viewer this page offers no dialog to.
+  const [openFiles, setOpenFiles] = useState(0)
+  const libOfferAllowed = libOffer.allowed
+  useEffect(() => {
+    const on = (e: Event) => {
+      const action = (e as CustomEvent<LibraryAction>).detail
+      if (action === 'add-files') setOpenFiles(n => n + 1)
+      else if (action === 'add-library') {
+        if (libOfferAllowed) setAddingLibrary(true)
+        else location.hash = ADD_LIBRARY_HASH
+      }
+    }
+    window.addEventListener(LIBRARY_ACTION_EVENT, on)
+    return () => window.removeEventListener(LIBRARY_ACTION_EVENT, on)
+  }, [libOfferAllowed])
 
   /** A drop of one .json file that the server reads as a library list
    *  offers its import, with adding the file as it is still a choice. Any
@@ -749,6 +767,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   />
                   <RefreshButton iconOnly size="sm" onRefresh={() => setRefreshKey(k => k + 1)} />
                   <LibraryAddMenu
+                    openFiles={openFiles}
                     onAddLibrary={libOffer.allowed ? () => setAddingLibrary(true) : undefined}
                     onImport={libOffer.allowed ? () => setImporting({ dropped: null }) : undefined}
                     readOnly={inAll ? null : addWhyAt('')}

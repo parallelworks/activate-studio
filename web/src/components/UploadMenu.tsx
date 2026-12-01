@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ActionMenu, Button, buttonClasses, Input, Popover, type MenuEntry } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { api } from '../api'
@@ -199,13 +199,17 @@ export function UploadMenu({ targetDir, onTargetDir, onDone, readOnly, open, onO
  * who may add libraries (`onAddLibrary` and `onImport` given); otherwise
  * + Add is the button alone.
  */
-export function LibraryAddMenu({ onAddLibrary, onImport, readOnly, ...files }: Omit<Parameters<typeof UploadMenu>[0], 'open' | 'onOpenChange' | 'onAddLibrary'> & {
+export function LibraryAddMenu({ onAddLibrary, onImport, readOnly, openFiles, ...files }: Omit<Parameters<typeof UploadMenu>[0], 'open' | 'onOpenChange' | 'onAddLibrary'> & {
   /** Opens Add a library; absent where the viewer may not add one. */
   onAddLibrary?: () => void
   /** Opens Import a library list; absent where the viewer may not. */
   onImport?: () => void
+  /** Opens the Add files panel each time it grows: the page asks for it
+   *  (the getting-started checklist's Upload files). */
+  openFiles?: number
 }) {
   const [filesOpen, setFilesOpen] = useState(false)
+  useEffect(() => { if (openFiles && !readOnly) setFilesOpen(true) }, [openFiles, readOnly])
   // A choice that opens a panel or dialog runs once the menu has closed and
   // handed focus back, so the panel keeps the focus it takes.
   const pending = useRef<(() => void) | null>(null)

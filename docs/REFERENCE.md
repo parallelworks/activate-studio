@@ -259,6 +259,17 @@ The first frame is drawn in the theme the app will show (`<script id="theme-boot
 
 `GET /manifest.webmanifest` lists the Studio's mark (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`), or the deployment's icon alone when an installed app can have it (a square PNG, JPEG, GIF or WebP of at least 144 pixels). Every address in it is relative, so it holds under a path, and carries a hash of the file: Chrome looks at an installed app's icon again only when its address changes. The Studio's page itself is built for the root of its host, so an install needs an address of its own (a session subdomain).
 
+## Getting started
+
+The checklist at the foot of the page (`web/src/components/GettingStarted.tsx`, guide page **Getting started**) reads `GET /api/me/getting-started` (`server-go/internal/gettingstarted`): `{single, finished, steps}`, each step `{id, state, why?, optional?, at?}` in the order `signin`, `data`, `index`, `pwcode`, with `state` `done`, `todo` or `unavailable`. Each step is found from what the Studio keeps about the viewer:
+
+- `signin`: where people sign in, the person's own ACTIVATE sign-in or key (done for anyone signed in where `DISABLE_PERSONAL_KEYS=1`, since the Studio's own account acts for everyone); on a Studio of one, the Studio's own ACTIVATE credential, and optional.
+- `data`: the first file the person put into a library from the page, by upload, URL or copy (`POST /api/kb/upload`, `/upload-url`, `/copy` and a large file's `/upload-parts/{id}/finish` answered with success), kept as `addedFile` in `INDEX_BASE/users/<owner hash>/getting-started.json` (0600); a transfer of theirs that finished into a library; files counted in their own space; on a Studio of one, a file in the main library's folder.
+- `index`: a library of theirs in `libraries.json` (My library, one on a cluster or host, a folder shared with them) or a bucket library of theirs; on a Studio of one, any library besides the main one.
+- `pwcode`: a conversation of theirs with a pw code session.
+
+`unavailable` carries why: no platform for `index` (where people sign in) and `pwcode`, or `chatEngine` `studio` for `pwcode`. Where the person has yet to sign in with ACTIVATE, `index` and `pwcode` stay `todo` with why, and their buttons wait. Signed out on a Studio with sign-in, every step is `todo` and only signing in is offered. `finished` is true when every step but an optional one is `done` or `unavailable`; the card is then not drawn. It starts folded on a phone or in a window under 640 px high. Whether it is open, folded or closed is kept in the browser per person (`ade-getting-started:<user id>`, `single` on a Studio of one, `visitor` before sign-in). It reads the steps again on each move between pages, on focus, and every 20 seconds. Its buttons go to Settings, Accounts (`?open=activate`), the Library's Add files panel and Add a library dialog (the `ade:library-action` event; Settings' form for a person the Library offers no dialog to), and a new pw code chat started as **New pw code chat here** starts one on the library's top folder.
+
 ## Indexing
 
 Every change to the main folder's index is a job, and jobs run one at a time: a whole-folder build, one folder after an upload or an edit, and the background sync. Each job has four phases, each with its own count:

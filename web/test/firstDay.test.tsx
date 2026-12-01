@@ -81,6 +81,8 @@ beforeEach(() => {
       case '/api/kb/tags': return json({ own: [], inherited: [], stored: 'files' })
       case '/api/kb/sheet': return json({ sheets: [{ name: 'Summary' }], index: 0, name: 'Summary', rows: 1, cols: 1, totalRows: 1, totalCols: 1, colWidths: [80], cells: [{ r: 0, c: [[0, 'x']] }] })
       case '/api/notices': return json({ notices: [], unread: 0 })
+      case '/api/me/getting-started': return json({ single: !signIn, finished: false, steps: [
+        { id: 'signin', state: 'todo' }, { id: 'data', state: 'todo' }, { id: 'index', state: 'todo' }, { id: 'pwcode', state: 'todo' }] })
       case '/api/extensions': return json({ personas: [] })
       case '/api/kb/file': return json({ path: 'a.xlsx', kind: 'other', size: 10, mtime: 1_795_429_000, truncated: false, content: null, source: 'none', format: 'text', index: { state: 'newer', syncEvery: 300, catchUp: 'sync' } })
       default: return json({})
@@ -236,15 +238,15 @@ describe('Sync now', () => {
   })
 })
 
-describe('the welcome on a first visit', () => {
+describe('the getting-started checklist', () => {
   it('is a part of the page, at its foot, so it lies over nothing', async () => {
     location.hash = '#view=notices'
     await draw(<App />, 'strict')
-    const card = await screen.findByRole('region', { name: 'Welcome to Studio' })
+    const card = await screen.findByRole('region', { name: 'Getting started' })
     expect(card.parentElement).toBe(document.querySelector('main.content'))
     expect(card).toBe(document.querySelector('main.content')!.lastElementChild)
-    const css = readFileSync('src/styles.css', 'utf8').match(/^\.first-visit \{[^}]*\}/m)![0]
+    const css = readFileSync('src/styles.css', 'utf8').match(/^\.getting-started \{[^}]*\}/m)![0]
     expect(css).not.toMatch(/position:\s*(fixed|absolute|sticky)/)
-    expect(card).not.toHaveTextContent('….')
+    expect(card).toHaveTextContent('0 of 4 done')
   })
 })
