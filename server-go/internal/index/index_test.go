@@ -236,10 +236,11 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	}
 	// Another library keeps its own index: its path is not indexed in the
 	// main library's folder (an upload to My library did that before).
-	writable := f.ix.Hooks.RequireWritable
+	writable, addable := f.ix.Hooks.RequireWritable, f.ix.Hooks.RequireAddable
 	f.ix.Hooks.RequireWritable = func(*http.Request, string) error { return nil } // ada's own library, which she writes
+	f.ix.Hooks.RequireAddable = nil
 	code, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "uploads", "library": "u-space-ada"})
-	f.ix.Hooks.RequireWritable = writable
+	f.ix.Hooks.RequireWritable, f.ix.Hooks.RequireAddable = writable, addable
 	if code != 409 || !strings.Contains(fmt.Sprint(body["error"]), "keeps its own index") {
 		t.Fatalf("job for another library: %d %v", code, body)
 	}
@@ -494,5 +495,30 @@ func TestWhatIsArrivingIsNotIndexed(t *testing.T) {
 	}
 	if w := words(t, filepath.Join(f.ix.P.GufiIndex, "db.db")); len(w) != 2 {
 		t.Fatalf("words at the top %q", w)
+	}
+}
+
+// Where everyone who signs in may add to the main library, a person who
+// may only add indexes what they added: the browser's upload in batches
+// leaves its files to one index job. Changing the index stays the
+// writers'.
+func TestAnAdderStartsTheIndexJobForWhatTheyAdded(t *testing.T) {
+	f := newFixture(t)
+	f.a.Providers.Libraries = func(*http.Request, string, string) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"id":"kb","label":"Shared library","writable":false,"addOnly":true,"readOnlyWhy":"only its administrators change it"}`)}, nil
+	}
+	code, body, _ := f.do("POST", "/api/index/job", map[string]any{"path": "alpha"})
+	if code != 200 {
+		t.Fatalf("an adder's index job: %d %v", code, body)
+	}
+	f.finished(int(body["id"].(float64)))
+	if code, body, _ = f.do("POST", "/api/index/dir", map[string]any{"path": "alpha"}); code != 403 {
+		t.Fatalf("an adder's reindex of a folder: %d %v", code, body)
+	}
+	f.a.Providers.Libraries = func(*http.Request, string, string) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"id":"kb","label":"Shared library","writable":false,"readOnlyWhy":"read only for you"}`)}, nil
+	}
+	if code, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "alpha"}); code != 403 {
+		t.Fatalf("a reader's index job: %d %v", code, body)
 	}
 }
