@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.213 (2026-12-01)
+
+### A machine is listed once however its libraries name it (#1046)
+
+The status panel's Connections card listed a machine twice when a library on it was added by host name alone: once as the host and once as the `user@host` that ssh connects as. It also counted that library under both. Each library now carries the machine ssh resolves to, from `ssh -G`, so a library added as `host`, as `user@host` or through an ssh config alias is counted once under one name. Transfers lists one home per machine in the same way.
+
 ## v1.212 (2026-12-01)
 
 ### A pw code session's tokens show in the status panel (#1041)
