@@ -1,7 +1,7 @@
-import { cloneElement, Fragment, type KeyboardEvent, type ReactElement, type Ref, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { cloneElement, Fragment, type KeyboardEvent, type ReactElement, type Ref, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { directoryChip, listedText, pickedOnClose, type PwCodeApi, type PwCodePathRow, type RecentDirectory } from '@parallelworks/code'
-import { Input, Kbd, ListboxGroup, ListboxOption, LoadingRegion, Popover, Skeleton, useListboxNavigation } from '@parallelworks/ui'
-import { ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HistoryIcon, RepositoryIcon } from '@parallelworks/ui/icons'
+import { Input, Kbd, ListboxGroup, ListboxOption, Loader, LoadingRegion, Popover, Skeleton, useListboxNavigation } from '@parallelworks/ui'
+import { ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HistoryIcon, LibraryIcon, RepositoryIcon } from '@parallelworks/ui/icons'
 import { useTranslations } from 'use-intl'
 import { describeError } from '../pwcode/PWCodeSession'
 import { pwCodePage } from './api'
@@ -29,7 +29,30 @@ function roomier(row: Element | null): 'top' | 'bottom' {
 
 type Machine = Parameters<typeof pwCodePage.usePathCompletion>[0]['machine'] & {}
 
-export function DirectoryPicker({ api = pwCodePage, machine, directory, recents, onPick, trigger, label, placeholder, anew = false }: {
+/** A library's folder on the machine, offered above the folders: its name
+ *  as the person sees it, and its path. */
+export interface FolderShortcut { library: string; name: string; path: string }
+
+/** The shortcuts the picker offers, and whether they are still being found:
+ *  the folders are listed and usable meanwhile. */
+export interface FolderShortcuts { loading: boolean; items: readonly FolderShortcut[] }
+
+/** A shortcut as a row of the list. */
+type ShortcutRow = { kind: 'library'; library: string; name: string; path: string; opens: false; detail: string }
+type Row = PwCodePathRow | ShortcutRow
+
+/** The shortcuts shown under what is typed: all of them until the text is
+ *  edited, then those whose name holds it or whose path it starts. */
+export function shownShortcuts(items: readonly FolderShortcut[], typed: string, untouched: boolean, home: string | undefined): FolderShortcut[] {
+  if (untouched) return [...items]
+  const text = typed.trim()
+  if (!text) return [...items]
+  const full = home && /^~(?=\/|$)/.test(text) ? home + text.slice(1) : text
+  const lower = text.toLowerCase()
+  return items.filter(i => i.path.startsWith(full) || i.name.toLowerCase().includes(lower))
+}
+
+export function DirectoryPicker({ api = pwCodePage, machine, directory, recents, onPick, trigger, label, placeholder, anew = false, shortcuts }: {
   /** The client whose directories route lists the machine's folders. */
   api?: Pick<PwCodeApi, 'usePathCompletion'>
   machine: Machine
@@ -43,6 +66,8 @@ export function DirectoryPicker({ api = pwCodePage, machine, directory, recents,
   placeholder?: string
   /** A folder that is not there yet can be named, for one that is made later. */
   anew?: boolean
+  /** Folders of the person's libraries on the machine, offered first. */
+  shortcuts?: FolderShortcuts
 }) {
   const t = useTranslations('agents')
   const [open, setOpen] = useState(false)
@@ -109,18 +134,19 @@ export function DirectoryPicker({ api = pwCodePage, machine, directory, recents,
       className="code-path-popover"
       trigger={cloneElement(button, { ref: row })}
     >
-      <PathField placeholder={placeholder} anew={anew} api={api} machine={machine} directory={directory} recents={recents} typing={!narrow} onDraft={keepDraft} onUse={use} />
+      <PathField placeholder={placeholder} anew={anew} api={api} machine={machine} directory={directory} recents={recents} shortcuts={shortcuts} typing={!narrow} onDraft={keepDraft} onUse={use} />
     </Popover>
   )
 }
 
-function PathField({ placeholder, anew, api, machine, directory, recents, typing, onDraft, onUse }: {
+function PathField({ placeholder, anew, api, machine, directory, recents, shortcuts, typing, onDraft, onUse }: {
   placeholder?: string
   anew: boolean
   api: Pick<PwCodeApi, 'usePathCompletion'>
   machine: Machine
   directory: string
   recents: readonly RecentDirectory[]
+  shortcuts?: FolderShortcuts
   typing: boolean
   onDraft: (draft: Draft) => void
   onUse: (path: string) => void
@@ -139,14 +165,25 @@ function PathField({ placeholder, anew, api, machine, directory, recents, typing
     if (field && typed && field.selectionEnd === typed.length) field.scrollLeft = field.scrollWidth
   }, [typed])
 
-  const nav = useListboxNavigation<PwCodePathRow>({
-    items: rows,
+  const libraryRows = useMemo<ShortcutRow[]>(
+    () => shownShortcuts(shortcuts?.items ?? [], typed, untouched, home).map(s => ({ kind: 'library', ...s, opens: false, detail: s.path })),
+    [shortcuts, typed, untouched, home],
+  )
+  // While they are found, a line says so, only before the text is edited.
+  const finding = !!shortcuts?.loading && untouched && !libraryRows.length
+  const items = useMemo<Row[]>(() => [...libraryRows, ...rows], [libraryRows, rows])
+  const nav = useListboxNavigation<Row>({
+    items,
     chooseKeys: [],
     onChoose: row => (row.opens ? list(row.path) : onUse(row.path)),
   })
+  // The row Enter uses stays the first folder row, as without shortcuts:
+  // the directory shown, or the path typed. The keys move up to them.
+  const { setActive } = nav
+  useEffect(() => { setActive(libraryRows.length) }, [setActive, libraryRows.length, typed])
   const named = typed.trim().replace(/(.)\/+$/, '$1')
   const full = home && /^~(?=\/|$)/.test(named) ? home + named.slice(1) : named
-  const newFolder = anew && !untouched && !loading && /^[/~]/.test(named) && !rows.some(r => r.path === full || r.path === named) ? named : ''
+  const newFolder = anew && !untouched && !loading && /^[/~]/.test(named) && !items.some(r => r.path === full || r.path === named) ? named : ''
   const edit = (text: string) => {
     setTyped(text)
     setUntouched(false)
@@ -159,22 +196,22 @@ function PathField({ placeholder, anew, api, machine, directory, recents, typing
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const plain = !(event.shiftKey || event.altKey || event.metaKey || event.ctrlKey)
     if (event.key === 'Tab' && plain && !event.nativeEvent.isComposing) {
-      const row = rows[nav.active]
+      const row = items[nav.active]
       if (row && row.kind !== 'use') {
         event.preventDefault()
         list(row.path)
       }
       return
     }
-    if (event.key === 'Enter' && plain && newFolder && !rows.length) {
+    if (event.key === 'Enter' && plain && newFolder && !items.length) {
       event.preventDefault()
       onUse(newFolder)
       return
     }
     nav.handleKey(event)
   }
-  const option = (row: PwCodePathRow) => (
-    <PathRow key={`${row.kind}:${row.path}`} row={row} option={nav.optionProps(rows.indexOf(row))} current={row.path === directory} onOpen={() => list(row.path)} t={t} />
+  const option = (row: Row) => (
+    <PathRow key={`${row.kind}:${row.kind === 'library' ? row.library : row.path}`} row={row} option={nav.optionProps(items.indexOf(row))} current={row.path === directory} onOpen={() => list(row.path)} t={t} />
   )
 
   return (
@@ -185,7 +222,7 @@ function PathField({ placeholder, anew, api, machine, directory, recents, typing
           size="sm"
           mono
           role="combobox"
-          aria-expanded={rows.length > 0}
+          aria-expanded={items.length > 0}
           aria-label={t('start.workspaceLabel')}
           aria-describedby={keysHint}
           autoComplete="off"
@@ -201,7 +238,13 @@ function PathField({ placeholder, anew, api, machine, directory, recents, typing
         />
       </div>
       <div className="code-path-list">
+        {finding && (
+          <p role="status" data-testid="directory-shortcuts-finding" className="code-path-note code-path-finding">
+            <Loader inline decorative size={12} /> Finding your libraries on this machine…
+          </p>
+        )}
         <div id={nav.listProps.id} role="listbox" aria-label={t('start.directorySuggestions')}>
+          {libraryRows.length > 0 && <div role="presentation" data-testid="directory-shortcuts"><ListboxGroup label="Your libraries">{libraryRows.map(option)}</ListboxGroup></div>}
           {sections.map(section =>
             section.label
               ? <ListboxGroup key={section.key} label={section.label}>{section.rows.map(option)}</ListboxGroup>
@@ -219,7 +262,7 @@ function PathField({ placeholder, anew, api, machine, directory, recents, typing
             <FolderIcon aria-hidden className="code-path-icon" /><span>New folder <span className="code-mono">{newFolder}</span></span>
           </button>
         )}
-        {note !== null && !(newFolder && !rows.length) && <p role="status" data-testid="agents-directory-note" className="code-path-note">{note}</p>}
+        {note !== null && !(newFolder && !items.length) && <p role="status" data-testid="agents-directory-note" className="code-path-note">{note}</p>}
       </div>
       <p id={keysHint} className="code-path-keys">
         <KeyHint keys={['↑', '↓']} does={t('start.pathKeys.move')} />
@@ -236,8 +279,8 @@ function KeyHint({ keys, does }: { keys: string | readonly string[]; does: strin
 }
 
 function PathRow({ row, option, current, onOpen, t }: {
-  row: PwCodePathRow
-  option: ReturnType<ReturnType<typeof useListboxNavigation<PwCodePathRow>>['optionProps']>
+  row: Row
+  option: ReturnType<ReturnType<typeof useListboxNavigation<Row>>['optionProps']>
   current: boolean
   onOpen: () => void
   t: Translate
@@ -245,6 +288,11 @@ function PathRow({ row, option, current, onOpen, t }: {
   const checked = current ? true : undefined
   const tipped = (name: string, detail?: string) => ({ ...option, ...nameTip(name, detail) })
   switch (row.kind) {
+    case 'library':
+      return (
+        <ListboxOption option={tipped(row.name, row.path)} icon={<LibraryIcon aria-hidden className="code-path-icon" />} checked={checked}
+          label={<span className="code-path-recent" data-testid="directory-shortcut"><span data-tip-text="">{row.name}</span><span className="muted code-mono">{row.path}</span></span>} />
+      )
     case 'use':
       return <ListboxOption option={tipped(row.path)} icon={<FolderOpenIcon aria-hidden className="code-path-icon" />} label={<span className="code-mono" data-tip-text="">{row.path}</span>} description={row.detail} checked={checked} />
     case 'recent':

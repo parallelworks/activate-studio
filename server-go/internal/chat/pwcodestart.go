@@ -494,6 +494,7 @@ func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseW
 	h("GET /api/chat/pwcode/start/library", m.startInLibrary)
 	h("GET /api/chat/pwcode/start/machines/{machine}/directories", m.startDirectories)
 	h("GET /api/chat/pwcode/start/machines/{machine}/palette", m.startPalette)
+	h("GET /api/chat/pwcode/start/machines/{machine}/shortcuts", m.startShortcuts)
 }
 
 // startListing is GET /api/chat/pwcode/start?persona=: the machines a new

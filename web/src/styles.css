@@ -3279,6 +3279,7 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-path-new:hover { background: var(--theme-hover); }
 .code-path-new:focus-visible { outline: 2px solid var(--pw-link); outline-offset: -2px; }
 .code-path-note { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--pw-muted); }
+.code-path-finding { display: flex; align-items: center; gap: 6px; }
 .code-path-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 6px 12px; border-top: 1px solid var(--pw-border); font-size: 12px; color: var(--pw-muted); }
 .code-path-keys > span { display: inline-flex; align-items: center; gap: 6px; }
 .code-path-icon { width: 14px; height: 14px; color: var(--pw-muted); }
