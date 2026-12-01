@@ -18,7 +18,7 @@ import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
-import { useShownSessionTokens } from '../pwcode/session/sessionTokens'
+import { useShownSessionTokens } from '../pwcode/session/tokenCounts'
 import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
 /**
@@ -417,7 +417,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const shared = useShared()
   // On the Library page, what is selected in its tree (LibraryDetails.tsx).
   const details = useEntryDetails(view === 'library')
-  // In a pw code chat or session, what it has spent (pwcode/session/sessionTokens.ts).
+  // In a pw code chat or session, what it has spent (pwcode/session/tokenCounts.ts).
   const tokens = useShownSessionTokens(view)
   const [syncing, setSyncing] = useState(false)
   const sync = async () => {

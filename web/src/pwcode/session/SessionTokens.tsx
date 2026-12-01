@@ -1,5 +1,5 @@
 import { Meter, Popover } from '@parallelworks/ui'
-import { contextShare, tokenCount, type SessionTokens } from './sessionTokens'
+import { contextShare, tokenCount, type SessionTokens } from './tokenCounts'
 import './SessionTokens.css'
 
 /** The header line of the status panel's Tokens card. */

@@ -6,7 +6,7 @@ import { StatusPanel, resetStatusPanelForTests } from '../src/components/StatusP
 import { SessionTokensChip } from '../src/pwcode/session/SessionTokens'
 import {
   hideSessionTokens, parseContextLine, resetShownSessionTokens, sessionTokens, showSessionTokens,
-} from '../src/pwcode/session/sessionTokens'
+} from '../src/pwcode/session/tokenCounts'
 
 // A session as pw code reports it: the totals count the subagent's tokens.
 const live = {
