@@ -13,7 +13,7 @@ Files stay where they are. Studio keeps its index in a folder of its own, reads 
 
 Several people use this Studio, each signed in as themselves. The **Shared library** is the one everyone searches, and only its administrators change it. **My library** is your own folder on a cluster, read and written as you.
 
-1. **Sign in.** Open the Studio and sign in with your ACTIVATE account when it asks. A card at the foot of the page welcomes you; **Got it** closes it. This tells the Studio who you are.
+1. **Sign in.** Open the Studio and sign in with your ACTIVATE account when it asks. This tells the Studio who you are. The checklist at the foot of the page then takes you through the first steps; see **Getting started**.
 2. **Let the Studio act as you.** In **Settings**, **Accounts**, open **ACTIVATE**, click **Sign in with ACTIVATE**, and approve the code it shows on the platform. My library, buckets, the Code page, workflows and desktops run as you with that sign-in. It is yours alone and lasts until you sign out. Without it, browsing and searching the Shared library still work. Some Studios ask everyone to do this first; **Settings**, **Accounts** then says so<!-- ai -->, as a new chat does<!-- /ai -->.
 3. **Add My library.** In **Library**, click the arrow beside **+ Add**, then **Add a library…** and choose the cluster this Studio runs on. The folder starts at `studio` in your home folder; keep it, then click **Index** and **Create it and build**. That cluster is the account of the person who deployed the Studio, so you reach it only once they share it with you on ACTIVATE; until then the form says so.<!-- ai --> The chats you save and the assistant's files go there.<!-- /ai -->
 4. **Add another folder or a bucket.** Use **Add a library…** again: choose a cluster and a folder, then **Index**; or choose one of your ACTIVATE buckets from the same list, then **List and index**. It is searched with the rest once it is built.
@@ -33,6 +33,17 @@ Setup can run again at any time, starting from what is set now: **Run setup agai
 - **Windows:** the Linux app runs inside WSL2 (Windows Subsystem for Linux), in its own window on the Windows desktop, or with `activate-studio --browser` in a Windows browser. Windows folders are under `/mnt/c`, and a Windows path such as `C:\Users\me\Documents` can be typed wherever a folder is asked for. Labels on files in Windows folders are kept by Studio, and changes made in Windows are found by the background sync. See `docs/WINDOWS.md`.
 
 # Basics
+
+## Getting started
+
+A checklist at the foot of the page lists four first steps, each with a button that opens the place to do it. A step ticks itself once the Studio sees it done; nothing is ticked by hand.
+
+1. **Sign in with ACTIVATE.** **Sign in** opens **Settings**, **Accounts**. The Studio then reaches your clusters, buckets and pw code as you. On your own computer this step is optional.
+2. **Move your data.** **Upload files** opens **+ Add** in My library, or in the Shared library where you have no My library. You can also bring files from a cluster or bucket with **Transfers**, or copy them from another library. Done once you have added a file.
+3. **Add an index.** **Add a library** opens **Add a library…**: a folder on a cluster or host, or one of your ACTIVATE buckets. Done once you have one.
+4. **Use pw code.** **New pw code chat** opens a chat that pw code answers, in My library's folder where you have one. Done once a chat of yours has a pw code session.
+
+A step that cannot apply here, such as pw code on a Studio that is not connected to ACTIVATE, says why and does not hold up the rest. Click its title to fold it to one line (on a phone it starts that way), and **×** to close it. **Show the checklist**, below, brings it back. It goes away by itself once every step is done.
 
 ## Assistant
 
