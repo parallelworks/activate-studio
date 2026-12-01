@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Button, Callout, Field, Input, Loader, Modal, SegmentedControl, Table, toast } from '@parallelworks/ui'
+import { Button, Callout, Field, Loader, Modal, SegmentedControl, Table, toast } from '@parallelworks/ui'
 import { api, type FolderShare } from '../api'
+import { ShareNameField } from './ShareNameField'
 
 type Kind = FolderShare['kind']
 type Access = FolderShare['access']
@@ -92,10 +93,8 @@ export function ShareDialog({ open, onClose, library, path }: {
           <SegmentedControl label="Share with" value={kind} onValueChange={setKind} options={kinds.map(k => ({ value: k, label: KIND_LABEL[k] }))} />
         </Field>
         {kind !== 'everyone' && (
-          <Input label={kind === 'user' ? 'Account' : 'Group'} mono spellCheck={false} autoComplete="off" value={name}
-            placeholder={kind === 'user' ? 'their account on the cluster' : 'a group you are in'}
-            description={kind === 'user' ? 'Their account name on the cluster, as id -un prints it.' : 'A group on the cluster you belong to, as id -Gn lists it.'}
-            onChange={e => setName(e.target.value)} />
+          <ShareNameField by={{ library }} kind={kind} value={name} onChange={setName} label={kind === 'user' ? 'Account' : 'Group'}
+            description={kind === 'user' ? 'An account on the cluster: pick one from the list, or type its name.' : 'A group on the cluster, yours listed first: pick one, or type its name.'} />
         )}
         <Field label="Access">
           <SegmentedControl label="Access" value={shownAccess} onValueChange={setAccess}
