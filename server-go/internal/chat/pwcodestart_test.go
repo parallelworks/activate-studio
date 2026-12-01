@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"context"
 	"encoding/json"
 	"io"
@@ -528,5 +529,38 @@ func TestTheStudiosOwnMachineSaysWhyItCannotStart(t *testing.T) {
 	if jsonv.Path(own, "studioHome") != true || jsonv.String(jsonv.Path(own, "status")) == "connected" || jsonv.Path(own, "remoteStart") != nil ||
 		!strings.Contains(jsonv.String(jsonv.Path(own, "error")), "STUDIO_HOME_CLUSTER") {
 		t.Fatalf("no home cluster: %s", mustJSON(own))
+	}
+}
+
+func TestTheComposerHasTheStudiosMachineBeforeThePlatformAnswers(t *testing.T) {
+	local, remote := &fakePW{}, &fakePW{}
+	_, base, plat, _ := relayModule(t, local, remote)
+	canStart(plat, nil)
+	plat.mu.Lock()
+	reads := plat.reads
+	plat.mu.Unlock()
+	// machines=own: the Studio's own machine alone, and the platform is not
+	// asked for the others.
+	out := get(t, base+"/api/chat/pwcode/start?machines=own")
+	ms := out["machines"].([]any)
+	if len(ms) != 1 || ms[0].(map[string]any)["id"] != "studio" || out["partial"] != true || out["remote"] != false || out["available"] != true {
+		t.Fatalf("own only: %v", out)
+	}
+	plat.mu.Lock()
+	if plat.reads != reads {
+		t.Errorf("the platform was asked: %d reads", plat.reads-reads)
+	}
+	plat.mu.Unlock()
+	// The whole listing says the platform was asked, and has no error.
+	if out := get(t, base+"/api/chat/pwcode/start"); out["remote"] != true || out["remoteError"] != nil || out["partial"] != nil || len(out["machines"].([]any)) != 2 {
+		t.Errorf("whole: %v", out)
+	}
+	// A platform that does not list them: the Studio's machine still, and why.
+	plat.mu.Lock()
+	plat.listDown = true
+	plat.mu.Unlock()
+	out = get(t, base+"/api/chat/pwcode/start")
+	if ms := out["machines"].([]any); len(ms) != 1 || ms[0].(map[string]any)["id"] != "studio" || out["remote"] != true || !strings.Contains(fmt.Sprint(out["remoteError"]), "did not list your clusters") {
+		t.Errorf("platform down: %v", out)
 	}
 }

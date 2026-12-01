@@ -500,19 +500,30 @@ func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseW
 // pw code chat of the viewer's may start on, the one the Studio drives for
 // them first, the folder it starts in by default, and the folders their
 // sessions worked in lately. Where pw code is not offered to them, there
-// are none, and nothing is asked of the platform.
+// are none, and nothing is asked of the platform. `remote` says whether the
+// platform was asked for the person's other machines, and `remoteError` why
+// it did not list them. With machines=own the platform is not asked: the
+// composer has the Studio's own machine at once, while it waits for the
+// others (`partial`).
 func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	if why := m.pwcodeUnavailable(ctx, r); why != "" {
 		return reqbody.OK(w, reqbody.O("available", false, "reason", why, "machines", []any{}, "sessions", []any{}))
 	}
+	ownOnly := r.URL.Query().Get("machines") == "own"
 	// The person's daemon and the platform are read together: either can
 	// take a while, and a daemon that does not answer holds nothing up.
 	hereCh := m.startHere(r)
 	var ms, ss []*jsonv.Object
-	if m.relayUnavailable(r) == "" {
+	remote, remoteErr := false, ""
+	if !ownOnly && m.relayUnavailable(r) == "" {
+		remote = true
 		var alias map[string]string
-		ms, ss, alias, _ = codesessions.MergedListing(r, m.pf)
+		var err error
+		if ms, ss, alias, err = codesessions.MergedListing(r, m.pf); err != nil {
+			m.A.Log.Warn("pw code chat: the platform did not list the viewer's machines", "user", userID(r), "err", err)
+			remoteErr = "ACTIVATE did not list your clusters just now."
+		}
 		m.sawReleases(r, ms)
 		m.twinPrefs(r, alias)
 	}
@@ -564,8 +575,15 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	persona := extensions.NormalizeName(r.URL.Query().Get("persona"))
-	return reqbody.OK(w, reqbody.O("available", true, "machines", machines, "sessions", recent,
-		"machine", directMachine, "folder", m.startFolder(r, persona)))
+	out := reqbody.O("available", true, "machines", machines, "sessions", recent,
+		"machine", directMachine, "folder", m.startFolder(r, persona), "remote", remote)
+	if ownOnly {
+		out.SetValue("partial", true)
+	}
+	if remoteErr != "" {
+		out.SetValue("remoteError", remoteErr)
+	}
+	return reqbody.OK(w, out)
 }
 
 // startHereWait is how long the composer's machines wait for the person's

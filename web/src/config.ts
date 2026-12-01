@@ -90,6 +90,13 @@ const DEFAULTS: AppConfig = {
 
 let cached: AppConfig | null = null
 
+/** The deployment's default theme as the last visit saw it, so the frames
+ *  before the configuration arrives are drawn in it, as index.html's first
+ *  one is; the stock light default made a dark deployment flash light. */
+export function rememberedTheme(): 'light' | 'dark' {
+  try { return localStorage.getItem('ade-theme-default') === 'dark' ? 'dark' : 'light' } catch { return 'light' }
+}
+
 /** The branding half of the configuration, remembered between visits so the
  *  header paints the deployment's own name and icon on the first frame
  *  instead of showing a generic one and swapping a moment later. The fetched
@@ -155,7 +162,7 @@ export function useAppConfig(): AppConfig {
   const [cfg, setCfg] = useState<AppConfig>(() => {
     if (cached) return cached
     const brand = rememberedBrand()
-    return { ...DEFAULTS, ...brand, brandRemembered: !!brand.appName }
+    return { ...DEFAULTS, theme: rememberedTheme(), ...brand, brandRemembered: !!brand.appName }
   })
   useEffect(() => {
     const load = () => { reading++; const n = ++asked; return fetch('/api/config')
@@ -203,7 +210,7 @@ export function useAppConfig(): AppConfig {
         rememberBrand(cached)
         setCfg(cached)
       })
-      .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, loaded: true }))
+      .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, theme: rememberedTheme(), loaded: true }))
       .finally(() => { reading-- }) }
     // A part that mounts while it is read again (the chat page does, as a
     // sign-in changes) was not there for the event, and what is kept is old.

@@ -411,9 +411,11 @@ func GroundOf(r *http.Request) string {
 // listed, since browsers take the largest icon, and on a Mac and on Android
 // the maskable one, whatever comes first. src names the mark's files.
 func WebManifest(name string, dark bool, brand *jsonobj.Object, banner, ground string, src func(file string) string) *jsonobj.Object {
-	bg := "#f3f4f6"
+	// The default surface's grounds (web/src/styles.css, --theme-app-bg),
+	// as index.html's theme-color tags name them.
+	bg := "#f8f8f6"
 	if dark {
-		bg = "#0c1320"
+		bg = "#1f1f1e"
 	}
 	if hexColor.MatchString(ground) {
 		bg = strings.ToLower(ground)
