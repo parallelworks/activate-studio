@@ -83,6 +83,12 @@ type Hooks struct {
 	// the main folder's, or not writable (libraries.ts: getLibrary and
 	// requireWritable). The default allows the main folder only.
 	RequireWritable func(r *http.Request, library string) error
+	// RequireAddable is RequireWritable for indexing what was just added:
+	// it also lets through a person who may only add to the library (the
+	// main library where Settings lets everyone who signs in add to it),
+	// whose upload indexes the files it adds. Nil, RequireWritable is
+	// asked.
+	RequireAddable func(r *http.Request, library string) error
 	// ScheduleMapRebuild asks for the semantic map to be rebuilt after
 	// delay (semanticMap.ts). The default builds the main folder's map in
 	// this process.
