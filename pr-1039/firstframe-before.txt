@@ -1,0 +1,16 @@
+WRONG chromium-1440-device-dark-default-light-to-light: 66 frames painted (0 before the first paint), want dark, luminan
+ok    chromium-1440-device-light-default-light-to-light: 66 frames painted (0 before the first paint), want light, lumin
+WRONG chromium-1440-device-light-default-dark-to-dark: 66 frames painted (0 before the first paint), want dark, luminanc
+WRONG chromium-1440-device-dark-default-none-to-light: 67 frames painted (0 before the first paint), want dark, luminanc
+WRONG chromium-390-device-dark-default-light-to-light: 67 frames painted (0 before the first paint), want dark, luminanc
+ok    chromium-390-device-light-default-light-to-light: 67 frames painted (0 before the first paint), want light, lumina
+WRONG chromium-390-device-light-default-dark-to-dark: 68 frames painted (0 before the first paint), want dark, luminance
+WRONG chromium-390-device-dark-default-none-to-light: 67 frames painted (0 before the first paint), want dark, luminance
+ok    webkit-1440-device-dark-default-light-to-light: 29 frames painted (1 before the first paint), want dark, luminance
+ok    webkit-1440-device-light-default-light-to-light: 29 frames painted (1 before the first paint), want light, luminan
+WRONG webkit-1440-device-light-default-dark-to-dark: 30 frames painted (1 before the first paint), want dark, luminance 
+ok    webkit-1440-device-dark-default-none-to-light: 29 frames painted (1 before the first paint), want dark, luminance 
+ok    webkit-390-device-dark-default-light-to-light: 66 frames painted (1 before the first paint), want dark, luminance 
+ok    webkit-390-device-light-default-light-to-light: 67 frames painted (1 before the first paint), want light, luminanc
+WRONG webkit-390-device-light-default-dark-to-dark: 66 frames painted (1 before the first paint), want dark, luminance 2
+ok    webkit-390-device-dark-default-none-to-light: 67 frames painted (1 before the first paint), want dark, luminance 4
