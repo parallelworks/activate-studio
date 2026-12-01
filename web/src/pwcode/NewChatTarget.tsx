@@ -16,6 +16,7 @@ import { clearModelPick } from './newChatPick'
 import { modeOf, onStart, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
 import { PwCodeWords } from './PWCodeSession'
 import { MachineLabel } from '../components/MachineLabel'
+import { useLibraryShortcuts } from './libraryShortcuts'
 
 /** Lists a machine's folders as the Studio reads them for this chat: on its
  *  own pw code machine as the person, on another through ACTIVATE. */
@@ -179,6 +180,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const toolsThere = tools.view(machine)
   const asks = asksTools(toolsThere, machine)
   const ticked = start.tools ?? true
+  // The person's libraries there, found beside the folder listing.
+  const shortcuts = useLibraryShortcuts(listing?.available && machine ? machine.id : '')
 
   // The machine chosen is no longer there to start on: back to the default,
   // as the row shows it. Not before the whole listing has said so.
@@ -247,7 +250,7 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       )}
       <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} />
       {machine && !lost && !waiting && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
-      {machine && !lost && !waiting && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} onPick={pickFolder} />}
+      {machine && !lost && !waiting && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} shortcuts={shortcuts} onPick={pickFolder} />}
       {asks && toolsThere?.tools && <ToolsChoice tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />}
       {tools.dialog}
     </fieldset>

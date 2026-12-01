@@ -393,3 +393,134 @@ describe('the machines while the platform lists them', () => {
     expect(startOf(null).machine?.id).toBe('m2')
   })
 })
+
+describe('shortcuts to the person\'s libraries in the folder picker', () => {
+  type Shortcut = { library: string; label: string; path: string }
+  /** The Studio, with each machine's shortcuts held until released. */
+  function shortcutStudio(answers: Record<string, Shortcut[]>, libraries: unknown[] = [], signIn = true) {
+    const asked: string[] = []
+    const held = new Map<string, (r: Response) => void>()
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+      const url = new URL(req.url, 'http://studio.example')
+      asked.push(`${req.method} ${url.pathname}`)
+      const short = url.pathname.match(/^\/api\/chat\/pwcode\/start\/machines\/([^/]+)\/shortcuts$/)
+      if (short) return new Promise<Response>(r => held.set(short[1], r))
+      switch (url.pathname) {
+        case '/api/config': return json({ signIn, libraries })
+        case '/api/chat/pwcode/start': return json({ available: true, machine: 'studio', machines: [own, gpu], sessions: [], folder: '/home/me/kb' })
+        case '/api/chat/pwcode/start/machines/studio/directories': return json({ path: '/home/me/kb', home: '/home/me', entries: [{ name: 'notes' }, { name: 'reports' }] })
+        case '/api/chat/pwcode/start/machines/m2/directories': return json({ path: '/home/me', home: '/home/me', entries: [{ name: 'runs' }] })
+        default: return json({})
+      }
+    }))
+    return {
+      asked,
+      release: async (machine: string) => {
+        await waitFor(() => expect(held.has(machine)).toBe(true), { timeout: 5000 })
+        await act(async () => {
+          held.get(machine)!(json({ shortcuts: answers[machine] ?? [] }))
+          await new Promise(r => setTimeout(r, 0))
+        })
+      },
+    }
+  }
+  /** The chat, with the configuration read again: it is kept between
+   *  tests, and these name libraries from it. */
+  const renderChat = () => {
+    const out = render(<Chat />)
+    act(() => { window.dispatchEvent(new Event('ade:config-changed')) })
+    return out
+  }
+  const openPicker = async () => {
+    fireEvent.click(await folderChip())
+    return screen.findByRole('listbox', {}, { timeout: 5000 })
+  }
+  const libs = [
+    { id: 'kb', label: 'Team notes', primary: true, writable: false, pinned: false, source: true, caps: { index: true, fullText: true, vectors: false } },
+    { id: 'u-space', label: 'Scratch', primary: false, writable: true, pinned: false, source: true, caps: { index: true, fullText: true, vectors: false }, space: true, site: 'pw://ops/box' },
+  ]
+
+  it('lists the folders while the shortcuts are found, then shows each library by its name and path, first', async () => {
+    const s = shortcutStudio({ studio: [
+      { library: 'kb', label: 'Knowledge Base', path: '/home/me/kb' },
+      { library: 'u-space', label: 'My library', path: '/home/me/space' },
+    ] }, libs)
+    renderChat()
+    await openPicker()
+    expect(screen.getByTestId('directory-shortcuts-finding')).toHaveTextContent('Finding your libraries')
+    expect(screen.queryByTestId('directory-shortcuts')).toBeNull()
+    // The folder field works before the shortcuts come: a path typed is used.
+    const field = screen.getByRole('combobox')
+    fireEvent.change(field, { target: { value: '/home/me/kb/reports' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(firstMessageStart(null).pwcodeFolder).toBe('/home/me/kb/reports'))
+    await openPicker()
+    await s.release('studio')
+    const group = await screen.findByTestId('directory-shortcuts')
+    const shown = within(group).getAllByTestId('directory-shortcut').map(e => e.textContent)
+    // By the names the person sees, the renamed one by its new name, and
+    // the shared main library marked as such.
+    expect(shown).toEqual(['Team notes (shared)/home/me/kb', 'Scratch/home/me/space'])
+    expect(screen.queryByTestId('directory-shortcuts-finding')).toBeNull()
+    // Before the folders, in the one list the keys move through.
+    const options = within(screen.getByRole('listbox')).getAllByRole('option')
+    expect(options[0]).toHaveTextContent('Team notes')
+    expect(options[1]).toHaveTextContent('Scratch')
+  })
+
+  it('leaves Enter on the folder shown, with the shortcuts a key above it', async () => {
+    const s = shortcutStudio({ studio: [{ library: 'u-space', label: 'My library', path: '/home/me/space' }] }, libs)
+    renderChat()
+    await openPicker()
+    await s.release('studio')
+    await screen.findByTestId('directory-shortcuts')
+    const field = screen.getByRole('combobox')
+    const active = () => document.getElementById(field.getAttribute('aria-activedescendant') ?? '')?.textContent ?? ''
+    await waitFor(() => expect(active()).toContain('/home/me/kb'))
+    expect(active()).not.toContain('Scratch')
+    fireEvent.keyDown(field, { key: 'ArrowUp' })
+    await waitFor(() => expect(active()).toContain('Scratch'))
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(firstMessageStart(null).pwcodeFolder).toBe('/home/me/space'))
+  })
+
+  it('sets the folder to the one picked', async () => {
+    const s = shortcutStudio({ studio: [{ library: 'u-space', label: 'My library', path: '/home/me/space' }] }, libs)
+    renderChat()
+    await openPicker()
+    await s.release('studio')
+    fireEvent.click(await screen.findByText('Scratch'))
+    await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only', pwcodeFolder: '/home/me/space' }))
+    expect(await folderChip()).toHaveTextContent('space')
+  })
+
+  it('narrows them to what is typed', async () => {
+    const s = shortcutStudio({ studio: [
+      { library: 'kb', label: 'Knowledge Base', path: '/home/me/kb' },
+      { library: 'u-space', label: 'My library', path: '/home/me/space' },
+    ] }, libs)
+    renderChat()
+    await openPicker()
+    await s.release('studio')
+    await screen.findByTestId('directory-shortcuts')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'scr' } })
+    await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Scratch/home/me/space']))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '~/k' } })
+    await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Team notes (shared)/home/me/kb']))
+  })
+
+  it('has none where no library is on the machine, and asks for each machine\'s own', async () => {
+    const s = shortcutStudio({ studio: [{ library: 'kb', label: 'Knowledge Base', path: '/home/me/kb' }], m2: [] }, libs)
+    renderChat()
+    await s.release('studio')
+    await chooseMachine(/^gpu/)
+    await openPicker()
+    expect(screen.getByTestId('directory-shortcuts-finding')).toBeInTheDocument()
+    await s.release('m2')
+    await waitFor(() => expect(screen.queryByTestId('directory-shortcuts-finding')).toBeNull())
+    expect(screen.queryByTestId('directory-shortcuts')).toBeNull()
+    expect(s.asked).toContain('GET /api/chat/pwcode/start/machines/m2/shortcuts')
+  })
+})
