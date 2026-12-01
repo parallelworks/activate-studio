@@ -3,7 +3,7 @@ import { accountsHref } from '../accounts'
 import { Button, DisclosurePanel, IconButton, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { statusLook } from '../statusLook'
 import { ChevronRightIcon } from '@parallelworks/ui/icons'
-import { currentLibrary, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
+import { currentLibrary, userMachine, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
 import { hasActivate, mainWritable, reloadAppConfig, type AppConfig } from '../config'
 import { setPanelOpen, usePanel } from '../panelState'
 import { modelLabel, syncIndex, useShared, type AiHealth, type KbStats } from '../statusShare'
@@ -183,7 +183,7 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
   for (const u of userLibs ?? []) {
     const n = u.files ?? counted(u.id)
     lines.push({
-      id: u.id, label: u.label, kind: `on ${u.site}`, state: u.state, machine: u.transport === 'ssh' ? { name: u.site, kind: 'ssh' } : { name: u.site },
+      id: u.id, label: u.label, kind: `on ${userMachine(u)}`, state: u.state, machine: u.transport === 'ssh' ? { name: userMachine(u), kind: 'ssh' } : { name: userMachine(u) },
       tone: u.state === 'failed' ? 'error' : u.state === 'ready' ? 'success' : 'info',
       pulse: u.state === 'building' || u.state === 'updating',
       count: n != null ? plural(n, 'file') : null,
@@ -246,13 +246,19 @@ export function connectionLines(o: {
         : { key, kind: 'mcp', name: m.name, meta: `connected, ${plural(m.tools, 'tool')}`, tone: 'success' })
   }
   // The clusters the viewer's libraries live on, as their libraries last
-  // found them; the panel does not reach out to check.
+  // found them; the panel does not reach out to check. A library is in both
+  // lists, so each is counted once, by id, on the machine the server names
+  // (userMachine): a host added as host, user@host or an ssh config alias
+  // is one machine.
   const sites = new Map<string, Map<string, string>>()
-  const ssh = new Set((o.userLibs ?? []).filter(u => u.transport === 'ssh').map(u => u.site))
-  for (const l of o.libs) if (l.site && l.access?.where === 'system' && l.access.via === 'ssh') ssh.add(l.site)
-  const note = (site: string, id: string, state: string) => sites.set(site, (sites.get(site) ?? new Map()).set(id, state))
-  for (const l of o.libs) if (l.site) note(l.site, l.id, 'ready')
-  for (const u of o.userLibs ?? []) note(u.site, u.id, u.state)
+  const ssh = new Set<string>()
+  const where = new Map<string, { site: string; state: string; ssh: boolean }>()
+  for (const l of o.libs) if (l.site) where.set(l.id, { site: l.site, state: 'ready', ssh: l.access?.where === 'system' && l.access.via === 'ssh' })
+  for (const u of o.userLibs ?? []) where.set(u.id, { site: userMachine(u), state: u.state, ssh: u.transport === 'ssh' })
+  for (const [id, w] of where) {
+    sites.set(w.site, (sites.get(w.site) ?? new Map()).set(id, w.state))
+    if (w.ssh) ssh.add(w.site)
+  }
   for (const [site, byId] of sites) {
     const states = [...byId.values()]
     const failed = states.includes('failed')

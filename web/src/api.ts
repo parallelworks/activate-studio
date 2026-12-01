@@ -273,6 +273,11 @@ export interface UserLibrary {
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
+  /** The machine it is on as the Studio names it everywhere: over ssh the
+   *  user@host ssh reaches, so a host, user@host or an ssh config alias for
+   *  one account on one host are one machine; else its site. Matches the
+   *  library list's site for the same library. */
+  machine?: string
   port?: number | null
   /** Over ssh: the options its ssh runs with, as typed, and the jump host they name. */
   sshOptions?: string | null
@@ -1412,3 +1417,7 @@ export function fetchModels(opts: { refresh?: boolean } = {}): Promise<ModelsRes
 }
 /** Forget the reused listing, so the next ask goes to the server. */
 export function forgetModels(): void { modelsLast = null; modelsAt = 0 }
+
+/** The machine a person's library is on, as the server names it (machine;
+ *  reached or site from a server that does not say). */
+export const userMachine = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached'>): string => u.machine ?? u.reached ?? u.site

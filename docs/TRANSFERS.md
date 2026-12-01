@@ -12,7 +12,7 @@ A location is a place files live, by id `<kind>:<name>`.
 | `computer` | Downloads, Desktop and Documents (those present and switched on), `STUDIO_TRANSFER_FOLDERS`, and folders added in Settings | Sign-in off; with sign-in on, `STUDIO_TRANSFER_FOLDERS` only |
 | `cluster` | The viewer's active ACTIVATE clusters, rooted at `/`, browsing from the home folder, over `pw ssh` with the viewer's key | When the viewer has a platform key |
 | `saved` | A host and folder saved in Settings, Transfers | Sign-in off only |
-| `host` | The home folder of each host a remote library is reached on, found with no setup; switched off or hidden per host in Settings | Sign-in off only |
+| `host` | The home folder of each host a remote library is reached on, found with no setup; one per account and host ssh lands on (`ssh -G`), named `user@host`, however the libraries were typed; switched off or hidden per host in Settings | Sign-in off only |
 | `rclone` | A remote of the user's rclone configuration (an S3 bucket, a cloud drive, an SFTP server), one location per remote, rooted at the remote's top | Sign-in off, when rclone is switched on and found |
 | `conduit` | Paths in a CONDUIT service's namespace, typed by hand | Sign-in off, when CONDUIT is switched on |
 

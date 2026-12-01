@@ -97,6 +97,9 @@ type Deps struct {
 	Shell func(site, key string) (argv, env []string, err error)
 	// Libraries are the viewer's libraries.
 	Libraries func(ctx context.Context, v Viewer) []LibraryLoc
+	// Machine is the user@host an ssh site lands on, as ssh -G resolves
+	// it (cached by the pool); "" when it is not ssh or ssh cannot say.
+	Machine func(site string) string
 	// Clusters are the viewer's active clusters, by name.
 	Clusters func(ctx context.Context, v Viewer) ([]string, error)
 	Settings SettingsStore

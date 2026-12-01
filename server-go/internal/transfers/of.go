@@ -45,6 +45,15 @@ func Of(a *app.App) *Service {
 		Runner:    runner,
 		Shell:     runner.RemoteShell,
 		Libraries: func(ctx context.Context, v Viewer) []LibraryLoc { return libraryLocs(a, runner, v) },
+		Machine: func(site string) string {
+			if !remote.IsSSH(site) {
+				return ""
+			}
+			if h := pool.ReachedHost(site); h != nil {
+				return h.Label
+			}
+			return ""
+		},
 		Clusters: func(ctx context.Context, v Viewer) ([]string, error) {
 			sites, err := (&agentsites.Sites{P: p}).ListSites(ctx, v.Key, v.AuthOn)
 			if err != nil {
