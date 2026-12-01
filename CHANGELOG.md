@@ -2,6 +2,24 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.212 (2026-12-01)
+
+### A pw code session's tokens show in the status panel (#1041)
+
+A Tokens card shows the context in use against the model's window, and the input and output tokens of the session, its main conversation and each subagent. The counts move while a reply is written, and a session that ran before the page opened shows its stored totals. On a phone, a chip over the message box opens the same counts.
+
+### The new chat's folder picker lists your libraries on the machine (#1042)
+
+A new pw code chat's folder picker shows, under Your libraries, the folders of the person's libraries on the chosen machine, by the names they see. Picking one sets the folder.
+
+### A getting-started checklist for each person (#1043)
+
+A card at the foot of the page lists four steps: Sign in with ACTIVATE, Move your data, Add an index, Use pw code. Each ticks itself when the Studio sees it done and has one button to where it is done. A step that cannot apply says why. The card folds, can be closed, and comes back from Help, Getting started.
+
+### A person who may add to the main library indexes what they added (#1044)
+
+A person who is not an administrator who uploads to the main library from the browser now sees the file added and searchable. Before, the panel said "Uploaded, but indexing failed", and the file became searchable only at the next sweep, up to five minutes later.
+
 ## v1.211 (2026-12-01)
 
 ### The tools entry says why the Studio did not answer (#1029)
