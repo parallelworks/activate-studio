@@ -16,11 +16,11 @@ import { changeCount, UpdateDetails } from './UpdateDetails'
 import { UpdateProgress } from './UpdatesSection'
 import { share, syncIndex, type AiHealth, type KbStats } from '../statusShare'
 import { aiOn, mainWritable, useAppConfig } from '../config'
+import { libraryLabel, LibraryLabel } from '../libraryLabel'
 import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
 import { plural } from '../plural'
 import { steadyCount } from '../steady'
 import { embedded, signInHref } from '../signIn'
-import { libraryMachine, MachineLabel } from './MachineLabel'
 
 /** The sync row's words: when the background sync last finished. */
 export function syncedLine(iso: string | null): string {
@@ -71,7 +71,11 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
 }) {
   const gb = stats?.totalBytes ? `${(stats.totalBytes / 1e9).toFixed(2)} GB` : ''
   const job = idx?.job ?? null
-  const libs = useAppConfig().libraries ?? []
+  const { libraries: listed, signIn } = useAppConfig()
+  const libs = listed ?? []
+  // A library's name with its mark (libraryLabel.tsx); the stats' own
+  // record where the config does not list it.
+  const statLib = (l: LibraryStats) => libs.find(x => x.id === l.id) ?? { label: l.label, site: l.site }
   const summary = indexSummary(idx, stats?.files, countedIn(libs, stats?.lib))
   const [stopping, setStopping] = useState(false)
   const stop = async () => {
@@ -83,8 +87,8 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   const rows: [string, string, Dot | null, boolean?, ReactNode?][] = [
     ['GUFI engine', gufi === null ? 'checking…' : gufi ? 'available' : 'unavailable (search falls back to grep)', gufi === null ? 'off' : gufi ? 'ok' : 'warn'],
     ['Indexed', stats?.files ? `${plural(stats.files, 'file')} in ${plural(stats.dirs ?? 0, 'directory', 'directories')}, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : idx?.indexed === false ? 'not indexed yet' : 'loading…', null],
-    ...(stats?.libraries ?? []).map(l => [`${l.label}${l.site ? ` (on ${l.site})` : ''}`, l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true,
-      l.site ? <>{l.label} (on <MachineLabel machine={libraryMachine(libs.find(x => x.id === l.id)) ?? { name: l.site }} />)</> : undefined] as [string, string, Dot | null, boolean, ReactNode]),
+    ...(stats?.libraries ?? []).map(l => [libraryLabel(statLib(l), signIn), l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true,
+      <LibraryLabel library={statLib(l)} />] as [string, string, Dot | null, boolean, ReactNode]),
     ...(last ? [['Last build', `${jobOutcome(last)}${last.finishedAt ? ` ${ago(last.finishedAt)}` : ''}`, last.state === 'done' ? 'ok' : 'warn'] as [string, string, Dot | null]] : []),
     ['Sync loop', idx ? (idx.sweepIntervalSec > 0 ? `every ${idx.sweepIntervalSec}s, last ${ago(idx.lastSweepAt ?? null)}${idx.lastSweepMs != null ? ` (${fmtDuration(idx.lastSweepMs)})` : ''}` : 'paused') : 'loading…', null],
     ['Last result', summary.tone === 'warning' && summary.detail ? summary.detail : idx?.lastSweepAt || last ? 'clean' : 'no sync yet this server start', summary.tone === 'warning' ? 'warn' : idx?.lastSweepAt || last ? 'ok' : 'off'],

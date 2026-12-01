@@ -16,7 +16,8 @@ import { plural } from '../plural'
 import { readNow, useWatch } from '../live'
 import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
-import { libraryMachine, MachineLabel } from './MachineLabel'
+import { MachineLabel } from './MachineLabel'
+import { libraryMark } from '../libraryLabel'
 
 /**
  * The status panel at the right of every page: what is running, the
@@ -165,10 +166,12 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
     const st = stats?.libraries?.find(x => x.id === l.id)
     const n = counted(l.id)
     const indexed = l.primary && mainIndexed !== undefined ? mainIndexed : l.caps.index
+    const mark = libraryMark(l, signIn)
     lines.push({
       id: l.id, label: l.label,
-      kind: l.primary ? (signIn ? 'shared' : 'on this computer') : l.site ? `on ${l.site}` : l.writable ? 'writable' : 'read only',
-      ...(!l.primary && l.site ? { machine: libraryMachine(l) ?? undefined } : {}),
+      // The mark its name carries everywhere else (libraryLabel.tsx).
+      kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'writable' : 'read only',
+      ...(!l.primary && mark?.kind === 'on' ? { machine: mark.machine } : {}),
       state: st && !st.available ? 'unavailable' : indexed ? 'indexed' : 'not indexed',
       tone: st && !st.available ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
       count: n != null ? plural(n, 'file') : null,

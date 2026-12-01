@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Popover, PopoverClose, Radio, RadioGroup } from '@parallelworks/ui'
+import { useAppConfig } from '../config'
+import { libraryLabel } from '../libraryLabel'
 
 /** A place a chat is saved, as GET and POST /api/chat/conversations/{id}/save give it. */
 export interface ChatDest {
@@ -34,6 +36,18 @@ async function call(id: string, method: 'GET' | 'POST', library?: string): Promi
   return body as ChatSave
 }
 
+/** A place's name as people read it everywhere: the library's own, marked
+ *  as the shared main library, a bucket's or a machine's, where the
+ *  Studio lists it; else the place's name, marked shared where it is the
+ *  main library of a Studio others sign in to. */
+function useDestName(): (d: ChatDest) => string {
+  const { libraries, signIn } = useAppConfig()
+  return d => {
+    const lib = libraries?.find(l => l.id === d.library)
+    return lib ? libraryLabel(lib, signIn) : libraryLabel({ label: d.label, primary: d.shared }, d.shared)
+  }
+}
+
 /** A message as one sentence, ending with one period. */
 const sentence = (m: string) => m.replace(/[.\s]*$/, '.')
 
@@ -62,6 +76,7 @@ export function againNote(d: ChatDest): string {
  */
 export function SaveChatButton({ conversationId }: { conversationId: string }) {
   const [open, setOpen] = useState(false)
+  const nameOf = useDestName()
   const [where, setWhere] = useState<ChatSave | null>(null)
   const [choice, setChoice] = useState('')
   const [saved, setSaved] = useState<ChatDest | null>(null)
@@ -110,23 +125,23 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
     >
       <div className="save-chat-body" aria-live="polite">
         {saved ? (
-          <p>Saved to {saved.label} as <code>{saved.path}</code>. {readersNote(saved)}</p>
+          <p>Saved to {nameOf(saved)} as <code>{saved.path}</code>. {readersNote(saved)}</p>
         ) : dest ? (
           <>
             {choices.length > 1 && (
               <RadioGroup className="save-chat-places" aria-label="Save to" value={dest.library} onValueChange={v => setChoice(String(v))}>
                 {choices.map(d => (
                   <label key={d.library} className="save-chat-place">
-                    <Radio value={d.library} aria-label={d.label} />
+                    <Radio value={d.library} aria-label={nameOf(d)} />
                     <span>
-                      <span className="save-chat-place-name">{d.label}</span>
+                      <span className="save-chat-place-name">{nameOf(d)}</span>
                       {readersNote(d) && <span className="save-chat-place-note muted">{readersNote(d)}</span>}
                     </span>
                   </label>
                 ))}
               </RadioGroup>
             )}
-            <p>Saves a copy of this chat to {dest.label} as <code>{dest.path}</code>.{choices.length > 1 ? '' : ` ${readersNote(dest)}`}</p>
+            <p>Saves a copy of this chat to {nameOf(dest)} as <code>{dest.path}</code>.{choices.length > 1 ? '' : ` ${readersNote(dest)}`}</p>
             <p className="muted">Chats are not added to a library unless you save them. {againNote(dest)}</p>
           </>
         ) : !error ? <p className="muted">Finding where it goes…</p> : null}

@@ -16,6 +16,7 @@ import { AddLibraryDialog, ImportLibrariesDialog, useLibraryAddOffer, type Dropp
 import { checkList, LIST_FORMAT } from '../libraryLists'
 import { TagMenu } from '../components/TagMenu'
 import { hasActivate, sectionAllowed, useAppConfig } from '../config'
+import { libraryLabel } from '../libraryLabel'
 import { libraryPathParts, shownPath } from '../libraryPath'
 import { mentionToken } from '../components/MentionPalette'
 import { copyItemLink, copyLinkLabel } from '../itemLinks'
@@ -922,7 +923,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       />
       {copyTo && (
         <ResultsTransferDialog items={copyTo.items} noun={copyTo.noun} copyOnly prefer="library" destination={copyTo.destination}
-          labels={Object.fromEntries((cfg.libraries ?? []).map(l => [l.id, l.label]))}
+          labels={Object.fromEntries((cfg.libraries ?? []).map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setCopyTo(null)} onDone={() => setCopyTo(null)} />
       )}
       {shareTarget && (

@@ -797,6 +797,8 @@ describe('Settings, Indexing, Libraries', () => {
     expect(posted(s, '/api/libraries/bucket')[0].body).toEqual({ location: 'rclone:store', path: 'upload', every: 1440 })
     const row = await waitFor(() => rowOf('research'))
     expect(within(row).getByText('Index of store, research, from its listing')).toBeInTheDocument()
+    // Its name is marked as a bucket's, beside the name the pencil renames.
+    expect(row.querySelector('h2.lib-name')).toHaveTextContent(/^research \(bucket\)/)
     expect(within(row).getByText('Listing and indexing')).toBeInTheDocument()
   })
 

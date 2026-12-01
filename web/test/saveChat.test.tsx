@@ -24,10 +24,13 @@ describe('Save to library', () => {
     expect(await screen.findByText(/Saves a copy of this chat to Notes as/)).toBeInTheDocument()
     expect(screen.getByText('chat-sessions/2026-11-20-abcd1234.md')).toBeInTheDocument()
     expect(screen.getByText(/Chats are not added to a library unless you save them/)).toBeInTheDocument()
-    expect(calls).toEqual(['GET /api/chat/conversations/c%201/save'])
+    // The Studio's configuration, which names its libraries, is read once for
+    // the whole app; the save route is asked once before anything is written.
+    const saves = () => calls.filter(c => c.includes('/save'))
+    expect(saves()).toEqual(['GET /api/chat/conversations/c%201/save'])
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!)
     expect(await screen.findByText(/Saved to Notes as/)).toBeInTheDocument()
-    expect(calls).toEqual(['GET /api/chat/conversations/c%201/save', 'POST /api/chat/conversations/c%201/save'])
+    expect(saves()).toEqual(['GET /api/chat/conversations/c%201/save', 'POST /api/chat/conversations/c%201/save'])
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
   })
 

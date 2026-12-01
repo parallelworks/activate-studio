@@ -8,6 +8,7 @@ import {
   type BrowseEntry, type BrowseResult, type TransferLocation,
 } from '../transferApi'
 import type { PublicLibrary } from '../api'
+import { useNamedLocations } from '../libraryLabel'
 import { useAppConfig } from '../config'
 import { locationMachine, MachineGlyph, TransferEnd } from './MachineLabel'
 import { nameTip } from './NameTip'
@@ -103,7 +104,7 @@ function LibraryLimit({ location, onSave }: { location: TransferLocation; onSave
 }
 
 export function TransferPane({
-  name, locations, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true,
+  name, locations: listed, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true,
 }: {
   /** Names the pane for assistive technology, such as "First location". */
   name: string
@@ -124,6 +125,8 @@ export function TransferPane({
    *  transfer started from Search or Query: no boxes, nothing selected. */
   selectable?: boolean
 }) {
+  // A library's name with its mark (libraryLabel.tsx).
+  const locations = useNamedLocations(listed)
   const location = locations.find(l => l.id === state.locationId) ?? null
   const libraries = useAppConfig().libraries ?? []
   const [listing, setListing] = useState<BrowseResult | null>(null)

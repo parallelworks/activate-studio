@@ -7,6 +7,7 @@ import { RowCheck } from '../components/Explorer'
 import { LibraryScope } from '../components/LibraryScope'
 import { warmRemoteHosts } from '../api'
 import { useAppConfig } from '../config'
+import { libraryLabel, labelOfId } from '../libraryLabel'
 import { SEARCH_PLACEHOLDER, librariesInScope, meaningOn, searchReach, useSearchScope } from '../searchReach'
 import { openInLibrary, readScope, saveScope, scopeIsSeveral, scopeParam, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
@@ -312,7 +313,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
                 <span className="result-path">{h.path}</span>
                 <span className="result-pills">
                   {several && h.library && (
-                    <span title="The library this match is in"><StatusBadge>{h.library.label}</StatusBadge></span>
+                    <span title="The library this match is in"><StatusBadge>{labelOfId(h.library.id, libraries, cfg.signIn)}</StatusBadge></span>
                   )}
                   {(h.tags ?? []).map(t => <span key={t} className="tag-pill on small">{t}</span>)}
                   <span title={foundBy(h)}><StatusBadge variant={MODE_TONE[h.mode]} className={h.mode === 'vector' ? 'pill-vector' : undefined}>{MODE_LABEL[h.mode]}</StatusBadge></span>
@@ -341,7 +342,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
       )}
       {transferOpen && transferItems.length > 0 && (
         <ResultsTransferDialog items={transferItems}
-          labels={Object.fromEntries(libraries.map(l => [l.id, l.label]))}
+          labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />
       )}

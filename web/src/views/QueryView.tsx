@@ -8,6 +8,7 @@ import { TagMenu } from '../components/TagMenu'
 import { RowCheck } from '../components/Explorer'
 import { LibraryScope } from '../components/LibraryScope'
 import { useAppConfig } from '../config'
+import { libraryLabel } from '../libraryLabel'
 import { warmRemoteHosts } from '../api'
 import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
@@ -450,7 +451,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       )}
       {transferOpen && transferItems.length > 0 && (
         <ResultsTransferDialog items={transferItems} noun={result?.columns[pathCol] === 'directory' ? 'folder' : 'file'}
-          labels={Object.fromEntries(libraries.map(l => [l.id, l.label]))}
+          labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />
       )}

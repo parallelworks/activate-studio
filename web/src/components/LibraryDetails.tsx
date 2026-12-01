@@ -3,6 +3,8 @@ import { Button, CopyButton, Loader, Meter, RelativeTime, TagList, formatBytes }
 import { api, currentLibrary, onLibraryChange, type EntryDetails } from '../api'
 import { type MachineRef, shortMachine } from '../machines'
 import { MachineLabel } from './MachineLabel'
+import { useAppConfig } from '../config'
+import { libraryLabel } from '../libraryLabel'
 
 /**
  * The folder or file selected in the Library view's tree, and what the
@@ -160,7 +162,7 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       )}
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div>{d.library.label} <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
+        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
@@ -177,6 +179,14 @@ export function DetailsBody({ state }: { state: DetailsState }) {
 const libraryOn = ({ site, kind }: EntryDetails['library']): MachineRef => ({ name: site, kind: / over ssh$/.test(kind) ? 'ssh' : undefined })
 
 /** What a library is, as the server says it, with its machine as a label. */
+/** The library's name with its mark (libraryLabel.tsx); its kind, beside
+ *  it, says where it is. */
+function LibraryName({ library }: { library: EntryDetails['library'] }) {
+  const { libraries, signIn } = useAppConfig()
+  const l = libraries?.find(x => x.id === library.id)
+  return <>{l ? libraryLabel(l, signIn, { machine: false }) : library.label}</>
+}
+
 function LibraryKind({ library }: { library: EntryDetails['library'] }) {
   const { site, kind } = library
   const said = [site, shortMachine(site)].map(n => ` on ${n}`).find(n => site && kind.includes(n))
@@ -203,7 +213,7 @@ function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
       <Button size="sm" loading={state.loading} onClick={() => state.count?.()}>{state.loading ? 'Counting…' : 'Count size and types'}</Button>
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div>{d.library.label} <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
+        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>

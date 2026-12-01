@@ -704,7 +704,7 @@ describe('a map filling the window', () => {
     // Closed, the page shows the library chosen.
     fireEvent.click(within(panel).getByRole('button', { name: 'Close full screen' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByRole('button', { name: 'Library: Scratch' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Library: Scratch (on cluster-a)' })).toBeInTheDocument()
   })
 
   it('the topology switches library in place, also to one with no index, and keeps the choice', async () => {

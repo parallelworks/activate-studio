@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Callout, Checkbox, Loader, Modal, SegmentedControl, toast } from '@parallelworks/ui'
 import { sectionAllowed, useAppConfig } from '../config'
+import { namedLocations } from '../libraryLabel'
 import { TransferPane, type PaneState } from './TransferPane'
 import { TransferPlanDialog } from './TransferPlanDialog'
 import { ACTIVITY_HASH, transferHash } from '../views/TransfersView'
@@ -126,6 +127,7 @@ export function ResultsTransferDialog({
   /** After the last plan, or a Cancel part way, with what started. */
   onDone: (started: Transfer[]) => void
 }) {
+  const cfg = useAppConfig()
   const [locations, setLocations] = useState<TransferLocation[] | null>(null)
   const [locError, setLocError] = useState('')
   const [action, setAction] = useState<Action>('copy')
@@ -143,7 +145,9 @@ export function ResultsTransferDialog({
   const refusedRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    transferApi.locations().then(locs => {
+    transferApi.locations().then(listed => {
+      // A library's name with its mark, here and in the pane (libraryLabel.tsx).
+      const locs = namedLocations(listed, cfg.libraries ?? [], cfg.signIn)
       setLocations(locs)
       setDest(d => {
         if (d.locationId) return d
