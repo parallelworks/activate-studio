@@ -2,6 +2,24 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.211 (2026-12-01)
+
+### The tools entry says why the Studio did not answer (#1029)
+
+When pw code on a cluster cannot reach the Studio's tools ("HTTP 000"), the message now says which step failed, such as the address, a proxy or TLS, in place of advice about the sign-in.
+
+### Pick whom to share with from the cluster's people and groups (#1037)
+
+The Share dialog and Add a library's Shared row offer a searchable list of the cluster's people and the viewer's own groups, read as the viewer. A typed name still works, and where the cluster does not list its accounts the field says the list is partial.
+
+### The shared main library and bucket libraries are marked by name (#1031)
+
+On a Studio people sign in to, the main library reads "<name> (shared)". A bucket library reads "<name> (bucket)".
+
+### The first frame is in the app's theme, and a new pw code chat shows its cluster list loading (#1039)
+
+The installed app and the browser open in the saved theme, or the device's when none is saved, with no light frame first. A new pw code chat can use This Studio at once, shows "Loading clusters…" while ACTIVATE lists the rest, and offers Retry if the list fails.
+
 ## v1.210 (2026-11-30)
 
 ### A library builds on a host whose login shell is csh or tcsh (#1020)
