@@ -502,3 +502,11 @@ func TestBuildRejectsZeroOptions(t *testing.T) {
 		t.Errorf("the floors: %v", err)
 	}
 }
+
+func TestMapReadersFollowTheCPUs(t *testing.T) {
+	for _, c := range []struct{ cpus, want int }{{1, 1}, {4, 1}, {8, 1}, {12, 2}, {16, 2}, {24, 4}, {64, 4}} {
+		if got := mapReaders(c.cpus); got != c.want {
+			t.Errorf("mapReaders(%d) = %d, want %d", c.cpus, got, c.want)
+		}
+	}
+}

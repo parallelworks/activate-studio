@@ -221,13 +221,16 @@ func scanAll(c *sql.DB, q string, fn func(*sql.Rows) error) error {
 // not followed. Folders are read side by side and handed to emit in that
 // order, so the map is the same as from one reader.
 func IndexSource(index string) Source {
-	return indexSource(index, min(mapReaders, runtime.GOMAXPROCS(0)))
+	return indexSource(index, mapReaders(runtime.GOMAXPROCS(0)))
 }
 
-// mapReaders bounds the folder databases a map reads at once. The map is
-// rebuilt in the background, and each reader past two adds more CPU than
-// it takes off the wait.
-const mapReaders = 2
+// mapReaders is how many folder databases a map reads at once on a machine
+// with cpus CPUs: one for every six, from one to four. The map is rebuilt in
+// the background, and a folder read is mostly SQLite's own system calls, so
+// readers cost more CPU than they save: on 12 CPUs two readers took 38% off
+// a 1,570-folder map for 20% more CPU, four took another 10% off for twice
+// the CPU, and eight were slower than four.
+func mapReaders(cpus int) int { return min(4, max(1, cpus/6)) }
 
 func indexSource(index string, workers int) Source {
 	return func(emit func(File) error) (int, error) {
