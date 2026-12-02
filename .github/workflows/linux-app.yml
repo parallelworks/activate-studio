@@ -1,15 +1,13 @@
 # Build the Linux x86_64 payload of ACTIVATE Studio, the equivalent of the
 # macOS app's contents without a package: a relocatable directory tree in
 # activate-studio-linux-x86_64.tar.gz, with a manifest and a SHA-256. See
-# docs/LINUX-APP.md. The payload is the Go version
-# (deploy/linux/build_app.sh's default, STUDIO_SERVER=go-only): the Go
-# server with the ONNX runtime and model, the built web app, the lean GUFI
-# (sqlite-vec, no llama.cpp), tesseract, the STEP preview's modules and the
-# window shells, with no Node and no Python. It is updated to from the
-# Node releases (v1.187, the first Linux release, and v1.188) through their
-# own updaters, on the Stable and the Preview channel (bridge-e2e), and
-# built into the Go container image (container-go). The earlier builds (node, and go with Node behind it) are
-# built on request (the legacy input) and do not fail the run.
+# docs/LINUX-APP.md. The payload is the Go server with the ONNX runtime and
+# model, the built web app, the lean GUFI (sqlite-vec, no llama.cpp),
+# tesseract, the STEP preview's modules and the window shells, with no Node
+# and no Python. It is updated to from the Node releases (v1.187, the first
+# Linux release, and v1.188) through their own updaters, on the Stable and
+# the Preview channel (bridge-e2e), and built into the Go container image
+# (container-go).
 #
 # GUFI and tesseract are built from source in a Rocky Linux 8 container
 # (glibc 2.28, the oldest target), so one payload runs on RHEL 8 and later
@@ -53,10 +51,6 @@ on:
       channel:
         description: For a release, the channel its manifest is signed for (stable, or preview for a prerelease that only Preview installs take; a preview release leaves the fixed linux release alone)
         default: stable
-      legacy:
-        description: Also build and check the earlier payloads (STUDIO_SERVER=node, and go with Node behind it); they do not fail the run
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -199,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends patchelf libatomic1 imagemagick shellcheck
+          sudo apt-get install -y -qq --no-install-recommends imagemagick shellcheck
           shellcheck -x -s bash -S warning desktop/linux/*.sh desktop/linux/activate-studio
           export SHELL_DIR="$RUNNER_TEMP/shells"
           ls -l "$SHELL_DIR"
@@ -325,105 +319,6 @@ jobs:
           path: ${{ runner.temp }}/test.log
           retention-days: 30
 
-  # The earlier payloads, on request (the legacy input): Node
-  # (STUDIO_SERVER=node, the build of v1.188 and earlier) and the Go server
-  # with Node behind it (go), both with the full GUFI (sqlite-lembed and
-  # llama.cpp) that Node's indexer embeds with. Kept buildable for a
-  # fallback; each is built, then run in a Rocky 8 container. They do not
-  # fail the run and publish nothing.
-  native-legacy:
-    if: inputs.release == '' && inputs.legacy
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: build the full GUFI in Rocky Linux 8
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
-            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=1 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/build_gufi.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: legacy-gufi
-          path: |
-            ${{ runner.temp }}/out/*.tar.gz
-            ${{ runner.temp }}/out/*.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 30
-
-  app-legacy:
-    if: inputs.release == '' && inputs.legacy
-    needs: [native, native-legacy, shell]
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        server: [node, go]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: server-go/go.mod
-          cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: "{native-ocr,legacy-gufi}"
-          path: ${{ runner.temp }}/native
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: shell-*
-          path: ${{ runner.temp }}/shells
-          merge-multiple: true
-      - name: install and build
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-      - name: build the payload
-        env:
-          OUT_DIR: ${{ runner.temp }}/out
-          CACHE_DIR: ${{ runner.temp }}/cache
-          SKIP_BUILD: "1"
-          STUDIO_SERVER: ${{ matrix.server }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends imagemagick patchelf libatomic1
-          export SHELL_DIR="$RUNNER_TEMP/shells"
-          (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-linux-x86_64.tar.gz.sha256 ocr-linux-x86_64.tar.gz.sha256)
-          GUFI_TARBALL="$RUNNER_TEMP/native/gufi-linux-x86_64.tar.gz" OCR_TARBALL="$RUNNER_TEMP/native/ocr-linux-x86_64.tar.gz" \
-            deploy/linux/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
-          {
-            echo "### The earlier payload ($STUDIO_SERVER)"
-            echo '```'
-            ls -l "$OUT_DIR"/activate-studio-linux-x86_64.*
-            du -sh "$OUT_DIR/activate-studio"
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-      - name: run it in Rocky Linux 8
-        run: |
-          set -euo pipefail
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/in:ro" -e EXTRA_PACKAGES=findutils \
-            rockylinux:8 bash /src/deploy/linux/test_in_container.sh
-
   # A Node release installed in a scratch home with its own install.sh,
   # given data, sent a copy of this payload whose server exits at once
   # (which the run loop puts back), then updated to this payload through its
@@ -479,8 +374,7 @@ jobs:
         run: |
           { echo "### Update to the Go version from $FROM ($CHANNEL)"; echo '```'; grep -E '^(  (ok|FAIL) |[A-Z])' "$RUNNER_TEMP/bridge.log" | cut -c1-200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
 
-  # The container image of the Go version, from the payload above, started
-  # as container.yaml starts the Node one.
+  # The container image of the Go version, from the payload above.
   container-go:
     needs: app
     runs-on: ubuntu-24.04

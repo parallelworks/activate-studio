@@ -4,7 +4,7 @@
 
 # The checks main's ruleset requires ("main: required checks"). Keep this
 # list and the ruleset the same.
-REQUIRED_CHECKS="${REQUIRED_CHECKS:-build-and-test macos build-test zizmor}"
+REQUIRED_CHECKS="${REQUIRED_CHECKS:-build-and-test macos zizmor}"
 
 # The commit builds the Go version by default, and the workflows at REF sign
 # for a channel.

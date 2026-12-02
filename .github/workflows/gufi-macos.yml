@@ -222,18 +222,3 @@ jobs:
           SELECT id, distance FROM v WHERE fp384 MATCH (SELECT e FROM q) ORDER BY distance LIMIT 2;
           SQL
 
-      - name: the Studio against that index
-        run: |
-          set -e
-          corepack enable
-          pnpm install --frozen-lockfile
-          pnpm build
-          GUFI_PREFIX="$GITHUB_WORKSPACE/gufi" \
-          KB_ROOT="$GITHUB_WORKSPACE/corpus" \
-          INDEX_BASE="$GITHUB_WORKSPACE/studio-index" \
-            node -e "
-              process.env.PATH = process.env.GUFI_PREFIX + '/bin:' + process.env.PATH
-              const { gufiAvailable } = await import('./server/dist/config.js')
-              const { vectorsAvailable } = await import('./server/dist/gufi.js')
-              console.log('gufi found:', gufiAvailable(), '| vectors:', vectorsAvailable())
-            " || true
