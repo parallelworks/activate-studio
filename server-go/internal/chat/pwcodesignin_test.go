@@ -115,6 +115,29 @@ func TestUnsignedPWCodeIsSaidBeforeTheMessageGoes(t *testing.T) {
 	}
 }
 
+// A sign-in made at the machine's terminal is found by sending again at
+// once, without Check again: a message is never refused on a kept answer.
+func TestASignInMadeAtTheTerminalIsFoundBySendingAgain(t *testing.T) {
+	f := &fakePW{script: helloTurn, status: map[string]any{"machineId": "d9", "hostname": "login1"}}
+	w := &clusterWhoami{said: noSignIn, code: 1}
+	m := unsignedCluster(t, f, w)
+	c := m.Conv.CreateWith(nil, "cy", nil, nil)
+	if sse := sendAs(t, m, "cy", c.ID, "u1", "", ""); !strings.Contains(sse, "is not signed in to ACTIVATE") {
+		t.Fatalf("first:\n%s", sse)
+	}
+	w.set("cy", 0)
+	sse := sendAs(t, m, "cy", c.ID, "u2", "", "")
+	if !strings.Contains(sse, "event: done") || strings.Contains(sse, "not signed in") {
+		t.Errorf("sent again at once, after the sign-in:\n%s", sse)
+	}
+	w.mu.Lock()
+	asked := w.asked
+	w.mu.Unlock()
+	if asked != 2 {
+		t.Errorf("whoami asked %d times", asked)
+	}
+}
+
 // signInRoutesHandler is the handler pwcodeSignInRoutes gives pattern.
 func (m *Module) signInRoutesHandler(t *testing.T, pattern string) func(http.ResponseWriter, *http.Request) error {
 	t.Helper()

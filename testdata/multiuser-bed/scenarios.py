@@ -43,8 +43,6 @@ TLS = "cannot open a secure connection"
 CLIENT_CERT = "client certificate"
 PASTE_NO_SIGNIN = "not signed in to ACTIVATE"
 PASTE_REFUSED = "ACTIVATE refused the pw sign-in here"
-# Found by this bed; each has its own issue, whose fix removes the mark.
-AFTER_STOP = "issue #1053: the first pw code turn after pw code daemon stop fails"
 RAW = ("unsupported protocol scheme", "stream error:", "API error 401", "run /auth")
 
 RESULTS = []
@@ -152,10 +150,9 @@ def daemon(user, host, action):
 
 
 def fresh(user, state):
-    """user's pw on teamcluster put in state and their daemon stopped, and
-    the Studio past its first turn after the stop, which fails on the
-    connection to the daemon that stopped (scenario chat-after-stop checks
-    that turn); its daemon then starts again in this state."""
+    """user's pw on teamcluster put in state and their daemon stopped, then
+    one turn sent, so their daemon starts again in this state, and the
+    Studio's look at the machine's sign-in is fresh."""
     signin(user, "teamcluster", state)
     daemon(user, "teamcluster", "stop")
     send(user, new_chat(user), "the turn after the stop", timeout=5)
@@ -314,15 +311,15 @@ def chat_unsigned():
     cid = new_chat("cy")
     t = send("cy", cid, "hello")
     check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
-    check("cy: told pw code there is not signed in to ACTIVATE", NOT_SIGNED_IN in t.said, t.said, pending=PENDING)
-    check("cy: no raw stream error", t.plain(), t.said, pending=PENDING)
+    check("cy: told pw code there is not signed in to ACTIVATE", NOT_SIGNED_IN in t.said, t.said)
+    check("cy: no raw stream error", t.plain(), t.said)
     # At pw code's own pace, the retries take three minutes: the message
     # must come long before.
     retry_scale("cy", "teamcluster", 1)
     fresh("cy", "none")
     t = send("cy", new_chat("cy"), "hello again", timeout=25)
     check("cy: at pw code's own retry pace, the message comes within 25s, not after three minutes of nothing",
-          NOT_SIGNED_IN in t.said and t.secs < 25, f"{t.secs:.0f}s: {t.said or 'nothing shown'}", pending=PENDING)
+          NOT_SIGNED_IN in t.said and t.secs < 25, f"{t.secs:.0f}s: {t.said or 'nothing shown'}")
     retry_scale("cy", "teamcluster", None)
     fresh("cy", "signed")
 
@@ -334,28 +331,36 @@ def chat_expired():
     check("cy: pw on teamcluster says the sign-in expired", "expired" in (out + err).lower(), out + err)
     t = send("cy", new_chat("cy"), "hello")
     check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
-    check("cy: told the sign-in there expired or was revoked", EXPIRED in t.said, t.said, pending=PENDING)
-    check("cy: not told to run /auth, a pw code terminal command, or shown the raw 401", t.plain(), t.said, pending=PENDING)
+    check("cy: told the sign-in there expired or was revoked", EXPIRED in t.said, t.said)
+    check("cy: not told to run /auth, a pw code terminal command, or shown the raw 401", t.plain(), t.said)
     fresh("cy", "signed")
 
 
 @scenario("chat-late-signin", "pw code's daemon started before the machine signed in", fast=True)
 def chat_late():
-    fresh("dan", "none")
+    # A message to a machine whose pw is not signed in is not sent, so no
+    # session is made there without a sign-in: a session holds none only
+    # when the daemon loaded it while the machine had none.
+    fresh("dan", "signed")
     cid = new_chat("dan")
-    t = send("dan", cid, "first, before any sign-in")
-    check("dan: the first turn fails (no sign-in yet)", not answered(t, "dan"), t.said)
+    t = send("dan", cid, "first, signed in")
+    check("dan: the first turn is answered", answered(t, "dan"), t.said)
+    signin("dan", "teamcluster", "none")
+    daemon("dan", "teamcluster", "stop")
+    daemon("dan", "teamcluster", "start")
+    t = send("dan", cid, "while signed out")
+    check("dan: with no sign-in, the turn is not answered, and says why", not answered(t, "dan") and NOT_SIGNED_IN in t.said, t.said)
     check("dan: pw on teamcluster signs in while the daemon runs", signin("dan", "teamcluster", "signed") == "dan")
     check("dan: the daemon is still the one from before", "Daemon running" in daemon("dan", "teamcluster", "status"))
     t = send("dan", cid, "second, after signing in")
-    check("dan: the same chat still fails, as the session kept no sign-in", not answered(t, "dan"), t.content)
-    check("dan: told to stop pw code's daemon there so it takes the sign-in", RESTART in t.said, t.said, pending=PENDING)
+    check("dan: the same chat still fails, as the daemon loaded its session with no sign-in", not answered(t, "dan"), t.content)
+    check("dan: told to stop pw code's daemon there so it takes the sign-in", RESTART in t.said, t.said)
     t2 = send("dan", new_chat("dan"), "a new chat")
     check("dan: a new chat works, as a new session takes the sign-in", answered(t2, "dan"), t2.said)
     # What the message tells dan to do, then the same chat again.
     daemon("dan", "teamcluster", "stop")
     t = send("dan", cid, "third, after pw code daemon stop")
-    check("dan: after pw code daemon stop the first chat works", answered(t, "dan"), t.said, pending=AFTER_STOP)
+    check("dan: after pw code daemon stop the first chat works", answered(t, "dan"), t.said)
     t = send("dan", cid, "fourth")
     check("dan: and the turn after that", answered(t, "dan"), t.said)
 
@@ -368,15 +373,15 @@ def chat_after_stop():
     first = t.session
     daemon("ada", "teamcluster", "stop")
     t = send("ada", cid, "two, after pw code daemon stop")
-    check("ada: the same chat's next turn is answered", answered(t, "ada"), t.said, pending=AFTER_STOP)
-    check("ada: not told no model is set, when the chat has one", "No model is set" not in t.said, t.said, pending=AFTER_STOP)
+    check("ada: the same chat's next turn is answered", answered(t, "ada"), t.said)
+    check("ada: not told no model is set, when the chat has one", "No model is set" not in t.said, t.said)
     t = send("ada", cid, "three")
     check("ada: the turn after that is answered", answered(t, "ada"), t.said)
     check("ada: in the session the chat had (its context kept)", t.session in (None, first) and "before you joined it" not in t.content, (first, t.session, t.content[:120]))
     daemon("ada", "teamcluster", "stop")
     t = send("ada", new_chat("ada"), "a new chat, after pw code daemon stop")
-    check("ada: a new chat's first turn is answered", answered(t, "ada"), t.said, pending=AFTER_STOP)
-    check("ada: not told to tell the administrator", "administrator" not in t.said, t.said, pending=AFTER_STOP)
+    check("ada: a new chat's first turn is answered", answered(t, "ada"), t.said)
+    check("ada: not told to tell the administrator", "administrator" not in t.said, t.said)
     fresh("ada", "signed")
 
 
