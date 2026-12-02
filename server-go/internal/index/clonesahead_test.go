@@ -223,3 +223,11 @@ func TestASyncClonesThePreviousIndexAhead(t *testing.T) {
 		t.Fatalf("a sync stopped while its clone was being made left its staging tree: %v", es)
 	}
 }
+
+func phaseStates(j IndexJob) string {
+	var s []string
+	for _, p := range j.Phases {
+		s = append(s, p.ID+":"+p.State)
+	}
+	return strings.Join(s, " ")
+}
