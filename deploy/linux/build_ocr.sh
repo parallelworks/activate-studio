@@ -2,9 +2,9 @@
 # Build tesseract, the OCR engine, for the Linux app on x86_64, as a
 # relocatable tree for deploy/linux/build_app.sh (OCR_TARBALL).
 #
-# The indexer runs tesseract on pictures (indexer/enrich.py), and downmark
-# hands it each scanned PDF page as a PNG on stdin, with tesseract's tsv
-# config (server/src/preextract.ts), so with this tree in the app OCR needs
+# The server's extractor runs tesseract on pictures, and downmark hands it
+# each scanned PDF page as a PNG on stdin, with tesseract's tsv config
+# (server-go/internal/extract), so with this tree in the app OCR needs
 # nothing installed, poppler included. tesseract and leptonica, its image
 # library, are built from their release sources, with the image formats
 # leptonica reads (PNG, JPEG, TIFF, WebP and GIF) as static libraries in it;

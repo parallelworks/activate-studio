@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Build "ACTIVATE Studio.app" for macOS on Apple silicon from this checkout.
 #
-# By default (STUDIO_SERVER=go-only) the app is the Go version: the Wails
-# window (desktop/wails), the Go server in Resources/app/bin with the ONNX
-# runtime library and the embedding model, the built web app, GUFI (from
-# GUFI's own macOS package, or built for an older macOS by
-# deploy/mac/build_gufi.sh; either way loading its libraries from inside the
-# app), tesseract for OCR (built by deploy/mac/build_ocr.sh) and the STEP
-# preview's modules, with no Node and no Python. STUDIO_SERVER=node builds
-# the earlier app: the Swift window, Node for macOS arm64, the built server
-# with production node_modules, and a standalone Python for the indexer. It
-# builds on macOS or Linux (the Wails window only on a Mac); the .dmg is
-# made only on macOS, where hdiutil exists, and OCR is built only on a Mac
-# (or given as OCR_TARBALL).
+# The app is the Wails window (desktop/wails), the Go server in
+# Resources/app/bin with the ONNX runtime library and the embedding model,
+# the built web app, GUFI (from GUFI's own macOS package, or built for an
+# older macOS by deploy/mac/build_gufi.sh; either way loading its libraries
+# from inside the app), tesseract for OCR (built by deploy/mac/build_ocr.sh)
+# and the STEP preview's modules, with no Node and no Python. Resources/
+# node/bin/node and app/server/dist/main.js are stand-ins that the updaters
+# of v1.141 to v1.188 check for, marked by node/PLACEHOLDER (docs/UPDATES.md,
+# "The Go version"). It builds on macOS or Linux (the Wails window only on a
+# Mac); the .dmg is made only on macOS, where hdiutil exists, and OCR is
+# built only on a Mac (or given as OCR_TARBALL).
 #
 # Usage: deploy/mac/build_app.sh
 #   OUT_DIR     where the outputs go (default deploy/mac/out)
@@ -23,26 +22,14 @@
 #   OCR_TARBALL an ocr-macos-arm64.tar.gz from build_ocr.sh; without it, a
 #               Mac runs build_ocr.sh (its archive is kept in CACHE_DIR for
 #               the next build), and elsewhere the app has no OCR
-#   SKIP_BUILD  1 to use the existing server/dist and web/dist
+#   SKIP_BUILD  1 to use the existing web/dist
 #   MIN_MACOS   LSMinimumSystemVersion; by default the newest macOS that any
 #               bundled binary declares it needs
-#   STUDIO_SERVER  which server the app runs (docs/UPDATES.md, "The Go version"):
-#               go-only (default: the Go server alone, no Node,
-#               no Python, no node_modules, no GGUF model; the ONNX runtime
-#               library in Resources/app/lib; node/bin/node and
-#               app/server/dist/main.js are stand-ins that older updaters'
-#               checks look for, marked by node/PLACEHOLDER); node (the
-#               build of v1.188 and earlier); or go (the Go server in
-#               Resources/app/bin with Node and Python behind it). The Go
-#               builds need Go. Both carry the ONNX runtime library in app/lib
-#               (beside app/bin/studio-server, where its embedder looks) and
-#               the STEP preview's modules in app/occt, with their licenses
-#               in Resources/licenses.
 #   OCCT_DIR    a folder from server-go/scripts/occt/build.sh (the two
 #               modules and their licenses), used instead of building them
-#   MAC_SHELL   swift or wails: the window. Default wails for go-only, else
-#               swift. wails is desktop/wails built for macOS (Go with cgo, on a
-#               Mac), with the Swift window's features (docs/MACOS.md)
+#   MAC_SHELL   wails (default) or swift: the window. wails is desktop/wails
+#               built for macOS (Go with cgo, on a Mac), with the Swift
+#               window's features (docs/MACOS.md)
 #
 # Outputs in OUT_DIR: ACTIVATE Studio.app; activate-studio-macos-arm64.tar.gz
 # with its .sha256 and install.sh (the release assets install.sh fetches);
@@ -59,15 +46,12 @@ RES="$APP/Contents/Resources"
 ASSET=activate-studio-macos-arm64
 BUNDLE_ID=com.parallelworks.activate-studio
 
-# Pinned inputs shared with the other platforms (the versions of Node and
-# Python, the model, pypdf) are in deploy/common/pins.sh; every download is
-# checked against its SHA-256 on each build, so a corrupt or replaced cache
-# entry is caught too.
+# Pinned inputs shared with the other platforms are in deploy/common/pins.sh;
+# every download is checked against its SHA-256 on each build, so a corrupt
+# or replaced cache entry is caught too.
 NAME=build_app
 . "$HERE/../common/lib.sh"
 . "$HERE/../common/pins.sh"
-NODE_SHA256=751fdf7439f115d87ee2a8f3f18c065b6151852068e3e666ac60ac2996f75ac9
-PY_SHA256=9866e11cf2ae9caa1e671383786f248859a52dd8bfb702fb4c0dc2c65f1d36de
 GUFI_PKG_URL=https://github.com/mar-file-system/GUFI/releases/download/0.8.1/gufi-0.8.1.macOS.arm64.pkg
 GUFI_PKG_SHA256=36d83545421044eb6a810be6b649dbc485effda662950895baed94a350950532
 GUFI_LICENSE_SHA256=9e40647012a77d1fdcac90a9b7241843900cb589631b5c7f7cbad793a91828aa
@@ -78,17 +62,14 @@ LIBOMP_SHA256=af8425bbe39630ec9b2022b67449ac737e0ed6d48e98a6309f841295d3c6f0f2
 PCRE2_VERSION=10.49
 PCRE2_SHA256=0ec47d18c50f5770db2b3f07b5b85644284cc6ee8e07e23b11d2727e95932b77
 
-SERVER="${STUDIO_SERVER:-go-only}"
-case "$SERVER" in node | go | go-only) ;; *) echo "build_app: STUDIO_SERVER is node, go or go-only" >&2; exit 1 ;; esac
-MAC_SHELL="${MAC_SHELL:-$([ "$SERVER" = go-only ] && echo wails || echo swift)}"
+MAC_SHELL="${MAC_SHELL:-wails}"
 case "$MAC_SHELL" in swift | wails) ;; *) echo "build_app: MAC_SHELL is swift or wails" >&2; exit 1 ;; esac
 # The ONNX runtime's own release for macOS arm64, for the Go server's embedder.
 ORT_VERSION=1.31.0
 # The onnxruntime wheel the library comes out of (indexer/embed_deps.json
 # pins it by SHA-256); the library is the same for every Python.
 ORT_WHEEL=macos-arm64-cp312
-TOOLS="python3 curl tar git pnpm"
-[ "$SERVER" = node ] && [ "$MAC_SHELL" = swift ] || TOOLS="$TOOLS go"
+TOOLS="python3 curl tar git pnpm go"
 for tool in $TOOLS; do
   command -v "$tool" >/dev/null 2>&1 || { echo "build_app: $tool is required" >&2; exit 1; }
 done
@@ -104,56 +85,49 @@ SHORT_VERSION="$(printf '%s' "$VERSION" | sed -n 's/^v\([0-9][0-9.]*[0-9]\).*/\1
 SHORT_VERSION="${SHORT_VERSION:-0.0}"
 DISTANCE="$(printf '%s' "$VERSION" | sed -n 's/^v[0-9.]*-\([0-9][0-9]*\)-g.*/\1/p')"
 BUNDLE_VERSION="$SHORT_VERSION${DISTANCE:+.$DISTANCE}"
-echo "Building $APP_NAME.app $VERSION ($COMMIT), server: $SERVER, window: $MAC_SHELL"
+echo "Building $APP_NAME.app $VERSION ($COMMIT), window: $MAC_SHELL"
 
 if [ "${SKIP_BUILD:-}" != 1 ]; then
-  echo "Building web and server..."
+  echo "Building web..."
   (cd "$PROJECT_ROOT" && pnpm build >/dev/null)
 fi
-for f in server/dist/main.js web/dist/index.html; do
-  [ -f "$PROJECT_ROOT/$f" ] || { echo "build_app: $f is missing; run pnpm build" >&2; exit 1; }
-done
+[ -f "$PROJECT_ROOT/web/dist/index.html" ] || { echo "build_app: web/dist/index.html is missing; run pnpm build" >&2; exit 1; }
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$RES/app/server" "$RES/app/web" "$RES/app/deploy" "$RES/node/bin" "$RES/models"
+mkdir -p "$APP/Contents/MacOS" "$RES/app/server/dist" "$RES/app/web" "$RES/app/deploy" "$RES/node/bin" "$RES/models"
 
-if [ "$SERVER" != node ]; then
-  echo "The Go server (studio-server, semantic-map, index-extract) for macOS arm64..."
-  mkdir -p "$RES/app/bin"
-  (cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
-    -o "$RES/app/bin/" ./cmd/studio-server ./cmd/semantic-map ./cmd/index-extract)
-  # The helper a library's build on another system runs, for each system
-  # it is sent to: Linux x86_64 and aarch64, macOS arm64 (internal/userlibs);
-  # about 25 MB each.
-  "$PROJECT_ROOT/server-go/scripts/build_remote.sh" "$RES/app/bin/remote"
-  # The STEP preview's modules (occt-import-js, Open CASCADE, LGPL 2.1):
-  # separate files beside the server, not built into it, so they stay
-  # replaceable. OCCT_DIR names a folder with them already built
-  # (server-go/scripts/occt/build.sh); else they are built here.
-  echo "The STEP preview modules (occt-import-js)..."
-  mkdir -p "$RES/app/occt" "$RES/licenses"
-  # build.sh fetches occt-import-js and binaryen at the versions and npm
-  # integrity hashes it records, and stops on a mismatch.
-  occt="${OCCT_DIR:-$WORK/occt}"
-  [ -n "${OCCT_DIR:-}" ] || "$PROJECT_ROOT/server-go/scripts/occt/build.sh" "$occt" >/dev/null
-  cp "$occt/occt-import-js.wasm" "$occt/occt-import-js.noeh.wasm" "$RES/app/occt/"
-  cp "$occt/license.occt-import-js.txt" "$RES/licenses/occt-import-js-LICENSE.txt"
-  cp "$occt/license.occt.txt" "$RES/licenses/occt-LICENSE.txt"
-fi
-if [ "$SERVER" = go-only ]; then
-  # What the updaters of v1.141 to v1.188 check in a bundle before they
-  # install it (Resources/node/bin/node and app/server/dist/main.js are
-  # files): stand-ins, so that those installs take the Go version as an
-  # ordinary update. studio-run.sh reads node/PLACEHOLDER and runs the Go
-  # server alone.
-  mkdir -p "$RES/app/server/dist"
-  printf '%s\n' "This app runs the Go server alone (app/bin/studio-server). node/bin/node and" \
-    "app/server/dist/main.js are stand-ins for the checks of older updaters (docs/UPDATES.md)." >"$RES/node/PLACEHOLDER"
-  # The run loop of a release before v1.170 restarts the server with exit
-  # 75 when launchctl kickstart fails after an update, and so runs this
-  # file from the new copy as its server, with the new copy's main.js:
-  # it starts this copy's Go server once through studio-run.sh --serve.
-  cat >"$RES/node/bin/node" <<'STANDIN'
+echo "The Go server (studio-server, semantic-map, index-extract) for macOS arm64..."
+mkdir -p "$RES/app/bin"
+(cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
+  -o "$RES/app/bin/" ./cmd/studio-server ./cmd/semantic-map ./cmd/index-extract)
+# The helper a library's build on another system runs, for each system
+# it is sent to: Linux x86_64 and aarch64, macOS arm64 (internal/userlibs);
+# about 25 MB each.
+"$PROJECT_ROOT/server-go/scripts/build_remote.sh" "$RES/app/bin/remote"
+# The STEP preview's modules (occt-import-js, Open CASCADE, LGPL 2.1):
+# separate files beside the server, not built into it, so they stay
+# replaceable. OCCT_DIR names a folder with them already built
+# (server-go/scripts/occt/build.sh); else they are built here.
+echo "The STEP preview modules (occt-import-js)..."
+mkdir -p "$RES/app/occt" "$RES/licenses"
+# build.sh fetches occt-import-js and binaryen at the versions and npm
+# integrity hashes it records, and stops on a mismatch.
+occt="${OCCT_DIR:-$WORK/occt}"
+[ -n "${OCCT_DIR:-}" ] || "$PROJECT_ROOT/server-go/scripts/occt/build.sh" "$occt" >/dev/null
+cp "$occt/occt-import-js.wasm" "$occt/occt-import-js.noeh.wasm" "$RES/app/occt/"
+cp "$occt/license.occt-import-js.txt" "$RES/licenses/occt-import-js-LICENSE.txt"
+cp "$occt/license.occt.txt" "$RES/licenses/occt-LICENSE.txt"
+# What the updaters of v1.141 to v1.188 check in a bundle before they
+# install it (Resources/node/bin/node and app/server/dist/main.js are
+# files): stand-ins, so that those installs take the Go version as an
+# ordinary update.
+printf '%s\n' "This app runs the Go server alone (app/bin/studio-server). node/bin/node and" \
+  "app/server/dist/main.js are stand-ins for the checks of older updaters (docs/UPDATES.md)." >"$RES/node/PLACEHOLDER"
+# The run loop of a release before v1.170 restarts the server with exit
+# 75 when launchctl kickstart fails after an update, and so runs this
+# file from the new copy as its server, with the new copy's main.js:
+# it starts this copy's Go server once through studio-run.sh --serve.
+cat >"$RES/node/bin/node" <<'STANDIN'
 #!/bin/sh
 # A stand-in for the checks of older updaters (docs/UPDATES.md, "The Go
 # version"): this app runs the Go server and carries no Node.
@@ -167,106 +141,33 @@ esac
 echo "ACTIVATE Studio runs without Node; this file is a stand-in for older updaters" >&2
 exit 1
 STANDIN
-  chmod 755 "$RES/node/bin/node"
-  printf '%s\n' '// A stand-in for the checks of older updaters: this app runs the Go server' \
-    '// (app/bin/studio-server) and carries no Node server.' \
-    "throw new Error('ACTIVATE Studio runs the Go server; there is no Node server here')" >"$RES/app/server/dist/main.js"
-else
-echo "Staging the server's production dependencies for macOS arm64 (pnpm deploy)..."
-# --os and --cpu pick the macOS arm64 builds of platform packages (the
-# document converter's native binary) whatever this host is.
-(cd "$PROJECT_ROOT" && pnpm --filter @activate-studio/server --prod deploy --legacy \
-  --os darwin --cpu arm64 "$WORK/server" >/dev/null)
-# The deploy records a production-only install for the workspace, which the
-# next pnpm command would act on; record the development one again (as
-# deploy/make_bundle.sh does).
-(cd "$PROJECT_ROOT" && { pnpm install --frozen-lockfile --offline >/dev/null 2>&1 || pnpm install --frozen-lockfile >/dev/null; })
-mv "$WORK/server/node_modules" "$RES/app/server/node_modules"
-cp "$WORK/server/package.json" "$RES/app/server/package.json"
-cp -R "$PROJECT_ROOT/server/dist" "$RES/app/server/dist"
-fi
+chmod 755 "$RES/node/bin/node"
+printf '%s\n' '// A stand-in for the checks of older updaters: this app runs the Go server' \
+  '// (app/bin/studio-server) and carries no Node server.' \
+  "throw new Error('ACTIVATE Studio runs the Go server; there is no Node server here')" >"$RES/app/server/dist/main.js"
 
-echo "Staging web, indexer, docs, change log, starters..."
+echo "Staging web, indexer pins, docs, change log, starters..."
 cp -R "$PROJECT_ROOT/web/dist" "$RES/app/web/dist"
-if [ "$SERVER" = go-only ]; then
-  # The pins of what a build on another system is sent (internal/userlibs).
-  mkdir -p "$RES/app/indexer" && cp "$PROJECT_ROOT/indexer/embed_deps.json" "$RES/app/indexer/"
-else
-  cp -R "$PROJECT_ROOT/indexer" "$RES/app/indexer"
-fi
+# The pins of what a build on another system is sent (internal/userlibs).
+mkdir -p "$RES/app/indexer" && cp "$PROJECT_ROOT/indexer/embed_deps.json" "$RES/app/indexer/"
 cp -R "$PROJECT_ROOT/docs" "$RES/app/docs"
 # What's new and the notice after an update read it.
 cp "$PROJECT_ROOT/CHANGELOG.md" "$RES/app/CHANGELOG.md"
 cp -R "$PROJECT_ROOT/extensions-starter" "$RES/app/extensions-starter"
 cp "$PROJECT_ROOT/deploy/gufi-index.yaml" "$RES/app/deploy/"
 cp "$PROJECT_ROOT/package.json" "$RES/app/package.json"
-if [ -d "$RES/app/indexer" ]; then
-  find "$RES/app/indexer" -name __pycache__ -type d -prune -exec rm -rf {} +
-  # A clone's own ONNX packages (fetch_embed.py --deps) are for its platform,
-  # not the app's, which carries its own in its Python.
-  rm -rf "$RES/app/indexer/.deps"
-fi
 BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 printf '{\n "version": "%s",\n "commit": "%s",\n "builtAt": "%s"\n}\n' \
   "$VERSION" "$COMMIT" "$BUILT_AT" >"$RES/app/build-info.json"
 
-if [ "$SERVER" != go-only ]; then
-echo "Node $NODE_VERSION for macOS arm64..."
-NODE_DIST="node-$NODE_VERSION-darwin-arm64"
-SUMS="$CACHE_DIR/node-$NODE_VERSION-SHASUMS256.txt"
-[ -f "$SUMS" ] || curl -fsSL -o "$SUMS" "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt"
-LISTED="$(awk -v f="$NODE_DIST.tar.gz" '$2 == f {print $1}' "$SUMS")"
-if [ "$LISTED" != "$NODE_SHA256" ]; then
-  echo "build_app: SHASUMS256.txt lists $LISTED for $NODE_DIST.tar.gz; pinned is $NODE_SHA256" >&2
-  exit 1
-fi
-fetch "https://nodejs.org/dist/$NODE_VERSION/$NODE_DIST.tar.gz" "$CACHE_DIR/$NODE_DIST.tar.gz" "$NODE_SHA256"
-tar -xzf "$CACHE_DIR/$NODE_DIST.tar.gz" -C "$WORK" "$NODE_DIST/bin/node" "$NODE_DIST/LICENSE"
-mv "$WORK/$NODE_DIST/bin/node" "$RES/node/bin/node"
-mv "$WORK/$NODE_DIST/LICENSE" "$RES/node/LICENSE"
-
-echo "Python $PY_VERSION (python-build-standalone $PY_TAG)..."
-PY_FILE="cpython-$PY_VERSION+$PY_TAG-aarch64-apple-darwin-install_only_stripped.tar.gz"
-fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_TAG/${PY_FILE/+/%2B}" \
-  "$CACHE_DIR/$PY_FILE" "$PY_SHA256"
-tar -xzf "$CACHE_DIR/$PY_FILE" -C "$RES"
-# The indexer uses the standard library and pypdf: no Tk, IDLE, pip or headers.
-(cd "$RES/python" && rm -rf include share lib/itcl* lib/tcl* lib/tk* lib/thread* lib/libtcl* \
-  lib/python3.*/idlelib lib/python3.*/tkinter lib/python3.*/turtledemo lib/python3.*/ensurepip \
-  lib/python3.*/lib2to3 lib/python3.*/site-packages/pip* lib/python3.*/lib-dynload/_tkinter* \
-  bin/idle3* bin/pip* bin/2to3* bin/pydoc3* bin/python3*-config)
-echo "pypdf $PYPDF_VERSION into the app's Python..."
-fetch "$PYPDF_URL" "$CACHE_DIR/pypdf-$PYPDF_VERSION-py3-none-any.whl" "$PYPDF_SHA256"
-# A wheel is a zip laid out as site-packages wants it; its license is in
-# the .dist-info it carries.
-python3 - "$CACHE_DIR/pypdf-$PYPDF_VERSION-py3-none-any.whl" "$RES"/python/lib/python3.*/site-packages <<'PY'
-import sys, zipfile
-zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])
-PY
-# The ONNX embedding backend (indexer/embed_onnx.py): its packages, as the
-# macOS arm64 wheels for this Python pinned in indexer/embed_deps.json, and
-# the int8 all-MiniLM-L6-v2 model beside the GGUF one; with them xlrd and
-# olefile, which read .xls and .ppt files. Each is checked against its
-# SHA-256.
-PY_CP="cp$(echo "$PY_VERSION" | cut -d. -f1,2 | tr -d .)"
-echo "onnxruntime, tokenizers and numpy ($PY_CP), xlrd and olefile, and the ONNX embedding model..."
-python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --platform "macos-arm64-$PY_CP" --cache "$CACHE_DIR/embed" \
-  --deps "$(echo "$RES"/python/lib/python3.*/site-packages)" --model "$RES/models/minilm-l6"
-# The document readers again as wheels, which the app sends to a remote
-# system for a build there (server/src/remoteEmbed.ts).
-python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --download-readers --cache "$RES/app/indexer/wheels"
-else
-  echo "The ONNX embedding model..."
-  python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --cache "$CACHE_DIR/embed" --model "$RES/models/minilm-l6"
-fi
-if [ "$SERVER" != node ]; then
-  echo "The ONNX runtime $ORT_VERSION library, for the Go server's embedder..."
-  # Out of the pinned onnxruntime wheel, since Microsoft's release archives
-  # left GitHub. In app/lib: the embedder looks beside studio-server and in
-  # ../lib.
-  python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --platform "$ORT_WHEEL" --cache "$CACHE_DIR/embed" \
-    --ort-library "$RES/app/lib/libonnxruntime.dylib" --ort-licenses "$RES/licenses" --ort-version "$ORT_VERSION"
-fi
+echo "The ONNX embedding model..."
+python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --cache "$CACHE_DIR/embed" --model "$RES/models/minilm-l6"
+echo "The ONNX runtime $ORT_VERSION library, for the Go server's embedder..."
+# Out of the pinned onnxruntime wheel, since Microsoft's release archives
+# left GitHub. In app/lib: the embedder looks beside studio-server and in
+# ../lib.
+python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --platform "$ORT_WHEEL" --cache "$CACHE_DIR/embed" \
+  --ort-library "$RES/app/lib/libonnxruntime.dylib" --ort-licenses "$RES/licenses" --ort-version "$ORT_VERSION"
 
 G="$RES/gufi"
 if [ -n "${GUFI_TARBALL:-}" ]; then
@@ -392,19 +293,6 @@ else
   echo "OCR: tesseract is built on a Mac (build_ocr.sh); without OCR_TARBALL this app has none"
 fi
 
-if [ "$SERVER" = go-only ]; then
-  :
-elif [ -f "$PROJECT_ROOT/index/models/minilm384.gguf" ]; then
-  echo "GGUF embedding model..."
-  cp "$PROJECT_ROOT/index/models/minilm384.gguf" "$RES/models/minilm384.gguf"
-  [ "$(sha256_of "$RES/models/minilm384.gguf")" = "$MODEL_SHA256" ] || \
-    echo "  note: index/models/minilm384.gguf differs from the pinned model; using it as is"
-else
-  fetch "https://huggingface.co/asg017/sqlite-lembed-model-examples/resolve/$MODEL_COMMIT/all-MiniLM-L6-v2/all-MiniLM-L6-v2.e4ce9877.q8_0.gguf" \
-    "$CACHE_DIR/minilm384-$MODEL_COMMIT.gguf" "$MODEL_SHA256"
-  cp "$CACHE_DIR/minilm384-$MODEL_COMMIT.gguf" "$RES/models/minilm384.gguf"
-fi
-
 echo "Launcher, icon, Info.plist..."
 cp "$HERE/launcher.sh" "$RES/launcher.sh"
 cp "$HERE/studio-run.sh" "$RES/studio-run.sh"
@@ -456,19 +344,8 @@ then ICON=AppIcon; fi
 # NOTICE file states it.
 COPYRIGHT="$(sed -n 's/^\(Copyright .*\)$/\1/p' "$PROJECT_ROOT/NOTICE" | head -n 1)"
 
-# The packages' native libraries, read NUL-separated: the app's path has a
-# space in it, and an unquoted list would split each path into pieces that
-# macho_check.py then skips as missing.
-SITE_NATIVE=()
-[ "$SERVER" = go-only ] || while IFS= read -r -d '' f; do SITE_NATIVE+=("$f"); done < <(
-  find "$RES"/python/lib/python3.*/site-packages -type f \( -name '*.so' -o -name '*.dylib' \) -print0)
-echo "  minimum macOS: ${#SITE_NATIVE[@]} native libraries in the Python packages"
-MACHO_ALL=("$G"/bin/* "$G"/lib/*.dylib "$O"/bin/* "$O"/lib/*.dylib)
-if [ "$SERVER" != go-only ]; then
-  MACHO_ALL+=("$RES/node/bin/node" "$RES"/python/bin/python3.* "$RES"/python/lib/*.dylib "$RES"/python/lib/python3.*/lib-dynload/*.so)
-fi
-[ "$SERVER" = node ] || MACHO_ALL+=("$RES"/app/bin/* "$RES"/app/lib/*.dylib)
-NEEDS="$(python3 "$HERE/macho_check.py" --print-minos "${MACHO_ALL[@]}" ${SITE_NATIVE[@]+"${SITE_NATIVE[@]}"})"
+MACHO_ALL=("$G"/bin/* "$G"/lib/*.dylib "$O"/bin/* "$O"/lib/*.dylib "$RES"/app/bin/* "$RES"/app/lib/*.dylib)
+NEEDS="$(python3 "$HERE/macho_check.py" --print-minos "${MACHO_ALL[@]}")"
 MIN_MACOS="${MIN_MACOS:-$NEEDS}"
 APP_NAME="$APP_NAME" BUNDLE_ID="$BUNDLE_ID" SHORT_VERSION="$SHORT_VERSION" BUNDLE_VERSION="$BUNDLE_VERSION" \
   MIN_MACOS="$MIN_MACOS" BUILD="$VERSION ($COMMIT, $BUILT_AT)" ICON="$ICON" COPYRIGHT="$COPYRIGHT" \
@@ -502,16 +379,13 @@ with open(sys.argv[1], 'wb') as fh:
     plistlib.dump(info, fh)
 PY
 printf 'APPL????' >"$APP/Contents/PkgInfo"
-# Which server the app runs: studio-run.sh reads "server" (docs/UPDATES.md).
-if [ "$SERVER" != node ]; then
-  printf '{\n "version": "%s",\n "server": "go",\n "window": "%s",\n "onnxruntime": "%s"\n}\n' \
-    "$VERSION" "$MAC_SHELL" "$ORT_VERSION" >"$RES/manifest.json"
-fi
+# "server": "go" tells an updater of an earlier release which server the
+# new copy runs (docs/UPDATES.md).
+printf '{\n "version": "%s",\n "server": "go",\n "window": "%s",\n "onnxruntime": "%s"\n}\n' \
+  "$VERSION" "$MAC_SHELL" "$ORT_VERSION" >"$RES/manifest.json"
 echo "  LSMinimumSystemVersion $MIN_MACOS (bundled binaries need $NEEDS)"
 
-# Links that lead nowhere, such as the one pnpm leaves in .pnpm/node_modules
-# for the workspace's own server package (it points at the source checkout
-# the app was built from): nothing follows them, and a signature check of
+# Links that lead nowhere: nothing follows them, and a signature check of
 # the bundle fails on them.
 find "$APP" -type l | while IFS= read -r l; do [ -e "$l" ] || rm -f "$l"; done
 
@@ -526,7 +400,7 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 
 echo "Checking the app..."
-STUDIO_SERVER="$SERVER" "$HERE/check_app.sh" "$APP"
+"$HERE/check_app.sh" "$APP"
 
 echo "Packing..."
 cd "$OUT_DIR"

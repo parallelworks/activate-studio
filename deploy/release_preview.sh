@@ -7,7 +7,7 @@
 # The version is vMAJOR.MINOR.N after the newest Stable release vMAJOR.MINOR
 # (v1.188.1 after v1.188), which every updater orders after that release and
 # before the next Stable one (v1.189): the Node updaters of v1.180 to v1.188
-# (server/src/updates.ts, parseVersion and compareVersions) and the Go one
+# (parseVersion and compareVersions in their updates.ts) and the Go one
 # (server-go/internal/updates/versions.go) both compare MAJOR, MINOR and
 # PATCH as numbers, with a missing PATCH as 0. A Preview install therefore
 # moves on to the next Stable release when it comes out.

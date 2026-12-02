@@ -422,8 +422,8 @@ start() {
   open_window "$port"
 }
 
-# What the Studio writes in its index folder (INDEX_DIR, server/src/config.ts
-# and indexing.ts); a folder the index was moved to keeps anything else.
+# What the Studio writes in its index folder (INDEX_DIR, server-go's
+# internal/index); a folder the index was moved to keeps anything else.
 INDEX_ENTRIES='gufi extract embed-cache.db embed-cache.db-wal embed-cache.db-shm folders indexed-root'
 
 # A Python on the PATH, which reads the Studio's JSON files.
