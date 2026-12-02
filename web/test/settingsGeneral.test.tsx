@@ -37,6 +37,8 @@ interface Server {
   problems: Record<string, string>
   /** The GUFI preview saved on, and /api/extdb's libraries. */
   extdb?: boolean
+  /** /api/extdb's vectorsOn: false where the server sets EXTDB_VECTORS=0. */
+  noVectors?: boolean
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -54,7 +56,7 @@ function stub(over: Partial<Server> = {}): Server {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (init?.mode === 'no-cors') { s.noCors.push(url); return new Response(null, { status: 200 }) }
     if (url === '/api/settings' && method === 'PUT') { s.puts.push(body); return reply({ effective: { ...EFFECTIVE, ...body } }) }
-    if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: false, libraries: [
+    if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: !s.noVectors, libraries: [
       { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z' },
       { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
     ] })
@@ -231,7 +233,8 @@ describe('Settings, General tabs', () => {
     const box = screen.getByTestId('extdb-preview')
     expect(box.textContent).toContain('--external-copy ext')
     expect(box.textContent).toContain('those already converted stay in the new format and stay searchable')
-    expect(box.textContent).toContain('EXTDB_VECTORS=1')
+    expect(box.textContent).toContain('Vectors for search by meaning are written with the text, so Write now on a large bucket library takes a while.')
+    expect(box.textContent).not.toContain('EXTDB_VECTORS')
     expect(within(box).getByRole('link', { name: /How it works and its risks/ })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md')
     expect(within(box).getByRole('link', { name: /The preview's issue/ })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/issues/1048')
     // Off as saved: no library list.
@@ -256,6 +259,14 @@ describe('Settings, General tabs', () => {
     expect(within(papers).getByText("Studio's own format")).toBeInTheDocument()
     fireEvent.click(within(papers).getByRole('button', { name: 'Write now' }))
     await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/papers/write'))
+    expect(screen.queryByTestId('extdb-no-vectors')).toBeNull()
+  })
+
+  it('Feature previews, GUFI on where the server sets EXTDB_VECTORS=0: says the text is written alone', async () => {
+    stub({ extdb: true, noVectors: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    expect((await screen.findByTestId('extdb-no-vectors')).textContent).toBe('This server sets EXTDB_VECTORS=0, so libraries are written with their text alone.')
   })
 })
 

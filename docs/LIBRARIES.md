@@ -819,7 +819,7 @@ mode 0600 of the Studio's account), which search attaches as external
 databases. With the GUFI feature preview on (docs/EXTDB-PREVIEW.md), the
 next listing or pass moves that text to GUFI's common schema instead:
 `ext_ur.db` shards, a spread tree under `ext/`, every record's
-`extra_info` the bucket's fsid, and, with `EXTDB_VECTORS=1`, a vector per
+`extra_info` the bucket's fsid, and, unless `EXTDB_VECTORS=0`, a vector per
 chunk from the Studio's embedder in an `ext_vectors` table. Nothing is
 read again, and the library stays in that format if the preview is
 turned off. A new listing's index gets its shards from the spread
