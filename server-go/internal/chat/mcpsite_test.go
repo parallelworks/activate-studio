@@ -175,7 +175,7 @@ func TestTheCardHasThePasteCommand(t *testing.T) {
 	}
 	var out map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
-	if p, _ := out["paste"].(string); !strings.HasPrefix(p, `sh -c 's=$(pw auth token --print`) || strings.ContainsAny(p, "\n!") {
+	if p, _ := out["paste"].(string); !strings.HasPrefix(p, `sh -c 't=$(pw auth token --print`) || strings.ContainsAny(p, "\n!") {
 		t.Errorf("paste %q", out["paste"])
 	}
 }

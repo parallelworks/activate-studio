@@ -1,4 +1,5 @@
 import { refreshNotices, setReplying } from './notices'
+import { SIGNIN_EVENT } from './pwcode/signIn'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
 import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
 import { toast } from '@parallelworks/ui'
@@ -203,8 +204,19 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
         break
+      case 'pwcode_signin':
+        // pw code there is not signed in to ACTIVATE: the chat says what to
+        // do, with Check again (PWCodeSignInNotice).
+        window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        break
       case 'error':
         errorMessage = payload.message ?? 'stream error'
+        if (payload.signIn) {
+          // Not sent: pw code there is not signed in. The steps are over
+          // the composer; the error says it in a line.
+          errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
+          window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
         }

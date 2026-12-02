@@ -5,6 +5,7 @@ import { ToolsIcon } from '@parallelworks/ui/icons'
 import { AllowsNote, allowsSaid } from '../components/MachineToolsAllow'
 import { forgetMachineTools, type MachineTools, removedSaid, removeTools, runSetup, type SetupResult, setupSaid } from '../components/studioTools'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
+import { ToolsReach } from '../components/ToolsReach'
 
 /**
  * Whether pw code on each of the person's machines has the Studio's tools,
@@ -167,6 +168,7 @@ export function ToolsMarkButton({ machine, control, mode }: { machine: M; contro
   } else {
     body = <>
       <p>{tools?.held ? `${label}: ${tools.held.replace(/\.$/, '')}.` : v.why || `${label}.`}</p>
+      {tools && tools.available && <ToolsReach tools={tools} />}
       {tools && tools.available && <p><Button variant="secondary" size="sm" onClick={() => control.add(tools)}>Add</Button></p>}
     </>
   }

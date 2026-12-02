@@ -74,7 +74,7 @@ func TestTheEntrySaysWhyTheStudioDidNotAnswer(t *testing.T) {
 	}{
 		{"dns", "https://studio.invalid/me/session/ada/studio/api/mcp", nil, []string{"cannot resolve studio.invalid (DNS)", "curl exit 6:", "resolve host"}},
 		{"refused", "http://" + closed + "/api/mcp", nil, []string{"cannot connect to " + closed, "refused", "curl exit 7:"}},
-		{"tls", tlsSrv.URL + "/api/mcp", nil, []string{"TLS with " + tlsHost + " failed", "does not trust its certificate", "curl exit 60:"}},
+		{"tls", tlsSrv.URL + "/api/mcp", nil, []string{"cannot open a secure connection to " + tlsHost + " (TLS failed)", "does not trust " + tlsHost + "'s certificate", "openssl s_client -connect " + tlsHost, "curl exit 60:"}},
 		{"proxy", "https://studio.invalid/api/mcp", []string{"https_proxy=http://proxy.invalid:3128"}, []string{"could not resolve the proxy", "curl exit 5:"}},
 		{"not found", status(404), nil, []string{"Nothing answers at http://", "(HTTP 404)"}},
 		{"stopped", status(502), nil, []string{"ACTIVATE reached no Studio at http://", "(HTTP 502)"}},

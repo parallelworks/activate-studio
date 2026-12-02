@@ -1126,6 +1126,23 @@ func writeErr(w http.ResponseWriter, err error) error {
 // the Studio's own for the rest) and their sessions.
 func (m *Module) codeListing(w http.ResponseWriter, r *http.Request) error {
 	machines, rows := m.ownListing(r, true)
+	// How pw code on each cluster stands with ACTIVATE, for the Code
+	// page's machine menu.
+	clusters := map[*jsonv.Object]string{}
+	var objs []*jsonv.Object
+	for _, v := range machines {
+		if o := jsonv.Obj(v); o != nil {
+			c := machineCluster(o)
+			if jsonv.Path(o, codesessions.StudioHome) == true {
+				c = m.ownCluster()
+			}
+			if c != "" {
+				clusters[o] = c
+				objs = append(objs, o)
+			}
+		}
+	}
+	m.annotateSignIns(r, objs, clusters)
 	return reqbody.OK(w, jsonv.NewObject("machines", machines, "sessions", rows))
 }
 

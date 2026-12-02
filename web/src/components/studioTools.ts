@@ -23,6 +23,18 @@ export interface MachineTools {
   /** What adds them in a terminal there, and what takes them out. */
   command?: string
   uncommand?: string
+  /** Whether the machine reached this Studio over HTTPS when last asked. */
+  reach?: ToolsReachState
+}
+
+/** Whether a machine reaches the Studio's address over HTTPS (server-go
+ *  chat/mcpreach.go): curl's exit code, the HTTP status, and why not. */
+export interface ToolsReachState {
+  ok: boolean
+  exit: number
+  status?: number
+  why?: string
+  checkedAt: string
 }
 
 /** POST /api/mcp/bridge/setup's answer. */

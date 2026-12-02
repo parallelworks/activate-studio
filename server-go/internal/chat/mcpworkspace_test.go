@@ -156,11 +156,13 @@ func TestTheWorkspaceSiteIsTheWordPwSSHTakes(t *testing.T) {
 // same entry Set up for me writes.
 //
 // The line is pasted into whatever shell the person has there: it works run
-// by each login shell, and pasted into an interactive one.
+// by each login shell, and pasted into an interactive one. It carries its
+// own plain words for what fails before the setup arrives (pw not signed
+// in, no curl, TLS, the Studio's refusals), which is most of its length.
 func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
 	const url = "https://platform.example/me/session/ada/studio/api/mcp"
-	line := bridgeFetch(url, "m-laptop")
-	if strings.ContainsAny(line, "\n!") || len(line) > 260 {
+	line := bridgeFetch(url, "m-laptop", "platform.example")
+	if strings.ContainsAny(line, "\n!") || len(line) > 900 {
 		t.Fatalf("not one short line to paste (%d): %s", len(line), line)
 	}
 	for _, name := range testshells.Names {
@@ -197,7 +199,9 @@ func fetchSetup(t *testing.T, url string, cmd *exec.Cmd) {
 	if err := os.WriteFile(script, w.Body.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	curl := "#!/bin/sh\nprintf '%s\\000' \"$@\" >" + argvFile + "\ncat >" + inFile + "\ncat " + script + "\n"
+	// It writes the body where -o says and prints the status, as -w asks.
+	curl := "#!/bin/sh\nprintf '%s\\000' \"$@\" >" + argvFile + "\ncat >" + inFile +
+		"\no=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done\ncat " + script + " >\"$o\"; printf 200\n"
 	for name, body := range map[string]string{"pw": pw, "curl": curl} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)

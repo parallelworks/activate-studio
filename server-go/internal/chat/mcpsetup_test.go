@@ -102,8 +102,13 @@ type fakeMachine struct {
 	// rules are the allow rules in its settings; rulesWhy is why they cannot change.
 	rules    []string
 	rulesWhy string
-	m        *Module
-	as       *auth.User
+	// reach is the reachability probe's answer, "" for one that worked.
+	reach   string
+	reaches int
+	// whoErr is what pw auth whoami says there when who is "".
+	whoErr string
+	m      *Module
+	as     *auth.User
 }
 
 func (f *fakeMachine) run(_ context.Context, site, key string, argv []string, _ time.Duration) (remote.Result, error) {
@@ -113,6 +118,9 @@ func (f *fakeMachine) run(_ context.Context, site, key string, argv []string, _ 
 	switch {
 	case len(argv) > 3 && argv[2] == bridgeLook:
 		out := "pw=/home/x/pw/pw\nwho=" + f.who + "\n"
+		if f.who == "" {
+			out = "pw=/home/x/pw/pw\nwhoerr=" + f.whoErr + "\n"
+		}
 		if f.curl {
 			out += "curl=1\n"
 		}
@@ -121,6 +129,9 @@ func (f *fakeMachine) run(_ context.Context, site, key string, argv []string, _ 
 			out += "entry=" + string(b) + "\n"
 		}
 		return remote.Result{Stdout: out}, nil
+	case len(argv) > 3 && argv[2] == bridgeReachProbe:
+		f.reaches++
+		return remote.Result{Stdout: firstNonEmpty(f.reach, "@@reach 0 401 ") + "\n"}, nil
 	case len(argv) > 3 && argv[1] == "code" && argv[3] == "add":
 		f.adds++
 		e := &bridgeEntry{}
@@ -522,7 +533,7 @@ func offersOf(t *testing.T, m *Module, u *auth.User) map[string]bridgeOfferT {
 func TestAComputerThatConnectedItselfIsGivenACommand(t *testing.T) {
 	m, f, _ := setupStudio(t)
 	o := offersOf(t, m, bobProxy)["m-laptop"]
-	if o.State != "command" || o.Available || !strings.HasPrefix(o.Command, `sh -c 's=$(pw auth token --print`) || !strings.Contains(o.Command, "/me/session/ada/studio/api/mcp/bridge/setup.sh?machine=m-laptop'") || o.Uncommand != "pw code mcp remove --scope user studio" {
+	if o.State != "command" || o.Available || !strings.HasPrefix(o.Command, `sh -c 't=$(pw auth token --print`) || !strings.Contains(o.Command, "/me/session/ada/studio/api/mcp/bridge/setup.sh?machine=m-laptop'") || o.Uncommand != "pw code mcp remove --scope user studio" {
 		t.Fatalf("%+v", o)
 	}
 	if strings.Contains(o.Command, "pwt_") {
