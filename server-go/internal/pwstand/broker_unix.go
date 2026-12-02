@@ -141,6 +141,89 @@ func Client(socket string, args []string, key string) int {
 	return int(int32(binary.BigEndian.Uint32(code[:])))
 }
 
+// forward hands a pw ssh call to the broker on the machine it names, with
+// the call's own three files, and answers its exit code: the bed's other
+// hosts each run a broker of their own, reached over a socket they share.
+// The caller going away (io.Done) hangs the call up there too.
+func forward(socket string, args []string, key string, io Stdio) int {
+	files := io.Files
+	if len(files) != 3 {
+		// Not from a broker: pipes for the call's streams.
+		var made []*os.File
+		var closers []func()
+		ins, outs := []any{io.In, io.Out, io.Err}, make([]*os.File, 3)
+		for i := range 3 {
+			r, w, err := os.Pipe()
+			if err != nil {
+				fmt.Fprintln(io.Err, err)
+				return 255
+			}
+			if i == 0 {
+				outs[i] = r
+				go func(src any) {
+					if rd, ok := src.(interface{ Read([]byte) (int, error) }); ok && rd != nil {
+						copyStream(w, rd)
+					}
+					w.Close()
+				}(ins[i])
+				closers = append(closers, func() { r.Close() })
+			} else {
+				outs[i] = w
+				done := make(chan struct{})
+				go func(dst any) {
+					if wr, ok := dst.(interface{ Write([]byte) (int, error) }); ok && wr != nil {
+						copyStream(wr, r)
+					}
+					r.Close()
+					close(done)
+				}(ins[i])
+				closers = append(closers, func() { w.Close(); <-done })
+			}
+			made = append(made, outs[i])
+		}
+		files = made
+		defer func() {
+			for _, f := range closers {
+				f()
+			}
+		}()
+	}
+	b, _ := json.Marshal(brokerRequest{Args: args, Key: key})
+	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		fmt.Fprintf(files[2], "ssh: connect to host: %v\n", err)
+		return 255
+	}
+	defer c.Close()
+	if _, _, err := c.WriteMsgUnix(append(b, '\n'), syscall.UnixRights(int(files[0].Fd()), int(files[1].Fd()), int(files[2].Fd())), nil); err != nil {
+		fmt.Fprintf(files[2], "ssh: %v\n", err)
+		return 255
+	}
+	if io.Done != nil {
+		go func() { <-io.Done; c.CloseWrite() }()
+	}
+	var code [4]byte
+	if _, err := c.Read(code[:]); err != nil {
+		return 255
+	}
+	return int(int32(binary.BigEndian.Uint32(code[:])))
+}
+
+func copyStream(dst interface{ Write([]byte) (int, error) }, src interface{ Read([]byte) (int, error) }) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
 // hangUpOn ends cmd's process group when done closes, once it has started.
 func hangUpOn(cmd *exec.Cmd, done <-chan struct{}, exited <-chan struct{}) {
 	if done == nil {

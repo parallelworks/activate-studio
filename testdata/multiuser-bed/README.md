@@ -1,0 +1,80 @@
+# The multi-user bed
+
+A Studio with sign-in, served from a Linux build, where several people are signed in at once, each with pw on their own machine and on the machine the Studio runs on. Each machine is put in a sign-in state (signed in, not signed in, a sign-in that expired, signed in after pw code's daemon started), and the Studio's address is served behind TLS of different kinds. `scenarios.py` then does what each person would through the Studio's HTTP API and checks that it works or that the person is shown the plain message for that failure. A raw stream error, a hang or nothing at all fails the check. `walk.mjs` does the same in WebKit and Chromium for the chat and the status panel.
+
+Nothing here reaches a real ACTIVATE platform. Its keys, certificates and sign-in tokens are made for each run and removed with it.
+
+## Running it
+
+```sh
+testdata/multiuser-bed/run.sh v1.215                  # a release's Linux build, downloaded and checked
+testdata/multiuser-bed/run.sh path/to/activate-studio # an unpacked build
+SERVER=studio-server testdata/multiuser-bed/run.sh v1.215   # that build with a server built from this tree
+SERVER=studio-server WEB=web/dist testdata/multiuser-bed/run.sh v1.215   # and the web build from this tree
+SET=fast testdata/multiuser-bed/run.sh v1.215         # the scenarios pull requests run
+testdata/multiuser-bed/run.sh v1.215 tools-paste      # some scenarios only (setup always runs)
+WALK=1 PLAYWRIGHT_DIR=dir testdata/multiuser-bed/run.sh v1.215   # and the browser walk
+```
+
+It needs Docker, Go (to build the stand-in), Python 3, OpenSSL and, for a release, `gh`. It uses the images `ubuntu:24.04` (built into `studio-mubed:1`) and `rockylinux:8`, pulled if missing (`PULL=never` to refuse). The walk needs Node and a folder whose `node_modules` holds Playwright with its WebKit and Chromium; the repository does not depend on it, and `walk-deps` holds the version CI installs (`pnpm install --frozen-lockfile` in a copy of it outside the workspace). The Studio listens on 127.0.0.1:7945 (`PORT`). The containers, network and volume are named `mubed-*` (`BED`) and removed afterwards unless `KEEP=1`; `BED=mubed testdata/multiuser-bed/run.sh --down` removes a kept bed. The scenarios take about a minute and a half, the walk about two more. The exit status is 0 only when no check failed.
+
+To build a server for `SERVER`: `cd server-go && CGO_ENABLED=0 go build -trimpath -o /tmp/studio-server ./cmd/studio-server`.
+
+## What is in it
+
+Three hosts on a Docker network of their own:
+
+| Host | Image | Accounts | What it is |
+|---|---|---|---|
+| teamcluster | ubuntu:24.04 | olivia, ada (sudo), bob (tcsh), cy, dan, eve | where the Studio runs as olivia; shared with everyone |
+| ada-box | ubuntu:24.04 | ada (sudo) | ada's own machine, OpenSSL 3 |
+| oldbox | rockylinux:8 | cy | cy's own machine: curl 7.61 and OpenSSL 1.1.1, no sudo |
+
+The Studio runs with `AUTH_REQUIRED=1` and `REQUIRE_PERSONAL_KEY=1`: each person signs in with a token the run mints and keeps a personal key, and pw code runs as them. In front of it, as on the platform, are a session proxy (`/me/session/olivia/studio`, which takes a person's platform key or sign-in) and a TLS front at `https://studio.bed:8443`, signed by the run's CA, which every host trusts.
+
+The stand-ins are in `server-go/internal/pwstand` (`server-go/cmd/pw-stand`):
+
+- *The platform* holds the keys, the machines and who each is shared with. It serves the model API, the Code page's machine list (a machine is connected while pw there is signed in as its owner) and the relay to a machine's pw code daemon.
+- *pw on a machine* is `pw auth` (`whoami`, `token --print`, `--with-api-key`, `logout`), `pw ssh` and `pw code` (`daemon start|stop|status|proxy`, `mcp add|get|remove|list`). It keeps its sign-in in `~/.config/pw/credentials`, as pw does.
+- *pw code's daemon* serves its socket as pw code's does: sessions, their events over WebSocket, turns, interrupts and MCP servers (http and stdio). A session holds the sign-in the machine had when it started or when the daemon loaded it. A daemon started again loads its sessions not live.
+
+What pw 7.141.1 says in each sign-in state was captured from the real CLI and daemon, and the stand-in says it byte for byte; `daemon_test.go` holds the texts. With no sign-in, pw code retries ten times, about three minutes in all, with `Connection interrupted (executing request: Post "/api/openai/v1/chat/completions": unsupported protocol scheme "")`, then ends the turn with `stream error: …`. With an expired one it says `authentication expired or invalid (run /auth to sign in again): API error 401 …`. The bed waits 2% of pw code's retry time (`RETRY_SCALE`), or pw code's own time for a person whose `~/.pw-retry-scale` says 1.
+
+The TLS front has four modes, which a scenario switches by writing `/run/bed/tls-mode`:
+
+| Mode | The Studio's address | From oldbox (curl 7.61, OpenSSL 1.1.1k) |
+|---|---|---|
+| normal | TLS 1.2 and 1.3 | works |
+| modern | TLS 1.3 only | works: OpenSSL 1.1.1 speaks TLS 1.3 |
+| mtls12 | asks for a client certificate, TLS 1.2 at most | `curl: (35) error:14094410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure` |
+| mtls | asks for a client certificate, TLS 1.3 offered | `curl: (56) OpenSSL SSL_read: error:1409445C:SSL routines:ssl3_read_bytes:tlsv13 alert certificate required` |
+
+## What it checks
+
+Each scenario runs as the people it names, after `setup` (keys, MCP access, everyone signed in). `fast` marks the ones pull requests run.
+
+| Scenario | Fast | What happens |
+|---|---|---|
+| setup | yes | each person keeps a key; olivia turns MCP access on; pw signed in everywhere |
+| chat-signed | yes | ada (bash) and bob (tcsh) start a pw code chat on teamcluster and are answered, as themselves |
+| chat-unsigned | yes | cy's pw is not signed in: she is told so plainly, and within 25 s at pw code's own retry pace |
+| chat-expired | yes | cy's sign-in expired: she is told it expired or was revoked, never to run /auth |
+| chat-late-signin | yes | dan signs in after his daemon started: told to run `pw code daemon stop`, after which the chat works |
+| chat-after-stop | yes | the turn after `pw code daemon stop`, in the same chat and a new one |
+| chat-reopen | yes | ada reopens a chat with a new Studio sign-in and goes on; bob cannot open or send to it |
+| chat-continue-elsewhere | yes | ada continues a session from ada-box; bob cannot; cy's unsigned oldbox is offered nothing, with why |
+| tools-paste | yes | the paste command on each host and login shell, each TLS mode from oldbox and ada-box, and with pw signed out and expired |
+| tools-setup | yes | Set up for me on ada-box, and on oldbox behind a client-certificate proxy and signed out; nothing used sudo |
+| tools-call | yes | a Studio tool called from a chat on teamcluster, from a session on ada-box, and from oldbox behind a client-certificate proxy |
+| libraries | no | everyone finds the shared library's file; ada's My library, which only she finds; a folder shared with bob, found by him and not eve, then taken back |
+| together | yes | ada, bob, cy and dan send at once: each is answered as themselves, each session ran as its person, in a home only they can open |
+
+A check that main does not pass yet carries a mark naming the work that makes it pass: it is reported XFAIL while it fails and XPASS, which fails the run, once it passes, so the change that fixes it removes the mark. The walk reports its checks the same way.
+
+## In CI
+
+`.github/workflows/multiuser-bed.yml` runs the fast scenarios on pull requests that change the server's pw code, chat, auth, platform, remote, libraries or user libraries code, the stand-ins, the bed, or the web code that shows these states, against the latest release's Linux build with the server and web built from the pull request. Every night it runs all of them on main. It is not a required check.
+
+## What it cannot do
+
+Signing in to ACTIVATE itself (the browser sign-in and `pw auth`'s device code) is not modelled: a machine's sign-in here is a key or a token the run writes. Neither are the platform's own Code page, its machine agent, or a real TLS-inspecting proxy; the TLS front stands for a proxy that asks for a client certificate. Those need a real platform.

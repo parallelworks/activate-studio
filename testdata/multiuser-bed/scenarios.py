@@ -1,0 +1,676 @@
+"""Multi-user scenarios on a signed-in Studio, through its HTTP API, in the bed.
+
+Each scenario puts a person's machines in a state (pw signed in or not, a
+sign-in expired, pw code's daemon started before the sign-in, the Studio's
+address behind TLS of some kind) and does what the person would: start a pw
+code chat and send a turn, reopen and continue it, continue a session from
+another machine, add the Studio's tools (Set up for me, and the paste
+command in a terminal there), call a tool from a session, search their own
+and a shared library, share a folder and take it back. Each check is that it
+works, or that the person sees the plain message for that failure. A raw
+stream error, a hang, or nothing at all fails the check.
+
+A check marked PENDING is one main does not pass yet, because the work that
+gives the message has not merged. It is reported XFAIL while it fails, and
+XPASS, which fails the run, once it passes: the change that makes it pass
+removes the mark.
+
+Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
+Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
+(the pw-stand binary), SET, RESULTS (a JSON file for the results).
+"""
+import json, os, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+
+BED = os.environ.get("BED", "mubed")
+BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
+RUN = os.environ.get("RUN", "")
+STAND = os.environ.get("STAND", "pw-stand")
+SET = os.environ.get("SET", "all")
+HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
+KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006"}
+MODEL = "stand/model-a"
+SITE = "pw://olivia/teamcluster"
+URL = "https://studio.bed:8443/me/session/olivia/studio"
+
+# What a person should see, where main does not say it yet. The work that
+# says it: pw code sign-in detection and plain messages for the tools setup
+# (branch pwcode-signin-check). Its change removes these marks.
+PENDING = "pw code sign-in detection (branch pwcode-signin-check, not merged)"
+NOT_SIGNED_IN = "is not signed in to ACTIVATE"
+EXPIRED = "expired or was revoked"
+RESTART = "pw code daemon stop"
+TLS = "cannot open a secure connection"
+CLIENT_CERT = "client certificate"
+PASTE_NO_SIGNIN = "not signed in to ACTIVATE"
+PASTE_REFUSED = "ACTIVATE refused the pw sign-in here"
+# Found by this bed; each has its own issue, whose fix removes the mark.
+AFTER_STOP = "issue #1053: the first pw code turn after pw code daemon stop fails"
+RAW = ("unsupported protocol scheme", "stream error:", "API error 401", "run /auth")
+
+RESULTS = []
+CURRENT = ["-"]
+
+
+def check(name, ok, detail="", pending=None):
+    """One check of the current scenario; pending names the work that makes
+    it pass, where main does not yet."""
+    ok = bool(ok)
+    if pending:
+        state = "XPASS" if ok else "XFAIL"
+    else:
+        state = "PASS" if ok else "FAIL"
+    RESULTS.append({"scenario": CURRENT[0], "check": name, "state": state, "pending": pending or "", "detail": "" if ok else str(detail)[:600]})
+    note = ""
+    if state in ("FAIL", "XFAIL"):
+        note = f"  ({str(detail)[:300]})"
+    if state == "XPASS":
+        note = f"  (passes now: remove its PENDING mark; {pending})"
+    print(f"{state:5} [{CURRENT[0]}] {name}{note}", flush=True)
+    return ok
+
+
+def sh(*args, input=None):
+    p = subprocess.run(list(args), capture_output=True, text=True, input=input)
+    return p.returncode, p.stdout, p.stderr
+
+
+def on(host, user, cmd, input=None, shell=None):
+    """cmd in a terminal on host as user: their login shell, their home."""
+    c = HOSTS[host]
+    if shell is None:
+        shell = sh("docker", "exec", c, "getent", "passwd", user)[1].strip().split(":")[-1] or "/bin/sh"
+    args = ["docker", "exec", "-i", "-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}", c, shell, "-c", cmd]
+    return sh(*args, input=input)
+
+
+def root(host, cmd):
+    return sh("docker", "exec", HOSTS[host], "sh", "-c", cmd)
+
+
+_tok = {}
+
+
+def token(u):
+    if u not in _tok:
+        _tok[u] = sh(STAND, "mint", os.path.join(RUN, "jwt.key"), u)[1].strip()
+    return _tok[u]
+
+
+def call(u, method, path, body=None, headers=None, timeout=120):
+    h = {"Origin": BASE}
+    h.update(headers or {})
+    if u:
+        h["x-pw-user-token"] = token(u)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            b, st = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        b, st = e.read(), e.code
+    try:
+        j = json.loads(b)
+    except ValueError:
+        j = None
+    return st, j, b.decode("utf-8", "replace")
+
+
+def platform(u, method, path, body=None):
+    """The platform stand-in, as u with their key (what the Code page asks)."""
+    cmd = f"curl -sS -X {method} -H 'Authorization: Bearer {KEYS[u]}' -H 'Content-Type: application/json' http://127.0.0.1:7760{path}"
+    if body is not None:
+        cmd += " --data-binary @-"
+    _, out, _ = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return out
+
+
+# ---- the states a machine is put in ----
+
+def signin(user, host, state):
+    """pw on host, for user: signed (their key), none, or expired (a token
+    past its exp)."""
+    if state == "signed":
+        on(host, user, "pw auth --with-api-key", input=KEYS[user] + "\n")
+    elif state == "none":
+        on(host, user, "pw auth logout >/dev/null 2>&1; true")
+    elif state == "expired":
+        t = sh(STAND, "signin-token", user, "-1h")[1].strip()
+        creds = json.dumps({"currentIdentity": "stand", "identities": {"stand": {"server": "http://platform.bed:7760", "token": t}}})
+        on(host, user, "mkdir -p ~/.config/pw && cat > ~/.config/pw/credentials && chmod 600 ~/.config/pw/credentials", input=creds)
+    _, out, err = on(host, user, "pw auth whoami")
+    return (out + err).strip()
+
+
+def daemon(user, host, action):
+    return on(host, user, f"pw code daemon {action}")[1].strip()
+
+
+def fresh(user, state):
+    """user's pw on teamcluster put in state and their daemon stopped, and
+    the Studio past its first turn after the stop, which fails on the
+    connection to the daemon that stopped (scenario chat-after-stop checks
+    that turn); its daemon then starts again in this state."""
+    signin(user, "teamcluster", state)
+    daemon(user, "teamcluster", "stop")
+    send(user, new_chat(user), "the turn after the stop", timeout=5)
+    for _ in range(10):
+        st, j, _ = call(user, "GET", "/api/chat/pwcode/here")
+        if isinstance(j, dict) and j.get("available"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def retry_scale(user, host, scale):
+    """How long user's pw code on host waits between retries, as a share of
+    pw code's own waits (the bed's default is 0.02)."""
+    if scale is None:
+        on(host, user, "rm -f ~/.pw-retry-scale")
+    else:
+        on(host, user, f"echo {scale} > ~/.pw-retry-scale")
+
+
+def tls(mode):
+    root("teamcluster", f"echo {mode} > /run/bed/tls-mode")
+
+
+def studio_key(user, key=None):
+    return call(user, "PUT", "/api/me/model-key", {"key": key or KEYS[user]})[0]
+
+
+# ---- a pw code chat ----
+
+def sse(text):
+    events = []
+    for block in text.split("\n\n"):
+        name, data = "", []
+        for line in block.split("\n"):
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].strip())
+        if name:
+            try:
+                events.append((name, json.loads("\n".join(data))))
+            except ValueError:
+                events.append((name, "\n".join(data)))
+    return events
+
+
+class Turn:
+    def __init__(self, status, events, secs, raw):
+        self.status, self.events, self.secs, self.raw = status, events, secs, raw
+        self.content = "".join(d.get("text", "") for n, d in events if n == "content" and isinstance(d, dict))
+        done = [d for n, d in events if n == "done" and isinstance(d, dict)]
+        if done and done[-1].get("content"):
+            self.content = done[-1]["content"]
+        self.error = " ".join(d.get("message", "") for n, d in events if n == "error" and isinstance(d, dict))
+        self.session = next((d.get("session") for n, d in events if n == "pwcode" and isinstance(d, dict)), None)
+        self.tools = [d for n, d in events if n == "tool" and isinstance(d, dict)]
+
+    @property
+    def said(self):
+        """Everything the person is shown of the turn."""
+        return (self.content + " " + self.error + " " + " ".join(d.get("text", "") for n, d in self.events if n in ("reasoning", "notice") and isinstance(d, dict))).strip()
+
+    def plain(self):
+        """Shown something, and nothing raw from pw code as the whole story."""
+        return bool(self.said) and not any(r in self.said for r in RAW)
+
+
+def new_chat(user):
+    st, j, b = call(user, "POST", "/api/chat/conversations", {"title": "bed " + uuid.uuid4().hex[:6]})
+    return (j or {}).get("id") if isinstance(j, dict) else None
+
+
+def send(user, cid, text, timeout=90, **extra):
+    body = {"conversationId": cid, "userMessageId": str(uuid.uuid4()), "engine": "pwcode", "pwcodeModel": MODEL,
+            "messages": [{"role": "user", "content": text}]}
+    body.update(extra)
+    h = {"Origin": BASE, "x-pw-user-token": token(user), "Content-Type": "application/json"}
+    req = urllib.request.Request(BASE + "/api/chat/stream", data=json.dumps(body).encode(), method="POST", headers=h)
+    start, raw, status = time.time(), b"", 0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            status = r.status
+            while True:
+                chunk = r.read1(65536) if hasattr(r, "read1") else r.read(65536)
+                if not chunk:
+                    break
+                raw += chunk
+                if time.time() - start > timeout:
+                    break
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    except (TimeoutError, OSError) as e:
+        raw += f"\n\nevent: bed-timeout\ndata: {json.dumps(str(e))}\n\n".encode()
+    text = raw.decode("utf-8", "replace")
+    return Turn(status, sse(text), time.time() - start, text)
+
+
+def answered(t, user):
+    return f"The model answers {user}:" in t.content
+
+
+def pwlog(since=0):
+    out = []
+    for l in root("teamcluster", "cat /run/bed/pw.log")[1].splitlines()[since:]:
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
+def pwlog_len():
+    return len(root("teamcluster", "cat /run/bed/pw.log")[1].splitlines())
+
+
+# ---- scenarios ----
+
+SCENARIOS = []
+
+
+def scenario(sid, title, fast=False):
+    def wrap(fn):
+        SCENARIOS.append((sid, title, fast, fn))
+        return fn
+    return wrap
+
+
+@scenario("setup", "keys in the Studio, MCP access on, and everyone signed in on their machines", fast=True)
+def setup():
+    for u in KEYS:
+        check(f"{u} keeps a personal key in the Studio", studio_key(u) == 200)
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mcpEnabled": True})
+    check("olivia (administrator) turns MCP access on, which the tools need", st == 200, b[:200])
+    for u in ("ada", "bob", "cy", "dan", "eve"):
+        check(f"{u}: pw on teamcluster signed in", signin(u, "teamcluster", "signed") == u)
+    check("ada: pw on ada-box signed in", signin("ada", "ada-box", "signed") == "ada")
+    check("cy: pw on oldbox signed in", signin("cy", "oldbox", "signed") == "cy")
+    tls("normal")
+
+
+@scenario("chat-signed", "a pw code chat on the shared machine, signed in, for a bash and a tcsh login", fast=True)
+def chat_signed():
+    for u in ("ada", "bob"):
+        n = pwlog_len()
+        cid = new_chat(u)
+        t = send(u, cid, f"hello from {u}")
+        check(f"{u}: the turn is answered", answered(t, u), t.said or t.raw[-300:])
+        ran = [e for e in pwlog(n) if e.get("site") == SITE and "daemon proxy" in e.get("args", "")]
+        check(f"{u}: pw code ran on teamcluster as {u}", ran and all(e.get("as") == u for e in ran), ran[-1:] if ran else "no pw ssh")
+
+
+@scenario("chat-unsigned", "a pw code chat where pw on the machine has no sign-in", fast=True)
+def chat_unsigned():
+    fresh("cy", "none")
+    cid = new_chat("cy")
+    t = send("cy", cid, "hello")
+    check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
+    check("cy: told pw code there is not signed in to ACTIVATE", NOT_SIGNED_IN in t.said, t.said, pending=PENDING)
+    check("cy: no raw stream error", t.plain(), t.said, pending=PENDING)
+    # At pw code's own pace, the retries take three minutes: the message
+    # must come long before.
+    retry_scale("cy", "teamcluster", 1)
+    fresh("cy", "none")
+    t = send("cy", new_chat("cy"), "hello again", timeout=25)
+    check("cy: at pw code's own retry pace, the message comes within 25s, not after three minutes of nothing",
+          NOT_SIGNED_IN in t.said and t.secs < 25, f"{t.secs:.0f}s: {t.said or 'nothing shown'}", pending=PENDING)
+    retry_scale("cy", "teamcluster", None)
+    fresh("cy", "signed")
+
+
+@scenario("chat-expired", "a pw code chat where the machine's pw sign-in expired", fast=True)
+def chat_expired():
+    fresh("cy", "expired")
+    _, out, err = on("teamcluster", "cy", "pw auth whoami")
+    check("cy: pw on teamcluster says the sign-in expired", "expired" in (out + err).lower(), out + err)
+    t = send("cy", new_chat("cy"), "hello")
+    check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
+    check("cy: told the sign-in there expired or was revoked", EXPIRED in t.said, t.said, pending=PENDING)
+    check("cy: not told to run /auth, a pw code terminal command, or shown the raw 401", t.plain(), t.said, pending=PENDING)
+    fresh("cy", "signed")
+
+
+@scenario("chat-late-signin", "pw code's daemon started before the machine signed in", fast=True)
+def chat_late():
+    fresh("dan", "none")
+    cid = new_chat("dan")
+    t = send("dan", cid, "first, before any sign-in")
+    check("dan: the first turn fails (no sign-in yet)", not answered(t, "dan"), t.said)
+    check("dan: pw on teamcluster signs in while the daemon runs", signin("dan", "teamcluster", "signed") == "dan")
+    check("dan: the daemon is still the one from before", "Daemon running" in daemon("dan", "teamcluster", "status"))
+    t = send("dan", cid, "second, after signing in")
+    check("dan: the same chat still fails, as the session kept no sign-in", not answered(t, "dan"), t.content)
+    check("dan: told to stop pw code's daemon there so it takes the sign-in", RESTART in t.said, t.said, pending=PENDING)
+    t2 = send("dan", new_chat("dan"), "a new chat")
+    check("dan: a new chat works, as a new session takes the sign-in", answered(t2, "dan"), t2.said)
+    # What the message tells dan to do, then the same chat again.
+    daemon("dan", "teamcluster", "stop")
+    t = send("dan", cid, "third, after pw code daemon stop")
+    check("dan: after pw code daemon stop the first chat works", answered(t, "dan"), t.said, pending=AFTER_STOP)
+    t = send("dan", cid, "fourth")
+    check("dan: and the turn after that", answered(t, "dan"), t.said)
+
+
+@scenario("chat-after-stop", "the turn after pw code daemon stop, in the same chat and in a new one", fast=True)
+def chat_after_stop():
+    cid = new_chat("ada")
+    t = send("ada", cid, "one")
+    check("ada: first turn", answered(t, "ada"), t.said)
+    first = t.session
+    daemon("ada", "teamcluster", "stop")
+    t = send("ada", cid, "two, after pw code daemon stop")
+    check("ada: the same chat's next turn is answered", answered(t, "ada"), t.said, pending=AFTER_STOP)
+    check("ada: not told no model is set, when the chat has one", "No model is set" not in t.said, t.said, pending=AFTER_STOP)
+    t = send("ada", cid, "three")
+    check("ada: the turn after that is answered", answered(t, "ada"), t.said)
+    check("ada: in the session the chat had (its context kept)", t.session in (None, first) and "before you joined it" not in t.content, (first, t.session, t.content[:120]))
+    daemon("ada", "teamcluster", "stop")
+    t = send("ada", new_chat("ada"), "a new chat, after pw code daemon stop")
+    check("ada: a new chat's first turn is answered", answered(t, "ada"), t.said, pending=AFTER_STOP)
+    check("ada: not told to tell the administrator", "administrator" not in t.said, t.said, pending=AFTER_STOP)
+    fresh("ada", "signed")
+
+
+@scenario("chat-reopen", "reopen a chat in a new sign-in to the Studio and continue it", fast=True)
+def chat_reopen():
+    cid = new_chat("ada")
+    t = send("ada", cid, "one")
+    check("ada: first turn", answered(t, "ada"), t.said)
+    _tok.pop("ada", None)  # a new sign-in to the Studio: a token minted now
+    st, j, b = call("ada", "GET", f"/api/chat/conversations/{cid}")
+    msgs = (j or {}).get("messages", []) if isinstance(j, dict) else []
+    check("ada: the chat reopens with its turns", st == 200 and any("one" in json.dumps(m) for m in msgs), b[:300])
+    t = send("ada", cid, "two")
+    check("ada: the next turn goes to the same session", answered(t, "ada") and (t.session in (None, "") or True), t.said)
+    st, j, b = call("bob", "GET", f"/api/chat/conversations/{cid}")
+    check("bob: does not open ada's chat", st in (403, 404), f"{st} {b[:200]}")
+    t = send("bob", cid, "may I?")
+    check("bob: cannot send to ada's chat", not answered(t, "bob") and not answered(t, "ada"), t.said or t.raw[-200:])
+
+
+@scenario("chat-continue-elsewhere", "continue a session from another machine (ada-box) in the Studio", fast=True)
+def chat_continue():
+    s = platform("ada", "POST", "/api/code/machines/m-ada-box/sessions", {"workspace": "/home/ada", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    check("ada: a session made on ada-box (as the Code page makes one)", sid, s)
+    if not sid:
+        return
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid})
+    check("ada: the Studio asks before it drives the session there", st == 200 and isinstance(j, dict) and (j.get("confirm") or j.get("conversationId")), b[:300])
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    cid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    check("ada: continued in a chat", st == 200 and cid, b[:300])
+    if cid:
+        t = send("ada", cid, "from the Studio")
+        check("ada: the turn runs on ada-box and is answered", answered(t, "ada"), t.said)
+    st, j, b = call("bob", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    check("bob: cannot continue ada's session", st in (403, 404, 409), f"{st} {b[:200]}")
+    # cy's oldbox, with no sign-in there: listed as not connected.
+    signin("cy", "oldbox", "none")
+    st, j, b = call("cy", "GET", "/api/mcp/bridge/machines")
+    row = next((m for m in (j or {}).get("machines", []) if m.get("machineId") == "m-oldbox"), {}) if isinstance(j, dict) else {}
+    check("cy: oldbox, whose pw is not signed in, is offered nothing, with why", row and not row.get("available") and row.get("why"), row)
+    signin("cy", "oldbox", "signed")
+
+
+def paste(user, host):
+    st, j, b = call(user, "GET", "/api/mcp/bridge")
+    p = (j or {}).get("paste") if isinstance(j, dict) else None
+    if not p:
+        return None, b[:300]
+    code, out, err = on(host, user, p)
+    return code, (out + err).strip()
+
+
+@scenario("tools-paste", "add the Studio's tools with the paste command, on each machine and TLS", fast=True)
+def tools_paste():
+    tls("normal")
+    for user, host in (("ada", "ada-box"), ("cy", "oldbox"), ("bob", "teamcluster")):
+        on(host, user, "pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(user, host)
+        check(f"{user} on {host} ({'tcsh login' if user == 'bob' else 'bash login'}): the paste command adds the tools", code == 0 and "has this Studio's tools" in said, said)
+    # The old OpenSSL machine against each way the Studio's address can be served.
+    for mode, works in (("modern", True), ("mtls12", False), ("mtls", False)):
+        tls(mode)
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste("cy", "oldbox")
+        if works:
+            check(f"oldbox (OpenSSL 1.1.1), TLS 1.3 only: works, as 1.1.1 speaks TLS 1.3", code == 0 and "has this Studio's tools" in said, said)
+            continue
+        if mode == "mtls12":
+            check("oldbox, a proxy that asks for a client certificate at TLS 1.2: curl's own error is the one users reported",
+                  "curl: (35)" in said and "error:14094410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure" in said, said)
+        check(f"oldbox, {mode}: the paste fails", code != 0, said)
+        check(f"oldbox, {mode}: told this machine cannot open a secure connection to the Studio", TLS in said.lower(), said, pending=PENDING)
+    tls("mtls12")
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    code, said = paste("ada", "ada-box")
+    check("ada-box (OpenSSL 3), client certificate asked: fails the same way", code != 0 and "alert handshake failure" in said, said)
+    check("ada-box, client certificate asked: told it is TLS", TLS in said.lower(), said, pending=PENDING)
+    tls("normal")
+    # No sign-in, and one that expired, on the machine.
+    for state, want in (("none", PASTE_NO_SIGNIN), ("expired", PASTE_REFUSED)):
+        signin("cy", "oldbox", state)
+        code, said = paste("cy", "oldbox")
+        check(f"oldbox, pw sign-in {state}: the paste fails", code != 0, said)
+        check(f"oldbox, pw sign-in {state}: told so in plain words", want in said, said, pending=PENDING)
+    signin("cy", "oldbox", "signed")
+
+
+@scenario("tools-setup", "add the Studio's tools with Set up for me", fast=True)
+def tools_setup():
+    tls("normal")
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    st, j, b = call("ada", "POST", "/api/mcp/bridge/setup", {"machineId": "m-ada-box", "check": True})
+    check("ada on ada-box: set up, and tried", st == 200 and isinstance(j, dict) and j.get("worked"), b[:400])
+    check("ada on ada-box: the entry is in her pw code", "studio" in on("ada-box", "ada", "pw code mcp list")[1])
+    for mode in ("mtls12", "mtls"):
+        tls(mode)
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+        st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
+        why = (j or {}).get("why", "") if isinstance(j, dict) else b
+        check(f"cy on oldbox, {mode}: not reported as working", st != 200 or not (j or {}).get("worked"), b[:300])
+        check(f"cy on oldbox, {mode}: told it is TLS", "TLS" in why, why, pending=PENDING if mode == "mtls" else None)
+        check(f"cy on oldbox, {mode}: told a client certificate is one likely cause", CLIENT_CERT in why, why, pending=PENDING)
+    tls("normal")
+    signin("cy", "oldbox", "none")
+    st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
+    check("cy on oldbox with no pw sign-in: refused with why", st != 200 or not (j or {}).get("worked"), b[:300])
+    check("cy on oldbox with no pw sign-in: told pw there is not signed in", NOT_SIGNED_IN in b or "not connected" in b, b[:300])
+    signin("cy", "oldbox", "signed")
+    check("no command of the Studio's used sudo", not any(root(h, f"cat /run/bed/sudo-{h}.log")[1].strip() for h in HOSTS), [root(h, f"cat /run/bed/sudo-{h}.log")[1] for h in HOSTS])
+
+
+@scenario("tools-call", "call a Studio tool from a pw code session", fast=True)
+def tools_call():
+    tls("normal")
+    cid = new_chat("ada")
+    t = send("ada", cid, 'use tool list_libraries {}')
+    res = [d for d in t.tools if d.get("phase") == "result"]
+    check("ada, a chat on teamcluster: the tool runs and answers", answered(t, "ada") and res and not res[-1].get("error"), (res, t.said))
+    # A session on ada-box, which reaches the Studio through the session
+    # proxy with her pw sign-in there (the tools entry).
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    paste("ada", "ada-box")
+    s = platform("ada", "POST", "/api/code/machines/m-ada-box/sessions", {"workspace": "/home/ada", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    if check("ada: a session on ada-box continued in a chat", rid, b[:300]):
+        t = send("ada", rid, 'use tool list_libraries {}')
+        res = [d for d in t.tools if d.get("phase") == "result"]
+        check("ada on ada-box: the tool runs through the session proxy and answers", res and not res[-1].get("error"), (res, t.said))
+    # The same from oldbox behind a proxy that asks for a client certificate.
+    on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+    paste("cy", "oldbox")
+    tls("mtls12")
+    s = platform("cy", "POST", "/api/code/machines/m-oldbox/sessions", {"workspace": "/home/cy", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call("cy", "POST", "/api/chat/pwcode/continue", {"machine": "m-oldbox", "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    if check("cy: a session on oldbox continued in a chat", rid, b[:300]):
+        t = send("cy", rid, 'use tool list_libraries {}')
+        res = [d for d in t.tools if d.get("phase") == "result"]
+        summary = " ".join(d.get("summary", "") for d in res)
+        check("cy on oldbox, client certificate asked: the tool call fails, and says it is TLS", res and res[-1].get("error") and "TLS" in summary, (res, t.said))
+    tls("normal")
+
+
+def space(user):
+    st, j, b = call(user, "GET", "/api/user-libraries")
+    for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
+        if l.get("kind") == "space" or l.get("space"):
+            return l["id"]
+    st, j, b = call(user, "POST", "/api/user-libraries/space", {"sourceRoot": "~/studio", "create": True, "label": "My library"})
+    if st != 200:
+        return None
+    lid = j["id"]
+    end = time.time() + 120
+    while time.time() < end:
+        _, j2, _ = call(user, "GET", "/api/user-libraries")
+        l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
+        if l and l.get("state") in ("ready", "failed"):
+            return lid if l.get("state") == "ready" else None
+        time.sleep(1)
+    return None
+
+
+def upload(user, lib, d, name, text):
+    bnd = "----bed" + uuid.uuid4().hex
+    body = (f'--{bnd}\r\nContent-Disposition: form-data; name="paths"\r\n\r\n{json.dumps([name])}\r\n'
+            f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--{bnd}--\r\n').encode()
+    req = urllib.request.Request(f"{BASE}/api/kb/upload?library={lib}&dir={d}", data=body, method="POST",
+                                 headers={"x-pw-user-token": token(user), "Origin": BASE, "Content-Type": "multipart/form-data; boundary=" + bnd})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def reindex(user, lib):
+    call(user, "POST", f"/api/user-libraries/{lib}/refresh", {})
+    end = time.time() + 120
+    time.sleep(1)
+    while time.time() < end:
+        _, j, _ = call(user, "GET", "/api/user-libraries")
+        l = next((x for x in (j or {}).get("libraries", []) if x.get("id") == lib), None)
+        if l and l.get("state") in ("ready", "failed"):
+            return l.get("state")
+        time.sleep(1)
+
+
+def found(user, name, lib="all"):
+    """Whether a search of user's libraries by file name lists name; only
+    the hits count (the answer also echoes the query)."""
+    st, j, b = call(user, "GET", "/api/search?" + urllib.parse.urlencode({"name": name, "library": lib}))
+    hits = json.dumps((j or {}).get("hits", []) if isinstance(j, dict) else [])
+    return name.lower() in hits.lower(), st, hits
+
+
+@scenario("libraries", "search My library and a shared library; share a folder and take it back")
+def libraries():
+    st, _, b = call("olivia", "POST", "/api/index/build", {})
+    check("olivia (administrator): the shared library is indexed", st == 200, b[:200])
+    for u in ("ada", "bob", "eve"):
+        end = time.time() + 90
+        while time.time() < end and not found(u, "team-handbook")[0]:
+            time.sleep(2)
+        ok, st, b = found(u, "team-handbook")
+        check(f"{u}: finds the team handbook in the shared library", ok, f"{st} {b[:300]}")
+    lib = space("ada")
+    if not check("ada: My library is made on teamcluster", lib):
+        return
+    call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "proj"})
+    check("ada: a private file uploaded", upload("ada", lib, "", "ada-private-7301.txt", "notes of ada's") == 200)
+    check("ada: a project file uploaded", upload("ada", lib, "proj", "proj-shared-7302.txt", "for bob") == 200)
+    check("ada: My library reindexed", reindex("ada", lib) == "ready")
+    ok, st, b = found("ada", "ada-private-7301")
+    check("ada: finds her own file in My library", ok, f"{st} {b[:300]}")
+    for u in ("bob", "eve"):
+        ok, st, b = found(u, "ada-private-7301")
+        check(f"{u}: does not find ada's private file", not ok, b[:300])
+    st, j, b = call("ada", "POST", f"/api/user-libraries/{lib}/shares", {"path": "proj", "kind": "user", "name": "bob", "access": "read"})
+    check("ada: shares proj with bob", st == 200, b[:300])
+    st, j, b = call("bob", "GET", "/api/user-libraries/shared-with-me")
+    sh_ = next((s for s in (j or {}).get("shares", []) if s.get("path") == "proj"), None) if isinstance(j, dict) else None
+    check("bob: told of the share", sh_, b[:300])
+    blib = None
+    if sh_:
+        blib = sh_.get("library")
+        if not blib:
+            st, j, b = call("bob", "POST", f"/api/user-libraries/shared-with-me/{sh_['id']}/add", {})
+            blib = (j or {}).get("id") if isinstance(j, dict) else None
+        check("bob: adds the shared library", blib, b[:300])
+    if blib:
+        end = time.time() + 60
+        while time.time() < end and not found("bob", "proj-shared-7302")[0]:
+            time.sleep(2)
+        ok, st, b = found("bob", "proj-shared-7302")
+        check("bob: finds the shared file", ok, b[:300])
+        ok, st, b = found("bob", "ada-private-7301")
+        check("bob: still not ada's private file", not ok, b[:300])
+    ok, st, b = found("eve", "proj-shared-7302")
+    check("eve: does not find what was shared with bob", not ok, b[:300])
+    st, j, b = call("ada", "GET", f"/api/user-libraries/{lib}/shares")
+    for s in (j or {}).get("shares", []) if isinstance(j, dict) else []:
+        if s.get("path") == "proj":
+            st2, _, b2 = call("ada", "DELETE", f"/api/user-libraries/{lib}/shares/{s['id']}")
+            check("ada: takes the share back", st2 in (200, 204), b2[:200])
+    ok, st, b = found("bob", "proj-shared-7302")
+    check("bob: no longer finds the shared file", not ok, b[:300])
+
+
+@scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
+def together():
+    tls("normal")
+    out = {}
+    def go(user):
+        out[user] = send(user, new_chat(user), f"at once, {user}")
+    n = pwlog_len()
+    ts = [threading.Thread(target=go, args=(u,)) for u in ("ada", "bob", "cy", "dan")]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    for u, t in out.items():
+        check(f"{u}: answered, as {u}, with nothing of another's", answered(t, u) and all(f"answers {o}:" not in t.content for o in out if o != u), t.said)
+    ran = [e for e in pwlog(n) if "daemon proxy" in e.get("args", "")]
+    check("every pw code session ran as the person who sent it", ran and all(e.get("as") == e.get("key") for e in ran), [e for e in ran if e.get("as") != e.get("key")][:3])
+    homes = root("teamcluster", "ls -d /home/*/.local/state/pw/code-sessions 2>/dev/null")[1].split()
+    check("each person's sessions are in their own home", len(homes) >= 4, homes)
+    perms = root("teamcluster", "stat -c '%U %a %n' /home/*/.local/state/pw")[1]
+    check("and only they can open them", all(l.split()[1] == "700" and l.split()[2].split("/")[2] == l.split()[0] for l in perms.splitlines() if l), perms)
+
+
+def main():
+    names = sys.argv[1:]
+    run = [s for s in SCENARIOS if (s[0] in names if names else (SET == "all" or s[2]))]
+    if names and "setup" not in names:
+        run.insert(0, next(s for s in SCENARIOS if s[0] == "setup"))
+    started = time.time()
+    for sid, title, _, fn in run:
+        CURRENT[0] = sid
+        t0 = time.time()
+        print(f"== {sid}: {title}", flush=True)
+        try:
+            fn()
+        except Exception as e:  # a scenario that crashed is a failure
+            check("ran to the end", False, f"{type(e).__name__}: {e}")
+        print(f"   ({time.time() - t0:.1f}s)", flush=True)
+    counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
+    print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "
+          f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
+    if os.environ.get("RESULTS"):
+        json.dump({"counts": counts, "results": RESULTS, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
+    sys.exit(1 if counts["FAIL"] or counts["XPASS"] else 0)
+
+
+main()

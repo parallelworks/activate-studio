@@ -12,6 +12,15 @@
 //	pw-stand jwks ADDR PUB         serves the JWKS a Studio verifies them with
 //	pw-stand mint PRIV USER [TTL]  a sign-in token (issuer stand-issuer,
 //	                               audience stand-studio; TTL like 1h, -1h)
+//	pw-stand platform ADDR CONFIG  the platform's HTTP API (models, pw code
+//	                               machines and the relay to their daemons)
+//	pw-stand session-proxy ADDR UPSTREAM CONFIG PRIV PREFIX
+//	                               the session proxy in front of a Studio
+//	pw-stand signin-token USER TTL a machine's pw sign-in token (TTL -1h:
+//	                               expired)
+//	PWSTAND_MACHINE=1 pw-stand ... pw as a person on a machine: pw auth,
+//	                               pw code daemon and pw code mcp
+//	pw-stand code-daemon           pw code's daemon (the machine's pw starts it)
 //
 // The key is PW_API_KEY, as for the pw CLI.
 package main
@@ -38,7 +47,15 @@ func main() {
 		}
 		return
 	}
+	if bed(args) {
+		return
+	}
 	switch {
+	case len(args) == 3 && args[0] == "signin-token":
+		d, err := time.ParseDuration(args[2])
+		exitOn(err)
+		fmt.Println(pwstand.SignInToken(args[1], time.Now().Add(d)))
+		return
 	case len(args) == 3 && args[0] == "keygen":
 		exitOn(pwstand.Keygen(args[1], args[2]))
 		return
