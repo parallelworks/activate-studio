@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 func mailOf(body string) []byte {
@@ -62,5 +65,38 @@ func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(logged, "\n"), "budget.docx: could not be read") {
 		t.Errorf("the log does not name it: %q", logged)
+	}
+}
+
+// A document whose name is as long as a folder takes (255 bytes on APFS
+// and ext4) gets an entry and its stamp, each a name that fits, which the
+// viewer reads and the next pass reuses.
+func TestADocumentWithALongNameIsCached(t *testing.T) {
+	dir, cache := t.TempDir(), t.TempDir()
+	x := newX(t, Options{})
+	for _, name := range []string{
+		strings.Repeat("n", 236) + ".eml",
+		strings.Repeat("n", 251) + ".eml",
+		"n" + strings.Repeat("é", 125) + ".eml",
+	} {
+		src := filepath.Join(dir, name)
+		put(t, src, mailOf("the minutes name the tapir"))
+		if r := x.Update(context.Background(), src, name, cache); r.Action != Written {
+			t.Fatalf("a document with a %d-byte name: %s, %v", len(name), r.Action, r.Err)
+		}
+		entry := CacheFile(cache, name)
+		if got := read(t, entry); !strings.Contains(got, "tapir") {
+			t.Errorf("the entry of a %d-byte name holds %q", len(name), got)
+		}
+		if got, _, _, ok := kb.CachedText(name, cache); !ok || !strings.Contains(got, "tapir") {
+			t.Errorf("the viewer reads the entry of a %d-byte name as %q", len(name), got)
+		}
+		stamp := filepath.Base(kb.ExtractStamp(entry))
+		if _, err := os.Stat(kb.ExtractStamp(entry)); err != nil || len(stamp) > 255 || !utf8.ValidString(stamp) {
+			t.Errorf("the stamp of a %d-byte name: %q (%d bytes), %v", len(name), stamp, len(stamp), err)
+		}
+		if r := x.Update(context.Background(), src, name, cache); r.Action != Reused {
+			t.Errorf("a document with a %d-byte name is read again: %s, %v", len(name), r.Action, r.Err)
+		}
 	}
 }

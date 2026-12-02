@@ -48,6 +48,25 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 		if err != nil {
 			return
 		}
+		var long map[string]bool
+		// An extract entry is kept while the file it is named for exists,
+		// one with a long name by its cut-short name (kb.ExtractName).
+		hasSource := func(entry string) bool {
+			name := strings.TrimSuffix(entry, ".txt")
+			if exists(filepath.Join(ix.P.KBRoot, rel, name)) && kb.ExtractName(name) == entry {
+				return true
+			}
+			if long == nil {
+				long = map[string]bool{}
+				files, _ := os.ReadDir(filepath.Join(ix.P.KBRoot, rel))
+				for _, f := range files {
+					if n := kb.ExtractName(f.Name()); n != f.Name()+".txt" {
+						long[n] = true
+					}
+				}
+			}
+			return long[entry]
+		}
 		for _, e := range entries {
 			abs := filepath.Join(dir, e.Name())
 			childRel := e.Name()
@@ -69,9 +88,9 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 				}
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
-				keep = exists(filepath.Join(ix.P.KBRoot, childRel[:len(childRel)-4]))
+				keep = hasSource(e.Name())
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"+kb.ExtractStampSuffix):
-				keep = exists(filepath.Join(ix.P.KBRoot, strings.TrimSuffix(childRel, ".txt"+kb.ExtractStampSuffix)))
+				keep = hasSource(strings.TrimSuffix(e.Name(), kb.ExtractStampSuffix))
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

@@ -15,7 +15,7 @@ import (
 // holds for a document or an image, without downmark's provenance line,
 // or ok false when there is none. It reads the cache entry only.
 func CachedText(rel, cacheRoot string) (content string, truncated bool, format string, ok bool) {
-	file, err := Resolve(rel+".txt", cacheRoot)
+	file, err := Resolve(ExtractRel(rel), cacheRoot)
 	if err != nil {
 		return "", false, "", false
 	}

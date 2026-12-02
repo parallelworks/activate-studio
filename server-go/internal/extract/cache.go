@@ -12,7 +12,8 @@ import (
 )
 
 // The extract cache holds one entry per document, <cache>/<rel>.txt, the
-// text of <kb>/<rel>. An entry is current while its source has the size
+// text of <kb>/<rel> (a name too long for that is cut short with a hash,
+// kb.ExtractName). An entry is current while its source has the size
 // and mtime it had when the entry was read, which <cache>/<rel>.txt.src
 // records (kb.ExtractStamp): a copy that keeps an older mtime (cp -p,
 // rsync -a, a restore) is a change too. An entry with no stamp, as Node
@@ -89,14 +90,15 @@ func IndexText(text string) string {
 
 // CacheFile is the entry for the KB-relative path rel.
 func CacheFile(cacheRoot, rel string) string {
-	return filepath.Join(cacheRoot, filepath.FromSlash(rel)+".txt")
+	return filepath.Join(cacheRoot, filepath.FromSlash(kb.ExtractRel(rel)))
 }
 
 // writeEntry writes an entry whole or not at all: a temporary file in the
 // same directory renamed into place, so a pass stopped part way never
 // leaves half an entry that a later pass would take as current. The
 // temporary name ends in .tmp, which the server's cache prune sweeps when
-// a killed pass leaves one behind. src, the source's stat from before it
+// a killed pass leaves one behind, and is short, so the longest name an
+// entry has still leaves it room. src, the source's stat from before it
 // was read, is stamped after the entry is in place; nil keeps the stamp.
 //
 // An entry is the text of a file that may be private, so it is the
@@ -107,7 +109,7 @@ func writeEntry(file, text string, src os.FileInfo) error {
 		return err
 	}
 	closeDir(filepath.Dir(file))
-	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(file), "entry-*.tmp")
 	if err != nil {
 		return err
 	}
