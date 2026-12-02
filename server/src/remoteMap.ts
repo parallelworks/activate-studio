@@ -57,9 +57,14 @@ const DIR = '(SELECT rpath(sname, sroll) FROM vrsummary WHERE isroot = 1)'
 const clean = (sql: string) => `replace(replace(replace(${sql}, char(10), ' '), char(13), ' '), char(30), ' ')`
 const lit = (s: string) => `'${s.replace(/'/g, "''")}'`
 const ENTRY = 'JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime'
+/** GUFI's common schema's ext_vectors (a library written in GUFI's format)
+ *  joined to its entries; its 384 native floats are the first stored. */
+const COMMON = 'JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime'
+const COMMON_VEC = 'x.vector_native_dimensions = 384'
 
-/** Where a model's vectors are: the Studio's own tables, or the shared external schema. */
-export type VectorSource = 'studio' | 'external'
+/** Where a model's vectors are: the Studio's own tables, the shared
+ *  external schema, or GUFI's common one (ext). */
+export type VectorSource = 'studio' | 'external' | 'ext'
 export interface ModelCount { model: string; source: VectorSource; files: number; chunks: number; digest: number }
 
 /** The counting walk: per model, its files and passages, and a digest of
@@ -73,7 +78,10 @@ export function countStages(external: string | null): string[] {
   if (external) {
     stages.push('--external-copy', external,
       `INSERT INTO t SELECT 'e', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors_by_file x ${ENTRY} ` +
-      `WHERE x.vector_model_name LIKE ${lit(EXT_MODELS)} AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;`)
+      `WHERE x.vector_model_name LIKE ${lit(EXT_MODELS)} AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;`,
+      '--external-copy', external,
+      `INSERT INTO t SELECT 'x', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors x ${COMMON} ` +
+      `WHERE x.vector_model_name LIKE ${lit(EXT_MODELS)} AND ${COMMON_VEC} GROUP BY x.vector_model_name;`)
   }
   stages.push(
     // gvec_rowids, sqlite-vec's own table of the passages it holds, needs
@@ -105,7 +113,15 @@ export function fetchStages(m: Pick<ModelCount, 'model' | 'source'>, below: numb
     '-I', `CREATE TABLE t (${cols});`,
     '-K', `CREATE TABLE agg (${cols});`,
   ]
-  if (m.source === 'external') {
+  if (m.source === 'ext') {
+    if (!external) throw new KbError(409, 'external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)')
+    stages.push('--external-copy', external,
+      'INSERT INTO t WITH RECURSIVE ch AS (SELECT e.inode AS i, ' +
+      `row_number() OVER (PARTITION BY e.inode ORDER BY x.chunk_id) AS rn, count(*) OVER (PARTITION BY e.inode) AS c, substr(x.embedding, 1, 1536) AS e, ${hashSql('e.inode')} AS h, ` +
+      `rpath(e.sname, e.sroll)||'/'||e.name AS p, x.chunk_content AS x FROM extdb.ext_vectors x ${COMMON} ` +
+      `WHERE x.vector_model_name = ${lit(m.model)} AND ${COMMON_VEC} AND ${hashSql('e.inode')} < ${below}), ${fold('i')}`,
+      '-E', 'SELECT 1 WHERE 0;')
+  } else if (m.source === 'external') {
     if (!external) throw new KbError(409, 'external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)')
     stages.push('--external-copy', external,
       'INSERT INTO t WITH RECURSIVE ch AS (SELECT e.inode AS i, ' +
@@ -135,7 +151,13 @@ export function neighborStages(m: Pick<ModelCount, 'model' | 'source'>, queryHex
     '-I', `CREATE TABLE q (qe BLOB); INSERT INTO q VALUES (X'${queryHex}'); CREATE TABLE t (p TEXT, d REAL);`,
     '-K', 'CREATE TABLE agg (p TEXT, d REAL);',
   ]
-  if (m.source === 'external') {
+  if (m.source === 'ext') {
+    if (!external) throw new KbError(409, 'external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)')
+    stages.push('--external-copy', external,
+      `INSERT INTO t SELECT rpath(e.sname, e.sroll)||'/'||e.name, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), (SELECT qe FROM q))) ` +
+      `FROM extdb.ext_vectors x ${COMMON} WHERE x.vector_model_name = ${lit(m.model)} AND ${COMMON_VEC} ORDER BY 2 LIMIT ${k + 4};`,
+      '-E', trim)
+  } else if (m.source === 'external') {
     if (!external) throw new KbError(409, 'external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)')
     stages.push('--external-copy', external,
       `INSERT INTO t SELECT rpath(e.sname, e.sroll)||'/'||e.name, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), (SELECT qe FROM q))) ` +
@@ -193,7 +215,7 @@ function noRows(r: Ran, what: string): KbError | null {
 export async function countRemoteVectors(root: string, timeoutMs = 10 * 60_000): Promise<{ models: ModelCount[]; ms: number }> {
   const r = await runRemote(root, countStages(EXTERNAL_DB_PATTERN || null), timeoutMs)
   const models = rows(r.stdout, 5).map(([s, model, f, c, d]): ModelCount => ({
-    model, source: s === 'e' ? 'external' : 'studio', files: Number(f) || 0, chunks: Number(c) || 0, digest: Math.round(Number(d) || 0),
+    model, source: s === 'e' ? 'external' : s === 'x' ? 'ext' : 'studio', files: Number(f) || 0, chunks: Number(c) || 0, digest: Math.round(Number(d) || 0),
   })).filter(m => m.model && m.files > 0)
   if (!models.length) { const e = noRows(r, 'counting the vectors'); if (e) throw e }
   return { models, ms: r.ms }

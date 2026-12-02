@@ -174,6 +174,11 @@ func TestMatchesNodeGolden(t *testing.T) {
 	delete(w, "embed")
 	delete(w, "readers")
 	w["scripts"] = map[string]any{"build_status": w["scripts"].(map[string]any)["build_status"]}
+	// Go's builds there also write GUFI's common external database format
+	// (extdb.go), a phase Node's never had.
+	if ph, ok := g["phases"].(map[string]any); ok {
+		delete(ph, "extdb")
+	}
 	// Go writes in a library the person built on their system (mine), and
 	// says what each library is (access), which Node never did.
 	if pub, ok := g["public"].([]any); ok {

@@ -33,6 +33,9 @@ type Stages struct {
 	K string `json:"K,omitempty"`
 	J string `json:"J,omitempty"`
 	G string `json:"G,omitempty"`
+	// X are --external-copy statements, each run in every directory on
+	// the external databases there before -E (Plan.External).
+	X []string `json:"X,omitempty"`
 }
 
 // Plan is one query's plan for an index.
@@ -42,6 +45,8 @@ type Plan struct {
 	Subtree string   `json:"subtree,omitempty"`
 	// Raw SQL: per-directory rows with no aggregation and no known order.
 	Raw bool `json:"raw,omitempty"`
+	// External is the pattern of the external databases Stages.X read.
+	External string `json:"external,omitempty"`
 }
 
 // Stage is one stage as querySql reports it.
@@ -57,7 +62,11 @@ func (p Plan) List() []Stage {
 		return []Stage{{"-E", s.E}}
 	}
 	var out []Stage
-	for _, x := range []Stage{{"-I", s.I}, {"-K", s.K}, {"-E", s.E}, {"-J", s.J}, {"-G", s.G}} {
+	all := []Stage{{"-I", s.I}, {"-K", s.K}}
+	for _, x := range s.X {
+		all = append(all, Stage{"--external-copy", x})
+	}
+	for _, x := range append(all, Stage{"-E", s.E}, Stage{"-J", s.J}, Stage{"-G", s.G}) {
 		if x.SQL != "" {
 			out = append(out, x)
 		}
@@ -71,7 +80,11 @@ func (p Plan) Args() []string {
 	if p.Raw {
 		return []string{"-n", "8", "-d", Delim, "-E", s.E}
 	}
-	return []string{"-n", "8", "-d", Delim, "-a", "1", "-I", s.I, "-K", s.K, "-E", s.E, "-J", s.J, "-G", s.G}
+	out := []string{"-n", "8", "-d", Delim, "-a", "1", "-I", s.I, "-K", s.K}
+	for _, x := range s.X {
+		out = append(out, "--external-copy", p.External, x)
+	}
+	return append(out, "-E", s.E, "-J", s.J, "-G", s.G)
 }
 
 // LabelEntry is one path's labels, in the order Node's Map holds them.
@@ -99,6 +112,13 @@ type Planner struct {
 	// Now is the time in seconds the canned "recent" and relative dates
 	// count from; nil is the clock.
 	Now func() int64
+	// ExtText: the index keeps its text in GUFI's common external
+	// databases alone (ext_bm25), with no words table, so a text
+	// condition reads them, through External (ExternalPattern).
+	ExtText  bool
+	External string
+	// matches are the text conditions of the plan being made, for ExtText.
+	matches []string
 }
 
 func (p *Planner) now() int64 {
@@ -505,6 +525,13 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 		for i, t := range terms {
 			qs[i] = `"` + t + `"`
 		}
+		if p.ExtText {
+			// The files whose chunks match, copied from the folder's shards
+			// into a table of their own before -E reads it.
+			t := fmt.Sprintf("xt%d", len(p.matches))
+			p.matches = append(p.matches, esc(strings.Join(qs, " AND ")))
+			return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s.i = CAST(vrpentries.inode AS INT64) AND %s.m = vrpentries.mtime)", t, t, t), nil
+		}
 		return fmt.Sprintf("vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '%s')", esc(strings.Join(qs, " AND "))), nil
 	case "size":
 		n, err := ParseSize(v)
@@ -576,8 +603,27 @@ func (p *Planner) whereSQL(filters []BuilderFilter, match string, labels LabelMa
 	return "WHERE " + strings.Join(parts, join), nil
 }
 
-// Builder is builderPlan: the structured builder's form as a plan.
+// Builder is builderPlan: the structured builder's form as a plan. For an
+// index with ExtText, each text condition reads ext_bm25 in the folder's
+// external databases into a table of its own, emptied after each folder.
 func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
+	p.matches = nil
+	plan, err := p.builder(b)
+	if err != nil || len(p.matches) == 0 {
+		return plan, err
+	}
+	for i, m := range p.matches {
+		t := fmt.Sprintf("xt%d", i)
+		plan.Stages.I += fmt.Sprintf(" CREATE TABLE %s (i INT64, m INT64);", t)
+		plan.Stages.X = append(plan.Stages.X, fmt.Sprintf("INSERT INTO %s SELECT DISTINCT CAST(inode AS INT64), CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH '%s';", t, m))
+		plan.Stages.E += fmt.Sprintf(" DELETE FROM %s;", t)
+	}
+	plan.External = p.External
+	p.matches = nil
+	return plan, nil
+}
+
+func (p *Planner) builder(b BuilderPayload) (Plan, error) {
 	limit := num(clampOr(b.Limit, 50, 1, MaxRows))
 	var filters []BuilderFilter
 	if len(b.Filters) > 0 && b.Filters[0] == '[' {

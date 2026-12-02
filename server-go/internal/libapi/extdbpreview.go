@@ -12,6 +12,10 @@ package libapi
 // searchable with nothing read again. With the preview off, a library
 // with no record is written exactly as before (extdb.LegacyPrefix).
 //
+// A library built on another system is written so there, by its build or
+// by Write now, and keeps its record on that system and in its definition
+// (userlibs/extdb.go); the viewer's own are listed here too.
+//
 // A folder library (the main library, a folder built here, a copy) has
 // its text and vectors in its own index tables already (words, gchunks,
 // gvec); they are exported to the common schema after each change to its
@@ -23,6 +27,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,6 +39,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
 // ExtdbIssue is the preview's tracking issue.
@@ -282,7 +288,7 @@ func (b *builds) extRun(id string) {
 
 // fsidFolder is a file system id as a spread tree folder name.
 func fsidFolder(fsid string) string {
-	return BucketFsid("", fsid)
+	return extdb.FsidFolder(fsid)
 }
 
 // routeOf is a file's asset_route by its kind.
@@ -367,8 +373,9 @@ func (b *builds) extWriteBucket(l extLib) error {
 type extdbLibrary struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	// Kind is folder or bucket.
+	// Kind is folder, bucket, or remote (built on another system, Host).
 	Kind string `json:"kind"`
+	Host string `json:"host,omitempty"`
 	// Index is its GUFI index (gufi_query's tree), Spread its spread
 	// tree's top, ExtTree the ext prefix's folder of it, and Artifact the
 	// file its records are kept in.
@@ -384,7 +391,10 @@ type extdbLibrary struct {
 	Shards    int    `json:"shards"`
 	Vectors   int    `json:"vectors"`
 	Writing   bool   `json:"writing"`
-	Error     string `json:"error,omitempty"`
+	// Building: a library on another system being built, whose build
+	// writes its format.
+	Building bool   `json:"building,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // extdbStatus is GET /api/extdb: where each library's GUFI index and
@@ -412,6 +422,18 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		}
 		libs = append(libs, e)
 	}
+	for _, x := range userlibs.Of(s.a).ExtRemotes(r) {
+		e := extdbLibrary{ID: x.ID, Label: x.Label, Kind: "remote", Host: x.Host, Index: x.Index, Spread: path.Join(x.Dir, "spread"),
+			ExtTree: path.Join(x.Dir, "spread", extdb.Prefix), Artifact: path.Join(x.Dir, extdb.ArtifactFile), Format: extdb.LegacyPrefix,
+			Writing: x.Writing, Building: x.Building}
+		if x.Ext != nil {
+			if x.Ext.Format == extdb.Prefix {
+				e.Format, e.Fsid, e.WrittenAt, e.Files, e.Shards, e.Vectors = x.Ext.Format, x.Ext.Fsid, x.Ext.WrittenAt, x.Ext.Files, x.Ext.Shards, x.Ext.Vectors
+			}
+			e.Error = x.Ext.Why
+		}
+		libs = append(libs, e)
+	}
 	return writeJSON(w, map[string]any{
 		"preview":   b.extPreview(),
 		"gufiBin":   s.a.Cfg.GufiBin,
@@ -431,6 +453,14 @@ func (s *Service) extdbWrite(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	l, ok := b.extLibrary(id)
 	if !ok {
+		// One of the viewer's libraries built on another system: written
+		// there, as them.
+		if u := userlibs.Of(s.a); u.HasExtRemote(r, id) {
+			if err := u.ConvertRemote(r, id); err != nil {
+				return err
+			}
+			return writeJSON(w, map[string]any{"writing": true})
+		}
 		return apierr.New(404, "no library %s is written here", id)
 	}
 	if !b.extOn(id) {

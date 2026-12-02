@@ -41,6 +41,11 @@ const (
 	extModels = "%all-MiniLM-L6-v2"
 	dirSQL    = "(SELECT rpath(sname, sroll) FROM vrsummary WHERE isroot = 1)"
 	entrySQL  = "JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime"
+	// commonSQL joins GUFI's common schema's ext_vectors (source "ext": a
+	// library written in GUFI's format, docs/EXTDB-PREVIEW.md) to its
+	// entries; its 384 native floats are the first of the 4096 stored.
+	commonSQL = "JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime"
+	commonVec = "x.vector_native_dimensions = 384"
 )
 
 var (
@@ -91,7 +96,10 @@ func CountStages(external *string) []string {
 	if external != nil {
 		st = append(st, "--external-copy", *external,
 			"INSERT INTO t SELECT 'e', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors_by_file x "+entrySQL+" "+
-				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;")
+				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;",
+			"--external-copy", *external,
+			"INSERT INTO t SELECT 'x', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors x "+commonSQL+" "+
+				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND "+commonVec+" GROUP BY x.vector_model_name;")
 	}
 	return append(st,
 		"-E", "INSERT INTO t SELECT 's', (SELECT model FROM gvecmodel LIMIT 1), count(DISTINCT g.fname), count(*), total(g.cid * (unicode(g.h) % 89 + 1)) "+
@@ -114,7 +122,17 @@ func FetchStages(model, source string, below, textBelow int64, external *string)
 			"FROM acc WHERE rn = c;"
 	}
 	st := []string{"-I", "CREATE TABLE t (" + cols + ");", "-K", "CREATE TABLE agg (" + cols + ");"}
-	if source == "external" {
+	if source == "ext" {
+		if external == nil {
+			return nil, apierr.New(409, "external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)")
+		}
+		st = append(st, "--external-copy", *external,
+			"INSERT INTO t WITH RECURSIVE ch AS (SELECT e.inode AS i, "+
+				"row_number() OVER (PARTITION BY e.inode ORDER BY x.chunk_id) AS rn, count(*) OVER (PARTITION BY e.inode) AS c, substr(x.embedding, 1, 1536) AS e, "+hashSQL("e.inode")+" AS h, "+
+				"rpath(e.sname, e.sroll)||'/'||e.name AS p, x.chunk_content AS x FROM extdb.ext_vectors x "+commonSQL+" "+
+				"WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" AND "+hashSQL("e.inode")+" < "+strconv.FormatInt(below, 10)+"), "+fold("i"),
+			"-E", "SELECT 1 WHERE 0;")
+	} else if source == "external" {
 		if external == nil {
 			return nil, apierr.New(409, "external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)")
 		}
@@ -139,7 +157,15 @@ func NeighborStages(model, source, queryHex string, k int, external *string) ([]
 	keep := 4 * (k + 4)
 	trim := fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM t ORDER BY d LIMIT -1 OFFSET %d);", keep)
 	st := []string{"-I", "CREATE TABLE q (qe BLOB); INSERT INTO q VALUES (X'" + queryHex + "'); CREATE TABLE t (p TEXT, d REAL);", "-K", "CREATE TABLE agg (p TEXT, d REAL);"}
-	if source == "external" {
+	if source == "ext" {
+		if external == nil {
+			return nil, apierr.New(409, "external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)")
+		}
+		st = append(st, "--external-copy", *external,
+			"INSERT INTO t SELECT rpath(e.sname, e.sroll)||'/'||e.name, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), (SELECT qe FROM q))) "+
+				"FROM extdb.ext_vectors x "+commonSQL+" WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" ORDER BY 2 LIMIT "+strconv.Itoa(k+4)+";",
+			"-E", trim)
+	} else if source == "external" {
 		if external == nil {
 			return nil, apierr.New(409, "external databases are not read here (STUDIO_EXTERNAL_DB_PATTERN is empty)")
 		}
@@ -257,8 +283,11 @@ func (m *Module) countRemoteVectors(ctx context.Context, root string) ([]ModelCo
 	var models []ModelCount
 	for _, f := range rowsOf(r.stdout, 5) {
 		src := "studio"
-		if f[0] == "e" {
+		switch f[0] {
+		case "e":
 			src = "external"
+		case "x":
+			src = "ext"
 		}
 		mc := ModelCount{Model: f[1], Source: src, Files: int64(numOr0(f[2])), Chunks: int64(numOr0(f[3])), Digest: int64(jsRound(numOr0(f[4])))}
 		if mc.Model != "" && mc.Files > 0 {

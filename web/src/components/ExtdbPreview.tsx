@@ -11,7 +11,9 @@ export const EXTDB_ISSUE_URL = 'https://github.com/parallelworks/activate-studio
 export interface ExtdbLibrary {
   id: string
   label: string
-  kind: 'folder' | 'bucket'
+  /** remote: built on another system (host), and written there. */
+  kind: 'folder' | 'bucket' | 'remote'
+  host?: string
   /** Its GUFI index (the tree gufi_query and gufi_vt are pointed at). */
   index: string
   /** Its spread tree's top, and the ext tree under it. */
@@ -27,6 +29,8 @@ export interface ExtdbLibrary {
   /** Shards given ext_vectors. */
   vectors?: number
   writing: boolean
+  /** A library on another system being built: its build writes the format. */
+  building?: boolean
   error?: string
 }
 
@@ -67,8 +71,9 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
 
   const load = () => extdbStatus().then(s => { setSt({ ...s, libraries: s.libraries ?? [] }); setError('') }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [saved])
-  // While a write waits or runs, look again every two seconds.
-  const busy = !!st?.libraries.some(l => l.writing)
+  // While a write waits or runs, or a build there writes, look again
+  // every two seconds.
+  const busy = !!st?.libraries.some(l => l.writing || l.building)
   useEffect(() => {
     if (!busy) return
     const t = setInterval(() => void load(), 2000)
@@ -98,7 +103,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
         Writes each library's text into external databases in the common schema GUFI is adopting, so GUFI's own
         tools (<code>gufi_query</code> and <code>gufi_vt</code> with <code>--external-copy ext</code>) can search it. A
         library is converted after its next index update, or with Write now, from what its index already holds: no
-        file is read again, and its older <code>studio_*</code> databases are removed. Turning this off stops
+        file is read again, and its older <code>studio_*</code> databases are removed. A library built on another
+        system is written there, as you, and then keeps its text and vectors in GUFI's format alone. Turning this off stops
         converting libraries, and those already converted stay in the new format and stay searchable. Vectors for
         search by meaning are written with the text, so Write now on a large bucket library takes a while. The schema
         is not released yet, so a later Studio may rewrite these files.{' '}
@@ -115,14 +121,20 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
       {saved && st && (
         <div className="extdb-libraries">
           {st.libraries.length === 0 && <p className="muted">No library is indexed here yet.</p>}
-          {st.libraries.map(l => (
+          {st.libraries.map(l => {
+            const on = l.kind === 'remote' && l.host ? ` on ${l.host}` : ''
+            // A library on another system in GUFI's format is written again
+            // by its next build there, not by Write now.
+            const done = l.kind === 'remote' && l.format === 'ext'
+            return (
             <div key={l.id} className="extdb-library" data-testid={`extdb-${l.id}`}>
               <div className="extdb-head">
                 <strong>{l.label}</strong>
+                {on && <span className="muted">{on.trim()}</span>}
                 <StatusLabel variant={l.error ? 'warning' : l.format === 'ext' ? 'success' : 'muted'}>
-                  {l.writing ? 'Writing…' : l.format === 'ext' ? 'GUFI format' : "Studio's own format"}
+                  {l.writing ? 'Writing…' : l.building ? 'Building…' : l.format === 'ext' ? 'GUFI format' : "Studio's own format"}
                 </StatusLabel>
-                <Button size="sm" variant="secondary" onClick={() => void write(l.id)} loading={asked[l.id]} disabled={l.writing || asked[l.id]}>Write now</Button>
+                <Button size="sm" variant="secondary" onClick={() => void write(l.id)} loading={asked[l.id]} disabled={l.writing || l.building || asked[l.id] || done}>Write now</Button>
               </div>
               <PathRow label="GUFI index" path={l.index} />
               <PathRow label="ext spread tree" path={l.extTree} />
@@ -135,7 +147,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
               )}
               {l.error && <p className="muted extdb-facts">{l.error}</p>}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
       {!saved && converted.length > 0 && (

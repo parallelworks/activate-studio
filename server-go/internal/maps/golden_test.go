@@ -37,9 +37,11 @@ const q = '` + hex + `'
 console.log(JSON.stringify({
   count: [R.countStages(null), R.countStages('/ext/*.db')],
   fetch: [R.fetchStages({ model: 'minilm-l6-mean-int8', source: 'studio' }, 2147483648, 1000, null),
-    R.fetchStages({ model: "it's", source: 'external' }, 12345, 678, '/ext/*.db')],
+    R.fetchStages({ model: "it's", source: 'external' }, 12345, 678, '/ext/*.db'),
+    R.fetchStages({ model: 'sentence-transformers/all-MiniLM-L6-v2', source: 'ext' }, 999, 99, '/ext/*.db')],
   near: [R.neighborStages({ model: 'minilm-l6-mean-int8', source: 'studio' }, q, 4, null),
-    R.neighborStages({ model: 'm', source: 'external' }, q, 7, '/ext/*.db')],
+    R.neighborStages({ model: 'm', source: 'external' }, q, 7, '/ext/*.db'),
+    R.neighborStages({ model: 'm', source: 'ext' }, q, 5, '/ext/*.db')],
   hash: [0, 1, 5000, 123456789, 2 ** 40 + 3].map(R.fileHash),
   deq: [Array.from(R.dequantize('00017F80FF', 1)), Array.from(R.dequantize(q.slice(0, 16), 0.8))],
 }))`
@@ -66,12 +68,14 @@ console.log(JSON.stringify({
 	if err != nil {
 		t.Fatal(err)
 	}
+	f3, _ := FetchStages("sentence-transformers/all-MiniLM-L6-v2", "ext", 999, 99, &ext)
 	n1, _ := NeighborStages("minilm-l6-mean-int8", "studio", hex, 4, nil)
 	n2, _ := NeighborStages("m", "external", hex, 7, &ext)
+	n3, _ := NeighborStages("m", "ext", hex, 5, &ext)
 	got := map[string]any{
 		"count": [][]string{CountStages(nil), CountStages(&ext)},
-		"fetch": [][]string{f1, f2},
-		"near":  [][]string{n1, n2},
+		"fetch": [][]string{f1, f2, f3},
+		"near":  [][]string{n1, n2, n3},
 	}
 	for name, w := range map[string][][]string{"count": want.Count, "fetch": want.Fetch, "near": want.Near} {
 		g := got[name].([][]string)

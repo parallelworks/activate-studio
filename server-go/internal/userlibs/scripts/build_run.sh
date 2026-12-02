@@ -1,4 +1,4 @@
-s=$1 bin=$2 src=$3 idx=$4 threads=$5 tools=$6 model=$7 create=$8 meaning=${9:-} text=${10:-} onnx=${11:-} reads=${12:-} embeds=${13:-} depth=${14:-}
+s=$1 bin=$2 src=$3 idx=$4 threads=$5 tools=$6 model=$7 create=$8 meaning=${9:-} text=${10:-} onnx=${11:-} reads=${12:-} embeds=${13:-} depth=${14:-} ext=${15:-} extvec=${16:-} fsid=${17:-}
 uname -n > "$s/host" 2>/dev/null
 echo $$ > "$s/pid"
 phase() { printf '%s\n' "$1" > "$s/phase"; }
@@ -17,9 +17,6 @@ src=$(cd "$src" && pwd -P) || fail "$src cannot be read."
 mkdir -p "$idx" || fail "$idx could not be created."
 idx=$(cd "$idx" && pwd -P)
 base=${src##*/}; tree="$idx/$base"; stage="$idx/.build"
-# rm -rf, opening the folders first where one keeps it out: an index of a
-# folder its owner may not write has index folders of that mode.
-rmtree() { [ -e "$1" ] || return 0; rm -rf "$1" 2>/dev/null && return 0; chmod u+rwx "$(dirname "$1")" 2>/dev/null; chmod -R u+rwx "$1" 2>/dev/null; rm -rf "$1"; }
 rmtree "$stage"
 phase index
 dir2index() { "$bin/gufi_dir2index" -n "$threads" -x "$src" "$stage" > "$s/dir2index.log" 2>&1 || fail "gufi_dir2index failed: $(tail -n 3 "$s/dir2index.log" | tr '\n' ' ')"; }
@@ -58,20 +55,6 @@ find "$new" -mindepth 1 -type d \( -name '.studio-upload-*' -o -name '.studio-tr
 # its copy.
 g="$HOME/.activate-studio/go/$tools"
 helper="$g/studio-remote"
-# kitready DIR CHECKER LOG: DIR whole, from DIR.files.
-kitready() {
-  [ -f "$1/ok" ] && return 0
-  while [ -f "$1.sending" ] && [ -n "$(find "$1.sending" -mmin -10 2>/dev/null)" ]; do sleep 1; done
-  t="$1.tmp-$$"; rmtree "$t"
-  if [ -f "$1.files/SHA256SUMS" ] && mkdir -p "$t" && cp "$1.files"/* "$t"/ 2>"$3" && { [ ! -f "$t/studio-remote" ] || chmod 755 "$t/studio-remote"; } &&
-    "$2" verify "$t" $(awk '{ print $2 "=" $1 }' "$t/SHA256SUMS") >> "$3" 2>&1; then
-    : > "$t/ok"
-    [ -e "$1" ] || mv "$t" "$1"
-    [ -f "$1/ok" ] && rmtree "$1.files"
-  fi
-  rmtree "$t"
-  [ -f "$1/ok" ]
-}
 toolsready() { kitready "$g" "$g.tmp-$$/studio-remote" "$s/tools.log"; }
 e="$HOME/.activate-studio/embed/$onnx"
 onnxready() { kitready "$e" "$helper" "$s/onnx.log"; }
@@ -101,6 +84,33 @@ if [ "$reads" = 1 ] && [ -z "$textwhy" ]; then
   # The Studio searches the text with gufi_query, whose SQLite must read it.
   if [ "$fulltext" = true ]; then "$bin/gufi_query" -n 1 --max-level 0 -E 'SELECT count(*) FROM words;' "$new" >/dev/null 2>&1 || { fulltext=false; textwhy="gufi_query on this system cannot read the text tables"; }; fi
 fi
+# What the index holds, whatever the passes reported, counted before its
+# text and vectors may move out of its db.db files. A folder without the
+# table answers nothing.
+sumq() { "$bin/gufi_query" -n "$threads" -E "$1" "$new" 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'; }
+pdfwords=$(sumq "SELECT count(*) FROM words WHERE lower(fname) LIKE '%.pdf';")
+pdfvectors=$(sumq "SELECT count(DISTINCT g.fname) FROM gchunks g JOIN gvec_rowids v ON v.rowid = g.cid WHERE lower(g.fname) LIKE '%.pdf';")
+vectorrows=$(sumq 'SELECT count(*) FROM gvec_rowids;')
+# GUFI's common external database schema (docs/EXTDB-PREVIEW.md), where the
+# Studio asks for it or the library was written so before: the text, and
+# with extvec the vectors, move from the Studio's tables in each db.db to
+# shards beside it, with the spread tree and record in $idx/.extdb. Where
+# that cannot be done here, the index keeps the Studio's tables and the
+# manifest says why in one line.
+extwhy= extdone=
+rm -f "$s/extdb.json"
+if [ "$ext" = 1 ] || grep -q '"format": *"ext"' "$idx/.extdb/extdb.json" 2>/dev/null; then
+  if [ "$reads" != 1 ]; then extdone='{"format": "ext", "files": 0, "shards": 0, "vectors": 0, "chunks": 0, "dropped": 0}'
+  elif [ "$fulltext" != true ]; then extwhy="there is no text to write"
+  elif [ -z "$tools" ]; then extwhy="the Studio has no helper for this system ($(uname -s) $(uname -m))"
+  elif ! toolsready; then extwhy="the Studio's helper could not be installed: $(tail -n 1 "$s/tools.log" 2>/dev/null)"
+  else
+    phase extdb
+    # shellcheck disable=SC2086
+    "$helper" extdb --index "$new" --dir "$idx/.extdb" --source "$src" ${fsid:+--fsid "$fsid"} --gufi-bin "$bin" ${extvec:+--vectors} --report "$s/extdb.json" > "$s/extdb.log" 2>&1 || extwhy=$(tail -n 1 "$s/extdb.log")
+  fi
+  [ -n "$extwhy" ] && [ ! -s "$s/extdb.json" ] && extdone=$(printf '{"format": "studio", "why": %s}' "$(json "$extwhy")")
+fi
 # The Studio's own AGENTS.md files are not the library's: the text pass
 # takes them out, and this does where there is none.
 if [ "$reads" != 1 ] && [ -n "$tools" ] && [ -f "$g/ok" ]; then "$helper" leaveout --kb-root "$src" --index "$new" >> "$s/dir2index.log" 2>&1; fi
@@ -121,20 +131,13 @@ c=$("$bin/gufi_query" -n "$threads" -d '|' -a 1 -I 'CREATE TABLE t (d INT64, f I
 dirs=${c%%|*}; files=${c##*|}
 case "$dirs" in ''|*[!0-9]*) dirs=0 ;; esac
 case "$files" in ''|*[!0-9]*) files=0 ;; esac
-# What the index itself holds, whatever the passes reported. A folder
-# without the table answers nothing.
-sumq() { "$bin/gufi_query" -n "$threads" -E "$1" "$tree" 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'; }
-pdfwords=$(sumq "SELECT count(*) FROM words WHERE lower(fname) LIKE '%.pdf';")
-pdfvectors=$(sumq "SELECT count(DISTINCT g.fname) FROM gchunks g JOIN gvec_rowids v ON v.rowid = g.cid WHERE lower(g.fname) LIKE '%.pdf';")
-vectorrows=$(sumq 'SELECT count(*) FROM gvec_rowids;')
-report() { if [ -s "$1" ]; then cat "$1"; else printf null; fi; }
-json() { printf '"%s"' "$(printf '%s' "$1" | tr '\n\t' '  ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
+report() { if [ -s "$1" ]; then cat "$1"; elif [ -n "$2" ]; then printf '%s' "$2"; else printf null; fi; }
 {
   printf '{\n  "version": 1,\n  "source": %s,\n  "index": %s,\n  "indexDir": %s,\n' "$(json "$src")" "$(json "$tree")" "$(json "$idx")"
   printf '  "builtAt": %s,\n  "gufiBin": %s,\n' "$(json "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" "$(json "$bin")"
   printf '  "directories": %s,\n  "files": %s,\n  "fullText": %s,\n  "vectors": %s,\n' "$dirs" "$files" "$fulltext" "$vectors"
   printf '  "depth": %s,\n  "pdfWords": %s,\n  "pdfVectors": %s,\n  "vectorRows": %s,\n' "$(json "$depth")" "$pdfwords" "$pdfvectors" "$vectorrows"
-  printf '  "textWhy": %s,\n  "vectorsWhy": %s,\n  "text": %s,\n  "embed": %s\n}\n' "$(json "$textwhy")" "$(json "$vecwhy")" "$(report "$s/text.json")" "$(report "$s/embed.json")"
+  printf '  "textWhy": %s,\n  "vectorsWhy": %s,\n  "text": %s,\n  "embed": %s,\n  "extdb": %s\n}\n' "$(json "$textwhy")" "$(json "$vecwhy")" "$(report "$s/text.json")" "$(report "$s/embed.json")" "$(report "$s/extdb.json" "$extdone")"
 } > "$idx/.studio-index.json.tmp" && mv "$idx/.studio-index.json.tmp" "$idx/.studio-index.json"
 phase done
 exit 0

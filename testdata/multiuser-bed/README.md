@@ -11,6 +11,7 @@ testdata/multiuser-bed/run.sh v1.215                  # a release's Linux build,
 testdata/multiuser-bed/run.sh path/to/activate-studio # an unpacked build
 SERVER=studio-server testdata/multiuser-bed/run.sh v1.215   # that build with a server built from this tree
 SERVER=studio-server WEB=web/dist testdata/multiuser-bed/run.sh v1.215   # and the web build from this tree
+SERVER=studio-server WEB=web/dist REMOTE=remote testdata/multiuser-bed/run.sh v1.215   # and the helpers a build on another machine runs
 SET=fast testdata/multiuser-bed/run.sh v1.215         # the scenarios pull requests run
 testdata/multiuser-bed/run.sh v1.215 tools-paste      # some scenarios only (setup always runs)
 WALK=1 PLAYWRIGHT_DIR=dir testdata/multiuser-bed/run.sh v1.215   # and the browser walk
@@ -18,7 +19,7 @@ WALK=1 PLAYWRIGHT_DIR=dir testdata/multiuser-bed/run.sh v1.215   # and the brows
 
 It needs Docker, Go (to build the stand-in), Python 3, OpenSSL and, for a release, `gh`. It uses the images `ubuntu:24.04` (built into `studio-mubed:1`) and `rockylinux:8`, pulled if missing (`PULL=never` to refuse). The walk needs Node and a folder whose `node_modules` holds Playwright with its WebKit and Chromium; the repository does not depend on it, and `walk-deps` holds the version CI installs (`pnpm install --frozen-lockfile` in a copy of it outside the workspace). The Studio listens on 127.0.0.1:7945 (`PORT`). The containers, network and volume are named `mubed-*` (`BED`) and removed afterwards unless `KEEP=1`; `BED=mubed testdata/multiuser-bed/run.sh --down` removes a kept bed. The scenarios take about a minute and a half, the walk about two more. The exit status is 0 only when no check failed.
 
-To build a server for `SERVER`: `cd server-go && CGO_ENABLED=0 go build -trimpath -o /tmp/studio-server ./cmd/studio-server`.
+To build a server for `SERVER`: `cd server-go && CGO_ENABLED=0 go build -trimpath -o /tmp/studio-server ./cmd/studio-server`. For `REMOTE`: `cd server-go && CGO_ENABLED=0 go build -trimpath -o /tmp/remote/linux-amd64/ ./cmd/studio-remote ./cmd/studio-write`.
 
 ## What is in it
 
@@ -68,13 +69,14 @@ Each scenario runs as the people it names, after `setup` (keys, MCP access, ever
 | tools-call | yes | a Studio tool called from a chat on teamcluster, from a session on ada-box, and from oldbox behind a client-certificate proxy |
 | tools-old-curl | yes | bob (tcsh) with an old curl (a stand-in for an Anaconda curl on OpenSSL 1.0.2 that fails every handshake) first on the PATH from his `.cshrc`: the paste adds the tools and a Studio tool answers through the shim his own pw code daemon runs, with /usr/bin/curl; behind a client-certificate proxy both name /usr/bin/curl, its TLS library and the curl passed over |
 | libraries | no | everyone finds the shared library's file; ada's My library, which only she finds; a folder shared with bob, found by him and not eve, then taken back |
+| extdb-remote | yes | with the GUFI common external database preview off, olivia (bash) and bob (tcsh) build libraries on teamcluster in the Studio's format; on, olivia's Write now (with a tcsh login) converts hers there, as her, from what its index holds; bob's rebuild and a new library of each are written in GUFI's format; off again, their rebuilds stay in it. Each is found by its words once, with shards beside its db.db files and none of the Studio's tables, and nothing used sudo |
 | together | yes | ada, bob, cy and dan send at once: each is answered as themselves, each session ran as its person, in a home only they can open |
 
 A check that main does not pass yet carries a mark naming the work that makes it pass: it is reported XFAIL while it fails and XPASS, which fails the run, once it passes, so the change that fixes it removes the mark. The walk reports its checks the same way.
 
 ## In CI
 
-`.github/workflows/multiuser-bed.yml` runs the fast scenarios on pull requests that change the server's pw code, chat, auth, platform, remote, libraries or user libraries code, the stand-ins, the bed, or the web code that shows these states, against the latest release's Linux build with the server and web built from the pull request. Every night it runs all of them on main. It is not a required check.
+`.github/workflows/multiuser-bed.yml` runs the fast scenarios on pull requests that change the server's pw code, chat, auth, platform, remote, libraries, user libraries, GUFI external database or remote helper code, the stand-ins, the bed, or the web code that shows these states, against the latest release's Linux build with the server, web app and remote helpers built from the pull request. Every night it runs all of them on main. It is not a required check.
 
 ## What it cannot do
 

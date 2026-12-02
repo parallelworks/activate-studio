@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,7 +230,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
-	if refine == nil && len(libs) > 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	// The gufi_vt setting reads the Studio's own tables alone: a library
+	// whose text is in GUFI's external databases alone is searched by the
+	// walk, which reads them.
+	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool { return l.ExtText })
+	if refine == nil && len(libs) > 1 && !extOnly && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -258,8 +263,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// where a library's vectors are only in its external databases
 	// (ext_vectors), whose folders have no gvec to read.
 	ownVec := func(l libraries.Library) bool {
-		return !(l.Caps.ExtVectors && !l.Primary && e.Reg.Lacks(l, "vectors"))
+		return !l.ExtVectorsOnly && !(l.Caps.ExtVectors && !l.Primary && e.Reg.Lacks(l, "vectors"))
 	}
+	// ownWords: likewise the Studio's own words table, except where a
+	// library's text is only in its external databases (ext_bm25).
+	ownWords := func(l libraries.Library) bool { return !l.ExtText }
 	external := ExternalPattern()
 	var vectors []gufi.QueryVector
 	if o.Semantic && phrase != "" {
@@ -318,7 +326,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		key := "one\x00" + l.ID
 		if shared {
-			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v", host, words, vec, ownVec(l))
+			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v\x00%v", host, words, vec, ownVec(l), ownWords(l))
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
@@ -365,7 +373,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words, vec && ownVec(members[0])), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0])), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.

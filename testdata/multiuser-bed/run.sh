@@ -12,6 +12,8 @@
 # Environment:
 #   SERVER=FILE   a studio-server to run in place of the payload's
 #   WEB=DIR       a web build (web/dist) to serve in place of the payload's
+#   REMOTE=DIR    the helpers a build on another machine runs, in place of
+#                 the payload's app/bin/remote (DIR/linux-amd64/studio-remote)
 #   SET=fast|all  the scenarios to run when none are named (default all)
 #   PORT          the Studio's port on 127.0.0.1 (default 7945)
 #   BED           the name prefix of the containers, network and volume
@@ -24,6 +26,7 @@
 #   RETRY_SCALE   pw code's retry waits, as a share of its own (default 0.02)
 #   PULL          docker's --pull for rockylinux:8 (default missing)
 #   RESULTS=FILE  the scenarios' results as JSON
+#   ADMIN_SHELL   olivia's login shell in extdb-remote: tcsh (default) or bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -84,6 +87,7 @@ docker run --rm -v "$BED-run:/run/bed" -v "$work/run:/src:ro" studio-mubed:1 \
 mounts=(-v "$payload:/opt/studio:ro" -v "$work/stand:/opt/stand:ro" -v "$BED-run:/run/bed")
 studio_mounts=("${mounts[@]}")
 [ -n "${SERVER:-}" ] && studio_mounts+=(-v "$(cd "$(dirname "$SERVER")" && pwd)/$(basename "$SERVER"):/opt/studio/app/bin/studio-server:ro")
+[ -n "${REMOTE:-}" ] && studio_mounts+=(-v "$(cd "$REMOTE" && pwd):/opt/studio/app/bin/remote:ro")
 web_env=()
 if [ -n "${WEB:-}" ]; then studio_mounts+=(-v "$(cd "$WEB" && pwd):/opt/web:ro"); web_env=(-e STUDIO_WEB_DIST=/opt/web); fi
 scale="${RETRY_SCALE:-0.02}"
@@ -107,7 +111,7 @@ done
 echo "== up in $(( $(date +%s) - started ))s"
 
 status=0
-BED="$BED" STUDIO="http://127.0.0.1:$PORT" RUN="$work/run" STAND="$work/stand/pw-stand" SET="${SET:-all}" \
+BED="$BED" STUDIO="http://127.0.0.1:$PORT" RUN="$work/run" STAND="$work/stand/pw-stand" SET="${SET:-all}" ADMIN_SHELL="${ADMIN_SHELL:-tcsh}" \
   python3 -I "$here/scenarios.py" "$@" || status=$?
 if [ "${WALK:-0}" = 1 ]; then
   echo "== the browser walk"

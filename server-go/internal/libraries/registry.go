@@ -877,6 +877,10 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.Vectors == nil && d.Build == nil {
 			l.VectorsUnknown = true
 		}
+		if d.Ext.ExtText() {
+			l.ExtText, l.ExtVectorsOnly = true, d.Ext.ExtVectorsOnly()
+			l.Caps.ExtVectors = l.ExtVectorsOnly
+		}
 		// A person's space is theirs to write in, and so are a folder shared
 		// with them for writing and a library they built on one of their
 		// systems; every write runs as them (UserDef.WritableBy).

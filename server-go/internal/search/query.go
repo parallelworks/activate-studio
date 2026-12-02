@@ -68,6 +68,9 @@ type QueryCommand struct {
 
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
 	p := &gufi.Planner{IndexRoot: l.IndexRoot}
+	if ext := ExternalPattern(); l.ExtText && ext != nil {
+		p.ExtText, p.External = true, *ext
+	}
 	if l.Remote() {
 		t, err := e.Target(l.IndexRoot)
 		if err != nil {
@@ -285,7 +288,7 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 }
 
 func readsWords(plan gufi.Plan) bool {
-	for _, s := range []string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G} {
+	for _, s := range append([]string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G}, plan.Stages.X...) {
 		if wordsRe.MatchString(s) {
 			return true
 		}
