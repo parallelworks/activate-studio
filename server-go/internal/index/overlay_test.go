@@ -52,7 +52,7 @@ func statInode(t *testing.T, p string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := inodeOf(st)
+	n := inodeOf(p, st)
 	if n == 0 {
 		t.Skip("needs inodes")
 	}
