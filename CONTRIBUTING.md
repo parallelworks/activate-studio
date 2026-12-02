@@ -9,24 +9,24 @@ The README's quick start and [`docs/MACOS.md`](docs/MACOS.md) cover setup. The s
 ```
 pnpm install
 pnpm build
-pnpm start          # the Go server on http://localhost:4080, over knowledge-base/ beside the code
+pnpm start          # the Go server, http://localhost:4080, over knowledge-base/ beside the code
 ```
 
-Node 26 or newer, pnpm and Go 1.26 or newer are required: `pnpm start` builds the Go server in `server-go/` and runs it, as the apps do, and `pnpm start:node` runs the Node reference server. GUFI is needed only for the indexed search surfaces; everything else runs without it.
+Go (the version `server-go/go.mod` names), and Node 26 or newer with pnpm for the web client, are required. GUFI is needed only for the indexed search surfaces; everything else runs without it. `pnpm dev` serves the web client with hot reload and sends `/api` to the server on port 4080.
 
 ## Working in the repository
 
-This is a pnpm workspace: `server/` is the Fastify API and `web/` the React client. Add or upgrade a dependency with pnpm from the repository root, for example `pnpm --filter @activate-studio/web add <package>`, and commit `pnpm-lock.yaml` with it. Running `npm install` inside a package leaves the lockfile stale and CI, which installs with a frozen lockfile, will fail.
+The server is Go (`server-go/`, its own module); the web client is a pnpm workspace (`web/`). Add or upgrade a web dependency with pnpm from the repository root, for example `pnpm --filter @activate-studio/web add <package>`, and commit `pnpm-lock.yaml` with it. Running `npm install` inside a package leaves the lockfile stale and CI, which installs with a frozen lockfile, will fail.
 
 New dependency versions must be at least 24 hours old; the workspace enforces this.
 
 | Directory | Holds |
 |---|---|
-| `server/` | the Fastify server: knowledge base API, search, the assistant's tool loop, ingestion, indexing, queries, workflows, agents |
+| `server-go/` | the Go server: knowledge base API, search, the assistant's tool loop, ingestion, indexing, queries, workflows, agents |
 | `web/` | the React interface |
 | `indexer/` | the GUFI build, full re-indexing, and text, OCR, and image extraction |
-| `testdata/` | a synthetic corpus and the end-to-end extraction test |
-| `deploy/` | the ACTIVATE workflow, the bundle builder, and the container definition |
+| `testdata/` | a synthetic corpus, which the Go extraction tests read |
+| `deploy/` | the ACTIVATE workflow, the bundle builder, the container definition, and the desktop apps' builds and their tests (`deploy/test`) |
 | `docs/` | the user guide (`HELP.md`) and the other documents listed in the README |
 
 Architecture and design notes live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the multi-index design in [`docs/LIBRARIES.md`](docs/LIBRARIES.md).
@@ -34,12 +34,13 @@ Architecture and design notes live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 ## Tests
 
 ```
+cd server-go && go vet ./... && go test ./...
 pnpm test
 ```
 
-That builds the server and runs its suite (Node's test runner) and the web suite (Vitest). CI runs the same on Linux and macOS for every pull request. A change that alters behavior comes with a test that fails without it.
+The first runs the server's suite; the second the web suite (Vitest) and the build scripts' tests (`deploy/test`, Node's test runner). CI runs both on Linux and macOS for every pull request. A change that alters behavior comes with a test that fails without it.
 
-Server tests cannot reach the network: `server/test/setup.mjs`, loaded before each test file, makes any `fetch` to a non-loopback host fail. A test that needs a platform or GitHub answer replaces `globalThis.fetch` with a stub.
+A server test must not reach the network: one that needs a platform or GitHub answer serves it from an `httptest` server on loopback.
 
 ## Pull requests
 
@@ -55,7 +56,7 @@ Do not include hostnames, account codes, or names of the systems or organization
 
 ## The user guide
 
-`docs/HELP.md` is the user guide: the app's Help page shows it, and the assistant reads it to answer questions about the Studio. A change people will see updates it in the same pull request. The README is a short overview: a change touches it only when it adds or removes a part of the app (its table of parts), changes how to get started, or changes the direction it lists. Details go in the guide and the topic documents. Keep the guide short and task-first: what a part of the app is for and the few things people do there, in plain words. Details go in `docs/REFERENCE.md` or the topic documents under `docs/`, which the assistant also reads. Name settings exactly as the Settings page labels them. A new document under `docs/` goes in the README's documentation table and in the `STUDIO_DOCS` list in `server/src/chat/tools.ts`, so the assistant can read it.
+`docs/HELP.md` is the user guide: the app's Help page shows it, and the assistant reads it to answer questions about the Studio. A change people will see updates it in the same pull request. The README is a short overview: a change touches it only when it adds or removes a part of the app (its table of parts), changes how to get started, or changes the direction it lists. Details go in the guide and the topic documents. Keep the guide short and task-first: what a part of the app is for and the few things people do there, in plain words. Details go in `docs/REFERENCE.md` or the topic documents under `docs/`, which the assistant also reads. Name settings exactly as the Settings page labels them. A new document under `docs/` goes in the README's documentation table and in the `studioDocs` list in `server-go/internal/chat/toolroutes.go`, so the assistant can read it.
 
 ## Keeping up with the UI package
 

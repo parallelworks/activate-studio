@@ -324,7 +324,7 @@ full suite.
 brew install node pnpm go
 ```
 
-Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does (`pnpm start:node` runs the Node reference server).
+Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does.
 
 ### 2. Run it
 

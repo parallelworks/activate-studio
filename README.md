@@ -91,9 +91,10 @@ pnpm install && pnpm build
 indexer/setup_gufi.sh                      # once: builds the GUFI index engine (release 0.8.1)
 export KB_ROOT=/path/to/your/folder
 export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=<your key>
-indexer/reindex.sh                         # indexes the folder (later: Settings, Indexing, Libraries, Build index)
 pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
 ```
+
+Then build the index from Settings, Indexing, Libraries, Build index.
 
 Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
 
