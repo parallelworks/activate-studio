@@ -77,6 +77,7 @@ type Outcome struct {
 	Gufi    json.RawMessage        `json:"gufi,omitempty"`
 	Files   []conversations.File   `json:"files,omitempty"`
 	Listing *conversations.Listing `json:"listing,omitempty"`
+	Hits    *conversations.Hits    `json:"hits,omitempty"`
 	// cite is the files a pw code session may cite of the result, where they
 	// are not Files.
 	cite []conversations.File

@@ -15,7 +15,7 @@ import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ow
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
-import { rememberToolCommands, rememberToolListing } from './components/GufiCommands'
+import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
 let stoodIn = false
@@ -149,6 +149,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // by the call's id.
           if (payload.id && Array.isArray(payload.gufi)) rememberToolCommands(payload.id, payload.gufi)
           if (payload.id && Array.isArray(payload.listing?.entries)) rememberToolListing(payload.id, payload.listing)
+          if (payload.id && Array.isArray(payload.hits?.entries)) rememberToolHits(payload.id, payload.hits)
           handlers.onPart?.({
             type: 'tool_end',
             id: payload.id ?? payload.name,

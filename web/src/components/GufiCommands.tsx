@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { CopyCodeBlock, Disclosure, formatBytes } from '@parallelworks/ui'
 import { toolSummary, useChatConfig, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
 import { buildOpenHash } from '../nav'
+import { MODE_LABEL, findFor, foundBy, type HitKind } from '../foundBy'
 
 /** A GUFI command the server ran, as a shell takes it, and how it ended
  *  (gufiTrace.ts). */
@@ -24,7 +25,6 @@ export interface GufiCommand {
   stderrCut?: boolean
   /** Expected lines of error output: no text or vector table in a directory. */
   expected?: number
-  expectedExample?: string
 }
 
 /** Where a command runs, as the lines above it say. */
@@ -79,39 +79,24 @@ export function shownNote(commands: string[]): string | null {
 
 const lines = (n: number, what = 'line') => `${n} ${what}${n === 1 ? '' : 's'}`
 
-/** The toggle's words for a command's error output. */
+/** The toggle's words for a command's error output. The expected lines
+ *  ("no such table" in a folder without text or vectors, which a search
+ *  statement reads in every folder) are left out. */
 export function errorsLabel(c: GufiCommand): string | null {
-  if (c.stderr === undefined) return null
-  const other = c.stderr ? c.stderr.split('\n').length : 0
-  const expected = c.expected ?? 0
-  if (!other && !expected) return null
-  if (!other) return `Error output: ${lines(expected, 'expected line')}`
-  return `Error output: ${lines(other)}${expected ? `, ${expected} expected` : ''}`
+  if (!c.stderr) return null
+  return `Error output: ${lines(c.stderr.split('\n').length)}`
 }
 
-/** A command's error output: what it wrote as it came, and the expected
- *  "no such table" lines counted and named as expected. */
+/** A command's error output, as it came, less the expected lines. */
 function CommandErrors({ c }: { c: GufiCommand }): ReactElement | null {
   if (!ran(c)) return null
   if (c.stderr === undefined) return <div className="gufi-cmd-errors-none muted">Its error output is not kept.</div>
   const label = errorsLabel(c)
-  if (!label) return <div className="gufi-cmd-errors-none muted">No error output.</div>
+  if (!label) return <div className="gufi-cmd-errors-none muted">{c.expected ? 'No errors.' : 'No error output.'}</div>
   return (
     <Disclosure className="gufi-cmd-errors" summaryClassName="gufi-cmd-errors-summary" summary={label}>
-      {c.stderr && (
-        <>
-          {c.stderrCut && <p className="gufi-cmd-errors-note muted">Only the end of its error output is kept.</p>}
-          <pre className="gufi-stderr">{c.stderr}</pre>
-        </>
-      )}
-      {!!c.expected && (
-        <p className="gufi-cmd-errors-note muted">
-          {c.expected === 1 ? 'One line says' : `${c.expected} lines say`} &ldquo;no such table&rdquo; for the text or
-          vector tables. That is expected: the statement reads them in every directory, and directories without text
-          or vectors have none.
-          {c.expectedExample && <> For example: <code>{c.expectedExample}</code></>}
-        </p>
-      )}
+      {c.stderrCut && <p className="gufi-cmd-errors-note muted">Only the end of its error output is kept.</p>}
+      <pre className="gufi-stderr">{c.stderr}</pre>
     </Disclosure>
   )
 }
@@ -150,11 +135,23 @@ export interface FolderListing {
   entries: { path: string; dir?: true; size?: number }[]
 }
 
-// The commands a chat tool call ran and the folder it listed, as its result
-// arrived on the stream (adapter.ts); a stored conversation carries them on
-// the call itself.
+/** The files a search_kb call found (the server's SearchHits). */
+export interface SearchHits {
+  entries: {
+    path: string
+    /** Absent for the main folder. */
+    library?: string
+    kinds?: HitKind[]
+    snippet?: string
+  }[]
+}
+
+// The commands a chat tool call ran, the folder it listed and the files it
+// found, as its result arrived on the stream (adapter.ts); a stored
+// conversation carries them on the call itself.
 const streamed = new Map<string, GufiCommand[]>()
 const streamedListings = new Map<string, FolderListing>()
+const streamedHits = new Map<string, SearchHits>()
 
 function remember<T>(map: Map<string, T>, callId: string, value: T): void {
   map.set(callId, value)
@@ -164,6 +161,7 @@ function remember<T>(map: Map<string, T>, callId: string, value: T): void {
 
 export const rememberToolCommands = (callId: string, commands: GufiCommand[]): void => remember(streamed, callId, commands)
 export const rememberToolListing = (callId: string, listing: FolderListing): void => remember(streamedListings, callId, listing)
+export const rememberToolHits = (callId: string, hits: SearchHits): void => remember(streamedHits, callId, hits)
 
 /** A listed folder's entries: folders, then files that open in the viewer. */
 function ToolListing({ listing }: { listing: FolderListing }): ReactElement {
@@ -186,28 +184,67 @@ function ToolListing({ listing }: { listing: FolderListing }): ReactElement {
   )
 }
 
+/** The words a search call looked for, for the find bar of a file it
+ *  found by its words. */
+function searchedWords(args: string): string {
+  try {
+    const a = JSON.parse(args || '{}') as { query?: unknown; text?: unknown }
+    return String(a.query || a.text || '')
+  } catch {
+    return ''
+  }
+}
+
+/** What a search call found: each file, which opens in the viewer, how it
+ *  was found, its folder and the passage that matched. */
+function ToolHits({ hits, words }: { hits: SearchHits; words: string }): ReactElement {
+  return (
+    <ol className="gufi-hits">
+      {hits.entries.map(h => {
+        const cut = h.path.lastIndexOf('/')
+        const kinds = h.kinds ?? []
+        const q = findFor({ kinds }, words)
+        return (
+          <li key={`${h.library ?? ''}:${h.path}`}>
+            <a href={buildOpenHash({ kind: 'file', target: h.path, ...(q ? { q } : {}), ...(h.library ? { lib: h.library } : {}) })} title={h.path}>
+              {h.path.slice(cut + 1)}
+            </a>
+            {kinds.length > 0 && <span className="muted" title={foundBy({ kinds })}> · {kinds.map(k => MODE_LABEL[k] ?? k).join(', ')}</span>}
+            {(cut > 0 || h.library) && (
+              <div className="gufi-hit-where muted">{[h.library, cut > 0 ? h.path.slice(0, cut) : ''].filter(Boolean).join(': ')}</div>
+            )}
+            {h.snippet && <div className="gufi-hit-snippet">{h.snippet}</div>}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 /** The chat tools that run GUFI: their blocks show its commands. */
 export const GUFI_TOOLS = ['search_kb', 'query_corpus', 'list_kb_dir', 'read_kb_file']
 
 /**
  * Drawn in a GUFI tool's row when it is opened: its result summary, which
- * the row shows itself until then, the folder a listing call listed, and
- * the commands the call ran. The model
+ * the row shows itself until then, the folder a listing call listed, the
+ * files a search found, and the commands the call ran. The model
  * never sees the commands; the server sends them to the person who asked,
  * and only to them.
  */
 export function GufiToolCommands({ part }: ToolRendererProps): ReactElement | null {
   const { strings } = useChatConfig()
-  const stored = part as ToolCallPart & { gufi?: GufiCommand[]; listing?: FolderListing }
+  const stored = part as ToolCallPart & { gufi?: GufiCommand[]; listing?: FolderListing; hits?: SearchHits }
   const commands = stored.gufi ?? streamed.get(part.id)
   const listing = stored.listing ?? streamedListings.get(part.id)
+  const hits = stored.hits ?? streamedHits.get(part.id)
   const summary = part.status === 'running' ? strings.agentTranscript.running
     : part.status === 'ok' || part.status === 'error' ? toolSummary(part.name, part.args, part.result ?? '', part.status === 'error', { strings: strings.tools }) : ''
-  if (!summary && !commands?.length && !listing?.entries.length) return null
+  if (!summary && !commands?.length && !listing?.entries.length && !hits?.entries.length) return null
   return (
     <div className="gufi-tool">
       {summary && <span className="gufi-tool-summary">{summary}</span>}
       {listing && listing.entries.length > 0 && <ToolListing listing={listing} />}
+      {hits && hits.entries.length > 0 && <ToolHits hits={hits} words={searchedWords(part.args)} />}
       <GufiCommands commands={commands} />
     </div>
   )

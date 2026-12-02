@@ -229,7 +229,11 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for i, p := range rels {
 				files[i] = conversations.File{Path: p}
 			}
-			return &Outcome{Result: orStr(strings.Join(rels, "\n"), "No matches."), Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files)}, nil
+			found := make([]conversations.Hit, len(rels))
+			for i, p := range rels {
+				found[i] = conversations.Hit{Path: p}
+			}
+			return &Outcome{Result: orStr(strings.Join(rels, "\n"), "No matches."), Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files), Hits: rowHits(found)}, nil
 		})
 	}
 	return traced(r, func(c context.Context) (*Outcome, error) {
@@ -275,12 +279,14 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			hits = hits[:sliceEnd(len(hits), limit)]
 			var b strings.Builder
 			files := []conversations.File{}
+			found := []conversations.Hit{}
 			for i, h := range hits {
 				if i > 0 {
 					b.WriteString("\n")
 				}
 				b.WriteString("[library " + h.Library.ID + "] " + h.Path + "\n  " + orStr(h.Snippet, "(filename match)"))
 				files = append(files, fileIn(h.Path, h.Library.ID))
+				found = append(found, rowHit(h, h.Library.ID))
 			}
 			result := "No matches."
 			if len(hits) > 0 {
@@ -290,7 +296,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			if len(libs) == 1 {
 				noun = "library"
 			}
-			return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits in " + strconv.Itoa(len(libs)) + " " + noun, Files: citedFiles(files)}, nil
+			return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits in " + strconv.Itoa(len(libs)) + " " + noun, Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
 		// The conversation's label scope holds whatever the model asked
 		// for; the model's tags narrow it only within the scope.
@@ -318,6 +324,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		hits := eng.Annotate(c, scoped, filter)
 		var b strings.Builder
 		files := []conversations.File{}
+		found := []conversations.Hit{}
 		for i, h := range hits {
 			if i > 0 {
 				b.WriteString("\n")
@@ -328,13 +335,38 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			}
 			b.WriteString("\n  " + orStr(h.Snippet, "(filename match)"))
 			files = append(files, fileIn(h.Path, libs[0].ID))
+			found = append(found, rowHit(h, libs[0].ID))
 		}
 		result := "No matches."
 		if len(hits) > 0 {
 			result = b.String()
 		}
-		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files)}, nil
+		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
+}
+
+// rowHit is a hit as the call's row shows it: its snippet on one line,
+// cut to HitSnippetMax characters.
+func rowHit(h search.ScopedHit, library string) conversations.Hit {
+	if library == libraries.PrimaryID {
+		library = ""
+	}
+	snippet := strings.Join(strings.Fields(h.Snippet), " ")
+	if r := []rune(snippet); len(r) > conversations.HitSnippetMax {
+		snippet = string(r[:conversations.HitSnippetMax]) + "…"
+	}
+	kinds := h.Kinds
+	if len(kinds) == 0 && h.Mode != "" {
+		kinds = []string{h.Mode}
+	}
+	return conversations.Hit{Path: h.Path, Library: library, Kinds: kinds, Snippet: snippet}
+}
+
+func rowHits(found []conversations.Hit) *conversations.Hits {
+	if len(found) == 0 {
+		return nil
+	}
+	return &conversations.Hits{Entries: found}
 }
 
 func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {

@@ -16,6 +16,8 @@ process.env.INDEX_BASE = path.join(dir, 'ix')
 process.env.OPENAI_BASE_URL = 'http://127.0.0.1:9/v1'
 process.env.OPENAI_API_KEY = 'local-server-key'
 process.env.PW_CREDENTIALS_DIR = path.join(dir, 'no-pw-sign-in')
+// No GUFI, as in CI: search is the grep over the main folder.
+process.env.GUFI_BIN = path.join(dir, 'no-gufi')
 for (const k of ['PW_GATEWAY_URL', 'PW_API_KEY', 'AUTH_JWKS_URL', 'PW_CONTEXT', 'SIDECAR_MODEL_URL']) delete process.env[k]
 // A pw CLI that notes every call, which nothing here may make.
 const pwLog = path.join(dir, 'pw.log')
@@ -186,6 +188,18 @@ test('a long folder\'s listing keeps its first 200 entries and the count; the ma
   assert.equal('library' in part.listing, false)
   assert.deepEqual(part.listing.entries[0], { path: 'mail/2025-03/attachments', dir: true })
   assert.equal(toolResults(modelCalls.at(-1))[0].split('\n').length, 214, 'the model still gets every entry')
+})
+
+test('a search keeps the files it found on the call and streams them, for the call\'s row to show', async () => {
+  fs.writeFileSync(path.join(process.env.KB_ROOT, 'notes', '2025-03-04 pump service.md'), '# Pump service\n\nThe pump on line 2 was serviced on March 4.\n')
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `It was serviced on March 4.${filler}` } : { calls: [['search_kb', { query: 'serviced' }]] }
+  const r = await ask('When did the line 2 pump last get looked at?')
+  assert.match(toolResults(modelCalls.at(-1))[0], /notes\/2025-03-04 pump service\.md/)
+  const hits = { entries: [{ path: 'notes/2025-03-04 pump service.md' }] }
+  assert.deepEqual(r.events.find(e => e.event === 'tool' && e.data.phase === 'result').data.hits, hits)
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'search_kb')
+  assert.equal(part.result, '1 hits (grep fallback)')
+  assert.deepEqual(part.hits, hits)
 })
 
 test('one path read alone comes back as text with its source, and an unknown bracket is left as written', async () => {
