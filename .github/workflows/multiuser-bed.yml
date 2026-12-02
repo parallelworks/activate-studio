@@ -99,13 +99,14 @@ jobs:
           (cd server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/studio-server" ./cmd/studio-server)
           pnpm install --frozen-lockfile --filter @activate-studio/web...
           pnpm --filter @activate-studio/web build
-      # The walk's Playwright, outside the repository, which does not
-      # depend on it.
+      # The walk's Playwright, from its own lockfile, installed outside the
+      # workspace, which does not depend on it.
       - name: playwright
         run: |
-          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
-          echo '{"private":true}' > package.json
-          pnpm add playwright@1.62.1
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp testdata/multiuser-bed/walk-deps/package.json testdata/multiuser-bed/walk-deps/pnpm-lock.yaml "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw"
+          pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps ${ENGINES//,/ }
       - name: the latest release's Linux build
         env:
