@@ -5,10 +5,11 @@
 //	studio-remote text [enrich.py's arguments]
 //	studio-remote leaveout --kb-root DIR --index DIR   the Studio's own files out of an index with no text pass
 //	studio-remote embed [embed.py's arguments]   (ONNX Runtime from STUDIO_ORT_LIB)
+//	studio-remote extdb --index TREE --dir DIR --gufi-bin DIR ...   the index's text and vectors into GUFI's common external database schema
 //	studio-remote verify DIR NAME=SHA256 ...     files the Studio sent, by digest
 //
 // It is built without cgo for each platform the Studio builds on, and holds
-// only the text pass and the embedder.
+// only the text pass, the embedder and the conversion to GUFI's format.
 package main
 
 import (
@@ -31,7 +32,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: studio-remote version | text ... | leaveout ... | embed ... | verify DIR NAME=SHA256 ...")
+		fmt.Fprintln(stderr, "usage: studio-remote version | text ... | leaveout ... | embed ... | extdb ... | verify DIR NAME=SHA256 ...")
 		return 2
 	}
 	switch args[0] {
@@ -44,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return remotepass.LeaveOutMain(args[1:], stderr)
 	case "embed":
 		return embedcli.Main(args[1:], stdout, stderr)
+	case "extdb":
+		return remotepass.ExtdbMain(args[1:], stdout, stderr)
 	case "verify":
 		return verify(args[1:], stderr)
 	}

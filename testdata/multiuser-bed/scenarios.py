@@ -6,7 +6,8 @@ address behind TLS of some kind) and does what the person would: start a pw
 code chat and send a turn, reopen and continue it, continue a session from
 another machine, add the Studio's tools (Set up for me, and the paste
 command in a terminal there), call a tool from a session, search their own
-and a shared library, share a folder and take it back. Each check is that it
+and a shared library, share a folder and take it back, and build libraries
+on the shared machine in GUFI's common external database format. Each check is that it
 works, or that the person sees the plain message for that failure. A raw
 stream error, a hang, or nothing at all fails the check.
 
@@ -19,13 +20,15 @@ Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
 (the pw-stand binary), SET, RESULTS (a JSON file for the results).
 """
-import json, os, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import json, os, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
 BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
 RUN = os.environ.get("RUN", "")
 STAND = os.environ.get("STAND", "pw-stand")
 SET = os.environ.get("SET", "all")
+# olivia's login shell on teamcluster in extdb-remote: tcsh or bash.
+ADMIN_SHELL = os.environ.get("ADMIN_SHELL", "tcsh")
 HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
 KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006"}
 MODEL = "stand/model-a"
@@ -731,6 +734,174 @@ def libraries():
             check("ada: takes the share back", st2 in (200, 204), b2[:200])
     ok, st, b = found("bob", "proj-shared-7302")
     check("bob: no longer finds the shared file", not ok, b[:300])
+
+
+# ---- GUFI's common external database format, on the shared machine ----
+
+# GUFI on teamcluster: the Studio's own, which every account there may run.
+GUFI_SQLITE3 = "/opt/studio/gufi/bin/gufi_sqlite3"
+EXT_FILES = {"heron.txt": "the heron colony nests by the river", "notes/kestrel.md": "kestrel survey of the moor"}
+
+
+def preview(on):
+    """olivia (administrator) turns the GUFI preview on or off."""
+    st, j, b = call("olivia", "PUT", "/api/settings", {"extdbPreview": on})
+    return st == 200 and ((j or {}).get("effective") or {}).get("extdbPreview") is on, b[:300]
+
+
+def lib_of(user, lid):
+    _, j, _ = call(user, "GET", "/api/user-libraries")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), None) if isinstance(j, dict) else None
+
+
+def settled(user, lid, secs=240):
+    """The library once it is ready or failed again."""
+    end = time.time() + secs
+    time.sleep(1)
+    while time.time() < end:
+        l = lib_of(user, lid)
+        if l and l.get("state") in ("ready", "failed"):
+            return l
+        time.sleep(1)
+    return lib_of(user, lid)
+
+
+def ext_build(user, folder):
+    """A library of ~/folder on teamcluster with its text, built by user."""
+    cmds = [f"mkdir -p /home/{user}/{folder}/notes"]
+    for name, text in EXT_FILES.items():
+        cmds.append(f"printf '%s\\n' {shlex.quote(text)} > /home/{user}/{folder}/{name}")
+    cmds.append(f"chown -R {user}:{user} /home/{user}/{folder}")
+    root("teamcluster", " && ".join(cmds))
+    st, j, b = call(user, "POST", "/api/user-libraries/pw/build", {"cluster": "teamcluster", "sourceRoot": f"~/{folder}", "depth": "text", "label": folder,
+                                                                      "gufiBin": "/opt/studio/gufi/bin"})
+    if st != 200:
+        return None, {"error": b[:300]}
+    return j["id"], settled(user, j["id"])
+
+
+def on_disk(index_root):
+    """An index on teamcluster: its ext shards, and the Studio's own text
+    and vector tables left in its db.db files."""
+    _, n, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' | wc -l")
+    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"$d\" "
+                      "\"SELECT name FROM sqlite_master WHERE name IN ('words', 'gchunks', 'gvec');\"; done")
+    return int(n.strip() or 0), sorted(set(tabs.split()))
+
+
+def by_words(user, lid, word):
+    """The hits of a search of one library by a word, as names."""
+    st, j, b = call(user, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+    return [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+
+
+def login_shell(user, shell):
+    """user's login shell on the platform's machines (the stand-in's
+    platform.json, read on each pw ssh)."""
+    p = os.path.join(os.path.dirname(STAND), "platform.json")
+    cfg = json.load(open(p))
+    for a in cfg["accounts"]:
+        if a["name"] == user:
+            a["shell"] = shell
+    with open(p, "w") as f:
+        json.dump(cfg, f, indent=1)
+
+
+def ext_checks(who, user, lid, l, want):
+    """The library as built or written: GUFI's format (ext) or the Studio's."""
+    if not check(f"{who}: ready", l and l.get("state") == "ready" and l.get("fullText"), l):
+        return
+    n, tabs = on_disk(l["indexRoot"])
+    if want == "ext":
+        check(f"{who}: shards beside its db.db files there, and none of the Studio's tables", n > 0 and not tabs, (n, tabs))
+    else:
+        check(f"{who}: the Studio's words table there, no shards", n == 0 and "words" in tabs, (n, tabs))
+    hits = by_words(user, lid, "heron")
+    check(f"{who}: found by a word, once", hits == ["heron.txt"], hits)
+    hits = by_words(user, lid, "kestrel")
+    check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
+
+
+@scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)
+def extdb_remote():
+    """olivia (administrator) with ADMIN_SHELL as her login (tcsh, or bash),
+    set before her first session to teamcluster, and marked by her rc file
+    on each login; ada (bash) and bob (tcsh), who are not administrators."""
+    shell = ADMIN_SHELL
+    rc = {"tcsh": ".tcshrc", "bash": ".bashrc"}[shell]
+    people = {"olivia": shell, "ada": "bash", "bob": "tcsh"}
+    made = []
+    try:
+        login_shell("olivia", "/usr/bin/tcsh" if shell == "tcsh" else "/bin/bash")
+        # First in the rc file: Ubuntu's .bashrc returns early when not interactive.
+        f = f"/home/olivia/{rc}"
+        root("teamcluster", f"{{ printf 'echo {shell} >> ~/.login-marks\\n'; cat {f} 2>/dev/null || true; }} > {f}.bed && mv {f}.bed {f} && chown olivia:olivia {f} && rm -f /home/olivia/.login-marks")
+        ok, b = preview(False)
+        check("olivia: the GUFI preview off", ok, b)
+        old = {}
+        for u, sh_ in people.items():
+            lid, l = ext_build(u, "extdb-old")
+            made.append((u, lid))
+            ext_checks(f"{u} ({sh_}), preview off", u, lid, l, "studio")
+            old[u] = lid
+        marks = root("teamcluster", "cat /home/olivia/.login-marks 2>/dev/null")[1].split()
+        check(f"olivia: her build ran through her {shell} login", marks and set(marks) == {shell}, marks)
+        if not all(old.values()):
+            return
+        ok, b = preview(True)
+        check("olivia: the GUFI preview on", ok, b)
+        st, j, b = call("olivia", "GET", "/api/extdb")
+        rem = [x for x in (j or {}).get("libraries", []) if x.get("kind") == "remote"] if isinstance(j, dict) else []
+        check("olivia: Feature previews lists her library on teamcluster, in the Studio's format, and not the others'",
+              [x["id"] for x in rem] == [old["olivia"]] and rem[0].get("host") and rem[0].get("format") == "studio", b[:600])
+        for u in ("ada", "bob"):
+            st, j, b = call(u, "GET", "/api/extdb")
+            check(f"{u}: Feature previews is an administrator's", st == 403, b[:200])
+
+        # Write now: olivia's, in place there, as her.
+        root("teamcluster", "rm -f /home/olivia/.login-marks")
+        n = pwlog_len()
+        st, j, b = call("olivia", "POST", f"/api/extdb/{old['olivia']}/write", {})
+        check(f"olivia ({shell}): Write now starts", st == 200, b[:300])
+        l = settled("olivia", old["olivia"])
+        ran = [e for e in pwlog(n) if e.get("as")]
+        check("olivia: written as herself", all(e.get("as") == "olivia" for e in ran), ran[:3])
+        ext_checks(f"olivia ({shell}), Write now", "olivia", old["olivia"], l, "ext")
+        st, j, b = call("olivia", "GET", "/api/extdb")
+        x = next((x for x in (j or {}).get("libraries", []) if x.get("id") == old["olivia"]), {}) if isinstance(j, dict) else {}
+        check("olivia: Feature previews shows it in GUFI's format, with its files and shards", x.get("format") == "ext" and x.get("files") == 2 and x.get("shards", 0) > 0, x or b[:300])
+        _, rec, _ = root("teamcluster", f"cat {shlex.quote(x.get('artifact', '/x').rsplit('/', 1)[0])}/extdb.json")
+        check("olivia: its record there names the format and file system", '"format": "ext"' in rec and '"fsid"' in rec, rec[:300])
+
+        # ada and bob: their next builds write the format, as do new ones.
+        for u, sh_ in people.items():
+            if u != "olivia":
+                st, _, b = call(u, "POST", f"/api/user-libraries/{old[u]}/refresh", {})
+                check(f"{u} ({sh_}): rebuilds", st == 200, b[:300])
+                ext_checks(f"{u} ({sh_}), rebuilt with the preview on", u, old[u], settled(u, old[u]), "ext")
+            lid, l = ext_build(u, "extdb-new")
+            made.append((u, lid))
+            ext_checks(f"{u} ({sh_}), built with the preview on", u, lid, l, "ext")
+
+        # Off again: what was written stays so through its next build.
+        ok, b = preview(False)
+        check("olivia: the GUFI preview off again", ok, b)
+        for u in people:
+            root("teamcluster", f"printf 'osprey nest\\n' > /home/{u}/extdb-old/later.txt && chown {u}:{u} /home/{u}/extdb-old/later.txt")
+            call(u, "POST", f"/api/user-libraries/{old[u]}/refresh", {})
+            l = settled(u, old[u])
+            ext_checks(f"{u}, rebuilt with the preview off", u, old[u], l, "ext")
+            check(f"{u}: the new file in it", l and l.get("files") == 3 and by_words(u, old[u], "osprey") == ["later.txt"], l)
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "extdb" not in sudo and ".activate-studio" not in sudo, sudo[-300:])
+    finally:
+        login_shell("olivia", "/bin/bash")
+        root("teamcluster", f"rm -f /home/olivia/.login-marks; sed -i '/login-marks/d' /home/olivia/{rc}")
+        preview(False)
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf " + " ".join(f"/home/{u}/extdb-old /home/{u}/extdb-new" for u in people))
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)

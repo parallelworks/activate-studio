@@ -32,11 +32,37 @@ Each library keeps its spread tree and records in a folder of its own, and its s
 | A folder built here | the index it was built into (the library's Details card) | `<data>/index/libraries/<id>/spread/ext`, `…/ext-text.db`, `…/extdb.json` |
 | A bucket library | `<data>/index/libraries/<id>/index/files` | `<data>/index/libraries/<id>/spread/ext`, `…/text.db`, `…/extdb.json` |
 
-On another install, `<data>/index` is `INDEX_BASE`. An index the Studio only reads (connected, or on another computer) is not written.
+On another install, `<data>/index` is `INDEX_BASE`. A library the Studio built on another system is written there (see Libraries built on another system). An index the Studio only reads (connected) is not written.
 
-**Shard classes and modes.** Each file's text goes into one shard of its folder, chosen against the folder's owner and group in GUFI's order: `ext_or.db` when others may read the file, `ext_gr.db` when the folder's group may, `ext_ur.db` when the folder's owner owns and may read it, else `ext_<uid>_<gid>.db` for the file's owner and group. The modes are 0644, 0640, 0600, and for `ext_<uid>_<gid>.db` the file's own; unlike GUFI's `spread_to_external` (0060, 0006), the owner keeps read and write, so a Studio that is not root can read what it writes.
+**Shard classes and modes.** Each file's text goes into one shard of its folder, chosen against the folder's owner and group in GUFI's order: `ext_ur.db` when the folder's owner owns the file and may read it, else `ext_gr.db` when the folder's group is the file's and may read it, else `ext_or.db` when others may read it, else `ext_<uid>_<gid>.db` for the file's owner and group. So a folder's owner's own files are in `ext_ur.db` whatever else may read them. The modes are 0644, 0640, 0600, and for `ext_<uid>_<gid>.db` the file's own; unlike GUFI's `spread_to_external` (0060, 0006), the owner keeps read and write, so a Studio that is not root can read what it writes.
 
 **File system id.** For a folder library, `extra_info` is `STUDIO_FSID` when set, else the host's name and the mount point of the library's folder (`laptop:/System/Volumes/Data` on a Mac, from `statfs`; `/proc/self/mountinfo` on Linux). For a bucket library it is the bucket's endpoint and path as one name (`s3.us-east-1.amazonaws.com_research-data_projects`). It is recorded at a library's first conversion and kept, so a later change of host name does not re-key it. The spread tree's folder for it is the same id in lower case with `/` and `:` replaced by `_`.
+
+## Libraries built on another system
+
+A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My library, and a folder indexed there), is written there, by the Studio's helper (`studio-remote extdb`, in `~/.activate-studio/go/<version>`), as the person who owns it, with their own key and session. Nothing needs root, and it runs under any login shell (bash, sh, zsh, csh, tcsh).
+
+**What is written, and where.** Its GUFI index is where its build puts it, `~/.activate-studio/indexes/<name>-<hash>/<folder>` unless given. In GUFI's format:
+
+| | Where, on that system |
+| --- | --- |
+| Shards | `ext_or.db`, `ext_gr.db`, `ext_ur.db`, else `ext_<uid>_<gid>.db`, beside each `db.db` of the index, classed and moded as above |
+| Spread tree | `<index folder>/.extdb/spread/ext/<fsid>/NN/NN/NN.db`, with `fsid.db`, `extdbprefix.db` and `ext.sql` |
+| Artifact | `<index folder>/.extdb/ext-text.db` |
+| Record | `<index folder>/.extdb/extdb.json`: the format, the file system id, when, and the counts |
+| Build manifest | `<index folder>/.studio-index.json` gains `"extdb"`: what was written, or why not |
+
+The file system id is the system's host name and the mount point of the library's folder there, read from that system (`STUDIO_FSID` in the login's environment overrides it), recorded at the first conversion and kept. Feature previews lists the GUFI index and spread tree of each, with copy buttons, as paths on that system.
+
+**Not both.** Unlike a library on this computer, whose text is in the shards and in the Studio's own tables, a library on another system keeps it in one place. Once the shards are written and read back, its build drops the Studio's `words` table from each `db.db`, and, when vectors were written, its `gchunks`, `gvec` and `gvecmodel` tables. With `EXTDB_VECTORS=0`, text moves to the shards and the vectors stay in `gvec`, still searched by meaning.
+
+**New builds.** With the preview on, a build there runs `gufi_dir2index` and the text pass, and the meaning pass where asked, into the Studio's tables as always, then moves them into the shards before the new index replaces the old one. A library written once in GUFI's format is written so by every later build, also with the preview off.
+
+**A library built before.** Feature previews lists the viewer's own libraries on other systems beside this computer's. **Write now** converts one in place there, from the tables its index holds: no file is read again, and its folder is not walked again. It runs as a job of the library, shown as Writing GUFI's format; while it runs the library is updating and searchable. Another person's library is written at its next build while the preview is on. Feature previews is an administrator's (see Turning it on and off), so a person who is not one has their libraries converted by their next build.
+
+**Where it cannot be done.** The conversion first writes the shards and reads them back with that system's `gufi_query --external-copy`. Where its GUFI is older than 0.8 (no `--external-copy`) or was built without fts5, or where the Studio has no helper for the system, the build keeps the Studio's format, removes any shard it wrote, and says why in one line: the library's Details card (`Kept in the Studio's format, not GUFI's: …`) and Feature previews show it. Search, and the rest of the Studio, then go on as before. Where only `gufi_sqlite3` is missing there, the text moves and the vectors stay in `gvec`, still searched by meaning, and Feature previews says so; where `gufi_sqlite3` is there but cannot write `ext_vectors` (no sqlite-vec), nothing is converted, as above.
+
+**Readers.** Each part of the Studio that reads a remote library's index reads a converted one: search by words and by meaning (a hit found both ways is one result), a refined or text-filtered search and the query builder's text condition (from `ext_bm25`), passage previews and a file's indexed text (from `ext_bm25`), the meaning map (its counting, file means and nearest files, from `ext_vectors`), the Details card counts, depth changes and the built depth (from the build's manifest, counted before conversion), and refresh after a change (a build, which writes the format again).
 
 ## The schema
 
@@ -96,4 +122,6 @@ Search reads both formats, by words and by meaning, before, during and after a s
 - There is no derived asset row and no document metadata chunk; `file_metadata` holds the Studio's extraction facts.
 - `extra_info` is one id per file system, recorded at a library's first conversion, not a value per file.
 - GUFI's example queries put the search phrase into a shell command (`blobop`, and the `strop`, `intop` and `lineop` functions run commands too). The Studio never uses these functions; run those queries on trusted input only.
+- A library built on another system loses the Studio's own tables once converted. A Studio older than this one, or a person's own tool, that reads `words` or `gvec` in its `db.db` files finds them gone; the Studio from this release on reads the shards. Turning the preview off does not bring them back; a library removed and built again with the preview off does.
+- The conversion there needs as much free space as the text and vectors it moves, beside the index, until the Studio's tables are dropped.
 - It is a preview: do not turn it on for a shared deployment people depend on.

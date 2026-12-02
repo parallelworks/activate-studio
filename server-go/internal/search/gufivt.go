@@ -240,6 +240,9 @@ func stageList(s gufi.Stages) [][2]string {
 
 // VtEligible is vtEligible: whether a plan can run as a gufi_vt location.
 func VtEligible(p gufi.Plan) bool {
+	if len(p.Stages.X) > 0 {
+		return false
+	}
 	for _, s := range stageList(p.Stages) {
 		if s[1] != "" {
 			if _, ok := VtStage(s[1]); !ok {

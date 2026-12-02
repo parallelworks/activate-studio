@@ -294,6 +294,11 @@ type Library struct {
 	// VectorsUnknown: a library on another system whose vectors were never
 	// looked for; Caps.Vectors false then means unknown.
 	VectorsUnknown bool
+	// ExtText: a library on another system whose index keeps its text in
+	// GUFI's common external databases alone, with no words table, and
+	// ExtVectorsOnly its vectors likewise, with no gvec (UserDef.Ext): a
+	// walk reads the shards and not the Studio's tables.
+	ExtText, ExtVectorsOnly bool
 	// Site is the system a user's own library lives on.
 	Site        string
 	Format      *FormatRecord

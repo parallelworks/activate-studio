@@ -59,6 +59,9 @@ function stub(over: Partial<Server> = {}): Server {
     if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: !s.noVectors, libraries: [
       { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z' },
       { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
+      { id: 'cluster-runs', label: 'runs', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs', spread: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/ext-text.db', format: 'studio', writing: false, error: "gufi_query in /opt/gufi/bin cannot read GUFI's common external databases: unrecognized option" },
+      { id: 'cluster-done', label: 'done', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/i/done', spread: '/home/ada/i/.extdb/spread', extTree: '/home/ada/i/.extdb/spread/ext', artifact: '/home/ada/i/.extdb/ext-text.db', format: 'ext', fsid: 'cluster.example.org:/home', files: 3, shards: 2, writing: false },
+      { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
     ] })
     if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
     if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
@@ -267,6 +270,28 @@ describe('Settings, General tabs', () => {
     at('#view=settings:previews')
     render(<SettingsView />)
     expect((await screen.findByTestId('extdb-no-vectors')).textContent).toBe('This server sets EXTDB_VECTORS=0, so libraries are written with their text alone.')
+  })
+
+  it('Feature previews, GUFI on: a library built on another system, with its host, and Write now there', async () => {
+    const s = stub({ extdb: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const runs = await screen.findByTestId('extdb-cluster-runs')
+    expect(within(runs).getByText('on cluster.example.org')).toBeInTheDocument()
+    expect(within(runs).getByText('/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs')).toBeInTheDocument()
+    expect(within(runs).getByText('/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext')).toBeInTheDocument()
+    expect(within(runs).getByRole('button', { name: 'Copy GUFI index path' })).toBeInTheDocument()
+    expect(within(runs).getByText("Studio's own format")).toBeInTheDocument()
+    // Why its last try kept the Studio's format, in one line.
+    expect(runs.textContent).toContain('cannot read GUFI\'s common external databases')
+    fireEvent.click(within(runs).getByRole('button', { name: 'Write now' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/cluster-runs/write'))
+    // One being built is written by its build: no Write now meanwhile.
+    // One already in GUFI's format is written again by its next build.
+    const models = screen.getByTestId('extdb-cluster-models')
+    expect(within(models).getByText('Building…')).toBeInTheDocument()
+    expect(within(models).getByRole('button', { name: 'Write now' })).toBeDisabled()
+    expect(within(screen.getByTestId('extdb-cluster-done')).getByRole('button', { name: 'Write now' })).toBeDisabled()
   })
 })
 

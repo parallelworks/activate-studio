@@ -73,6 +73,9 @@ type Module struct {
 	RedirectURI string
 	// Background is the context builds are followed and files sent in.
 	Background func() context.Context
+	// ExtPreview says whether the GUFI common external database preview is
+	// on (extdbPreview): a build there writes GUFI's format (extdb.go).
+	ExtPreview func() bool
 
 	mu        sync.Mutex
 	passed    map[string]passedProbe
@@ -139,6 +142,7 @@ func Of(a *app.App) *Module {
 		return m.ownJobs()
 	}
 	m.Background = func() context.Context { return context.Background() }
+	m.ExtPreview = func() bool { return a.Settings != nil && a.Settings.Effective().ExtdbPreview }
 	// A job in a person's space is theirs to read (kb.JobOwner).
 	kb.JobOwner = func(r *http.Request) string {
 		w, err := m.whoOf(r)
