@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -29,6 +31,12 @@ type Embedder struct {
 	// MaxChars is the most characters of a chunk that are embedded: past
 	// the model's context the rest is not seen anyway.
 	MaxChars int
+	// Pooling is how token states become the vector, "mean" (the
+	// default, how all-MiniLM-L6-v2 is trained) or "cls". sqlite-lembed
+	// pools as the GGUF file declares, and with no declaration takes the
+	// first token's state, so a model that declares none is loaded from a
+	// copy that declares this; one that declares another is refused.
+	Pooling string
 }
 
 // DefaultModelName is the name of the vectors of the Studio's GGUF model
@@ -39,7 +47,38 @@ func (e Embedder) check() error {
 	if e.GufiSqlite3 == "" || e.Model == "" || e.ModelName == "" || e.Dims <= 0 || e.Dims > StoredDims {
 		return errors.New("extdb: an embedder needs gufi_sqlite3, a model, its name and its dimensions")
 	}
+	if _, ok := PoolingTypes[e.pooling()]; !ok {
+		return fmt.Errorf("extdb: pooling %q is not mean or cls", e.Pooling)
+	}
 	return nil
+}
+
+func (e Embedder) pooling() string {
+	if e.Pooling == "" {
+		return "mean"
+	}
+	return e.Pooling
+}
+
+// pooledModel is the GGUF file to load: the model when it declares the
+// pooling asked for, else a copy in dir that declares it.
+func (e Embedder) pooledModel(dir string) (string, error) {
+	want := PoolingTypes[e.pooling()]
+	got, declared, err := GGUFPooling(e.Model)
+	if err != nil {
+		return "", fmt.Errorf("extdb: %w", err)
+	}
+	if declared {
+		if got != want {
+			return "", fmt.Errorf("extdb: %s declares pooling type %d, not %s (%d)", e.Model, got, e.pooling(), want)
+		}
+		return e.Model, nil
+	}
+	copied := filepath.Join(dir, "model-"+e.pooling()+".gguf")
+	if err := WriteGGUFWithPooling(e.Model, copied, want); err != nil {
+		return "", fmt.Errorf("extdb: %w", err)
+	}
+	return copied, nil
 }
 
 // run runs SQL strings in one gufi_sqlite3 on db, each as one exec.
@@ -81,15 +120,24 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	a.Close()
+	tmp, err := os.MkdirTemp(filepath.Dir(artifact), ".pooled-model-")
+	if err != nil {
+		return st, err
+	}
+	defer os.RemoveAll(tmp)
+	model, err := e.pooledModel(tmp)
+	if err != nil {
+		return st, err
+	}
 	max := e.MaxChars
 	if max <= 0 {
 		max = 800
 	}
 	name, mech := quote(e.ModelName), quote(Mechanism)
-	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'model_file', %s)",
-		name, e.Dims, StoredDims, max, quote(e.Model))
+	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
+		name, e.Dims, StoredDims, max, quote(e.pooling()), quote(e.Model))
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
-		"INSERT INTO temp.lembed_models (name, model) SELECT 'm', lembed_model_from_file("+quote(e.Model)+");",
+		"INSERT INTO temp.lembed_models (name, model) SELECT 'm', lembed_model_from_file("+quote(model)+");",
 		"CREATE TEMP TABLE todo AS SELECT b.asset_id AS asset_id, b.outer_file_uuid AS outer_file_uuid, b.chunk_sequence AS chunk_id, b.content AS content FROM ext_bm25 b "+
 			"WHERE NOT EXISTS (SELECT 1 FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = "+name+" AND v.vector_mechanism = "+mech+");",
 		"BEGIN; "+

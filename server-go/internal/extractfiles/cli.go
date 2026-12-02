@@ -31,7 +31,7 @@ index-extract files --list FILE|- --out ARTIFACT.db [--prefix studio|ext] [--roo
   [--extra-info S] [--shard K/N] [--retry] [--max-size BYTES] [--extract-cache DIR] [--jobs N] [--progress]
   [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH]
   [--extractors FILE] [--report FILE]
-index-extract vectors --artifact ARTIFACT.db --model FILE.gguf [--gufi-sqlite3 PATH] [--model-name NAME] [--dims N] [--max-chars N]
+index-extract vectors --artifact ARTIFACT.db --model FILE.gguf [--gufi-sqlite3 PATH] [--model-name NAME] [--dims N] [--max-chars N] [--pooling mean|cls]
 index-extract spread --spread DIR --fsid NAME [--prefix studio|ext] ARTIFACT.db...
 index-extract shards --spread DIR --fsid NAME --index DIR [--prefix studio|ext] [--extra-info S] [--gufi-sqlite3 PATH]
 
@@ -311,6 +311,7 @@ func vectorsMain(args []string, stdout, stderr io.Writer) int {
 	name := fs.String("model-name", extdb.DefaultModelName, "the name the vectors carry (vector_model_name)")
 	dims := fs.Int("dims", 384, "the model's dimensions")
 	maxChars := fs.Int("max-chars", 800, "the most characters of a chunk embedded")
+	pooling := fs.String("pooling", "mean", "how token states become the vector, mean or cls (a model that declares none is loaded from a copy that declares it)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -320,7 +321,7 @@ func vectorsMain(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	e := extdb.Embedder{GufiSqlite3: *bin, Model: *model, ModelName: *name, Dims: *dims, MaxChars: *maxChars}
+	e := extdb.Embedder{GufiSqlite3: *bin, Model: *model, ModelName: *name, Dims: *dims, MaxChars: *maxChars, Pooling: *pooling}
 	st, err := e.EmbedArtifact(ctx, *artifact)
 	b, _ := json.Marshal(st)
 	fmt.Fprintf(stdout, "%s\n", b)
