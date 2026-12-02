@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
@@ -168,5 +170,44 @@ func TestReadSeveralFiles(t *testing.T) {
 	}
 	if strings.Index(out.Result, "### a.md") > strings.Index(out.Result, "### b.md") || strings.Index(out.Result, "### b.md") > strings.Index(out.Result, "### missing.md") {
 		t.Errorf("not in the order asked:\n%s", out.Result)
+	}
+}
+
+func TestLargeSkillLibraryKeepsUseSkillShort(t *testing.T) {
+	idx := t.TempDir()
+	dir := filepath.Join(idx, "extensions", "skills")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	long := "Produces a structured competitive analysis from corpus material, covering positioning, pricing, and differentiators"
+	for i := range 60 {
+		body := fmt.Sprintf("---\nname: skill_%d\ndescription: %s\n---\n\nBody.", i, long)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("skill-%d.md", i)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := skillToolSpec(extensions.New(idx, t.TempDir(), t.TempDir()))
+	if spec == nil {
+		t.Fatal("no use_skill with 60 skills")
+	}
+	// Unclipped, the description is about 8,800 characters on every request.
+	if n := len([]rune(spec.Description)); n >= 5000 {
+		t.Errorf("description is %d characters", n)
+	}
+	if !strings.Contains(spec.Description, "shortened") {
+		t.Errorf("description does not say it is shortened: %.200s", spec.Description)
+	}
+	var params struct {
+		Properties struct {
+			Name struct {
+				Enum []string `json:"enum"`
+			} `json:"name"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(spec.Parameters, &params); err != nil {
+		t.Fatal(err)
+	}
+	if len(params.Properties.Name.Enum) != 60 {
+		t.Errorf("%d skills selectable, want 60", len(params.Properties.Name.Enum))
 	}
 }
