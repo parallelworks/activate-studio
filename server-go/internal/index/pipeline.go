@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
@@ -1515,7 +1516,7 @@ func (ix *Indexer) EarlierIndexOf(root string) map[string]any {
 
 // verifyTree checks that GUFI reads a tree it just wrote.
 func (ix *Indexer) verifyTree(ctx context.Context, tree string) error {
-	if !exists(filepath.Join(ix.P.GufiBin, "gufi_query")) || ix.App == nil || ix.App.Gufi == nil {
+	if !config.HasTool(ix.P.GufiBin, "gufi_query") || ix.App == nil || ix.App.Gufi == nil {
 		return nil
 	}
 	threads := min(max(CPUCount(), 1), 16)

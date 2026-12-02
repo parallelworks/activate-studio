@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
@@ -119,7 +119,7 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 	if strings.HasPrefix(indexRoot, remotePrefix) {
 		return m.remoteCorpus(ctx, indexRoot, corpusStages())
 	}
-	if !exists(filepath.Join(m.Roots.GufiBin, "gufi_query")) || !exists(indexRoot) {
+	if !config.HasTool(m.Roots.GufiBin, "gufi_query") || !exists(indexRoot) {
 		return corpus{}, nil
 	}
 	m.stats.mu.Lock()
