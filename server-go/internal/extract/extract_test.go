@@ -343,9 +343,10 @@ func TestCaptionFailureNotCached(t *testing.T) {
 		t.Fatal("a failed caption was cached")
 	}
 	// An empty entry is not current while a vision model is configured.
-	put(t, CacheFile(cache, "p.png"), nil)
-	future := time.Now().Add(time.Hour)
-	os.Chtimes(CacheFile(cache, "p.png"), future, future)
+	st, _ := os.Stat(filepath.Join(kb, "p.png"))
+	if err := writeEntry(CacheFile(cache, "p.png"), "", st); err != nil {
+		t.Fatal(err)
+	}
 	if r := x.Update(context.Background(), filepath.Join(kb, "p.png"), "p.png", cache); r.Action == Reused {
 		t.Fatalf("empty entry reused: %+v", r)
 	}
@@ -605,8 +606,8 @@ func TestUnchangedAgreesWithRun(t *testing.T) {
 	check("again", ocr, true)
 
 	past := time.Now().Add(-time.Hour)
-	os.Chtimes(CacheFile(cache, "a.docx"), past, past)
-	check("a document newer than its entry", ocr, false)
+	os.Chtimes(filepath.Join(kb, "a.docx"), past, past)
+	check("a document with another mtime", ocr, false)
 	check("its entry written again", ocr, true)
 
 	short := CacheFile(cache, "short.pdf")

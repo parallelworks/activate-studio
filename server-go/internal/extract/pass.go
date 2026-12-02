@@ -77,7 +77,6 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		r.Action, r.Err = Failed, err
 		return r
 	}
-	mtime := st.ModTime()
 	cache := CacheFile(cacheRoot, rel)
 	switch r.Kind {
 	case KindNone, KindText:
@@ -89,14 +88,14 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		return r
 	}
 	if r.Kind == KindImage {
-		return x.updateImage(ctx, src, cache, mtime, r)
+		return x.updateImage(ctx, src, cache, st, r)
 	}
 	if LockFile(name) {
 		r.Action = Skipped
 		return r
 	}
 	if r.Kind == KindDownmark {
-		if !x.downmarkCurrent(cache, mtime) {
+		if !x.downmarkCurrent(cache, st) {
 			var done func()
 			src, done, err = x.local(src, st)
 			defer done()
@@ -105,11 +104,11 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 				return r
 			}
 		}
-		x.updateDownmark(ctx, src, cache, mtime, &r)
+		x.updateDownmark(ctx, src, cache, st, &r)
 	}
 	// enrich.py's step: a current entry is kept (and a thin PDF's pages
 	// read again by OCR), anything else is read here.
-	ok, size, _ := fresh(cache, mtime)
+	ok, size := fresh(cache, st)
 	if ok {
 		if r.Action == "" {
 			r.Action = Reused
@@ -157,7 +156,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		}
 		return r
 	}
-	if err := writeEntry(cache, text); err != nil {
+	if err := writeEntry(cache, text, st); err != nil {
 		x.log("cache write failed %s: %v", cache, err)
 		r.Action, r.Text, r.Err = Failed, text, err
 		return r
@@ -167,8 +166,8 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 }
 
 // updateDownmark is preextract.ts's step for one document.
-func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime time.Time, r *FileResult) {
-	if x.downmarkCurrent(cache, mtime) {
+func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, st os.FileInfo, r *FileResult) {
+	if x.downmarkCurrent(cache, st) {
 		r.Action = Reused
 		return
 	}
@@ -190,7 +189,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime
 		}
 		x.log("preextract: %s: %s%s: %s", r.Rel, w.Code, loc, w.Error())
 	}
-	if err := writeEntry(cache, entry); err != nil {
+	if err := writeEntry(cache, entry, st); err != nil {
 		x.log("preextract: %s: %.200s", r.Rel, err)
 		r.Err = err
 		return
@@ -202,8 +201,8 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime
 // converter: nothing to redo. A version mismatch reconverts this one file,
 // which is what makes an upgrade reach a deployment that only ever indexes
 // subtrees.
-func (x *Extractor) downmarkCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
+func (x *Extractor) downmarkCurrent(cache string, st os.FileInfo) bool {
+	ok, size := fresh(cache, st)
 	return ok && size > 0 && x.ownEntry(cache)
 }
 
@@ -230,7 +229,7 @@ func (x *Extractor) recheck(ctx context.Context, src, cache string) {
 	text := pytext.ReadText(b, MaxText)
 	thick := pytext.Head(x.ocrIfThin(ctx, src, text), MaxText)
 	if thick != text {
-		if err := writeEntry(cache, thick); err != nil {
+		if err := writeEntry(cache, thick, nil); err != nil {
 			x.log("cache write failed %s: %v", cache, err)
 		}
 	}
@@ -293,8 +292,8 @@ func (x *Extractor) native(src string) string {
 	return text
 }
 
-func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime time.Time, r FileResult) FileResult {
-	if x.imageCurrent(cache, mtime) {
+func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.FileInfo, r FileResult) FileResult {
+	if x.imageCurrent(cache, st) {
 		r.Action = Reused
 		return r
 	}
@@ -315,7 +314,7 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime ti
 		r.Action, r.Text, r.Err = Failed, text, errCaption
 		return r
 	}
-	if err := writeEntry(cache, text); err != nil {
+	if err := writeEntry(cache, text, st); err != nil {
 		x.log("cache write failed %s: %v", cache, err)
 		r.Action, r.Text, r.Err = Failed, text, err
 		return r
@@ -325,8 +324,8 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime ti
 }
 
 // imageCurrent reports whether an image's entry is kept.
-func (x *Extractor) imageCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
+func (x *Extractor) imageCurrent(cache string, st os.FileInfo) bool {
+	ok, size := fresh(cache, st)
 	// An empty entry while a vision model is configured was written by a
 	// failed request or before captions were switched on.
 	return ok && (x.opt.Vision.Model == "" || size > 0)
@@ -350,7 +349,6 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	if err != nil {
 		return nil, false
 	}
-	mtime := st.ModTime()
 	cache := CacheFile(cacheRoot, rel)
 	switch kind {
 	case KindNone, KindText:
@@ -360,12 +358,12 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 		return nil, true
 	}
 	if kind == KindImage {
-		return nil, x.imageCurrent(cache, mtime)
+		return nil, x.imageCurrent(cache, st)
 	}
 	if LockFile(name) {
 		return nil, true
 	}
-	ok, size, _ := fresh(cache, mtime)
+	ok, size := fresh(cache, st)
 	downmark := kind == KindDownmark
 	if !ok || downmark && size == 0 {
 		return nil, false

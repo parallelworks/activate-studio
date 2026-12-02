@@ -421,7 +421,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		}
 		os.RemoveAll(abs)
 		roots := kb.RootsFrom(m.A.Cfg)
-		os.Remove(roots.ExtractPath(rel))
+		roots.DropExtract(rel)
 		if kb.Default != nil {
 			kb.Default.Previews.RemovePreview(rel)
 		}

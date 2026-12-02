@@ -26,12 +26,14 @@ func TestASweepPrunesTheCachesBesideItsFolders(t *testing.T) {
 	ext, base := f.ix.P.ExtractCache, f.ix.P.IndexBase
 	gone := []string{
 		filepath.Join(ext, "alpha", "gone.pdf.txt"),
+		filepath.Join(ext, "alpha", "gone.pdf.txt.src"),
 		filepath.Join(ext, "alpha", "old.tmp"),
 		filepath.Join(base, "pdf-preview", "alpha", "gone.pdf"),
 		filepath.Join(base, "model-cache", "old.tmp"),
 	}
 	kept := []string{
 		filepath.Join(ext, "alpha", "note.md.txt"),
+		filepath.Join(ext, "alpha", "note.md.txt.src"),
 		filepath.Join(ext, "alpha", "new.tmp"),
 		filepath.Join(base, "pdf-preview", "node_modules", "x", "deck.pdf"),
 		filepath.Join(base, "model-cache", "m.json"),

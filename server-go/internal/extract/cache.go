@@ -4,23 +4,27 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // The extract cache holds one entry per document, <cache>/<rel>.txt, the
-// text of <kb>/<rel>. An entry is current when it is at least as new as
-// its source. An entry downmark wrote names it on its first line,
+// text of <kb>/<rel>. An entry is current while its source has the size
+// and mtime it had when the entry was read, which <cache>/<rel>.txt.src
+// records (kb.ExtractStamp): a copy that keeps an older mtime (cp -p,
+// rsync -a, a restore) is a change too. An entry with no stamp, as Node
+// and Python wrote them, is read again. An entry downmark wrote names it
+// on its first line,
 //
 //	<!-- extracted by downmark 0.10.0 -->
 //
 // followed by a blank line and the Markdown; a PDF converted without OCR
 // says "0.10.0 (no OCR)". Entries from the other readers are plain text
 // with no such line. This is the format preextract.ts and enrich.py
-// write and read, kept as is so that a cache either of them wrote stays
-// valid.
+// write and read.
 
 // ProvenancePrefix opens the first line of an entry downmark wrote.
 const ProvenancePrefix = "<!-- extracted by downmark "
@@ -92,12 +96,13 @@ func CacheFile(cacheRoot, rel string) string {
 // same directory renamed into place, so a pass stopped part way never
 // leaves half an entry that a later pass would take as current. The
 // temporary name ends in .tmp, which the server's cache prune sweeps when
-// a killed pass leaves one behind.
+// a killed pass leaves one behind. src, the source's stat from before it
+// was read, is stamped after the entry is in place; nil keeps the stamp.
 //
 // An entry is the text of a file that may be private, so it is the
 // builder's alone (0600, in folders of 0700) whoever else can reach the
 // index: only the account that builds the index reads it back.
-func writeEntry(file, text string) error {
+func writeEntry(file, text string, src os.FileInfo) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -118,16 +123,24 @@ func writeEntry(file, text string) error {
 	}
 	if werr != nil {
 		os.Remove(name)
+		return werr
 	}
-	return werr
+	if src == nil {
+		return nil
+	}
+	return os.WriteFile(kb.ExtractStamp(file), []byte(stampOf(src)), 0o644)
 }
 
-// fresh reports whether an entry is at least as new as its source, with
-// the entry's size.
-func fresh(file string, src time.Time) (ok bool, size int64, exists bool) {
+func stampOf(src os.FileInfo) string {
+	return strconv.FormatInt(src.Size(), 10) + " " + strconv.FormatInt(src.ModTime().UnixNano(), 10) + "\n"
+}
+
+// fresh reports whether an entry is current for its source's stat src,
+// with the entry's size.
+func fresh(file string, src os.FileInfo) (ok bool, size int64) {
 	st, err := os.Stat(file)
 	if err != nil {
-		return false, 0, false
+		return false, 0
 	}
 	// An entry an earlier version left open to others is closed as it is
 	// met, and so is its folder (made 0755 then), whose listing names the
@@ -136,7 +149,14 @@ func fresh(file string, src time.Time) (ok bool, size int64, exists bool) {
 		os.Chmod(file, st.Mode().Perm()&0o700)
 	}
 	closeDir(filepath.Dir(file))
-	return !st.ModTime().Before(src), st.Size(), true
+	b, err := os.ReadFile(kb.ExtractStamp(file))
+	return err == nil && string(b) == stampOf(src), st.Size()
+}
+
+// Current reports whether an entry is current for its source's stat src.
+func Current(file string, src os.FileInfo) bool {
+	ok, _ := fresh(file, src)
+	return ok
 }
 
 // closeDir closes a cache folder an earlier version made 0755: its listing

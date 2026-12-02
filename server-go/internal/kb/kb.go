@@ -40,6 +40,20 @@ func (r Roots) ExtractCache() string { return filepath.Join(r.IndexDir, "extract
 // ExtractPath is the extracted-text cache file of a KB-relative path.
 func (r Roots) ExtractPath(rel string) string { return filepath.Join(r.ExtractCache(), rel+".txt") }
 
+// ExtractStampSuffix ends the file beside an extract cache entry that
+// records the size and mtime its source had when the entry was read.
+const ExtractStampSuffix = ".src"
+
+// ExtractStamp is an extract cache entry's stamp file.
+func ExtractStamp(entry string) string { return entry + ExtractStampSuffix }
+
+// DropExtract removes a KB-relative path's extract cache entry.
+func (r Roots) DropExtract(rel string) {
+	entry := r.ExtractPath(rel)
+	os.Remove(entry)
+	os.Remove(ExtractStamp(entry))
+}
+
 // PDFCache is where office documents rendered as PDF are kept. Node keeps
 // it under INDEX_BASE, not the index folder (preview.ts).
 func (r Roots) PDFCache() string { return filepath.Join(r.IndexBase, "pdf-preview") }

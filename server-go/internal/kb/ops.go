@@ -109,6 +109,7 @@ func (f *Files) moveCaches(from, to string) {
 		os.Rename(a, b)
 	}
 	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
+	mv(ExtractStamp(f.Roots.ExtractPath(from)), ExtractStamp(f.Roots.ExtractPath(to)))
 	ff, fp := f.Previews.PreviewPaths(from)
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)
@@ -507,7 +508,7 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 }
 
 func (f *Files) dropCaches(rel string) {
-	os.Remove(f.Roots.ExtractPath(rel))
+	f.Roots.DropExtract(rel)
 	f.Previews.RemovePreview(rel)
 	os.Remove(f.Roots.ModelCachePath(rel))
 }

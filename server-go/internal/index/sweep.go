@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
 
@@ -68,6 +69,8 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
 				keep = exists(filepath.Join(ix.P.KBRoot, childRel[:len(childRel)-4]))
+			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"+kb.ExtractStampSuffix):
+				keep = exists(filepath.Join(ix.P.KBRoot, strings.TrimSuffix(childRel, ".txt"+kb.ExtractStampSuffix)))
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

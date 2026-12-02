@@ -36,8 +36,8 @@ import (
 //   - The command is stopped (with its process group, where the platform
 //     has them) after TimeoutSeconds, 120 when zero.
 //
-// Its entries are plain text, current while they are at least as new as
-// the file, like every entry not from downmark.
+// Its entries are plain text, current while the file keeps the size and
+// mtime it was read at, like every entry not from downmark.
 type External struct {
 	// Name labels the extractor in the log and the summary.
 	Name string `json:"name"`
