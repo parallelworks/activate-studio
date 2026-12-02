@@ -48,10 +48,12 @@ func Of(a *app.App) *Engine {
 	}
 	// A change to the main folder's index ("dbList": a re-index after a
 	// transfer or an upload, a sweep, a build) makes the counts Library
-	// Details shows stale; they were kept ten minutes.
+	// Details shows stale, kept ten minutes, and the lists of its folders
+	// and of those with vectors, kept a minute (gufi.ts's invalidateDbList).
 	changed := a.Providers.Changed
 	a.Providers.Changed = func(ctx context.Context, what ...string) {
 		if slices.Contains(what, "dbList") {
+			InvalidateDbList()
 			InvalidateCounts()
 		}
 		if changed != nil {
