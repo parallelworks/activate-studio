@@ -38,7 +38,7 @@ func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
 		windows.CloseHandle(job)
 		return nil, fmt.Errorf("SetInformationJobObject: %w", err)
 	}
-	// No console window for node.exe (the shell is a GUI program), and
+	// No console window for the server (the shell is a GUI program), and
 	// suspended until it is in the job.
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,

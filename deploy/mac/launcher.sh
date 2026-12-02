@@ -85,21 +85,16 @@ detached_pid() {
 }
 
 # Starts studio-run.sh as the LaunchAgent runs it, as a process of this
-# person's own, where no agent can be installed or loaded. The Go server's
-# detach helper (studio-server detach), or in a Node app its Python, gives it
-# a session of its own (setsid), so it outlives this script and the app's
-# window, and it ignores hangups. Its output goes where the agent's
+# person's own, where no agent can be installed or loaded. The server's
+# detach helper (studio-server detach) gives it a session of its own
+# (setsid), so it outlives this script and the app's window, and it ignores
+# hangups. Its output goes where the agent's
 # goes. STUDIO_SUPERVISOR=detached tells the server that an update restarts
 # it through the run loop (studio-run.sh, exit 76) rather than launchd.
 start_detached() {
-  local py="$RES/python/bin/python3" go="$RES/app/bin/studio-server" log="$DATA/logs/agent.log" p
+  local go="$RES/app/bin/studio-server" log="$DATA/logs/agent.log" p
   if [ -x "$go" ]; then
     STUDIO_APP_BUNDLE="$APP" STUDIO_SUPERVISOR=detached nohup "$go" detach /bin/bash "$RES/studio-run.sh" "$DATA" </dev/null >>"$log" 2>&1 &
-  elif [ -x "$py" ]; then
-    STUDIO_APP_BUNDLE="$APP" STUDIO_SUPERVISOR=detached nohup "$py" -B -c 'import os, signal, sys
-os.setsid()
-signal.signal(signal.SIGHUP, signal.SIG_IGN)
-os.execv("/bin/bash", ["/bin/bash"] + sys.argv[1:])' "$RES/studio-run.sh" "$DATA" </dev/null >>"$log" 2>&1 &
   else
     STUDIO_APP_BUNDLE="$APP" STUDIO_SUPERVISOR=detached nohup /bin/bash "$RES/studio-run.sh" "$DATA" </dev/null >>"$log" 2>&1 &
   fi
@@ -431,13 +426,11 @@ start() {
 # and indexing.ts); a folder the index was moved to keeps anything else.
 INDEX_ENTRIES='gufi extract embed-cache.db embed-cache.db-wal embed-cache.db-shm folders indexed-root'
 
-# The Python the app carries, else one on the PATH: it reads the Studio's
-# JSON files. It writes no bytecode caches, which would land inside the app
-# and break its signature's seal.
+# A Python on the PATH, which reads the Studio's JSON files.
 pyrun() {
-  local p="$RES/python/bin/python3"
-  [ -x "$p" ] || p="$(command -v python3 || true)"
-  [ -n "$p" ] && PYTHONDONTWRITEBYTECODE=1 "$p" -B "$@"
+  local p
+  p="$(command -v python3 || true)"
+  [ -n "$p" ] && "$p" -B "$@"
 }
 
 # Whether a path is inside another (or the same).

@@ -31,11 +31,10 @@ var selftestJS string
 type Config struct {
 	Tree      string // the payload tree (Linux app); empty when run from a checkout
 	RunScript string // Tree/studio-run.sh
-	AppDir    string // holds server/dist/main.js and web/dist
-	Node      string
-	// GoServer and SemanticMap: the Go front server and map binary, with
-	// STUDIO_GO_SERVER=1 (goServerPaths); empty otherwise.
-	GoServer    string
+	AppDir    string // the checkout or the tree's app/: web/dist, docs, extensions-starter
+	// Server and SemanticMap: a checkout's studio-server and map binary
+	// (checkoutServer); empty with a tree, whose run script starts its own.
+	Server      string
 	SemanticMap string
 	DataDir     string
 	KBRoot      string // the default documents folder, when studio.env names none
@@ -104,9 +103,7 @@ func NewApp(cfg Config) *App {
 	}
 	a.sup = &Supervisor{
 		RunScript:   cfg.RunScript,
-		Node:        cfg.Node,
-		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
-		GoServer:    cfg.GoServer,
+		Server:      cfg.Server,
 		SemanticMap: cfg.SemanticMap,
 		AppDir:      cfg.AppDir,
 		DataDir:     cfg.DataDir,
