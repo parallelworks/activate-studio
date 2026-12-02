@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.217 (2026-12-02)
+
+### GUFI preview writes vectors by default (#1061)
+
+With Settings, Feature previews, GUFI common external database schema on, a library written in GUFI's format now gets `ext_vectors` too, with nothing else to set. A folder library copies the vectors its index already holds. A bucket library's chunks are embedded when it is written, so Write now on a large bucket library takes longer the first time. A library converted without vectors gets them at its next index update or Write now, with no file read again. `EXTDB_VECTORS=0` in the server's environment leaves them out. The vectors are the Studio's int8 ONNX all-MiniLM-L6-v2, named `sentence-transformers/all-MiniLM-L6-v2`.
+
 ## v1.216 (2026-12-02)
 
 ### pw code sign-in on a machine, from the Studio (#1055)
