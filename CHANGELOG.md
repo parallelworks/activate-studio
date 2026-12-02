@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.214 (2026-12-01)
+
+### GUFI common external database schema, as a feature preview (#1049)
+
+Settings, Feature previews has a switch, off by default, that writes a library's text in the common external database schema GUFI is adopting, so GUFI's own tools (`gufi_query`, `gufi_vt`) read it with `--external-copy ext`. With the switch on, a library is converted at its next index update, or at once with Write now, from what its index already holds, with no file read again. Feature previews lists each library's GUFI index and spread tree with copy buttons. A converted library stays in GUFI's format if the switch is turned off. Vectors are written only with `EXTDB_VECTORS=1`. The schema is not released yet and a later Studio may rewrite these files, so the preview is not for shared deployments people depend on. `docs/EXTDB-PREVIEW.md` has the layout, the paths, the GUFI commands and the risks, and issue #1048 tracks it.
+
+### Voice leaves Settings (#1049)
+
+Voice conversations are no longer offered in Settings, and a saved voice setting is no longer read. `VOICE_ENABLED=1` with `VOICE_URL` still turns voice on for a deployment. Feature previews moved to the Studio group of Settings, so it shows with AI features off.
+
 ## v1.213 (2026-12-01)
 
 ### A machine is listed once however its libraries name it (#1046)
