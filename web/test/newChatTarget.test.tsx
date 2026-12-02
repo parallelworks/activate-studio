@@ -526,7 +526,7 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
 })
 
 describe('a machine whose pw code is not signed in to ACTIVATE', () => {
-  const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nThe Studio cannot sign it in for you yet. To sign it in:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
+  const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
   const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message } }
 
   it('is marked in the machine menu, and chosen, says so with the steps before a first message', async () => {

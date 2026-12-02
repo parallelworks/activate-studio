@@ -263,7 +263,7 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       {machine && !lost && !waiting && signInBlocks(machine.signIn) && (
         <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-signin">
           {machine.signIn?.message
-            ? <SignInMessage text={machine.signIn.message} afterFirst={<DeviceSignIn machine={machine.id} name={machine.signIn.machine || machine.name} />} />
+            ? <SignInMessage text={machine.signIn.message} offer={<DeviceSignIn machine={machine.id} name={machine.signIn.machine || machine.name} />} />
             : <><p>pw code on {machine.name} is not signed in to ACTIVATE.</p><DeviceSignIn machine={machine.id} name={machine.name} /></>}
           <CheckAgain machine={machine.id} onChecked={() => {}} />
         </div>

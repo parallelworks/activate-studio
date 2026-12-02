@@ -3279,6 +3279,9 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .machine-signin-recheck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
 .machine-signin-recheck > button { flex: none; width: auto; white-space: nowrap; }
 .machine-signin-device { margin: 2px 0 8px; }
+.machine-signin-byhand { margin: 2px 0 6px; }
+.machine-signin-byhand > summary { cursor: pointer; width: fit-content; }
+.machine-signin-byhand[open] > summary { margin-bottom: 4px; }
 .machine-signin-device > button { width: auto; white-space: nowrap; }
 .machine-signin-device p { margin: 4px 0; }
 .machine-signin-device a { overflow-wrap: anywhere; }

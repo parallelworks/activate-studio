@@ -47,18 +47,36 @@ function inline(text: string): ReactNode {
 
 /** The message as the server wrote it: paragraphs, and its numbered steps
  *  as a list. skipFirst leaves out its first paragraph, which a title
- *  over it already says; afterFirst goes after the first one shown. */
-export function SignInMessage({ text, skipFirst = false, afterFirst }: { text: string; skipFirst?: boolean; afterFirst?: ReactNode }) {
-  const blocks = text.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).slice(skipFirst ? 1 : 0)
+ *  over it already says. offer (Sign pw code in) goes after what is
+ *  wrong, and the steps by hand fold under it. */
+export function SignInMessage({ text, skipFirst = false, offer }: { text: string; skipFirst?: boolean; offer?: ReactNode }) {
+  const all = text.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean)
+  const block = (b: string, i: number) => {
+    const lines = b.split('\n')
+    return lines.every(l => /^\d+\.\s/.test(l))
+      ? <ol key={i}>{lines.map((l, j) => <li key={j}>{inline(l.replace(/^\d+\.\s+/, ''))}</li>)}</ol>
+      : <p key={i}>{inline(b)}</p>
+  }
+  // With the offer: what is wrong, the offer and what it does, and the
+  // steps by hand folded under their own line ("Or sign it in by hand:").
+  const byHand = offer ? all.findIndex(b => /^Or sign it in by hand/i.test(b)) : -1
+  if (offer && byHand >= 2) {
+    return (
+      <div className="machine-signin-message" data-testid="machine-signin-message">
+        {!skipFirst && block(all[0], 0)}
+        {offer}
+        {all.slice(1, byHand).map((b, i) => <p key={`o${i}`} className="muted">{inline(b)}</p>)}
+        <details className="machine-signin-byhand">
+          <summary>{all[byHand].replace(/:\s*$/, '')}</summary>
+          {all.slice(byHand + 1).map((b, i) => block(b, i))}
+        </details>
+      </div>
+    )
+  }
+  const blocks = all.slice(skipFirst ? 1 : 0)
   return (
     <div className="machine-signin-message" data-testid="machine-signin-message">
-      {blocks.map((b, i) => {
-        const lines = b.split('\n')
-        const shown = lines.every(l => /^\d+\.\s/.test(l))
-          ? <ol key={i}>{lines.map((l, j) => <li key={j}>{inline(l.replace(/^\d+\.\s+/, ''))}</li>)}</ol>
-          : <p key={i}>{inline(b)}</p>
-        return i === 0 && afterFirst ? <Fragment key={i}>{shown}{afterFirst}</Fragment> : shown
-      })}
+      {blocks.map((b, i) => (i === 0 && offer ? <Fragment key={i}>{block(b, i)}{offer}</Fragment> : block(b, i)))}
     </div>
   )
 }
@@ -160,8 +178,9 @@ export function PWCodeSignInNotice({ conversationId }: { conversationId: string 
     <div className="cred-banner pwcode-notice" data-testid="pwcode-signin-notice">
       <Callout variant="bar" tone="warning" title={`pw code on ${note.machine} is not signed in to ACTIVATE`}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
-        <DeviceSignIn machine={signInMachineId(note)} name={note.machine} />
-        {note.message && <SignInMessage text={note.message} skipFirst />}
+        {note.message
+          ? <SignInMessage text={note.message} skipFirst offer={<DeviceSignIn machine={signInMachineId(note)} name={note.machine} />} />
+          : <DeviceSignIn machine={signInMachineId(note)} name={note.machine} />}
         <CheckAgain machine={signInMachineId(note)} conversation={conversationId} onChecked={checked} />
       </Callout>
     </div>

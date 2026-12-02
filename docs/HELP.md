@@ -79,7 +79,7 @@ Press **Sign pw code in on** and the machine's name. The Studio runs `pw auth --
 
 The sign-in is the pw CLI's own, saved on that machine in your home folder, in `~/.config/pw/credentials`, readable only by your account there (mode 600), and also by root and anyone with sudo on that machine. It renews itself while it is used, and lapses after 30 days unused, or 90 days at most; sign in again then. Nothing of the Studio's own sign-in goes to the machine. ACTIVATE is to sign pw code in on cloud clusters itself, as it does for workspaces; once it does, this step will not be needed.
 
-To sign it in by hand instead:
+To sign it in by hand instead (under **Or sign it in by hand**):
 
 1. Open a terminal on that machine.
 2. Run `pw auth` with this Studio's ACTIVATE host, as the steps name it (for example `pw auth platform.example`), and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.

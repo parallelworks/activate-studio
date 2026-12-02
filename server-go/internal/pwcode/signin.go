@@ -111,7 +111,7 @@ func signInWords(machine, host string, expired, offer bool, then string) string 
 	}
 	how := "To sign it in:"
 	if offer {
-		how = "Press " + DeviceOfferLabel(machine) + " and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on " + machine + ". Or sign it in by hand:"
+		how = "Press " + DeviceOfferLabel(machine) + " and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on " + machine + ".\n\nOr sign it in by hand:"
 	}
 	return what + "\n\n" + how + "\n\n" +
 		"1. Open a terminal on " + machine + ".\n" +

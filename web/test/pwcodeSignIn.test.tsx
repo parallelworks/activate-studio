@@ -6,7 +6,7 @@ import { ToolsReach } from '../src/components/ToolsReach'
 import { PWCodeSignInNotice, SIGNIN_EVENT, type SignIn, SignInMessage } from '../src/pwcode/signIn'
 
 // What the server says (pwcode.SignInMessage), steps and all.
-const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nThe Studio cannot sign it in for you yet. To sign it in:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.\n3. Press Check again.\n\npw code there uses that sign-in from then on.'
+const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.\n3. Press Check again.\n\npw code there uses that sign-in from then on.'
 const unsigned: SignIn = { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message, host: 'platform.example' }
 
 const sse = (events: [string, unknown][]) => new ReadableStream({
@@ -134,8 +134,10 @@ describe('Sign pw code in on a machine', () => {
     act(() => { window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: 'c1', signIn: unsigned } })) })
     const offer = await screen.findByTestId('pwcode-device-start')
     expect(offer).toHaveTextContent('Sign pw code in on gpu')
+    // The steps by hand fold under the offer.
+    expect(screen.getByText('Or sign it in by hand').tagName).toBe('SUMMARY')
     // The offer comes before the steps by hand.
-    expect(offer.compareDocumentPosition(screen.getByTestId('machine-signin-message')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(offer.compareDocumentPosition(screen.getByText('Or sign it in by hand')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(offer)
     expect(await screen.findByTestId('pwcode-device-code')).toHaveTextContent('WXYZ-1234')
     expect(asked).toContain('POST /api/chat/pwcode/signin/device {"machine":"m2"}')
