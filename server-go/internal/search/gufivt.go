@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -332,7 +333,7 @@ func (e *Engine) probeVt(ctx context.Context) bool {
 		}
 	}
 	cmd := vtCommand()
-	if nothing == "" || e.Local == nil || !exists(filepath.Join(e.GufiBin, gufi.ToolSQLite3)) || len(cmd) == 0 {
+	if nothing == "" || e.Local == nil || !config.HasTool(e.GufiBin, gufi.ToolSQLite3) || len(cmd) == 0 {
 		return false
 	}
 	for _, w := range cmd {
