@@ -7,7 +7,6 @@ package libapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"math"
 	"net/http"
@@ -124,73 +123,64 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))
 	mux.HandleFunc("PUT /api/libraries/{id}/name", h(s.setName))
-	// The library write routes, builds and read-through settings: Go's in
-	// Node-free mode. With Node beside, they stay Node's, which keeps the
-	// libraries it builds and syncs in its own memory.
+	// The library write routes, builds and read-through settings.
 	kb.LocalIndexing = s.localIndexing
-	if a.NodeFree() {
-		mux.HandleFunc("POST /api/libraries", h(s.addLibrary))
-		mux.HandleFunc("DELETE /api/libraries/{id}", h(s.removeLibrary))
-		mux.HandleFunc("PUT /api/libraries/{id}/depth", h(s.setDepth))
-		mux.HandleFunc("PUT /api/libraries/{id}/meaning", h(s.setMeaning))
-		mux.HandleFunc("POST /api/libraries/build/check", h(s.buildCheck))
-		mux.HandleFunc("POST /api/libraries/build/count", h(s.localCount))
-		mux.HandleFunc("GET /api/libraries/folders", h(s.localFolders))
-		mux.HandleFunc("POST /api/libraries/check", h(s.indexCheck))
-		mux.HandleFunc("POST /api/libraries/build", h(s.buildAdd))
-		mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
-		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
-		mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
-		mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
-		mux.HandleFunc("GET /api/libraries/{id}/skip", h(s.skipGet))
-		mux.HandleFunc("PUT /api/libraries/{id}/skip", h(s.skipPut))
-		mux.HandleFunc("GET /api/libraries/{id}/log", h(s.libraryLog))
-		mux.HandleFunc("GET /api/libraries/{id}/support", h(s.librarySupport))
-		mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
-		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
-		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
-		mux.HandleFunc("POST /api/libraries/bucket", h(s.bucketAdd))
-		mux.HandleFunc("GET /api/libraries/buckets", h(s.pwBucketsList))
-		mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
-		mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
-		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
-		mux.HandleFunc("GET /api/libraries/{id}/bucket/count", h(s.bucketCount))
-		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
-		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
-		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))
-		// The GUFI common external database preview (extdbpreview.go).
-		mux.HandleFunc("GET /api/extdb", h(s.extdbStatus))
-		mux.HandleFunc("POST /api/extdb/{id}/write", h(s.extdbWrite))
-		index.Of(a).OnChange(func(string) { s.builds.extChanged(libraries.PrimaryID) })
-		index.Of(a).Hooks.RequestAllLibrarySyncs = s.builds.requestAllSyncs
-		index.Of(a).Hooks.JobAllowed = s.jobAllowed
-		changed := a.Providers.CredentialChanged
-		a.Providers.CredentialChanged = func(owner string) {
-			s.builds.pwb.forget(owner)
-			if changed != nil {
-				changed(owner)
-			}
+	mux.HandleFunc("POST /api/libraries", h(s.addLibrary))
+	mux.HandleFunc("DELETE /api/libraries/{id}", h(s.removeLibrary))
+	mux.HandleFunc("PUT /api/libraries/{id}/depth", h(s.setDepth))
+	mux.HandleFunc("PUT /api/libraries/{id}/meaning", h(s.setMeaning))
+	mux.HandleFunc("POST /api/libraries/build/check", h(s.buildCheck))
+	mux.HandleFunc("POST /api/libraries/build/count", h(s.localCount))
+	mux.HandleFunc("GET /api/libraries/folders", h(s.localFolders))
+	mux.HandleFunc("POST /api/libraries/check", h(s.indexCheck))
+	mux.HandleFunc("POST /api/libraries/build", h(s.buildAdd))
+	mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
+	mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
+	mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
+	mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
+	mux.HandleFunc("GET /api/libraries/{id}/skip", h(s.skipGet))
+	mux.HandleFunc("PUT /api/libraries/{id}/skip", h(s.skipPut))
+	mux.HandleFunc("GET /api/libraries/{id}/log", h(s.libraryLog))
+	mux.HandleFunc("GET /api/libraries/{id}/support", h(s.librarySupport))
+	mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
+	mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
+	mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
+	mux.HandleFunc("POST /api/libraries/bucket", h(s.bucketAdd))
+	mux.HandleFunc("GET /api/libraries/buckets", h(s.pwBucketsList))
+	mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
+	mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
+	mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
+	mux.HandleFunc("GET /api/libraries/{id}/bucket/count", h(s.bucketCount))
+	mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
+	mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
+	mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))
+	// The GUFI common external database preview (extdbpreview.go).
+	mux.HandleFunc("GET /api/extdb", h(s.extdbStatus))
+	mux.HandleFunc("POST /api/extdb/{id}/write", h(s.extdbWrite))
+	index.Of(a).OnChange(func(string) { s.builds.extChanged(libraries.PrimaryID) })
+	index.Of(a).Hooks.RequestAllLibrarySyncs = s.builds.requestAllSyncs
+	index.Of(a).Hooks.JobAllowed = s.jobAllowed
+	changed := a.Providers.CredentialChanged
+	a.Providers.CredentialChanged = func(owner string) {
+		s.builds.pwb.forget(owner)
+		if changed != nil {
+			changed(owner)
 		}
-		a.OnStart("libraries: ACTIVATE buckets", s.pwStart)
-		a.OnIndexWork("libraries: sync", s.builds.startSync)
-		a.OnIndexWork("libraries: copies", s.builds.startCopies)
-		a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
-		a.OnIndexWork("libraries: GUFI's format, for those an earlier Studio converted", s.builds.extConvertEarlier)
-		a.OnStop("libraries: stop builds", s.builds.stop)
 	}
+	a.OnStart("libraries: ACTIVATE buckets", s.pwStart)
+	a.OnIndexWork("libraries: sync", s.builds.startSync)
+	a.OnIndexWork("libraries: copies", s.builds.startCopies)
+	a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
+	a.OnIndexWork("libraries: GUFI's format, for those an earlier Studio converted", s.builds.extConvertEarlier)
+	a.OnStop("libraries: stop builds", s.builds.stop)
 	logLibraryStates(a, s)
 }
 
 // viewer is req.user?.id ?? null as Node's routes read it, through the
-// platform track's ViewerOf (the front's verified user, or Node's answer
-// over the bridge where identity headers pass through).
+// platform track's ViewerOf (the front's verified user).
 func (s *Service) viewer(r *http.Request) (libraries.Viewer, error) {
 	v, err := platform.Of(s.a).ViewerOf(r)
 	if err != nil {
-		var ne *app.NodeError
-		if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
-			return nil, apierr.New(401, "authentication required")
-		}
 		return nil, err
 	}
 	if v != nil && v.User != nil {

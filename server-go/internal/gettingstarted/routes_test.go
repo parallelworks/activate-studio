@@ -33,7 +33,7 @@ type bed struct {
 func newBed(t *testing.T, signIn bool) *bed {
 	b := &bed{t: t, kb: t.TempDir(), mux: http.NewServeMux(), xfers: map[string][]transfers.Transfer{}}
 	ix := t.TempDir()
-	env := map[string]string{"KB_ROOT": b.kb, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi"), "HOME": t.TempDir()}
+	env := map[string]string{"KB_ROOT": b.kb, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi"), "HOME": t.TempDir()}
 	if signIn {
 		env["AUTH_JWKS_URL"] = "http://127.0.0.1:9/keys"
 	}
@@ -41,7 +41,7 @@ func newBed(t *testing.T, signIn bool) *bed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	b.a = app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	old := kb.Added
 	t.Cleanup(func() { kb.Added = old })
 	Register(b.mux, b.a)

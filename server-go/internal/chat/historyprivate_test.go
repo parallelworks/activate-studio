@@ -193,7 +193,6 @@ func TestASessionInAnothersChatIsAnsweredAsNone(t *testing.T) {
 	title := "Tune the solver"
 	m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: "local", Session: "s9", CreatedAt: m.Conv.Now()})
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
-	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
 	m.Convs.SharedHistory = func() bool { return false }
 	m.pf.OwnKeys = func(*http.Request, string) (*platform.Cred, *platform.Cred) {

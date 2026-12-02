@@ -39,7 +39,7 @@ func twoLibraries(t *testing.T) *Module {
 		// folder after the test ended, failing its cleanup.
 		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": filepath.Join(dir, "no-gufi")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)
 	Register(mux, a)

@@ -23,12 +23,12 @@ func newSkipFixture(t *testing.T) *buildFixture {
 	f := &buildFixture{t: t, dir: dir, kb: filepath.Join(dir, "kb"), base: filepath.Join(dir, "ix")}
 	put(t, filepath.Join(f.kb, "main.md"), "# main\n")
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	f.s = New(f.a)
 	t.Cleanup(func() { f.s.builds.stop() })
 	return f

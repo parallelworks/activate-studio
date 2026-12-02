@@ -28,7 +28,7 @@ import (
 )
 
 // The cases of libraryBuild.test.mjs and the build cases of
-// omissions.test.mjs, against the Go routes in Node-free mode: the check,
+// omissions.test.mjs, against the Go routes: the check,
 // a build as an index job, the sync, the depth, a rebuild, removal, and a
 // folder the Studio may not read.
 
@@ -89,12 +89,12 @@ func newBuildFixture(t *testing.T) *buildFixture {
 	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	f.mux = http.NewServeMux()
 	index.Register(f.mux, f.a)
 	Register(f.mux, f.a)
@@ -494,8 +494,7 @@ func TestMissingIndexDirsSkipsWhatCouldNotBeRead(t *testing.T) {
 }
 
 // At start (startLibrarySync), a build a stop cut off is built again and a
-// change of depth a stop cut off is finished; the hook is registered only
-// Node-free, where the Go server owns library builds.
+// change of depth a stop cut off is finished.
 func TestStartResumesInterruptedBuilds(t *testing.T) {
 	f := newBuildFixture(t)
 	papers := filepath.Join(f.dir, "papers")

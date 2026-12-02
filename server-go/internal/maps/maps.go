@@ -11,7 +11,6 @@ package maps
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"math"
 	"net/http"
@@ -24,7 +23,6 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
-	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -34,18 +32,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
-
-// BridgePrefix is where Node, while it runs beside the Go server, asks for
-// a map to be made again and says a library was removed (semanticMap.ts
-// with STUDIO_GO_MAPS). Private to the bridge.
-const BridgePrefix = "/internal/maps/"
-
-func init() {
-	bridge.RegisterNodeEnv("maps", func(string) map[string]string {
-		return map[string]string{"STUDIO_GO_MAPS": "1"}
-	})
-	bridge.RegisterPrivatePrefix(BridgePrefix)
-}
 
 // Target is where a library's map is made from and written to (MapTarget):
 // Key names it among the maps kept, the library's id, or for a library on
@@ -162,8 +148,7 @@ func New(reg *libraries.Registry, eng *search.Engine, pool *remote.Pool, local *
 	}
 	return &Module{
 		Reg: reg, Eng: eng, Pool: pool, Local: local,
-		// Read from the file each time it changes, as Node's indexSettings:
-		// Node writes it while it runs beside.
+		// Read from the file each time it changes, as Node's indexSettings.
 		Settings: libraries.NewFileIndexSettings(indexBase),
 		Keys:     libraries.DeploymentKeys{IndexBase: indexBase},
 		KBRoot:   kbRoot, GufiIndex: gufiIndex, SemanticMapDir: semanticMapDir,
@@ -174,15 +159,10 @@ func New(reg *libraries.Registry, eng *search.Engine, pool *remote.Pool, local *
 }
 
 // viewerOf is req.user?.id ?? null as Node's routes read it, through the
-// platform track's ViewerOf as libapi's routes take it (the front's user,
-// or Node's answer over the bridge).
+// platform track's ViewerOf as libapi's routes take it.
 func viewerOf(a *app.App, r *http.Request) (libraries.Viewer, error) {
 	v, err := platform.Of(a).ViewerOf(r)
 	if err != nil {
-		var ne *app.NodeError
-		if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
-			return nil, apierr.New(401, "authentication required")
-		}
 		return nil, err
 	}
 	if v != nil && v.User != nil {
@@ -199,7 +179,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Routes(mux, a.Log)
 }
 
-// Routes registers the nine routes of semanticMapRoutes and the bridge's.
+// Routes registers the nine routes of semanticMapRoutes.
 func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	h := func(fn func(r *http.Request, viewer libraries.Viewer) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -274,38 +254,6 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("POST /api/kb/semantic-map/refresh", h(func(r *http.Request, v libraries.Viewer) (any, error) {
 		return m.Refresh(kb, v)
 	}))
-
-	// Node, beside: a map to make again (indexing.ts, libraryBuild.ts), a
-	// library it removed, and its tests' reset.
-	b := func(fn func(body *jsonv.Object) any) http.HandlerFunc {
-		return platform.Handler(log, func(w http.ResponseWriter, r *http.Request) (any, error) {
-			if err := platform.RequireSecret(r); err != nil {
-				return nil, err
-			}
-			body, err := platform.BodyObject(r)
-			if err != nil {
-				return nil, err
-			}
-			return fn(body), nil
-		})
-	}
-	mux.HandleFunc("POST "+BridgePrefix+"schedule", b(func(body *jsonv.Object) any {
-		id := jsonv.String(get(body, "id"))
-		if id == "" {
-			id = kb
-		}
-		ms, _ := jsonv.Num(get(body, "delayMs"))
-		m.Schedule(id, time.Duration(ms*float64(time.Millisecond)))
-		return jsonv.NewObject("ok", true)
-	}))
-	mux.HandleFunc("POST "+BridgePrefix+"removed", b(func(body *jsonv.Object) any {
-		m.LibraryRemoved(jsonv.String(get(body, "id")))
-		return jsonv.NewObject("ok", true)
-	}))
-	mux.HandleFunc("POST "+BridgePrefix+"reset", b(func(body *jsonv.Object) any {
-		m.ResetForTests()
-		return jsonv.NewObject("ok", true)
-	}))
 }
 
 func get(o *jsonv.Object, k string) any {
@@ -376,15 +324,6 @@ func (m *Module) stopTimers() {
 			st.timer = nil
 		}
 	}
-}
-
-// ResetForTests is resetSemanticMapForTests: every map's state forgotten.
-func (m *Module) ResetForTests() {
-	m.stopTimers()
-	m.mu.Lock()
-	m.states = map[string]*state{}
-	m.neighbors = map[string]*neighborCache{}
-	m.mu.Unlock()
 }
 
 // LibraryRemoved is onLibraryRemoved: the map goes with the library, from

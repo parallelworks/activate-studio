@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
-	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/stepmesh"
 )
@@ -29,13 +28,13 @@ import (
 //	bytes    that many bytes of UTF-8 JSON, padded with spaces to a multiple of 4
 //	bytes    the arrays, back to back, in the order the header names them
 //
-// The cache (INDEX_BASE/model-cache/<path>.mdl) is the same file Node
-// writes, byte for byte, so either server serves the other's. STEP is
-// meshed by OpenCascade: occt-import-js's WebAssembly, as Node runs it, here
-// under wazero (internal/stepmesh) from the module scripts/occt/prepare.mjs
-// prepares (OcctWasm: STUDIO_OCCT_WASM, else beside the server binary, else
-// ProjectRoot/server-go/occt/occt-import-js.wasm). Without that module a STEP file not in the cache
-// goes to Node while Node runs, and answers 501 without it.
+// The cache (INDEX_BASE/model-cache/<path>.mdl) is the same file the Node
+// server wrote, byte for byte, so a cache it left behind still serves. STEP
+// is meshed by OpenCascade: occt-import-js's WebAssembly under wazero
+// (internal/stepmesh), from the module scripts/occt/prepare.mjs prepares
+// (OcctWasm: STUDIO_OCCT_WASM, else beside the server binary, else
+// ProjectRoot/server-go/occt/occt-import-js.wasm). Without that module a
+// STEP file not in the cache answers 501.
 
 // MaxModelBytes is model.ts's MAX_MODEL_BYTES.
 const MaxModelBytes = 80 * 1024 * 1024
@@ -234,7 +233,7 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		m, merr := c.stepReader()
 		if merr != nil {
-			c.a.Node().ServeHTTP(w, app.HandOff(r, "STEP meshing: no prepared occt-import-js module ("+OcctWasm(c.a.Cfg.ProjectRoot)+")"))
+			c.a.NotServed(w, r, "STEP meshing needs the prepared occt-import-js module ("+OcctWasm(c.a.Cfg.ProjectRoot)+")")
 			return nil
 		}
 		buf, err := os.ReadFile(abs)

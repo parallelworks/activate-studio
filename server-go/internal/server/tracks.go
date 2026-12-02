@@ -7,9 +7,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 )
 
-// A track registers its routes on the ported-routes mux (a route registered
-// there is served by Go, never by Node) and its start-up hooks and background
-// jobs on the App. Each track does it from its own file, tracks_<name>.go,
+// A track registers its routes on the server's mux and its start-up hooks
+// and background jobs on the App. Each track does it from its own file, tracks_<name>.go,
 // with an init calling registerTrack, so the tracks' merges never touch the
 // same lines.
 type track struct {

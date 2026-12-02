@@ -420,7 +420,7 @@ func (s *Service) pwStart(context.Context) {
 // platform's, the pw CLI is here, and GUFI can build an index from a listing.
 func (s *Service) pwHere() bool {
 	p := platform.Of(s.a)
-	return s.a.NodeFree() && p.PlatformGateway() && p.CLISource() != platform.SourceNone && exists(filepath.Join(s.a.Cfg.GufiBin, "gufi_trace2index"))
+	return p.PlatformGateway() && p.CLISource() != platform.SourceNone && exists(filepath.Join(s.a.Cfg.GufiBin, "gufi_trace2index"))
 }
 
 // pwOffered is whether ACTIVATE buckets can be read for a request's person:

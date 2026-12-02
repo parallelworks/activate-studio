@@ -40,12 +40,12 @@ func TestDetailsSayWhatTheReaderMayDo(t *testing.T) {
 		{"a Studio of one", "", false, true, true, true, ""},
 	} {
 		dir := t.TempDir()
-		env := map[string]string{"INDEX_BASE": dir, "STUDIO_NODE": "off", "KB_ROOT": filepath.Join(dir, "kb")}
+		env := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb")}
 		if c.signIn {
 			env["AUTH_JWKS_URL"] = "http://127.0.0.1:9/keys"
 		}
 		cfg, _ := config.Load(func(k string) string { return env[k] })
-		s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)}
+		s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil)}
 		if c.rule != "" {
 			if err := s.a.Settings.Update(map[string]any{c.rule: "admins"}); err != nil {
 				t.Fatal(err)

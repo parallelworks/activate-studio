@@ -325,9 +325,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Endpoint {
 	mux.Handle("POST /api/rag/endpoint/start", admin(e.Start))
 	mux.Handle("POST /api/rag/endpoint/stop", admin(e.Stop))
 	a.Providers.StopRagEndpoint = func(*http.Request) { e.Stop() }
-	if p.OwnsJobs() {
-		a.OnStart("rag endpoint: auto-start", func(context.Context) { e.MaybeAutoStart(func(m string) { a.Log.Info(m) }) })
-	}
+	a.OnStart("rag endpoint: auto-start", func(context.Context) { e.MaybeAutoStart(func(m string) { a.Log.Info(m) }) })
 	a.OnStop("rag endpoint", func() int {
 		if e.running() {
 			e.Stop()

@@ -170,13 +170,11 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, f *Fleet) {
 		}
 		return t != "" && f.Message(id, t)
 	})
-	if p.OwnsJobs() {
-		every := 30 * time.Second
-		if n, err := strconv.ParseFloat(p.Getenv("STUDIO_FLEET_TICK_MS"), 64); err == nil && n > 0 {
-			every = time.Duration(n * float64(time.Millisecond))
-		}
-		a.OnStart("fleet scheduler", func(ctx context.Context) { f.Run(ctx, every) })
+	every := 30 * time.Second
+	if n, err := strconv.ParseFloat(p.Getenv("STUDIO_FLEET_TICK_MS"), 64); err == nil && n > 0 {
+		every = time.Duration(n * float64(time.Millisecond))
 	}
+	a.OnStart("fleet scheduler", func(ctx context.Context) { f.Run(ctx, every) })
 }
 
 // Local is this host's daemon from the pw code service d.

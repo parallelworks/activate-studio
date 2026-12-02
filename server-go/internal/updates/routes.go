@@ -6,14 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
-	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
 
@@ -35,19 +32,6 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 			return i.Version, i.BuiltAt
 		},
 	})
-	// While Node still answers chats and indexes, an automatic update also
-	// waits on Node's own busy check (main.ts), which it reports with the
-	// index status when it runs behind Go (STUDIO_BEHIND_GO); streams
-	// through the proxy count in a.Busy. Node is attached after Register,
-	// so its handler is looked up at each check; without Node it answers
-	// 501 and nothing is busy there.
-	a.AddBusy(func() bool { return nodeBusy(a.Node()) })
-	// The Node this server spawns leaves the update check to Go.
-	nodeEnvOnce.Do(func() {
-		bridge.RegisterNodeEnv("updates", func(string) map[string]string {
-			return map[string]string{"STUDIO_BEHIND_GO": "1"}
-		})
-	})
 	a.Go("updates", func(ctx context.Context) {
 		u.Start()
 		<-ctx.Done()
@@ -55,27 +39,6 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 	})
 	Routes(u, mux, a.Log)
 	return u
-}
-
-var nodeEnvOnce sync.Once
-
-// nodeBusy asks Node, through h, whether it is busy.
-func nodeBusy(h http.Handler) bool {
-	req := httptest.NewRequest(http.MethodGet, "/api/index/status", nil)
-	req.RemoteAddr = "127.0.0.1:0"
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		return false
-	}
-	var st struct {
-		Running bool `json:"running"`
-		Busy    bool `json:"busy"`
-	}
-	if json.Unmarshal(rec.Body.Bytes(), &st) != nil {
-		return false
-	}
-	return st.Running || st.Busy
 }
 
 // Routes registers the six routes on mux.

@@ -1,8 +1,7 @@
 // Package auth is who a request is: the platform session proxy's JWT
 // (server/src/auth.ts), an OpenID Connect sign-in (the oidc-signin
-// branch's oidc.ts, ported here and only here), and the hand-off of that
-// identity to the Node server behind the Go front (handoff.go). See
-// docs/GO-PORT.md, Stage 1.
+// branch's oidc.ts, ported here and only here). See docs/GO-PORT.md,
+// Stage 1.
 package auth
 
 import (

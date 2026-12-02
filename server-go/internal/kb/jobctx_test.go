@@ -44,12 +44,12 @@ func (s *slowIndexer) Changed(context.Context, ...string)             {}
 // it is answered and its context canceled: both folders are reindexed.
 func TestAsyncMoveOutlivesItsRequest(t *testing.T) {
 	kbRoot, ix := t.TempDir(), t.TempDir()
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	m := New(a)
 	slow := &slowIndexer{}
 	m.Files.Indexer = slow

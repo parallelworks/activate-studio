@@ -324,23 +324,18 @@ func (s *Routes) source(w http.ResponseWriter, r *http.Request) (any, error) {
 				kept = v.EndpointCred()
 			}
 			f(platform.SingleOwner)
-			if err := s.p.AccessChanged(false); err != nil {
-				return nil, err
-			}
-			v = s.viewerAfterClear(r, v)
-			if kept != nil && s.p.Node() == nil {
+			s.p.AccessChanged()
+			v = viewerAfterClear(v)
+			if kept != nil {
 				c := *v
 				c.Cred, c.Endpoint = kept, kept
 				v = &c
 			}
 		} else {
-			if err := s.p.AccessChanged(true); err != nil {
-				return nil, err
-			}
-			v = s.viewerAfterClear(r, v)
+			s.p.AccessChanged()
+			v = viewerAfterClear(v)
 		}
 	}
-	s.p.InvalidateProviderProbes()
 	s.ResetAccounts()
 	models, plat := s.sources(v)
 	return jsonv.NewObject("ok", true, "chosen", nullable(s.p.ChosenContext()), "active", nullable(s.p.ActiveContextName()),
@@ -372,24 +367,14 @@ func (s *Routes) use(w http.ResponseWriter, r *http.Request) (any, error) {
 	} else if err := s.p.Stop(!b); err != nil {
 		return nil, err
 	}
-	s.p.InvalidateProviderProbes()
 	s.ResetAccounts()
 	models, plat := s.sources(v)
 	return jsonv.NewObject("ok", true, "stopped", s.p.Stopped(), "models", models, "platform", plat), nil
 }
 
-// viewerAfterClear is the viewer once Node removed the single owner's
-// stored key: asked again where Node holds it.
-func (s *Routes) viewerAfterClear(r *http.Request, v *platform.Viewer) *platform.Viewer {
-	if b := s.p.Node(); b != nil {
-		fresh := &platform.Viewer{}
-		if err := b.Do(r, http.MethodGet, platform.BridgePrefix+"viewer", nil, fresh); err == nil {
-			if string(fresh.KeyStatus) == "null" {
-				fresh.KeyStatus = nil
-			}
-			return fresh
-		}
-	}
+// viewerAfterClear is the viewer once the single owner's stored key is
+// gone.
+func viewerAfterClear(v *platform.Viewer) *platform.Viewer {
 	if v.UserID() != "" {
 		return v
 	}
@@ -875,9 +860,6 @@ func (s *Routes) codexPoll(w http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	connected := same(get(d, "status"), "connected")
-	if connected {
-		s.p.InvalidateProviderProbes()
-	}
 	status := "pending"
 	if connected {
 		status = "connected"
@@ -921,7 +903,6 @@ func (s *Routes) copilot(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.p.InvalidateProviderProbes()
 	return jsonv.NewObject("provider", jsonv.NewObject("name", coalesceOr(get(p, "name"), name),
 		"displayName", orNull(coalesce(get(p, "displayName"))), "account", orNull(coalesce(get(p, "accountLogin"))))), nil
 }

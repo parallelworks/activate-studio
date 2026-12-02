@@ -37,8 +37,7 @@ type Core struct {
 }
 
 // Register registers the core routes on mux and the core's start-up work
-// on a (seeding the starter extensions in Node-free mode, which Node does
-// when it runs).
+// on a (seeding the starter extensions).
 func Register(mux *http.ServeMux, a *app.App) { register(mux, a) }
 
 func register(mux *http.ServeMux, a *app.App) *Core {
@@ -78,14 +77,12 @@ func register(mux *http.ServeMux, a *app.App) *Core {
 
 	h("GET /api/kb/model", c.model)
 
-	if a.NodeFree() {
-		c.exts.Seed(func(m string) { a.Log.Info(m) })
-		a.OnStart("personas: label", func(ctx context.Context) {
-			if n := c.labelPersonas(ctx, nil); n > 0 {
-				a.Log.Info("personas: labeled definitions", "n", n)
-			}
-		})
-	}
+	c.exts.Seed(func(m string) { a.Log.Info(m) })
+	a.OnStart("personas: label", func(ctx context.Context) {
+		if n := c.labelPersonas(ctx, nil); n > 0 {
+			a.Log.Info("personas: labeled definitions", "n", n)
+		}
+	})
 	return c
 }
 

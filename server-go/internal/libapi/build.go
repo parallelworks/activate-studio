@@ -1594,7 +1594,7 @@ func (s *Service) localIndexing(lib kb.Library) (kb.LocalIndex, bool) {
 		return kb.LocalIndex{Busy: s.ix().Indexing(), SyncEvery: every, CatchUp: "sync"}, true
 	}
 	d := s.Reg.AddedDef(lib.ID)
-	if !s.a.NodeFree() || d == nil || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil {
+	if d == nil || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil {
 		return kb.LocalIndex{}, false
 	}
 	b := s.builds

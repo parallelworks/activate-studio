@@ -42,7 +42,6 @@ func TestAgentModeIsRefusedWhereSignInIs(t *testing.T) {
 		env := map[string]string{"RAG_ADVERTISE_AGENT_MODEL": "1"}
 		if signIn {
 			env["AUTH_JWKS_URL"] = "http://127.0.0.1:9/jwks"
-			env["STUDIO_FRONT_AUTH"] = "1"
 		}
 		m, srv, gw, _ := newTestModule(t, env)
 		m.Tools = runningTools{m.Tools.(fakeTools), m}
@@ -128,7 +127,6 @@ func TestAgentModeNeverRunsCustomTools(t *testing.T) {
 		env := map[string]string{"STUDIO_ADMINS": "cy"}
 		if signIn {
 			env["AUTH_JWKS_URL"] = "http://127.0.0.1:9/jwks"
-			env["STUDIO_FRONT_AUTH"] = "1"
 		}
 		m, _, gw, _ := newTestModule(t, env)
 		m.Tools = runningTools{m.Tools.(fakeTools), m}

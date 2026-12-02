@@ -32,7 +32,7 @@ import (
 // The cases of server/test/setup.test.mjs, setupIcon.test.mjs,
 // setupSignIn.test.mjs, manifest.test.mjs and aiFeatures.test.mjs that
 // reach into Node's module state (setStopper, process.env changed between
-// requests), run against the Go routes in Node-free mode.
+// requests), run against the Go routes.
 
 type env struct {
 	t    *testing.T
@@ -52,7 +52,7 @@ func newEnv(t *testing.T, extra map[string]string) *env {
 		os.Unsetenv(k)
 	}
 	t.Setenv("HOME", e.home)
-	vars := map[string]string{"KB_ROOT": e.kb, "INDEX_BASE": e.ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(e.home, "no-gufi"), "STUDIO_PROJECT_ROOT": e.home}
+	vars := map[string]string{"KB_ROOT": e.kb, "INDEX_BASE": e.ix, "GUFI_BIN": filepath.Join(e.home, "no-gufi"), "STUDIO_PROJECT_ROOT": e.home}
 	for k, v := range extra {
 		vars[k] = v
 	}
@@ -63,7 +63,7 @@ func newEnv(t *testing.T, extra map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	e.a = app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	e.mux = http.NewServeMux()
 	e.core = register(e.mux, e.a)
 	return e
@@ -529,7 +529,7 @@ func TestModelSTL(t *testing.T) {
 	if e.do("GET", "/api/kb/model?path=../x.stl", nil).status != 400 || e.do("GET", "/api/kb/model?path=a.txt", nil).status != 415 {
 		t.Fatal("refusals")
 	}
-	// No prepared occt-import-js module and no Node: a STEP file is a 501.
+	// No prepared occt-import-js module: a STEP file is a 501.
 	t.Setenv("STUDIO_OCCT_WASM", filepath.Join(e.home, "none.wasm"))
 	os.WriteFile(filepath.Join(e.kb, "part.step"), []byte("ISO-10303-21;"), 0o644)
 	if s := e.do("GET", "/api/kb/model?path=part.step", nil); s.status != 501 {
@@ -585,13 +585,18 @@ func TestModelInAnotherLibrary(t *testing.T) {
 	}
 }
 
-// A STEP file is meshed here, without Node, into the cache file Node
-// writes (internal/stepmesh/testdata/golden.json).
-func TestModelSTEPWithoutNode(t *testing.T) {
-	wasm := os.Getenv("STUDIO_OCCT_WASM")
-	src, err := os.ReadFile("../../../server/node_modules/occt-import-js/test/testfiles/rounded-cube/rounded-cube.step")
-	if wasm == "" || err != nil {
-		t.Skip("STUDIO_OCCT_WASM unset or occt-import-js's test files not installed")
+// A STEP file is meshed here into the cache file Node wrote
+// (internal/stepmesh/testdata/golden.json). Needs the prepared module
+// (STUDIO_OCCT_WASM) and occt-import-js's test files
+// (STUDIO_OCCT_TESTFILES, the package's test/testfiles folder).
+func TestModelSTEP(t *testing.T) {
+	wasm, files := os.Getenv("STUDIO_OCCT_WASM"), os.Getenv("STUDIO_OCCT_TESTFILES")
+	if wasm == "" || files == "" {
+		t.Skip("STUDIO_OCCT_WASM or STUDIO_OCCT_TESTFILES unset")
+	}
+	src, err := os.ReadFile(filepath.Join(files, "rounded-cube", "rounded-cube.step"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	e := newEnv(t, map[string]string{"STUDIO_OCCT_WASM": wasm})
 	os.WriteFile(filepath.Join(e.kb, "part.step"), src, 0o644)

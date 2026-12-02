@@ -33,7 +33,7 @@ func newNameBed(t *testing.T, signIn bool) *nameBed {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
 	os.MkdirAll(filepath.Join(dir, "team"), 0o755)
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner", "STUDIO_ADMINS": "ada",
 		"STUDIO_LIBRARIES": `[{"id":"team","label":"Team docs","indexRoot":"` + filepath.Join(dir, "team-index") + `","sourceRoot":"` + filepath.Join(dir, "team") + `"}]`}
 	if signIn {
@@ -47,7 +47,7 @@ func newNameBed(t *testing.T, signIn bool) *nameBed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	return &nameBed{t: t, a: a, mux: mux, index: filepath.Join(dir, "ix")}

@@ -84,12 +84,12 @@ func server(t *testing.T) (*httptest.Server, string, *spaceStand) {
 	os.WriteFile(filepath.Join(ix, "extensions", "skills", "pump.md"), []byte("---\nname: pump\ndescription: Size a pump\n---\n\nSteps.\n"), 0o644)
 	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
 	cfg, err := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": root, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(dir, "no-gufi")}[k]
+		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": root, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": filepath.Join(dir, "no-gufi")}[k]
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	kb.Register(mux, a)
 	Register(mux, a)

@@ -1,5 +1,5 @@
-// Prepares occt-import-js's WebAssembly (OpenCascade, as Node's model.ts
-// loads it) for internal/stepmesh, which runs it under wazero:
+// Prepares occt-import-js's WebAssembly (OpenCascade, as the package
+// ships it) for internal/stepmesh, which runs it under wazero:
 //
 //   - the legacy exception-handling instructions (try, catch, rethrow) are
 //     rewritten as exnref ones (try_table, throw_ref), the form wazero runs;

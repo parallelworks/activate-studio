@@ -1,112 +1,19 @@
 package platform
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
-	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 )
 
-// BridgePrefix is Node's bridge; the Go front refuses it from clients.
-const BridgePrefix = "/api/__bridge/"
-
 // SingleOwner is credentials.ts's SINGLE_OWNER.
 const SingleOwner = "single"
-
-// NodeBridge is how Go routes of this track ask Node for what it still
-// holds: the viewer's personal key, conversations, the MCP tool list.
-type NodeBridge struct {
-	Node   *app.Node
-	client *http.Client
-}
-
-var bridgeClient = &http.Client{Timeout: 30 * time.Second}
-
-// BridgeSecret is the one bridge secret (internal/bridge).
-func BridgeSecret() string { return bridge.Secret() }
-
-// NewNodeBridge wraps a's Node, or is nil without one.
-func NewNodeBridge(n *app.Node) *NodeBridge {
-	if n == nil {
-		return nil
-	}
-	return &NodeBridge{Node: n, client: bridgeClient}
-}
-
-// Do sends a bridge call for the viewer of r (nil: no viewer) and decodes
-// the JSON answer into out.
-func (b *NodeBridge) Do(r *http.Request, method, path string, body, out any) error {
-	if b == nil {
-		return errors.New("no Node server")
-	}
-	ctx := context.Background()
-	if r != nil {
-		ctx = r.Context()
-	}
-	var rd io.Reader
-	if body != nil {
-		buf, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		rd = bytes.NewReader(buf)
-	}
-	u := strings.TrimSuffix(b.Node.Base.String(), "/") + path
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	bridge.Sign(req)
-	req.Header.Set(app.InternalHeader, "1")
-	if r != nil {
-		req.Host = r.Host
-		if b.Node.Front != nil {
-			b.Node.Front.ToNode(req, auth.UserOf(r))
-		} else {
-			for _, h := range []string{b.Node.Header, "Cookie", "Authorization"} {
-				if h != "" && r.Header.Get(h) != "" {
-					req.Header.Set(h, r.Header.Get(h))
-				}
-			}
-		}
-	}
-	res, err := b.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode >= 400 {
-		return &app.NodeError{Status: res.StatusCode, Body: data}
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(data, out)
-}
-
-// Background is Do with no viewer.
-func (b *NodeBridge) Background(method, path string, body, out any) error {
-	return b.Do(nil, method, path, body, out)
-}
 
 // User is the verified viewer.
 type User struct {
@@ -197,37 +104,16 @@ func WithViewer(r *http.Request, v *Viewer) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), viewerKey{}, v))
 }
 
-// ViewerOf resolves the viewer of r once per request: from Node through
-// the bridge while Node holds personal keys, else from the Go front and
-// the vault and key cookies here.
+// ViewerOf resolves the viewer of r once per request: from the front and
+// the vault and key cookies.
 func (p *Platform) ViewerOf(r *http.Request) (*Viewer, error) {
 	if v, ok := r.Context().Value(viewerKey{}).(*Viewer); ok {
 		return v, nil
 	}
-	var v *Viewer
-	if b := p.Node(); b != nil {
-		v = &Viewer{}
-		err := b.Do(r, http.MethodGet, BridgePrefix+"viewer", nil, v)
-		var ne *app.NodeError
-		switch {
-		case errors.As(err, &ne) && ne.Status == http.StatusNotFound:
-			// A Node server without the bridge (started without its secret):
-			// what Go can read itself.
-			v = p.nativeViewer(r)
-		case err != nil:
-			return nil, fmt.Errorf("the viewer from Node: %w", err)
-		}
-		// JSON null keyStatus stays nil for callers.
-		if string(v.KeyStatus) == "null" {
-			v.KeyStatus = nil
-		}
-	} else {
-		v = p.nativeViewer(r)
-	}
-	// Where the Go server keeps the keys, its key store says what they
-	// are: the cookies hydrate it, and a key not kept in the browser is
-	// there too. Node, given the ACTIVATE key, does not know the endpoint
-	// beside it.
+	v := p.nativeViewer(r)
+	// Where the server keeps the keys, its key store says what they are:
+	// the cookies hydrate it, and a key not kept in the browser is there
+	// too.
 	if p.OwnKeys != nil && p.Getenv("DISABLE_PERSONAL_KEYS") != "1" {
 		owner := v.UserID()
 		if owner == "" && !v.AuthEnabled {
@@ -235,11 +121,9 @@ func (p *Platform) ViewerOf(r *http.Request) (*Viewer, error) {
 		}
 		if owner != "" {
 			key, ep := p.OwnKeys(r, owner)
-			if p.Node() == nil {
-				v.Cred = key
-				if key == nil {
-					v.Cred = ep
-				}
+			v.Cred = key
+			if key == nil {
+				v.Cred = ep
 			}
 			if v.Endpoint == nil {
 				v.Endpoint = ep

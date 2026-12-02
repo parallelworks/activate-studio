@@ -25,12 +25,12 @@ func routeFixture(t *testing.T) (*app.App, *http.ServeMux, string) {
 		os.MkdirAll(d, 0o755)
 	}
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": kb, "INDEX_BASE": base, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": kb, "INDEX_BASE": base, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	added := []libraries.Def{{ID: "shared", Label: "Shared", IndexRoot: filepath.Join(dir, "shared-index"),
 		ReadThrough: &libraries.ReadThrough{Destination: "admin@files.example", SSHOptions: []string{"-i", "/k"}}}}
 	b, _ := json.Marshal(added)

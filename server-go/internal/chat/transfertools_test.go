@@ -61,7 +61,7 @@ func newTransferWorld(t *testing.T) *transferWorld {
 	cfg, _ := config.Load(func(k string) string {
 		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": w.kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	w.m = New(a)
 	w.m.xferOf = func() *transfers.Service { return w.s }
 	w.m.xferViewer = func(*http.Request) (transfers.Viewer, error) { return transfers.Viewer{}, nil }

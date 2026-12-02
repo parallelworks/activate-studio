@@ -11,15 +11,14 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 )
 
-// Front is auth.ts's onRequest hook as the Go front runs it: it decides
+// Front is auth.ts's onRequest hook as the Go server runs it: it decides
 // who each request is, turns away what sign-in requires, and leaves the
-// result on the request for the Go routes and for the hand-off to Node.
+// result on the request for the routes.
 type Front struct {
-	cfg     config.Config
-	log     *slog.Logger
-	proxy   *RemoteJWKS // the session proxy's keys, nil without AUTH_JWKS_URL
-	OIDC    *OIDC       // nil without OIDC_ISSUER and OIDC_CLIENT_ID
-	Handoff *Handoff
+	cfg   config.Config
+	log   *slog.Logger
+	proxy *RemoteJWKS // the session proxy's keys, nil without AUTH_JWKS_URL
+	OIDC  *OIDC       // nil without OIDC_ISSUER and OIDC_CLIENT_ID
 }
 
 type ctxKey struct{}
@@ -47,13 +46,12 @@ func WithUser(r *http.Request, u *User) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
 }
 
-// NewFront is the hook for cfg. store holds OIDC sessions; h signs the
-// hand-off tokens (nil in tests that only check the hook).
-func NewFront(cfg config.Config, log *slog.Logger, store *SessionStore, h *Handoff) *Front {
+// NewFront is the hook for cfg. store holds OIDC sessions.
+func NewFront(cfg config.Config, log *slog.Logger, store *SessionStore) *Front {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	f := &Front{cfg: cfg, log: log, Handoff: h}
+	f := &Front{cfg: cfg, log: log}
 	if cfg.Auth.JWKSURL != "" {
 		f.proxy = NewRemoteJWKS(cfg.Auth.JWKSURL)
 	}
@@ -138,10 +136,8 @@ func LoginURL(returnTo string) string { return LoginPath + "?returnTo=" + encode
 
 // Gate runs the hook. It answers the request itself (a 401 or a redirect
 // to sign-in) and returns nil, or returns the request to serve, carrying
-// its user when there is one. Every request loses any NodeHeader a client
-// sent.
+// its user when there is one.
 func (f *Front) Gate(w http.ResponseWriter, r *http.Request) *http.Request {
-	r.Header.Del(NodeHeader)
 	if !f.Enabled() {
 		return r
 	}
@@ -151,8 +147,9 @@ func (f *Front) Gate(w http.ResponseWriter, r *http.Request) *http.Request {
 	}
 	if !strings.HasPrefix(p, "/api/") {
 		// Pages are gated only where people sign in through the Studio
-		// itself; behind the session proxy the platform already did. Node's
-		// own paths outside /api (/v1, /internal) keep their own checks.
+		// itself; behind the session proxy the platform already did. The
+		// paths outside /api that are not pages (/v1, /internal) keep their
+		// own checks.
 		if f.OIDC == nil || !f.required() || isAsset(p) || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/internal/") {
 			return r
 		}
@@ -203,20 +200,6 @@ func (f *Front) Gate(w http.ResponseWriter, r *http.Request) *http.Request {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 	}
 	return nil
-}
-
-// ToNode sets the hand-off token on a request going to Node.
-func (f *Front) ToNode(out *http.Request, u *User) {
-	out.Header.Del(NodeHeader)
-	if u == nil || f.Handoff == nil || !strings.HasPrefix(out.URL.Path, "/api/") {
-		return
-	}
-	tok, err := f.Handoff.Token(u)
-	if err != nil {
-		f.log.Error("identity hand-off", "err", err.Error())
-		return
-	}
-	out.Header.Set(NodeHeader, tok)
 }
 
 // Run prunes OIDC state every ten minutes until ctx ends.

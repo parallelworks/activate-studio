@@ -57,9 +57,7 @@ func TestASignInIsSeenByTheNextRead(t *testing.T) {
 	if menu := get(t, base+"/api/chat/engine"); menu["pwcode"] != false {
 		t.Fatalf("before: %v", menu)
 	}
-	if err := m.pf.AccessChanged(false); err != nil {
-		t.Fatal(err)
-	}
+	m.pf.AccessChanged()
 	if menu := get(t, base+"/api/chat/engine"); menu["pwcode"] != true || menu["default"] != "pwcode" {
 		t.Errorf("after the Studio's sign-in: %v", menu)
 	}

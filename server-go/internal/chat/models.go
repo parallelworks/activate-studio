@@ -341,10 +341,6 @@ func (m *Module) personalRequired(cred *modelkeys.Cred) bool {
 }
 
 func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	if !m.eff().AiEnabled {
 		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", AIOff))
 	}
@@ -470,10 +466,6 @@ func (m *Module) retryChoices(r *http.Request, failed string) []choice {
 /* ---- the footer's health line ---- */
 
 func (m *Module) health(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	if !m.eff().AiEnabled {
 		return reqbody.OK(w, reqbody.O("ok", false, "status", "off", "models", 0, "gatewayHost", "", "message", AIOff, "lastCallFailure", nil, "checkedAt", now))
@@ -615,16 +607,7 @@ func optionsFor(b reqbody.Body, baseURL *string, stored *modelkeys.Cred) (any, e
 
 func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
 	notVerified := "Personal keys need a platform-verified identity; open the app through the platform."
-	guard := func(fn func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
-		return func(w http.ResponseWriter, r *http.Request) error {
-			if !m.known() {
-				m.toNode(w, r, "the viewer is identified by Node")
-				return nil
-			}
-			return fn(w, r)
-		}
-	}
-	h("GET /api/me/model-key", guard(func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/me/model-key", func(w http.ResponseWriter, r *http.Request) error {
 		shared := m.eff().ChatSharedHistory
 		host := m.gatewayHostName()
 		if m.Keys.Disabled() {
@@ -643,9 +626,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		o := m.keyStatusPayload(u.ID)
 		reqbody.Put(o, "sharedHistory", shared)
 		return reqbody.OK(w, o)
-	}))
+	})
 	set := func(put bool) func(http.ResponseWriter, *http.Request) error {
-		return guard(func(w http.ResponseWriter, r *http.Request) error {
+		return func(w http.ResponseWriter, r *http.Request) error {
 			owner := m.keyOwner(r)
 			if owner == "" {
 				return apierr.New(403, "%s", notVerified)
@@ -698,11 +681,11 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				m.setKeyCookies(w, owner)
 			}
 			return reqbody.OK(w, m.statusFor(r, owner))
-		})
+		}
 	}
 	h("POST /api/me/model-key", set(false))
 	h("PUT /api/me/model-key", set(true))
-	clear := guard(func(w http.ResponseWriter, r *http.Request) error {
+	clear := func(w http.ResponseWriter, r *http.Request) error {
 		owner := m.keyOwner(r)
 		if owner == "" {
 			return apierr.New(403, "not verified")
@@ -739,10 +722,10 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 			}
 		}
 		return reqbody.OK(w, m.statusFor(r, owner))
-	})
+	}
 	h("POST /api/me/model-key/clear", clear)
 	h("DELETE /api/me/model-key", clear)
-	h("POST /api/me/model-key/share", guard(func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/me/model-key/share", func(w http.ResponseWriter, r *http.Request) error {
 		u := user(r)
 		if u == nil {
 			return apierr.New(403, "not verified")
@@ -756,8 +739,8 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		}
 		m.Keys.ClearShared()
 		return reqbody.OK(w, m.keyStatusPayload(u.ID))
-	}))
-	h("POST /api/me/model-key/test", guard(func(w http.ResponseWriter, r *http.Request) error {
+	})
+	h("POST /api/me/model-key/test", func(w http.ResponseWriter, r *http.Request) error {
 		m.LLM.InvalidateProbes()
 		m.listings.clear()
 		owner := m.keyOwner(r)
@@ -822,7 +805,7 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		ep, _ := opts.(*modelkeys.Endpoint)
 		h := m.LLM.Health(r.Context(), candidate, bu, true, ep)
 		return reqbody.OK(w, m.withToolCheck(r, h, candidate, bu, ep, model, tools))
-	}))
+	})
 }
 
 var baseURLRe = regexp.MustCompile(`(?i)^https?://[^/\s]+`)
@@ -837,10 +820,6 @@ func ptrEq(a, b *string) bool {
 /* ---- suggestions ---- */
 
 func (m *Module) suggestions(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	id := r.URL.Query().Get("conversation")
 	var c *conversations.Conversation
 	if id != "" {

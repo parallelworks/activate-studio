@@ -31,7 +31,7 @@ func newLinkHarness(t *testing.T, signIn bool) *linkHarness {
 	t.Helper()
 	h := &linkHarness{t: t, kb: filepath.Join(t.TempDir(), "library"), base: t.TempDir()}
 	os.MkdirAll(h.kb, 0o755)
-	env := map[string]string{"KB_ROOT": h.kb, "INDEX_BASE": h.base, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(h.base, "no-gufi")}
+	env := map[string]string{"KB_ROOT": h.kb, "INDEX_BASE": h.base, "GUFI_BIN": filepath.Join(h.base, "no-gufi")}
 	if signIn {
 		env["OIDC_ISSUER"], env["OIDC_CLIENT_ID"] = "https://id.example.com", "studio"
 	}
@@ -39,7 +39,7 @@ func newLinkHarness(t *testing.T, signIn bool) *linkHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.m = New(app.New(cfg, slog.New(slog.NewTextHandler(&h.log, nil)), nil, nil))
+	h.m = New(app.New(cfg, slog.New(slog.NewTextHandler(&h.log, nil)), nil))
 	h.m.Files.Indexer = &slowIndexer{}
 	h.mux = http.NewServeMux()
 	h.m.Routes(h.mux)

@@ -6,8 +6,7 @@
 // running reply, and the conversation routes.
 //
 // The file is reread when its size, modification time or inode changes,
-// so a note another process appends (Node's run watcher, while it runs)
-// is seen, and the Node store rereads it the same way.
+// so a note another process appends is seen.
 package conversations
 
 import (
@@ -145,8 +144,8 @@ func (s *Store) persist() {
 		return
 	}
 	// The stamp is the written file's, taken before the rename: one taken
-	// after could be a write of Node's that landed in between, which would
-	// then never be read.
+	// after could be another process's write that landed in between, which
+	// would then never be read.
 	st := stampOf(tmp)
 	if os.Rename(tmp, s.file) == nil {
 		s.stamp = st

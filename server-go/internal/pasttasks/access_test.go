@@ -24,12 +24,12 @@ func TestEarlierTasksAreTheAdministrators(t *testing.T) {
 	seeded := seed(t)
 	os.MkdirAll(ix, 0o755)
 	os.Rename(seeded.Dir, filepath.Join(ix, "tasks"))
-	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "STUDIO_NODE": "off"}
+	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_WEB_DIST": filepath.Join(dir, "web")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)

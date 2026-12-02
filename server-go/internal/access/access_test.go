@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,46 +15,11 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
-
-// node is a stand-in Node server answering the bridge: the viewer, and
-// the access changes Go reports.
-type node struct {
-	mu      sync.Mutex
-	viewer  map[string]any
-	changed []string
-	srv     *httptest.Server
-}
-
-func newNode(t *testing.T, viewer map[string]any) *node {
-	n := &node{viewer: viewer}
-	n.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		switch r.URL.Path {
-		case "/api/__bridge/viewer":
-			json.NewEncoder(w).Encode(n.viewer)
-		case "/api/__bridge/access-changed":
-			b, _ := io.ReadAll(r.Body)
-			n.changed = append(n.changed, string(b))
-			if strings.Contains(string(b), `"clearKey":true`) {
-				n.viewer["cred"] = nil
-				n.viewer["keyStatus"] = map[string]any{"mode": "none"}
-			}
-			io.WriteString(w, `{"ok":true}`)
-		case "/api/__bridge/provider-probes/invalidate":
-			n.changed = append(n.changed, "probes")
-			io.WriteString(w, `{"ok":true}`)
-		default:
-			w.WriteHeader(404)
-		}
-	}))
-	t.Cleanup(n.srv.Close)
-	return n
-}
 
 type studio struct {
 	t      *testing.T
@@ -64,17 +28,21 @@ type studio struct {
 	p      *platform.Platform
 }
 
-func newStudio(t *testing.T, env map[string]string, n *node) *studio {
+func newStudio(t *testing.T, env map[string]string, user *auth.User) *studio {
 	t.Helper()
-	p := platform.New(platform.Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
-	if n != nil {
-		u, _ := url.Parse(n.srv.URL)
-		p.SetNode(platform.NewNodeBridge(app.NewNode(u, nil, "")))
+	o := platform.Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }}
+	if user != nil {
+		o.AuthEnabled = func() bool { return true }
 	}
+	p := platform.New(o)
 	a := &app.App{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	mux := http.NewServeMux()
 	s := &studio{t: t, routes: Register(mux, a, p), p: p}
-	srv := httptest.NewServer(mux)
+	var h http.Handler = mux
+	if user != nil {
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mux.ServeHTTP(w, auth.WithUser(r, user)) })
+	}
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
 	return s
@@ -120,10 +88,11 @@ func fakeCLI(t *testing.T, body string) string {
 
 func TestAccessSourcesAndChoice(t *testing.T) {
 	cli := fakeCLI(t, `[ "$1" = "--version" ] && echo "pw version v7.1.0"`)
-	n := newNode(t, map[string]any{"authEnabled": false, "user": nil,
-		"cred":      map[string]any{"key": "local", "baseUrl": "http://127.0.0.1:11434/v1", "endpoint": nil},
-		"keyStatus": map[string]any{"mode": "stored", "last4": "ocal", "kind": "api-key"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, nil)
+	base := "http://127.0.0.1:11434/v1"
+	if err := modelkeys.New(s.p.IndexBase(), func() bool { return false }).Set(modelkeys.SingleOwner, "local", &base, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	_, body, raw := s.do("GET", "/api/access", nil)
 	if !strings.HasPrefix(raw, `{"single":true,"authEnabled":false,"models":{"source":"endpoint","host":"127.0.0.1:11434","context":null,"baseUrl":"http://127.0.0.1:11434/v1","last4":"ocal","kind":"api-key"},"platform":{"source":"cli","host":"platform-a.example.com","context":"work"},"deployment":{"source":"cli","host":"platform-a.example.com","context":"work"},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","signInOffered":false,"signInStopped":null,"cli":{"available":true,"version":"v7.1.0","path":"`+cli+`","source":"env","chosenPath":null,"commonDirs":[`) {
@@ -138,12 +107,6 @@ func TestAccessSourcesAndChoice(t *testing.T) {
 	st, body, raw := s.do("PUT", "/api/access/source", map[string]any{"context": "lab", "clearKey": true})
 	if st != 200 || !strings.HasPrefix(raw, `{"ok":true,"chosen":"lab","active":"lab","models":{"source":"cli","host":"platform-b.example.com","context":"lab"}`) {
 		t.Fatal(st, raw)
-	}
-	n.mu.Lock()
-	changed := strings.Join(n.changed, " ")
-	n.mu.Unlock()
-	if changed != `{"clearKey":false} {"clearKey":true} probes` {
-		t.Fatal(changed)
 	}
 	if st, _, _ := s.do("PUT", "/api/access/source", map[string]any{"context": nil}); st != 200 || s.p.ChosenContext() != "" {
 		t.Fatal(st)
@@ -160,9 +123,7 @@ func TestAccessSourcesAndChoice(t *testing.T) {
 }
 
 func TestAccessOnASignedInDeployment(t *testing.T) {
-	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "alex", "name": "Alex"},
-		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, &auth.User{ID: "u1", Username: "alex", Name: "Alex"})
 	_, _, raw := s.do("GET", "/api/access", nil)
 	// The deployment's ACTIVATE credential (PW_API_KEY here) is the
 	// administrator's: a person without one of their own has none.
@@ -300,8 +261,7 @@ func TestSubscriptions(t *testing.T) {
 	f := &fakePlatform{bodies: map[string]string{}, copilot: true, whoamiTxt: "user:alex"}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	n := newNode(t, map[string]any{"authEnabled": false, "user": nil, "cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_GATEWAY_URL": srv.URL + "/api/openai/v1", "PW_API_KEY": "alex-platform-key", "PW_CREDENTIALS_DIR": t.TempDir()}, n)
+	s := newStudio(t, map[string]string{"PW_GATEWAY_URL": srv.URL + "/api/openai/v1", "PW_API_KEY": "alex-platform-key", "PW_CREDENTIALS_DIR": t.TempDir()}, nil)
 
 	st, _, raw := s.do("GET", "/api/access/subscriptions", nil)
 	if st != 200 || raw != `{"available":true,"user":"alex","org":"org-a","codex":{"offered":true,"providers":[{"name":"chatgpt","displayName":"ChatGPT","status":"provisioned","account":"alex@example.com"}]},"copilot":{"offered":true,"providers":[],"github":{"linked":true,"username":"alex-gh","appConfigured":true,"tokensAllowed":false}}}` {
@@ -332,11 +292,6 @@ func TestSubscriptions(t *testing.T) {
 	if b := f.bodies["POST /api/organizations/org-a/users/alex/ai-providers"]; b != `{"name":"copilot","catalogEntryId":"copilot-entry","displayName":"GitHub Copilot"}` {
 		t.Fatal(b)
 	}
-	n.mu.Lock()
-	if strings.Count(strings.Join(n.changed, " "), "probes") != 2 {
-		t.Fatal(n.changed, "codex connected and copilot each invalidate the provider probes")
-	}
-	n.mu.Unlock()
 	f.mu.Lock()
 	f.copilot = false
 	f.mu.Unlock()
@@ -380,9 +335,7 @@ func TestPlatformRefusalsAndReach(t *testing.T) {
 // source for the platform and for models over a key they pasted; an
 // endpoint they chose still serves models.
 func TestSignInComesBeforeAPastedKey(t *testing.T) {
-	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "alex", "name": "Alex"},
-		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, &auth.User{ID: "u1", Username: "alex", Name: "Alex"})
 	src := func(o any) string { return jsonv.Str(jsonv.Path(o, "source")) }
 
 	v := &platform.Viewer{AuthEnabled: true, SignIn: "signed-in-token", Cred: &platform.Cred{Key: "pasted"}}
@@ -405,8 +358,7 @@ func TestSignInComesBeforeAPastedKey(t *testing.T) {
 // context choices wait until it is used again.
 func TestStopUsingThePwCLIAndUseItAgain(t *testing.T) {
 	cli := fakeCLI(t, `[ "$1" = "--version" ] && echo "pw version v7.1.0"`)
-	n := newNode(t, map[string]any{"authEnabled": false, "user": nil, "cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, nil)
 	st, _, raw := s.do("PUT", "/api/access/cli/use", map[string]any{"use": false})
 	if st != 200 || raw != `{"ok":true,"stopped":true,"models":{"source":"none","host":null,"context":null},"platform":{"source":"none","host":null,"context":null}}` {
 		t.Fatal(st, raw)
@@ -435,9 +387,7 @@ func TestStopUsingThePwCLIAndUseItAgain(t *testing.T) {
 // other. The endpoint beside the key is known to the Go server only
 // (EndpointOf), as where it keeps the keys.
 func TestAccessWithAnEndpointBesideAnActivateKey(t *testing.T) {
-	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "alex", "name": "Alex"},
-		"cred": map[string]any{"key": "pwt_alex.key-1234", "baseUrl": "", "endpoint": nil}, "keyStatus": map[string]any{"mode": "session", "last4": "1234", "kind": "api-key"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, &auth.User{ID: "u1", Username: "alex", Name: "Alex"})
 	s.p.OwnKeys = func(r *http.Request, owner string) (key, endpoint *platform.Cred) {
 		if owner != "u1" {
 			return nil, nil
@@ -493,7 +443,6 @@ func TestChoosingAContextKeepsTheEndpoint(t *testing.T) {
 // key beside a platform's gateway is an ACTIVATE credential, and so is
 // PW_API_KEY; a pw CLI sign-in beside a model key still is.
 func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
-	viewer := map[string]any{"authEnabled": false, "user": nil, "cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil}
 	none := `{"source":"none","host":null,"context":null}`
 	for _, c := range []struct {
 		name              string
@@ -529,7 +478,7 @@ func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
 			if env["PW_CREDENTIALS_DIR"] == "creds" {
 				env["PW_CREDENTIALS_DIR"] = credsDir(t)
 			}
-			s := newStudio(t, env, newNode(t, viewer))
+			s := newStudio(t, env, nil)
 			_, body, raw := s.do("GET", "/api/access", nil)
 			got := func(k string) string { b, _ := json.Marshal(body[k]); return string(b) }
 			want := func(j string) string {
@@ -559,9 +508,7 @@ func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
 // Settings, Accounts, and asked to sign in again; the platform is not
 // theirs until then.
 func TestAccessSaysASignInStoppedWorking(t *testing.T) {
-	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "ada", "name": "Ada"},
-		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
-	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, n)
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, &auth.User{ID: "u1", Username: "ada", Name: "Ada"})
 	why := "ACTIVATE no longer accepts your sign-in. Sign in again under Settings, Accounts."
 	s.p.SignInStopped = func(owner string) string {
 		if owner == "u1" {

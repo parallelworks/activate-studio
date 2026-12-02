@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -56,8 +55,8 @@ type Module struct {
 	Jobs func() *kb.Jobs
 	// PollEvery is how often a build there is read (setBuildPollMs).
 	PollEvery time.Duration
-	// Notify tells Node's modules that keep something per library on
-	// another system (semanticMap.ts) that one was removed or built.
+	// Notify tells what keeps something per library on another system
+	// (the semantic maps) that one was removed or built.
 	Notify func(event, root string)
 	// OwnerKey is keyOf(owner)'s personal credential: the owner's platform
 	// key now (ok false for none or a provider key), after rehydrating the
@@ -255,15 +254,6 @@ type who struct {
 func (m *Module) whoOf(r *http.Request) (who, error) {
 	v, err := m.P.ViewerOf(r)
 	if err != nil {
-		// Node turned the request away (AUTH_REQUIRED): its answer.
-		var ne *app.NodeError
-		if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
-			msg := "authentication required"
-			if b, _ := jsonv.Decode(ne.Body); jsonv.Str(get(jsonv.Obj(b), "error")) != "" {
-				msg = jsonv.Str(get(jsonv.Obj(b), "error"))
-			}
-			return who{}, apierr.New(401, "%s", msg)
-		}
 		return who{}, err
 	}
 	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey()}
@@ -551,9 +541,6 @@ func Register(mux *http.ServeMux, a *app.App) {
 			return writehelper.Tool{Why: "The library is not there any more."}
 		}
 		return m.writeTool(ctx, owner, d, site, key)
-	}
-	if !a.Cfg.FrontAuth {
-		registerWhoami(mux, a)
 	}
 }
 

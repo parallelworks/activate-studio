@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -21,7 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 )
 
-// fakeTools is the tool layer without Node: no tools, a fixed prompt.
+// fakeTools is a tool layer with no tools and a fixed prompt.
 type fakeTools struct{ base string }
 
 func (f fakeTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
@@ -80,7 +79,7 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 		gw.ServeHTTP(w, r)
 	}))
 	t.Cleanup(gs.Close)
-	base := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_NODE": "off", "PW_API_KEY": "k", "AI_ENABLED": "1", "HOME": dir}
+	base := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "PW_API_KEY": "k", "AI_ENABLED": "1", "HOME": dir}
 	for k, v := range env {
 		base[k] = v
 	}
@@ -88,7 +87,7 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 		t.Setenv(k, v)
 	}
 	cfg, _ := config.Load(func(k string) string { return base[k] })
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	m := Default
@@ -217,9 +216,8 @@ func TestModelListingIsCached(t *testing.T) {
 	}
 }
 
-// Citation repair against citations.ts, piece by piece.
-func TestCitationsMatchNode(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
+// Citation repair, piece by piece.
+func TestCitationRepair(t *testing.T) {
 	cases := []map[string]any{
 		{"pieces": []string{"See [relative/path/notes/a.md](#open=file:relative/path/notes/a.md)."}},
 		{"pieces": []string{"[notes/b", ".md] and [x]"}, "known": map[string]string{"notes/b.md": ""}},
@@ -248,23 +246,6 @@ func TestCitationsMatchNode(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(got[0], ""), "[notes/a.md](#open=file:notes/a.md)") {
 		t.Errorf("placeholder not repaired: %v", got[0])
-	}
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset: compared with Node only when set")
-	}
-	in, _ := json.Marshal(cases)
-	cmd := exec.Command(node, "../../scripts/golden/chat.mjs", "../../..", "citations")
-	cmd.Stdin = strings.NewReader(string(in))
-	b, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want [][]string
-	json.Unmarshal(b, &want)
-	for i := range cases {
-		if strings.Join(want[i], "\x00") != strings.Join(got[i], "\x00") {
-			t.Errorf("case %d\nnode %q\ngo   %q", i, want[i], got[i])
-		}
 	}
 }
 
@@ -312,12 +293,12 @@ func TestAttachmentsRoundTrip(t *testing.T) {
 // Accounts, and those pages stay hidden there.
 func TestAccountsOfferedUnlessPersonalKeysAreOff(t *testing.T) {
 	dir := t.TempDir()
-	env := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_NODE": "off", "HOME": dir}
+	env := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "HOME": dir}
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	Register(http.NewServeMux(), a)
 	r := httptest.NewRequest("GET", "/api/config", nil)
 	if a.Providers.Accounts == nil || !a.Providers.Accounts(r) {

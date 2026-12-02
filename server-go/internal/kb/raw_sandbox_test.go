@@ -35,7 +35,7 @@ func TestRawSandboxesActiveFiles(t *testing.T) {
 		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": root, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
 	mux := http.NewServeMux()
-	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	get := func(p string) http.Header {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/kb/raw?path="+p, nil))

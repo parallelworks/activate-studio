@@ -17,7 +17,7 @@ func TestLoadDefaultsAndEnv(t *testing.T) {
 	if c.IndexBase != "/app/index" || c.IndexDir != "/app/index" || c.GufiIndex != filepath.Join("/app/index", "gufi", "kb") {
 		t.Fatalf("index paths %+v", c)
 	}
-	if c.WebDist != "/app/web/dist" || c.NodeMain != "/app/server/dist/main.js" || c.GufiBin != "/g/bin" {
+	if c.WebDist != "/app/web/dist" || c.GufiBin != "/g/bin" {
 		t.Fatalf("paths %+v", c)
 	}
 	env["STUDIO_INDEX_DIR"] = "/fast"
@@ -32,12 +32,12 @@ func TestLoadDefaultsAndEnv(t *testing.T) {
 	}
 }
 
-func TestStageOneDefaults(t *testing.T) {
+func TestAuthDefaults(t *testing.T) {
 	env := map[string]string{"STUDIO_PROJECT_ROOT": "/app"}
 	get := func(k string) string { return env[k] }
 	c, _ := Load(get)
-	if c.Auth.Header != "x-pw-user-token" || c.Auth.Required || c.AuthEnabled() || c.FrontAuth {
-		t.Fatalf("auth defaults %+v front %v", c.Auth, c.FrontAuth)
+	if c.Auth.Header != "x-pw-user-token" || c.Auth.Required || c.AuthEnabled() {
+		t.Fatalf("auth defaults %+v", c.Auth)
 	}
 	if c.OIDC.Scopes != "openid profile email groups" || c.OIDC.UsernameClaim != "preferred_username" || c.OIDC.MaxAgeSec != 43200 || c.OIDC.EndSession {
 		t.Fatalf("oidc defaults %+v", c.OIDC)
@@ -45,7 +45,6 @@ func TestStageOneDefaults(t *testing.T) {
 	if c.Gufi.Concurrency != 2 || c.Gufi.QueueMax != 256 || c.Gufi.TimeoutMS != 60000 || c.Gufi.Threads < 1 || c.Gufi.Threads > 16 {
 		t.Fatalf("gufi defaults %+v", c.Gufi)
 	}
-	env["STUDIO_NODE_SPAWN"] = "1"
 	env["OIDC_ISSUER"] = "https://idp.example.org/api/oidc/"
 	env["OIDC_CLIENT_ID"] = " app "
 	env["OIDC_REQUIRED"] = "1"
@@ -53,18 +52,10 @@ func TestStageOneDefaults(t *testing.T) {
 	env["OIDC_SESSION_MAX_AGE_SEC"] = "-5"
 	env["STUDIO_GUFI_CONCURRENCY"] = "x"
 	c, _ = Load(get)
-	if !c.FrontAuth || !c.OIDC.Enabled() || c.OIDC.Issuer != "https://idp.example.org/api/oidc" || c.OIDC.ClientID != "app" {
-		t.Fatalf("oidc %+v front %v", c.OIDC, c.FrontAuth)
+	if !c.OIDC.Enabled() || c.OIDC.Issuer != "https://idp.example.org/api/oidc" || c.OIDC.ClientID != "app" {
+		t.Fatalf("oidc %+v", c.OIDC)
 	}
 	if !c.Auth.Required || c.Auth.Header != "authorization" || c.OIDC.MaxAgeSec != 43200 || c.Gufi.Concurrency != 2 || !c.AuthEnabled() {
 		t.Fatalf("parsed %+v %+v", c.Auth, c.OIDC)
-	}
-	env["STUDIO_NODE_URL"] = "http://127.0.0.1:1"
-	if c, _ = Load(get); c.FrontAuth {
-		t.Fatal("a Node server started elsewhere keeps its own auth unless STUDIO_FRONT_AUTH=1")
-	}
-	env["STUDIO_FRONT_AUTH"] = "1"
-	if c, _ = Load(get); !c.FrontAuth {
-		t.Fatal("STUDIO_FRONT_AUTH=1")
 	}
 }

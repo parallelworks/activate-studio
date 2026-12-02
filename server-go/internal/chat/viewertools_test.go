@@ -27,7 +27,7 @@ func TestViewerAndLabelToolsRunInGo(t *testing.T) {
 	cfg, _ := config.Load(func(k string) string {
 		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)
 	Register(mux, a)

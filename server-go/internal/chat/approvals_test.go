@@ -54,7 +54,7 @@ func TestHeldCallsAskThenRunOnce(t *testing.T) {
 	cfg, _ := config.Load(func(k string) string {
 		return map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	m := New(a)
 	m.Plat = stubPlatform{plat.URL}
 	// The holds' clock moves only when the test moves it.
