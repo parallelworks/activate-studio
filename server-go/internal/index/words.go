@@ -84,6 +84,8 @@ type WordsOptions struct {
 	// ahead holds clones of Previous started before the text phase
 	// (startClonesAhead); those it takes no folder's rows from are removed.
 	ahead *clonesAhead
+	// realRoot is Root with its links resolved (extract.RealRoot).
+	realRoot string
 	// Progress gets the directories written of those found.
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
