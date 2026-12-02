@@ -28,7 +28,6 @@ const list = (v, d) => (v || d).split(',').map(s => s.trim()).filter(Boolean)
 const engines = list(process.env.ENGINES, 'webkit,chromium')
 const themes = list(process.env.THEMES, 'light,dark')
 const widths = list(process.env.WIDTHS, '1440,390').map(Number)
-const PENDING = 'pw code sign-in detection (branch pwcode-signin-check, not merged)'
 const who = 'cy'
 const team = `${bed}-team`
 const token = execFileSync(process.env.STAND || 'pw-stand', ['mint', path.join(process.env.RUN || '.', 'jwt.key'), who], { encoding: 'utf8' }).trim()
@@ -103,9 +102,9 @@ for (const engineName of engines) {
         await page.screenshot({ path: path.join(out, `${tag}-1-chat.png`) })
         text = await page.locator('body').innerText().catch(() => text)
         check(where, 'the turn ends with something shown', shown, text.slice(-300))
-        check(where, 'told pw code on the machine is not signed in to ACTIVATE', /not signed in to ACTIVATE/.test(text), text.slice(-300), PENDING)
-        check(where, 'no raw retry notices from pw code', !text.includes('Connection interrupted'), text.slice(-300), PENDING)
-        check(where, 'no raw stream error in the chat', shown && !RAW.some(r => text.includes(r)), text.slice(-300), PENDING)
+        check(where, 'told pw code on the machine is not signed in to ACTIVATE', /not signed in to ACTIVATE/.test(text), text.slice(-300))
+        check(where, 'no raw retry notices from pw code', !text.includes('Connection interrupted'), text.slice(-300))
+        check(where, 'no raw stream error in the chat', shown && !RAW.some(r => text.includes(r)), text.slice(-300))
 
         // The status panel, its Details and Connections cards open. It is
         // not offered on a phone.
@@ -127,7 +126,7 @@ for (const engineName of engines) {
           await page.screenshot({ path: path.join(out, `${tag}-2-status.png`) })
           const ptext = await panel.innerText().catch(() => '')
           check(where, 'the Connections card is there', await conns.count() > 0, ptext.slice(0, 300))
-          check(where, 'the Connections card says pw code on the machine is not signed in to ACTIVATE', /pw code not signed in to ACTIVATE/i.test(ptext), ptext.replace(/\s+/g, ' ').slice(0, 300), PENDING)
+          check(where, 'the Connections card says pw code on the machine is not signed in to ACTIVATE', /pw code sign-in to ACTIVATE\s+teamcluster\s+not signed in/i.test(ptext), ptext.replace(/\s+/g, ' ').slice(0, 300))
         }
         check(where, 'no page errors', errors.length === 0, errors.join(' | '))
       } catch (e) {

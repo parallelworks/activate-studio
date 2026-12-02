@@ -71,13 +71,15 @@ h=$(printf '%s' "$u" | sed 's|^[A-Za-z]*://||; s|[/?#].*||')
 case "$h" in *:*) hp=$h ;; *) hp=$h:443 ;; esac
 t=; a=0
 tok() { t=$("$p" auth token --print 2>/dev/null | tail -n 1); a=$(date +%s); printf 'Authorization: Bearer %s\n' "$t" >"$d/h"; }
-post() { curl -sS --connect-timeout 30 --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
+` + pickCurl + `
+` + curlUsedSh + `
+post() { "$cu" -sS --connect-timeout 30 --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
 why() {
   case "$c" in
   000|'') e=$(grep '^curl: (' "$d/e" | tail -n 1); [ -n "$e" ] || e=$(grep . "$d/e" | tail -n 1)
     e=$(printf '%s' "$e" | tr '\r\t' '  ' | tr -d '\000-\037"\\' | cut -c1-300 | sed 's/ *$//')
     ` + curlCase() + `
-    w="$w. curl exit $x: $e" ;;
+    w="$w. curl exit $x: $e. $(cw)" ;;
   401|403) if [ -z "$t" ]; then w="` + whyNoToken + `"; elif [ "$c" = 401 ]; then w="` + why401 + `"; else w="` + why403 + `"; fi ;;
   404) w="Nothing answers at $u (HTTP 404): the Studio may be stopped, or at another address." ;;
   502|503|504) w="ACTIVATE reached no Studio at $u (HTTP $c): it may be stopped or still starting." ;;
@@ -104,10 +106,10 @@ done
 
 // bridgeLook finds pw and curl on the machine, who its pw CLI is signed
 // in as, and the studio entry in the person's pw code user settings.
-const bridgeLook = `p=$(command -v pw 2>/dev/null)
+var bridgeLook = `p=$(command -v pw 2>/dev/null)
 if [ -z "$p" ]; then for c in "$HOME/pw/pw" "$HOME/.local/bin/pw" "$HOME/bin/pw" /usr/local/bin/pw /opt/homebrew/bin/pw; do if [ -x "$c" ]; then p=$c; break; fi; done; fi
 printf 'pw=%s\n' "$p"
-if command -v curl >/dev/null 2>&1; then echo curl=1; fi
+if [ -x /usr/bin/curl ] || command -v curl >/dev/null 2>&1; then echo curl=1; fi
 [ -n "$p" ] || exit 0
 w=$("$p" auth whoami 2>&1) && printf 'who=%s\n' "$(printf '%s' "$w" | tail -n 1)" || printf 'whoerr=%s\n' "$(printf '%s' "$w" | tail -n 1)"
 printf 'entry=%s\n' "$("$p" code mcp get --scope user "$1" -o json 2>/dev/null | tr -d '\r\n')"
@@ -157,12 +159,16 @@ func bridgeFetch(url, machine, host string) string {
 // the platform host. It is one line with no ! in it, which pastes into
 // csh and tcsh as into bash or zsh.
 var bridgeFetchScript = strings.Join([]string{
+	pickCurl,
 	`t=$(pw auth token --print|tail -n1);r="Run pw auth $2, then this again."`,
 	`[ -n "$t" ]||{ echo "studio: ` + fetchNoSignIn + `">&2;exit 1;}`,
-	`f=$(mktemp)||exit 1;c=$(echo "Authorization: Bearer $t"|curl -s -o "$f" -w %{http_code} -H @- "$1");x=$?`,
-	`h=${1#*://};h=${h%%/*};p=$h;[ "${h#*:}" = "$h" ]&&p=$h:443`,
-	`case $x:$c in 0:200)sh "$f";x=$?;rm -f "$f";exit $x;;` + fetchCase + `esac`,
-	`rm -f "$f";echo "studio: $w">&2;exit 1`,
+	`f=$(mktemp)||exit 1;s=$(echo "Authorization: Bearer $t"|$cu -s -o "$f" -w %{http_code} -H @- "$1");x=$?;h=${1#*://};h=${h%%/*}`,
+	`case $x:$s in 0:200)sh "$f";x=$?;rm -f "$f";exit $x;;` + fetchCase + `esac;rm -f "$f"`,
+	// A curl that failed is named with its TLS library (curl -V's fifth
+	// word), and so is a curl first on the PATH it passed over, or that
+	// there is no system curl.
+	`case $x in 0|127);;*)o=$(command -v curl);u=$(command -v $cu);w="$w Used $u, $($cu -V|head -n1|cut -d" " -f5)";[ $cu = curl ]&&w="$w, no /usr/bin/curl";[ -z "$o" ]||[ $o = $u ]||w="$w, not $o first on the PATH";w="$w.";;esac`,
+	`echo "studio: $w">&2;exit 1`,
 }, ";")
 
 // bridgeScript is GET /api/mcp/bridge/setup.sh?machine=: bridgePaste for
@@ -187,10 +193,13 @@ func (m *Module) bridgeScript(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, err := io.WriteString(w, "command -v pw >/dev/null 2>&1 || { echo \"studio: "+whyNoPW+"\" >&2; exit 1; }\n"+
-		"command -v curl >/dev/null 2>&1 || { echo \"studio: "+whyNoCurl+"\" >&2; exit 1; }\n"+
+		setupCurlCheck+" || { echo \"studio: "+whyNoCurl+"\" >&2; exit 1; }\n"+
 		bridgePaste(url, machine)+" && echo \"pw code here has this Studio's tools from its next session.\"\n")
 	return err
 }
+
+// setupCurlCheck is the setup script's test that a curl is there.
+var setupCurlCheck = "[ -x /usr/bin/curl ] || command -v curl >/dev/null 2>&1"
 
 // bridgeUnpaste is the command that takes bridgePaste's entry out again.
 const bridgeUnpaste = "pw code mcp remove --scope user " + studioMCPName

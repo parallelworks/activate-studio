@@ -32,10 +32,8 @@ MODEL = "stand/model-a"
 SITE = "pw://olivia/teamcluster"
 URL = "https://studio.bed:8443/me/session/olivia/studio"
 
-# What a person should see, where main does not say it yet. The work that
-# says it: pw code sign-in detection and plain messages for the tools setup
-# (branch pwcode-signin-check). Its change removes these marks.
-PENDING = "pw code sign-in detection (branch pwcode-signin-check, not merged)"
+# What a person should see. A check main does not pass yet takes
+# pending="<the work that makes it pass>" until that work merges.
 NOT_SIGNED_IN = "is not signed in to ACTIVATE"
 EXPIRED = "expired or was revoked"
 RESTART = "pw code daemon stop"
@@ -451,23 +449,22 @@ def tools_paste():
         if works:
             check(f"oldbox (OpenSSL 1.1.1), TLS 1.3 only: works, as 1.1.1 speaks TLS 1.3", code == 0 and "has this Studio's tools" in said, said)
             continue
-        if mode == "mtls12":
-            check("oldbox, a proxy that asks for a client certificate at TLS 1.2: curl's own error is the one users reported",
-                  "curl: (35)" in said and "error:14094410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure" in said, said)
         check(f"oldbox, {mode}: the paste fails", code != 0, said)
-        check(f"oldbox, {mode}: told this machine cannot open a secure connection to the Studio", TLS in said.lower(), said, pending=PENDING)
+        check(f"oldbox, {mode}: told this machine cannot open a secure connection to the Studio", TLS in said.lower(), said)
+        check(f"oldbox, {mode}: told the curl it used and its TLS library", "Used /usr/bin/curl, OpenSSL/1.1.1" in said, said)
     tls("mtls12")
     on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
     code, said = paste("ada", "ada-box")
-    check("ada-box (OpenSSL 3), client certificate asked: fails the same way", code != 0 and "alert handshake failure" in said, said)
-    check("ada-box, client certificate asked: told it is TLS", TLS in said.lower(), said, pending=PENDING)
+    check("ada-box (OpenSSL 3), client certificate asked: fails the same way", code != 0, said)
+    check("ada-box, client certificate asked: told it is TLS", TLS in said.lower(), said)
+    check("ada-box, client certificate asked: told the curl it used and its TLS library", "Used /usr/bin/curl, OpenSSL/3" in said, said)
     tls("normal")
     # No sign-in, and one that expired, on the machine.
     for state, want in (("none", PASTE_NO_SIGNIN), ("expired", PASTE_REFUSED)):
         signin("cy", "oldbox", state)
         code, said = paste("cy", "oldbox")
         check(f"oldbox, pw sign-in {state}: the paste fails", code != 0, said)
-        check(f"oldbox, pw sign-in {state}: told so in plain words", want in said, said, pending=PENDING)
+        check(f"oldbox, pw sign-in {state}: told so in plain words", want in said, said)
     signin("cy", "oldbox", "signed")
 
 
@@ -482,10 +479,11 @@ def tools_setup():
         tls(mode)
         on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
         st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
-        why = (j or {}).get("why", "") if isinstance(j, dict) else b
+        why = ((j or {}).get("why") or (j or {}).get("error") or "") if isinstance(j, dict) else b
         check(f"cy on oldbox, {mode}: not reported as working", st != 200 or not (j or {}).get("worked"), b[:300])
-        check(f"cy on oldbox, {mode}: told it is TLS", "TLS" in why, why, pending=PENDING if mode == "mtls" else None)
-        check(f"cy on oldbox, {mode}: told a client certificate is one likely cause", CLIENT_CERT in why, why, pending=PENDING)
+        check(f"cy on oldbox, {mode}: told it is TLS", "TLS" in why, why)
+        check(f"cy on oldbox, {mode}: told a client certificate is one likely cause", CLIENT_CERT in why, why)
+        check(f"cy on oldbox, {mode}: told the curl it used and its TLS library", "The curl used: /usr/bin/curl, OpenSSL/1.1.1" in why, why)
     tls("normal")
     signin("cy", "oldbox", "none")
     st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
@@ -528,6 +526,106 @@ def tools_call():
         summary = " ".join(d.get("summary", "") for d in res)
         check("cy on oldbox, client certificate asked: the tool call fails, and says it is TLS", res and res[-1].get("error") and "TLS" in summary, (res, t.said))
     tls("normal")
+
+
+# An old curl first on a tcsh login's PATH (an old Anaconda's, on OpenSSL
+# 1.0.2, which cannot speak to the Studio's front door), ahead of a system
+# curl that can. A stand-in for it: what it says, as that curl did.
+OLD_CURL = """#!/bin/sh
+case "$1" in -V|--version) echo 'curl 7.60.0 (x86_64-conda_cos6-linux-gnu) libcurl/7.60.0 OpenSSL/1.0.2o zlib/1.2.11'; exit 0 ;; esac
+echo "$(date -u +%FT%TZ) $*" >> "$HOME/conda/curl.log"
+echo 'curl: (35) error:14094410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure' >&2
+printf 000
+exit 35
+"""
+
+
+def daemon_http(user, host, method, path, body=None):
+    """One request to user's pw code daemon on host, through pw code daemon
+    proxy run in their login shell (which starts the daemon if it is not
+    running, with that shell's environment)."""
+    data = json.dumps(body) if body is not None else ""
+    req = f"{method} {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {len(data.encode())}\r\n\r\n{data}"
+    _, out, err = on(host, user, "pw code daemon proxy --ensure", input=req)
+    out = out.replace("\r\n", "\n")  # (text mode reads \r\n as \n)
+    head, _, rest = out.partition("\n\n")
+    st = int(head.split(" ")[1]) if head.startswith("HTTP/") else 0
+    if "chunked" in head.lower():
+        b, rest2 = "", rest
+        while rest2:
+            n, _, rest2 = rest2.partition("\n")
+            if not n.strip() or int(n, 16) == 0:
+                break
+            b, rest2 = b + rest2[:int(n, 16)], rest2[int(n, 16) + 1:]
+        rest = b
+    try:
+        return st, json.loads(rest)
+    except ValueError:
+        return st, (out + err)[:300]
+
+
+@scenario("tools-old-curl", "an old curl first on a tcsh login's PATH, ahead of the system's", fast=True)
+def tools_old_curl():
+    tls("normal")
+    host, u = "teamcluster", "bob"
+    # (Setting up and checking in sh; what is tried, in his tcsh login.)
+    def bsh(cmd):
+        return on(host, u, cmd, shell="/bin/sh")
+    on(host, u, "mkdir -p ~/conda/bin && cat > ~/conda/bin/curl && chmod 755 ~/conda/bin/curl && rm -f ~/conda/curl.log", input=OLD_CURL, shell="/bin/sh")
+    bsh("[ -f ~/.cshrc ] && cp -p ~/.cshrc ~/.cshrc.bed; echo 'setenv PATH $HOME/conda/bin:$PATH' >> ~/.cshrc")
+    try:
+        first = on(host, u, "which curl; curl -V")[1]
+        check("bob (tcsh): his .cshrc puts the old curl first on the PATH", "/conda/bin/curl" in first and "OpenSSL/1.0.2o" in first, first)
+        bsh("pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(u, host)
+        check("bob: the paste command adds the tools, with /usr/bin/curl", code == 0 and "has this Studio's tools" in said, said)
+        # pw code's daemon, started over pw ssh, reads .cshrc too: the
+        # entry it runs has the old curl first on its PATH. A session made
+        # in bob's own pw code (not the Studio's) has only that entry for
+        # the Studio's tools.
+        ent = on(host, u, "pw code mcp get studio")[1]
+        check("bob: his entry runs the Studio's shim (stdio)", "studio-mcp" in ent, ent[:300])
+        daemon(u, host, "stop")
+        st, ses = daemon_http(u, host, "POST", "/v1/sessions", {"workspace": f"/home/{u}", "model": MODEL})
+        sid = ses.get("id") if isinstance(ses, dict) else None
+        path = first = None
+        if check("bob: a session in his own pw code, its daemon started from his tcsh login", sid, ses):
+            daemon_http(u, host, "POST", f"/v1/sessions/{sid}/messages", {"text": "use tool list_libraries {}"})
+            calls = []
+            for _ in range(60):
+                _, o = daemon_http(u, host, "GET", f"/v1/sessions/{sid}")
+                calls = [h for h in (o or {}).get("history", []) if h.get("kind") == "tool_call"] if isinstance(o, dict) else []
+                if calls:
+                    break
+                time.sleep(0.5)
+            check("bob: the tool call through the shim his daemon runs answers", calls and not calls[-1].get("isError") and calls[-1].get("result"), calls[-1:] or "no tool call")
+            pid = on(host, u, "pw code daemon status")[1].split("pid ")[-1].split(",")[0].strip()
+            env = sh("docker", "exec", "-u", u, HOSTS[host], "sh", "-c", f"tr '\\0' '\\n' < /proc/{pid}/environ | grep '^PATH='")[1].strip()
+            check("bob: and that daemon has the old curl first on its PATH", env.startswith("PATH=/home/bob/conda/bin:"), env)
+        used = bsh("cat ~/conda/curl.log 2>/dev/null")[1].strip()
+        check("bob: the old curl was never used", not used, used)
+        # When the system curl fails too, each names both curls.
+        tls("mtls12")
+        bsh("pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(u, host)
+        check("bob, mtls12: the paste names /usr/bin/curl and its TLS library, and the old curl passed over",
+              code != 0 and "Used /usr/bin/curl, OpenSSL/3" in said and "not /home/bob/conda/bin/curl first on the PATH" in said, said)
+        # And the shim, run by that daemon, when the Studio's tools are called.
+        if sid:
+            daemon_http(u, host, "POST", f"/v1/sessions/{sid}/messages", {"text": "use tool list_libraries {}"})
+            calls = []
+            for _ in range(60):
+                _, o = daemon_http(u, host, "GET", f"/v1/sessions/{sid}")
+                calls = [h for h in (o or {}).get("history", []) if h.get("kind") == "tool_call"] if isinstance(o, dict) else []
+                if len(calls) > 1:
+                    break
+                time.sleep(0.5)
+            said = (calls[-1].get("result") or "") if len(calls) > 1 else ""
+            check("bob, mtls12: the shim names /usr/bin/curl and its TLS library, and the old curl passed over",
+                  "The curl used: /usr/bin/curl, OpenSSL/3" in said and "/home/bob/conda/bin/curl, first on the PATH, was passed over" in said, said or calls)
+    finally:
+        tls("normal")
+        bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
 def space(user):

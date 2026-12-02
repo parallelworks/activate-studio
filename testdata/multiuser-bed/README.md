@@ -66,6 +66,7 @@ Each scenario runs as the people it names, after `setup` (keys, MCP access, ever
 | tools-paste | yes | the paste command on each host and login shell, each TLS mode from oldbox and ada-box, and with pw signed out and expired |
 | tools-setup | yes | Set up for me on ada-box, and on oldbox behind a client-certificate proxy and signed out; nothing used sudo |
 | tools-call | yes | a Studio tool called from a chat on teamcluster, from a session on ada-box, and from oldbox behind a client-certificate proxy |
+| tools-old-curl | yes | bob (tcsh) with an old curl (a stand-in for an Anaconda curl on OpenSSL 1.0.2 that fails every handshake) first on the PATH from his `.cshrc`: the paste adds the tools and a Studio tool answers through the shim his own pw code daemon runs, with /usr/bin/curl; behind a client-certificate proxy both name /usr/bin/curl, its TLS library and the curl passed over |
 | libraries | no | everyone finds the shared library's file; ada's My library, which only she finds; a folder shared with bob, found by him and not eve, then taken back |
 | together | yes | ada, bob, cy and dan send at once: each is answered as themselves, each session ran as its person, in a home only they can open |
 
