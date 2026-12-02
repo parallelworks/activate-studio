@@ -3,6 +3,7 @@ import { Button, Callout } from '@parallelworks/ui'
 import { AllowsNote, RemoveTools } from './MachineToolsAllow'
 import { KEEPS_TOOLS, type MachineTools, type SetupResult, machineHasSaid, runSetup, setupSaid, takeAutoSetup } from './studioTools'
 import { MachineLabel } from './MachineLabel'
+import { ToolsReach } from './ToolsReach'
 
 /** GET /api/mcp/bridge: how this Studio's tools reach a pw code session of
  *  the viewer's on another machine. */
@@ -175,6 +176,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
           : <>pw code on {there} does not have this Studio's tools (library search, queries, reading files and the rest) yet.</>}
       </p>
       {canRun && !running && !result?.ask && <AllowsNote allows={reach.setup?.allows} />}
+      {canRun && !running && reach.setup && <ToolsReach tools={reach.setup} />}
       {failed && <p data-testid="studio-tools-failed">{failed}</p>}
       {result?.ask && (
         <p>

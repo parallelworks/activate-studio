@@ -837,6 +837,13 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	m.Conv.RecordUserTurn(convID, msgID, content, body.ParentMessageID, owner)
 	fail := func(err error) error {
+		// pw code where it would go is not signed in: what to do, and the
+		// machine, which Check again asks afresh.
+		var signIn *signInError
+		if errors.As(err, &signIn) {
+			res.event("error", reqbody.O("message", signIn.si.Message, "kind", "pwcode", "signIn", signIn.si))
+			return nil
+		}
 		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
 		return nil
 	}
@@ -875,6 +882,13 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
 	if err != nil {
 		return fail(err)
+	}
+	// Not sent where pw code cannot reach a model: it would retry for
+	// minutes and then fail.
+	if !t.relay {
+		if err := m.signInBefore(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), directMachine); err != nil {
+			return fail(err)
+		}
 	}
 	t.chatModel = StripAvailabilityMark(jsString(body.Model))
 	// A pick is for the session a first message makes: one the chat has
@@ -965,7 +979,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link)}
+	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
+		client: t.client, key: m.viewerPlatformKey(r), machine: firstNonEmpty(relayName(link), agentSiteName(t.site))}
+	if !t.relay {
+		turn.cluster = m.clusterOfTarget(t)
+	}
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
 	go func() {
@@ -1038,6 +1056,54 @@ type pwTurn struct {
 	// the index themselves).
 	spaceChanged func()
 	wrote        bool
+	// client reaches the session; cluster is the cluster it runs on ("" for
+	// a machine reached otherwise), machine its name, and key the viewer's,
+	// whose answers about the machine's sign-in are kept.
+	client                pwcode.Client
+	cluster, machine, key string
+	// signIn is set when the turn showed that pw code there is not signed
+	// in to ACTIVATE; told: the turn was stopped for it.
+	signIn *pwcode.SignIn
+	told   bool
+	// said is what pw code said that showed it.
+	said string
+}
+
+// machineID is the id Check again names the turn's machine by.
+func (t *pwTurn) machineID() string {
+	if t.link != nil && t.link.Relay && t.link.Machine != "" {
+		return t.link.Machine
+	}
+	return directMachine
+}
+
+// sawSignIn notes that pw code where the turn runs cannot reach ACTIVATE
+// for want of a sign-in, and stops the turn, which would retry for
+// minutes before failing the same way.
+func (t *pwTurn) sawSignIn(said string, expired, stop bool) {
+	if t.said == "" {
+		t.said = strings.TrimSpace(strings.SplitN(said, "\n", 2)[0])
+	}
+	if t.signIn == nil {
+		var si pwcode.SignIn
+		if s := pwSites(); s != nil {
+			si = s.Daemon.NoteSignIn(t.cluster, t.key, t.machine, expired)
+		} else {
+			si = pwcode.SignIn{State: pwcode.SignedOut, Machine: t.machine, Message: pwcode.SignInMessage(t.machine, "", expired)}
+		}
+		si.MachineID = t.machineID()
+		t.signIn = &si
+		t.emit("pwcode_signin", reqbody.O("conversationId", t.convID, "signIn", si))
+	}
+	if stop && !t.told && t.client != nil && t.link != nil {
+		t.told = true
+		client, session := t.client, t.link.Session
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, _ = pwcode.InterruptSession(ctx, client, session)
+		}()
+	}
 }
 
 // pwReadOnlyTools are pw code's own tools that change no file.
@@ -1161,6 +1227,12 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 	case "approval_resolved":
 		t.answered(str("approvalId"))
 		t.emit("pwcode_approval_resolved", reqbody.O("conversationId", t.convID, "approvalId", str("approvalId")))
+	case "notice":
+		// pw code retries a model call that failed: one that failed for
+		// want of a sign-in fails every time.
+		if failed, expired := pwcode.SignInFailure(str("content")); failed && t.mine(ev) {
+			t.sawSignIn(str("content"), expired, true)
+		}
 	case "warning":
 		if s := str("content"); strings.HasPrefix(s, "mcp studio:") {
 			t.m.A.Log.Warn("pw code chat: the Studio's MCP server did not connect", "session", t.link.Session, "detail", s)
@@ -1169,6 +1241,9 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 	case "error":
 		if t.mine(ev) {
 			t.failed = firstNonEmpty(str("content"), str("message"), "pw code reported an error")
+			if failed, expired := pwcode.SignInFailure(t.failed); failed {
+				t.sawSignIn(t.failed, expired, false)
+			}
 			return true
 		}
 	case "done":
@@ -1201,6 +1276,29 @@ func (t *pwTurn) finish() {
 	m.pw.mu.Lock()
 	stopped := t.stopped
 	m.pw.mu.Unlock()
+	// A turn cancelled where the Studio did not stop it: a Stop pressed in
+	// the session's view, or the session closed. Where pw code there is
+	// not signed in, that is why it was stopped (it retried for minutes).
+	canceled := !stopped && t.signIn == nil && pwcode.Canceled(t.failed)
+	if canceled && t.cluster != "" && t.key != "" {
+		if s := pwSites(); s != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if si := s.Daemon.CheckSignIn(ctx, t.cluster, t.key, t.machine, false); si.Blocks() {
+				si.MachineID = t.machineID()
+				t.signIn = &si
+				t.emit("pwcode_signin", reqbody.O("conversationId", t.convID, "signIn", si))
+			}
+			cancel()
+		}
+	}
+	raw := ""
+	if t.signIn != nil && t.failed != "" && strings.TrimSpace(content) == "" {
+		raw, t.failed = firstNonEmpty(t.said, t.failed), ""
+		content = t.signIn.Message
+		t.emit("content", reqbody.O("text", content))
+	} else if canceled && t.signIn == nil {
+		stopped = true
+	}
 	if stopped && t.failed != "" {
 		// A stopped turn ends with the daemon's error for it (its model
 		// call cancelled): it was stopped, not failed.
@@ -1237,6 +1335,17 @@ func (t *pwTurn) finish() {
 		}
 		reasoning = fmt.Sprintf("pw code ran %d tool call%s in %ds.", calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
 		t.emit("reasoning", reqbody.O("text", reasoning))
+	}
+	// What pw code said, behind the reply's details toggle.
+	if raw != "" {
+		said := "What pw code on " + t.machine + " said: " + raw
+		if reasoning != "" {
+			reasoning += "\n\n"
+			said = "\n\n" + said
+		}
+		reasoning += strings.TrimPrefix(said, "\n\n")
+		t.emit("reasoning", reqbody.O("text", said))
+		m.A.Log.Warn("pw code chat turn did not finish: pw code there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
 	}
 	m.Conv.RecordAssistantTurn(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),

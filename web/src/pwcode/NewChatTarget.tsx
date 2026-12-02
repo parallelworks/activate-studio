@@ -17,6 +17,7 @@ import { modeOf, onStart, setMachineLimits, setStart, startOf, STUDIO_MACHINE } 
 import { PwCodeWords } from './PWCodeSession'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
+import { CheckAgain, DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, SignInMessage, useRowShowsSignIn } from './signIn'
 
 /** Lists a machine's folders as the Studio reads them for this chat: on its
  *  own pw code machine as the person, on another through ACTIVATE. */
@@ -163,7 +164,19 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const read = useStartListing(persona)
   const { listing, remote } = read
   const start = useSyncExternalStore(onStart, () => startOf(conversationId))
-  const machines = useMemo(() => listing?.machines ?? [], [listing])
+  // What Check again found since the listing was read, by machine id.
+  const [checked, setChecked] = useState<Record<string, SignIn>>({})
+  // A sign-in found elsewhere (a message not sent, Check again in the chat)
+  // is this row's too.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const s = (e as CustomEvent).detail?.signIn as SignIn | undefined
+      if (s?.machineId) setChecked(c => ({ ...c, [s.machineId as string]: s }))
+    }
+    window.addEventListener(SIGNIN_EVENT, on)
+    return () => window.removeEventListener(SIGNIN_EVENT, on)
+  }, [])
+  const machines = useMemo(() => (listing?.machines ?? []).map(m => (checked[m.id] ? { ...m, signIn: checked[m.id] } : m)), [listing, checked])
   const sessions = useMemo(() => listing?.sessions ?? [], [listing])
   const pickMachine = useCallback((id: string) => {
     clearModelPick(conversationId)
@@ -182,6 +195,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const ticked = start.tools ?? true
   // The person's libraries there, found beside the folder listing.
   const shortcuts = useLibraryShortcuts(listing?.available && machine ? machine.id : '')
+  // The steps show here, so the chat's notice need not (signIn.tsx).
+  useRowShowsSignIn(!!listing?.available && signInBlocks(machine?.signIn))
 
   // The machine chosen is no longer there to start on: back to the default,
   // as the row shows it. Not before the whole listing has said so.
@@ -244,6 +259,14 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
         <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-lost">
           {start.folder} is on {start.library?.machineName ? <MachineLabel machine={{ id: start.machine?.id, name: start.library.machineName }} /> : 'another machine'}, which takes no new sessions now. Start this chat again from the Library once it does, or choose another machine here.
         </p>
+      )}
+      {machine && !lost && !waiting && signInBlocks(machine.signIn) && (
+        <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-signin">
+          {machine.signIn?.message
+            ? <SignInMessage text={machine.signIn.message} afterFirst={<DeviceSignIn machine={machine.id} name={machine.signIn.machine || machine.name} />} />
+            : <><p>pw code on {machine.name} is not signed in to ACTIVATE.</p><DeviceSignIn machine={machine.id} name={machine.name} /></>}
+          <CheckAgain machine={machine.id} onChecked={() => {}} />
+        </div>
       )}
       {waits && conversationId && (
         <p className="pwcode-start-note" role="status">{HELD_SAY}</p>

@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type SignIn, signInBlocks, SignInMark } from '../pwcode/signIn'
 import {
   canStartHere,
   machineChip,
@@ -71,6 +72,9 @@ export type Machine = PwCodeStartMachine & PwCodeMachine & {
   /** This Studio's own machine (server-go codesessions.StudioHome). */
   studioHome?: boolean
   runsAs?: string
+  /** Whether pw code there is signed in to ACTIVATE, where the Studio
+   *  asked (pwcode/signIn.tsx). */
+  signIn?: SignIn
 }
 
 /** A session being started: where, and its first message. */
@@ -233,12 +237,15 @@ export function machineMenuEntries(location: PwCodeStartLocation<Machine>, t: Tr
   const up = menu.startable.map(m => {
     const v = tools.view(byId.get(m.id))
     const what = ours(m.id) ? `${m.description}, runs as you` : m.description
+    const signIn = byId.get(m.id)?.signIn
+    const unsigned = signInBlocks(signIn)
+    const said = v ? `${what}, ${v.on ? 'with' : 'without'} this Studio's tools` : what
     return {
       label: named(m.id, m.label),
-      // The mark is only seen: the words are the row's.
-      description: v ? `${what}, ${v.on ? 'with' : 'without'} this Studio's tools` : what,
+      // The marks are only seen: the words are the row's.
+      description: unsigned ? `${said}, ${signIn?.label || 'pw code not signed in to ACTIVATE'}` : said,
       icon: icon(m.id), checked: m.checked, onClick: () => menu.pick(m.id),
-      ...(v ? { badge: <ToolsMark on={v.on} /> } : {}),
+      ...(v || unsigned ? { badge: <>{unsigned && <SignInMark />}{v && <ToolsMark on={v.on} />}</> } : {}),
       ours: ours(m.id),
     }
   })

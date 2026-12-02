@@ -153,6 +153,11 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 	if persona != "" {
 		return nil, pwErr(409, personaElsewhere(persona, name))
 	}
+	if c := machineCluster(mach); c != "" {
+		if err := m.signInBefore(ctx, r, c, name, jsonv.String(jsonv.Path(mach, "id"))); err != nil {
+			return nil, err
+		}
+	}
 	if p.folder == "" {
 		return nil, pwErr(400, "Choose the folder on "+name+" the session works in.")
 	}
@@ -575,6 +580,23 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	// How pw code on each cluster stands with ACTIVATE, as far as the
+	// machines answer in time.
+	clusters := map[*jsonv.Object]string{}
+	for i, v := range machines {
+		if o := jsonv.Obj(v); o != nil {
+			if i == 0 {
+				clusters[o] = m.ownCluster()
+			} else {
+				clusters[o] = machineCluster(o)
+			}
+		}
+	}
+	objs := make([]*jsonv.Object, 0, len(clusters))
+	for o := range clusters {
+		objs = append(objs, o)
+	}
+	m.annotateSignIns(r, objs, clusters)
 	persona := extensions.NormalizeName(r.URL.Query().Get("persona"))
 	out := reqbody.O("available", true, "machines", machines, "sessions", recent,
 		"machine", directMachine, "folder", m.startFolder(r, persona), "remote", remote)

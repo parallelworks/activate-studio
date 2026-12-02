@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { type SignIn, signInBlocks, useSignIns } from '../pwcode/signIn'
 import { accountsHref } from '../accounts'
 import { Button, DisclosurePanel, IconButton, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { statusLook } from '../statusLook'
@@ -212,9 +213,9 @@ export function modelSummary(ai: AiHealth | null, model: string | null, stopped?
   return { text: aiLabel(ai.status, stopped), tone: ai.status === 'unconfigured' || ai.status === 'off' ? 'muted' : 'warning' }
 }
 
-/** What a connection is: the ACTIVATE platform, an attached MCP server, or
- *  a machine that holds remote libraries. */
-export type ConnKind = 'platform' | 'mcp' | 'site'
+/** What a connection is: the ACTIVATE platform, an attached MCP server, a
+ *  machine that holds remote libraries, or pw code's sign-in on a machine. */
+export type ConnKind = 'platform' | 'mcp' | 'site' | 'pwcode'
 export interface ConnLine { key: string; kind: ConnKind; name: string; meta: string; tone: BadgeVariant; title?: string; onClick?: () => void
   /** The machine it is, for a site. */
   machine?: MachineRef }
@@ -223,11 +224,14 @@ export const CONN_GROUPS: { kind: ConnKind; label: string }[] = [
   { kind: 'platform', label: 'ACTIVATE platform' },
   { kind: 'mcp', label: 'Attached MCP servers' },
   { kind: 'site', label: 'Machines with remote libraries' },
+  { kind: 'pwcode', label: 'pw code sign-in to ACTIVATE' },
 ]
 
 export function connectionLines(o: {
   platform: boolean; authEnabled: boolean | null; signInStopped?: boolean; ai: AiHealth | null; mcp: McpRow[] | null
   libs: PublicLibrary[]; userLibs: UserLibrary[] | null
+  /** pw code's sign-in on each machine the Studio asked (pwcode/signIn.tsx). */
+  signIns?: SignIn[] | null
 }): ConnLine[] {
   const rows: ConnLine[] = []
   if (o.platform) {
@@ -267,6 +271,13 @@ export function connectionLines(o: {
       meta: failed ? 'a library build failed' : plural(states.length, 'library', 'libraries'),
       tone: failed ? 'warning' : 'success',
     })
+  }
+  for (const s of o.signIns ?? []) {
+    const key = `pwcode:${s.machineId ?? s.machine}`
+    const machine = { name: s.machine }
+    if (signInBlocks(s)) rows.push({ key, kind: 'pwcode', name: s.machine, machine, meta: s.state === 'expired' ? 'sign-in expired' : 'not signed in', tone: 'warning', title: s.message })
+    else if (s.state === 'signed_in') rows.push({ key, kind: 'pwcode', name: s.machine, machine, meta: s.user ? `signed in as ${s.user}` : 'signed in', tone: 'success' })
+    else rows.push({ key, kind: 'pwcode', name: s.machine, machine, meta: 'not known', tone: 'muted', title: s.detail || 'The Studio could not ask pw there whether it is signed in.' })
   }
   return rows
 }
@@ -453,7 +464,8 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const newlyIndexed = (cfg.libraries ?? []).filter(l => !l.caps.index && data.libs?.some(n => n.id === l.id && n.caps.index)).map(l => l.id).join(',')
   useEffect(() => { if (newlyIndexed) reloadAppConfig() }, [newlyIndexed])
   const model = shared.model ?? rememberedModel()
-  const conns = connectionLines({ platform: !!cfg.platform, authEnabled: shared.authEnabled, signInStopped: cfg.signInStopped, ai: shared.ai, mcp: ai ? data.mcp : null, libs: cfg.libraries ?? [], userLibs: data.userLibs })
+  const signIns = useSignIns(ai && !!cfg.platform && !!shared.authEnabled)
+  const conns = connectionLines({ platform: !!cfg.platform, authEnabled: shared.authEnabled, signInStopped: cfg.signInStopped, ai: shared.ai, mcp: ai ? data.mcp : null, libs: cfg.libraries ?? [], userLibs: data.userLibs, signIns })
   const ix = indexSummary(idx)
 
   return (

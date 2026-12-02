@@ -524,3 +524,46 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     expect(s.asked).toContain('GET /api/chat/pwcode/start/machines/m2/shortcuts')
   })
 })
+
+describe('a machine whose pw code is not signed in to ACTIVATE', () => {
+  const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nThe Studio cannot sign it in for you yet. To sign it in:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
+  const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message } }
+
+  it('is marked in the machine menu, and chosen, says so with the steps before a first message', async () => {
+    studio({ machines: [own, unsignedGpu] })
+    render(<Chat />)
+    fireEvent.click(await machineChip())
+    const rows = await menuRows()
+    const row = rows.find(r => /^gpu/.test(r.textContent ?? ''))
+    expect(row).toHaveTextContent('pw code not signed in to ACTIVATE')
+    expect(row?.querySelector('[data-testid="pwcode-signin-mark"]')).not.toBeNull()
+    expect(rows[0].querySelector('[data-testid="pwcode-signin-mark"]')).toBeNull()
+    fireEvent.click(row as HTMLElement)
+    const note = await screen.findByTestId('pwcode-start-signin')
+    expect(note).toHaveTextContent('Open a terminal on gpu.')
+    expect(note.querySelector('code')?.textContent).toBe('pw auth platform.example')
+    // Signing it in from the Studio is offered first, after the line that says why.
+    const offer = within(note).getByTestId('pwcode-device-start')
+    expect(offer).toHaveTextContent('Sign pw code in on gpu')
+    expect(offer.compareDocumentPosition(within(note).getByText('Open a terminal on gpu.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('goes once Check again finds it signed in', async () => {
+    const asked = studio({ machines: [own, unsignedGpu] })
+    const stub = vi.mocked(fetch)
+    const answer = stub.getMockImplementation()!
+    stub.mockImplementation(async (input, init) => {
+      const url = new URL(String(input instanceof Request ? input.url : input), 'http://studio.example')
+      if (url.pathname === '/api/chat/pwcode/signin/check') {
+        asked.push(`POST ${url.pathname} ${String(init?.body)}`)
+        return new Response(JSON.stringify({ state: 'signed_in', machine: 'gpu', machineId: 'm2', user: 'alex' }), { status: 200 })
+      }
+      return answer(input, init)
+    })
+    render(<Chat />)
+    await chooseMachine(/^gpu/)
+    fireEvent.click(within(await screen.findByTestId('pwcode-start-signin')).getByTestId('pwcode-signin-check'))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
+    expect(asked).toContain('POST /api/chat/pwcode/signin/check {"machine":"m2"}')
+  })
+})

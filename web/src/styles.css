@@ -3269,6 +3269,23 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .pwcode-start .code-chip { max-width: min(16rem, 100%); }
 .pwcode-start-note { flex: 1 1 100%; margin: 2px 7px; font-size: 12px; overflow-wrap: anywhere; }
 .pwcode-start-note.warn { color: var(--theme-warning, #b54708); }
+/* pw code on the machine is not signed in to ACTIVATE (pwcode/signIn.tsx):
+   the steps read in the text colour, flagged by a warning rule beside them. */
+.pwcode-start-note.machine-signin-note { color: var(--pw-text, inherit); border-left: 3px solid var(--theme-warning, #b54708); padding: 2px 0 2px 9px; margin: 4px 7px; }
+.machine-signin-message p { margin: 0 0 6px; }
+.machine-signin-message ol { margin: 0 0 6px; padding-left: 20px; list-style: decimal; }
+.machine-signin-message li { margin: 2px 0; }
+.machine-signin-message code { font-size: 0.95em; padding: 0 3px; border-radius: 3px; background: var(--pw-surface-2, rgba(127, 127, 127, .14)); overflow-wrap: anywhere; }
+.machine-signin-recheck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.machine-signin-recheck > button { flex: none; width: auto; white-space: nowrap; }
+.machine-signin-device { margin: 2px 0 8px; }
+.machine-signin-device > button { width: auto; white-space: nowrap; }
+.machine-signin-device p { margin: 4px 0; }
+.machine-signin-device a { overflow-wrap: anywhere; }
+.machine-signin-codevalue { font-size: 1.15em; font-weight: 600; letter-spacing: .06em; padding: 1px 6px; border-radius: 4px; background: var(--pw-surface-2, rgba(127, 127, 127, .14)); }
+.machine-signin-done { color: var(--theme-success, #067647); }
+.machine-signin-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; margin-right: 4px; border-radius: 50%; background: var(--theme-warning, #b54708); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; }
+.tools-reach.warn { border-left: 3px solid var(--theme-warning, #b54708); padding-left: 9px; overflow-wrap: anywhere; }
 /* A reason written in a disabled entry of the Library's menu wraps, and reads. */
 .library-menu [role="menuitem"] .text-xs { max-width: 16rem; overflow-wrap: anywhere; }
 .library-menu [role="menuitem"][aria-disabled="true"]:has(.text-xs) { opacity: 1; }

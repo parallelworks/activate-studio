@@ -13,8 +13,8 @@ package pwcode
 
 import (
 	"bytes"
-	"encoding/base64"
 	"context"
+	"encoding/base64"
 	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"io"
@@ -72,6 +72,11 @@ type Service struct {
 	starting *startFlight
 
 	bridges *bridges
+
+	signInOnce sync.Once
+	deviceOnce sync.Once
+	device     *devices
+	signIn     *signIns
 }
 
 type startFlight struct {
@@ -707,4 +712,13 @@ func obj(v any, err error) (*jsonv.Object, error) {
 // session's later turns run on that model.
 func SetSessionModel(ctx context.Context, c Client, id, model string) (any, error) {
 	return c.Call(ctx, http.MethodPatch, sid(id)+"/settings", jsonv.NewObject("model", model), 0)
+}
+
+// Reauthenticate has session id read its machine's credential store again
+// (POST /v1/sessions/:id/reauthenticate with no credential): a session the
+// daemon made before the machine was signed in keeps no platform address
+// until then. Nothing is sent with it.
+func Reauthenticate(ctx context.Context, c Client, id string) error {
+	_, err := c.Call(ctx, http.MethodPost, sid(id)+"/reauthenticate", jsonv.NewObject(), 0)
+	return err
 }

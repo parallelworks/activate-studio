@@ -83,6 +83,9 @@ type Module struct {
 	// reached the Studio's tools (mcpbridge.go).
 	bridgeMu     sync.Mutex
 	bridgeVisits map[string]bridgeVisit
+	// bridgeReachK is whether each person's machines reach the Studio
+	// (mcpreach.go).
+	bridgeReachK *bridgeReachKept
 	// bridgeBusy is whose setup runs now (mcpsetup.go); bridgeRunFn and
 	// bridgeMachineFn stand in for pw ssh and the platform's machine list
 	// in tests.
@@ -362,6 +365,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.pwcodeContinueRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)
+	m.pwcodeSignInRoutes(h)
+	m.pwcodeDeviceRoutes(h)
 	m.keyRoutes(h)
 	h("GET /api/chat/models", m.models)
 	h("GET /api/ai/health", m.health)
@@ -383,6 +388,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	h("POST /api/mcp/bridge/prefs", m.bridgeDecline)
 	h("GET /api/mcp/bridge/machines", m.bridgeMachinesRoute)
 	h("GET /api/mcp/bridge/setup.sh", m.bridgeScript)
+	h("POST /api/mcp/bridge/reach", m.bridgeReachRoute)
 	m.attachmentRoutes(h)
 
 	a.Providers.GatewayConfigured = func(r *http.Request) bool { return m.GatewayKey() != "" }
