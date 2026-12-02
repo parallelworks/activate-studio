@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.215 (2026-12-01)
+
+### Extracted vectors are pooled by mean (#1051)
+
+`index-extract vectors`, which embeds a bucket library's chunks for the GUFI external database preview when `EXTDB_VECTORS=1` is set, loads the MiniLM GGUF file through sqlite-lembed. That file does not declare its pooling, so lembed took the first token's state (CLS), where all-MiniLM-L6-v2 averages every token. It now loads a copy of the file that declares mean pooling, refuses a model that declares another, records the pooling it used, and takes `--pooling mean|cls`. Its vectors agree with the Studio's own at about 0.99 cosine. `docs/EXTDB-PREVIEW.md` no longer says GUFI's tools make their vectors this way.
+
 ## v1.214 (2026-12-01)
 
 ### GUFI common external database schema, as a feature preview (#1049)
