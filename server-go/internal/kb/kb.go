@@ -93,9 +93,12 @@ func (r Roots) PDFCache() string { return filepath.Join(r.IndexBase, "pdf-previe
 // PDFPages is where PDF pages rendered as PNG are kept (INDEX_BASE too).
 func (r Roots) PDFPages() string { return filepath.Join(r.IndexBase, "pdf-pages") }
 
+// ModelCache is where model.ts caches 3D models (INDEX_BASE too).
+func (r Roots) ModelCache() string { return filepath.Join(r.IndexBase, "model-cache") }
+
 // ModelCachePath is model.ts's cache file of a 3D model.
 func (r Roots) ModelCachePath(rel string) string {
-	return filepath.Join(r.IndexBase, "model-cache", rel+".mdl")
+	return filepath.Join(r.ModelCache(), rel+".mdl")
 }
 
 // Error is a KbError: a status and a message the client sees.

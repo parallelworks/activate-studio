@@ -100,13 +100,23 @@ func caseOnly(fromRel, toRel, fromAbs, toAbs string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(a, b)
 }
 
-// moveCaches carries a file's path-keyed caches to its new path: the
-// extracted text, the PDF rendering, the page images, the model cache. A
-// cache that is not there, or across devices, is rebuilt later.
-func (f *Files) moveCaches(from, to string) {
+// moveCaches carries the path-keyed caches of a file, or of the files in a
+// folder, to its new path: the extracted text and its stamp, the PDF
+// rendering, the page images, the model cache. A cache that is not there,
+// or across devices, is rebuilt later.
+func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 	mv := func(a, b string) {
 		os.MkdirAll(filepath.Dir(b), 0o777)
 		os.Rename(a, b)
+	}
+	if st.IsDir() {
+		for _, root := range []string{f.Roots.ExtractCache(), f.Roots.PDFCache(), f.Roots.PDFPages(), f.Roots.ModelCache()} {
+			mv(filepath.Join(root, from), filepath.Join(root, to))
+		}
+		return
+	}
+	if !st.Mode().IsRegular() {
+		return
 	}
 	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
 	mv(ExtractStamp(f.Roots.ExtractPath(from)), ExtractStamp(f.Roots.ExtractPath(to)))
@@ -205,9 +215,7 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 	if err := os.Rename(abs, targetAbs); err != nil {
 		return err
 	}
-	if st.Mode().IsRegular() {
-		f.moveCaches(cleaned, target)
-	}
+	f.moveCaches(cleaned, target, st)
 	f.Links.Moved("", PrimaryID, cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	out.touch(cleaned)
@@ -262,9 +270,7 @@ func (f *Files) Rename(rel, nameRaw string) (*Outcome, error) {
 	if err := os.Rename(abs, targetAbs); err != nil {
 		return nil, err
 	}
-	if st.Mode().IsRegular() {
-		f.moveCaches(cleaned, target)
-	}
+	f.moveCaches(cleaned, target, st)
 	f.Links.Moved("", PrimaryID, cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	if parent != "" {
