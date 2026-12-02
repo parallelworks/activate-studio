@@ -463,7 +463,8 @@ func TestBuildBesideAnUnreadableFolder(t *testing.T) {
 	if got := f.hits("platypusword", "perm"); !slices.Equal(got, []string{"open/a.md", "open/c.md", "shut/b.md"}) {
 		t.Fatalf("kept as last indexed: %v", got)
 	}
-	if d := f.s.Reg.ReadDenied("perm"); d == nil || !slices.Contains(d.Folders, filepath.Join(src, "shut")) {
+	resolved, _ := filepath.EvalSymlinks(src)
+	if d := f.s.Reg.ReadDenied("perm"); d == nil || !slices.Contains(d.Folders, filepath.Join(resolved, "shut")) {
 		t.Fatalf("denied record: %+v", d)
 	}
 	// Rebuilt beside the unreadable folder, many times: the readable one is
