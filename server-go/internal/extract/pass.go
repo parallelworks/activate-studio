@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -66,10 +67,14 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
+	cache := CacheFile(cacheRoot, rel)
 	orig := src
 	defer func() {
-		if r.Action == Failed && r.Text == "" {
-			r.Reason = ReasonFor(orig, r.Err)
+		if r.Action == Failed {
+			if r.Text == "" {
+				r.Reason = ReasonFor(orig, r.Err)
+			}
+			x.dropEntry(cache, rel)
 		}
 	}()
 	st, err := os.Stat(src)
@@ -77,7 +82,6 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		r.Action, r.Err = Failed, err
 		return r
 	}
-	cache := CacheFile(cacheRoot, rel)
 	switch r.Kind {
 	case KindNone, KindText:
 		r.Action = Skipped
@@ -163,6 +167,16 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	r.Action = Written
 	return r
+}
+
+// dropEntry removes the entry of a file that could not be read: it holds
+// the text of an earlier version, which search and the viewer would
+// otherwise go on showing.
+func (x *Extractor) dropEntry(cache, rel string) {
+	if os.Remove(cache) == nil {
+		x.log("%s: could not be read; the text of its earlier version is dropped", rel)
+	}
+	os.Remove(kb.ExtractStamp(cache))
 }
 
 // updateDownmark is preextract.ts's step for one document.

@@ -37,3 +37,30 @@ func TestAnOlderCopyOverADocumentIsReadAgain(t *testing.T) {
 		t.Fatalf("third pass: %+v", r)
 	}
 }
+
+// A document saved again in a form no reader here takes (a Word file with
+// a password is an OLE container, not a zip) loses the entry of its
+// earlier version: nothing goes on showing the text of a version that is
+// gone.
+func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kb, "budget.docx")
+	put(t, src, docx(t, "the salary of the okapi keeper"))
+	var logged []string
+	x := newX(t, Options{Log: func(s string) { logged = append(logged, s) }})
+	if r := x.Update(context.Background(), src, "budget.docx", cache); r.Action != Written {
+		t.Fatalf("first pass: %+v", r)
+	}
+	put(t, src, append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, make([]byte, 4096)...))
+	if r := x.Update(context.Background(), src, "budget.docx", cache); r.Action != Failed {
+		t.Fatalf("second pass: %+v", r)
+	}
+	for _, f := range []string{CacheFile(cache, "budget.docx"), CacheFile(cache, "budget.docx") + ".src"} {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s is left", filepath.Base(f))
+		}
+	}
+	if !strings.Contains(strings.Join(logged, "\n"), "budget.docx: could not be read") {
+		t.Errorf("the log does not name it: %q", logged)
+	}
+}
