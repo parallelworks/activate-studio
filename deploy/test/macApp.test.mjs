@@ -25,12 +25,34 @@ const waitFor = async (fn, ms = 15_000) => {
 }
 const envOf = file => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
 
+// The server's helpers the launcher runs (studio-server detach,
+// library-index-dirs and json-string, in cmd/studio-server), done as the
+// server does them, ahead of each stand-in's own behavior.
+const helpers = `case "$1" in
+detach) shift; exec python3 -c 'import os, signal, sys
+os.setsid()
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+os.execv(sys.argv[1], sys.argv[1:])' "$@" ;;
+library-index-dirs) exec python3 -c 'import json, sys
+try: defs = json.load(open(sys.argv[1]))
+except Exception: defs = []
+for d in defs if isinstance(defs, list) else []:
+    b = d.get("build") if isinstance(d, dict) else None
+    if isinstance(b, dict) and isinstance(b.get("indexDir"), str) and b["indexDir"].startswith("/"): print(b["indexDir"])' "$2" ;;
+json-string) exec python3 -c 'import json, sys
+try: v = json.load(open(sys.argv[1])).get(sys.argv[2])
+except Exception: v = None
+if isinstance(v, str): print(v)' "$2" "$3" ;;
+esac
+`
+
 /** An app bundle with the real scripts, a stand-in for the server, and the
  *  stand-ins for older updaters' checks that a build carries. */
 function bundle(root, server) {
   const res = path.join(root, 'ACTIVATE Studio.app', 'Contents', 'Resources')
   write(path.join(res, 'studio-run.sh'), fs.readFileSync(path.join(MAC, 'studio-run.sh')), 0o755)
-  write(path.join(res, 'app', 'bin', 'studio-server'), server, 0o755)
+  const [shebang, ...body] = server.split('\n')
+  write(path.join(res, 'app', 'bin', 'studio-server'), `${shebang}\n${helpers}${body.join('\n')}`, 0o755)
   write(path.join(res, 'node', 'PLACEHOLDER'), '')
   write(path.join(res, 'node', 'bin', 'node'), '#!/bin/sh\nexit 1\n', 0o755)
   write(path.join(res, 'app', 'server', 'dist', 'main.js'), '')
@@ -437,7 +459,6 @@ touch "$STATE/serving"
 trap 'rm -f "$STATE/serving"; exit 0' TERM
 while :; do sleep 0.1; done
 `)
-  write(path.join(res, 'python', 'bin', 'python3'), '#!/bin/sh\nexec python3 "$@"\n', 0o755)
   const home = path.join(root, 'home')
   const bin = path.join(root, 'bin')
   write(path.join(bin, 'launchctl'), `#!/bin/bash
@@ -722,7 +743,7 @@ test('installing over the copy the server runs from stops that server first', as
     assert.ok(await waitFor(() => !m.alive(pid)), 'its run loop stopped')
     assert.ok(!fs.existsSync(path.join(m.state, 'serving')), 'and the server got the TERM')
     assert.ok(!fs.existsSync(path.join(m.data, 'server.pid')))
-    assert.equal(fs.readFileSync(path.join(m.res, 'app', 'bin', 'studio-server'), 'utf8'), '#!/bin/bash\necho new\n', 'the new copy is in place')
+    assert.equal(fs.readFileSync(path.join(m.res, 'app', 'bin', 'studio-server'), 'utf8'), fs.readFileSync(path.join(src.res, 'app', 'bin', 'studio-server'), 'utf8'), 'the new copy is in place')
     assert.deepEqual(staged(m.root), [])
   } finally {
     m.run('--stop')
