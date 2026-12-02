@@ -56,6 +56,8 @@ type Client struct {
 	probes      map[string]probeHit
 	pings       map[string]pingHit
 	now         func() time.Time
+	// anthropicQuirks is what each model at an Anthropic endpoint refused.
+	anthropicQuirks map[string]anthropicQuirks
 }
 
 // CallFailure is lastCallFailure.
@@ -165,6 +167,9 @@ func Headers(key string, ep *modelkeys.Endpoint) http.Header {
 	case "x-api-key":
 		h.Set("x-api-key", key)
 	}
+	if IsAnthropic(ep) && h.Get("anthropic-version") == "" {
+		h.Set("anthropic-version", AnthropicVersion)
+	}
 	return h
 }
 
@@ -181,8 +186,8 @@ func WithQuery(u string, ep *modelkeys.Endpoint) string {
 
 // reach is a request whose network failure reads as a sentence about the
 // host.
-func (c *Client) reach(req *http.Request) (*http.Response, error) {
-	res, err := c.HTTP.Do(req)
+func (c *Client) reach(req *http.Request, ep *modelkeys.Endpoint) (*http.Response, error) {
+	res, err := c.Do(req, ep)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || req.Context().Err() != nil {
 			return nil, err
@@ -386,7 +391,7 @@ func (c *Client) ListModels(ctx context.Context, key string, baseURL string, ep 
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", WithQuery(ModelsURL(base), target), nil)
 	req.Header = Headers(key, target)
-	res, err := c.reach(req)
+	res, err := c.reach(req, target)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +668,7 @@ func orEmpty(s []string) []string {
 
 func strp(s string) *string { return &s }
 
-func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, model, ck string) (int, string, error) {
+func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, ep *modelkeys.Endpoint, model, ck string) (int, string, error) {
 	c.mu.Lock()
 	if hit, ok := c.pings[ck]; ok && c.now().Sub(hit.at) < probeTTL {
 		c.mu.Unlock()
@@ -674,7 +679,7 @@ func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, mo
 	req, _ := http.NewRequestWithContext(pctx, "POST", u, bytes.NewReader(orderedPing(model)))
 	req.Header = h.Clone()
 	req.Header.Set("Content-Type", "application/json")
-	res, err := c.HTTP.Do(req)
+	res, err := c.Do(req, ep)
 	if err != nil {
 		cancel()
 		return 0, "", err
@@ -728,14 +733,14 @@ func (c *Client) Health(ctx context.Context, key, baseURL string, ids bool, endp
 	if len(typed) > 0 {
 		epj, _ := json.Marshal(ep)
 		sum := sha256.Sum256([]byte(fmt.Sprintf("[%q,%q,%s]", apiBase, key, epj)))
-		status, text, err = c.pingCompletion(ctx, tried, headers, typed[0], hex.EncodeToString(sum[:]))
+		status, text, err = c.pingCompletion(ctx, tried, headers, ep, typed[0], hex.EncodeToString(sum[:]))
 	} else {
 		hctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(hctx, "GET", tried, nil)
 		req.Header = headers
 		var res *http.Response
-		res, err = c.HTTP.Do(req)
+		res, err = c.Do(req, ep)
 		if err == nil {
 			b, _ := io.ReadAll(res.Body)
 			res.Body.Close()
@@ -886,7 +891,7 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 		b, _ := jsonobj.Marshal(o)
 		req, _ := http.NewRequestWithContext(sctx, "POST", u, bytes.NewReader(b))
 		req.Header = headers.Clone()
-		res, err := c.HTTP.Do(req)
+		res, err := c.Do(req, target)
 		if err != nil {
 			return result{}, err
 		}

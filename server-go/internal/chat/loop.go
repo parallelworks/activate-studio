@@ -586,7 +586,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			if turn.Content != "" {
 				content = sp(turn.Content)
 			}
-			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls})
+			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls, Thinking: turn.Thinking})
 			base := len(*st.finalParts)
 			*st.finalParts = append(*st.finalParts, iterParts...)
 			parts := (*st.finalParts)[base:]
