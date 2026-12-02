@@ -336,7 +336,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const [toolsApproved, setToolsApproved] = useState(true)
   // STUDIO_CUSTOM_TOOLS=0: no custom tool runs, and none can be added or changed.
   const [toolsOff, setToolsOff] = useState(false)
-  // Where the GUFI command log is written (server/src/gufiLog.ts).
+  // Where the GUFI command log is written (server-go/internal/gufitrace).
   const [gufiLogFile, setGufiLogFile] = useState<{ path: string; bytes: number } | null>(null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)

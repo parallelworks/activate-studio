@@ -1,5 +1,5 @@
 // The macOS app's launcher and run loop (deploy/mac), driven on any host
-// with stand-ins for node, launchctl, curl, open and osascript: what the
+// with stand-ins for the server, launchctl, curl, open and osascript: what the
 // LaunchAgent runs, how the run loop restarts the server and passes its
 // settings, and what opening the app does.
 import test from 'node:test'
@@ -25,12 +25,16 @@ const waitFor = async (fn, ms = 15_000) => {
 }
 const envOf = file => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
 
-/** An app bundle with the real scripts and a stand-in for node. */
-function bundle(root, node) {
+/** An app bundle with the real scripts, a stand-in for the server, and the
+ *  stand-ins for older updaters' checks that a build carries. */
+function bundle(root, server) {
   const res = path.join(root, 'ACTIVATE Studio.app', 'Contents', 'Resources')
   write(path.join(res, 'studio-run.sh'), fs.readFileSync(path.join(MAC, 'studio-run.sh')), 0o755)
-  write(path.join(res, 'node', 'bin', 'node'), node, 0o755)
-  write(path.join(res, 'models', 'minilm384.gguf'), 'model')
+  write(path.join(res, 'app', 'bin', 'studio-server'), server, 0o755)
+  write(path.join(res, 'node', 'PLACEHOLDER'), '')
+  write(path.join(res, 'node', 'bin', 'node'), '#!/bin/sh\nexit 1\n', 0o755)
+  write(path.join(res, 'app', 'server', 'dist', 'main.js'), '')
+  write(path.join(res, 'manifest.json'), '{\n "version": "v1",\n "server": "go"\n}\n')
   write(path.join(res, 'models', 'minilm-l6', 'model.onnx'), 'model')
   write(path.join(res, 'app', 'build-info.json'), '{\n "version": "v1",\n "builtAt": "B1"\n}\n')
   const launcher = path.join(root, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio')
@@ -70,16 +74,15 @@ esac
     assert.equal(first.STUDIO_RESTARTABLE, '1')
     assert.equal(first.STUDIO_CONFIG_FILE, path.join(data, 'studio.env'))
     assert.equal(first.INDEX_BASE, path.join(data, 'index'))
-    assert.equal(first.PYTHON_BIN, path.join(res, 'python', 'bin', 'python3'))
     assert.equal(first.STUDIO_GUFI_PREFIX, path.join(res, 'gufi'))
-    // No bytecode caches written into the signed app.
-    assert.equal(first.PYTHONDONTWRITEBYTECODE, '1')
-    assert.ok(first.PATH.startsWith(path.join(res, 'node', 'bin') + ':'))
+    assert.equal(first.STUDIO_PROJECT_ROOT, path.join(res, 'app'))
+    assert.ok(first.PATH.startsWith(path.join(res, 'ocr', 'bin') + ':'))
+    assert.ok(!first.PATH.includes(path.join(res, 'node')), 'the stand-in node is never on the PATH')
     // The default folder is created for the server to seed.
     assert.equal(first.KB_ROOT, path.join(home, 'Documents', 'ACTIVATE Studio'))
     assert.ok(fs.statSync(first.KB_ROOT).isDirectory())
     assert.equal(first.KB_STARTER_DIRS, undefined)
-    assert.equal(fs.readFileSync(path.join(out, 'args.1'), 'utf8').trim(), path.join(res, 'app', 'server', 'dist', 'main.js'))
+    assert.equal(fs.readFileSync(path.join(out, 'args.1'), 'utf8').trim(), '')
     // The restart reads the saved settings; a chosen folder gets no starters.
     const second = envOf(path.join(out, 'env.2'))
     assert.equal(second.KB_ROOT, chosen)
@@ -89,8 +92,7 @@ esac
     const at = n => Number(fs.readFileSync(path.join(out, `at.${n}`), 'utf8'))
     assert.ok(at(2) - at(1) <= 1, 'restart on 75 is immediate')
     assert.ok(at(3) - at(2) >= 1, 'another exit waits first')
-    assert.equal(fs.readlinkSync(path.join(data, 'index', 'models', 'minilm384.gguf')), path.join(res, 'models', 'minilm384.gguf'))
-    assert.equal(fs.readlinkSync(path.join(data, 'index', 'models', 'minilm-l6')), path.join(res, 'models', 'minilm-l6'), 'and the ONNX model folder')
+    assert.equal(fs.readlinkSync(path.join(data, 'index', 'models', 'minilm-l6')), path.join(res, 'models', 'minilm-l6'), 'the embedding model')
     assert.match(fs.readFileSync(path.join(data, 'logs', 'studio.log'), 'utf8'), /stopped with status 3/)
     loop.kill('SIGTERM')
     assert.ok(await waitFor(() => loop.exitCode !== null), 'the loop exits on TERM')
@@ -720,7 +722,7 @@ test('installing over the copy the server runs from stops that server first', as
     assert.ok(await waitFor(() => !m.alive(pid)), 'its run loop stopped')
     assert.ok(!fs.existsSync(path.join(m.state, 'serving')), 'and the server got the TERM')
     assert.ok(!fs.existsSync(path.join(m.data, 'server.pid')))
-    assert.equal(fs.readFileSync(path.join(m.res, 'node', 'bin', 'node'), 'utf8'), '#!/bin/bash\necho new\n', 'the new copy is in place')
+    assert.equal(fs.readFileSync(path.join(m.res, 'app', 'bin', 'studio-server'), 'utf8'), '#!/bin/bash\necho new\n', 'the new copy is in place')
     assert.deepEqual(staged(m.root), [])
   } finally {
     m.run('--stop')

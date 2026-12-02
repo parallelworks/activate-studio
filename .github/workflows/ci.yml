@@ -219,10 +219,11 @@ jobs:
       - name: pnpm build
         if: matrix.part == 'server'
         run: pnpm build
-      # `pnpm test` is test:server then test:web; each half runs its own.
-      - name: pnpm test:${{ matrix.part }}
+      # `pnpm test` is test:web then test:deploy; the web half runs the
+      # first, the server half the build scripts' tests (deploy/test).
+      - name: pnpm test:${{ matrix.part == 'server' && 'deploy' || 'web' }}
         env:
-          PART: ${{ matrix.part }}
+          PART: ${{ matrix.part == 'server' && 'deploy' || 'web' }}
         run: pnpm "test:$PART"
 
   # The required check: both halves passed. It runs even when one failed or

@@ -755,7 +755,7 @@ export interface SearchHit {
 export interface LibraryStats { id: string; label: string; site: string | null; writable: boolean; available: boolean; files?: number; dirs?: number; totalBytes?: number; error?: string }
 
 /** The index's status, one answer for every view that shows indexing
- *  (GET /api/index/status; server/src/indexing.ts). */
+ *  (GET /api/index/status; server-go/internal/index). */
 export interface IndexStatus {
   /** An index job is running or waiting. */
   running: boolean
