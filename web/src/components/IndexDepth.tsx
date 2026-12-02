@@ -30,9 +30,10 @@ export const DEPTHS: DepthStop[] = [
     line: 'Adds search by meaning over documents and images.',
     help: 'Adds search by meaning: a plain question also finds passages that say it in other words. Covers the first few passages of PDF, Office, text, Markdown and image files.' },
   { value: 'meaning-full', label: 'Meaning on all files',
-    line: 'Adds search by meaning over every file with text. The slowest.',
+    line: 'Adds search by meaning over every file with text.',
     help: 'Search by meaning covers up to twelve passages of every file with text, code and data included. Indexing takes about three times as long as Meaning on documents.' },
   { value: 'meaning-whole', label: 'Meaning on whole files',
+    line: 'Search by meaning reaches every passage of long files. The slowest.',
     help: 'Search by meaning covers every passage of every file with text, not only the first twelve, so a question finds a passage deep in a long paper. Indexing takes longer the longer the files are: for a folder of papers, about five times as long as Meaning on all files.' },
 ]
 
