@@ -7,8 +7,9 @@
 // the text of a set of files, each keyed by inode, mtime and extra_info,
 // with no paths in it, so it stays valid when files are renamed and can be
 // loaded into any index of the same files. A loader puts its rows into the
-// spread tree and from there into the index's permission shards
-// (prefix_XX_uid_gid.db). Beside the schema's tables an artifact has
+// spread tree and from there into the index's permission shards, named as
+// GUFI names them (ext_ur.db, ext_gr.db, ext_or.db, ext_<uid>_<gid>.db).
+// Beside the schema's tables an artifact has
 // studio_extract_files, one row per file looked at, with what came of it,
 // so a run stopped part way, or a job of an array that ran again, goes on
 // where it left off.
@@ -27,19 +28,92 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Prefix is the Studio's prefix family: its permission shards are named
-// studio_XX_uid_gid.db.
-const Prefix = "studio"
+// Prefix is the prefix family the Studio writes: the first parameter of
+// GUFI's --external-copy, and the start of every shard's name (ext_ur.db).
+// Nothing in it is the Studio's own, so GUFI's queries read it as written.
+const Prefix = "ext"
+
+// LegacyPrefix is the prefix the Studio writes unless the GUFI common
+// external database preview is on (studio_UR_501_20.db shards, a spread
+// tree under studio/, an empty extra_info, LegacySchema). Everything here
+// that writes takes a prefix, and LegacyPrefix gives exactly what the
+// Studio wrote before the preview; any other prefix gives GUFI main's
+// names and schema. A library written with Prefix is not written with
+// LegacyPrefix again.
+const LegacyPrefix = "studio"
+
+// Legacy says whether a prefix is written in the Studio's earlier format.
+func Legacy(prefix string) bool { return prefix == LegacyPrefix || prefix == "" }
+
+// LegacySchema is the .sql of LegacyPrefix: the tables and views the
+// Studio wrote before the preview, unchanged.
+//
+//go:embed schema_studio.sql
+var LegacySchema string
 
 // Schema is the prefix's .sql: the tables and views of each spread tree
-// db and permission shard.
+// db and permission shard, but for ext_vectors (VectorsSchema).
 //
 //go:embed schema.sql
 var Schema string
 
+// VectorsSchema makes ext_vectors, a vec0 table, and its view. Only a
+// SQLite with sqlite-vec runs it (gufi_sqlite3).
+//
+//go:embed vectors.sql
+var VectorsSchema string
+
 // PrefixTables are the tables of the prefix that carry records, as the
 // prefixtables configuration lists them.
-var PrefixTables = []string{"ext_assets", "ext_bm25"}
+var PrefixTables = []string{"ext_assets", "ext_bm25", "ext_vectors"}
+
+// prefixTables are a prefix's PrefixTables: LegacyPrefix has no vectors.
+func prefixTables(prefix string) []string {
+	if Legacy(prefix) {
+		return []string{"ext_assets", "ext_bm25"}
+	}
+	return PrefixTables
+}
+
+// schemaOf is the .sql a prefix's dbs are written with.
+func schemaOf(prefix string) string {
+	if Legacy(prefix) {
+		return LegacySchema
+	}
+	return Schema
+}
+
+// vecRowsTable holds vectors where no sqlite-vec is, in an artifact and a
+// spread tree db: each chunk's vector at its native dimensions, at unit
+// length. A shard gets them in ext_vectors (VectorsSchema).
+// chunk_content, when set, is the text the vector was made from, where
+// that is not the ext_bm25 chunk of the same number (a folder library's
+// vectors are of the passages its search by meaning cut).
+const vecRowsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (asset_id TEXT NOT NULL, outer_file_uuid TEXT NOT NULL, chunk_id INTEGER NOT NULL,
+ vector_mechanism TEXT NOT NULL, vector_model_name TEXT NOT NULL, vector_native_dimensions INTEGER NOT NULL, embedding BLOB NOT NULL, chunk_content TEXT,
+ PRIMARY KEY (asset_id, chunk_id, vector_mechanism, vector_model_name)) WITHOUT ROWID;`
+
+// oldViews are the views of the schema the Studio wrote before GUFI main's;
+// a db that has ext_assets_by_file_flat_v has them, and they are dropped
+// before Schema makes the new ones.
+const oldViews = "DROP VIEW IF EXISTS ext_assets_by_file_flat_v; DROP VIEW IF EXISTS ext_assets_by_file_v; DROP VIEW IF EXISTS ext_bm25_v;"
+
+// schemaFor is the SQL that brings a db's schema up to date: Schema, after
+// dropping the old views where it has them; for LegacyPrefix,
+// LegacySchema, as the Studio wrote it before.
+func schemaFor(prefix string, q interface {
+	QueryRow(string, ...any) *sql.Row
+}) string {
+	if Legacy(prefix) {
+		return LegacySchema
+	}
+	var n int
+	q.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'view' AND name = 'ext_assets_by_file_flat_v'").Scan(&n)
+	if n > 0 {
+		return oldViews + "\n" + Schema
+	}
+	return Schema
+}
 
 // filesTable is the artifact's own table of outcomes.
 const filesTable = `CREATE TABLE IF NOT EXISTS studio_extract_files (inode INTEGER NOT NULL, mtime INTEGER NOT NULL, extra_info TEXT NOT NULL,
@@ -89,10 +163,26 @@ type File struct {
 	// image, external), and the asset's route.
 	Reader   string
 	Mimetype string
-	// Provenance is the asset's indexing_provenance, JSON.
+	// Provenance is the asset's indexing_provenance, and Metadata its
+	// file_metadata: JSON, or empty for NULL.
 	Provenance string
+	Metadata   string
 	Chunks     []Chunk
-	Err        string
+	// Vectors are the file's vectors, made elsewhere (a folder library's
+	// search by meaning); a legacy artifact keeps none.
+	Vectors []Vector
+	Err     string
+}
+
+// Vector is one chunk's vector: its native dimensions as little-endian
+// float32 at unit length, the model that made it, and the text it was made
+// from where that is not the ext_bm25 chunk numbered ChunkID.
+type Vector struct {
+	ChunkID   int
+	ModelName string
+	Dims      int
+	Embedding []byte
+	Content   string
 }
 
 // Artifact is an extraction artifact open for writing. It is not safe
@@ -107,21 +197,47 @@ type Artifact struct {
 	// first. A stopped run loses at most that much work.
 	CommitEvery int
 	CommitAfter time.Duration
+	// legacy is an artifact of LegacyPrefix: no vectors, no
+	// file_metadata, LegacySchema.
+	legacy bool
 }
 
-// Create opens the artifact at path, making it and its tables when
-// missing.
-func Create(path string) (*Artifact, error) {
+// Create opens the artifact at path for Prefix, making it and its tables
+// when missing, and bringing an earlier one's schema up to date.
+func Create(path string) (*Artifact, error) { return CreateAs(path, Prefix) }
+
+// CreateAs opens the artifact at path for a prefix: LegacyPrefix opens it
+// as the Studio did before the preview, and changes nothing else in it.
+func CreateAs(path, prefix string) (*Artifact, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(60000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(Schema + "\n" + filesTable); err != nil {
+	legacy := Legacy(prefix)
+	schema := schemaFor(prefix, db) + "\n" + filesTable
+	if !legacy {
+		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(db)
+	}
+	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("extdb: %s: %w", path, err)
 	}
-	return &Artifact{db: db, CommitEvery: 100, CommitAfter: 5 * time.Second}, nil
+	return &Artifact{db: db, CommitEvery: 100, CommitAfter: 5 * time.Second, legacy: legacy}, nil
+}
+
+// vecContentColumn adds studio_vectors' chunk_content to a db made before
+// it had one; "" where it has it or has no studio_vectors yet.
+func vecContentColumn(q interface {
+	QueryRow(string, ...any) *sql.Row
+}) string {
+	var has, col int
+	q.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&has)
+	q.QueryRow("SELECT count(*) FROM pragma_table_info('studio_vectors') WHERE name = 'chunk_content'").Scan(&col)
+	if has > 0 && col == 0 {
+		return "ALTER TABLE studio_vectors ADD COLUMN chunk_content TEXT;"
+	}
+	return ""
 }
 
 // States are the files recorded so far, with their states.
@@ -174,6 +290,11 @@ func (a *Artifact) Put(f File) error {
 	if _, err := tx.Exec("DELETE FROM ext_assets WHERE asset_id = ?", id); err != nil {
 		return err
 	}
+	if !a.legacy {
+		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ?", id); err != nil {
+			return err
+		}
+	}
 	chars := 0
 	if f.State == StateText {
 		var prov any
@@ -184,10 +305,15 @@ func (a *Artifact) Put(f File) error {
 		if f.Mimetype != "" {
 			mime = f.Mimetype
 		}
+		var meta any
+		if f.Metadata != "" && !a.legacy {
+			meta = f.Metadata
+		}
 		// One asset per file, the file itself: its asset_id is its
-		// outer_file_uuid, as GUFI's example gives a file's own asset.
-		if _, err := tx.Exec("INSERT INTO ext_assets (inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json, file_metadata, indexing_provenance, mimetype, asset_route) VALUES (?, ?, ?, ?, ?, 'file', '[]', NULL, ?, ?, ?)",
-			f.Inode, f.Mtime, f.ExtraInfo, id, id, prov, mime, f.Reader); err != nil {
+		// outer_file_uuid, as GUFI gives a file's own asset, and every
+		// chunk and vector of the file joins to it.
+		if _, err := tx.Exec("INSERT INTO ext_assets (inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json, file_metadata, indexing_provenance, mimetype, asset_route) VALUES (?, ?, ?, ?, ?, 'file', '[]', ?, ?, ?, ?)",
+			f.Inode, f.Mtime, f.ExtraInfo, id, id, meta, prov, mime, f.Reader); err != nil {
 			return err
 		}
 		st, err := tx.Prepare("INSERT INTO ext_bm25 (inode, mtime, extra_info, outer_file_uuid, asset_id, chunk_sequence, start_position, end_position, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -202,6 +328,18 @@ func (a *Artifact) Put(f File) error {
 			chars += c.End - c.Start
 		}
 		st.Close()
+		if !a.legacy {
+			for _, v := range f.Vectors {
+				var content any
+				if v.Content != "" {
+					content = v.Content
+				}
+				if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+					id, id, v.ChunkID, Mechanism, v.ModelName, v.Dims, v.Embedding, content); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	var errText any
 	if f.Err != "" {

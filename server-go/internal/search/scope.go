@@ -254,6 +254,12 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + libraries.FailureReason(l, err), Partial: partial})
 	}
 	wantVec := func(l libraries.Library) bool { return o.Semantic && e.Reg.MeaningSearched(l) }
+	// ownVec: the walk reads the Studio's own vectors (gvec) too, except
+	// where a library's vectors are only in its external databases
+	// (ext_vectors), whose folders have no gvec to read.
+	ownVec := func(l libraries.Library) bool {
+		return !(l.Caps.ExtVectors && !l.Primary && e.Reg.Lacks(l, "vectors"))
+	}
 	external := ExternalPattern()
 	var vectors []gufi.QueryVector
 	if o.Semantic && phrase != "" {
@@ -312,7 +318,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		key := "one\x00" + l.ID
 		if shared {
-			key = fmt.Sprintf("%s\x00%v\x00%v", host, words, vec)
+			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v", host, words, vec, ownVec(l))
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
@@ -359,7 +365,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words, vec), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words, vec && ownVec(members[0])), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.

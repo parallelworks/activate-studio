@@ -85,6 +85,18 @@ func TestTheMainLibraryIsReadOnlyForSignedInPeople(t *testing.T) {
 			if (w.Code == 403) == may || (may && w.Code != 200) {
 				t.Errorf("sign-in %v, %s: depth %d %s", signIn, name, w.Code, w.Body.String())
 			}
+			// So is the GUFI external database preview: who sees each
+			// library's paths, and who writes one now.
+			w = httptest.NewRecorder()
+			mux.ServeHTTP(w, as(httptest.NewRequest("GET", "/api/extdb", nil), u))
+			if (w.Code == 403) == may || (may && w.Code != 200) {
+				t.Errorf("sign-in %v, %s: extdb %d %s", signIn, name, w.Code, w.Body.String())
+			}
+			w = httptest.NewRecorder()
+			mux.ServeHTTP(w, as(httptest.NewRequest("POST", "/api/extdb/kb/write", nil), u))
+			if (w.Code == 403) == may {
+				t.Errorf("sign-in %v, %s: extdb write %d %s", signIn, name, w.Code, w.Body.String())
+			}
 		}
 	}
 }

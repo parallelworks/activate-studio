@@ -52,7 +52,7 @@ var deploymentChanges = map[string]any{
 	"accent":               "custom:#123456",
 	"sections":             []any{"chat", "library", "settings"},
 	"workflowCollection":   []any{"marketplace/hello"},
-	"voiceEnabled":         true,
+	"extdbPreview":         true,
 	"voiceUrl":             "https://voice.example.com",
 	"appName":              "Lab",
 	"kbMission":            "Our lab.",
@@ -305,6 +305,31 @@ func TestVoiceIsOfferedOnlyWithoutSignIn(t *testing.T) {
 				t.Errorf("%v %q: %v", c.env, who, voice)
 			}
 		}
+	}
+}
+
+// A voiceEnabled saved from Settings, which no longer offers voice, is not
+// read, and a save no longer takes it: only VOICE_ENABLED turns voice on.
+func TestSavedVoiceIsNotRead(t *testing.T) {
+	e := newEnv(t, nil)
+	os.MkdirAll(e.ix, 0o755)
+	os.WriteFile(filepath.Join(e.ix, "settings.json"), []byte(`{"voiceEnabled":true,"voiceUrl":"https://voice.example"}`), 0o644)
+	b := e.do("GET", "/api/config", nil).body
+	if voice, _ := b["features"].(map[string]any)["voice"].(map[string]any); voice["enabled"] != false {
+		t.Fatalf("a saved voiceEnabled turned voice on: %v", voice)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"voiceEnabled": true}); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	if got := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)["voiceEnabled"]; got != false {
+		t.Fatalf("voiceEnabled after a save: %v", got)
+	}
+
+	// VOICE_ENABLED=1 and VOICE_URL from the environment keep voice on.
+	env := newEnv(t, map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"})
+	voice, _ := env.do("GET", "/api/config", nil).body["features"].(map[string]any)["voice"].(map[string]any)
+	if voice["enabled"] != true || voice["url"] != "https://voice.example" {
+		t.Fatalf("voice from the environment: %v", voice)
 	}
 }
 

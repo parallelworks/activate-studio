@@ -119,9 +119,9 @@ func (s *Service) bucketTextPaths(id string) (artifact, spreadTop string) {
 	return filepath.Join(own, "text.db"), filepath.Join(own, "spread")
 }
 
-// bucketSpread is a bucket library's spread tree, naming its fsid when
-// it has none yet.
-func (b *builds) bucketSpread(id string, bc *libraries.BucketOf, bk bucketStore) extdb.Spread {
+// bucketSpread is a bucket library's spread tree for a prefix, naming its
+// fsid when it has none yet.
+func (b *builds) bucketSpread(id, prefix string, bc *libraries.BucketOf, bk bucketStore) extdb.Spread {
 	_, top := b.s.bucketTextPaths(id)
 	fsid := bc.Fsid
 	if fsid == "" {
@@ -134,17 +134,105 @@ func (b *builds) bucketSpread(id string, bc *libraries.BucketOf, bk bucketStore)
 			}
 		})
 	}
-	return extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: fsid}
+	return extdb.Spread{Top: top, Prefix: prefix, Fsid: fsid}
 }
 
 // refillShards gives an index tree the shards of the text the spread
-// tree holds for its objects; nothing when no pass has run.
+// tree holds for its objects; nothing when no pass has run. A library in
+// the Studio's own format gets them as before the GUFI preview; one in
+// GUFI's format (or turned to it now, the preview being on) gets GUFI's,
+// with its text moved over first (migrateText).
 func (b *builds) refillShards(id string, bc *libraries.BucketOf, tree string) (extdb.ShardStats, error) {
 	_, top := b.s.bucketTextPaths(id)
 	if bc.Fsid == "" || !exists(top) {
 		return extdb.ShardStats{}, nil
 	}
-	return extdb.FillShards(extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: bc.Fsid}, tree, "")
+	if !b.extOn(id) {
+		return extdb.FillShards(extdb.Spread{Top: top, Prefix: extdb.LegacyPrefix, Fsid: bc.Fsid}, tree, "")
+	}
+	spread := extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: bc.Fsid}
+	b.migrateText(id, spread)
+	b.embedArtifact(b.ctx, id)
+	sh, err := extdb.FillShardsWith(spread, tree, bc.Fsid, b.shardOptions())
+	if err == nil {
+		b.markExt(id, bc.Fsid, sh)
+	}
+	return sh, err
+}
+
+// ExtdbVectorsEnv, set to 1, writes ext_vectors in the GUFI external
+// database preview. It is off by default: the Studio's vectors (ONNX
+// all-MiniLM-L6-v2, mean pooling) do not match those GUFI's tools make
+// with sqlite-lembed and the GGUF model (docs/EXTDB-PREVIEW.md).
+const ExtdbVectorsEnv = "EXTDB_VECTORS"
+
+func extVectors() bool { return os.Getenv(ExtdbVectorsEnv) == "1" }
+
+// shardOptions give shards ext_vectors where gufi_sqlite3 is here and
+// EXTDB_VECTORS asks for them.
+func (b *builds) shardOptions() extdb.ShardOptions {
+	bin := filepath.Join(b.s.a.Cfg.GufiBin, "gufi_sqlite3")
+	if !exists(bin) || !extVectors() {
+		return extdb.ShardOptions{Ctx: b.ctx}
+	}
+	return extdb.ShardOptions{GufiSqlite3: bin, Ctx: b.ctx}
+}
+
+// embedArtifact gives each chunk of a bucket library's text with no
+// vector one, with the Studio's own embedder (ONNX all-MiniLM-L6-v2, the
+// model its searches embed queries with), the first 800 characters of
+// the chunk; where the embedder is not here, the text stays without.
+// What it embedded is marked as recorded now, for LoadSpreadSince.
+func (b *builds) embedArtifact(ctx context.Context, id string) {
+	artifact, _ := b.s.bucketTextPaths(id)
+	e := b.s.Engine.Embed
+	if !extVectors() || !exists(artifact) || e == nil || !e.Present() || ctx.Err() != nil {
+		return
+	}
+	since := time.Now().Unix()
+	st, err := extdb.EmbedArtifactWith(ctx, artifact, extdb.DefaultModelName, 384, 800, func(texts []string) ([][]byte, error) { return e.Embed(ctx, texts) })
+	if err != nil {
+		b.log(fmt.Sprintf("library %s: vectors of its text: %s", id, err))
+	}
+	if st.Chunks > 0 {
+		// The vectors go into the spread tree with their files.
+		_, top := b.s.bucketTextPaths(id)
+		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil && d.Bucket.Fsid != "" {
+			if _, err := extdb.LoadSpreadSince(extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: d.Bucket.Fsid}, artifact, since); err != nil {
+				b.log(fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
+			}
+		}
+	}
+}
+
+// migrateText moves a bucket library's text from the layout an earlier
+// Studio wrote: the spread tree under studio/ goes to ext/, and records
+// with an empty extra_info take the bucket's fsid, so nothing is read
+// again. The shards are rewritten whole at the next refill, and the
+// earlier studio_* shards are removed then.
+func (b *builds) migrateText(id string, spread extdb.Spread) {
+	moved, err := extdb.MigrateSpread(spread.Top)
+	if err != nil {
+		b.log(fmt.Sprintf("library %s: moving its text to the ext prefix: %s", id, err))
+	} else if moved {
+		b.log(fmt.Sprintf("library %s: its text moved to the ext prefix", id))
+	}
+	artifact, _ := b.s.bucketTextPaths(id)
+	n := 0
+	if exists(artifact) {
+		if n, err = extdb.Rekey(artifact, "", spread.Fsid); err != nil {
+			b.log(fmt.Sprintf("library %s: giving its text the fsid: %s", id, err))
+		} else if n > 0 {
+			b.log(fmt.Sprintf("library %s: %d objects' text given the fsid %s", id, n, spread.Fsid))
+		}
+	}
+	// The spread tree holds old keys only where the artifact did, or
+	// where it was just moved: every db is looked at only then.
+	if n > 0 || moved {
+		if _, err := extdb.RekeySpread(spread, "", spread.Fsid); err != nil {
+			b.log(fmt.Sprintf("library %s: giving its spread tree the fsid: %s", id, err))
+		}
+	}
 }
 
 // textObjects calls fn for each object of a bucket library's index tree a
@@ -164,12 +252,13 @@ func textObjects(tree string, fn func(rel string, f extdb.IndexEntry) error) err
 }
 
 // artifactStates is what text.db records of each object version; none
-// before the first pass.
-func artifactStates(artifact string) (map[extdb.Key]string, error) {
+// before the first pass. The artifact is opened in the library's format,
+// so one in the Studio's own is left as it is.
+func artifactStates(artifact, prefix string) (map[extdb.Key]string, error) {
 	if !exists(artifact) {
 		return map[extdb.Key]string{}, nil
 	}
-	a, err := extdb.Create(artifact)
+	a, err := extdb.CreateAs(artifact, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -227,9 +316,22 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 		text.Files, text.Rate = st.TextPass.Files, st.TextPass.Rate
 	}
 	artifact, _ := b.s.bucketTextPaths(id)
-	spread := b.bucketSpread(id, bc, bk)
+	// The Studio's own format, as before the GUFI preview: an empty
+	// extra_info. GUFI's (the library is in it, or the preview is on):
+	// extra_info is the bucket's fsid, in every record, and text read
+	// before is moved over first.
+	ext := b.extOn(id)
+	prefix, extra := extdb.LegacyPrefix, ""
+	if ext {
+		prefix = extdb.Prefix
+	}
+	spread := b.bucketSpread(id, prefix, bc, bk)
+	if ext {
+		extra = spread.Fsid
+		b.migrateText(id, spread)
+	}
 	progress("Choosing objects to read", 0, nil)
-	states, err := artifactStates(artifact)
+	states, err := artifactStates(artifact, prefix)
 	if err != nil {
 		record(err)
 		return
@@ -244,7 +346,7 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 	w := bufio.NewWriter(f)
 	total := 0
 	err = textObjects(tree, func(rel string, e extdb.IndexEntry) error {
-		if _, ok := states[extdb.Key{Inode: e.Inode, Mtime: e.Mtime}]; ok || e.Size <= 0 {
+		if _, ok := states[extdb.Key{Inode: e.Inode, Mtime: e.Mtime, ExtraInfo: extra}]; ok || e.Size <= 0 {
 			return nil
 		}
 		total++
@@ -262,7 +364,7 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 		return
 	}
 	if total > 0 {
-		sum, err := b.runIndexExtract(ctx, id, bc, bk, list, artifact, total, progress)
+		sum, err := b.runIndexExtract(ctx, id, bc, bk, list, artifact, prefix, extra, total, progress)
 		text.Read, text.Bytes, text.Missing, text.Stopped = sum.States, sum.Bytes, sum.Missing, sum.Stopped
 		for k, n := range sum.States {
 			if k != extdb.StateSkipped {
@@ -285,10 +387,27 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 			return
 		}
 	}
-	sh, err := extdb.FillShards(spread, tree, "")
+	// In GUFI's format with EXTDB_VECTORS, each new chunk gets its vector,
+	// for search by meaning, where the embedder is here; text alone
+	// otherwise.
+	opts := extdb.ShardOptions{}
+	if ext {
+		if extVectors() {
+			progress("Computing the meaning of the text", 0, nil)
+			b.embedArtifact(ctx, id)
+		}
+		opts = b.shardOptions()
+	}
+	sh, err := extdb.FillShardsWith(spread, tree, extra, opts)
 	if err != nil {
 		record(err)
 		return
+	}
+	if ext {
+		b.markExt(id, extra, sh)
+	}
+	if sh.VectorError != "" {
+		b.log(fmt.Sprintf("library %s: its shards keep text without vectors: %s", id, sh.VectorError))
 	}
 	text.Files = int64(sh.Files)
 	// Search sees the new shards, and the library's capabilities say so.
@@ -303,7 +422,7 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 
 // runIndexExtract reads the listed objects into the artifact with
 // index-extract, its @progress lines moving the job's progress.
-func (b *builds) runIndexExtract(ctx context.Context, id string, bc *libraries.BucketOf, bk bucketStore, list, artifact string, total int, progress func(phase string, done int, current *string)) (extractfiles.Summary, error) {
+func (b *builds) runIndexExtract(ctx context.Context, id string, bc *libraries.BucketOf, bk bucketStore, list, artifact, prefix, extra string, total int, progress func(phase string, done int, current *string)) (extractfiles.Summary, error) {
 	var sum extractfiles.Summary
 	bin, err := indexExtractBin()
 	if err != nil {
@@ -314,7 +433,11 @@ func (b *builds) runIndexExtract(ctx context.Context, id string, bc *libraries.B
 		return sum, err
 	}
 	defer done()
-	args := append([]string{"files", "--list", list, "--out", artifact}, source...)
+	args := []string{"files", "--list", list, "--out", artifact}
+	if !extdb.Legacy(prefix) {
+		args = append(args, "--prefix", prefix, "--extra-info", extra)
+	}
+	args = append(args, source...)
 	args = append(args,
 		"--max-size", strconv.Itoa(libraries.BucketTextMax), "--jobs", strconv.Itoa(bucketTextJobs), "--no-ocr", "--progress")
 	if s := b.ix().Settings.Built(id); s.LegacyOffice {
@@ -445,9 +568,19 @@ func (s *Service) bucketTextEstimate(w http.ResponseWriter, r *http.Request) err
 		return apierr.New(409, "%s has no index yet; its first listing makes one", d.Label)
 	}
 	artifact, _ := s.bucketTextPaths(id)
-	states, err := artifactStates(artifact)
+	prefix := extdb.LegacyPrefix
+	if s.builds.extOn(id) {
+		prefix = extdb.Prefix
+	}
+	states, err := artifactStates(artifact, prefix)
 	if err != nil {
 		return err
+	}
+	// Read before is by inode and mtime, whatever the extra_info: an
+	// artifact not yet given the bucket's fsid counts the same.
+	read := map[[2]int64]bool{}
+	for k := range states {
+		read[[2]int64{k.Inode, k.Mtime}] = true
 	}
 	e := textEstimate{MaxBytes: libraries.BucketTextMax}
 	if err := extdb.WalkIndex(d.IndexRoot, func(_ string, files []extdb.IndexEntry) error {
@@ -460,7 +593,7 @@ func (s *Service) bucketTextEstimate(w http.ResponseWriter, r *http.Request) err
 				e.OverBytes += f.Size
 			case f.Size <= 0:
 			default:
-				if _, ok := states[extdb.Key{Inode: f.Inode, Mtime: f.Mtime}]; ok {
+				if read[[2]int64{f.Inode, f.Mtime}] {
 					e.Done++
 					e.DoneBytes += f.Size
 				} else {

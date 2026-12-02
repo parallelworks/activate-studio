@@ -815,8 +815,14 @@ and a stopped pass goes on from where it stopped. What a pass added goes
 into the library's spread tree (`INDEX_BASE/libraries/<id>/spread`, under
 the library's fsid), and from there into the index's permission shards,
 `studio_UR_<uid>_<gid>.db` beside each `db.db` (objects are indexed as
-mode 0600 of the Studio's account), which search attaches as
-external databases. A new listing's index gets its shards from the spread
+mode 0600 of the Studio's account), which search attaches as external
+databases. With the GUFI feature preview on (docs/EXTDB-PREVIEW.md), the
+next listing or pass moves that text to GUFI's common schema instead:
+`ext_ur.db` shards, a spread tree under `ext/`, every record's
+`extra_info` the bucket's fsid, and, with `EXTDB_VECTORS=1`, a vector per
+chunk from the Studio's embedder in an `ext_vectors` table. Nothing is
+read again, and the library stays in that format if the preview is
+turned off. A new listing's index gets its shards from the spread
 tree before it is swapped in, so the text stays searchable through every
 listing, and an object that changed or went loses its old text with the
 listing that finds it. The library's `textPass` in `bucket.json` records

@@ -57,6 +57,7 @@ type builds struct {
 	buckets  buckets
 	texts    bucketTexts
 	pwb      pwBuckets
+	ext      extWrites
 }
 
 func newBuilds(s *Service) *builds {
@@ -1053,6 +1054,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
 		})
 		b.remapAfterMeaning(id, s, 5*time.Second)
+		b.extChanged(id)
 		return nil
 	}()
 	if err != nil {
@@ -1354,6 +1356,7 @@ func (b *builds) sync(id string) ([]string, error) {
 			delay = 5 * time.Second
 		}
 		b.remapAfterMeaning(id, s, delay)
+		b.extChanged(id)
 	}
 	return done, nil
 }

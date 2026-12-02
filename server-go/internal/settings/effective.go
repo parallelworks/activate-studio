@@ -61,9 +61,16 @@ type Effective struct {
 	// AgentExecution chose how the retired task engine ran its agents;
 	// nothing reads it now. Kept so saved settings and the legacy Node
 	// server keep their shape.
-	AgentExecution         string            `json:"agentExecution"`
-	VoiceEnabled           bool              `json:"voiceEnabled"`
-	VoiceURL               string            `json:"voiceUrl"`
+	AgentExecution string `json:"agentExecution"`
+	// VoiceEnabled is VOICE_ENABLED=1 alone: a saved voiceEnabled is not
+	// read, since Settings no longer offers voice.
+	VoiceEnabled bool   `json:"voiceEnabled"`
+	VoiceURL     string `json:"voiceUrl"`
+	// ExtdbPreview is the GUFI common external database preview
+	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
+	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
+	// it on for a deployment.
+	ExtdbPreview           bool              `json:"extdbPreview"`
 	SetupDone              bool              `json:"setupDone"`
 	AiEnabled              bool              `json:"aiEnabled"`
 	Updates                UpdatePolicy      `json:"updates"`
@@ -362,8 +369,11 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 		exec = *v
 	}
 	e.AgentExecution = exec
-	e.VoiceEnabled = or(b("voiceEnabled"), env("VOICE_ENABLED") == "1")
+	// Voice is off unless the environment turns it on: a deployment that
+	// switched it on in Settings, which no longer offers it, loses it.
+	e.VoiceEnabled = env("VOICE_ENABLED") == "1"
 	e.VoiceURL = or(str("voiceUrl"), env("VOICE_URL"))
+	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {

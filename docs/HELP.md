@@ -459,4 +459,6 @@ On macOS, a folder in Desktop, Documents or Downloads, in iCloud Drive, or on a 
 
 **Settings**, **Indexing**, **Building** has the threads, how documents are read, and **What this computer can read**, with the command that installs each reader this computer lacks. **Storage and logs** says where the index is and has **Log GUFI commands**. A format Studio does not read can be given a reader of your own, listed in `extractors.json`; CUSTOMIZATION.md has the details.
 
+**Settings**, **Feature previews**, **GUFI common external database schema** writes each library's text in the schema GUFI's own tools read, so `gufi_query` and `gufi_vt` can search it. It is a preview and off by default: a library is converted after its next index update, or with **Write now**, and stays converted if you turn it off again. While it is on, the section shows where each library's files are, with copy buttons. Where people sign in, only administrators see it. EXTDB-PREVIEW.md has what it writes, the commands for GUFI's tools, and the risks.
+
 <!-- kbLabel -->

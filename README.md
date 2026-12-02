@@ -88,6 +88,7 @@ The same documents, grouped by what you want to do, are listed in [`docs/README.
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2: install, window or browser, Windows folders under `/mnt/c`, labels and sync there |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | how the index, retrieval, and server work |
 | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) | `index-extract`: reading the text of a list of files for an index, on this computer, next to the storage, or as a scheduler job array |
+| [`docs/EXTDB-PREVIEW.md`](docs/EXTDB-PREVIEW.md) | the GUFI common external database schema feature preview: what it writes and where, turning it on and off, pointing `gufi_query` and `gufi_vt` at it, and its risks |
 
 ## Built on
 

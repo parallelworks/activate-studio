@@ -81,6 +81,11 @@ func (r *Registry) Scope(params []string, viewer Viewer, primaryLabel string) ([
 
 // MeaningSearched is meaningSearched.
 func (r *Registry) MeaningSearched(l Library) bool {
+	// Vectors in its external databases (GUFI's ext_vectors) are searched;
+	// a bucket library has them from its text pass, whatever its depth.
+	if l.Caps.ExtVectors && (l.Bucket != nil || l.Meaning != "off") {
+		return true
+	}
 	if l.Meaning == "off" {
 		return false
 	}

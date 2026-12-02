@@ -1,0 +1,456 @@
+package libapi
+
+// The GUFI common external database preview (docs/EXTDB-PREVIEW.md):
+// with Settings, Feature previews, "GUFI common external database schema"
+// on (extdbPreview, EXTDB_PREVIEW=1), a library's next index pass writes
+// its external databases in GUFI's common schema, as GUFI main's queries
+// read them: ext_ur.db, ext_gr.db, ext_or.db and ext_<uid>_<gid>.db
+// beside each db.db, from a spread tree under <its folder>/spread/ext.
+// A library written so is recorded in its extdb.json and stays in that
+// format, also once the preview is off: nothing is rewritten back, and
+// its passes go on writing GUFI's format, so every library stays
+// searchable with nothing read again. With the preview off, a library
+// with no record is written exactly as before (extdb.LegacyPrefix).
+//
+// A folder library (the main library, a folder built here, a copy) has
+// its text and vectors in its own index tables already (words, gchunks,
+// gvec); they are exported to the common schema after each change to its
+// index (extdb.ExportTree), with no file read. A bucket library's text
+// pass writes the common schema itself (buckettext.go).
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
+)
+
+// ExtdbIssue is the preview's tracking issue.
+const ExtdbIssue = "https://github.com/parallelworks/activate-studio/issues/1048"
+
+// extRecord is a library's extdb.json: the format its external databases
+// are written in, and what its last write did.
+type extRecord struct {
+	// Format is extdb.Prefix once the library is written in GUFI's
+	// format; there is no record before.
+	Format string `json:"format"`
+	// Fsid is its records' extra_info, kept so a later write keys them
+	// the same (a computer's name can change).
+	Fsid      string `json:"fsid"`
+	WrittenAt string `json:"writtenAt,omitempty"`
+	Files     int    `json:"files"`
+	Shards    int    `json:"shards"`
+	// Vectors counts the shards with ext_vectors, Chunks the vectors.
+	Vectors int    `json:"vectors"`
+	Chunks  int    `json:"chunks,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// extWrites is the folder libraries' writes: one waiting or running per
+// library at a time.
+type extWrites struct {
+	mu      sync.Mutex
+	timers  map[string]*time.Timer
+	running map[string]bool
+	again   map[string]bool
+}
+
+// extDelay is how long a folder library's write waits after a change to
+// its index, so a burst of changes makes one write.
+var extDelay = 10 * time.Second
+
+// extDir is where a library's preview files are: its record, its spread
+// tree and (for a folder library) its export artifact.
+func (b *builds) extDir(id string) string {
+	if id == libraries.PrimaryID {
+		return filepath.Join(b.s.a.Cfg.IndexDir, "extdb")
+	}
+	return b.s.Reg.BuiltLibraryDir(id)
+}
+
+func (b *builds) extRecordFile(id string) string { return filepath.Join(b.extDir(id), "extdb.json") }
+
+// extRecordOf is a library's record; the zero one where it has none.
+func (b *builds) extRecordOf(id string) extRecord {
+	var rec extRecord
+	if raw, err := os.ReadFile(b.extRecordFile(id)); err == nil {
+		json.Unmarshal(raw, &rec)
+	}
+	return rec
+}
+
+func (b *builds) saveExtRecord(id string, rec extRecord) error {
+	if err := os.MkdirAll(b.extDir(id), 0o755); err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(rec, "", "  ")
+	tmp := b.extRecordFile(id) + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, b.extRecordFile(id))
+}
+
+// extPreview is the setting.
+func (b *builds) extPreview() bool { return b.s.a.Settings.Effective().ExtdbPreview }
+
+// extOn says whether a library's external databases are written in
+// GUFI's format: it was written so before, or the preview is on.
+func (b *builds) extOn(id string) bool {
+	return b.extRecordOf(id).Format == extdb.Prefix || b.extPreview()
+}
+
+// markExt records that a library is written in GUFI's format, with what
+// a write of its shards did.
+func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
+	rec := b.extRecordOf(id)
+	first := rec.Format != extdb.Prefix
+	rec.Format, rec.WrittenAt, rec.Error = extdb.Prefix, isoNow(), ""
+	if fsid != "" {
+		rec.Fsid = fsid
+	}
+	rec.Files, rec.Shards, rec.Vectors = sh.Files, sh.Shards, sh.Vectors
+	if sh.VectorError != "" {
+		rec.Error = "its shards keep text without vectors: " + sh.VectorError
+	}
+	if err := b.saveExtRecord(id, rec); err != nil {
+		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
+	}
+	if first {
+		b.log(fmt.Sprintf("library %s: its external databases are now written in GUFI's common schema", b.libName(id)))
+	}
+}
+
+// extFailed records a failed write; the library keeps its format.
+func (b *builds) extFailed(id string, err error) {
+	rec := b.extRecordOf(id)
+	rec.Error = truncRunes(err.Error(), 400)
+	b.saveExtRecord(id, rec)
+	b.log(fmt.Sprintf("library %s: writing its GUFI external databases: %s", b.libName(id), err))
+}
+
+// extLib is a library the preview writes.
+type extLib struct {
+	ID, Label, Kind   string
+	Index, Source     string
+	Bucket            *libraries.BucketOf
+	Primary, Building bool
+}
+
+// extLibraries are the libraries whose external databases the Studio
+// writes: the main library where it is indexed here, and each library
+// built here (folders, copies, buckets). An index the Studio only reads
+// (connected, or on another computer) is not written.
+func (b *builds) extLibraries() []extLib {
+	var out []extLib
+	labels := map[string]string{}
+	for _, l := range b.s.Reg.List(b.s.kbLabel(), libraries.ViewerOf("")) {
+		labels[l.ID] = l.Label
+		if l.Primary && !l.Remote() {
+			out = append(out, extLib{ID: l.ID, Label: l.Label, Kind: "folder", Index: l.IndexRoot, Source: l.SourceRoot, Primary: true})
+		}
+	}
+	defs := b.s.Reg.AddedDefs()
+	for _, d := range b.s.Reg.EveryOwned() {
+		if d.Bucket != nil {
+			defs = append(defs, d)
+		}
+	}
+	for _, d := range defs {
+		if d.Build == nil {
+			continue
+		}
+		e := extLib{ID: d.ID, Label: d.Label, Kind: "folder", Index: d.IndexRoot, Building: d.Build.State == "building"}
+		if l := labels[d.ID]; l != "" {
+			e.Label = l
+		}
+		if e.Label == "" {
+			e.Label = d.ID
+		}
+		if d.SourceRoot != nil {
+			e.Source = *d.SourceRoot
+		}
+		if d.Bucket != nil {
+			e.Kind, e.Bucket = "bucket", d.Bucket
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (b *builds) extLibrary(id string) (extLib, bool) {
+	for _, l := range b.extLibraries() {
+		if l.ID == id {
+			return l, true
+		}
+	}
+	return extLib{}, false
+}
+
+// extChanged is told of a change to a library's index: a folder library
+// in GUFI's format (or with the preview on) is written again soon.
+func (b *builds) extChanged(id string) {
+	if b.stopping.Load() || !b.extOn(id) {
+		return
+	}
+	if l, ok := b.extLibrary(id); !ok || l.Kind != "folder" {
+		return
+	}
+	b.extSchedule(id, extDelay)
+}
+
+func (b *builds) extSchedule(id string, delay time.Duration) {
+	w := &b.ext
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.timers == nil {
+		w.timers, w.running, w.again = map[string]*time.Timer{}, map[string]bool{}, map[string]bool{}
+	}
+	if w.running[id] {
+		w.again[id] = true
+		return
+	}
+	if t := w.timers[id]; t != nil {
+		t.Stop()
+	}
+	w.timers[id] = time.AfterFunc(delay, func() { b.extRun(id) })
+}
+
+// extWriting says whether a library's write waits or runs.
+func (b *builds) extWriting(id string) bool {
+	w := &b.ext
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.running[id] || w.timers[id] != nil
+}
+
+func (b *builds) extRun(id string) {
+	w := &b.ext
+	w.mu.Lock()
+	delete(w.timers, id)
+	if w.running[id] || b.stopping.Load() {
+		w.mu.Unlock()
+		return
+	}
+	w.running[id] = true
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		delete(w.running, id)
+		again := w.again[id]
+		delete(w.again, id)
+		w.mu.Unlock()
+		if again {
+			b.extSchedule(id, extDelay)
+		}
+	}()
+	l, ok := b.extLibrary(id)
+	if !ok {
+		return
+	}
+	// The main library's index jobs swap folders of its tree: its write
+	// waits for them.
+	if l.Primary && b.ix().Running() {
+		w.mu.Lock()
+		w.again[id] = true
+		w.mu.Unlock()
+		return
+	}
+	unlock := b.lock(id)
+	defer unlock()
+	var err error
+	if l.Kind == "bucket" {
+		err = b.extWriteBucket(l)
+	} else {
+		err = b.extWriteFolder(l)
+	}
+	if err != nil && !b.stopping.Load() {
+		b.extFailed(id, err)
+	}
+}
+
+// fsidFolder is a file system id as a spread tree folder name.
+func fsidFolder(fsid string) string {
+	return BucketFsid("", fsid)
+}
+
+// routeOf is a file's asset_route by its kind.
+func routeOf(name string) string {
+	suf := strings.ToLower(filepath.Ext(name))
+	switch {
+	case extract.TextSuffixes[suf]:
+		return "text"
+	case extract.ImageSuffixes[suf]:
+		return "image"
+	}
+	return "document"
+}
+
+// extWriteFolder writes a folder library's external databases in GUFI's
+// format from its own index tables: an export into its artifact, the new
+// records into its spread tree, and the shards of every folder of its
+// index from there.
+func (b *builds) extWriteFolder(l extLib) error {
+	if !exists(filepath.Join(l.Index, "db.db")) {
+		return nil
+	}
+	rec := b.extRecordOf(l.ID)
+	fsid := rec.Fsid
+	if fsid == "" {
+		src := l.Source
+		if src == "" {
+			src = l.Index
+		}
+		fsid = extdb.Fsid(src)
+	}
+	dir := b.extDir(l.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	artifact := filepath.Join(dir, "ext-text.db")
+	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	ex, err := extdb.ExportTree(b.ctx, l.Index, artifact, extdb.ExportOptions{Fsid: fsid, Route: routeOf, Stop: b.stopping.Load, Vectors: extVectors()})
+	if err != nil {
+		return err
+	}
+	if ex.Put > 0 {
+		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
+			return err
+		}
+	}
+	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, b.shardOptions())
+	if err != nil {
+		return err
+	}
+	b.markExt(l.ID, fsid, sh)
+	b.s.Reg.StaleProbe(l.Index)
+	search.InvalidateDbList()
+	return nil
+}
+
+// extWriteBucket writes a bucket library's external databases in GUFI's
+// format from its text read before: its spread tree and records move to
+// GUFI's names and its fsid, its chunks get vectors, and its shards are
+// written again. Nothing is read from the bucket.
+func (b *builds) extWriteBucket(l extLib) error {
+	if l.Bucket == nil || !exists(filepath.Join(l.Index, "db.db")) {
+		return nil
+	}
+	sh, err := b.refillShards(l.ID, l.Bucket, l.Index)
+	if err != nil {
+		return err
+	}
+	// A library whose text was never read has nothing to move, and is in
+	// GUFI's format from its first text pass.
+	if l.Bucket.Fsid == "" {
+		b.markExt(l.ID, "", sh)
+	}
+	b.s.Reg.StaleProbe(l.Index)
+	search.InvalidateDbList()
+	return nil
+}
+
+// ---- routes ----
+
+// extdbLibrary is one library in GET /api/extdb.
+type extdbLibrary struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Kind is folder or bucket.
+	Kind string `json:"kind"`
+	// Index is its GUFI index (gufi_query's tree), Spread its spread
+	// tree's top, ExtTree the ext prefix's folder of it, and Artifact the
+	// file its records are kept in.
+	Index    string `json:"index"`
+	Spread   string `json:"spread"`
+	ExtTree  string `json:"extTree"`
+	Artifact string `json:"artifact"`
+	// Format is "ext" once written in GUFI's format, else "studio".
+	Format    string `json:"format"`
+	Fsid      string `json:"fsid,omitempty"`
+	WrittenAt string `json:"writtenAt,omitempty"`
+	Files     int    `json:"files"`
+	Shards    int    `json:"shards"`
+	Vectors   int    `json:"vectors"`
+	Writing   bool   `json:"writing"`
+	Error     string `json:"error,omitempty"`
+}
+
+// extdbStatus is GET /api/extdb: where each library's GUFI index and
+// spread tree are, and whether it is written in GUFI's format yet. Only
+// the Studio's administrators see it.
+func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
+	if ok, why := mainlib.Request(s.a, r); !ok {
+		return apierr.New(403, "%s", orStr(why, "Only the Studio's administrators see this."))
+	}
+	b := s.builds
+	libs := []extdbLibrary{}
+	for _, l := range b.extLibraries() {
+		rec := b.extRecordOf(l.ID)
+		dir := b.extDir(l.ID)
+		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
+			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID)}
+		e.Artifact = filepath.Join(dir, "ext-text.db")
+		if l.Kind == "bucket" {
+			e.Artifact, _ = s.bucketTextPaths(l.ID)
+		}
+		if rec.Format == extdb.Prefix {
+			e.Format, e.Fsid, e.WrittenAt, e.Files, e.Shards, e.Vectors, e.Error = rec.Format, rec.Fsid, rec.WrittenAt, rec.Files, rec.Shards, rec.Vectors, rec.Error
+		} else if rec.Error != "" {
+			e.Error = rec.Error
+		}
+		libs = append(libs, e)
+	}
+	return writeJSON(w, map[string]any{
+		"preview":   b.extPreview(),
+		"gufiBin":   s.a.Cfg.GufiBin,
+		"issue":     ExtdbIssue,
+		"vectorsOn": extVectors(),
+		"libraries": libs,
+	})
+}
+
+// extdbWrite is POST /api/extdb/{id}/write: write a library's external
+// databases in GUFI's format now, from what its index already holds.
+func (s *Service) extdbWrite(w http.ResponseWriter, r *http.Request) error {
+	if ok, why := mainlib.Request(s.a, r); !ok {
+		return apierr.New(403, "%s", orStr(why, "Only the Studio's administrators change this."))
+	}
+	b := s.builds
+	id := r.PathValue("id")
+	l, ok := b.extLibrary(id)
+	if !ok {
+		return apierr.New(404, "no library %s is written here", id)
+	}
+	if !b.extOn(id) {
+		return apierr.New(409, "Turn on the GUFI common external database preview first.")
+	}
+	if l.Building {
+		return apierr.New(409, "%s is being built; it is written when its build ends.", l.Label)
+	}
+	b.extSchedule(id, 0)
+	return writeJSON(w, map[string]any{"writing": true})
+}
+
+func orStr(s, d string) string {
+	if s != "" {
+		return s
+	}
+	return d
+}
+
+func writeJSON(w http.ResponseWriter, v any) error {
+	apierr.JSON(w, 200, v)
+	return nil
+}
