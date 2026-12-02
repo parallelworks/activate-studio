@@ -99,13 +99,18 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
         tools (<code>gufi_query</code> and <code>gufi_vt</code> with <code>--external-copy ext</code>) can search it. A
         library is converted after its next index update, or with Write now, from what its index already holds: no
         file is read again, and its older <code>studio_*</code> databases are removed. Turning this off stops
-        converting libraries, and those already converted stay in the new format and stay searchable. The schema is
-        not released yet, so a later Studio may rewrite these files, and vectors are written only where the server
-        sets <code>EXTDB_VECTORS=1</code>.{' '}
+        converting libraries, and those already converted stay in the new format and stay searchable. Vectors for
+        search by meaning are written with the text, so Write now on a large bucket library takes a while. The schema
+        is not released yet, so a later Studio may rewrite these files.{' '}
         <ExternalLink href={EXTDB_DOC_URL}>How it works and its risks</ExternalLink>
         {' · '}
         <ExternalLink href={EXTDB_ISSUE_URL}>The preview's issue</ExternalLink>
       </p>
+      {saved && st && !st.vectorsOn && (
+        <p className="muted" data-testid="extdb-no-vectors">
+          This server sets <code>EXTDB_VECTORS=0</code>, so libraries are written with their text alone.
+        </p>
+      )}
       {error && <Callout tone="error">{error}</Callout>}
       {saved && st && (
         <div className="extdb-libraries">

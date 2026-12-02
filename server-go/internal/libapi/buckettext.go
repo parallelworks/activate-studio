@@ -160,16 +160,18 @@ func (b *builds) refillShards(id string, bc *libraries.BucketOf, tree string) (e
 	return sh, err
 }
 
-// ExtdbVectorsEnv, set to 1, writes ext_vectors in the GUFI external
-// database preview. It is off by default: the Studio's vectors (ONNX
-// all-MiniLM-L6-v2, mean pooling) do not match those GUFI's tools make
-// with sqlite-lembed and the GGUF model (docs/EXTDB-PREVIEW.md).
+// ExtdbVectorsEnv, set to 0, writes no ext_vectors in the GUFI external
+// database preview. Otherwise a library written in GUFI's format gets
+// them: a folder library the vectors its index already holds (gvec), a
+// bucket library its chunks embedded by the Studio. Both are the Studio's
+// ONNX all-MiniLM-L6-v2 (int8, mean pooling), named
+// sentence-transformers/all-MiniLM-L6-v2 (docs/EXTDB-PREVIEW.md).
 const ExtdbVectorsEnv = "EXTDB_VECTORS"
 
-func extVectors() bool { return os.Getenv(ExtdbVectorsEnv) == "1" }
+func extVectors() bool { return os.Getenv(ExtdbVectorsEnv) != "0" }
 
-// shardOptions give shards ext_vectors where gufi_sqlite3 is here and
-// EXTDB_VECTORS asks for them.
+// shardOptions give shards ext_vectors where gufi_sqlite3 is here, unless
+// EXTDB_VECTORS=0.
 func (b *builds) shardOptions() extdb.ShardOptions {
 	bin := filepath.Join(b.s.a.Cfg.GufiBin, "gufi_sqlite3")
 	if !exists(bin) || !extVectors() {
@@ -387,9 +389,9 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 			return
 		}
 	}
-	// In GUFI's format with EXTDB_VECTORS, each new chunk gets its vector,
-	// for search by meaning, where the embedder is here; text alone
-	// otherwise.
+	// In GUFI's format, unless EXTDB_VECTORS=0, each new chunk gets its
+	// vector, for search by meaning, where the embedder is here; text
+	// alone otherwise.
 	opts := extdb.ShardOptions{}
 	if ext {
 		if extVectors() {
