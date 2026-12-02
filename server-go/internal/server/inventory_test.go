@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 )
 
@@ -14,7 +15,7 @@ func TestInventoryIsServed(t *testing.T) {
 	cfg, _ := config.Load(func(k string) string {
 		return map[string]string{"INDEX_BASE": t.TempDir(), "KB_ROOT": t.TempDir(), "STUDIO_WEB_DIST": t.TempDir()}[k]
 	})
-	s := New(cfg, slog.New(slog.DiscardHandler), nil)
+	s := New(cfg, slog.New(slog.DiscardHandler), auth.NewFront(cfg, nil, nil))
 	if missing := s.Missing(); len(missing) > 0 {
 		t.Fatalf("no handler for %v", missing)
 	}

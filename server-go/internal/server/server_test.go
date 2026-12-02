@@ -70,12 +70,17 @@ func TestStaticAndFallback(t *testing.T) {
 		}
 	}
 	// An API path no route serves is a JSON 404, and so is one outside
-	// /api/ that is never the web app's, though web/dist has the file.
-	for _, p := range []string{"/api/nothing", "/manifest.webmanifest", "/v1/nothing"} {
+	// /api/ that is never the web app's.
+	for _, p := range []string{"/api/nothing", "/v1/nothing", "/internal/nothing"} {
 		res, body = get(t, f.URL+p)
 		if res.StatusCode != 404 || !strings.Contains(body, "not found") {
 			t.Fatalf("%s: %d %s", p, res.StatusCode, body)
 		}
+	}
+	// The manifest is its route's, though web/dist has a file of that name.
+	res, body = get(t, f.URL+"/manifest.webmanifest")
+	if res.StatusCode != 200 || !strings.Contains(body, `"start_url"`) {
+		t.Fatalf("manifest: %d %s", res.StatusCode, body)
 	}
 }
 

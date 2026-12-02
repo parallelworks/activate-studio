@@ -12,7 +12,7 @@ import (
 
 const downmarkHeader = "<!-- extracted by downmark 0.10.0 -->"
 
-func wordsTable(t *testing.T, dir string, rows []string) {
+func writeWordsDB(t *testing.T, dir string, rows []string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ func wordsTable(t *testing.T, dir string, rows []string) {
 	if rows == nil {
 		return
 	}
-	if _, err := db.Exec("CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"); err != nil {
+	if _, err := db.Exec(wordsTable); err != nil {
 		t.Fatal(err)
 	}
 	for i, text := range rows {
@@ -60,9 +60,9 @@ func allWordsUnder(t *testing.T, root string) []string {
 
 func TestCleanIndexedText(t *testing.T) {
 	root := t.TempDir()
-	wordsTable(t, root, []string{downmarkHeader + "\n\nalpha text", "beta text"})
-	wordsTable(t, filepath.Join(root, "a"), nil)
-	wordsTable(t, filepath.Join(root, "a", "b"), []string{"<!-- extracted by downmark 0.10.0 (no OCR) -->\n\ngamma", downmarkHeader})
+	writeWordsDB(t, root, []string{downmarkHeader + "\n\nalpha text", "beta text"})
+	writeWordsDB(t, filepath.Join(root, "a"), nil)
+	writeWordsDB(t, filepath.Join(root, "a", "b"), []string{"<!-- extracted by downmark 0.10.0 (no OCR) -->\n\ngamma", downmarkHeader})
 	if !TextCleanNeeded(root) {
 		t.Fatal("an unmarked index does not need cleaning")
 	}
