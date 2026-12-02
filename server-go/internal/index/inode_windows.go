@@ -2,7 +2,12 @@
 
 package index
 
-import "os"
+import (
+	"os"
 
-// inodeOf is 0 on Windows, where os.Stat does not read the file index.
-func inodeOf(os.FileInfo) uint64 { return 0 }
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+)
+
+// inodeOf is the file index os.Stat does not read on Windows: the inode
+// GUFI records there, which a words row must match.
+func inodeOf(path string, _ os.FileInfo) uint64 { return kb.FileIndex(path) }

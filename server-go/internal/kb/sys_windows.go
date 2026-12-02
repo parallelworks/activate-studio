@@ -33,6 +33,16 @@ func fileIndex(fi windows.ByHandleFileInformation) uint64 {
 	return uint64(fi.FileIndexHigh)<<32 | uint64(fi.FileIndexLow)
 }
 
+// FileIndex is a path's file index, which Cygwin, and so GUFI built there,
+// reports as its inode; 0 when it cannot be read.
+func FileIndex(abs string) uint64 {
+	fi, ok := fileInfo(abs)
+	if !ok {
+		return 0
+	}
+	return fileIndex(fi)
+}
+
 // fileStamp changes when a file is replaced or written: size,
 // modification time and file index, "none" when it is not there.
 func fileStamp(f string) string {
