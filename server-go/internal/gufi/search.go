@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // This file ports the search grammar and the SQL builders of
@@ -373,7 +375,7 @@ func NameRank(p ParsedQuery) string {
 	if whole == "" {
 		return "2"
 	}
-	return fmt.Sprintf("CASE WHEN name LIKE %s OR name LIKE %s THEN 0 WHEN name LIKE %s THEN 1 ELSE 2 END", q(whole), q(whole+".%"), q(lead+"%"))
+	return fmt.Sprintf("CASE WHEN %s OR %s THEN 0 WHEN %s THEN 1 ELSE 2 END", likeOver("name", whole, ""), likeOver("name", whole+".%", ""), likeOver("name", lead+"%", ""))
 }
 
 // NameClause is a filename clause for one term.
@@ -388,10 +390,10 @@ func likeClause(col, term string) string {
 	}
 	if strings.Contains(t, "_") {
 		esc := strings.ReplaceAll(strings.ReplaceAll(t, `\`, `\\`), "_", `\_`)
-		return fmt.Sprintf(`%s LIKE %s ESCAPE '\'`, col, q("%"+esc+"%"))
+		return likeOver(col, "%"+esc+"%", likeEscape)
 	}
 	if jsLen(t) > 3 {
-		return fmt.Sprintf("%s LIKE %s", col, q("%"+t+"%"))
+		return likeOver(col, "%"+t+"%", "")
 	}
 	starts := []string{"", " ", "-", "_", ".", "(", "[", ","}
 	if col != "name" {
@@ -405,12 +407,76 @@ func likeClause(col, term string) string {
 		}
 		if sep == "_" {
 			// LIKE reads a bare "_" as any one character.
-			ors[i] = fmt.Sprintf(`%s LIKE %s ESCAPE '\'`, col, q(`%\_`+strings.ReplaceAll(t, `\`, `\\`)+"%"))
+			ors[i] = likeOver(col, `%\_`+strings.ReplaceAll(t, `\`, `\\`)+"%", likeEscape)
 			continue
 		}
-		ors[i] = fmt.Sprintf("%s LIKE %s", col, q(pre+t+"%"))
+		ors[i] = likeOver(col, pre+t+"%", "")
 	}
 	return "(" + strings.Join(ors, " OR ") + ")"
+}
+
+const likeEscape = ` ESCAPE '\'`
+
+// likeOver is col LIKE pattern, matched as a person reads a name: a letter
+// in either case, in a name kept precomposed (NFC) or decomposed (NFD), as
+// macOS and files from it often keep them. SQLite's LIKE folds ASCII
+// letters alone and compares the rest byte for byte, and GUFI's SQLite has
+// no ICU, so a pattern with other characters is tried in both forms
+// (foldedLike). escape is "" or likeEscape. An ASCII pattern costs nothing
+// more; another costs a second LIKE where its two forms differ, and a
+// replace() of the column for each distinct non-ASCII letter in it that
+// has a case.
+func likeOver(col, pattern, escape string) string {
+	if isASCII(pattern) {
+		return col + " LIKE " + q(pattern) + escape
+	}
+	nfc, nfd := norm.NFC.String(pattern), norm.NFD.String(pattern)
+	c := foldedLike(col, nfc, escape)
+	if nfd == nfc {
+		return c
+	}
+	return "(" + c + " OR " + foldedLike(col, nfd, escape) + ")"
+}
+
+// foldedLike is col LIKE pattern with the pattern's non-ASCII letters
+// lowered and their capitals in the column replaced by them.
+func foldedLike(col, pattern, escape string) string {
+	var b strings.Builder
+	seen := map[rune]bool{}
+	for _, r := range pattern {
+		lo, up, ok := casePair(r)
+		if !ok {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteRune(lo)
+		if !seen[up] {
+			seen[up] = true
+			col = "replace(" + col + ", " + q(string(up)) + ", " + q(string(lo)) + ")"
+		}
+	}
+	return col + " LIKE " + q(b.String()) + escape
+}
+
+// casePair is a non-ASCII letter's lower and upper case where each is one
+// character that maps back to the other: not ß (its capital is SS) or the
+// final sigma (its capital lowers to σ). server/src/gufi.ts reads the same
+// pairs from JavaScript's toLowerCase and toUpperCase.
+func casePair(r rune) (lo, up rune, ok bool) {
+	if r < utf8.RuneSelf {
+		return r, r, false
+	}
+	lo, up = unicode.ToLower(r), unicode.ToUpper(r)
+	return lo, up, lo != up && unicode.ToLower(up) == lo && unicode.ToUpper(lo) == up
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func whereOver(col string, p ParsedQuery) string {
@@ -563,7 +629,7 @@ func nameFilterSQL(groups [][]nameTok, roots []string, pre, words, use string) s
 			if strings.Contains(t.Text, "/") {
 				col = fmt.Sprintf("ltrim(%s||'/'||%s, '/')", rel, name)
 			}
-			return fmt.Sprintf(`%s LIKE %s ESCAPE '\'`, col, q(globLike(t.Text)))
+			return likeOver(col, globLike(t.Text), likeEscape)
 		}
 		n := likeClause(name, t.Text)
 		if words == "name" {
