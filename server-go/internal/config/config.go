@@ -273,6 +273,15 @@ func exists(p string) bool {
 	return err == nil
 }
 
+// HasTool reports whether dir holds the program name: on Windows that is
+// name.exe, which exec also finds for name.
+func HasTool(dir, name string) bool {
+	if exists(filepath.Join(dir, name)) {
+		return true
+	}
+	return runtime.GOOS == "windows" && exists(filepath.Join(dir, name+".exe"))
+}
+
 // findGufiBin is config.ts's findGufiBin: GUFI_BIN; a bundled prefix
 // (STUDIO_GUFI_PREFIX); gufi-install near the code or the working
 // directory; PATH; the usual prefixes; else /opt/gufi/bin.
@@ -280,7 +289,7 @@ func findGufiBin(env Getenv, projectRoot string) string {
 	if v := env("GUFI_BIN"); v != "" {
 		return v
 	}
-	has := func(dir string) bool { return exists(filepath.Join(dir, "gufi_query")) }
+	has := func(dir string) bool { return HasTool(dir, "gufi_query") }
 	var first []string
 	if p := env("STUDIO_GUFI_PREFIX"); p != "" {
 		first = append(first, filepath.Join(p, "bin"))
@@ -309,5 +318,5 @@ func findGufiBin(env Getenv, projectRoot string) string {
 // GufiAvailable is config.ts's gufiAvailable: gufi_query is installed and
 // the main folder's index exists.
 func (c Config) GufiAvailable() bool {
-	return exists(filepath.Join(c.GufiBin, "gufi_query")) && exists(c.GufiIndex)
+	return HasTool(c.GufiBin, "gufi_query") && exists(c.GufiIndex)
 }

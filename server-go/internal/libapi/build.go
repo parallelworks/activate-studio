@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -261,7 +262,7 @@ func hasControl(s string) bool {
 
 func (s *Service) gufiTools() bool {
 	bin := s.a.Cfg.GufiBin
-	return exists(filepath.Join(bin, "gufi_dir2index")) && exists(filepath.Join(bin, "gufi_query"))
+	return config.HasTool(bin, "gufi_dir2index") && config.HasTool(bin, "gufi_query")
 }
 
 func (s *Service) embedModel() string {
