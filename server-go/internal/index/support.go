@@ -41,9 +41,11 @@ type Scan struct {
 	Locked []Locked
 }
 
-// ScanLatest is dirScan.ts's scanLatestDetail: names starting with a dot
-// are passed over, and so are the folders skip names, the skip file's that
-// gufi_dir2index passes over.
+// ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
+// indexes: the folders the skip file names (and the defaults skipfile.Set
+// adds) are passed over, and every other folder and file is taken, dot
+// names too, so a hidden folder or file changed is synced as the build
+// indexed it.
 func ScanLatest(root string, skip []string) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
@@ -90,9 +92,6 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		var dirs, files []string
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
 			if e.IsDir() {
 				if !passOver[e.Name()] {
 					dirs = append(dirs, e.Name())
