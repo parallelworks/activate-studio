@@ -32,6 +32,8 @@ type Scan struct {
 	// Ctime is each folder's newest ctime, its own and its files', in
 	// whole milliseconds (Ctimes).
 	Ctime map[string]int64
+	// Ino is each folder's inode, 0 where the platform has none (Ctimes).
+	Ino map[string]uint64
 	// Files is how many files each folder holds directly.
 	Files map[string]int
 	Order []string
@@ -58,6 +60,7 @@ func ScanLatest(root string, skip []string) Scan {
 		denied bool
 		latest float64
 		ctime  int64
+		ino    uint64
 		files  int
 		locked *Locked
 		kids   []*folder
@@ -87,7 +90,7 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		f.listed = true
 		if st, err := os.Stat(abs); err == nil {
-			f.latest, f.ctime = msOf(st), ctimeMs(st)
+			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(st)
 			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
 		}
 		var dirs, files []string
@@ -129,7 +132,7 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		return f
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Files: map[string]int{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
 	var add func(f *folder)
 	add = func(f *folder) {
 		if !f.listed {
@@ -143,6 +146,7 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		s.Latest[f.rel] = int64(f.latest)
 		s.Ctime[f.rel] = f.ctime
+		s.Ino[f.rel] = f.ino
 		s.Files[f.rel] = f.files
 		s.Order = append(s.Order, f.rel)
 		for _, k := range f.kids {
