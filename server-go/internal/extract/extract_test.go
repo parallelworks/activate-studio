@@ -782,16 +782,20 @@ sys.stdout.buffer.write(f(pathlib.Path(sys.argv[2])).encode())`
 	}
 }
 
-// TestWindowsLineEnds: entries enrich.py wrote on Windows end lines in
-// "\r\n"; they stay current and read as "\n".
+// TestWindowsLineEnds: an entry whose lines end in "\r\n", as enrich.py
+// wrote them on Windows, stays current and reads as "\n".
 func TestWindowsLineEnds(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(kb, "a.docx"), docx(t, "Hello"))
 	put(t, filepath.Join(kb, "b.odt"), []byte("x"))
 	x := newX(t, Options{})
 	crlf := "<!-- extracted by downmark " + x.Version() + " -->\r\n\r\nHello\r\nWorld\r\n"
-	put(t, CacheFile(cache, "a.docx"), []byte(crlf))
-	put(t, CacheFile(cache, "b.odt"), []byte("plain\r\ntext"))
+	for rel, text := range map[string]string{"a.docx": crlf, "b.odt": "plain\r\ntext"} {
+		st, _ := os.Stat(filepath.Join(kb, rel))
+		if err := writeEntry(CacheFile(cache, rel), text, st); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, rel := range []string{"a.docx", "b.odt"} {
 		if r := x.Update(context.Background(), filepath.Join(kb, rel), rel, cache); r.Action != Reused {
 			t.Errorf("%s: %+v", rel, r)
