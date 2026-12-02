@@ -3,7 +3,6 @@ package jsonv
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"testing"
 )
 
@@ -72,24 +71,6 @@ func TestMatchesNode(t *testing.T) {
 		if got := string(MustMarshal(v)); got != g.YAML[i].Out {
 			t.Errorf("yaml %d:\n got %s\nwant %s", i, got, g.YAML[i].Out)
 		}
-	}
-}
-
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/jsonv.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	var a, b any
-	json.Unmarshal(out, &a)
-	json.Unmarshal(want, &b)
-	if string(MustMarshal(a)) != string(MustMarshal(b)) {
-		t.Fatal("Node's output changed: regenerate testdata/golden.json")
 	}
 }
 

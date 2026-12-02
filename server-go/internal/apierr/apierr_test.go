@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -72,8 +71,8 @@ func TestInternalErrorHidesDetailBehindARef(t *testing.T) {
 	}
 }
 
-// The bytes Fastify sends through sanitizedErrorHandler, from
-// scripts/golden/apierr.mjs (testdata/golden.json).
+// The bytes Fastify sent through the Node server's sanitizedErrorHandler,
+// recorded in testdata/golden.json.
 type goldenBody struct {
 	Status      int    `json:"status"`
 	ContentType string `json:"contentType"`
@@ -94,7 +93,7 @@ func TestErrorBodiesMatchFastify(t *testing.T) {
 	}
 	raw, _ = os.ReadFile("testdata/golden.json")
 	if err := json.Unmarshal(raw, &g); err != nil || len(g.Kb) != len(msgs) {
-		t.Fatal("golden.json does not fit messages.json: regenerate it", err)
+		t.Fatal("golden.json does not fit messages.json", err)
 	}
 	check := func(name string, rec *httptest.ResponseRecorder, want goldenBody, got []byte) {
 		t.Helper()
@@ -125,21 +124,6 @@ func TestInvalidUTF8IsTheReplacementCharacter(t *testing.T) {
 	Write(rec, nil, New(400, "bad \xff byte \\u2028 kept"))
 	if got := rec.Body.String(); got != "{\"error\":\"bad � byte \\\\u2028 kept\"}" {
 		t.Fatalf("%q", got)
-	}
-}
-
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/apierr.mjs", "testdata/messages.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	if !bytes.Equal(bytes.TrimSpace(out), bytes.TrimSpace(want)) {
-		t.Fatal("Fastify's error bodies changed: regenerate testdata/golden.json")
 	}
 }
 

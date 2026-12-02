@@ -2,7 +2,6 @@ package wfparser
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +17,8 @@ func attempt(f func() (any, error)) *jsonv.Object {
 	return jsonv.NewObject("out", v)
 }
 
-// results computes, in Go, what scripts/golden/wfparser.mjs prints.
+// results computes, in Go, what the workflow-parser package gave the Node
+// server for the cases (testdata/golden.json).
 func results(t *testing.T) *jsonv.Object {
 	t.Helper()
 	b, err := os.ReadFile("testdata/cases.json")
@@ -134,24 +134,5 @@ func diffLines(t *testing.T, got, want string) {
 			t.Errorf("first differing line %d:\n got %q\nwant %q", i+1, a, b)
 			return
 		}
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden values with Node when
-// STUDIO_GOLDEN_NODE names a node binary.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../../scripts/golden/wfparser.mjs", "testdata/cases.json", "../../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	a, _ := jsonv.Decode(out)
-	b, _ := jsonv.Decode(want)
-	if string(jsonv.MustMarshal(a)) != string(jsonv.MustMarshal(b)) {
-		t.Fatal("Node's output changed: regenerate testdata/golden.json")
 	}
 }

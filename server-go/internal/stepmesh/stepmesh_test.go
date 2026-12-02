@@ -13,20 +13,27 @@ import (
 	"time"
 )
 
-// The model-cache files Node's model.ts writes for occt-import-js's own
-// test files (testdata/golden.json, from scripts/golden/stepmesh.mjs),
-// against what this package and Encode make of the same files. Needs the
-// prepared module (STUDIO_OCCT_WASM, scripts/occt/prepare.mjs) and the
-// package's test files in server/node_modules.
+// occtTestfiles is occt-import-js's own test files (the package's
+// test/testfiles folder, STUDIO_OCCT_TESTFILES), or the test skips.
+func occtTestfiles(t *testing.T) string {
+	t.Helper()
+	d := os.Getenv("STUDIO_OCCT_TESTFILES")
+	if d == "" {
+		t.Skip("STUDIO_OCCT_TESTFILES unset")
+	}
+	return d
+}
+
+// The model-cache files Node's model.ts wrote for occt-import-js's own
+// test files (testdata/golden.json), against what this package and Encode
+// make of the same files. Needs the prepared module (STUDIO_OCCT_WASM,
+// scripts/occt/build.sh) and the package's test files.
 func TestModelCacheMatchesNode(t *testing.T) {
 	wasm := os.Getenv("STUDIO_OCCT_WASM")
 	if wasm == "" {
 		t.Skip("STUDIO_OCCT_WASM unset")
 	}
-	testfiles := "../../../server/node_modules/occt-import-js/test/testfiles"
-	if _, err := os.Stat(testfiles); err != nil {
-		t.Skip("occt-import-js's test files are not installed")
-	}
+	testfiles := occtTestfiles(t)
 	var golden map[string]struct {
 		Bytes  int    `json:"bytes"`
 		SHA256 string `json:"sha256"`
@@ -140,9 +147,12 @@ func TestEncode(t *testing.T) {
 // either path.
 func TestBothModulesAgree(t *testing.T) {
 	wasm := os.Getenv("STUDIO_OCCT_WASM")
-	buf, err := os.ReadFile("../../../server/node_modules/occt-import-js/test/testfiles/rounded-cube/rounded-cube.step")
-	if wasm == "" || err != nil {
-		t.Skip("STUDIO_OCCT_WASM unset or the test files not installed")
+	if wasm == "" {
+		t.Skip("STUDIO_OCCT_WASM unset")
+	}
+	buf, err := os.ReadFile(filepath.Join(occtTestfiles(t), "rounded-cube", "rounded-cube.step"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	ctx := context.Background()
 	m, err := New(ctx, wasm, t.TempDir())

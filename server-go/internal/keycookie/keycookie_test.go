@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,8 +41,8 @@ func header(name string, chunks []string) string {
 	return strings.Join(parts, "; ")
 }
 
-// A cookie Node sealed (testdata, made by scripts/golden/keycookie.mjs
-// with a test secret) opens here, for its own subject only.
+// A cookie the Node server sealed (testdata, with a test secret) opens
+// here, for its own subject only.
 func TestOpensNodeSealedCookie(t *testing.T) {
 	f, dir := load(t)
 	s := New(dir)
@@ -88,40 +87,5 @@ func TestSealRoundTripAndChunks(t *testing.T) {
 	st, _ := os.Stat(s.file)
 	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("secret mode %v", st.Mode())
-	}
-}
-
-// With STUDIO_GOLDEN_NODE set, Node opens what Go sealed and Go what Node
-// sealed, on one secret.
-func TestWithNode(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	dir := t.TempDir()
-	run := func(args ...string) string {
-		cmd := exec.Command(node, append([]string{"../../scripts/golden/keycookie.mjs", "../../.."}, args...)...)
-		cmd.Env = append(os.Environ(), "INDEX_BASE="+dir, "KB_ROOT="+filepath.Join(dir, "kb"))
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	var chunks []string
-	json.Unmarshal([]byte(run("seal", "u1", "sk-node", "-", "-")), &chunks)
-	s := New(dir)
-	if k, ok := s.FromCookies("u1", header(Cookie, chunks)); !ok || k.Key != "sk-node" {
-		t.Fatal("Go did not open Node's cookie")
-	}
-	base := "https://m.example.org/v1"
-	mine, _ := s.Seal(Key{Sub: "u2", Key: "sk-go", BaseURL: &base})
-	var cred struct {
-		Key     string `json:"key"`
-		BaseURL string `json:"baseUrl"`
-	}
-	json.Unmarshal([]byte(run("open", "u2", header(Cookie, mine))), &cred)
-	if cred.Key != "sk-go" || cred.BaseURL != base {
-		t.Fatalf("Node did not open Go's cookie: %+v", cred)
 	}
 }

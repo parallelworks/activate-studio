@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -16,9 +15,9 @@ type goldenCase struct {
 	Saved json.RawMessage   `json:"saved"`
 }
 
-// TestEffectiveMatchesNode compares Effective with effectiveSettings() of
-// the Node server on the same cases (testdata/effective.golden.json,
-// written by scripts/golden/settings.mjs).
+// TestEffectiveMatchesNode compares Effective with what effectiveSettings()
+// of the Node server gave on the same cases, recorded in
+// testdata/effective.golden.json.
 func TestEffectiveMatchesNode(t *testing.T) {
 	var cases []goldenCase
 	readJSON(t, "testdata/cases.json", &cases)
@@ -28,7 +27,7 @@ func TestEffectiveMatchesNode(t *testing.T) {
 	}
 	readJSON(t, "testdata/effective.golden.json", &golden)
 	if len(golden) != len(cases) {
-		t.Fatalf("%d golden values for %d cases: regenerate with scripts/golden/settings.mjs", len(golden), len(cases))
+		t.Fatalf("%d golden values for %d cases: a case needs its recorded value", len(golden), len(cases))
 	}
 	for i, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -63,24 +62,6 @@ func readJSON(t *testing.T, file string, v any) {
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden file from the built Node
-// server when STUDIO_GOLDEN_NODE names a node binary, and fails when it
-// has drifted from the committed one.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/settings.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/effective.golden.json")
-	if !jsonEqual(t, out, want) {
-		t.Fatal("Node's effectiveSettings changed: regenerate testdata/effective.golden.json")
 	}
 }
 

@@ -1,11 +1,9 @@
 package state
 
 import (
-	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -14,8 +12,9 @@ import (
 	"time"
 )
 
-// scenario runs, on Go's side, what scripts/golden/state.mjs runs on
-// stateFormat.ts, and returns the same normalized record.
+// scenario runs, on Go's side, the scenario whose result on the Node
+// server's stateFormat.ts testdata/golden.json records, and returns the
+// same normalized record.
 func scenario(t *testing.T) map[string]any {
 	t.Helper()
 	var fx struct {
@@ -147,20 +146,5 @@ func TestMarkerLayout(t *testing.T) {
 	os.WriteFile(filepath.Join(d.Base, MarkerName), []byte(`{"format":"2"}`), 0o644)
 	if d.StateFormat() != 1 {
 		t.Fatal("a format that is not a number counts as 1")
-	}
-}
-
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/state.mjs", "testdata/fixture.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	if !bytes.Equal(bytes.TrimSpace(out), bytes.TrimSpace(want)) {
-		t.Fatal("stateFormat.ts's output changed: regenerate testdata/golden.json")
 	}
 }
