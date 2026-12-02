@@ -1,0 +1,16 @@
+{
+  "accounts": [
+    {"name": "olivia", "key": "key-olivia-2001", "shell": "/bin/bash"},
+    {"name": "ada", "key": "key-ada-2002", "shell": "/bin/bash"},
+    {"name": "bob", "key": "key-bob-2003", "shell": "/usr/bin/tcsh"},
+    {"name": "cy", "key": "key-cy-2004", "shell": "/bin/bash"},
+    {"name": "dan", "key": "key-dan-2005", "shell": "/bin/bash"},
+    {"name": "eve", "key": "key-eve-2006", "shell": "/bin/bash"}
+  ],
+  "clusters": [
+    {"owner": "olivia", "name": "teamcluster", "shared": ["ada", "bob", "cy", "dan", "eve"], "broker": "/run/bed/teamcluster.sock"},
+    {"owner": "ada", "name": "ada-box", "broker": "/run/bed/ada-box.sock"},
+    {"owner": "cy", "name": "oldbox", "broker": "/run/bed/oldbox.sock"}
+  ],
+  "log": "/run/bed/pw.log"
+}

@@ -66,6 +66,14 @@ type Cluster struct {
 	Path string `json:"path,omitempty"`
 	// Env is more of the login's environment, NAME=value.
 	Env []string `json:"env,omitempty"`
+	// Broker is the socket of the broker on the machine itself, where it
+	// is another host of the bed: pw ssh to it hands the call to that
+	// broker, which logs the account in there. "" runs it here.
+	Broker string `json:"broker,omitempty"`
+	// Machine is how pw code's listing names the machine (kind, its
+	// platform id); "" lists it as an existing cluster, m-<name>.
+	Kind string `json:"kind,omitempty"`
+	ID   string `json:"id,omitempty"`
 }
 
 // Config is the platform: its accounts and clusters.
@@ -77,6 +85,9 @@ type Config struct {
 	// Posix: run each command as the account's own user on this machine
 	// (looked up by name), which needs root. The Docker bed sets it.
 	Posix bool `json:"posix,omitempty"`
+	// Here is the cluster this broker is on (PWSTAND_HERE): pw ssh to it
+	// runs here though it names a broker.
+	Here string `json:"-"`
 }
 
 // Load reads a Config from a JSON file.
@@ -89,6 +100,7 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	c.Here = os.Getenv("PWSTAND_HERE")
 	return &c, nil
 }
 
@@ -113,9 +125,17 @@ func logLine(msg string) string {
 }
 
 // Whom is the account a key belongs to, or why the platform refuses it.
+// A sign-in token (SignInToken) is the account it names until it expires.
 func (c *Config) Whom(key string) (*Account, string) {
 	if key == "" {
 		return nil, Expired
+	}
+	if name, exp, err := readSignInToken(key); err == nil {
+		a := c.Account(name)
+		if a == nil || a.Refused || time.Now().After(exp) {
+			return nil, Expired
+		}
+		return a, ""
 	}
 	for i := range c.Accounts {
 		a := &c.Accounts[i]
@@ -295,6 +315,9 @@ func (c *Config) Run(args []string, key string, io Stdio) int {
 		}
 		e.As, e.Home = a.Name, k.Home(a.Name)
 		c.log(e)
+		if k.Broker != "" && k.Name != c.Here {
+			return forward(k.Broker, args, key, io)
+		}
 		return c.exec(a, k, command, io)
 	case len(args) >= 2 && (args[0] == "bucket" || args[0] == "buckets") && (args[1] == "ls" || args[1] == "list"):
 		// No account here has a bucket.

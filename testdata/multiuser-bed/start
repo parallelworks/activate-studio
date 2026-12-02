@@ -1,0 +1,101 @@
+#!/bin/sh
+# PID 1 of each host of the bed, as root. Every host: its accounts (from
+# ACCOUNTS, name:uid:shell[:sudo] each), the bed's test CA in its trust
+# store, pw as a person runs it there (the stand-in's machine side), a sudo
+# that logs each use, and the broker that pw ssh to this host lands on. The
+# Studio's host (ROLE=studio) also runs the platform stand-in, the session
+# proxy, the TLS front, the sign-in JWKS, and the Studio as olivia.
+set -e
+H=$(hostname)
+for spec in $ACCOUNTS; do
+  n=${spec%%:*}; r=${spec#*:}; uid=${r%%:*}; r=${r#*:}; sh=${r%%:*}; extra=${r#"$sh"}
+  [ -x "$sh" ] || sh=/bin/bash
+  groupadd -g "$uid" "$n"
+  useradd -m -u "$uid" -g "$n" -s "$sh" "$n"
+  chmod 700 "/home/$n"
+  if [ "$extra" = ":sudo" ] && [ -d /etc/sudoers.d ]; then
+    echo "$n ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/bed-$n"; chmod 440 "/etc/sudoers.d/bed-$n"
+  fi
+done
+
+# The bed's CA, made for the run, as every host here trusts it.
+if [ -d /usr/local/share/ca-certificates ]; then
+  cp /run/bed/ca.pem /usr/local/share/ca-certificates/bed-test-ca.crt && update-ca-certificates >/dev/null 2>&1
+else
+  cp /run/bed/ca.pem /etc/pki/ca-trust/source/anchors/bed-test-ca.pem && update-ca-trust
+fi
+
+# pw on this host, as its people run it. The platform is the one their
+# sign-in names; pw auth --with-api-key signs in to the bed's.
+# pw code's retries wait RETRY_SCALE of their real time, or what
+# ~/.pw-retry-scale says for that person (1: pw code's own pace).
+cat > /usr/local/bin/pw <<EOF
+#!/bin/sh
+s=${RETRY_SCALE:-0.02}
+[ -r "\$HOME/.pw-retry-scale" ] && s=\$(cat "\$HOME/.pw-retry-scale")
+PWSTAND_MACHINE=1 PWSTAND_PLATFORM_URL=http://platform.bed:7760 PWSTAND_RETRY_SCALE=\$s exec /opt/stand/pw-stand "\$@"
+EOF
+chmod 755 /usr/local/bin/pw
+
+# Nothing the Studio does may need sudo: any use is logged.
+touch "/run/bed/sudo-$H.log"; chmod 666 "/run/bed/sudo-$H.log"
+if [ -x /usr/bin/sudo ]; then
+  printf '#!/bin/sh\necho "$(date -u +%%FT%%TZ) $(id -un) sudo $*" >> /run/bed/sudo-%s.log\nexec /usr/bin/sudo "$@"\n' "$H" > /usr/local/bin/sudo
+  chmod 755 /usr/local/bin/sudo
+fi
+
+# pw ssh to this host: each key's account logged in as its own user.
+gid=-1
+[ "$ROLE" = studio ] && gid=$(id -g olivia)
+PWSTAND_HERE=$H /opt/stand/pw-stand serve "/run/bed/$H.sock" /opt/stand/platform.json "$gid" &
+
+if [ "$ROLE" != studio ]; then
+  touch "/run/bed/$H.up"
+  exec sleep infinity
+fi
+
+echo "127.0.0.1 platform.bed studio.bed" >> /etc/hosts
+PWSTAND_HERE=$H /opt/stand/pw-stand platform 0.0.0.0:7760 /opt/stand/platform.json >> /run/bed/platform.log 2>&1 &
+/opt/stand/pw-stand session-proxy 127.0.0.1:7702 http://127.0.0.1:7700 /opt/stand/platform.json /run/bed/jwt.key /me/session/olivia/studio >> /run/bed/proxy.log 2>&1 &
+python3 -I /opt/stand/tlsfront.py 0.0.0.0:8443 127.0.0.1:7702 /run/bed >> /run/bed/tlsfront.log 2>&1 &
+/opt/stand/pw-stand jwks 127.0.0.1:7701 /run/bed/jwt.pub &
+printf '#!/bin/sh\nPWSTAND_BROKER=/run/bed/%s.sock exec /opt/stand/pw-stand "$@"\n' "$H" > /opt/pw-studio
+chmod 755 /opt/pw-studio
+mkdir -p /srv/studio/kb /srv/studio/index /srv/studio/data
+echo 'TEAM-HANDBOOK-4410 for everyone here' > /srv/studio/kb/team-handbook.txt
+chown -R olivia:olivia /srv/studio; chmod 700 /srv/studio
+sleep 0.5
+
+cat > /srv/studio/env <<EOV
+HOME=/home/olivia
+USER=olivia
+PATH=/usr/local/bin:/usr/bin:/bin
+HOST=0.0.0.0
+PORT=7700
+KB_ROOT=/srv/studio/kb
+INDEX_BASE=/srv/studio/index
+STUDIO_DATA_DIR=/srv/studio/data
+STUDIO_NODE=off
+STUDIO_PROJECT_ROOT=/opt/studio/app
+GUFI_BIN=/opt/studio/gufi/bin
+STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map
+AUTH_JWKS_URL=http://127.0.0.1:7701/jwks
+AUTH_ISSUER=stand-issuer
+AUTH_AUDIENCE=stand-studio
+AUTH_REQUIRED=1
+REQUIRE_PERSONAL_KEY=1
+PW_CLI=/opt/pw-studio
+PW_API_KEY=key-olivia-2001
+PW_GATEWAY_URL=http://platform.bed:7760/api/openai/v1
+STUDIO_HOME_CLUSTER=pw://olivia/teamcluster
+STUDIO_SELF_URL=https://studio.bed:8443/me/session/olivia/studio
+PW_USER=olivia
+STUDIO_ADMINS=olivia
+CHAT_ENGINE=pwcode
+SWEEP_INTERVAL_SEC=86400
+STUDIO_UPDATE_URL=http://127.0.0.1:9/none
+EOV
+# A web build of its own (run.sh WEB=DIR).
+[ -n "${STUDIO_WEB_DIST:-}" ] && echo "STUDIO_WEB_DIST=$STUDIO_WEB_DIST" >> /srv/studio/env
+cd /srv/studio
+exec setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) /opt/studio/app/bin/studio-server >> /srv/studio/server.log 2>&1

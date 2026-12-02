@@ -14,3 +14,5 @@ func Serve(string, string, int) error { return errors.New("not on Windows") }
 func Client(string, []string, string) int { return 255 }
 
 func hangUpOn(*exec.Cmd, <-chan struct{}, <-chan struct{}) {}
+
+func forward(string, []string, string, Stdio) int { return 255 }
