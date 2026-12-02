@@ -925,7 +925,11 @@ func enUS(n int) string {
 	return b.String()
 }
 
-var chunkedRe = regexp.MustCompile(`chunked: (\d+) chunks .*?, (\d+) to embed`)
+var (
+	chunkedRe     = regexp.MustCompile(`chunked: (\d+) chunks .*?, (\d+) to embed`)
+	embeddedRe    = regexp.MustCompile(`embedded: (\d+) new chunks`)
+	notEmbeddedRe = regexp.MustCompile(`not embedded: (\d+) chunks: (.*)`)
+)
 
 type meaningScope struct {
 	index     string
@@ -1062,15 +1066,9 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 	if err != nil {
 		return err
 	}
-	m := chunkedRe.FindStringSubmatch(strings.Join(out, "\n"))
-	note := ""
-	if m != nil {
-		a, _ := strconv.Atoi(m[1])
-		b, _ := strconv.Atoi(m[2])
-		note = fmt.Sprintf("%s passages, %s new", enUS(a), enUS(b))
-	}
+	note, embedded := meaningNote(strings.Join(out, "\n"))
 	ph.finish(note)
-	if o.prune || (m != nil && m[2] != "0") {
+	if o.prune || embedded > 0 {
 		d := 10 * time.Minute
 		if c.kind() == "build" || o.prune {
 			d = 5 * time.Second
@@ -1078,6 +1076,26 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		ix.Hooks.ScheduleMapRebuild(d)
 	}
 	return nil
+}
+
+// meaningNote is the meaning phase's note from the embedder's output: its
+// passages and how many got a new vector, and of those it had to embed,
+// how many did not and why.
+func meaningNote(out string) (note string, embedded int) {
+	m := chunkedRe.FindStringSubmatch(out)
+	if m == nil {
+		return "", 0
+	}
+	a, _ := strconv.Atoi(m[1])
+	if e := embeddedRe.FindStringSubmatch(out); e != nil {
+		embedded, _ = strconv.Atoi(e[1])
+	}
+	note = fmt.Sprintf("%s passages, %s new", enUS(a), enUS(embedded))
+	if n := notEmbeddedRe.FindStringSubmatch(out); n != nil {
+		k, _ := strconv.Atoi(n[1])
+		note += fmt.Sprintf("; %s not embedded: %s", enUS(k), n[2])
+	}
+	return note, embedded
 }
 
 // swapIn puts a built tree at dest, the old one out of the way first.
