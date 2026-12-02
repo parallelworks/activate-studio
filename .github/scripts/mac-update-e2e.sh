@@ -172,9 +172,12 @@ if [ -n "$READONLY" ]; then
   cmd="$(ps -ww -o command= -p "$NEW_PID" 2>/dev/null)"
   log "server.pid $NEW_PID: $cmd"
   case "$cmd" in *"$DEST/Contents/Resources/studio-run.sh $DATA") ;; *) fail "server.pid does not name the updated copy's run loop" ;; esac
-  node_parent="$(pgrep -f "$DEST/Contents/Resources/app/server/dist/main.js" | head -1 | xargs -I{} ps -o ppid= -p {} | tr -d ' ')"
-  log "the server's parent process: $node_parent"
-  [ "$node_parent" = "$NEW_PID" ] || fail "the server is not a child of the run loop server.pid names"
+  # The process listening on the Studio's port, Node before v1.189 and the
+  # Go server since.
+  server_pid="$(lsof -nP -iTCP:4180 -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  server_parent="$(ps -o ppid= -p "$server_pid" 2>/dev/null | tr -d ' ')"
+  log "the server: $server_pid ($(ps -ww -o command= -p "$server_pid" 2>/dev/null)), its parent: $server_parent"
+  [ -n "$server_pid" ] && [ "$server_parent" = "$NEW_PID" ] || fail "the server is not a child of the run loop server.pid names"
 else
   launchctl print "gui/$(id -u)/com.parallelworks.activate-studio" >/dev/null 2>&1 || fail "the LaunchAgent is not loaded after the update"
   log "the LaunchAgent is loaded after the update"

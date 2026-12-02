@@ -67,7 +67,7 @@ stage() {
   # Each request finds files in the library: it is in the results, or named
   # in omitted (v1.173, #588); never left out silently.
   check "at $1: the library is never left out without being named in omitted" '[ "$(cnt "len(d[\"silent\"])")" -eq 0 ]'
-  log "Query engines at $1: $(echo "$C" | json '{k: (d[k]["engine"], str(d[k]["answering"]) + " answering") for k in d if k.startswith("query_")}')"
+  log "Query engines at $1: $(echo "$C" | json '{k: (d[k]["engine"], str(d[k]["answering"]) + " answering", d[k].get("mergeReason")) for k in d if k.startswith("query_")}')"
   log "the main folder at $1: search names it $(cnt 'd["kbOmitted"]["search"]'), Query names it $(cnt 'd["kbOmitted"]["query"]')"
   # Query across libraries runs on gufi_vt in the app (v1.173, #587), where
   # two or more libraries answer; with one there is nothing to put across.

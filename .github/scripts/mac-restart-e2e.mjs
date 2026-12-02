@@ -38,7 +38,7 @@ function searchCounts(r, ms) {
 function queryCounts(r, ms) {
   const by = {}
   for (const id of r.rowLibraries ?? []) by[id] = (by[id] ?? 0) + 1
-  return { lib: by[lib] ?? 0, rows: (r.rows ?? []).length, by, omitted: omittedOf(r), failed: r.failed ?? [], engine: r.engine ?? null, error: r.error ?? r.message ?? null, ms }
+  return { lib: by[lib] ?? 0, rows: (r.rows ?? []).length, by, omitted: omittedOf(r), failed: r.failed ?? [], engine: r.engine ?? null, mergeReason: r.mergeReason ?? null, error: r.error ?? r.message ?? null, ms }
 }
 const timed = async fn => { const t = Date.now(); const r = await fn(); return [r, Date.now() - t] }
 
