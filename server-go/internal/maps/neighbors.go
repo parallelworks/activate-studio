@@ -408,6 +408,7 @@ func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int
 			continue
 		}
 		relDir, _ := filepath.Rel(root, filepath.Dir(db))
+		relDir = filepath.ToSlash(relDir)
 		if relDir == "." {
 			relDir = ""
 		}

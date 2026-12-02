@@ -88,7 +88,7 @@ func relTo(base, p string) string {
 	if err != nil || r == "." {
 		return ""
 	}
-	return r
+	return filepath.ToSlash(r)
 }
 
 // mtimeSec is Math.floor(st.mtimeMs / 1000).
