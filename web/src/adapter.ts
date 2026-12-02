@@ -15,7 +15,7 @@ import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ow
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
-import { rememberToolCommands } from './components/GufiCommands'
+import { rememberToolCommands, rememberToolListing } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
 let stoodIn = false
@@ -144,9 +144,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // Held for the user's approval; an approval event follows.
           handlers.onPart?.({ type: 'tool_wait', id: payload.id })
         } else {
-          // The GUFI commands the call ran, which the package's part does
-          // not carry; the tool's block reads them by the call's id.
+          // The GUFI commands the call ran and the folder it listed, which
+          // the package's part does not carry; the tool's block reads them
+          // by the call's id.
           if (payload.id && Array.isArray(payload.gufi)) rememberToolCommands(payload.id, payload.gufi)
+          if (payload.id && Array.isArray(payload.listing?.entries)) rememberToolListing(payload.id, payload.listing)
           handlers.onPart?.({
             type: 'tool_end',
             id: payload.id ?? payload.name,

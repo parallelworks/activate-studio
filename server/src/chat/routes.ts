@@ -17,7 +17,7 @@ import { CitationStream, type CitationContext, type CitedFile } from './citation
 import { attachmentContext } from '../attachments.js'
 import { effectiveSettings } from '../settings.js'
 import { agentPrompt } from '../extensions.js'
-import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn } from '../conversations.js'
+import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn, type FolderListing } from '../conversations.js'
 import { clearSharedKey, clearUserKey, getSharedKeyStatus, getUserKeyStatus, KEY_COOKIE, KEY_COOKIE_P, normalizeBaseUrl, normalizeEndpointOptions, personalKeysDisabled, resolveUserCred, resolveUserKey, sealKeyCookie, setUserKey, shareUserKey, SINGLE_OWNER, type EndpointOptions, type UserCred } from '../credentials.js'
 import { authEnabled } from '../auth.js'
 
@@ -1577,7 +1577,7 @@ ${ctx}` : ctx
             }
             held = { i, tool: name, args: prepared.args, canonical: prepared.canonical }
           }
-          const outcomes: { result: string; summary: string; failed?: boolean; gufi?: Awaited<ReturnType<typeof executeTool>>['gufi']; files?: CitedFile[] }[] = new Array(calls.length)
+          const outcomes: { result: string; summary: string; failed?: boolean; gufi?: Awaited<ReturnType<typeof executeTool>>['gufi']; files?: CitedFile[]; listing?: FolderListing }[] = new Array(calls.length)
           const toolStart = Date.now()
           timing.toolCalls += calls.length
           let cursor = 0
@@ -1648,7 +1648,7 @@ ${ctx}` : ctx
           calls.forEach((tc, i) => {
             // The held call has no result yet; its row waits for the answer.
             if (held?.i === i) { iterParts[i].status = 'waiting'; return }
-            const { result, summary, failed, gufi, files } = outcomes[i]
+            const { result, summary, failed, gufi, files, listing } = outcomes[i]
             // The tool block shows the summary line and the GUFI commands
             // the tool ran, kept for the viewer who asked; the model gets
             // the result only.
@@ -1659,7 +1659,8 @@ ${ctx}` : ctx
               iterParts[i].files = files
               for (const f of files) cited.known.set(f.path, f.library)
             }
-            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}) })
+            if (listing) iterParts[i].listing = listing
+            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}), ...(listing ? { listing } : {}) })
             messages.push({ role: 'tool', tool_call_id: tc.id ?? `${tc.function.name}-${iter}`, content: result })
           })
           if (held && viewer && body.conversationId) {

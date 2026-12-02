@@ -749,9 +749,13 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					}
 					st.citedMu.Unlock()
 				}
+				parts[i].Listing = o.Listing
 				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)
+				}
+				if o.Listing != nil {
+					_ = ev.SetValue("listing", o.Listing)
 				}
 				res.event("tool", ev)
 				result := o.Result

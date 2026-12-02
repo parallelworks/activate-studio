@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
-import { CopyCodeBlock, Disclosure } from '@parallelworks/ui'
+import { CopyCodeBlock, Disclosure, formatBytes } from '@parallelworks/ui'
 import { toolSummary, useChatConfig, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
+import { buildOpenHash } from '../nav'
 
 /** A GUFI command the server ran, as a shell takes it, and how it ended
  *  (gufiTrace.ts). */
@@ -140,14 +141,49 @@ export function GufiCommands({ commands }: { commands?: GufiCommand[] }): ReactE
   )
 }
 
-// The commands a chat tool call ran, as its result arrived on the stream
-// (adapter.ts); a stored conversation carries them on the call itself.
-const streamed = new Map<string, GufiCommand[]>()
+/** The folder listing a list_kb_dir call returned (the server's
+ *  FolderListing), its entries cut at 200 of total. */
+export interface FolderListing {
+  /** Absent for the main folder. */
+  library?: string
+  total: number
+  entries: { path: string; dir?: true; size?: number }[]
+}
 
-export function rememberToolCommands(callId: string, commands: GufiCommand[]): void {
-  streamed.set(callId, commands)
+// The commands a chat tool call ran and the folder it listed, as its result
+// arrived on the stream (adapter.ts); a stored conversation carries them on
+// the call itself.
+const streamed = new Map<string, GufiCommand[]>()
+const streamedListings = new Map<string, FolderListing>()
+
+function remember<T>(map: Map<string, T>, callId: string, value: T): void {
+  map.set(callId, value)
   // A long session keeps the latest calls' only.
-  if (streamed.size > 200) streamed.delete(streamed.keys().next().value!)
+  if (map.size > 200) map.delete(map.keys().next().value!)
+}
+
+export const rememberToolCommands = (callId: string, commands: GufiCommand[]): void => remember(streamed, callId, commands)
+export const rememberToolListing = (callId: string, listing: FolderListing): void => remember(streamedListings, callId, listing)
+
+/** A listed folder's entries: folders, then files that open in the viewer. */
+function ToolListing({ listing }: { listing: FolderListing }): ReactElement {
+  const more = listing.total - listing.entries.length
+  return (
+    <ul className="gufi-listing">
+      {listing.entries.map(e => {
+        const name = e.path.slice(e.path.lastIndexOf('/') + 1)
+        return (
+          <li key={e.path} title={e.path}>
+            {e.dir
+              ? <span className="gufi-listing-dir">{name}/</span>
+              : <a href={buildOpenHash({ kind: 'file', target: e.path, ...(listing.library ? { lib: listing.library } : {}) })}>{name}</a>}
+            {e.size != null && <span className="muted"> {formatBytes(e.size)}</span>}
+          </li>
+        )
+      })}
+      {more > 0 && <li className="muted">and {more.toLocaleString()} more</li>}
+    </ul>
+  )
 }
 
 /** The chat tools that run GUFI: their blocks show its commands. */
@@ -155,19 +191,23 @@ export const GUFI_TOOLS = ['search_kb', 'query_corpus', 'list_kb_dir', 'read_kb_
 
 /**
  * Drawn in a GUFI tool's row when it is opened: its result summary, which
- * the row shows itself until then, and the commands the call ran. The model
+ * the row shows itself until then, the folder a listing call listed, and
+ * the commands the call ran. The model
  * never sees the commands; the server sends them to the person who asked,
  * and only to them.
  */
 export function GufiToolCommands({ part }: ToolRendererProps): ReactElement | null {
   const { strings } = useChatConfig()
-  const commands = (part as ToolCallPart & { gufi?: GufiCommand[] }).gufi ?? streamed.get(part.id)
+  const stored = part as ToolCallPart & { gufi?: GufiCommand[]; listing?: FolderListing }
+  const commands = stored.gufi ?? streamed.get(part.id)
+  const listing = stored.listing ?? streamedListings.get(part.id)
   const summary = part.status === 'running' ? strings.agentTranscript.running
     : part.status === 'ok' || part.status === 'error' ? toolSummary(part.name, part.args, part.result ?? '', part.status === 'error', { strings: strings.tools }) : ''
-  if (!summary && !commands?.length) return null
+  if (!summary && !commands?.length && !listing?.entries.length) return null
   return (
     <div className="gufi-tool">
       {summary && <span className="gufi-tool-summary">{summary}</span>}
+      {listing && listing.entries.length > 0 && <ToolListing listing={listing} />}
       <GufiCommands commands={commands} />
     </div>
   )

@@ -369,18 +369,32 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 	}
 	var b strings.Builder
 	files := []conversations.File{}
+	listing := &conversations.Listing{Total: len(entries), Entries: []conversations.ListEntry{}}
+	if lib.ID != "kb" {
+		listing.Library = lib.ID
+	}
 	for i, e := range entries {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		if e.Type == "dir" {
+		row := conversations.ListEntry{Path: e.Path, Dir: e.Type == "dir"}
+		if row.Dir {
 			b.WriteString("d " + e.Path + "/")
 		} else {
 			b.WriteString("- " + e.Path + " (" + jsval.NumberString(float64(e.Size)) + "b)")
 			files = append(files, fileIn(e.Path, lib.ID))
+			size := e.Size
+			row.Size = &size
+		}
+		if i < conversations.ListedMax {
+			listing.Entries = append(listing.Entries, row)
 		}
 	}
-	return &Outcome{Result: orStr(b.String(), "(empty)"), Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}, nil
+	o := &Outcome{Result: orStr(b.String(), "(empty)"), Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}
+	if len(entries) > 0 {
+		o.Listing = listing
+	}
+	return o, nil
 }
 
 func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCtx) (*Outcome, error) {

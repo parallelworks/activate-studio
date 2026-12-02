@@ -162,6 +162,32 @@ test('read_kb_file returns a built library\'s document text, and a bare [path] i
   assert.deepEqual(part.files, [{ path: 'reports/site survey.docx', library: 'shelf' }, { path: 'reports/scan.pdf', library: 'shelf' }], 'kept with the call, for later replies')
 })
 
+test('a listing keeps the folder\'s entries on the call and streams them, for the call\'s row to show; the model\'s text is as before', async () => {
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `The shelf has a site survey and a scan.${filler}` } : { calls: [['list_kb_dir', { path: 'reports', library: 'shelf' }]] }
+  const r = await ask('What reports are on the shelf?', { library: 'shelf' })
+  assert.equal(toolResults(modelCalls.at(-1))[0], '- reports/scan.pdf (17b)\n- reports/site survey.docx (13b)')
+  const listing = { library: 'shelf', total: 2, entries: [{ path: 'reports/scan.pdf', size: 17 }, { path: 'reports/site survey.docx', size: 13 }] }
+  assert.deepEqual(r.events.find(e => e.event === 'tool' && e.data.phase === 'result').data.listing, listing)
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'list_kb_dir')
+  assert.equal(part.result, '2 entries')
+  assert.deepEqual(part.listing, listing)
+})
+
+test('a long folder\'s listing keeps its first 200 entries and the count; the main folder names no library', async () => {
+  const month = path.join(process.env.KB_ROOT, 'mail', '2025-03')
+  fs.mkdirSync(path.join(month, 'attachments'), { recursive: true })
+  for (let i = 1; i <= 213; i++) fs.writeFileSync(path.join(month, `2025-03-${String((i % 31) + 1).padStart(2, '0')} message ${i}.eml`), `Subject: Message ${i}\n\nBody.\n`)
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `March has 213 messages.${filler}` } : { calls: [['list_kb_dir', { path: 'mail/2025-03' }]] }
+  const r = await ask('How much mail came in March?')
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'list_kb_dir')
+  assert.equal(part.result, '214 entries')
+  assert.equal(part.listing.total, 214)
+  assert.equal(part.listing.entries.length, 200)
+  assert.equal('library' in part.listing, false)
+  assert.deepEqual(part.listing.entries[0], { path: 'mail/2025-03/attachments', dir: true })
+  assert.equal(toolResults(modelCalls.at(-1))[0].split('\n').length, 214, 'the model still gets every entry')
+})
+
 test('one path read alone comes back as text with its source, and an unknown bracket is left as written', async () => {
   const { executeTool } = await import('../dist/chat/tools.js')
   const out = await executeTool('read_kb_file', JSON.stringify({ path: 'reports/site survey.docx', library: 'shelf' }), {})

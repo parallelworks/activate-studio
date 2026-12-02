@@ -110,6 +110,41 @@ describe('in the chat', () => {
     await waitFor(() => expect(screen.getByText('gufi_query /stored')).toBeInTheDocument())
   })
 
+  const mail = 'papers, code and data/slow/mail'
+  const months = Array.from({ length: 12 }, (_, i) => ({ path: `${mail}/2025-${String(i + 1).padStart(2, '0')}`, dir: true as const }))
+
+  it('a stored listing call shows the folder\'s entries inside its row', async () => {
+    thread(stored([call('call_1', 'list_kb_dir', `{"path":"${mail}"}`, { result: '12 entries', listing: { total: 12, entries: months } })]))
+    const row = await screen.findByRole('button', { name: new RegExp(`Listed ${mail}`) }, { timeout: 5000 })
+    expect(screen.queryByText('2025-01/')).toBeNull()
+    await act(async () => { fireEvent.click(row) })
+    await waitFor(() => expect(screen.getByText('2025-01/')).toBeInTheDocument())
+    expect(screen.getByText('2025-12/')).toBeInTheDocument()
+    expect(screen.getByText('2025-01/').closest('li')).toHaveAttribute('title', `${mail}/2025-01`)
+  })
+
+  it('the adapter keeps a listing for its block: files open in the viewer, and a long folder says how many more', async () => {
+    const dir = `${mail}/2025-03`
+    const listing = {
+      library: 'archive', total: 214,
+      entries: [{ path: `${dir}/attachments`, dir: true }, { path: `${dir}/2025-03-04 pump service.eml`, size: 2150 }],
+    }
+    const sse = [
+      `event: tool\ndata: ${JSON.stringify({ phase: 'call', id: 'call_7', name: 'list_kb_dir', args: JSON.stringify({ path: dir, library: 'archive' }) })}`,
+      `event: tool\ndata: ${JSON.stringify({ phase: 'result', id: 'call_7', name: 'list_kb_dir', summary: '214 entries', error: false, listing })}`,
+      `event: done\ndata: ${JSON.stringify({ finishReason: 'stop', messageId: 'srv-7' })}`,
+    ].join('\n\n') + '\n\n'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(sse, { status: 200 }))
+    await createStudioAdapter().streamCompletion({ model: 'm', messages: [], conversationId: 'c1', userMessageId: 'u7' }, { onContent: () => {}, onPart: () => {} })
+    const part = { kind: 'tool_call' as const, id: 'call_7', name: 'list_kb_dir', args: JSON.stringify({ path: dir }), status: 'ok' as const, result: '214 entries' }
+    const message = { id: 'srv-7', role: 'assistant' as const, content: '', parentId: null, timestamp: at, parts: [part] }
+    render(<ChatProvider adapter={adapterWith(null)} currentUser={user} navigation={nav}><GufiToolCommands part={part} message={message as never} /></ChatProvider>)
+    expect(screen.getByText('attachments/')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '2025-03-04 pump service.eml' })).toHaveAttribute('href', '#open=file:papers%2C%20code%20and%20data/slow/mail/2025-03/2025-03-04%20pump%20service.eml&lib=archive')
+    expect(screen.getByText('2.1 KB', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('and 212 more')).toBeInTheDocument()
+  })
+
   it('a reply\'s finished calls fold into one row, GUFI tools with the rest, and their commands stay reachable', async () => {
     const parts = [
       ...Array.from({ length: 6 }, (_, i) => call(`s${i}`, 'search_kb', `{"query":"q${i}"}`, { gufi: [{ ...ran, command: `gufi_query /s${i}` }] })),

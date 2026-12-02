@@ -22,6 +22,7 @@ import { gatewayKey } from './gateway.js'
 import { type GufiCommand, traced } from '../gufiTrace.js'
 import { ASKS_FIRST_TOOLS, asksFirst, platformToolSpecs, prepareArgs, runPlatformTool } from './platformTools.js'
 import type { CitedFile } from './citations.js'
+import { LISTED_MAX, type FolderListing } from '../conversations.js'
 
 export interface ToolSpec {
   type: 'function'
@@ -1403,6 +1404,7 @@ export interface ToolOutcome {
   /** The files the result names, each with its library (null for the main
    *  folder): what a citation in the reply may link to (citations.ts). */
   files?: CitedFile[]
+  listing?: FolderListing
 }
 
 /** A tool's files for citations: library ids as links take them, the main
@@ -1665,7 +1667,15 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
         if (!lib.site && !lib.sourceRoot) throw new Error(`${lib.label} has no files on this host; it can be searched but not listed`)
         const entries = lib.site ? await (await import('../userLibraries.js')).remoteTree(lib.indexRoot, String(args.path ?? '')) : await listDir(String(args.path ?? ''), lib.sourceRoot!)
         const result = entries.map(e => `${e.type === 'dir' ? 'd' : '-'} ${e.path}${e.type === 'dir' ? '/' : ` (${e.size}b)`}`).join('\n')
-        return { result: result || '(empty)', summary: `${entries.length} entries`, files: citedFiles(entries.filter(e => e.type === 'file').map(e => ({ path: e.path, library: lib.id }))) }
+        const listing: FolderListing = {
+          ...(lib.id !== 'kb' ? { library: lib.id } : {}),
+          total: entries.length,
+          entries: entries.slice(0, LISTED_MAX).map(e => (e.type === 'dir' ? { path: e.path, dir: true as const } : { path: e.path, size: e.size })),
+        }
+        return {
+          result: result || '(empty)', summary: `${entries.length} entries`, files: citedFiles(entries.filter(e => e.type === 'file').map(e => ({ path: e.path, library: lib.id }))),
+          ...(entries.length ? { listing } : {}),
+        }
       }
       case 'compose_workflow': {
         const list = (args.workflows ?? []) as { uses: string; name?: string; id?: string; needs?: string[] }[]

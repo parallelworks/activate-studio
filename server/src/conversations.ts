@@ -75,6 +75,17 @@ async function exportToKb(c: StoredConversation): Promise<void> {
   } catch { /* export is best-effort; the JSON store is the source of truth */ }
 }
 
+/** A folder listing a tool call returned; the model gets it as text.
+ *  Entries stop at LISTED_MAX. */
+export interface FolderListing {
+  /** Absent for the main folder. */
+  library?: string
+  total: number
+  entries: { path: string; dir?: true; size?: number }[]
+}
+
+export const LISTED_MAX = 200
+
 /** Tool call made during the turn, in ai-chat's ToolCallPart shape; the
  *  package renders these as tool blocks above the message content. A call
  *  held for the user's approval is 'waiting' until it is answered, and then
@@ -90,6 +101,8 @@ export interface StoredToolCallPart {
   /** The files the call returned, which a later reply's citations may
    *  link to (chat/citations.ts). */
   files?: { path: string; library: string | null }[]
+  /** The folder listing the call returned, for its row to show. */
+  listing?: FolderListing
   /** The GUFI commands the call ran, and the viewer whose request ran
    *  them: only that viewer is shown them (withOwnCommands). */
   gufi?: GufiCommand[]

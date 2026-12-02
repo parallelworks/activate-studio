@@ -16,6 +16,23 @@ type File struct {
 	Extra   Extra   `json:"-"`
 }
 
+// Listing is the folder listing a call returned, for the call's row in the
+// chat to show; the model gets it as text. Entries stop at ListedMax.
+type Listing struct {
+	Library string      `json:"library,omitempty"` // absent for the main folder
+	Total   int         `json:"total"`
+	Entries []ListEntry `json:"entries"`
+}
+
+type ListEntry struct {
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
+	Size *int64 `json:"size,omitempty"`
+}
+
+// ListedMax is the most entries a Listing keeps.
+const ListedMax = 200
+
 type fileFields File
 
 var fileKeys = keys("path", "library")
@@ -95,6 +112,7 @@ type Part struct {
 	Gufi       json.RawMessage
 	GufiViewer string
 	Files      []File
+	Listing    *Listing
 	Decision   *Decision
 
 	// approval
@@ -116,7 +134,7 @@ type Part struct {
 }
 
 var (
-	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "decision")
+	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "listing", "decision")
 	approvalKeys = keys("kind", "id", "approvalKind", "toolName", "subject", "header", "command", "reason", "canAllowDirectory", "expiresAt", "instead", "resolved", "answer", "waitingOn")
 )
 
@@ -177,6 +195,9 @@ func (p Part) MarshalJSON() ([]byte, error) {
 	if len(p.Files) > 0 {
 		_ = o.SetValue("files", p.Files)
 	}
+	if p.Listing != nil {
+		_ = o.SetValue("listing", p.Listing)
+	}
 	if p.Decision != nil {
 		_ = o.SetValue("decision", p.Decision)
 	}
@@ -195,6 +216,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 		Gufi              json.RawMessage `json:"gufi"`
 		GufiViewer        string          `json:"gufiViewer"`
 		Files             []File          `json:"files"`
+		Listing           *Listing        `json:"listing"`
 		Decision          *Decision       `json:"decision"`
 		ApprovalKind      string          `json:"approvalKind"`
 		ToolName          string          `json:"toolName"`
@@ -212,7 +234,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Decision: raw.Decision,
+	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Listing: raw.Listing, Decision: raw.Decision,
 		ApprovalKind: raw.ApprovalKind, ToolName: raw.ToolName, Subject: raw.Subject, Header: raw.Header, Command: raw.Command, Reason: raw.Reason, CanAllowDirectory: raw.CanAllowDirectory,
 		ExpiresAt: raw.ExpiresAt, Instead: raw.Instead, Resolved: raw.Resolved, Answer: raw.Answer, WaitingOn: raw.WaitingOn}
 	if g := bytes.TrimSpace(raw.Gufi); len(g) > 0 && string(g) != "null" {
