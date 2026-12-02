@@ -2,6 +2,24 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.216 (2026-12-02)
+
+### pw code sign-in on a machine, from the Studio (#1055)
+
+pw code on a cluster reaches its models with the pw CLI's sign-in on that machine, which ACTIVATE does not yet make on cloud clusters. A chat there failed with `unsupported protocol scheme ""` and then `context canceled`. The Studio now asks each machine `pw auth whoami` over `pw ssh`, as the viewer, and marks a machine that is not signed in, or whose sign-in expired, in the machine pickers and under **pw code sign-in to ACTIVATE** in Connections. A message to such a machine is not sent and says why. **Sign pw code in on** runs `pw auth --device` on the machine as the viewer and shows the link and code with Open, Copy code and Cancel. Once the code is approved, the Studio checks that the sign-in names the viewer, tells the viewer's open sessions there to read it, and marks the machine signed in. The steps by hand stay under the offer. A turn that pw code keeps retrying without a sign-in is stopped at the first sign and shows the same offer, and a turn stopped outside the Studio is stored as `Stopped.`. The tools setup (paste command, `setup.sh`, the entry's shim and Set up for me) now names what failed: pw missing or not signed in, curl missing, TLS failures with likely causes and an `openssl s_client` check, and HTTP 401, 403 and 409. A reachability check over `pw ssh` is shown where the tools are offered. HELP.md covers what the sign-in saves on the machine, who can read it and how long it lasts.
+
+### Tools on a machine use /usr/bin/curl (#1059)
+
+On a machine whose login puts an older curl first on the PATH, such as an Anaconda curl on OpenSSL 1.0.2, adding the Studio's tools failed with `curl: (35) ... sslv3 alert handshake failure` while the system curl on the same machine reached the Studio. pw code's daemon, started over `pw ssh`, read the same login files, so the entry's shim got the same curl. The paste command, `setup.sh`, the entry's shim, the reachability check and the machine check now use `/usr/bin/curl` when it is there and runs, and the curl on the PATH otherwise. A curl failure names the curl used, its TLS library, and the curl first on the PATH that was passed over or that there is no `/usr/bin/curl`. The paste stays one line that csh and tcsh accept. The multi-user bed adds `tools-old-curl`, a tcsh login with an old curl first on its PATH.
+
+### The turn after pw code daemon stop is answered (#1058)
+
+After `pw code daemon stop` on a machine, the next chat turn failed ("No model is set" or "pw code does not answer for you") and the one after worked, because the Studio's kept `pw code daemon proxy` connection had exited with its daemon. A kept connection whose `pw ssh` has exited is now replaced before a request is written, and a request that fails on a kept connection is sent once more on a fresh one only where it cannot have reached a daemon. A message is no longer refused on a kept "not signed in" answer alone; the machine is asked again first, so a sign-in made at the terminal is seen at once. Fixes #1053.
+
+### Multi-user test bed (#1054)
+
+`testdata/multiuser-bed` runs signed-in Studios with several people and machines in Docker: pw sign-in signed in, not signed in, expired or made after the daemon started, an older OpenSSL machine, and the Studio's address behind TLS that is normal, TLS 1.3 only, or requires a client certificate. It runs chat, tools, library and sharing scenarios as each person and checks that each one works or shows its plain message. It runs on pull requests that touch those parts and nightly, and is not a required check yet.
+
 ## v1.215 (2026-12-01)
 
 ### Extracted vectors are pooled by mean (#1051)
