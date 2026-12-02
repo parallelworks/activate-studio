@@ -428,7 +428,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if maxLevel0 {
 		args = append(args, "--max-level", "0")
 	}
-	args = append(args, "--skip-file", ix.P.SkipFile, src, dest)
+	// GUFI built under Cygwin splits paths on "/" only: given C:\kb it
+	// named the tree it wrote "C:\kb" instead of "kb".
+	args = append(args, "--skip-file", ix.P.SkipFile, filepath.ToSlash(src), filepath.ToSlash(dest))
 	_, err := c.runTool(nil, tool{
 		name: "gufi_dir2index", cmd: filepath.Join(ix.P.GufiBin, "gufi_dir2index"), args: args, env: ix.gufiEnv(nil, false),
 		onDenied: func(paths []string) {
@@ -955,7 +957,7 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 		return t, "no embedding model", nil
 	}
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
-	if !exists(sqlite3) {
+	if !config.HasTool(ix.P.GufiBin, "gufi_sqlite3") {
 		return t, "no gufi_sqlite3", nil
 	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
