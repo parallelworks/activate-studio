@@ -59,7 +59,7 @@ Each scenario runs as the people it names, after `setup` (keys, MCP access, ever
 | chat-signed | yes | ada (bash) and bob (tcsh) start a pw code chat on teamcluster and are answered, as themselves |
 | chat-unsigned | yes | cy's pw is not signed in: she is told so plainly, and within 25 s at pw code's own retry pace |
 | chat-expired | yes | cy's sign-in expired: she is told it expired or was revoked, never to run /auth |
-| chat-late-signin | yes | dan signs in after his daemon started: told to run `pw code daemon stop`, after which the chat works |
+| chat-late-signin | yes | dan's daemon loads his session while pw is signed out, and he signs in after: the same chat is told to run `pw code daemon stop`, a new chat works at once, and after the stop the first chat works |
 | chat-after-stop | yes | the turn after `pw code daemon stop`, in the same chat and a new one |
 | chat-reopen | yes | ada reopens a chat with a new Studio sign-in and goes on; bob cannot open or send to it |
 | chat-continue-elsewhere | yes | ada continues a session from ada-box; bob cannot; cy's unsigned oldbox is offered nothing, with why |

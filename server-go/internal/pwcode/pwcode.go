@@ -47,6 +47,9 @@ type DaemonError struct {
 	// said.
 	Unreached bool
 	Site      string
+	// stale: it failed on a kept bridge whose proxy had gone, before it
+	// reached a daemon (bridge.go), so it may be sent again.
+	stale bool
 }
 
 func (e *DaemonError) Error() string { return e.Message }
@@ -356,7 +359,8 @@ func transportError(ctx context.Context, err error) error {
 	if errors.As(err, &de) {
 		return de
 	}
-	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true}
+	var st *errStale
+	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
 }
 
 func errCode(err error) string {
