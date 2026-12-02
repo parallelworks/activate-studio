@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -769,9 +770,10 @@ func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
 }
 
 // Start is startSweepTimer, run where this process holds the index lock:
-// a swap a stop cut off restored, the folder reconciled, the sync state
-// and the depth record primed, then the sync on its interval, with the
-// history snapshot after each.
+// a swap a stop cut off restored and the staging copies of the jobs it cut
+// off removed, the folder reconciled, the sync state and the depth record
+// primed, then the sync on its interval, with the history snapshot after
+// each.
 func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Context, log func(string))) {
 	ix.mu.Lock()
 	ix.sweepTimerOn = true
@@ -779,6 +781,9 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	log := ix.Log.Write
 	if back := recoverSwap(ix.P.GufiIndex, swapLeftovers(ix.P.GufiIndex)); back != "" {
 		log(fmt.Sprintf("index: restored the index from %s, a swap that a stop cut off", filepath.Base(back)))
+	}
+	if gone := ix.removeStaging(); len(gone) > 0 {
+		log(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
 	}
 	if err := ix.ReconcileFolder(nil); err != nil {
 		log("index: " + err.Error())
@@ -814,6 +819,50 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		}
 		t.Reset(wait())
 	}
+}
+
+// stagingName is a copy of the index a job builds before it swaps it in
+// (indexSubtree, indexAlone, buildWholeFolder), named by the job's id, or
+// one removeStaging set aside (".gone").
+var stagingName = regexp.MustCompile(`^(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone)?$`)
+
+// removeStaging removes the staging copies in the index folder that no job
+// queued or running here owns, and returns their names.
+func (ix *Indexer) removeStaging() []string {
+	entries, err := os.ReadDir(ix.P.IndexDir)
+	if err != nil {
+		return nil
+	}
+	var aside []string
+	// Set aside under the lock: a job that takes an id after the check
+	// builds in a copy of its own.
+	ix.mu.Lock()
+	for _, e := range entries {
+		m := stagingName.FindStringSubmatch(e.Name())
+		if m == nil || !e.IsDir() {
+			continue
+		}
+		p := filepath.Join(ix.P.IndexDir, e.Name())
+		if m[3] != "" {
+			aside = append(aside, p)
+			continue
+		}
+		id, _ := strconv.Atoi(m[1] + m[2])
+		if r := ix.recs[id]; r != nil && (r.pub.State == "queued" || r.pub.State == "running") {
+			continue
+		}
+		if os.Rename(p, p+".gone") == nil {
+			aside = append(aside, p+".gone")
+		}
+	}
+	ix.mu.Unlock()
+	var gone []string
+	for _, p := range aside {
+		if rmTree(p) == nil {
+			gone = append(gone, strings.TrimSuffix(filepath.Base(p), ".gone"))
+		}
+	}
+	return gone
 }
 
 // ---- the semantic map, by default ----
