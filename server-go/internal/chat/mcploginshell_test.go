@@ -20,6 +20,7 @@ func TestSetUpForMeThroughEachLoginShell(t *testing.T) {
 		t.Skip("no bash for the session loop")
 	}
 	testshells.Each(t, func(t *testing.T, _, login string) {
+		noSystemCurl(t)
 		m, _, id := setupStudio(t)
 		dir := t.TempDir()
 		bin, home := filepath.Join(dir, "bin"), filepath.Join(dir, "home")

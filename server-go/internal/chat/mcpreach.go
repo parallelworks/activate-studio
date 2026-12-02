@@ -20,11 +20,13 @@ import (
 
 // bridgeReachProbe is the probe: $1 the Studio's MCP address. It prints
 // one line: "@@reach <curl exit> <HTTP status> <curl's message>".
-const bridgeReachProbe = `command -v curl >/dev/null 2>&1 || { echo '@@reach 127 000'; exit 0; }
+var bridgeReachProbe = pickCurl + `
+command -v "$cu" >/dev/null 2>&1 || { echo '@@reach 127 000'; exit 0; }
 f=$(mktemp 2>/dev/null) || f=/tmp/studio-reach.$$
-c=$(curl -sS -o /dev/null --connect-timeout 8 --max-time 15 -w '%{http_code}' "$1" 2>"$f"); x=$?
+s=$("$cu" -sS -o /dev/null --connect-timeout 8 --max-time 15 -w '%{http_code}' "$1" 2>"$f"); x=$?
 e=$(grep . "$f" | tail -n 1 | tr '\r\t' '  ' | cut -c1-300); rm -f "$f"
-printf '@@reach %s %s %s\n' "$x" "${c:-000}" "$e"
+printf '@@reach %s %s %s\n' "$x" "${s:-000}" "$e"
+printf '@@curl %s|%s|%s\n' "$(command -v "$cu")" "$("$cu" -V 2>/dev/null|head -n1|` + curlTLS + `)" "$(command -v curl)"
 `
 
 // bridgeReachT is what the probe found.
@@ -88,6 +90,17 @@ func (k *bridgeReachKept) keep(who, machine, url string, a bridgeReachT) {
 func readReach(out, url string) bridgeReachT {
 	a := bridgeReachT{Exit: -1, CheckedAt: time.Now()}
 	host := hostOf(url)
+	// Which curl the probe used (pickCurl): "@@curl <path>|<TLS>|<PATH's>".
+	used := ""
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "@@curl "); ok {
+			f := strings.SplitN(rest, "|", 3)
+			for len(f) < 3 {
+				f = append(f, "")
+			}
+			used = curlUsed(strings.TrimSpace(f[0]), strings.TrimSpace(f[1]), strings.TrimSpace(f[2]))
+		}
+	}
 	for _, line := range strings.Split(out, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "@@reach ")
 		if !ok {
@@ -110,6 +123,9 @@ func readReach(out, url string) bridgeReachT {
 			a.Why = curlWhy(a.Exit, msg, host) + "."
 			if msg != "" {
 				a.Why += " curl exit " + f[0] + ": " + msg
+			}
+			if used != "" {
+				a.Why = strings.TrimSuffix(a.Why, ".") + ". " + used
 			}
 		case a.Status == 404:
 			a.Why = "Nothing answers at " + url + " (HTTP 404): the Studio may be stopped, or at another address."

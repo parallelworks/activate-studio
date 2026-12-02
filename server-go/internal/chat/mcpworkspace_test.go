@@ -160,9 +160,10 @@ func TestTheWorkspaceSiteIsTheWordPwSSHTakes(t *testing.T) {
 // own plain words for what fails before the setup arrives (pw not signed
 // in, no curl, TLS, the Studio's refusals), which is most of its length.
 func TestTheShortCommandFetchesTheSetupWithTheMachinesSignIn(t *testing.T) {
+	noSystemCurl(t) // the test's curl, on the PATH
 	const url = "https://platform.example/me/session/ada/studio/api/mcp"
 	line := bridgeFetch(url, "m-laptop", "platform.example")
-	if strings.ContainsAny(line, "\n!") || len(line) > 900 {
+	if strings.ContainsAny(line, "\n!") || len(line) > 1100 {
 		t.Fatalf("not one short line to paste (%d): %s", len(line), line)
 	}
 	for _, name := range testshells.Names {
