@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -124,7 +123,7 @@ func (s *Service) StartDeviceSignIn(resource, key, username, machine string, wai
 
 	// Its own process group, so Cancel ends pw ssh and what it started by
 	// the one PID recorded here.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(cmd)
 	shown := make(chan struct{})
 	var once sync.Once
 	show := func() { once.Do(func() { close(shown) }) }
@@ -237,13 +236,6 @@ func (s *Service) CancelDeviceSignIn(resource, key string) (DeviceSignIn, bool) 
 		}
 	}
 	return r.st, true
-}
-
-// endGroup sends SIGTERM to the process group led by pid.
-func endGroup(pid int) {
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-	}
 }
 
 // promptBuf keeps what pw ssh printed, and tells on of it as it grows.
