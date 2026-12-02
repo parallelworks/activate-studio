@@ -2,7 +2,9 @@ package ppt
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -221,5 +223,28 @@ sys.stdout.buffer.write(m.extract_ppt(pathlib.Path(sys.argv[2])).encode())`
 		if got := StreamText(c.stream, c.max); got != string(out) {
 			t.Errorf("case %d %s:\n    go %q\npython %q", i, c.name, got, out)
 		}
+	}
+}
+
+// testdata/office/harbor-survey.ppt.gz, written with LibreOffice: slide
+// text, text boxes and speaker notes, without the master's prompts.
+func TestHarborSurvey(t *testing.T) {
+	f, err := os.Open(filepath.Join("..", "..", "..", "..", "testdata", "office", "harbor-survey.ppt.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Text(bytes.NewReader(b), int64(len(b)), 500_000)
+	want := "Harbor Survey Plan\nSound the channel at low tide — Tiefenmessung\nCrew\nSkipper Åsa, deckhand Joaquín\nSpeaker note: bring the echo sounder"
+	if err != nil || got != want || strings.Contains(got, "Click to edit") {
+		t.Errorf("%v\n got %q\nwant %q", err, got, want)
 	}
 }

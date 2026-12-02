@@ -216,36 +216,98 @@ func TestModelListingIsCached(t *testing.T) {
 	}
 }
 
-// Citation repair, piece by piece.
+// Citation links in replies, repaired as they stream: the prompt's
+// placeholder copied into a path, a path the tools returned written as a
+// bare [path], percent-encoding in the text, and a file of another library
+// linked without its library. Everything else in brackets stays as written.
 func TestCitationRepair(t *testing.T) {
-	cases := []map[string]any{
-		{"pieces": []string{"See [relative/path/notes/a.md](#open=file:relative/path/notes/a.md)."}},
-		{"pieces": []string{"[notes/b", ".md] and [x]"}, "known": map[string]string{"notes/b.md": ""}},
-		{"pieces": []string{"[notes/c.md](notes/c.md)"}, "known": map[string]string{"notes/c.md": "shelf"}},
-		{"pieces": []string{"[report%20one.pdf](#open=file:report%20one.pdf)"}, "library": "lib1"},
-		{"pieces": []string{"![img](x.png) `[notes/b.md]` \\[notes/b.md]"}, "known": map[string]string{"notes/b.md": ""}},
-		{"pieces": []string{"[open", " no close\nline [a](b) [c](#open=file:c d.md) [d](https://x.org)"}},
-		{"pieces": []string{"[", "notes/(1).md", "]"}, "known": map[string]string{"notes/(1).md": ""}},
-		{"pieces": []string{"emoji \U0001F600[notes/b.md] [notes/b.md][1] [notes/b.md]: x"}, "known": map[string]string{"notes/b.md": ""}},
-		{"pieces": []string{"[" + strings.Repeat("a", 700) + "] tail"}},
-		{"pieces": []string{"[relative/path/] [./notes/b.md]"}, "known": map[string]string{"notes/b.md": "kb"}, "library": "all"},
-	}
-	var got [][]string
-	for _, c := range cases {
-		known := map[string]string{}
-		if k, ok := c["known"].(map[string]string); ok {
-			known = k
+	ctx := func(known map[string]string, library string) *CitationContext {
+		if known == nil {
+			known = map[string]string{}
 		}
-		lib, _ := c["library"].(string)
-		s := NewCitationStream(&CitationContext{Known: known, Library: lib})
-		var out []string
-		for _, p := range c["pieces"].([]string) {
-			out = append(out, s.Push(p))
-		}
-		got = append(got, append(out, s.Flush()))
+		return &CitationContext{Known: known, Library: library}
 	}
-	if !strings.Contains(strings.Join(got[0], ""), "[notes/a.md](#open=file:notes/a.md)") {
-		t.Errorf("placeholder not repaired: %v", got[0])
+	check := func(c *CitationContext, cases [][2]string) {
+		t.Helper()
+		for _, tc := range cases {
+			if got := RepairCitations(tc[0], c); got != tc[1] {
+				t.Errorf("%s\n got %s\nwant %s", tc[0], got, tc[1])
+			}
+		}
+	}
+
+	check(ctx(nil, ""), [][2]string{
+		{"[relative/path/morepics/R&D-2.jpg]", "[morepics/R&D-2.jpg](#open=file:morepics/R%26D-2.jpg)"},
+		{"See [relative/path/projects%202024/vendor/spread-tree.pptx].", "See [projects 2024/vendor/spread-tree.pptx](#open=file:projects%202024/vendor/spread-tree.pptx)."},
+		{"[relative/path/a b.md](#open=file:relative/path/a%20b.md)", "[a b.md](#open=file:a%20b.md)"},
+		{"[the notes](relative/path/notes/a.md)", "[the notes](#open=file:notes/a.md)"},
+		{"[relative/path/file (1).pdf]", "[file (1).pdf](#open=file:file%20%281%29.pdf)"},
+	})
+
+	// A bare [path] is linked only when the tools returned it.
+	check(ctx(map[string]string{"notes/a b.md": ""}, ""), [][2]string{
+		{"From [notes/a b.md], and [notes/other.md].", "From [notes/a b.md](#open=file:notes/a%20b.md), and [notes/other.md]."},
+		{"[./notes/a b.md]", "[notes/a b.md](#open=file:notes/a%20b.md)"},
+		{"[notes/a%20b.md]", "[notes/a b.md](#open=file:notes/a%20b.md)"},
+		{"a link to a bare path [here](notes/a b.md)", "a link to a bare path [here](#open=file:notes/a%20b.md)"},
+	})
+
+	// A file of another library opens in that library; one no tool returned
+	// is in the library the conversation searches.
+	check(ctx(map[string]string{"specs/pump.pdf": "archive", "readme.md": ""}, ""), [][2]string{
+		{"[specs/pump.pdf]", "[specs/pump.pdf](#open=file:specs/pump.pdf&lib=archive)"},
+		{"[specs/pump.pdf](#open=file:specs/pump.pdf)", "[specs/pump.pdf](#open=file:specs/pump.pdf&lib=archive)"},
+		{"[specs/pump.pdf](#open=file:specs/pump.pdf&lib=other)", "[specs/pump.pdf](#open=file:specs/pump.pdf&lib=other)"},
+		{"[p](#open=file:specs/pump.pdf&q=flow)", "[p](#open=file:specs/pump.pdf&q=flow&lib=archive)"},
+		{"[readme.md](#open=file:readme.md)", "[readme.md](#open=file:readme.md)"},
+	})
+	check(ctx(nil, "shelf"), [][2]string{
+		{"[relative/path/x.md]", "[x.md](#open=file:x.md&lib=shelf)"},
+		{"[x.md](#open=file:x.md)", "[x.md](#open=file:x.md&lib=shelf)"},
+	})
+	check(ctx(nil, "all"), [][2]string{{"[x.md](#open=file:x.md)", "[x.md](#open=file:x.md)"}})
+	if got := OpenTarget("a.md", "kb", ""); got != "#open=file:a.md" {
+		t.Errorf("the main library in a target: %s", got)
+	}
+
+	var same [][2]string
+	for _, s := range []string{
+		"[a.md](#open=file:a.md)", "[1] and [x] and [ ]", "- [ ] a task", "[a.md][1]", "[a.md]: https://example.com/a",
+		"![a.md](/api/kb/raw?path=a.md)", "`[a.md]`", "\\[a.md]", "[site](https://example.com/relative/path/x)",
+		"[runs](#view=agents:t1)", "arr[i] = [relative/path", "[relative/path.md](#open=file:relative/path.md)",
+	} {
+		same = append(same, [2]string{s, s})
+	}
+	check(ctx(map[string]string{"a.md": ""}, ""), same)
+
+	// Streamed in pieces, the text comes out as it would whole, held only
+	// while a bracket is open on its line.
+	shelf := ctx(map[string]string{"notes/a b.md": "shelf"}, "")
+	text := "One [relative/path/x%20y.pdf] two [notes/a b.md] three [t](relative/path/z.md) four [1] five ![i](/x.png) six [open\nline] end [notes/a b.md]"
+	whole := RepairCitations(text, shelf)
+	if !strings.HasPrefix(whole, "One [x y.pdf](#open=file:x%20y.pdf) two [notes/a b.md](#open=file:notes/a%20b.md&lib=shelf) three [t](#open=file:z.md) four [1]") {
+		t.Errorf("whole: %s", whole)
+	}
+	for i := 1; i < len(text); i++ {
+		s := NewCitationStream(shelf)
+		if got := s.Push(text[:i]) + s.Push(text[i:]) + s.Flush(); got != whole {
+			t.Errorf("split at %d: %s", i, got)
+		}
+	}
+	s := NewCitationStream(shelf)
+	for _, step := range [][2]string{
+		{"see [notes/a b", "see "},
+		{".md] and", "[notes/a b.md](#open=file:notes/a%20b.md&lib=shelf) and"},
+		{" [no close\non this line", " [no close\non this line"},
+		{" [x", " "},
+	} {
+		if got := s.Push(step[0]); got != step[1] {
+			t.Errorf("push %q: %q, want %q", step[0], got, step[1])
+		}
+	}
+	s.Drop()
+	if got := s.Flush(); got != "" {
+		t.Errorf("dropped with a retried turn, yet flushed %q", got)
 	}
 }
 

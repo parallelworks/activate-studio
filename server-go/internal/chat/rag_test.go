@@ -96,3 +96,22 @@ func TestMCPOtherBearer(t *testing.T) {
 		t.Errorf("board_post %s", b)
 	}
 }
+
+// studio-voice is the agent answering aloud; it keeps a model named after it.
+func TestVoiceModel(t *testing.T) {
+	m := commandsModule(t)
+	if v := m.resolveModel("studio-voice"); v.Mode != "agent" || !v.Voice {
+		t.Errorf("studio-voice: %+v", v)
+	}
+	if v := m.resolveModel("studio-voice/me:provider/model-x"); v.Underlying != "me:provider/model-x" || !v.Voice {
+		t.Errorf("studio-voice with a model: %+v", v)
+	}
+	if v := m.resolveModel("studio-agent"); v.Voice {
+		t.Errorf("studio-agent: %+v", v)
+	}
+	for _, want := range []string{"one or two short sentences", "No markdown"} {
+		if !strings.Contains(VoiceStyle, want) {
+			t.Errorf("VoiceStyle lacks %q", want)
+		}
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +114,42 @@ func TestUpdateKeepsOtherKeysAndRenames(t *testing.T) {
 	}
 	if s.Effective().KbLabel != "Docs" {
 		t.Fatal("own write not seen")
+	}
+}
+
+// The defaults a fresh install starts with, and the environment switches a
+// deployment turns them with.
+func TestDefaultsAndEnvironmentSwitches(t *testing.T) {
+	open := func(env map[string]string) Effective {
+		return Open(t.TempDir(), "/Users/dana/Documents", false, func(k string) (string, bool) { v, ok := env[k]; return v, ok }).Effective()
+	}
+
+	personal := open(nil)
+	if len(personal.SuggestedPrompts) < 4 || !slices.Equal(personal.SuggestedPrompts, PersonalPrompts) {
+		t.Errorf("personal prompts: %q", personal.SuggestedPrompts)
+	}
+	if personal.KbMission != PersonalMission || !strings.Contains(personal.KbMission, "one person's own files") {
+		t.Errorf("personal mission: %q", personal.KbMission)
+	}
+	deployed := open(map[string]string{"PW_PLATFORM_HOST": "platform.example.com"})
+	if deployed.KbMission != "" || !slices.Contains(deployed.SuggestedPrompts, "What is in this knowledge base?") {
+		t.Errorf("a deployed Studio: mission %q, prompts %q", deployed.KbMission, deployed.SuggestedPrompts)
+	}
+	own := open(map[string]string{"KB_MISSION": "A lab notebook.", "SUGGESTED_PROMPTS": `["One question"]`})
+	if own.KbMission != "A lab notebook." || !slices.Equal(own.SuggestedPrompts, []string{"One question"}) {
+		t.Errorf("the environment's own: mission %q, prompts %q", own.KbMission, own.SuggestedPrompts)
+	}
+
+	if !personal.DelegationEnabled || open(map[string]string{"DELEGATION_ENABLED": "0"}).DelegationEnabled {
+		t.Error("delegation is on by default and DELEGATION_ENABLED=0 turns it off")
+	}
+	if personal.MaxToolRounds != 50 || open(map[string]string{"STUDIO_MAX_TOOL_ROUNDS": "80"}).MaxToolRounds != 80 {
+		t.Errorf("tool rounds: %v by default", personal.MaxToolRounds)
+	}
+	if personal.VoiceEnabled || personal.VoiceURL != "" {
+		t.Errorf("voice on by default: %v %q", personal.VoiceEnabled, personal.VoiceURL)
+	}
+	if v := open(map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://unmute.example"}); !v.VoiceEnabled || v.VoiceURL != "https://unmute.example" {
+		t.Errorf("VOICE_ENABLED=1: %v %q", v.VoiceEnabled, v.VoiceURL)
 	}
 }
