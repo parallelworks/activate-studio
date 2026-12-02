@@ -49,6 +49,10 @@ type WordsOptions struct {
 	Subdir               string
 	NoRecurse            bool
 	Jobs                 int
+	// Root is the library's folder, which KBRoot is or is in; empty is
+	// KBRoot. A symbolic link's text is read only where its target is in
+	// it (extract.LinkInside).
+	Root string
 	// NoDocuments: PDFs and Office documents index by name only.
 	NoDocuments bool
 	// Soffice set: the formats LibreOffice reads are read from the cache.
@@ -178,6 +182,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	if skip == nil {
 		skip = excludeDirs
 	}
+	if o.Root == "" {
+		o.Root = o.KBRoot
+	}
+	o.realRoot = extract.RealRoot(o.Root)
 	var dirs []wordDir
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -382,8 +390,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []wordFile
 	for _, e := range entries {
-		// DirEntry.is_file() follows a symbolic link, and so does stat().
 		abs := filepath.Join(src, e.Name())
+		// DirEntry.is_file() follows a symbolic link, and so does stat().
 		if ownfile.At(abs) {
 			continue
 		}
@@ -402,6 +410,16 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if !isText && !cacheable[suffix] {
 			continue
 		}
+		ino := inodeOf(st)
+		if e.Type()&fs.ModeSymlink != 0 {
+			// GUFI lists a link under its own inode, which its row must
+			// carry for a search to join them.
+			lst, err := os.Lstat(abs)
+			if err != nil || !extract.LinkInside(abs, o.realRoot) {
+				continue
+			}
+			ino = inodeOf(lst)
+		}
 		if !isText && extract.ImageSuffixes[suffix] && !o.ImagesUseful {
 			// Passed by unless its entry is current: nothing here reads it.
 			if !extract.Current(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name()))), st) {
@@ -415,7 +433,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: ino, text: isText})
 	}
 	return out, nameOnly, true
 }

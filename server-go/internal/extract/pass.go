@@ -588,8 +588,9 @@ func handOutOrder(root string, files []string, jobs int) []int {
 
 // Plan lists the files in scope that the cache holds text for, as
 // KB-relative slash-separated paths in sorted order. Folders named in
-// PassOptions.Skip are not entered, a symbolic link to a file is read as the
-// file, and one to a folder is not followed.
+// PassOptions.Skip are not entered, a symbolic link to a file in the
+// knowledge base is read as the file (LinkInside), and one to a folder is
+// not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 	var files []string
 	if err := x.walk(p, func(rel string) bool { files = append(files, rel); return true }); err != nil {
@@ -690,6 +691,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		}
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
+	root := RealRoot(p.KBRoot)
 	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
@@ -725,7 +727,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 				return nil
 			}
 			st, err := os.Stat(abs)
-			if err != nil || !st.Mode().IsRegular() {
+			if err != nil || !st.Mode().IsRegular() || !LinkInside(abs, root) {
 				return nil
 			}
 		}
@@ -742,4 +744,22 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		return fmt.Errorf("extract: %w", err)
 	}
 	return nil
+}
+
+// RealRoot is a library's folder with the symbolic links in its path
+// resolved, for LinkInside.
+func RealRoot(root string) string {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		return real
+	}
+	return filepath.Clean(root)
+}
+
+// LinkInside reports whether the symbolic link abs resolves to a file in
+// the library whose folder RealRoot gave as root. The text of a link's
+// target outside the library (a link to ~/.ssh/id_rsa) is never read, and
+// a link that loops resolves to nothing.
+func LinkInside(abs, root string) bool {
+	target, err := filepath.EvalSymlinks(abs)
+	return err == nil && strings.HasPrefix(target, root+string(filepath.Separator))
 }

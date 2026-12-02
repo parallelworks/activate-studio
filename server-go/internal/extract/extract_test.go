@@ -444,6 +444,11 @@ func TestPlan(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		os.Symlink(filepath.Join(kb, "a.docx"), filepath.Join(kb, "link.docx"))
 		os.Symlink(filepath.Join(kb, "sub"), filepath.Join(kb, "linkdir"))
+		// A link out of the knowledge base, and one that loops, are not read.
+		outside := filepath.Join(t.TempDir(), "secret.docx")
+		put(t, outside, []byte("x"))
+		os.Symlink(outside, filepath.Join(kb, "out.docx"))
+		os.Symlink(filepath.Join(kb, "loop.docx"), filepath.Join(kb, "loop.docx"))
 	}
 	x := newX(t, Options{})
 	got, err := x.Plan(PassOptions{KBRoot: kb})
