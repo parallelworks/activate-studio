@@ -236,7 +236,11 @@ func Exists(name string) bool {
 // leaves half an entry that a later pass would take as current. The
 // temporary name ends in .tmp, which the server's cache prune sweeps when
 // a killed pass leaves one behind. Entries in other forms are removed.
-func Write(name, text string) error {
+func Write(name, text string) error { return write(name, text, time.Time{}) }
+
+// write is Write, the entry given mtime (unless zero) before it is in
+// place.
+func write(name, text string, mtime time.Time) error {
 	var buf bytes.Buffer
 	w := brotli.NewWriterOptions(&buf, brotli.WriterOptions{Quality: quality, LGWin: window(len(text))})
 	_, err := io.WriteString(w, text)
@@ -246,7 +250,7 @@ func Write(name, text string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFile(name+Br, buf.Bytes()); err != nil {
+	if err := writeFile(name+Br, buf.Bytes(), mtime); err != nil {
 		return err
 	}
 	for _, s := range []string{Gz, ""} {
@@ -263,7 +267,7 @@ func window(n int) int {
 	return min(max(bits.Len(uint(n+16)), 10), 24)
 }
 
-func writeFile(file string, b []byte) error {
+func writeFile(file string, b []byte, mtime time.Time) error {
 	// The cache mirrors the source's names and holds the text of every
 	// file read, so its folders are the builder's alone (as enrich.py's
 	// private_dir makes them), whoever else can reach the index.
@@ -280,6 +284,9 @@ func writeFile(file string, b []byte) error {
 	tname := tmp.Name()
 	_, werr := tmp.Write(b)
 	werr = errors.Join(werr, tmp.Close())
+	if werr == nil && !mtime.IsZero() {
+		werr = os.Chtimes(tname, mtime, mtime)
+	}
 	if werr == nil {
 		werr = os.Rename(tname, file)
 	}
@@ -291,20 +298,41 @@ func writeFile(file string, b []byte) error {
 
 // Compress rewrites name's entry in the form Write writes where it is in
 // another, keeping its modification time, which is what says the entry is
-// current.
+// current. The time is the file's it reads, not the name's a moment
+// before, and is set before the entry is in place, so an entry an
+// extraction writes meanwhile keeps its own time.
 func Compress(name string) error {
 	e, err := find(name)
 	if err != nil || e.form == Br {
 		return err
 	}
-	text, err := read(e)
+	text, mtime, err := readTimed(e)
 	if err != nil {
 		return err
 	}
-	if err := Write(name, string(text)); err != nil {
-		return err
+	return write(name, string(text), mtime)
+}
+
+// readTimed is e's text and the time of the file it was read from, which
+// is closed before it returns: Windows removes no file that is open.
+func readTimed(e entry) ([]byte, time.Time, error) {
+	f, err := os.Open(e.path)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
-	return os.Chtimes(name+Br, e.st.ModTime(), e.st.ModTime())
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var r io.Reader = f
+	if e.form == Gz {
+		if r, err = gzip.NewReader(f); err != nil {
+			return nil, time.Time{}, err
+		}
+	}
+	text, err := io.ReadAll(r)
+	return text, st.ModTime(), err
 }
 
 // Remove removes name's entry in every form.

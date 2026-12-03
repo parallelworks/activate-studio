@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -222,5 +223,89 @@ func TestHeadDecodesOnlyTheStart(t *testing.T) {
 	}
 	if used := len(z) - src.Len() - r.in.Buffered(); used > 2*inSlice {
 		t.Fatalf("decoded %d of %d bytes for 1000 of text", used, len(z))
+	}
+}
+
+// An extraction that writes an entry while the prune's Compress rewrites
+// the old one keeps its own time: the new entry with the old one's would
+// read as older than its source and be extracted again. The two race, so
+// they are started together many times, the extraction a little later
+// each time.
+func TestCompressLeavesANewEntryItsTime(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "a.pdf.txt")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for i := range 3000 {
+		Remove(name)
+		if err := os.WriteFile(name, []byte("the old text"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(name, old, old)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			Compress(name)
+		})
+		wg.Go(func() {
+			<-start
+			for t0, lag := time.Now(), time.Duration(i%60)*time.Microsecond; time.Since(t0) < lag; {
+			}
+			if err := Write(name, "the new text"); err != nil {
+				t.Error(err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		text, err := Read(name)
+		m, _, _, serr := Stat(name, 0)
+		if err != nil || serr != nil {
+			t.Fatalf("round %d: %v %v", i, err, serr)
+		}
+		if string(text) == "the new text" && m.Equal(old) {
+			t.Fatalf("round %d: the extraction's entry has the old entry's time", i)
+		}
+	}
+}
+
+// The same with the plain entry the Node server and enrich.py write (a
+// temporary file renamed into place): Compress takes the time of the file
+// it reads, so new text never goes out with the old entry's time.
+func TestCompressGivesAPlainEntrysTextItsOwnTime(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "a.docx.txt")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for i := range 3000 {
+		Remove(name)
+		if err := os.WriteFile(name, []byte("the old text"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(name, old, old)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			Compress(name)
+		})
+		wg.Go(func() {
+			<-start
+			for t0, lag := time.Now(), time.Duration(i%60)*time.Microsecond; time.Since(t0) < lag; {
+			}
+			tmp := name + ".1.tmp"
+			if err := os.WriteFile(tmp, []byte("the new text"), 0o600); err != nil {
+				t.Error(err)
+			}
+			if err := os.Rename(tmp, name); err != nil {
+				t.Error(err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		text, err := Read(name)
+		m, _, _, serr := Stat(name, 0)
+		if err != nil || serr != nil {
+			t.Fatalf("round %d: %v %v", i, err, serr)
+		}
+		if string(text) == "the new text" && m.Equal(old) {
+			t.Fatalf("round %d: the new text has the old entry's time", i)
+		}
 	}
 }
