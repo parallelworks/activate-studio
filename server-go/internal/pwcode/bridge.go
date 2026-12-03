@@ -145,6 +145,15 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 	b.last = time.Now()
 	b.mu.Unlock()
 	v, err := Request(ctx, b, method, route, body, timeout)
+	if staleBridge(err) {
+		// The kept proxy had gone (pw code daemon proxy exits when its
+		// daemon stops) and the request never reached a daemon: once more
+		// on a fresh one, which --ensure starts the daemon for.
+		r.s.bridges.drop(b)
+		b.destroy()
+		b = r.bridge()
+		v, err = Request(ctx, b, method, route, body, timeout)
+	}
 	if err == nil {
 		return v, nil
 	}
@@ -191,6 +200,12 @@ func (r *remoteClient) GetBytes(ctx context.Context, route string, max int64) (*
 	b.last = time.Now()
 	b.mu.Unlock()
 	v, err := RequestBytes(ctx, b, route, max)
+	if staleBridge(err) {
+		r.s.bridges.drop(b)
+		b.destroy()
+		b = r.bridge()
+		v, err = RequestBytes(ctx, b, route, max)
+	}
 	var de *DaemonError
 	if err != nil && !(errors.As(err, &de) && de.Status != 0) {
 		r.s.bridges.drop(b)
@@ -220,14 +235,45 @@ func (b *bridge) destroy() *pipeConn {
 	return c
 }
 
+// errStale is a request that failed on a kept connection whose proxy had
+// already gone, before any of it could reach a daemon.
+type errStale struct{ err error }
+
+func (e *errStale) Error() string { return e.err.Error() }
+func (e *errStale) Unwrap() error { return e.err }
+
+// staleBridge is whether err is errStale, however wrapped: the request may
+// be sent once more on a fresh bridge.
+func staleBridge(err error) bool {
+	var s *errStale
+	if errors.As(err, &s) {
+		return true
+	}
+	var de *DaemonError
+	return errors.As(err, &de) && de.stale
+}
+
 // Do sends one request over the bridge's connection, opening it first
-// when there is none. A request is never sent twice: what fails on the
-// pipe fails the request (Node's agent does not retry either).
+// when there is none. A kept connection whose process has exited is
+// replaced before anything is written. A request that then fails on a
+// kept connection is errStale only where it cannot have reached a daemon:
+// its write failed, or it only reads (GET or HEAD) and no byte of an
+// answer came. Anything else fails the request, which is not sent again.
 func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 	b.reqMu.Lock()
 	b.mu.Lock()
 	c, rd := b.conn, b.rd
 	b.mu.Unlock()
+	if c != nil && c.gone() {
+		b.mu.Lock()
+		if b.conn == c {
+			b.conn, b.rd = nil, nil
+		}
+		b.mu.Unlock()
+		c.Close()
+		c, rd = nil, nil
+	}
+	kept := c != nil
 	if c == nil {
 		conn, err := b.open(b.spawn())
 		if err != nil {
@@ -244,8 +290,20 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 		err error
 	}
 	done := make(chan result, 1)
+	reads := req.Method == http.MethodGet || req.Method == http.MethodHead
 	go func() {
 		if err := req.Write(c); err != nil {
+			if kept {
+				err = &errStale{err}
+			}
+			done <- result{nil, err}
+			return
+		}
+		if _, err := rd.Peek(1); err != nil {
+			// No byte of an answer came.
+			if kept && reads {
+				err = &errStale{err}
+			}
 			done <- result{nil, err}
 			return
 		}
@@ -344,6 +402,16 @@ type pipeConn struct {
 	b      *bridge
 	once   sync.Once
 	exited chan struct{}
+}
+
+// gone is whether the bridge process has exited.
+func (c *pipeConn) gone() bool {
+	select {
+	case <-c.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *pipeConn) Read(p []byte) (int, error)  { return c.out.Read(p) }

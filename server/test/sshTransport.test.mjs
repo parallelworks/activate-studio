@@ -42,7 +42,7 @@ esac
 `)
 exe(path.join(macBin, 'env'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${envLog}\nexec ${realEnv} "$@"\n`)
 // A GUFI tool under a prefix, which prints the library path it was given.
-exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_LIBRARY_PATH"\n')
+exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_FALLBACK_LIBRARY_PATH"\n')
 process.env.PATH = `${path.join(dir, 'bin')}:${process.env.PATH}`
 
 const R = await import('../dist/remoteExec.js')
@@ -129,8 +129,8 @@ test('on a macOS host the loop decodes with -D and starts GUFI tools with their 
   const tool = path.join(dir, 'gufi', 'bin', 'gufi_query')
   const r = await R.remoteRun(site, '', [tool, '-E', 'SELECT 1;'])
   assert.equal(r.code, 0, r.stderr)
-  assert.equal(r.stdout, path.join(dir, 'gufi', 'lib'))
-  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')} ${tool} -E SELECT 1;`)
+  assert.equal(r.stdout, `${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib`)
+  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_FALLBACK_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib ${tool} -E SELECT 1;`)
   // Other commands run as they are.
   const plain = await R.remoteRun(site, '', ['printf', 'x'])
   assert.equal(plain.stdout, 'x')

@@ -107,20 +107,37 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 			return fmt.Errorf("%s: %w", dbFile, err)
 		}
 		for _, f := range files {
-			text, ok := texts[f.Inode]
-			if !ok {
-				continue
-			}
-			st.Files++
 			k := Key{Inode: f.Inode, Mtime: f.Mtime, ExtraInfo: o.Fsid}
 			var fv []Vector
 			if o.Vectors {
 				fv = fileVecs[f.Inode]
 			}
+			text, ok := texts[f.Inode]
+			var chunks []Chunk
+			if !ok {
+				// A folder whose text is in its shards alone (its words
+				// dropped) may have vectors for it since: the file is put
+				// again with the chunks the artifact holds and its vectors.
+				if len(fv) == 0 || have[k] != StateText || vecs[k.FileUUID()] == len(fv) {
+					continue
+				}
+				if chunks, err = a.Chunks(k); err != nil {
+					return err
+				}
+				if len(chunks) == 0 {
+					continue
+				}
+				for _, c := range chunks {
+					text += c.Text
+				}
+			}
+			st.Files++
 			if have[k] == StateText && vecs[k.FileUUID()] == len(fv) {
 				continue
 			}
-			chunks := Split(text, ChunkChars)
+			if chunks == nil {
+				chunks = Split(text, ChunkChars)
+			}
 			if len(chunks) == 0 {
 				continue
 			}
@@ -148,8 +165,8 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 
 // readFolderText is a folder's text by inode, from its words table, and
 // its vectors by inode, from gchunks and the shadow tables of its vec0
-// gvec, which need no sqlite-vec to read. A folder with no words has
-// none.
+// gvec, which need no sqlite-vec to read. A folder with no words has no
+// text there, and may have vectors.
 func readFolderText(dbFile string) (map[int64]string, map[int64][]Vector, error) {
 	u := url.URL{Scheme: "file", Path: dbFile, RawQuery: "mode=ro&_pragma=busy_timeout(30000)"}
 	db, err := sql.Open("sqlite", u.String())
@@ -171,7 +188,12 @@ func readFolderText(dbFile string) (map[int64]string, map[int64][]Vector, error)
 	rows.Close()
 	texts := map[int64]string{}
 	if !names["words"] {
-		return texts, nil, nil
+		// Its text is in its shards alone; its vectors may not be yet.
+		if !names["gchunks"] || !names["gvec_rowids"] || !names["gvec_vector_chunks00"] {
+			return texts, nil, nil
+		}
+		vecs, err := readGvec(db, names)
+		return texts, vecs, err
 	}
 	rows, err = db.Query("SELECT tinode, wordf FROM words")
 	if err != nil {

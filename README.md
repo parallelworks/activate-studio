@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/parallelworks/activate-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/parallelworks/activate-studio/actions/workflows/ci.yml)
 
-A web workspace over a folder of documents. It indexes the folder, including the text inside PDFs, office files, and images, and puts a chat assistant over it that answers from those files and links its sources, alongside search, browsing, and structured queries. It runs as a macOS app, a Linux app, or a server, with any OpenAI-compatible model. On the Parallel Works ACTIVATE platform it can also run workflows and agents on connected HPC and cloud systems.
+A web workspace over a folder of documents. It indexes the folder, including the text inside PDFs, office files, and images, and puts a chat assistant over it that answers from those files and links its sources, alongside search, browsing, and structured queries. It runs as a macOS app, a Linux app, or a server, with any OpenAI-compatible model or Anthropic's Messages API. On the Parallel Works ACTIVATE platform it can also run workflows and agents on connected HPC and cloud systems.
 
 ## Quick start
 
@@ -28,7 +28,7 @@ indexer/reindex.sh                         # indexes the folder (or later: Setti
 pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
 ```
 
-Without `KB_ROOT`, it opens a small sample folder. `pnpm start` runs the Go server, as the apps do; `pnpm start:node` runs the Node reference server. Any OpenAI-compatible endpoint works in place of OpenAI's, including a site's AI portal; Settings, Accounts takes the headers, model names and query string a portal may need, and its Test says whether the model calls tools, which chat needs to search your files. A clone on a Mac is covered in [`docs/MACOS.md`](docs/MACOS.md) too.
+Without `KB_ROOT`, it opens a small sample folder. `pnpm start` runs the Go server, as the apps do; `pnpm start:node` runs the Node reference server. Any OpenAI-compatible endpoint works in place of OpenAI's, including a site's AI portal; Settings, Accounts takes the headers, model names and query string a portal may need, and its Test says whether the model calls tools, which chat needs to search your files. An endpoint that speaks Anthropic's Messages API (Anthropic's own, or a proxy) is a switch in the same card, which caches prompts between turns and keeps the model's thinking. A clone on a Mac is covered in [`docs/MACOS.md`](docs/MACOS.md) too.
 
 ## What it does
 
@@ -61,6 +61,7 @@ Each library the Studio builds has an index depth, set on a scale in Settings, I
 | Text + OCR | Text in images and scanned PDF pages, read by tesseract. |
 | Meaning on documents | Search by meaning over the first four passages of each PDF, Office, text, Markdown and image file. The default for the main folder and the libraries the Studio builds, here or on a remote computer, computed last, after names and text are searchable. |
 | Meaning on all files | Search by meaning over up to twelve passages of every file with text. |
+| Meaning on whole files | Search by meaning over every passage of every file with text, so a question finds a passage deep in a long file. Takes longer the longer the files are. |
 
 Many folders (code, data, simulation output) need no more than Text. Settings, Indexing, Building also sets the speed of search by meaning: **Standard** embeds the first 256 tokens of each passage, and **Faster** the first 128, in well under half the time with slightly lower ranking. Embeddings come from all-MiniLM-L6-v2 through ONNX Runtime (int8), which the macOS app and the container carry; a clone gets it from `indexer/setup_gufi.sh`, or `python3 indexer/fetch_embed.py --deps indexer/.deps --model index/models/minilm-l6`. A build on a remote computer embeds with the same model, which the first build there sends with its packages for the Python there. An index connected as it is stays as it was built.
 

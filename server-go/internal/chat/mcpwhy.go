@@ -62,16 +62,52 @@ const (
 
 // The paste command's own words (bridgeFetchScript), short, since they
 // are in the line itself; the offer beside it says more (bridgeOfferT.
-// Reach). $2 is the platform host, $h the Studio's host, $x curl's exit
-// code, $c the HTTP status and $s the Studio's answer.
+// Reach). $2 is the platform host, $h the Studio's host, $cu the curl used,
+// $x curl's exit code and $s the HTTP status.
 const (
 	fetchNoSignIn = "pw here is missing or not signed in to ACTIVATE. $r"
 	fetchCase     = `127:*)w="curl is not installed here.";;` +
-		`35:*|5[134689]:*|6[046]:*|77:*|8[023]:*|9[01]:*)w="this machine cannot open a secure connection to $h (TLS, curl exit $x). Check: openssl s_client -connect $p";;` +
-		`0:40[13])w="ACTIVATE refused the pw sign-in here (HTTP $c). $r";;` +
+		`35:*|5[134689]:*|6[046]:*|77:*|8[023]:*|9[01]:*)w="this machine cannot open a secure connection to $h (TLS, curl exit $x).";;` +
+		`0:40[13])w="ACTIVATE refused the pw sign-in here (HTTP $s). $r";;` +
 		`0:409)w=$(cat "$f");;` +
-		`*)w="no answer from $h (curl exit $x, HTTP $c).";;`
+		`*)w="no answer from $h (curl exit $x, HTTP $s).";;`
 )
+
+// Which curl the Studio runs on a machine: /usr/bin/curl where it is there
+// and runnable, else the first on the PATH. A curl earlier on a person's
+// PATH (conda, an environment module, spack) often brings an older OpenSSL
+// and a CA bundle of its own without the site's roots, where the system's
+// curl reaches the Studio. Each script sets cu with pickCurl.
+const pickCurl = `cu=/usr/bin/curl;[ -x $cu ]||cu=curl`
+
+// curlTLS is the TLS library in curl's version line (curl -V's first),
+// such as OpenSSL/1.1.1k, as a grep that prints it.
+const curlTLS = `grep -oE "[A-Za-z-]*(SSL|TLS|NSS)/[^ ]+"|head -n1`
+
+// curlUsedSh is a shell function, cw, that prints which curl was used ($cu)
+// and its TLS library, and which other curl on the PATH was passed over,
+// or that there is no /usr/bin/curl: what a curl failure says after why.
+// It holds no ${...}, which pw code would read as its own.
+const curlUsedSh = `cw() { v=$("$cu" -V 2>/dev/null|head -n1|` + curlTLS + `); [ -n "$v" ] || v="its TLS library unknown"; q=$(command -v "$cu"); o=$(command -v curl); k=; if [ "$cu" = curl ]; then k=", as there is no /usr/bin/curl"; elif [ -n "$o" ] && [ "$o" != "$cu" ]; then k="; $o, first on the PATH, was passed over"; fi; printf 'The curl used: %s, %s%s.' "$q" "$v" "$k"; }`
+
+// curlUsed is cw's words, from what the reach probe printed: the curl it
+// used, its TLS library and the first curl on the PATH.
+func curlUsed(used, tls, onPath string) string {
+	if used == "" {
+		return ""
+	}
+	if tls == "" {
+		tls = "its TLS library unknown"
+	}
+	k := ""
+	switch {
+	case used != "/usr/bin/curl":
+		k = ", as there is no /usr/bin/curl"
+	case onPath != "" && onPath != used:
+		k = "; " + onPath + ", first on the PATH, was passed over"
+	}
+	return "The curl used: " + used + ", " + tls + k + "."
+}
 
 // curlWhy is what curl's exit code x, with its message msg, says of host
 // (host[:port]).

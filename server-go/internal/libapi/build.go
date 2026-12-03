@@ -467,10 +467,10 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if body.Has("meaning") && !index.IsMeaningLevel(body.Get("meaning")) {
-		return apierr.New(400, "meaning: off, documents or full")
+		return apierr.New(400, "meaning: off, documents, full or whole")
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
-		return apierr.New(400, "depth: names, text, ocr, meaning-documents or meaning-full")
+		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
 	for _, d := range c.Create {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -687,8 +687,9 @@ func subScan(sc index.Scan, rel string) index.Scan {
 type progressFn func(phase string, done int, current *string)
 
 // enrich reads the text and computes meaning over index, a tree of the
-// whole library (or of rel, or of its top folder's own files).
-func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, rel string, noRecurse, live bool, progress progressFn, s index.Settings) error {
+// whole library (or of rel, or of its top folder's own files); a sync
+// passes previous, the live index the tree replaces.
+func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previous, rel string, noRecurse, live bool, progress progressFn, s index.Settings) error {
 	if s.Depth == index.DepthNames {
 		return nil
 	}
@@ -700,7 +701,7 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, rel s
 	if rel != "" {
 		kbRoot, cache = filepath.Join(kbRoot, rel), filepath.Join(cache, rel)
 	}
-	if err := w.Text(kbRoot, indexTree, cache, noRecurse); err != nil {
+	if err := w.Text(kbRoot, indexTree, cache, previous, noRecurse); err != nil {
 		return err
 	}
 	if index.MeaningArgs(s.Meaning, s.MeaningSpeed) != nil && b.s.meaningModel() {
@@ -1009,7 +1010,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		}
 		replacing := exists(filepath.Join(tree, "db.db"))
 		if replacing {
-			if err := b.enrich(w, d, built, "", false, false, progress, s); err != nil {
+			if err := b.enrich(w, d, built, "", "", false, false, progress, s); err != nil {
 				return err
 			}
 		}
@@ -1030,7 +1031,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		index.RmTree(old)
 		index.RmTree(stage)
 		if !replacing {
-			if err := b.enrich(w, d, tree, "", false, true, progress, s); err != nil {
+			if err := b.enrich(w, d, tree, "", "", false, true, progress, s); err != nil {
 				return err
 			}
 		}
@@ -1045,6 +1046,9 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		}
 		b.settleDenied(id)
 		if err := b.saveState(id, stateOf(sc)); err != nil {
+			return err
+		}
+		if err := index.LoadCtimes(b.stateFile(id)).Save(sc, nil); err != nil {
 			return err
 		}
 		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s)); err != nil {
@@ -1114,7 +1118,7 @@ func (b *builds) indexSubtree(w *index.LibraryWork, d *libraries.Def, rel string
 	if err != nil {
 		return err
 	}
-	if err := b.enrich(w, d, built, rel, false, false, func(string, int, *string) {}, s); err != nil {
+	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, false, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
 	target := filepath.Join(d.IndexRoot, rel)
@@ -1127,21 +1131,26 @@ func (b *builds) indexSubtree(w *index.LibraryWork, d *libraries.Def, rel string
 	return os.Rename(built, target)
 }
 
-// indexTop indexes the top folder's own files: its db.db alone.
-func (b *builds) indexTop(w *index.LibraryWork, d *libraries.Def, s index.Settings) error {
-	stage := filepath.Join(d.Build.IndexDir, fmt.Sprintf(".inc-top-%d", time.Now().UnixMilli()))
+// indexAlone indexes one folder's own files again, "" for the top folder:
+// its db.db alone; the folders in it keep their indexes.
+func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, s index.Settings) error {
+	stage := filepath.Join(d.Build.IndexDir, fmt.Sprintf(".inc-alone-%d-%d", time.Now().UnixMilli(), rand.IntN(1_000_000)))
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return err
 	}
 	defer index.RmTree(stage)
-	built, err := w.Names(*d.SourceRoot, stage, true)
+	built, err := w.Names(filepath.Join(*d.SourceRoot, rel), stage, true)
 	if err != nil {
 		return err
 	}
-	if err := b.enrich(w, d, built, "", true, false, func(string, int, *string) {}, s); err != nil {
+	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, true, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
-	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(d.IndexRoot, "db.db"))
+	dest := filepath.Join(d.IndexRoot, rel)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
 }
 
 // pendingDepthChange is the depth change the library's next sync applies:
@@ -1170,7 +1179,7 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 		if err := w.Documents("", false); err != nil {
 			return err
 		}
-		if err := w.Text(*d.SourceRoot, d.IndexRoot, d.Build.CacheRoot, false); err != nil {
+		if err := w.Text(*d.SourceRoot, d.IndexRoot, d.Build.CacheRoot, "", false); err != nil {
 			return err
 		}
 	}
@@ -1208,6 +1217,8 @@ func (b *builds) sync(id string) ([]string, error) {
 	index.OpenIndex(d.IndexRoot, sc.Locked)
 	scan := stateOf(sc)
 	saved := b.loadState(id)
+	ct := index.LoadCtimes(b.stateFile(id))
+	moved := func(rel string) bool { return saved != nil && ct.Moved(sc, rel) }
 	before := scan.clone()
 	if saved != nil {
 		before = *saved
@@ -1224,10 +1235,10 @@ func (b *builds) sync(id string) ([]string, error) {
 	if saved == nil {
 		b.saveState(id, scan)
 	}
-	top := before.latest[""] < scan.latest[""]
+	top := before.latest[""] < scan.latest[""] || moved("")
 	var changed []string
 	for _, rel := range scan.order {
-		if rel != "" && before.latest[rel] < scan.latest[rel] {
+		if rel != "" && (before.latest[rel] < scan.latest[rel] || moved(rel)) {
 			changed = append(changed, rel)
 		}
 	}
@@ -1245,14 +1256,7 @@ func (b *builds) sync(id string) ([]string, error) {
 	}
 	slices.Sort(changed)
 	changed = slices.Compact(changed)
-	changed = slices.DeleteFunc(slices.Clone(changed), func(rel string) bool {
-		for _, o := range changed {
-			if o != rel && strings.HasPrefix(rel, o+"/") {
-				return true
-			}
-		}
-		return false
-	})
+	steps := index.SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(d.IndexRoot, rel, "db.db")) })
 	var removed []string
 	for _, rel := range before.order {
 		if rel == "" {
@@ -1261,33 +1265,41 @@ func (b *builds) sync(id string) ([]string, error) {
 		if _, in := scan.latest[rel]; in {
 			continue
 		}
-		inChanged := false
-		for _, k := range scan.order {
-			if strings.HasPrefix(rel, k+"/") && slices.Contains(changed, k) {
-				inChanged = true
-			}
-		}
+		// A folder indexed whole again drops what is gone below it.
+		inChanged := slices.ContainsFunc(steps, func(st index.SyncStep) bool { return !st.Alone && strings.HasPrefix(rel, st.Rel+"/") })
 		if !inChanged {
 			removed = append(removed, rel)
 		}
 	}
-	if !top && len(changed) == 0 && len(removed) == 0 && depth == nil && !tidy {
+	if !top && len(steps) == 0 && len(removed) == 0 && depth == nil && !tidy {
+		if !ct.Recorded() {
+			ct.Save(sc, nil)
+		}
 		b.settleDenied(id)
 		return []string{}, nil
 	}
 	done := []string{}
 	var failed []string
 	next := scan.clone()
+	kept := map[string]bool{}
 	w := b.work(d, 0, s)
 	for _, rel := range removed {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
 	}
-	for _, rel := range changed {
-		if err := b.indexSubtree(w, d, rel, sc, s); err != nil {
+	for _, st := range index.MergeSyncSteps(steps, sc) {
+		rel := st.Rel
+		var err error
+		if st.Alone {
+			err = b.indexAlone(w, d, rel, s)
+		} else {
+			err = b.indexSubtree(w, d, rel, sc, s)
+		}
+		if err != nil {
 			failed = append(failed, rel+": "+err.Error())
 			for _, k := range slices.Clone(next.order) {
-				if k == rel || strings.HasPrefix(k, rel+"/") {
+				if k == rel || (!st.Alone && strings.HasPrefix(k, rel+"/")) {
+					kept[k] = true
 					if v, had := before.latest[k]; had {
 						next.set(k, v)
 					} else {
@@ -1297,11 +1309,12 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 			continue
 		}
-		done = append(done, rel)
+		done = append(done, st.Covers...)
 	}
 	if top {
-		if err := b.indexTop(w, d, s); err != nil {
+		if err := b.indexAlone(w, d, "", s); err != nil {
 			failed = append(failed, "(top folder): "+err.Error())
+			kept[""] = true
 			if v, had := before.latest[""]; had {
 				next.set("", v)
 			} else {
@@ -1312,6 +1325,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		}
 	}
 	b.saveState(id, next)
+	ct.Save(sc, func(rel string) bool { return kept[rel] })
 	if depth != nil {
 		// Shown as updating while it runs; a failure keeps the old record, so
 		// the next sync tries again.

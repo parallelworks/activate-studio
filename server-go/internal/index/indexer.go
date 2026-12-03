@@ -129,6 +129,8 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// prunedAll is when a sync last pruned the whole caches.
+	prunedAll time.Time
 
 	changeMu sync.Mutex
 	onChange []func(rel string)
@@ -379,7 +381,7 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.seq++
 	phases := newPhases()
-	if kind == "delete" || kind == "move" {
+	if kind == "delete" || kind == "move" || kind == KindExtdb {
 		phases = []*Phase{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())

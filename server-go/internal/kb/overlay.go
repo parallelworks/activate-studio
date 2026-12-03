@@ -209,7 +209,11 @@ func (o *Overlay) Empty() bool {
 
 // AtPath is overlayAtPath: the entries whose file is at their recorded
 // path (same inode, same creation time).
-func (o *Overlay) AtPath() []OverlayEntry {
+func (o *Overlay) AtPath() []OverlayEntry { return o.atPaths(nil) }
+
+// atPaths is AtPath for the entries recorded at a path in want (all
+// entries when want is nil).
+func (o *Overlay) atPaths(want map[string]bool) []OverlayEntry {
 	o.mu.Lock()
 	type kv struct {
 		key string
@@ -217,7 +221,9 @@ func (o *Overlay) AtPath() []OverlayEntry {
 	}
 	var list []kv
 	for k, e := range o.load().Entries {
-		list = append(list, kv{k, *e})
+		if want == nil || want[e.Path] {
+			list = append(list, kv{k, *e})
+		}
 	}
 	o.mu.Unlock()
 	var out []OverlayEntry

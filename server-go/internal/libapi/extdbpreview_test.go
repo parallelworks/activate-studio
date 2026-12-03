@@ -168,8 +168,8 @@ func allMatch(names []string, re *regexp.Regexp) bool {
 // With the preview off, a bucket library's text is written as before it:
 // studio_XX_<uid>_<gid>.db shards, a spread tree under studio/, an empty
 // extra_info, no record. Turned on, its next listing moves that text to
-// GUFI's names and schema with nothing read again, and, with
-// EXTDB_VECTORS=1, its chunks get vectors; search finds it by its words,
+// GUFI's names and schema with nothing read again, and, unless
+// EXTDB_VECTORS=0, its chunks get vectors; search finds it by its words,
 // and by meaning where it has vectors. Turned off again, the library
 // stays in GUFI's format: a new object is read into it, and search goes
 // on finding everything; on again, the same.
@@ -182,10 +182,9 @@ func TestExtdbPreviewBucket(t *testing.T) {
 }
 
 func extdbPreviewBucket(t *testing.T, vectors bool) {
-	if vectors {
-		t.Setenv(ExtdbVectorsEnv, "1")
-	} else {
-		t.Setenv(ExtdbVectorsEnv, "")
+	unsetVectorsEnv(t)
+	if !vectors {
+		t.Setenv(ExtdbVectorsEnv, "0")
 	}
 	f := newBuildFixture(t)
 	kb.Register(f.mux, f.a)
@@ -489,5 +488,217 @@ func TestExtdbPreviewMainLibrary(t *testing.T) {
 	}
 	if got := f.hits("ibis", "kb"); !slices.Equal(got, []string{"notes/ibis.md"}) {
 		t.Fatalf("search on: %v", got)
+	}
+}
+
+// unsetVectorsEnv leaves EXTDB_VECTORS unset for a test, as a server
+// whose environment does not name it, and puts it back after.
+func unsetVectorsEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv(ExtdbVectorsEnv, "")
+	os.Unsetenv(ExtdbVectorsEnv)
+}
+
+// Vectors are written by default in GUFI's format; EXTDB_VECTORS=0 is the
+// way to leave them out, and any other value writes them.
+func TestExtVectorsDefault(t *testing.T) {
+	unsetVectorsEnv(t)
+	if !extVectors() {
+		t.Fatal("unset: no vectors")
+	}
+	for v, want := range map[string]bool{"0": false, "1": true, "": true} {
+		t.Setenv(ExtdbVectorsEnv, v)
+		if got := extVectors(); got != want {
+			t.Errorf("EXTDB_VECTORS=%q: %v", v, got)
+		}
+	}
+}
+
+// shardVectors is how many of an index tree's ext shards have an
+// ext_vectors table, as gufi_sqlite3 reads them.
+func shardVectors(t *testing.T, tree string) (with, all int) {
+	t.Helper()
+	filepath.WalkDir(tree, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !extName.MatchString(d.Name()) {
+			return nil
+		}
+		all++
+		out, _ := exec.Command(filepath.Join(testGufi, "gufi_sqlite3"), p, "SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors'").Output()
+		if strings.TrimSpace(string(out)) == "1" {
+			with++
+		}
+		return nil
+	})
+	return with, all
+}
+
+// waitExtWrite waits for a library's write in GUFI's format to end.
+func (f *buildFixture) waitExtWrite(id string) map[string]any {
+	f.t.Helper()
+	for i := 0; i < 300; i++ {
+		if st := f.extStatus(id); st["writing"] == false && st["format"] == "ext" {
+			return st
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	f.t.Fatal("the write did not end")
+	return nil
+}
+
+// A folder library converted without vectors (EXTDB_VECTORS=0, or a
+// Studio before vectors were on by default) gets the ones its index holds
+// at its next Write now, with no file read: the export passes by a file
+// only when the artifact holds as many vectors for it as its index.
+func TestExtdbPreviewFolderVectorsBackfill(t *testing.T) {
+	sqlite3 := filepath.Join(testGufi, "gufi_sqlite3")
+	if out, err := exec.Command(sqlite3, ":memory:", "SELECT vec_version();").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Skip("no gufi_sqlite3 with sqlite-vec")
+	}
+	unsetVectorsEnv(t)
+	t.Setenv(ExtdbVectorsEnv, "0")
+	f := newBuildFixture(t)
+	src := filepath.Join(f.dir, "papers")
+	put(t, filepath.Join(src, "a", "heron.md"), "# Heron\n\nnotes on the grey heron colony\n")
+	put(t, filepath.Join(src, "b.txt"), "quarterly figures for the kestrel survey")
+	code, b := f.call("POST", "/api/libraries/build", map[string]any{"sourceRoot": src, "indexRoot": filepath.Join(f.dir, "indexes", "papers"), "label": "Papers", "create": true})
+	if code != 200 {
+		t.Fatalf("build: %d %v", code, b)
+	}
+	id := b["library"].(map[string]any)["id"].(string)
+	f.waitReady(id)
+	tree := f.library(id)["indexRoot"].(string)
+	f.setPreview(true)
+	if code, b := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
+		t.Fatalf("write now: %d %v", code, b)
+	}
+	st := f.waitExtWrite(id)
+	if st["files"] != float64(2) || st["vectors"] != float64(0) || st["error"] != nil {
+		t.Fatalf("written without vectors: %v", st)
+	}
+
+	// The index's vectors for heron.md, as its embedder writes them: two
+	// passages in gchunks and their vectors in gvec.
+	var dir string
+	var ino int64
+	extdb.WalkIndex(tree, func(d string, files []extdb.IndexEntry) error {
+		for _, e := range files {
+			if e.Name == "heron.md" {
+				dir, ino = d, e.Inode
+			}
+		}
+		return nil
+	})
+	if ino == 0 {
+		t.Fatal("heron.md is not in the index")
+	}
+	vec := func(d int) string {
+		v := make([]string, 384)
+		for i := range v {
+			v[i] = "0"
+		}
+		v[d] = "1"
+		return "[" + strings.Join(v, ",") + "]"
+	}
+	in := strconv.FormatInt(ino, 10)
+	sqlText := strings.Join([]string{
+		"DROP TABLE IF EXISTS gchunks; DROP TABLE IF EXISTS gvec; DROP TABLE IF EXISTS gvecmodel;",
+		"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);",
+		"INSERT INTO gchunks VALUES (1, '" + in + "', 'heron.md', 0, 'Heron', 'h1'), (2, '" + in + "', 'heron.md', 1, 'notes on the grey heron colony', 'h2');",
+		"CREATE VIRTUAL TABLE gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384]);",
+		"INSERT INTO gvec VALUES (1, '" + vec(3) + "'), (2, '" + vec(7) + "');",
+		"CREATE TABLE gvecmodel (model TEXT); INSERT INTO gvecmodel VALUES ('minilm-l6-mean-int8');",
+	}, "\n")
+	if out, err := exec.Command(sqlite3, filepath.Join(tree, filepath.FromSlash(dir), "db.db"), sqlText).CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Fatalf("adding vectors to the index: %s %v", out, err)
+	}
+
+	// Vectors on, as by default: Write now puts heron.md again with its
+	// two vectors, and its shard has ext_vectors.
+	os.Unsetenv(ExtdbVectorsEnv)
+	if code, b := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
+		t.Fatalf("write now again: %d %v", code, b)
+	}
+	time.Sleep(300 * time.Millisecond)
+	st = f.waitExtWrite(id)
+	if st["files"] != float64(2) || st["vectors"] != float64(1) || st["error"] != nil {
+		t.Fatalf("written with vectors: %v", st)
+	}
+	if with, all := shardVectors(t, tree); with != 1 || all < 1 {
+		t.Fatalf("shards with ext_vectors: %d of %d", with, all)
+	}
+	art, _ := sql.Open("sqlite", "file:"+st["artifact"].(string)+"?mode=ro")
+	defer art.Close()
+	var n int
+	var model string
+	art.QueryRow("SELECT count(*), group_concat(DISTINCT vector_model_name) FROM studio_vectors").Scan(&n, &model)
+	if n != 2 || model != extdb.DefaultModelName {
+		t.Fatalf("the artifact's vectors: %d of %q", n, model)
+	}
+	// Nothing new: a third write puts nothing and keeps them.
+	f.call("POST", "/api/extdb/"+id+"/write", nil)
+	time.Sleep(300 * time.Millisecond)
+	if st = f.waitExtWrite(id); st["vectors"] != float64(1) {
+		t.Fatalf("written a third time: %v", st)
+	}
+}
+
+// A bucket library converted without vectors gets them at its next Write
+// now: its chunks are embedded from the text it already holds, with no
+// object read again, and search finds it by meaning.
+func TestExtdbPreviewBucketVectorsBackfill(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(testGufi, "gufi_trace2index")); err != nil {
+		t.Skip("GUFI has no gufi_trace2index")
+	}
+	unsetVectorsEnv(t)
+	t.Setenv(ExtdbVectorsEnv, "0")
+	f := newBuildFixture(t)
+	kb.Register(f.mux, f.a)
+	f.s.Engine.Embed = conceptEmbed{}
+	_, reads, clear := bucketRig(t, f)
+	code, b := f.call("POST", "/api/libraries/bucket", map[string]any{"location": "rclone:store", "path": "research", "every": 0})
+	if code != 200 {
+		t.Fatalf("add: %d %v", code, b)
+	}
+	id := b["library"].(map[string]any)["id"].(string)
+	f.waitText(id)
+	if code, b = f.call("PUT", "/api/libraries/"+id+"/bucket", map[string]any{"text": true}); code != 200 {
+		t.Fatalf("text on: %d %v", code, b)
+	}
+	f.waitText(id)
+	tree := f.library(id)["indexRoot"].(string)
+	f.setPreview(true)
+	f.call("POST", "/api/libraries/"+id+"/rebuild", nil)
+	f.waitText(id)
+	st := f.waitExtWrite(id)
+	if st["files"] != float64(2) || st["vectors"] != float64(0) {
+		t.Fatalf("converted without vectors: %v", st)
+	}
+	if with, all := shardVectors(t, tree); with != 0 || all == 0 {
+		t.Fatalf("shards with ext_vectors, EXTDB_VECTORS=0: %d of %d", with, all)
+	}
+	const meaning = "which notes are about primate studies"
+	if got := f.kinds(meaning, id); len(got) != 0 {
+		t.Fatalf("found by meaning with text alone: %v", got)
+	}
+
+	os.Unsetenv(ExtdbVectorsEnv)
+	clear()
+	if code, b := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
+		t.Fatalf("write now: %d %v", code, b)
+	}
+	time.Sleep(300 * time.Millisecond)
+	f.waitText(id)
+	st = f.waitExtWrite(id)
+	if st["vectors"] == float64(0) || st["error"] != nil {
+		t.Fatalf("written with vectors: %v", st)
+	}
+	if got := reads(); len(got) != 0 {
+		t.Fatalf("read again for its vectors: %v", got)
+	}
+	if with, all := shardVectors(t, tree); with == 0 || with != all {
+		t.Fatalf("shards with ext_vectors: %d of %d", with, all)
+	}
+	if ks := f.kinds(meaning, id)["projects/alpha/summary.txt"]; !slices.Contains(ks, "vector") {
+		t.Fatalf("search by meaning after the write: %v", f.kinds(meaning, id))
 	}
 }

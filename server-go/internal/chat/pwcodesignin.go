@@ -68,11 +68,15 @@ func (m *Module) machineSignIn(ctx context.Context, r *http.Request, cluster, na
 }
 
 // signInBefore is the check before a message goes to cluster: what is
-// kept, and a fresh look where what is kept says it would not go, so a
-// sign-in made at the machine's terminal is found by sending again.
+// kept, and a fresh look where what is kept says it would not go. A
+// message is never refused on a kept answer alone, so a sign-in made at
+// the machine's terminal is found by sending again, and one that only a
+// failed turn showed (a session holding an older sign-in than the machine
+// has now) does not stop a new session.
 func (m *Module) signInBefore(ctx context.Context, r *http.Request, cluster, name, id string) error {
+	asked := time.Now()
 	si := m.machineSignIn(ctx, r, cluster, name, false)
-	if si.Blocks() && time.Since(si.CheckedAt) > 5*time.Second {
+	if si.Blocks() && si.CheckedAt.Before(asked) {
 		si = m.machineSignIn(ctx, r, cluster, name, true)
 	}
 	if si.Blocks() {

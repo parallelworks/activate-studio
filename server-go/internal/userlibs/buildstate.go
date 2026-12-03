@@ -207,6 +207,9 @@ func buildGaps(m *jsonv.Object) []string {
 			out = append(out, plural(empty, "PDF")+" no text: "+why)
 		}
 	}
+	if g := extGap(m); g != "" {
+		out = append(out, g)
+	}
 	if strings.HasPrefix(depth, "meaning-") {
 		embed := jsonv.Obj(get(m, "embed"))
 		missing := orZero(get(m, "pdfWords")) - orZero(get(m, "pdfVectors"))
@@ -238,5 +241,5 @@ func buildGaps(m *jsonv.Object) []string {
 // phaseLabel is what a phase reads as, for the progress line.
 var phaseLabel = map[string]string{
 	"prepare": "Preparing", "index": "Indexing folders", "extract": "Extracting text",
-	"embed": "Computing search by meaning", "count": "Counting", "done": "Done",
+	"embed": "Computing search by meaning", "extdb": "Writing GUFI's format", "count": "Counting", "done": "Done",
 }

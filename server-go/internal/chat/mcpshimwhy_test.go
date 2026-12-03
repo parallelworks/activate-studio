@@ -97,6 +97,7 @@ func TestTheEntrySaysWhyTheStudioDidNotAnswer(t *testing.T) {
 // A message curl wrote with quotes, backslashes or control characters
 // still makes one line of JSON.
 func TestTheEntrysErrorIsAlwaysJSON(t *testing.T) {
+	noSystemCurl(t)
 	dir := t.TempDir()
 	curl := filepath.Join(dir, "curl")
 	os.WriteFile(curl, []byte("#!/bin/sh\nprintf 'curl: (28) \"odd\" \\\\ \\033[1mtext\\n\\tmore\\n' >&2\nprintf 000\nexit 28\n"), 0o755)

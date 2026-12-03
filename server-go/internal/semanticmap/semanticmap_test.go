@@ -427,3 +427,18 @@ func TestBuildRejectsZeroOptions(t *testing.T) {
 		t.Errorf("the floors: %v", err)
 	}
 }
+
+// An index given by a relative path is read like the same index given by
+// its absolute path.
+func TestIndexSourceReadsARelativePath(t *testing.T) {
+	tmp := t.TempDir()
+	writeIndex(t, filepath.Join(tmp, "index"), map[string]int{"a": 1, "b": 2}, 3)
+	abs := collect(t, IndexSource(filepath.Join(tmp, "index")))
+	if len(abs) != 6 {
+		t.Fatalf("absolute path: %d files", len(abs))
+	}
+	t.Chdir(tmp)
+	if rel := collect(t, IndexSource("index")); !reflect.DeepEqual(rel, abs) {
+		t.Fatalf("relative path: %d files, absolute %d", len(rel), len(abs))
+	}
+}

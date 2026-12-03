@@ -33,7 +33,9 @@ export interface PublicLibrary {
   addOnly?: boolean
   pinned: boolean
   source: boolean
-  caps: { index: boolean; fullText: boolean; vectors: boolean }
+  /** vectors is the Studio's own (gvec); extVectors, vectors in GUFI's
+   *  external databases (ext_vectors), which search by meaning reads too. */
+  caps: { index: boolean; fullText: boolean; vectors: boolean; extVectors?: boolean }
   /** The cluster a user's own library lives on. */
   site?: string | null
   /** The cluster a library in a folder on the Studio's own server is on,
@@ -72,11 +74,12 @@ export interface PublicLibrary {
   nameBase?: string
 }
 /** How much of a library search by meaning covers; follows the depth. */
-export type MeaningLevel = 'off' | 'documents' | 'full'
+export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
 /** How deep a library is indexed, each stop adding to the one before:
  *  names; the words inside files; text in images and scans (OCR); search by
- *  meaning over documents; and over every file with text. */
-export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full'
+ *  meaning over documents; over every file with text; and over every
+ *  passage of every file with text. */
+export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full' | 'meaning-whole'
 /** Settings' listing adds where each library points. */
 export interface SettingsLibrary extends PublicLibrary {
   indexRoot: string
@@ -1365,7 +1368,7 @@ export interface Job {
 
 export interface IndexJob {
   id: number
-  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move'
+  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move' | 'extdb'
   dir: string
   label?: string
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'

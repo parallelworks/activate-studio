@@ -28,6 +28,18 @@ type Caps struct {
 	// in GUFI's common schema (ext_vectors), which a search by meaning
 	// reads; Vectors is the Studio's own (gvec) alone.
 	ExtVectors bool `json:"extVectors,omitempty"`
+	// ExtText: they hold text in GUFI's common schema (ext_bm25, or the
+	// earlier ext_bm25_by_file); FullText counts it with the Studio's own
+	// words.
+	ExtText bool `json:"extText,omitempty"`
+	// ExtLegacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file), which a walk reads beside GUFI's.
+	ExtLegacy bool `json:"extLegacy,omitempty"`
+	// ExtTextOnly and ExtVectorsOnly: the whole tree was counted and no
+	// folder has the Studio's own table (words, gvec) beside them, so a
+	// search reads the external databases alone (Library.ExtText).
+	ExtTextOnly    bool `json:"extTextOnly,omitempty"`
+	ExtVectorsOnly bool `json:"extVectorsOnly,omitempty"`
 }
 
 // LocalBuild is an index the Studio builds of a folder on this computer.
@@ -294,6 +306,14 @@ type Library struct {
 	// VectorsUnknown: a library on another system whose vectors were never
 	// looked for; Caps.Vectors false then means unknown.
 	VectorsUnknown bool
+	// ExtText: an index that keeps its text in GUFI's common external
+	// databases alone, with no words table in any folder, and
+	// ExtVectorsOnly its vectors likewise, with no gvec: a walk reads the
+	// shards and sends nothing to the Studio's tables. Set for a library the
+	// Studio converted on another system (UserDef.Ext), and for any other
+	// index from what its probe found (Caps.ExtTextOnly, ExtVectorsOnly, or
+	// UserDef.ExtFound for one on another system).
+	ExtText, ExtVectorsOnly bool
 	// Site is the system a user's own library lives on.
 	Site        string
 	Format      *FormatRecord

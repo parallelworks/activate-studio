@@ -349,7 +349,7 @@ fields of the Add a library form for it:
 
 `label` is optional for every kind (the last part of the path otherwise),
 `mode` defaults to `connect`, and `depth` is one of the index depths
-(`names` to `meaning-full`). Paths are absolute or under `~`, which is
+(`names` to `meaning-whole`). Paths are absolute or under `~`, which is
 the importing person's home here, or their home on the remote system.
 `readThrough` is the host the files are read through (see "Reading
 originals through another host"): `destination`, `port`, `sshOptions`,
@@ -819,7 +819,7 @@ mode 0600 of the Studio's account), which search attaches as external
 databases. With the GUFI feature preview on (docs/EXTDB-PREVIEW.md), the
 next listing or pass moves that text to GUFI's common schema instead:
 `ext_ur.db` shards, a spread tree under `ext/`, every record's
-`extra_info` the bucket's fsid, and, with `EXTDB_VECTORS=1`, a vector per
+`extra_info` the bucket's fsid, and, unless `EXTDB_VECTORS=0`, a vector per
 chunk from the Studio's embedder in an `ext_vectors` table. Nothing is
 read again, and the library stays in that format if the preview is
 turned off. A new listing's index gets its shards from the spread

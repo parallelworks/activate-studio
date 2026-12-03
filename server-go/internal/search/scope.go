@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,7 +230,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
-	if refine == nil && len(libs) > 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	// The gufi_vt setting reads the Studio's own tables alone: a library
+	// with text or vectors in GUFI's external databases is searched by the
+	// walk, which reads them.
+	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool { return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors })
+	if refine == nil && len(libs) > 1 && !extOnly && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -258,7 +263,17 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// where a library's vectors are only in its external databases
 	// (ext_vectors), whose folders have no gvec to read.
 	ownVec := func(l libraries.Library) bool {
-		return !(l.Caps.ExtVectors && !l.Primary && e.Reg.Lacks(l, "vectors"))
+		return !l.ExtVectorsOnly && !(l.Caps.ExtVectors && !l.Primary && e.Reg.LacksOwnVectors(l))
+	}
+	// ownWords: likewise the Studio's own words table, except where a
+	// library's text is only in its external databases (ext_bm25).
+	ownWords := func(l libraries.Library) bool { return !l.ExtText }
+	// guard: a tree with external databases that is not known to have its
+	// text (or vectors) there alone may mix both formats from folder to
+	// folder: the walk reads the Studio's tables only in the folders that
+	// have them (WalkLimits.Guard).
+	guard := func(l libraries.Library) bool {
+		return (l.Caps.ExtText && !l.ExtText) || (l.Caps.ExtVectors && !l.ExtVectorsOnly)
 	}
 	external := ExternalPattern()
 	var vectors []gufi.QueryVector
@@ -271,13 +286,16 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			vectors = e.QueryVectors(ctx, phrase)
 		}
 	}
-	limitsFor := func(words, vec bool) gufi.WalkLimits {
+	// commonOnly: its external databases are in GUFI's common schema
+	// alone, so the walk sends nothing for the Studio's earlier one.
+	commonOnly := func(l libraries.Library) bool { return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy }
+	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
 			v = vecLimit
 		}
 		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external}
+			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -318,7 +336,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		key := "one\x00" + l.ID
 		if shared {
-			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v", host, words, vec, ownVec(l))
+			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v", host, words, vec, ownVec(l), ownWords(l), guard(l), commonOnly(l))
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
@@ -365,7 +383,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words, vec && ownVec(members[0])), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0]), members), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.
@@ -385,7 +403,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				}
 				// Meaning for a library whose walk could not carry it.
 				for _, l := range members {
-					if !wantVec(l) || l.Remote() {
+					// gvec only: none to read where the vectors are in
+					// external databases alone.
+					if !wantVec(l) || l.Remote() || !ownVec(l) {
 						continue
 					}
 					if vec {

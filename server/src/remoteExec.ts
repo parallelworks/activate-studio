@@ -49,9 +49,9 @@ const STDERR_TAIL = 4000
 // It runs on Linux and on macOS or BSD: base64 there has no -w (its output
 // is unwrapped here with tr), and older macOS decodes with -D only.
 // macOS also drops DYLD_* variables on the way into any system program,
-// so a GUFI tool there, which finds its libraries through
-// DYLD_LIBRARY_PATH, is started through env(1) with <prefix>/lib set, the
-// prefix being the one its own bin directory is in.
+// so a GUFI tool there is started through env(1) with <prefix>/lib (the
+// prefix its own bin directory is in) on DYLD_FALLBACK_LIBRARY_PATH:
+// DYLD_LIBRARY_PATH would make every start about 40 ms slower.
 // Requests reach the loop through a fifo. When the session ends, its input
 // closes: the reader stops the command that is running and the loop, so
 // nothing it started runs on after it. The reader is given the input on
@@ -70,7 +70,7 @@ const LOOP = [
   'while IFS= read -r line; do',
   '  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done',
   '  if [ "$os" = Darwin ]; then',
-  '    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac',
+  '    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac',
   '  fi',
   '  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"',
   `  printf '%s o%s e%s\\n' "$rc" "$(base64 <"$t/o" | tr -d '\\n')" "$(tail -c ${STDERR_TAIL} "$t/e" | base64 | tr -d '\\n')"`,

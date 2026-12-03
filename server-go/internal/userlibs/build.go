@@ -317,7 +317,7 @@ var absAny = regexp.MustCompile(`^/[^\x00-\x1f\x7f]*$`)
 // startRemote writes the build to the remote system and starts it there,
 // at its depth; what the embedding needs and the system does not have is
 // sent while the build runs.
-func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries.RemoteBuild, create bool) error {
+func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries.RemoteBuild, create bool, ext extRequest) error {
 	depth := b.Depth
 	level := libraries.MeaningArgs(libraries.MeaningOfDepth(depth), m.Settings.MeaningSpeed("kb"))
 	text := libraries.TextArgs(depth)
@@ -363,7 +363,7 @@ func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries
 	threads := strconv.Itoa(m.Pool.Threads(ctx, site, key))
 	r, err := m.Pool.Run(ctx, site, key, []string{"bash", "-c", buildStart, "_", b.ID, buildRun, when(sendTools, tools), when(onnx && send, version),
 		b.GufiBin, b.SourceRoot, b.IndexDir, threads, tools, deref(b.Model), createArg, strings.Join(level, " "),
-		strings.Join(text, " "), version, flag(reads), flag(embedding), depth}, 60*time.Second)
+		strings.Join(text, " "), version, flag(reads), flag(embedding), depth, ext.args()[0], ext.args()[1], ext.args()[2]}, 60*time.Second)
 	if err != nil {
 		return err
 	}
@@ -483,7 +483,7 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 			creating = true
 		}
 	}
-	if err := m.startRemote(ctx, r.host.Site, r.host.Key, build, creating); err != nil {
+	if err := m.startRemote(ctx, r.host.Site, r.host.Key, build, creating, m.extFor(nil)); err != nil {
 		return nil, 0, err
 	}
 	resource := r.conn.Site
@@ -535,8 +535,8 @@ func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libr
 			build.Model = &md
 		}
 	}
-	build.ID, build.StartedAt, build.Depth, build.Progress = newBuildID(d.ID), isoNow(), m.Settings.Depth(settingsKey(owner, d.ID)), preparing()
-	if err := m.startRemote(ctx, site, key, &build, false); err != nil {
+	build.ID, build.StartedAt, build.Depth, build.Progress, build.Convert = newBuildID(d.ID), isoNow(), m.Settings.Depth(settingsKey(owner, d.ID)), preparing(), false
+	if err := m.startRemote(ctx, site, key, &build, false, m.extFor(d)); err != nil {
 		return nil, err
 	}
 	// Who can write in the folder is read again: a chmod there turns the
@@ -573,6 +573,9 @@ func madeDepth(depth string, m *jsonv.Object) bool {
 func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus) bool {
 	b := *d.Build
 	b.Progress = nil
+	// A conversion (Write now) ends as the build it followed.
+	convert := b.Convert
+	b.Convert = false
 	mf := st.Manifest
 	index, isIndex := isStr(get(mf, "index"))
 	if !(st.State == "finished" && st.Exit != nil && *st.Exit == 0 && mf != nil && isIndex && absAny.MatchString(index)) {
@@ -588,6 +591,16 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 			msg = "the build wrote no index summary"
 		}
 		m.update(owner, d.ID, func(x *libraries.UserDef) {
+			if convert {
+				// The index there is as it was: the library stays ready in
+				// its format, and Feature previews says why.
+				x.State, x.Build = "ready", &b
+				if x.Ext == nil {
+					x.Ext = &libraries.RemoteExt{Format: "studio"}
+				}
+				x.Ext.Why = msg
+				return
+			}
 			x.State = "failed"
 			if deref(x.IndexRoot) != "" {
 				x.State = "ready"
@@ -614,6 +627,7 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		x.BuiltAt, x.Directories, x.Files = &builtAt, &dirs, &files
 		x.FullText, x.Vectors = ptr(get(mf, "fullText") == true), ptr(vectorsMade(mf))
 		x.Gaps = buildGaps(mf)
+		x.Ext = extOf(mf, x.Ext, b.IndexDir)
 		x.Build = &b
 		if b.Depth != "" && madeDepth(b.Depth, mf) {
 			x.BuiltDepth = ptr(b.Depth)

@@ -88,7 +88,71 @@ type UserDef struct {
 	// Before is the reason a library was read only before the write helper
 	// (v1.203.35); Load turns it into Loose.
 	Before *string `json:"readOnly,omitempty"`
+	// Ext is how a library the Studio built on another system keeps its
+	// text and vectors in GUFI's common external database schema
+	// (docs/EXTDB-PREVIEW.md), as its last build or conversion there left
+	// them; nil for one never written so.
+	Ext *RemoteExt `json:"ext,omitempty"`
+	// ExtFound is what the connection test found of GUFI's common external
+	// databases beside the db.db files of an index there (the shards
+	// gufi_query --external-copy attaches): nil where it found none, or the
+	// GUFI there cannot look (docs/EXTDB-PREVIEW.md, Indexes the Studio
+	// only reads).
+	ExtFound *ExtFound `json:"extFound,omitempty"`
 }
+
+// ExtFound counts, over a whole index, the folders whose external
+// databases hold text (ext_bm25) and vectors (ext_vectors) in GUFI's common
+// schema, and those with the Studio's own words and gvec tables.
+type ExtFound struct {
+	Text bool `json:"text"`
+	// Legacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file) too.
+	Legacy  bool  `json:"legacy,omitempty"`
+	Vectors bool  `json:"vectors"`
+	Words   int64 `json:"words"`
+	Gvec    int64 `json:"gvec"`
+}
+
+// TextOnly: its text is in the external databases alone; no folder has a
+// words table.
+func (f *ExtFound) TextOnly() bool { return f != nil && f.Text && f.Words == 0 }
+
+// VectorsOnly: its vectors likewise, with no gvec in any folder.
+func (f *ExtFound) VectorsOnly() bool { return f != nil && f.Vectors && f.Gvec == 0 }
+
+// RemoteExt is a library built on another system in GUFI's common external
+// database schema: its shards beside each db.db of its index there, and its
+// spread tree, artifact and record (extdb.json) in Dir on that system.
+type RemoteExt struct {
+	// Format is that of its index there now: "ext" with its text (and,
+	// unless VectorsKept, its vectors) in the shards alone and none of the
+	// Studio's tables for them in any db.db, "studio" with them there.
+	Format string `json:"format"`
+	// Converted: it was written in GUFI's format once, so each build there
+	// writes it so, also with the preview off.
+	Converted bool `json:"converted,omitempty"`
+	// VectorsKept: written without vectors (EXTDB_VECTORS=0), its vectors
+	// stay in the Studio's tables (gvec) beside text in the shards.
+	VectorsKept bool   `json:"vectorsKept,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	Fsid        string `json:"fsid,omitempty"`
+	WrittenAt   string `json:"writtenAt,omitempty"`
+	Files       int    `json:"files"`
+	Shards      int    `json:"shards"`
+	// Vectors counts the shards with ext_vectors, Chunks the vectors.
+	Vectors int `json:"vectors"`
+	Chunks  int `json:"chunks"`
+	// Why is why its last build or conversion kept the Studio's format,
+	// or what went wrong after the shards were written, in one line.
+	Why string `json:"why,omitempty"`
+}
+
+// ExtText: its index has no words table; its text is in the shards.
+func (e *RemoteExt) ExtText() bool { return e != nil && e.Format == "ext" }
+
+// ExtVectorsOnly: its vectors are in the shards alone (no gvec).
+func (e *RemoteExt) ExtVectorsOnly() bool { return e.ExtText() && !e.VectorsKept && e.Chunks > 0 }
 
 // migrate reads a definition an earlier version kept.
 func (d *UserDef) migrate() {
@@ -221,6 +285,9 @@ type RemoteBuild struct {
 	StartedAt  string         `json:"startedAt"`
 	Depth      string         `json:"depth,omitempty"`
 	Progress   *BuildProgress `json:"progress,omitempty"`
+	// Convert: this run writes the index there in GUFI's format in place
+	// (Write now in Feature previews), not a build.
+	Convert bool `json:"convert,omitempty"`
 }
 
 // IsSSH is transport ssh.

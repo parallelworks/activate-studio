@@ -78,7 +78,16 @@ func TestEnvFor(t *testing.T) {
 		}
 	}
 	mac := EnvFor(bin, base, nil, EnvOptions{GOOS: "darwin"})
-	if !slices.Contains(mac, "DYLD_LIBRARY_PATH="+filepath.Join(root, "lib")) || !slices.Contains(mac, "LD_LIBRARY_PATH=/opt/x") {
+	if !slices.Contains(mac, "DYLD_FALLBACK_LIBRARY_PATH="+filepath.Join(root, "lib")+":/usr/local/lib:/usr/lib") || !slices.Contains(mac, "LD_LIBRARY_PATH=/opt/x") {
+		t.Error(mac)
+	}
+	for _, kv := range mac {
+		if strings.HasPrefix(kv, "DYLD_LIBRARY_PATH=") {
+			t.Error("DYLD_LIBRARY_PATH slows every GUFI start on macOS:", kv)
+		}
+	}
+	mac = EnvFor(bin, append(base, "DYLD_FALLBACK_LIBRARY_PATH=/opt/y"), nil, EnvOptions{GOOS: "darwin"})
+	if !slices.Contains(mac, "DYLD_FALLBACK_LIBRARY_PATH="+filepath.Join(root, "lib")+":/opt/y") {
 		t.Error(mac)
 	}
 	plain := EnvFor(bin, base, nil, EnvOptions{NoLibraries: true})

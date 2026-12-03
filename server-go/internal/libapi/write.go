@@ -129,7 +129,7 @@ func (s *Service) setDepth(w http.ResponseWriter, r *http.Request) error {
 	}
 	depth := body.Get("depth")
 	if !index.IsDepth(depth) {
-		return apierr.New(400, "depth: names, text, ocr, meaning-documents or meaning-full")
+		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
 	id, key, err := s.builtLibrary(r)
 	if err != nil {
@@ -154,7 +154,7 @@ func (s *Service) setMeaning(w http.ResponseWriter, r *http.Request) error {
 	}
 	level := body.Get("level")
 	if !index.IsMeaningLevel(level) {
-		return apierr.New(400, "level: off, documents or full")
+		return apierr.New(400, "level: off, documents, full or whole")
 	}
 	id, key, err := s.builtLibrary(r)
 	if err != nil {

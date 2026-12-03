@@ -206,6 +206,10 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 				FullText any   `json:"fullText"`
 				Vectors  any   `json:"vectors"`
 				ExtVec   any   `json:"extVectors"`
+				ExtText  any   `json:"extText"`
+				Legacy   any   `json:"extLegacy"`
+				TextOnly any   `json:"extTextOnly"`
+				VecOnly  any   `json:"extVectorsOnly"`
 			} `json:"caps"`
 			ProbedAt any           `json:"probedAt"`
 			Stale    any           `json:"stale"`
@@ -216,7 +220,8 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 		if json.Unmarshal(raw.vals[root], &rec) != nil || rec.Caps == nil || rec.Caps.Index == nil {
 			continue
 		}
-		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec)},
+		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec),
+			ExtText: jsTruthy(rec.Caps.ExtText), ExtLegacy: jsTruthy(rec.Caps.Legacy), ExtTextOnly: jsTruthy(rec.Caps.TextOnly), ExtVectorsOnly: jsTruthy(rec.Caps.VecOnly)},
 			ProbedAt: jsString(rec.ProbedAt), Stale: jsTruthy(rec.Stale), Format: validFormat(rec.Format)}
 		if jsTruthy(rec.Error) {
 			k.Error = jsString(rec.Error)
@@ -325,7 +330,8 @@ func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 func (r *Registry) Lacks(l Library, what string) bool {
 	has := l.Caps.FullText
 	if what == "vectors" {
-		has = l.Caps.Vectors
+		// Vectors in its external databases (ext_vectors) are searched too.
+		has = l.Caps.Vectors || l.Caps.ExtVectors
 	}
 	if has {
 		return false
@@ -338,9 +344,25 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if what == "vectors" {
-		return !k.Caps.Vectors
+		return !k.Caps.Vectors && !k.Caps.ExtVectors
 	}
 	return !k.Caps.FullText
+}
+
+// LacksOwnVectors says whether a library is known to have none of the
+// Studio's own vectors (gvec), wherever else it may have some.
+func (r *Registry) LacksOwnVectors(l Library) bool {
+	if l.Caps.Vectors {
+		return false
+	}
+	if l.Remote() {
+		return !l.VectorsUnknown
+	}
+	k := r.Known(l.IndexRoot)
+	if k == nil || k.ExactAt == "" || k.Stale {
+		return false
+	}
+	return !k.Caps.Vectors
 }
 
 // capsOf is the capabilities a listing shows: a fresh probe, else the
@@ -436,23 +458,24 @@ func sampleDbs(root string, max int) []string {
 }
 
 var extTextRe = regexp.MustCompile(`\bext_bm25(_by_file)?\b`)
+var extLegacyRe = regexp.MustCompile(`\bext_bm25_by_file\b`)
 var extVecRe = regexp.MustCompile(`\bext_vectors\b`)
 
 // externalTables says whether an external database beside db (a db.db),
 // one a search walk attaches (gufi.ExternalPattern), holds text a search
-// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file)
-// and vectors (ext_vectors). The first such file in the folder is looked
-// at.
-func (r *Registry) externalTables(ctx context.Context, db string) (text, vectors bool) {
+// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file,
+// legacy) and vectors (ext_vectors). The first such file in the folder is
+// looked at.
+func (r *Registry) externalTables(ctx context.Context, db string) (text, legacy, vectors bool) {
 	ext := externalBeside(filepath.Dir(db))
 	if ext == "" {
-		return false, false
+		return false, false, false
 	}
 	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
-	return extTextRe.MatchString(out), extVecRe.MatchString(out)
+	return extTextRe.MatchString(out), extLegacyRe.MatchString(out), extVecRe.MatchString(out)
 }
 
 // externalBeside is the first file in dir, other than db.db, whose name
@@ -585,6 +608,8 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 	r.mu.Lock()
 	was, hadWas := r.knownLocked()[a]
 	r.mu.Unlock()
+	// words and gvec: a sampled folder has the Studio's own table.
+	words, gvec := false, false
 	if exists(filepath.Join(a, "db.db")) {
 		caps.Index = true
 		if r.gufiInstalled() {
@@ -599,22 +624,26 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					}
 					continue
 				}
-				if wordsRe.MatchString(out) {
-					caps.FullText = true
-				}
-				if !caps.FullText || !caps.ExtVectors {
-					text, vecs := r.externalTables(ctx, db)
-					caps.FullText = caps.FullText || text
+				words = words || wordsRe.MatchString(out)
+				gvec = gvec || gvecRe.MatchString(out)
+				if !caps.ExtText || !caps.ExtVectors || !caps.ExtLegacy {
+					text, legacy, vecs := r.externalTables(ctx, db)
+					caps.ExtText = caps.ExtText || text
+					caps.ExtLegacy = caps.ExtLegacy || legacy
 					caps.ExtVectors = caps.ExtVectors || vecs
 				}
-				if gvecRe.MatchString(out) {
-					caps.Vectors = true
-				}
-				if caps.FullText && caps.Vectors {
+				caps.FullText = words || caps.ExtText
+				caps.Vectors = gvec
+				if words && gvec {
 					break
 				}
 			}
-			if caps.FullText && caps.Vectors {
+			// Exact from the sample alone only where it found the Studio's
+			// own tables both: text or vectors that were seen only in
+			// external databases are counted over the whole tree, which
+			// says whether any folder has words or gvec (ExtTextOnly,
+			// ExtVectorsOnly).
+			if words && gvec {
 				exactAt = nowISO()
 			} else if !(tried > 0 && failed == tried) {
 				recent := false
@@ -627,6 +656,10 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					caps.FullText = caps.FullText || was.Caps.FullText
 					caps.Vectors = caps.Vectors || was.Caps.Vectors
 					caps.ExtVectors = caps.ExtVectors || was.Caps.ExtVectors
+					caps.ExtText = caps.ExtText || was.Caps.ExtText
+					caps.ExtLegacy = caps.ExtLegacy || was.Caps.ExtLegacy
+					caps.ExtTextOnly = was.Caps.ExtTextOnly && !words && caps.ExtText
+					caps.ExtVectorsOnly = was.Caps.ExtVectorsOnly && !gvec && caps.ExtVectors
 					exactAt = was.ExactAt
 				} else {
 					count = true
@@ -700,6 +733,10 @@ func (r *Registry) countInBackgroundLocked(a string) {
 		}
 		cur.Caps.FullText = cur.Caps.FullText || w > 0
 		cur.Caps.Vectors = cur.Caps.Vectors || v > 0
+		// No folder has words (gvec) beside text (vectors) in external
+		// databases: they are read from there alone.
+		cur.Caps.ExtTextOnly = cur.Caps.ExtText && w == 0
+		cur.Caps.ExtVectorsOnly = cur.Caps.ExtVectors && v == 0
 		cur.ExactAt = nowISO()
 		r.setKnownLocked(a, cur)
 		r.saveKnownLocked()
@@ -808,7 +845,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		c = Caps{}
 	}
 	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
-		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a)}
+		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
+		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -825,6 +863,7 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	l := Library{ID: d.ID, Label: d.Label, IndexRoot: a, Build: d.Build, Pinned: pinned,
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
 		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
+	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -876,6 +915,18 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		}
 		if d.Vectors == nil && d.Build == nil {
 			l.VectorsUnknown = true
+		}
+		if d.Ext.ExtText() {
+			l.ExtText, l.ExtVectorsOnly = true, d.Ext.ExtVectorsOnly()
+			l.Caps.ExtVectors = l.ExtVectorsOnly
+			l.Caps.ExtText, l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = true, true, l.ExtVectorsOnly
+		} else if f := d.ExtFound; f != nil {
+			// An index there in GUFI's format that the Studio did not write:
+			// what its connection test found.
+			l.Caps.ExtText, l.Caps.ExtVectors, l.Caps.ExtLegacy = f.Text, f.Vectors, f.Legacy
+			l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = f.TextOnly(), f.VectorsOnly()
+			l.Caps.FullText = l.Caps.FullText || f.Text
+			l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
 		}
 		// A person's space is theirs to write in, and so are a folder shared
 		// with them for writing and a library they built on one of their

@@ -65,9 +65,13 @@ func curlOnly(t *testing.T) string {
 // The paste command says in plain words why it could not fetch the setup:
 // pw not signed in (with the platform host to sign in to), no curl, a
 // machine that cannot open a secure connection to the Studio's host (with
-// the openssl check to run), and what the Studio and ACTIVATE answered.
+// the curl used and its TLS library), and what the Studio and ACTIVATE
+// answered.
 func TestThePasteCommandSaysWhyItFailed(t *testing.T) {
 	path := curlOnly(t)
+	// The curl on the PATH (no system curl), so "no curl" can be.
+	noSystemCurl(t)
+	pathCurl, _ := exec.LookPath("curl")
 	status := func(code int, body string) string {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
@@ -86,9 +90,9 @@ func TestThePasteCommandSaysWhyItFailed(t *testing.T) {
 	}{
 		{"not signed in", status(200, "echo ran"), "", path, nil, []string{"studio: pw here is missing or not signed in to ACTIVATE. Run pw auth platform.example, then this again."}},
 		{"no curl", status(200, "echo ran"), "tok", t.TempDir() + ":/bin-none", nil, []string{"studio: curl is not installed here."}},
-		{"client certificate (TLS 1.2)", tls12 + "/api/mcp", "tok", path, []string{"CURL_CA_BUNDLE=" + ca12}, []string{"studio: this machine cannot open a secure connection to " + host12 + " (TLS, curl exit 35)", "openssl s_client -connect " + host12}},
+		{"client certificate (TLS 1.2)", tls12 + "/api/mcp", "tok", path, []string{"CURL_CA_BUNDLE=" + ca12}, []string{"studio: this machine cannot open a secure connection to " + host12 + " (TLS, curl exit 35). Used " + pathCurl + ", ", "SSL/", ", no /nonexistent/usr/bin/curl."}}, // (the test's stand-in for /usr/bin/curl)
 		{"client certificate (TLS 1.3)", tls13 + "/api/mcp", "tok", path, []string{"CURL_CA_BUNDLE=" + ca13}, []string{"cannot open a secure connection", "(TLS, curl exit 56)"}},
-		{"untrusted certificate", tls12 + "/api/mcp", "tok", path, nil, []string{"cannot open a secure connection", "(TLS, curl exit ", "openssl s_client"}},
+		{"untrusted certificate", tls12 + "/api/mcp", "tok", path, nil, []string{"cannot open a secure connection", "(TLS, curl exit ", "Used " + pathCurl + ", "}},
 		// (curl says 60 or 35 by its version and TLS library; both are TLS.)
 		{"401", status(401, "{}"), "tok", path, nil, []string{"studio: ACTIVATE refused the pw sign-in here (HTTP 401). Run pw auth platform.example, then this again."}},
 		{"403", status(403, "{}"), "tok", path, nil, []string{"(HTTP 403)"}},

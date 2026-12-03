@@ -229,6 +229,12 @@ func TestHelperStdioDaemon(t *testing.T) {
 			status(w, 2)
 		case "/v1/die":
 			os.Exit(3)
+		case "/v1/bye":
+			// pw code daemon stop: the proxy answers, then exits.
+			go func() { time.Sleep(100 * time.Millisecond); os.Exit(0) }()
+			status(w, 2)
+		case "/v1/sessions":
+			send(w, 201, map[string]string{"id": "s-1"})
 		default:
 			send(w, 404, map[string]string{"detail": "no route"})
 		}
@@ -287,7 +293,8 @@ func TestBridgeOneConnectionPerKeyAndMachine(t *testing.T) {
 		t.Fatal("reopened")
 	}
 	b, _ = os.ReadFile(calls)
-	if n := len(strings.Split(strings.TrimSpace(string(b)), "\n")); n != 2 {
+	// The GET was read once more on a fresh bridge, which died too.
+	if n := len(strings.Split(strings.TrimSpace(string(b)), "\n")); n != 3 {
 		t.Fatal(n)
 	}
 	// Idle bridges are swept.
@@ -305,5 +312,55 @@ func TestBridgeThatNeverConnects(t *testing.T) {
 	_, err := s.Remote("cl", "k").Call(context.Background(), "GET", "/v1/status", nil, 0)
 	if err == nil || err.Error() != "cl: ssh: connect to host: Connection refused" {
 		t.Fatal(err)
+	}
+}
+
+// TestBridgeAfterDaemonStop is issue #1053: after pw code daemon stop the
+// kept proxy has exited, and the next request goes on a fresh one, sent
+// once, whatever its method.
+func TestBridgeAfterDaemonStop(t *testing.T) {
+	dir := t.TempDir()
+	cli, calls, log := bridgeCLI(t, dir)
+	s := New(newPlatform(t, map[string]string{"PW_CLI": cli}))
+	defer s.CloseBridges()
+	ctx := context.Background()
+	c := s.Remote("cluster-a", "k")
+	spawned := func() int {
+		b, _ := os.ReadFile(calls)
+		return len(strings.Split(strings.TrimSpace(string(b)), "\n"))
+	}
+	sent := func(what string) int {
+		d, _ := os.ReadFile(log)
+		return strings.Count(string(d), what)
+	}
+	if _, err := c.Call(ctx, "GET", "/v1/bye", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	v, err := c.Call(ctx, "POST", "/v1/sessions", map[string]string{"model": "m"}, 0)
+	if err != nil || jsonv.String(jsonv.Path(v, "id")) != "s-1" {
+		t.Fatal(v, err)
+	}
+	if spawned() != 2 || sent("POST /v1/sessions") != 1 {
+		t.Fatal(spawned(), sent("POST /v1/sessions"))
+	}
+	// A request that reached the daemon, which then died: a POST is not
+	// sent again, as it may have taken effect.
+	if _, err := c.Call(ctx, "POST", "/v1/die", nil, 0); err == nil {
+		t.Fatal("answered")
+	}
+	if sent("POST /v1/die") != 1 || spawned() != 2 {
+		t.Fatal(sent("POST /v1/die"), spawned())
+	}
+	// A GET that got no byte of an answer on a kept connection is read
+	// once more, and fails if the fresh one fails too.
+	if s.Status(ctx, c) == nil {
+		t.Fatal("reopened")
+	}
+	if _, err := c.Call(ctx, "GET", "/v1/die", nil, 0); err == nil {
+		t.Fatal("answered")
+	}
+	if sent("GET /v1/die") != 2 {
+		t.Fatal(sent("GET /v1/die"))
 	}
 }

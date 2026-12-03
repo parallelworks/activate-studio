@@ -17,6 +17,9 @@ on:
       - server-go/internal/remote/**
       - server-go/internal/libraries/**
       - server-go/internal/userlibs/**
+      - server-go/internal/extdb/**
+      - server-go/internal/remotepass/**
+      - server-go/cmd/studio-remote/**
       - server-go/internal/pwstand/**
       - server-go/cmd/pw-stand/**
       - testdata/multiuser-bed/**
@@ -97,6 +100,7 @@ jobs:
       - name: the server and web app from this tree
         run: |
           (cd server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/studio-server" ./cmd/studio-server)
+          (cd server-go && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/remote/linux-amd64/" ./cmd/studio-remote ./cmd/studio-write)
           pnpm install --frozen-lockfile --filter @activate-studio/web...
           pnpm --filter @activate-studio/web build
       # The walk's Playwright, from its own lockfile, installed outside the
@@ -124,7 +128,7 @@ jobs:
           PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
           WALK_OUT: ${{ runner.temp }}/shots
           RESULTS: ${{ runner.temp }}/results.json
-        run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
+        run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist REMOTE="$RUNNER_TEMP/remote" testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
       - name: summary
         if: always()
         env:
