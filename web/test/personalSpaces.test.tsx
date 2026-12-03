@@ -514,3 +514,31 @@ describe('Add a library, once a kept ACTIVATE sign-in stopped working', () => {
     expect(screen.queryByText('Sign in with ACTIVATE to use this')).toBeNull()
   })
 })
+
+describe('My library on a cloud cluster', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('starts on storage attached to the cluster, and says what becomes of home when a folder there is chosen', async () => {
+    const cloud = { cluster: 'cluster-a', cloud: true, type: 'aws-slurm', home: '/home/ada', homeShared: false,
+      storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }], suggested: '/shared/ada/studio' }
+    const calls = stub((m, u) => {
+      if (u.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Shared library', signIn: true, libraries: [] })
+      if (u === '/api/user-libraries/space' && m === 'GET') return json(STATUS)
+      if (u.startsWith('/api/user-libraries/cloud-home')) return json(cloud)
+      if (u === '/api/user-libraries/space/test') return json({ ...PASSED, create: [] })
+      if (u === '/api/user-libraries/space' && m === 'POST') return json({ id: 'space-studio', label: 'My library', state: 'building' })
+    })
+    render(<AddLibrary options={{ buildHere: false, ssh: false, pw: false, workflow: false, space: true, home: 'cluster-a' }} onAdded={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
+    await chooseHome()
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
+    expect(calls.some(c => c.url === '/api/user-libraries/cloud-home?cluster=cluster-a')).toBe(true)
+    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+    // Home stays allowed, with what becomes of it, and the way back.
+    await chooseFolder('~/studio')
+    const note = (await screen.findByText('Under home on a cloud cluster')).closest('[role]') ?? document.body
+    expect(note.textContent).toMatch(/cluster-a is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. \/shared\/ada\/studio is on storage attached to the cluster/)
+    fireEvent.click(screen.getByRole('button', { name: 'Use /shared/ada/studio' }))
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
+    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+  })
+})

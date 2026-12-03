@@ -25,6 +25,7 @@ import { SystemChip } from './SystemChip'
 import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName, type AddOptions, type PwBuckets, type Target } from './addLibraryTarget'
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
+import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHome } from '../cloudHome'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -314,6 +315,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
     return () => { live = false }
   }, [asksStatus, statusRound])
   const signedIn = () => { setError(''); setStatusRound(n => n + 1); onSignedIn() }
+  // On a cloud cluster home is deleted with the cluster: a folder on storage
+  // attached to it is offered first for My library, and home is noted.
+  const cloud = useCloudHome(cluster && !connect ? cluster : null)
+  const onStorage = cloud?.cloud && !cloud.homeShared ? cloud.suggested ?? '' : ''
 
   const [typedFolder, setFolder] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY)
@@ -336,7 +341,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   // My library is offered for a folder only the viewer sees, where people
   // sign in, and is chosen to begin with for someone who has none.
   const mine = signIn && !!cluster && !connect && (myPicked ?? (!!status?.available && !status.spaces.length))
-  const folder = (typedFolder ?? (mine && who === 'me' ? status?.suggested ?? '' : '')).trim()
+  const folder = (typedFolder ?? (mine && who === 'me' ? onStorage || (status?.suggested ?? '') : '')).trim()
   const sshOptions = ssh ? form.sshOptions.trim() : ''
   const sshProblem = sshOptions ? sshOptionsProblem(sshOptions) : null
   const trimmed = { indexRoot: form.indexRoot.trim(), sourceRoot: form.sourceRoot.trim(), gufiBin: form.gufiBin.trim(), id: form.id.trim() }
@@ -506,6 +511,14 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
       {checks && (
         <FolderCheckCard path={folder} place={place} facts={facts} counting={counted.busy} isNew={isNew} busy={check.busy} blocked={blocked}
           warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
+      )}
+      {cloud && underCloudHome(cloud, folder) && (
+        <Callout tone="info" size="sm" title="Under home on a cloud cluster">
+          {cloudHomeFate(cloud.cluster)}{mine && onStorage
+            ? <> {onStorage} is on storage attached to the cluster.{' '}
+              <Button size="sm" variant="outline" onClick={() => choose(onStorage)}>Use {onStorage}</Button></>
+            : ` ${attachedStorage(cloud) || 'To keep files past that, attach storage to the cluster on the platform.'}`}
+        </Callout>
       )}
       {refused && status?.signInOffered && <PlatformSignInPanel onChanged={() => { check.again(); signedIn() }} />}
       {target && !naming && !gone && (folder || ssh) && (

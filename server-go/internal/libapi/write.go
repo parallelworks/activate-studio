@@ -11,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
 // The write routes of routes.ts's libraries section: adding an index the
@@ -53,7 +54,8 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	if s.authEnabled(r) {
 		// A person removes their own bucket library; the rest here is the
-		// deployment's.
+		// deployment's, which its administrators remove (those it names in
+		// STUDIO_LIBRARIES only there).
 		if d, err := s.ownBucket(r); err == nil {
 			if err := s.Reg.RemoveOwned(d.Owner, d.ID); err != nil {
 				return err
@@ -61,7 +63,12 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 			apierr.JSON(w, 200, map[string]bool{"ok": true})
 			return nil
 		}
-		return apierr.New(403, "%s", deploymentLibraries)
+		if why := s.removeWhy(r); why != "" {
+			return apierr.New(403, "%s", why)
+		}
+		if s.otherSite(r) {
+			return apierr.New(403, "A page of another site cannot remove a library."+sessions.OtherSiteRemedy)
+		}
 	}
 	if d := s.Reg.AddedDef(id); d != nil && d.Bucket != nil && s.otherSite(r) {
 		return otherSiteRefused()
@@ -71,6 +78,20 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	apierr.JSON(w, 200, map[string]bool{"ok": true})
 	return nil
+}
+
+// removeOthers is why a signed-in person who does not administer the
+// Studio cannot remove one of the deployment's libraries.
+const removeOthers = "On a Studio with sign-in, the deployment's libraries are removed by its administrators. You can remove your own libraries."
+
+// removeWhy is why the person in r may not remove one of the deployment's
+// libraries on a Studio with sign-in, "" for an administrator (the
+// registry refuses the main library and those STUDIO_LIBRARIES names).
+func (s *Service) removeWhy(r *http.Request) string {
+	if ok, _ := mainlib.Request(s.a, r); !ok {
+		return removeOthers
+	}
+	return ""
 }
 
 // builtLibrary is a library the Studio builds, by the route's id: 404 for

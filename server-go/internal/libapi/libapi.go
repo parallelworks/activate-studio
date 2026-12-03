@@ -342,8 +342,15 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 		s.Reg.NamesFor(libs, viewer)
 	}
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
+	auth := s.authEnabled(r)
 	for _, l := range libs {
-		out = append(out, s.Reg.SettingsView(s.forRequest(r, l)))
+		v := s.Reg.SettingsView(s.forRequest(r, l))
+		// Where people sign in, the deployment's libraries are removed by
+		// its administrators.
+		if auth && !l.Primary && !l.Pinned {
+			v.RemoveWhy = s.removeWhy(r)
+		}
+		out = append(out, v)
 	}
 	// A person's own bucket libraries, where people sign in; those that
 	// waited for them are listed now.

@@ -515,6 +515,10 @@ type SettingsLibrary struct {
 	Build       *PublicBuild           `json:"build,omitempty"`
 	CopyOf      *PublicCopyOf          `json:"copyOf,omitempty"`
 	Bucket      *PublicBucket          `json:"bucket,omitempty"`
+	// RemoveWhy is why the viewer may not remove it: one of the
+	// deployment's libraries on a Studio with sign-in, for a person who
+	// does not administer it.
+	RemoveWhy string `json:"removeWhy,omitempty"`
 }
 
 // PublicCopyOf is what Settings shows of a copy library: where its files
