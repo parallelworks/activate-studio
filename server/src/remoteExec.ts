@@ -67,6 +67,8 @@ const LOOP = [
   '  (while IFS= read -r l; do printf \'%s\\n\' "$l"; done; p=$(cat "$t/p" 2>/dev/null); [ -z "$p" ] || kill "$p" 2>/dev/null; kill $$ 2>/dev/null; rm -rf "$t") <&3 >"$t/q" &',
   '  exec 3<&- <"$t/q"',
   'fi',
+  // Said once the loop runs, before any request (the Go server waits for it).
+  'echo studio-loop-ready',
   'while IFS= read -r line; do',
   '  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done',
   '  if [ "$os" = Darwin ]; then',

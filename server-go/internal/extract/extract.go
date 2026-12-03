@@ -154,6 +154,14 @@ type Options struct {
 	Tools *Tools
 	// Log receives one line per problem worth reporting.
 	Log func(string)
+	// Download reads files that are online only (a cloud storage
+	// provider's placeholders, package dataless), which downloads them.
+	// Off, they are passed by and counted (Summary.OnlineOnly).
+	Download bool
+	// Stage copies each document to read to a temporary file of this
+	// computer first, by one sequential read, and reads the copy: for a
+	// folder on a network share (stage.go).
+	Stage bool
 }
 
 // Extractor reads documents. It is safe for concurrent use.

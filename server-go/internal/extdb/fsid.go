@@ -1,26 +1,23 @@
 package extdb
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
 )
 
 // FsidEnv names the site's file system id for the files of this
 // computer's file systems, as the site writes it in extra_info.
 const FsidEnv = "STUDIO_FSID"
 
-// Mount is one mounted file system: where it is mounted, what is mounted
-// there (a device, a volume or a remote) and its type (ext4, nfs4, lustre).
-type Mount struct {
-	Point, Source, Type string
-}
+// Mount is one mounted file system (package mounts).
+type Mount = mounts.Mount
 
 // mountOf is the mount that holds an absolute path, with false where it
-// cannot be told: from /proc/self/mountinfo on Linux, statfs on macOS
-// (fsid_darwin.go). Tests replace it.
-var mountOf = systemMountOf
+// cannot be told (mounts.Lookup). Tests replace it.
+var mountOf = mounts.Lookup
 
 // Fsid is the extra_info of the files at path: the site's id where it set
 // one (FsidEnv); for a file system many computers mount (NFS, Lustre,
@@ -96,72 +93,8 @@ func mountAt(path string) Mount {
 	return Mount{Point: "/"}
 }
 
-// longestMount is the mount of a table whose point holds abs, the longest
-// such point winning.
-func longestMount(abs string, table []Mount) (Mount, bool) {
-	var best Mount
-	found := false
-	for _, m := range table {
-		mp := m.Point
-		if (abs == mp || mp == "/" || strings.HasPrefix(abs, strings.TrimSuffix(mp, "/")+"/")) && (!found || len(mp) > len(best.Point)) {
-			best, found = m, true
-		}
-	}
-	return best, found
-}
-
-// mountInfo reads a /proc/self/mountinfo table.
-func mountInfo(file string) []Mount {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var out []Mount
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		// id parent major:minor root mountpoint options [optional...] - fstype source superoptions
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 5 {
-			continue
-		}
-		m := Mount{Point: unescapeMount(fields[4])}
-		for i, f := range fields {
-			if f == "-" && i+2 < len(fields) {
-				m.Type, m.Source = fields[i+1], unescapeMount(fields[i+2])
-				break
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-// unescapeMount undoes mountinfo's octal escapes (\040 for a space).
-func unescapeMount(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+3 < len(s) {
-			n := 0
-			ok := true
-			for _, c := range s[i+1 : i+4] {
-				if c < '0' || c > '7' {
-					ok = false
-					break
-				}
-				n = n*8 + int(c-'0')
-			}
-			if ok {
-				b.WriteByte(byte(n))
-				i += 3
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
+// longestMount, mountInfo and unescapeMount are the mounts package's,
+// under the names this package's tests use.
+func longestMount(abs string, table []Mount) (Mount, bool) { return mounts.Longest(abs, table) }
+func mountInfo(file string) []Mount                        { return mounts.Table(file) }
+func unescapeMount(s string) string                        { return mounts.Unescape(s) }

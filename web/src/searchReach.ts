@@ -3,8 +3,9 @@ import { ALL_LIBRARIES } from './components/LibrarySwitch'
 import { useScopeValue, type Scope } from './scope'
 
 /** Whether a search looks in a library by meaning: its level, for one the
- *  Studio builds, or the vectors it has, for one it only reads. */
-export const meaningOn = (l: PublicLibrary) => (l.meaning === undefined || l.meaning === null ? l.caps.vectors : l.meaning !== 'off')
+ *  Studio builds, or the vectors it has, for one it only reads: in its own
+ *  tables or in GUFI's external databases. */
+export const meaningOn = (l: PublicLibrary) => (l.meaning === undefined || l.meaning === null ? l.caps.vectors || !!l.caps.extVectors : l.meaning !== 'off')
 
 /** The libraries a search covers: the ones chosen, or all of them. */
 export function librariesInScope(libraries: PublicLibrary[], scope: Scope | string): PublicLibrary[] {

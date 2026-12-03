@@ -43,6 +43,13 @@ type LibraryWorkOptions struct {
 	// Embedded is called after embeddings changed, with the delay the map
 	// of the library is made again after (semanticMap.ts).
 	Embedded func(delay time.Duration)
+	// Download reads files that are online only (package dataless), which
+	// downloads them; off, they index by name and are counted.
+	Download bool
+	// Phase is called as a phase (names, documents, text, meaning) starts,
+	// moves on and finishes, with a copy of it: its counts, and the note it
+	// finished with, such as how many files could not be read.
+	Phase func(Phase)
 }
 
 // LibraryWork is a LibraryWork over p, with this indexer's tools, log and
@@ -67,7 +74,7 @@ func (ix *Indexer) LibraryWork(ctx context.Context, p LibraryPaths, o LibraryWor
 		threads = 1
 	}
 	rec := &jobRec{pub: &IndexJob{ID: o.JobID, Kind: "folder", Phases: []*Phase{}}, ctx: ctx}
-	return &LibraryWork{c: &jobCtx{ix: sub, rec: rec, ctx: ctx, threads: threads, settings: o.Settings, visionKey: o.VisionKey}}
+	return &LibraryWork{c: &jobCtx{ix: sub, rec: rec, ctx: ctx, threads: threads, settings: o.Settings, visionKey: o.VisionKey, phaseSeen: o.Phase, download: o.Download, read: &DocumentsRead{}}}
 }
 
 // Vision is the captioning model the documents pass describes images
@@ -98,6 +105,20 @@ func (w *LibraryWork) Text(kbRoot, index, cache, previous string, noRecurse bool
 func (w *LibraryWork) Meaning(index string, noRecurse, prune bool) error {
 	return w.c.meaning(meaningScope{index: index, noRecurse: noRecurse, prune: prune}, nil)
 }
+
+// DocumentsRead is what a documents pass said of the files it did not
+// read: documents no reader could read, and files left online only.
+// Counted is false where no pass ran (nothing had changed).
+type DocumentsRead struct {
+	Failed, OnlineOnly int
+	Counted            bool
+}
+
+// OnPhase sets LibraryWorkOptions.Phase, before the passes run.
+func (w *LibraryWork) OnPhase(fn func(Phase)) { w.c.phaseSeen = fn }
+
+// Read is what the last documents pass of w said.
+func (w *LibraryWork) Read() DocumentsRead { return *w.c.read }
 
 // VerifyTree checks GUFI reads the tree a build wrote.
 func (w *LibraryWork) VerifyTree(tree string) error { return w.c.ix.verifyTree(w.c.ctx, tree) }

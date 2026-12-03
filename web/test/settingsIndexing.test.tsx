@@ -43,7 +43,7 @@ const INDEX_INFO = {
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function stub() {
+function stub(info: typeof INDEX_INFO = INDEX_INFO) {
   const s = { puts: [] as Record<string, unknown>[], indexPuts: [] as unknown[] }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input).split('?')[0]
@@ -54,7 +54,7 @@ function stub() {
     if (url === '/api/setup/status') return reply({ firstRun: false, standalone: true, canRestart: true, launcher: true, port: 4180 })
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
     if (url === '/api/index/settings' && method === 'PUT') { s.indexPuts.push(body); return reply({ settings: { ...SETTINGS, ...body }, threads: 8, readers: INDEX_INFO.readers }) }
-    if (url === '/api/index/settings') return reply(INDEX_INFO)
+    if (url === '/api/index/settings') return reply(info)
     if (url === '/api/config') return reply({ appName: 'Studio', kbLabel: 'My library', signIn: false, libraries: [] })
     if (url === '/api/index/status') return reply({ running: false, job: null, queued: [], last: null, lastBuild: null, runs: [], indexed: true, threads: 8 })
     return reply({})
@@ -183,6 +183,19 @@ describe('Settings, Indexing', () => {
     expect(screen.getByText(/One JSON object per line in/)).toHaveTextContent('(2 KB), one previous file kept past 10 MB.')
     fireEvent.click(saveButton()!)
     await waitFor(() => expect(s.puts.at(-1)?.gufiLog).toBe(true))
+  })
+
+  it('Storage and logs says when the index is under home on the cloud cluster the Studio runs on', async () => {
+    stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/home/u/studio-work/data/index', cloudHome: { path: '/home/u/studio-work/data/index', storage: ['/shared'] } } as typeof INDEX_INFO.location })
+    at('#view=settings:storage')
+    const { unmount } = render(<SettingsView />)
+    const title = await screen.findByText('Under home on a cloud cluster')
+    expect(title.closest('[role]') ?? panel()).toHaveTextContent(/settings, chats and libraries here, under home on the cloud cluster it runs on\. Home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. To keep them, copy this folder to storage attached to the cluster \(\/shared\) and set Index Directory/)
+    unmount()
+    stub()
+    render(<SettingsView />)
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
   })
 
   it('Building and Storage call the main library by its name, as every other page does (Q)', async () => {

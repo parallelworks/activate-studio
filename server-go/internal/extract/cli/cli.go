@@ -4,7 +4,7 @@
 //
 //	studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse]
 //	  [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf]
-//	  [--soffice PATH] [--extractors FILE] [--report FILE]
+//	  [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off]
 //
 // It fills the extract cache and prints the pass's summary as one JSON
 // line on stdout, after `@progress {...}` lines with --progress. Problems
@@ -32,6 +32,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
@@ -48,11 +49,19 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	ef := AddExtractorFlags(fs)
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "also write the summary to this JSON file")
+	download := fs.Bool("download", false, "read files that are online only (cloud storage placeholders), which downloads them")
+	stage := fs.String("stage", "auto", "copy each document here before reading it: auto (where the knowledge base is on a network share), on, or off")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	switch *stage {
+	case "auto", "on", "off":
+	default:
+		fmt.Fprintln(stderr, "extract: --stage must be auto, on or off")
+		return 2
+	}
 	if *kb == "" || *cache == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE]")
+		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off]")
 		return 2
 	}
 	var skip map[string]bool
@@ -67,6 +76,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	x, rc := ef.Extractor(stderr)
 	if x == nil {
 		return rc
+	}
+	x.SetDownload(*download)
+	switch net := mounts.Network(*kb); {
+	case *stage == "on", *stage == "auto" && net != "":
+		x.SetStage(true)
+		if net != "" {
+			fmt.Fprintf(stderr, "%s is on a network share (%s): each document is copied here, read once from start to end, before it is read\n", *kb, net)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -1169,6 +1169,77 @@ def extdb_local():
         root("teamcluster", "rm -rf /srv/studio/kb/birds")
 
 
+def text_put(u, path, text, base="none"):
+    """PUT /api/kb/text in the main library: a new file (base none) or a save over the version base."""
+    h = {"Origin": BASE, "x-pw-user-token": token(u), "Content-Type": "text/plain; charset=utf-8"}
+    q = urllib.parse.urlencode({"library": "kb", "path": path, "base": base})
+    req = urllib.request.Request(f"{BASE}/api/kb/text?{q}", data=text.encode(), method="PUT", headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def main_changes(since):
+    """The main library's changes in the Studio's log after byte since, as (account, action, path)."""
+    out = root("teamcluster", f"tail -c +{since + 1} /srv/studio/server.log")[1]
+    got = []
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if str(e.get("msg", "")).startswith("main library: "):
+            got.append((e.get("account"), e.get("action"), e.get("path")))
+    return got
+
+
+@scenario("main-library-write", "a signed-in person who administers nothing edits and deletes in the shared library, the log names them, and adding only stops it", fast=True)
+def main_library_write():
+    root("teamcluster", "mkdir -p /srv/studio/kb/sw && printf z > /srv/studio/kb/sw/one.zip && printf z > /srv/studio/kb/sw/two.zip "
+                 "&& printf '# Items\\n- first\\n' > /srv/studio/kb/sw/items.md && chown -R olivia:olivia /srv/studio/kb/sw")
+    since = int(root("teamcluster", "stat -c %s /srv/studio/server.log")[1].strip() or 0)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    check("olivia: a snapshot before the changes", st == 200, b[:200])
+    time.sleep(1.2)
+    st, j, b = call("ada", "GET", "/api/libraries")
+    main = next((l for l in (j or {}).get("libraries", []) if l.get("primary")), {}) if isinstance(j, dict) else {}
+    check("ada: the shared library is read/write for her", main.get("writable") is True and not main.get("readOnlyWhy"), str(main)[:300])
+    st, _, b = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["sw/one.zip", "sw/two.zip"]})
+    left = root("teamcluster", "ls -A /srv/studio/kb/sw")[1]
+    check("ada: deletes the two zip files", st == 200 and "zip" not in left, f"{st} {b[:200]} {left!r}")
+    st, _, b = call("ada", "GET", "/api/kb/text?library=kb&path=sw/items.md")
+    try:
+        version = json.loads(b).get("version", "")
+    except ValueError:
+        version = ""
+    st2, b2 = text_put("ada", "sw/items.md", "# Items\n- first\n- second\n", version)
+    now = root("teamcluster", "cat /srv/studio/kb/sw/items.md")[1]
+    check("ada: adds an item to the markdown file", st == 200 and st2 == 200 and now.endswith("- second\n"), f"{st} {st2} {b2[:200]} {now!r}")
+    st, b = text_put("bob", "sw/new-by-bob.md", "# Bob\n")
+    check("bob (tcsh): makes a new file there", st == 200, f"{st} {b[:200]}")
+    st, _, b = call(None, "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("a visitor deletes nothing", st in (401, 403) and "items.md" in root("teamcluster", "ls -A /srv/studio/kb/sw")[1], f"{st} {b[:200]}")
+    got = main_changes(since)
+    for want in (("ada", "delete", "sw/one.zip"), ("ada", "delete", "sw/two.zip"), ("ada", "edit", "sw/items.md"), ("bob", "new file", "sw/new-by-bob.md")):
+        check(f"the Studio's log names {want[0]} for the {want[1]} of {want[2]}", want in got, got[-6:])
+    time.sleep(1.2)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    st2, j, b2 = call("eve", "GET", "/api/kb/history/diff")
+    seen = [(c.get("account"), c.get("action"), c.get("path")) for c in (j or {}).get("changes", [])] if isinstance(j, dict) else []
+    check("History, for anyone: who deleted and edited between the two snapshots", st == 200 and ("ada", "delete", "sw/one.zip") in seen and ("ada", "edit", "sw/items.md") in seen, f"{st} {st2} {seen[-6:]} {b2[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "admins"})
+    check("olivia (administrator): leaves the shared library to adding only", st == 200, b[:200])
+    st, _, b = call("ada", "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("ada, adding only: her delete is refused with the reason", st == 403 and "only its administrators" in str(b), f"{st} {b[:200]}")
+    st, b = text_put("ada", "sw/new-by-ada.md", "# Ada\n")
+    check("ada, adding only: a new file still goes in", st == 200, f"{st} {b[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "everyone"})
+    check("olivia: everyone changes it again", st == 200, b[:200])
+    root("teamcluster", "rm -rf /srv/studio/kb/sw")
+
+
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
 def together():
     tls("normal")
