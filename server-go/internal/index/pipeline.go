@@ -311,9 +311,13 @@ func surveyDirs(root string, maxLevel0 bool) (int, []Locked) {
 	var mu sync.Mutex
 	n := 0
 	var locked []Locked
-	var walk func(dir, rel string, level int, wg *sync.WaitGroup)
-	walk = func(dir, rel string, level int, wg *sync.WaitGroup) {
-		defer wg.Done()
+	slots := make(sideBySide, scanWorkers())
+	var wg sync.WaitGroup
+	var walk func(dir, rel string, level int)
+	walk = func(dir, rel string, level int) {
+		if scanVisit != nil {
+			scanVisit()
+		}
 		mu.Lock()
 		n++
 		mu.Unlock()
@@ -340,14 +344,11 @@ func surveyDirs(root string, maxLevel0 bool) (int, []Locked) {
 				if rel != "" {
 					r = rel + "/" + e.Name()
 				}
-				wg.Add(1)
-				go walk(filepath.Join(dir, e.Name()), r, level+1, wg)
+				slots.run(&wg, func() { walk(filepath.Join(dir, e.Name()), r, level+1) })
 			}
 		}
 	}
-	var wg sync.WaitGroup
-	wg.Add(1)
-	walk(root, "", 0, &wg)
+	walk(root, "", 0)
 	wg.Wait()
 	return n, locked
 }

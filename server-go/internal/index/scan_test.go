@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -118,6 +119,61 @@ func TestScanLatest(t *testing.T) {
 		}
 		if got := fmt.Sprint(s.Locked); got != wantLocked {
 			t.Fatalf("Locked = %s, want %s", got, wantLocked)
+		}
+	}
+}
+
+// A folder with many folders in it is read by no more goroutines at once
+// than the scan's slots and its caller, and every folder is still found.
+func TestScansBounded(t *testing.T) {
+	root := t.TempDir()
+	const wide, deep = 100, 3
+	for i := range wide {
+		for j := range deep {
+			if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("w%02d", i), fmt.Sprintf("d%d", j)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("w%02d", i), "f.txt"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantLocked := "[]"
+	if lockingUser() {
+		ro := filepath.Join(root, "w07")
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(ro, 0o755) })
+		wantLocked = "[{w07 [d0 d1 d2]}]"
+	}
+	var inside, most atomic.Int64
+	scanVisit = func() {
+		n := inside.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(2 * time.Millisecond)
+		inside.Add(-1)
+	}
+	t.Cleanup(func() { scanVisit = nil })
+	limit := int64(scanWorkers() + 1)
+	for name, scan := range map[string]func() (int, []Locked){
+		"ScanLatest": func() (int, []Locked) {
+			s := ScanLatest(root, ExcludeDirs, nil)
+			return len(s.Order), s.Locked
+		},
+		"surveyDirs": func() (int, []Locked) { return surveyDirs(root, false) },
+	} {
+		most.Store(0)
+		folders, locked := scan()
+		if folders != 1+wide*(1+deep) {
+			t.Errorf("%s found %d folders, want %d", name, folders, 1+wide*(1+deep))
+		}
+		if got := fmt.Sprint(locked); got != wantLocked {
+			t.Errorf("%s Locked = %s, want %s", name, got, wantLocked)
+		}
+		if m := most.Load(); m < 2 || m > limit {
+			t.Errorf("%s read %d folders at once, want 2 to %d", name, m, limit)
 		}
 	}
 }
