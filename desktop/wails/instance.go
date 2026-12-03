@@ -76,16 +76,20 @@ func acquireInstance(dataDir string, show func()) (inst *instance, other bool, e
 }
 
 // firstInstance listens on the socket for later launches, holding the lock f.
+// Without the socket (Windows before 10 version 1803, and Windows Server 2016,
+// have no Unix-domain sockets) the lock still keeps this the one shell; a
+// second launch then reports that this one did not answer.
 func firstInstance(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
+	i := &instance{lock: f, pidFile: filepath.Join(runDir, "shell.pid")}
+	_ = os.WriteFile(i.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
 	if err != nil {
-		f.Close()
-		return nil, false, fmt.Errorf("the shell could not listen on %s: %w", path, err)
+		fmt.Fprintf(os.Stderr, "the shell could not listen on %s (%v); a second launch cannot bring this window forward\n", path, err)
+		return i, false, nil
 	}
 	_ = os.Chmod(path, 0o600)
-	i := &instance{lock: f, sock: l, sockDir: path, pidFile: filepath.Join(runDir, "shell.pid")}
-	_ = os.WriteFile(i.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
+	i.sock, i.sockDir = l, path
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -109,8 +113,10 @@ func (i *instance) Release() {
 	if i == nil || i.lock == nil {
 		return
 	}
-	_ = i.sock.Close()
-	_ = os.Remove(i.sockDir)
+	if i.sock != nil {
+		_ = i.sock.Close()
+		_ = os.Remove(i.sockDir)
+	}
 	_ = os.Remove(i.pidFile)
 	_ = i.lock.Close()
 	i.lock = nil
