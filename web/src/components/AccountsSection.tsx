@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Button, Callout, Checkbox, Disclosure, ExternalLink, Field, IconButton, Input, Loader, RadioGroup, Select,
-  type SelectItem, SettingModeOption, StatusBadge, StatusLabel, Table, Textarea,
+  type SelectItem, SettingModeOption, StatusBadge, StatusLabel, Switch, Table, Textarea,
 } from '@parallelworks/ui'
 import { CloseIcon } from '@parallelworks/ui/icons'
 import './ModelAccessSection.css'
@@ -9,9 +9,10 @@ import { AccountRow } from './AccountRow'
 import { PlatformSignInPanel } from './PlatformSignInPanel'
 import { ClaudeAccountSlot } from './ClaudeAccountSlot'
 import {
-  type AccessStatus, AUTH_ITEMS, type CliSource, DeviceCode, type Device, type EndpointAuth, type EndpointSummary, type Health,
+  type AccessStatus, authFor, AUTH_ITEMS, type CliSource, DeviceCode, type Device, type EndpointAuth, type EndpointProtocol, type EndpointSummary, type Health,
   type HeaderRow, KIND_LABEL, type KeyStatus, type KeyTestResult, type LoginState, NO_KEY, type Note, PRESETS, type Subscriptions,
-  announceChange, api, chatModel, describeSource, errText, isLocalUrl, platformCredential, presetOf, readPlatformHost, testNote,
+  announceChange, api, chatModel, describeSource, errText, isAnthropicUrl, isLocalUrl, platformCredential, presetOf, readPlatformHost, testNote,
+  withProtocol,
 } from './accessShared'
 import { useAppConfig } from '../config'
 import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash } from '../accounts'
@@ -127,6 +128,10 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   const [headerRows, setHeaderRows] = useState<HeaderRow[]>([])
   const [modelNames, setModelNames] = useState('')
   const [query, setQuery] = useState('')
+  const [protocol, setProtocol] = useState<EndpointProtocol>('openai')
+  // The protocol follows the base URL (Anthropic's own API, or not) until
+  // it is chosen, and a stored endpoint's is a choice.
+  const protocolChosen = useRef(false)
   const [advanced, setAdvanced] = useState(false)
   const filled = useRef(false)
   const fillEndpoint = (e: EndpointSummary | null | undefined) => {
@@ -134,7 +139,15 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
     setHeaderRows((e?.headers ?? []).map(name => ({ name, value: '', stored: true })))
     setModelNames((e?.models ?? []).join('\n'))
     setQuery(e?.query ?? '')
+    setProtocol(e?.protocol === 'anthropic' ? 'anthropic' : 'openai')
+    protocolChosen.current = e?.protocol === 'anthropic'
   }
+  const chooseProtocol = (next: EndpointProtocol) => {
+    if (next === protocol) return
+    setProtocol(next)
+    setAuth(a => authFor(a, next))
+  }
+  const followUrl = (url: string) => { if (!protocolChosen.current) chooseProtocol(isAnthropicUrl(url) ? 'anthropic' : 'openai') }
 
   // Which rows are open: each set once, when its state is first known,
   // then as the person leaves it. A row an address asked for opens, and
@@ -253,6 +266,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
     headers: headerRows.filter(h => h.name.trim() || h.value.trim()).map(h => ({ name: h.name.trim(), ...(h.value.trim() ? { value: h.value.trim() } : {}) })),
     models: modelNames.split(/[\n,]/).map(m => m.trim()).filter(Boolean),
     query: query.trim(),
+    ...(protocol === 'anthropic' ? { protocol } : {}),
   })
   const saveKey = (at: NoteAt['at'], key: string, url: string, endpoint?: ReturnType<typeof endpointBody>) => run(at,
     async () => {
@@ -284,7 +298,10 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
    *  card with the key that came with it. */
   const moveToEndpoint = (url: string) => {
     // A stored endpoint's options belong to its own address.
-    if (access?.models.source !== 'endpoint' || access.models.baseUrl !== url) fillEndpoint(null)
+    if (access?.models.source !== 'endpoint' || access.models.baseUrl !== url) {
+      fillEndpoint(null)
+      if (isAnthropicUrl(url)) { setProtocol('anthropic'); setAuth('x-api-key') }
+    }
     setBaseUrl(url)
     setPreset(presetOf(url))
     setEndpointInput(keyInput)
@@ -413,7 +430,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   // options show without opening it.
   const namedHeaders = headerRows.filter(h => h.name.trim()).length
   const advancedParts = [
-    auth !== 'bearer' ? (auth === 'none' ? 'no key header' : `key in ${auth}`) : '',
+    auth !== authFor('bearer', protocol) ? (auth === 'none' ? 'no key header' : `key in ${auth}`) : '',
     namedHeaders ? `${namedHeaders} header${namedHeaders === 1 ? '' : 's'}` : '',
     modelNames.trim() ? 'model names' : '',
     query.trim() ? 'query string' : '',
@@ -451,7 +468,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
       <div className="ix-cards accounts-rows">
         {aiEnabled && (
           <AccountRow id="endpoint" title="OpenAI-compatible endpoint" open={!!opened.endpoint} onOpenChange={x => openRow('endpoint', x)}
-            description={`Models from any service that speaks the OpenAI API: a site AI portal${single ? ', a provider, or a model server on this computer' : ' or a provider'}.`}
+            description={`Models from any service that speaks the OpenAI API or Anthropic's: a site AI portal${single ? ', a provider, or a model server on this computer' : ' or a provider'}.`}
             state={endpointStored ? <StatusLabel variant="success">Saved</StatusLabel>
               : envEndpoint ? <StatusLabel variant="success">In the Studio's environment</StatusLabel>
               : <StatusLabel variant="muted">Not saved</StatusLabel>}>
@@ -470,15 +487,28 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
               <div className="key-row">
                 <Field layout="inline" compact label="Endpoint" className="provider-field">
                   <Select className="provider-select" items={presets} value={preset}
-                    onValueChange={v => { if (!v) return; setPreset(v); const x = PRESETS.find(y => y.value === v); if (x?.url) setBaseUrl(x.url) }} />
+                    onValueChange={v => {
+                      if (!v) return
+                      setPreset(v)
+                      const x = PRESETS.find(y => y.value === v)
+                      if (!x?.url) return
+                      setBaseUrl(x.url)
+                      protocolChosen.current = false
+                      chooseProtocol(isAnthropicUrl(x.url) ? 'anthropic' : 'openai')
+                    }} />
                 </Field>
               </div>
               <div className="key-row">
                 <div className="grow">
                   <Input aria-label="Base URL" value={baseUrl} autoComplete="off" placeholder="Base URL, such as https://host/v1"
-                    onChange={e => { setBaseUrl(e.target.value); setPreset(presetOf(e.target.value)) }} />
+                    onChange={e => { setBaseUrl(e.target.value); setPreset(presetOf(e.target.value)); followUrl(e.target.value) }} />
                 </div>
               </div>
+              <label className="key-persist">
+                <Switch checked={protocol === 'anthropic'} aria-label="Anthropic Messages API"
+                  onCheckedChange={v => { protocolChosen.current = true; chooseProtocol(v ? 'anthropic' : 'openai') }} />
+                <span>Anthropic Messages API, for Anthropic or a proxy that speaks its API: prompts are cached and the model's thinking is kept</span>
+              </label>
               {!endpointStored && baseUrl.trim() !== '' && (
                 <p className="muted key-note">Filled in from the Endpoint choice. Nothing is used until you Save and use.</p>
               )}
