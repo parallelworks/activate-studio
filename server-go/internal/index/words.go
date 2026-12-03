@@ -520,10 +520,7 @@ func keepWords(db, prev string, rows []wordRow) (kept int, ok bool) {
 		if err != nil {
 			return 0, false
 		}
-		// A row deleted or replaced keeps its terms in the segments until a
-		// merge reaches them: a file removed (or text edited out) must leave
-		// db.db at this sync, as a whole write does.
-		if len(stale) > 0 || rest*20 > big {
+		if rest*20 > big {
 			if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('optimize')"); err != nil {
 				return 0, false
 			}
