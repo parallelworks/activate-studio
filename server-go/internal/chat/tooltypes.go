@@ -71,11 +71,13 @@ type Names struct {
 
 // Outcome is a tool's result.
 type Outcome struct {
-	Result  string               `json:"result"`
-	Summary string               `json:"summary"`
-	Failed  bool                 `json:"failed,omitempty"`
-	Gufi    json.RawMessage      `json:"gufi,omitempty"`
-	Files   []conversations.File `json:"files,omitempty"`
+	Result  string                 `json:"result"`
+	Summary string                 `json:"summary"`
+	Failed  bool                   `json:"failed,omitempty"`
+	Gufi    json.RawMessage        `json:"gufi,omitempty"`
+	Files   []conversations.File   `json:"files,omitempty"`
+	Listing *conversations.Listing `json:"listing,omitempty"`
+	Hits    *conversations.Hits    `json:"hits,omitempty"`
 	// cite is the files a pw code session may cite of the result, where they
 	// are not Files.
 	cite []conversations.File

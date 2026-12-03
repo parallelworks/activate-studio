@@ -20,7 +20,7 @@ Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
 (the pw-stand binary), SET, RESULTS (a JSON file for the results).
 """
-import json, os, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
 BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
@@ -902,6 +902,87 @@ def extdb_remote():
             if lid:
                 call(u, "DELETE", f"/api/user-libraries/{lid}")
         root("teamcluster", "rm -rf " + " ".join(f"/home/{u}/extdb-old /home/{u}/extdb-new" for u in people))
+
+
+# An index built with GUFI's own tools in its common external database
+# format: gufi_dir2index, then each folder's text in ext_assets and
+# ext_bm25 in a shard beside its db.db (GUFI's ext_ur.db), with no words or
+# gvec anywhere.
+EXT_SCHEMA = ("CREATE TABLE ext_assets (asset_id TEXT, component_type TEXT, outer_file_uuid TEXT, inode TEXT, mtime INT64, extra_info TEXT, file_metadata TEXT);"
+              "CREATE VIRTUAL TABLE ext_bm25 USING fts5(inode UNINDEXED, mtime UNINDEXED, extra_info UNINDEXED, outer_file_uuid UNINDEXED, asset_id UNINDEXED, "
+              "chunk_sequence UNINDEXED, start_position UNINDEXED, end_position UNINDEXED, page_start UNINDEXED, page_end UNINDEXED, audio_start_sec UNINDEXED, "
+              "video_start_sec UNINDEXED, video_end_sec UNINDEXED, content);")
+STUDIO_TABLE = re.compile(r"\b(words|wordf|gvec|gchunks|gvecmodel)\b")
+
+
+def gufi_format_index(user):
+    """~/gufi-src indexed into ~/gufi-idx by GUFI's tools, as user, with its
+    text in the shards alone; the index's top folder."""
+    files = " && ".join(f"printf '%s\\n' {shlex.quote(t)} > ~/gufi-src/{n}" for n, t in EXT_FILES.items())
+    text = " ".join(f"WHEN {sq(n.rsplit('/', 1)[-1])} THEN {sq(t)}" for n, t in EXT_FILES.items())
+    fill = (f"ATTACH 'db.db' AS t; {EXT_SCHEMA} "
+            f"INSERT INTO ext_assets SELECT 'a'||inode, 'file', 'u'||inode, inode, mtime, 'bed', '{{}}' FROM t.entries WHERE type = 'f'; "
+            f"INSERT INTO ext_bm25 SELECT inode, mtime, 'bed', 'u'||inode, 'a'||inode, 0, 0, 0, 0, 0, NULL, NULL, NULL, CASE name {text} END FROM t.entries WHERE type = 'f';")
+    script = (f"rm -rf ~/gufi-src ~/gufi-idx && mkdir -p ~/gufi-src/notes ~/gufi-idx && {files} && "
+              f"/opt/studio/gufi/bin/gufi_dir2index -n 2 ~/gufi-src ~/gufi-idx && "
+              f"find ~/gufi-idx -name db.db | while read d; do (cd \"$(dirname \"$d\")\" && {GUFI_SQLITE3} ext_ur.db {shlex.quote(fill)}); done")
+    code, out, err = root("teamcluster", f"su - {user} -s /bin/bash -c {shlex.quote(script)}")
+    return f"/home/{user}/gufi-idx/gufi-src", code, out + err
+
+
+def sq(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def studio_statements(answer):
+    """The GUFI commands a search or query answer traced that name the
+    Studio's own tables, or met a missing table."""
+    bad = []
+    for c in (answer or {}).get("gufi", []) if isinstance(answer, dict) else []:
+        m = STUDIO_TABLE.search(c.get("command", ""))
+        if m or c.get("expected") or "no such table" in (c.get("stderr") or ""):
+            bad.append((m.group(0) if m else "missing table", c.get("command", "")[:200], (c.get("stderr") or "")[:200]))
+    return bad
+
+
+@scenario("extdb-connected", "an index on the shared machine in GUFI's common external database format alone, connected over pw ssh: searched by words and on the Query page with nothing sent to the Studio's tables, bash and tcsh", fast=True)
+def extdb_connected():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            n, tabs = on_disk(index)
+            check(f"{u}: shards beside its db.db files, and none of the Studio's tables", n > 0 and not tabs, (n, tabs))
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": "/opt/studio/gufi/bin", "label": f"GUFI index of {u}"}
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec)
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            check(f"{u} ({shell}): the connection test finds its text in GUFI's external databases",
+                  st == 200 and j.get("ok") and "text in GUFI's external databases" in steps.get("index", {}).get("detail", ""), b[:400])
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): found by '{word}', once", hits == [name], hits)
+                check(f"{u} ({shell}): that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            check(f"{u} ({shell}): and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/bob/gufi-src /home/bob/gufi-idx")
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
