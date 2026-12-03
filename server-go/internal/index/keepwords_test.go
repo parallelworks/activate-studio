@@ -3,8 +3,11 @@ package index
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -412,4 +415,236 @@ func TestSyncedWordsOptimizeOnlyPastATwentieth(t *testing.T) {
 		t.Fatalf("optimized after %d syncs and not after %d: want both", whole, deferred)
 	}
 	t.Logf("optimized after %d of 40 syncs", whole)
+}
+
+// A sync that keeps words rows leaves the folder's db.db with
+// gufi_dir2index's new tables and rows, its mode, user_version and
+// application_id, and none of the previous db.db's other tables (the
+// meaning phase's passages and its vec0 vector table with that table's
+// shadow tables); GUFI reads its words as it reads a fresh write's; the
+// previous db.db is only read; one with a tenth of its pages free, or in
+// WAL mode, is not cloned.
+func TestKeptWordsTakeTheNewFolderTables(t *testing.T) {
+	sqlite3 := filepath.Join(gufiBin, "gufi_sqlite3")
+	if _, err := os.Stat(sqlite3); err != nil || !haveGufi() {
+		t.Skipf("no GUFI in %s", gufiBin)
+	}
+	dir := t.TempDir()
+	kb, cache := filepath.Join(dir, "kb"), filepath.Join(dir, "extract")
+	var long strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&long, "paragraph %d about the quokka, field notes %d.\n", i, i*7%13)
+	}
+	write(t, filepath.Join(kb, "d", "a.txt"), long.String())
+	write(t, filepath.Join(kb, "d", "b.txt"), "the numbat\n")
+	n := 0
+	tree := func() string {
+		t.Helper()
+		n++
+		out := filepath.Join(dir, fmt.Sprint("ix", n))
+		os.MkdirAll(out, 0o755)
+		if b, err := exec.Command(filepath.Join(gufiBin, "gufi_dir2index"), "-x", kb, out).CombinedOutput(); err != nil {
+			t.Fatalf("gufi_dir2index: %v %s", err, b)
+		}
+		return filepath.Join(out, "kb")
+	}
+	words := func(root, previous string) WordsResult {
+		t.Helper()
+		res, err := WriteWords(t.Context(), WordsOptions{KBRoot: kb, Index: root, Cache: cache, Jobs: 1, Previous: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	db := func(root string) string { return filepath.Join(root, "d", "db.db") }
+	run := func(file, script string) {
+		t.Helper()
+		cmd := exec.Command(sqlite3, file)
+		cmd.Stdin = strings.NewReader(script)
+		if b, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(b), "Error") {
+			t.Fatalf("gufi_sqlite3: %v %s", err, b)
+		}
+	}
+	dump := func(file, q string) string {
+		t.Helper()
+		c, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		tx, err := c.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		s, err := queryText(tx, q)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return s
+	}
+	schema := func(file string) string {
+		return dump(file, "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+	}
+	tables := func(file string) []string {
+		t.Helper()
+		c, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		rs, err := c.Query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Close()
+		var out []string
+		for rs.Next() {
+			var name string
+			rs.Scan(&name)
+			out = append(out, name)
+		}
+		if len(out) < 5 {
+			t.Fatalf("gufi_dir2index made only %v", out)
+		}
+		return out
+	}
+	query := func(root string) string {
+		t.Helper()
+		b, err := exec.Command(filepath.Join(gufiBin, "gufi_query"), "-d", "|", "-E",
+			"SELECT fname, bm25(words), snippet(words, 2, '[', ']', '…', 8) FROM words WHERE wordf MATCH 'quokka OR numbat' ORDER BY fname", root).CombinedOutput()
+		if err != nil {
+			t.Fatalf("gufi_query: %v %s", err, b)
+		}
+		return string(b)
+	}
+
+	live := tree()
+	words(live, "")
+	run(db(live), "CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);\n"+
+		"INSERT INTO gchunks VALUES (1, '1', 'a.txt', 0, 'paragraph', 'h1');\n"+
+		"CREATE VIRTUAL TABLE gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384], chunk_size=8);\n"+
+		"INSERT INTO gvec(cid, fp384) VALUES (1, zeroblob(1536));\n"+
+		"CREATE TABLE gvecmodel (model TEXT);\nINSERT INTO gvecmodel VALUES ('m');\n"+
+		"PRAGMA user_version = 3;\nPRAGMA application_id = 5;\n")
+	if s := schema(db(live)); !strings.Contains(s, `"gvec_chunks"`) {
+		t.Fatalf("no vec0 shadow tables in the previous db.db:\n%s", s)
+	}
+	before := fileSum(t, db(live))
+
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(kb, "d", "b.txt"), "the numbat, edited\n")
+	synced := tree()
+	run(db(synced), "PRAGMA user_version = 7;\nPRAGMA application_id = 9;\n")
+	if err := os.Chmod(db(synced), 0o604); err != nil {
+		t.Fatal(err)
+	}
+	made := filepath.Join(dir, "made.db")
+	if err := copyFile(db(synced), made); err != nil {
+		t.Fatal(err)
+	}
+	if res := words(synced, live); res.Kept != 1 {
+		t.Fatalf("kept %d rows, want 1 (a.txt)", res.Kept)
+	}
+	if fileSum(t, db(live)) != before {
+		t.Fatal("the previous db.db was written")
+	}
+	fresh := tree()
+	words(fresh, "")
+
+	checkWords(t, db(synced))
+	// gvec's AUTOINCREMENT tables made sqlite_sequence, which no table
+	// can drop; it stays, empty, for the meaning phase's gvec.
+	noSequence := func(s string) string {
+		var out []string
+		for _, l := range strings.SplitAfter(s, "\n") {
+			if !strings.Contains(l, `"sqlite_sequence"`) {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "")
+	}
+	if a, b := noSequence(schema(db(synced))), schema(db(fresh)); a != b {
+		t.Fatalf("the synced db.db's schema differs from a fresh write's:\n%s\nwant\n%s", a, b)
+	}
+	if a := dump(db(synced), "SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_sequence'"); a != "[]interface {}{1}\n" {
+		t.Fatalf("the synced db.db was compacted: the meaning phase refills gvec's pages")
+	}
+	if a := dump(db(synced), "SELECT count(*) FROM sqlite_sequence"); a != "[]interface {}{0}\n" {
+		t.Fatalf("sqlite_sequence rows left: %s", a)
+	}
+	for _, tb := range tables(made) {
+		q := "SELECT * FROM " + sqlIdent(tb) + " ORDER BY rowid"
+		if a, b := dump(db(synced), q), dump(made, q); a != b {
+			t.Fatalf("%s differs from gufi_dir2index's:\n%s\nwant\n%s", tb, a, b)
+		}
+	}
+	if a, b := dump(db(synced), "SELECT * FROM pragma_user_version, pragma_application_id"), "[]interface {}{7, 9}\n"; a != b {
+		t.Fatalf("user_version, application_id %s, want %s", a, b)
+	}
+	if st, err := os.Stat(db(synced)); err != nil || st.Mode().Perm() != 0o604 {
+		t.Fatalf("db.db mode %v %v, want 0604", st.Mode(), err)
+	}
+	if a, b := wordsState(t, db(synced), []string{"quokka", "numbat", "edited"}), wordsState(t, db(fresh), []string{"quokka", "numbat", "edited"}); a != b {
+		t.Fatalf("the synced words differ from a fresh write:\n%s\nwant\n%s", a, b)
+	}
+	if a, b := query(synced), query(fresh); a != b || !strings.Contains(a, "[numbat]") {
+		t.Fatalf("gufi_query on the synced index:\n%s\nwant\n%s", a, b)
+	}
+	left := func(root string) {
+		t.Helper()
+		for _, f := range []string{".keep", ".compact"} {
+			if _, err := os.Stat(db(root) + f); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s was left: %v", f, err)
+			}
+		}
+	}
+	left(synced)
+
+	// A previous db.db with more than a tenth of its pages free: the rows
+	// kept, the file compacted.
+	run(db(synced), "CREATE TABLE junk (b BLOB);\nINSERT INTO junk VALUES (zeroblob(400000));\nDROP TABLE junk;\n")
+	if a := dump(db(synced), "PRAGMA freelist_count"); a == "[]interface {}{0}\n" {
+		t.Fatal("no free pages to compact")
+	}
+	write(t, filepath.Join(kb, "d", "b.txt"), "the numbat, edited again\n")
+	loose := tree()
+	run(db(loose), "PRAGMA user_version = 7;\nPRAGMA application_id = 9;\n")
+	if err := os.Chmod(db(loose), 0o604); err != nil {
+		t.Fatal(err)
+	}
+	if res := words(loose, synced); res.Kept != 1 {
+		t.Fatalf("from a db.db with free pages: kept %d rows, want 1", res.Kept)
+	}
+	fresh2 := tree()
+	words(fresh2, "")
+	checkWords(t, db(loose))
+	if a := dump(db(loose), "PRAGMA freelist_count"); a != "[]interface {}{0}\n" {
+		t.Fatalf("not compacted: %s free pages", a)
+	}
+	if a, b := schema(db(loose)), schema(db(fresh2)); a != b {
+		t.Fatalf("the compacted db.db's schema differs from a fresh write's:\n%s\nwant\n%s", a, b)
+	}
+	if a, b := dump(db(loose), "SELECT * FROM pragma_user_version, pragma_application_id"), "[]interface {}{7, 9}\n"; a != b {
+		t.Fatalf("compacted: user_version, application_id %s, want %s", a, b)
+	}
+	if st, err := os.Stat(db(loose)); err != nil || st.Mode().Perm() != 0o604 {
+		t.Fatalf("compacted: db.db mode %v %v, want 0604", st.Mode(), err)
+	}
+	if a, b := wordsState(t, db(loose), []string{"quokka", "numbat", "again"}), wordsState(t, db(fresh2), []string{"quokka", "numbat", "again"}); a != b {
+		t.Fatalf("the compacted words differ from a fresh write:\n%s\nwant\n%s", a, b)
+	}
+	if a, b := query(loose), query(fresh2); a != b || !strings.Contains(a, "again") {
+		t.Fatalf("gufi_query on the compacted index:\n%s\nwant\n%s", a, b)
+	}
+	left(loose)
+
+	// A previous db.db in WAL mode: written whole.
+	run(db(loose), "PRAGMA journal_mode = WAL;\n")
+	write(t, filepath.Join(kb, "d", "b.txt"), "the numbat, edited twice\n")
+	wal := tree()
+	if res := words(wal, loose); res.Kept != 0 {
+		t.Fatalf("from a WAL db.db: kept %d rows, want 0", res.Kept)
+	}
+	checkWords(t, db(wal))
 }

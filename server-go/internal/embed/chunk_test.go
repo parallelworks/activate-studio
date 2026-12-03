@@ -3,10 +3,13 @@ package embed
 import (
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
+	"unsafe"
 )
 
 func TestChunkWindows(t *testing.T) {
@@ -25,6 +28,11 @@ func TestChunkWindows(t *testing.T) {
 		{"characters, not bytes", strings.Repeat("é", 1500), 12, []string{e, strings.Repeat("é", 620)}},
 		{"windows that aren't prose are passed by", digits + words, 1, []string{words[:1000]}},
 		{"to the end when too few are prose", digits + strings.Repeat("x y ", 100), 12, []string{strings.Repeat("x y ", 100)}},
+		{"six in ten is not prose", strings.Repeat("a", 600) + strings.Repeat("1", 400), 12, nil},
+		{"more than six in ten is", strings.Repeat("a", 601) + strings.Repeat("1", 399), 12, []string{strings.Repeat("a", 601) + strings.Repeat("1", 399)}},
+		{"a window ending at the text's end has a tail", strings.Repeat("a", 1000), 12, []string{a, strings.Repeat("a", 120)}},
+		{"no tail where the text ends at the stride", strings.Repeat("a", 880), 12, []string{strings.Repeat("a", 880)}},
+		{"spaces Python counts", strings.Repeat("\x1c\x1d\x1e\x1f\u0085\u00a0\u2003 ", 110), 12, []string{strings.Repeat("\x1c\x1d\x1e\x1f\u0085\u00a0\u2003 ", 110)}},
 	} {
 		if got := Chunk(c.text, c.limit); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %d passages %q, want %d", c.name, len(got), got, len(c.want))
@@ -113,5 +121,83 @@ func TestPassChoosesTheBackendBeforeWriting(t *testing.T) {
 	}
 	if got, w := gchunks(t, idx), gchunks(t, want); got != w || !strings.HasPrefix(got, "1 1 a.txt 0 ") {
 		t.Fatalf("gchunks\n%s\nwant\n%s", got, w)
+	}
+}
+
+// chunkRunes is the cutter Chunk replaced, which decoded the text into
+// runes: Chunk must cut exactly what it cut.
+func chunkRunes(text string, limit int) []string {
+	var r []rune
+	var out []string
+	for i := 0; len(out) < limit; i += chunkChars - chunkOverlap {
+		for len(r) < i+chunkChars && text != "" {
+			c, n := utf8.DecodeRuneInString(text)
+			r = append(r, c)
+			text = text[n:]
+		}
+		if i >= len(r) {
+			break
+		}
+		c := r[i:min(i+chunkChars, len(r))]
+		n := 0
+		for _, ch := range c {
+			if isProse(ch) {
+				n++
+			}
+		}
+		if float64(n)/float64(max(len(c), 1)) > 0.6 {
+			out = append(out, string(c))
+		}
+	}
+	return out
+}
+
+func TestChunkCutsWhatTheRuneCutterCut(t *testing.T) {
+	pieces := []string{"a", "Z", "word ", " ", "\t", "\n", "\r\n", "\v", "\f", "\x1c", "\x1f", "\x00", "7", ".", "; ",
+		"é", "ß", "日本", "\u2003", "\u0085", "\u00a0", "\u3000", "😀", "\U0001D400", "\u0301", "\ufeff",
+		"\xff", "\xc3", "\xe6\x97", "\xed\xa0\x80", "\xef\xbf\xbd", "\xf4\x90\x80\x80", "\xc0\xaf", "\x80"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	runs := 0
+	for k := range 4000 {
+		// Texts mostly of one kind, so whole windows land either side of
+		// six in ten, with the rest mixed in.
+		bias := pieces[rng.IntN(len(pieces))]
+		var b strings.Builder
+		for n := rng.IntN([]int{40, 1200, 4000, 9000}[k%4]); n > 0; n-- {
+			if rng.IntN(3) > 0 {
+				b.WriteString(bias)
+			} else {
+				b.WriteString(pieces[rng.IntN(len(pieces))])
+			}
+		}
+		text := b.String()
+		for _, limit := range []int{0, 1, 2, 4, 12, 1000} {
+			got, want := Chunk(text, limit), chunkRunes(text, limit)
+			if !slices.Equal(got, want) {
+				t.Fatalf("text %d (%d bytes, limit %d): %d passages, want %d\n%q\nwant\n%q", k, len(text), limit, len(got), len(want), got, want)
+			}
+			runs += len(want)
+		}
+	}
+	if runs < 20000 {
+		t.Fatalf("only %d passages compared", runs)
+	}
+}
+
+// A passage is a copy: it doesn't keep the whole text (up to 500,000
+// characters) alive while the pass holds its passages.
+func TestAPassageHoldsNoText(t *testing.T) {
+	for _, text := range []string{strings.Repeat("a quiet text. ", 400), strings.Repeat("é", 3000), "\xff" + strings.Repeat("b", 1200)} {
+		lo := uintptr(unsafe.Pointer(unsafe.StringData(text)))
+		hi := lo + uintptr(len(text))
+		got := Chunk(text, 12)
+		if len(got) < 2 {
+			t.Fatalf("%d passages", len(got))
+		}
+		for _, c := range got {
+			if p := uintptr(unsafe.Pointer(unsafe.StringData(c))); p >= lo && p < hi {
+				t.Fatalf("a passage of %d bytes points into the text", len(c))
+			}
+		}
 	}
 }

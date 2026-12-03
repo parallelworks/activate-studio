@@ -92,7 +92,15 @@ type PassOptions struct {
 	Progress func(step string, done, total int)
 	// Library is the ONNX Runtime library (FindLibrary() when empty).
 	Library string
+	// Wait, when set, is called once the backend has started loading and
+	// before the index is read: a pass started ahead of its turn waits
+	// there. false ends the pass, having read and written nothing
+	// (ErrCalledOff).
+	Wait func() bool
 }
+
+// ErrCalledOff is a pass that Wait ended before it began.
+var ErrCalledOff = errors.New("the pass was called off before it began")
 
 // PassResult is what the pass did (embed.py's --report, and more).
 type PassResult struct {
@@ -134,35 +142,53 @@ func indexText(text string) string {
 	return text
 }
 
-func proseLike(c []rune) bool {
-	n := 0
-	for _, ch := range c {
-		if unicode.IsLetter(ch) || pytext.IsSpace(ch) {
-			n++
-		}
+func isProse(ch rune) bool { return unicode.IsLetter(ch) || pytext.IsSpace(ch) }
+
+var asciiProse = func() (t [utf8.RuneSelf]bool) {
+	for c := range t {
+		t[c] = isProse(rune(c))
 	}
-	return float64(n)/float64(max(len(c), 1)) > 0.6
-}
+	return t
+}()
 
 // Chunk is chunk(): windows of 1,000 characters stepping by 880, those
 // that read as prose, at most limit of them. Only the characters the
-// windows reach are decoded: a text can run to 500,000 of them.
+// windows reach are decoded: a text can run to 500,000 of them. Each
+// passage is a copy, so it doesn't hold the text in memory.
 func Chunk(text string, limit int) []string {
-	var r []rune
 	var out []string
-	for i := 0; len(out) < limit; i += chunkChars - chunkOverlap {
-		for len(r) < i+chunkChars && text != "" {
-			c, n := utf8.DecodeRuneInString(text)
-			r = append(r, c)
-			text = text[n:]
+	for start := 0; len(out) < limit && start < len(text); {
+		end, next, n, prose, invalid := start, -1, 0, 0, false
+		for ; n < chunkChars && end < len(text); n++ {
+			if n == chunkChars-chunkOverlap {
+				next = end
+			}
+			if c := text[end]; c < utf8.RuneSelf {
+				if asciiProse[c] {
+					prose++
+				}
+				end++
+				continue
+			}
+			ch, w := utf8.DecodeRuneInString(text[end:])
+			invalid = invalid || w == 1
+			if isProse(ch) {
+				prose++
+			}
+			end += w
 		}
-		if i >= len(r) {
+		if float64(prose)/float64(n) > 0.6 {
+			if invalid {
+				// Each byte that isn't UTF-8 is one character, U+FFFD.
+				out = append(out, string([]rune(text[start:end])))
+			} else {
+				out = append(out, strings.Clone(text[start:end]))
+			}
+		}
+		if next < 0 {
 			break
 		}
-		c := r[i:min(i+chunkChars, len(r))]
-		if proseLike(c) {
-			out = append(out, string(c))
-		}
+		start = next
 	}
 	return out
 }
@@ -503,6 +529,9 @@ func Pass(ctx context.Context, o PassOptions) (PassResult, error) {
 	// it runs while the folders' texts are read and cut into passages;
 	// nothing is written, or printed, before it is chosen.
 	backend := chooseLater(o)
+	if o.Wait != nil && !o.Wait() {
+		return PassResult{}, ErrCalledOff
+	}
 	if o.Subdir != "" || o.NoRecurse {
 		if models := TreeModels(o.Index); len(models) > 0 {
 			bc, err := backend()

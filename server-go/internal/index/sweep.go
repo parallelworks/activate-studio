@@ -230,7 +230,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 	c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
 	c.phase("names").skip("unchanged")
 	if ch.Text {
-		if err := c.documents(scope{}); err != nil {
+		if err := c.documents(scope{}, nil); err != nil {
 			return nil, err
 		}
 		if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: ix.P.GufiIndex, cache: ix.P.ExtractCache}); err != nil {
@@ -241,7 +241,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		c.phase("text").skip("unchanged")
 	}
 	if ch.Meaning {
-		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}); err != nil {
+		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}, nil); err != nil {
 			return nil, err
 		}
 	} else {
