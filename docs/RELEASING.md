@@ -87,13 +87,13 @@ One person releases at a time. Tell the others before you start: nothing else me
 
    The pull request's description, cut to what a user needs.
 
-   ### Fixes (#1102)
+   ### Fixes (#1102, #1104, #1107)
 
-   Each fix in a sentence; also #1104 and #1107.
+   Each fix in a sentence.
    ```
 
    - The heading is `## vX.Y (YYYY-MM-DD)`.
-   - Each entry is `### Title (#N)`, ending in exactly one `(#N)`. The app's What's new reads only that form (`server/src/changelog.ts`): a heading such as `### Fixes (#1102, #1104)` is not an entry, and its text joins the entry above it. Group pull requests under one entry by naming the others in its body.
+   - Each entry is `### Title (#N)`, or `### Title (#N, #M, …)` for several pull requests under one entry (fixes, dependency bumps). What's new links each pull request the heading names.
    - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
    - "Change log through …" is never an entry. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`.
 

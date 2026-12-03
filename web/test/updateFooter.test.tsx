@@ -17,7 +17,7 @@ const RELEASES: UpdateRelease[] = [
     // Its macOS build failed; its changes come with v1.142.
     version: 'v1.141', publishedAt: '2026-10-20T12:00:00Z', url: 'https://example.org/releases/v1.141',
     entries: [
-      { title: 'Search: faster on large libraries', pr: 503, body: 'Reads the folders in parallel.' },
+      { title: 'Search: faster on large libraries', pr: 503, prs: [503, 507], body: 'Reads the folders in parallel.' },
       { title: 'Settings: a sidebar switch', pr: 504, body: 'Each page has a switch.' },
     ],
   },
@@ -141,6 +141,10 @@ describe('a newer version, in the footer', () => {
     expect(within(box).getByText('Icon.').closest('li')).not.toBeNull()
     expect(box.textContent).not.toContain('**')
     expect(within(box).getByRole('link', { name: 'Pull request #506' })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/pull/506')
+    // An entry for several pull requests links each one.
+    fireEvent.click(within(box).getByRole('button', { name: 'Search: faster on large libraries' }))
+    expect(await within(box).findByRole('link', { name: 'Pull request #507' })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/pull/507')
+    expect(within(box).getByRole('link', { name: 'Pull request #503' }).closest('p')?.textContent).toBe('Pull requests #503, #507')
     expect(within(box).getByRole('button', { name: 'Update now' })).toBeEnabled()
     // Nothing to put off: the footer is the only standing signal.
     expect(screen.queryByRole('button', { name: 'Later' })).toBeNull()
