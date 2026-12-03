@@ -12,6 +12,7 @@ import { KINDS } from '../components/LibrariesSection'
 import { LibraryImport } from '../components/LibraryImport'
 import { LocalLibraryForm } from '../components/LocalLibraryForm'
 import { MainFolderDepth } from '../components/IndexDepth'
+import { type EndpointSummary, isAnthropicUrl, withProtocol } from '../components/accessShared'
 import { FolderPicker, IndexBuildProgress, json, post, errText, useIndexBuild, type IndexJob, type SetupStatus } from '../components/PrimaryFolder'
 import { SshLibraryForm } from '../components/SshLibraryForm'
 import { useTransfersReady } from '../components/TransfersReady'
@@ -75,7 +76,7 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, d
 }
 
 /** The model key as /api/me/model-key reports it. */
-interface KeyStatus { mode: 'stored' | 'session' | 'none'; last4?: string; baseUrl?: string | null; single?: boolean }
+interface KeyStatus { mode: 'stored' | 'session' | 'none'; last4?: string; baseUrl?: string | null; single?: boolean; endpoint?: EndpointSummary | null }
 interface KeyTest {
   ok: boolean; status: string; models: number; gatewayHost?: string; message?: string | null; ids?: string[]
   /** The URL that answered 404; the message then says what to do. */
@@ -136,12 +137,20 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
   const [busy, setBusy] = useState<'switch' | 'test' | 'save' | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+  // Anthropic's Messages API or OpenAI's chat completions: as stored for the
+  // stored endpoint, else Anthropic for Anthropic's own API, until chosen.
+  const [anthropicChosen, setAnthropicChosen] = useState<boolean | null>(null)
 
   // An empty key field keeps the stored key for the same endpoint, and
   // otherwise means the endpoint takes none.
-  const keep = !key.trim() && !!me && me.mode !== 'none' && sameUrl(me.baseUrl, baseUrl)
+  const storedHere = !!me && me.mode !== 'none' && sameUrl(me.baseUrl, baseUrl)
+  const keep = !key.trim() && storedHere
   const sent = key.trim() || (keep ? '' : NO_KEY)
-  const fields = JSON.stringify([baseUrl.trim(), sent])
+  const storedAnthropic = storedHere && me?.endpoint?.protocol === 'anthropic'
+  const anthropic = anthropicChosen ?? (storedHere ? storedAnthropic : isAnthropicUrl(baseUrl))
+  // Left out, the stored endpoint keeps its options; a new one has none.
+  const endpoint = anthropic === storedAnthropic ? undefined : withProtocol(storedHere ? me?.endpoint : null, anthropic ? 'anthropic' : 'openai')
+  const fields = JSON.stringify([baseUrl.trim(), sent, anthropic])
   const result = test?.fields === fields ? test.result : null
   const problem = result ? keyTestProblem(result, baseUrl) : null
   const ids = result && !problem ? result.ids ?? [] : []
@@ -154,7 +163,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
     setBusy('test'); setError(''); setSaved('')
     try {
       // Tool calling is checked with the model chosen here, once there is one.
-      const r = await post<KeyTest>('/api/me/model-key/test', { key: sent, baseUrl: baseUrl.trim(), ...(model ? { model } : {}) })
+      const r = await post<KeyTest>('/api/me/model-key/test', { key: sent, baseUrl: baseUrl.trim(), ...(endpoint ? { endpoint } : {}), ...(model ? { model } : {}) })
       setTest({ fields, result: r })
       setModel(m => (r.ids?.includes(m) ? m : r.ids?.[0] ?? ''))
     } catch (e) { setError(errText(e)) } finally { setBusy(null) }
@@ -162,7 +171,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
   const save = async () => {
     setBusy('save'); setError('')
     try {
-      const status = keep ? me! : await post<KeyStatus>('/api/me/model-key', { key: sent, baseUrl: baseUrl.trim(), persist: true })
+      const status = keep && !endpoint ? me! : await post<KeyStatus>('/api/me/model-key', { key: sent, baseUrl: baseUrl.trim(), persist: true, ...(endpoint ? { endpoint } : {}) })
       // The default for label suggestions and the grounded model, and the
       // chat's own remembered pick.
       await saveSettings({ ragDefaultModel: model })
@@ -197,7 +206,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
         <>
           <p className="muted" style={{ margin: 0 }}>
             An OpenAI-compatible endpoint: a site AI portal, a provider, a gateway, or a model server such as vLLM or Ollama.
-            The key is stored on this computer, encrypted. A portal that wants other headers, or does not list its models, is
+            For Anthropic, use <code>https://api.anthropic.com/v1</code>. The key is stored on this computer, encrypted. A portal that wants other headers, or does not list its models, is
             set up under OpenAI-compatible endpoint, Advanced, in {access}.
           </p>
           <p className="muted" style={{ margin: 0 }}>
@@ -222,6 +231,10 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
             <Input label="API key" type="password" autoComplete="off" placeholder={keep ? 'the saved key' : 'empty if the endpoint needs none'} value={key}
               onChange={e => { setKey(e.target.value); setSaved('') }} />
           </div>
+          <label className="key-persist" style={{ margin: 0 }}>
+            <Switch checked={anthropic} aria-label="Anthropic Messages API" onCheckedChange={v => { setAnthropicChosen(v); setSaved('') }} />
+            <span>Anthropic Messages API, for Anthropic or a proxy that speaks its API: prompts are cached and the model's thinking is kept</span>
+          </label>
           <div style={row}>
             <Button variant="secondary" loading={busy === 'test'} disabled={!baseUrl.trim() || busy !== null} onClick={() => void runTest()}>Test</Button>
           </div>
