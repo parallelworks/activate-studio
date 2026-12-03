@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // The text phase's writing step: enrich.py's write_dir. Every directory
@@ -330,7 +331,7 @@ func writeDir(wd wordDir, o WordsOptions) (int, map[string]*DocCount, error) {
 		}
 		rows = append(rows, row{fmt.Sprint(f.ino), f.name, text})
 	}
-	db, err := sql.Open("sqlite", "file:"+wd.db+"?_pragma=busy_timeout(60000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(wd.db, "_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return 0, seen, err
 	}
