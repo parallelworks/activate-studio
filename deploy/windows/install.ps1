@@ -5,6 +5,8 @@
 # entry in Settings, Apps, Installed apps that removes it (uninstall.ps1). A
 # copy already there is replaced; the documents, index and settings, which live
 # elsewhere (%LOCALAPPDATA%\ACTIVATE Studio), are kept. Then the app opens.
+# One install per user: installing to another -Dest moves the shortcut and the
+# Settings entry to that copy, and leaves the first one's folder in place.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-Dest FOLDER] [-NoLaunch]
 param(
@@ -17,7 +19,9 @@ $Src = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $Src "$Name.exe"))) {
   throw "$Src holds no $Name.exe: run install.ps1 from the app's folder."
 }
-$Dest = [IO.Path]::GetFullPath($Dest)
+# A relative -Dest is taken from PowerShell's current folder, which .NET's
+# GetFullPath alone would not use.
+$Dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dest).TrimEnd('\')
 $Exe = Join-Path $Dest "$Name.exe"
 
 # A running copy holds its files.

@@ -7,6 +7,7 @@ package main
 // and Wine on a build host: ws.test.exe -test.run TreesServer.
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,6 +54,17 @@ func TestTheTreesServerStartsAndStops(t *testing.T) {
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	t.Logf("GET /api/version: %s %s", res.Status, strings.TrimSpace(string(body)))
+	// What Settings, Updates is told about this install (docs/WINDOWS-NATIVE.md).
+	if res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/updates", ready.Port)); err == nil {
+		var s struct {
+			Mode    string  `json:"mode"`
+			Reason  *string `json:"reason"`
+			Command *string `json:"command"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&s)
+		res.Body.Close()
+		t.Logf("GET /api/updates: %s mode %q, reason %v, command %v", res.Status, s.Mode, deref(s.Reason), deref(s.Command))
+	}
 	if st, err := os.Stat(filepath.Join(tree, "models", "minilm-l6")); err == nil && st.IsDir() &&
 		!isFile(filepath.Join(data, "index", "models", "minilm-l6", modelMark)) {
 		t.Error("the model was not put in the index folder")
@@ -77,4 +89,11 @@ func firstLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<none>"
+	}
+	return *s
 }
