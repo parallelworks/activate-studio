@@ -87,9 +87,8 @@ func waitDevice(t *testing.T, m *Module, want string) pwcode.DeviceSignIn {
 }
 
 // pidAlive says whether the stand-in whose PID file is file still runs.
-// The stand-in prints the code before it writes its PID, so a start that
-// has answered may not have written it yet: the file is read until it
-// holds a PID.
+// The stand-in writes its PID before it prints the code; the file is still
+// read until it holds a PID, in case a write has not landed yet.
 func pidAlive(t *testing.T, file string) bool {
 	t.Helper()
 	var b []byte
