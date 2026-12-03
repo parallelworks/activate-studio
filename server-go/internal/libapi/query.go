@@ -167,17 +167,23 @@ func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// A link put in the folder is not followed: only what an export wrote.
-	if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() {
+	// The file opened must be the one Lstat saw, in case a link took its
+	// name in between.
+	seen, err := os.Lstat(p)
+	if err != nil || !seen.Mode().IsRegular() {
 		return apierr.New(404, "no export named %s", name)
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		return err
+		return apierr.New(404, "no export named %s", name)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if !os.SameFile(seen, st) {
+		return apierr.New(404, "no export named %s", name)
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	http.ServeContent(w, r, name, st.ModTime(), f)

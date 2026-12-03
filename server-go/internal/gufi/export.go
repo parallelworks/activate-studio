@@ -18,7 +18,8 @@ const ExportTable = "results"
 
 // ExportArgs are gufi_query's arguments ahead of the index path that write
 // the plan's rows to file instead of printing them, for a plan made with
-// Planner.Export. Text holds what -G would print, tab-separated: one file,
+// Planner.Export. Text holds what -G would print, tab-separated and
+// unescaped, so a tab or line break in a value splits its row: one file,
 // as -K/-J/-G aggregate the threads' rows into one result, except for raw
 // SQL, which has no aggregation and so writes a file a thread (file.0,
 // file.1 and on). SQLite makes the aggregation table TEMP, so it stays out

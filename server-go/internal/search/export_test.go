@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
@@ -118,7 +120,8 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(exports, "all.tsv")
-	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\t' -a 1`) || !strings.HasSuffix(cmds[0].Command, " -o "+file+" "+e.GufiIndex) {
+	staged := regexp.MustCompile(` -o ` + regexp.QuoteMeta(filepath.Join(exports, stagingPrefix)) + `[^/ ]+/all\.tsv ` + regexp.QuoteMeta(e.GufiIndex) + `$`)
+	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\t' -a 1`) || !staged.MatchString(cmds[0].Command) {
 		t.Fatalf("the trace: %+v", cmds)
 	}
 	if tsv.Path != file || !reflect.DeepEqual(tsv.Files, []string{file}) || tsv.Rows != n || tsv.Format != "tsv" || tsv.Library != "kb" ||
@@ -162,6 +165,28 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if after, err := os.Stat(raw.Files[1]); err != nil || after.Size() != piece.Size() || !after.ModTime().Equal(piece.ModTime()) {
 		t.Fatalf("the refused name's file changed: %v", err)
 	}
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"raw.tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("a replacement that fails: %v", err)
+	}
+	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), true); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n {
+		t.Fatalf("a replacement that failed took the export it was to replace: %q", kept)
+	}
+
+	outside := filepath.Join(filepath.Dir(exports), "outside.txt")
+	os.WriteFile(outside, []byte("not an export\n"), 0o644)
+	os.Symlink(outside, filepath.Join(exports, "linked.tsv"))
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv"}`), single, "kb"); status(err) != 409 {
+		t.Fatalf("a link where the export goes: %v", err)
+	}
+	if over, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv","overwrite":true}`), single, "kb"); err != nil || over.Rows != n {
+		t.Fatalf("over a link: %+v %v", over, err)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "not an export\n" {
+		t.Fatalf("the export wrote through a link: %q", b)
+	}
+	if st, err := os.Lstat(filepath.Join(exports, "linked.tsv")); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("linked.tsv is not the export's own file: %v", err)
+	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","format":"sqlite"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("raw SQL as SQLite: %v", err)
 	}
@@ -187,7 +212,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	for _, x := range ents {
 		names = append(names, x.Name())
 	}
-	if !reflect.DeepEqual(names, []string{"all.db", "all.tsv", "dirs.db", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
+	if !reflect.DeepEqual(names, []string{"all.db", "all.tsv", "dirs.db", "linked.tsv", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
 		t.Fatalf("the export folder holds %q", names)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
@@ -211,6 +236,73 @@ func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
 		t.Fatalf("%d of %d rows, warning %q", res.Rows, n, res.Warning)
 	}
 	t.Logf("warning: %s", res.Warning)
+}
+
+// An export a full volume may have cut short is refused, and the export it
+// was to replace stays; a staging folder a stopped server left is swept.
+func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
+	const n = 50
+	e, exports := exportEngine(t, n)
+	ctx, single := context.Background(), libraries.ViewerOf("")
+	body := `{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"x.tsv","overwrite":true}`
+	first, err := e.Export(ctx, []byte(body), single, "kb")
+	if err != nil || first.Rows != n {
+		t.Fatalf("%+v %v", first, err)
+	}
+	before, _ := os.ReadFile(first.Path)
+
+	stale, fresh := filepath.Join(exports, stagingPrefix+"stale"), filepath.Join(exports, stagingPrefix+"fresh")
+	os.Mkdir(stale, 0o700)
+	os.Mkdir(fresh, 0o700)
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(stale, old, old)
+
+	saved := freeBytes
+	t.Cleanup(func() { freeBytes = saved })
+	freeBytes = func(string) (int64, bool) { return exportFreeFloor - 1, true }
+	if _, err := e.Export(ctx, []byte(body), single, "kb"); status(err) != 507 {
+		t.Fatalf("on a full volume: %v", err)
+	}
+	if after, _ := os.ReadFile(first.Path); !bytes.Equal(after, before) {
+		t.Fatal("the export to be replaced changed")
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatal("a day-old staging folder stayed")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("a staging folder in use was swept")
+	}
+	ents, _ := os.ReadDir(exports)
+	if len(ents) != 2 {
+		t.Fatalf("the export folder holds %d entries, not x.tsv and the fresh staging folder", len(ents))
+	}
+}
+
+func TestExportCutShortTextLacksItsLastNewline(t *testing.T) {
+	dir := t.TempDir()
+	whole, cut, empty := filepath.Join(dir, "a.0"), filepath.Join(dir, "a.1"), filepath.Join(dir, "a.2")
+	os.WriteFile(whole, []byte("/ix/a\t1\n/ix/b\t2\n"), 0o644)
+	os.WriteFile(cut, []byte("/ix/a\t1\n/ix/b"), 0o644)
+	os.WriteFile(empty, nil, 0o644)
+	if err := cutShort(dir, []string{whole, empty}, gufi.ExportText); err != nil {
+		t.Fatal(err)
+	}
+	if err := cutShort(dir, []string{whole, cut}, gufi.ExportText); status(err) != 507 {
+		t.Fatalf("a line cut off: %v", err)
+	}
+}
+
+func lineCount(t *testing.T, files []string) int {
+	t.Helper()
+	lines := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines += bytes.Count(b, []byte("\n"))
+	}
+	return lines
 }
 
 func status(err error) int {

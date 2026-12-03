@@ -18,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
@@ -43,8 +44,9 @@ type ExportResult struct {
 	Rows      int64 `json:"rows"`
 	Bytes     int64 `json:"bytes"`
 	ElapsedMS int64 `json:"elapsedMs"`
-	// Warning is gufi_query's last error line when it failed in some
-	// directory and still wrote the rest.
+	// Warning is gufi_query's last diagnostic line, when it wrote any: a
+	// folder whose database it could not read, for one. The rows are what
+	// it gave either way; it skips a folder with no database in silence.
 	Warning string               `json:"warning,omitempty"`
 	Omitted []libraries.Omission `json:"omitted,omitempty"`
 }
@@ -120,6 +122,113 @@ func removeAll(files []string) {
 	for _, f := range files {
 		os.Remove(f)
 	}
+}
+
+// stagingPrefix starts the folders exports are written in before they take
+// their names. No export name starts with ".", so none is served.
+const stagingPrefix = ".export-"
+
+// sweepStaging removes the staging folders in dir a server that stopped
+// mid-export left: older than a day, when no export can still be running.
+func sweepStaging(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range ents {
+		if !ent.IsDir() || !strings.HasPrefix(ent.Name(), stagingPrefix) {
+			continue
+		}
+		if st, err := ent.Info(); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
+			os.RemoveAll(filepath.Join(dir, ent.Name()))
+		}
+	}
+}
+
+func exportExists(name, dir string) error {
+	return apierr.New(409, "an export named %s is in %s already: give another name, or overwrite it with overwrite: true", name, dir)
+}
+
+// publish gives an export's files, written in a staging folder, their names
+// beside file, and then removes the files of the export they overwrote that
+// they did not replace. Without overwrite a name in use is refused, as Lstat
+// sees it: on a volume that ignores case, any spelling of it.
+func publish(written []string, file string, pieces, overwrite bool) ([]string, error) {
+	dir := filepath.Dir(file)
+	old := ExportFiles(file, pieces)
+	out := make([]string, len(written))
+	for i, w := range written {
+		out[i] = filepath.Join(dir, filepath.Base(w))
+		if _, err := os.Lstat(out[i]); err == nil && !overwrite {
+			return nil, exportExists(filepath.Base(file), dir)
+		}
+	}
+	if len(old) > 0 && !overwrite {
+		return nil, exportExists(filepath.Base(file), dir)
+	}
+	for i, w := range written {
+		if err := os.Rename(w, out[i]); err != nil {
+			removeAll(out[:i])
+			return nil, apierr.New(500, "the export could not take its name in %s: %v", dir, err)
+		}
+	}
+	replaced := make(map[string]bool, len(out))
+	for _, f := range out {
+		replaced[f] = true
+	}
+	for _, f := range old {
+		if !replaced[f] {
+			os.Remove(f)
+		}
+	}
+	return out, nil
+}
+
+// exportFreeFloor is the space left on an export's volume below which the
+// export is taken for cut short.
+const exportFreeFloor = 1 << 20
+
+var freeBytes = kb.FreeBytes
+
+// cutShort refuses an export a full volume may have cut short. gufi_query
+// does not check its writes, so what tells is the volume all but full
+// after it, or a text file whose last line lacks its newline.
+func cutShort(dir string, files []string, format string) error {
+	full := apierr.New(507, "the volume the export folder is on filled up as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
+	if free, ok := freeBytes(dir); ok && free < exportFreeFloor {
+		return full
+	}
+	if format != gufi.ExportText {
+		return nil
+	}
+	for _, f := range files {
+		end, err := lastByte(f)
+		if err != nil {
+			return err
+		}
+		if end != 0 && end != '\n' {
+			return full
+		}
+	}
+	return nil
+}
+
+// lastByte is f's last byte, 0 for an empty file.
+func lastByte(f string) (byte, error) {
+	h, err := os.Open(f)
+	if err != nil {
+		return 0, err
+	}
+	defer h.Close()
+	st, err := h.Stat()
+	if err != nil || st.Size() == 0 {
+		return 0, err
+	}
+	b := make([]byte, 1)
+	if _, err := h.ReadAt(b, st.Size()-1); err != nil {
+		return 0, err
+	}
+	return b[0], nil
 }
 
 // exporting holds the files of the exports running, so two of one name do
@@ -205,23 +314,32 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if _, err := plan.ExportArgs(o.Format, file); err != nil {
 		return nil, err
 	}
-	if _, busy := exporting.LoadOrStore(file, true); busy {
+	// Case apart, so two spellings of a name on a volume that ignores case
+	// do not write one file at once.
+	lock := strings.ToLower(file)
+	if _, busy := exporting.LoadOrStore(lock, true); busy {
 		return nil, apierr.New(409, "an export named %s is being written", o.Name)
 	}
-	defer exporting.Delete(file)
+	defer exporting.Delete(lock)
 	pieces := plan.Raw && o.Format == gufi.ExportText
-	if old := ExportFiles(file, pieces); len(old) > 0 {
-		if !o.Overwrite {
-			return nil, apierr.New(409, "an export named %s is in %s already: give another name, or overwrite it with overwrite: true", o.Name, dir)
-		}
-		removeAll(old)
+	if !o.Overwrite && len(ExportFiles(file, pieces)) > 0 {
+		return nil, exportExists(o.Name, dir)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, apierr.New(500, "the export folder cannot be made: %v", err)
 	}
+	sweepStaging(dir)
+	// gufi_query writes in a folder only this account can enter, and its
+	// files take their names in dir once whole: no link put in dir is
+	// followed, and an export being replaced stays until then.
+	staging, err := os.MkdirTemp(dir, stagingPrefix)
+	if err != nil {
+		return nil, apierr.New(500, "the export folder cannot be written: %v", err)
+	}
+	defer os.RemoveAll(staging)
 	t0 := time.Now()
-	run, err := e.exportRun(ctx, plan, o.Format, file, scope)
-	written := ExportFiles(file, pieces)
+	run, err := e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
+	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
@@ -231,19 +349,25 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err == nil && plan.Raw && res.Rows == 0 {
 		err = gufi.RawError("", run.Stderr)
 	}
+	if err == nil {
+		err = cutShort(staging, written, o.Format)
+	}
+	if err == nil {
+		res.Files, err = publish(written, file, pieces, o.Overwrite)
+	}
 	if err != nil {
-		removeAll(written)
 		if errors.Is(err, gufi.ErrTimeout) {
 			return nil, apierr.New(504, "the export was stopped after %s: narrow it with conditions or a folder", ExportTimeout)
 		}
 		return nil, err
 	}
-	res.Path, res.Files, res.ElapsedMS = file, written, time.Since(t0).Milliseconds()
+	res.Path, res.ElapsedMS = file, time.Since(t0).Milliseconds()
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
 	// gufi_query exits 0 after a folder it could not read, with only its
-	// error line to say the export lacks that folder's rows.
+	// error line to say the export lacks that folder's rows; some lines on
+	// stderr are warnings about SQL it ran as written.
 	if run.ExitCode != 0 || run.Signal != "" || strings.TrimSpace(run.Stderr) != "" {
 		res.Warning = "gufi_query " + orExit(run)
 	}
