@@ -3,21 +3,27 @@
 //
 // On a Studio without sign-in it is its one person's folder, and they may
 // write in it. On a Studio with sign-in it is written and read with the
-// Studio's own account for everyone, and only its administrators change
-// what is in it: the deployment's owner (PW_USER) and the accounts
-// STUDIO_ADMINS names. Everyone else who signs in may add new files and
-// folders to it, unless Settings (mainLibraryAdders) keeps that to its
-// administrators too: what they add is the Studio's, read by everyone
-// there, and they replace, rename, move, label, edit or remove nothing.
-// A request with no signed-in person on such a Studio never writes.
-// People keep their own writable libraries (My library, and libraries they
-// build on their systems), written as them.
+// Studio's own account for everyone. Its administrators (the deployment's
+// owner, PW_USER, and the accounts STUDIO_ADMINS names) always change it.
+// Everyone else who signs in adds, edits, replaces, renames, moves, labels
+// and deletes there too, unless Settings narrows that: mainLibraryEditors
+// "admins" lets them only add new files and folders, and
+// mainLibraryAdders "admins" leaves it read only for them. A request with
+// no signed-in person on such a Studio never writes. People keep their
+// own writable libraries (My library, and libraries they build on their
+// systems), written as them.
+//
+// The Studio's own settings, extensions, model endpoint, notices, chat
+// attachments and how its libraries are indexed stay its administrators'
+// (Administers, AdminRequest) whatever these settings say.
 package mainlib
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
@@ -40,7 +46,12 @@ const Settings = "On a Studio with sign-in, the deployment's libraries are index
 
 // Attach is the refusal of a chat attachment: attachments are kept in the
 // main library, where everyone who signs in could read them.
-const Attach = "On a Studio with sign-in, chat attachments would go into the main library, which is read only for you. Put the file in My library and ask about it there."
+const Attach = "On a Studio with sign-in, chat attachments would go into the main library, where everyone who signs in can read them. Put the file in My library and ask about it there."
+
+// Index is the refusal of a change to the main library's index (build,
+// rebuild, delete, cancel, its snapshots) by a signed-in person who does
+// not administer the Studio.
+const Index = "On a Studio with sign-in, the main library's index and its history are its administrators' to build, rebuild or remove."
 
 // Person is who asks: whether sign-in is on, and the person signed in.
 type Person struct {
@@ -92,8 +103,11 @@ func Admin(p Person) bool {
 	return false
 }
 
-// MayWrite says whether p may change the main library, and why not.
-func MayWrite(p Person) (bool, string) {
+// Administers says whether p may change what is the Studio's to set (its
+// settings, extensions, model endpoint, how its libraries are indexed),
+// and why not: everyone on a Studio without sign-in, its administrators
+// on one with sign-in.
+func Administers(p Person) (bool, string) {
 	if !p.AuthEnabled || Admin(p) {
 		return true, ""
 	}
@@ -107,17 +121,49 @@ const (
 	AddersAdmins   = "admins"
 )
 
+// Editors is who changes what is already in the main library on a Studio
+// with sign-in (Settings, mainLibraryEditors): "everyone" who signs in
+// and may add there, or "admins", which leaves the rest adding only.
+const (
+	EditorsEveryone = "everyone"
+	EditorsAdmins   = "admins"
+)
+
+// Rule is who does what in the main library, as Settings has it.
+type Rule struct {
+	Adders  string
+	Editors string
+}
+
+func signedIn(p Person) bool { return p.ID != "" || p.Username != "" }
+
 // MayAdd says whether p may add new files and folders to the main library,
-// with adders as Settings has it, and why not. Whoever may change it may
+// with adders as Settings has it, and why not. Whoever administers it may
 // add; otherwise a signed-in person may when adders is not "admins".
 func MayAdd(p Person, adders string) (bool, string) {
-	if ok, _ := MayWrite(p); ok {
+	if ok, _ := Administers(p); ok {
 		return true, ""
 	}
-	if adders != AddersAdmins && (p.ID != "" || p.Username != "") {
+	if adders != AddersAdmins && signedIn(p) {
 		return true, ""
 	}
 	return false, ReadOnly
+}
+
+// MayChange says whether p may change what is in the main library (add,
+// edit, replace, rename, move, label, delete), with rule as Settings has
+// it, and why not: AddsOnly for one who may still add, ReadOnly else.
+func MayChange(p Person, rule Rule) (bool, string) {
+	if ok, _ := Administers(p); ok {
+		return true, ""
+	}
+	if ok, _ := MayAdd(p, rule.Adders); !ok {
+		return false, ReadOnly
+	}
+	if rule.Editors == EditorsAdmins {
+		return false, AddsOnly
+	}
+	return true, ""
 }
 
 // User is the person u on a Studio with sign-in on or off, as an agent
@@ -158,35 +204,121 @@ func Of(a *app.App, r *http.Request) Person {
 	return p
 }
 
-// Request says whether the person in r may change the main library, and
-// why not.
+// AdminRequest says whether the person in r administers the Studio
+// (Administers), and why not.
+func AdminRequest(a *app.App, r *http.Request) (bool, string) {
+	return Administers(Of(a, r))
+}
+
+// Request says whether the person in r may change what is in the main
+// library (MayChange), and why not.
 func Request(a *app.App, r *http.Request) (bool, string) {
-	return MayWrite(Of(a, r))
+	return MayChange(Of(a, r), RuleOf(a))
 }
 
 // AddRequest says whether the person in r may add files and folders to the
 // main library, and why not.
 func AddRequest(a *app.App, r *http.Request) (bool, string) {
-	return MayAdd(Of(a, r), adders(a))
+	return MayAdd(Of(a, r), RuleOf(a).Adders)
 }
 
 // Access is what the person in r may do in the main library: change it
 // (write), only add to it (add, with why the rest is refused in why), or
 // neither (why says so).
 func Access(a *app.App, r *http.Request) (write, add bool, why string) {
-	p := Of(a, r)
-	if ok, _ := MayWrite(p); ok {
+	return AccessOf(Of(a, r), RuleOf(a))
+}
+
+// AccessOf is Access for p under rule.
+func AccessOf(p Person, rule Rule) (write, add bool, why string) {
+	if ok, _ := MayChange(p, rule); ok {
 		return true, true, ""
 	}
-	if ok, _ := MayAdd(p, adders(a)); ok {
+	if ok, _ := MayAdd(p, rule.Adders); ok {
 		return false, true, AddsOnly
 	}
 	return false, false, ReadOnly
 }
 
-func adders(a *app.App) string {
+// RuleOf is the rule a's Settings set; everyone, the default, without them.
+func RuleOf(a *app.App) Rule {
 	if a == nil || a.Settings == nil {
-		return AddersEveryone
+		return Rule{AddersEveryone, EditorsEveryone}
 	}
-	return a.Settings.Effective().MainLibraryAdders
+	e := a.Settings.Effective()
+	return Rule{e.MainLibraryAdders, e.MainLibraryEditors}
+}
+
+// Account is who a change in r is recorded as: the signed-in person's
+// user name (or id), else the deployment's owner (PW_USER) on a Studio
+// without sign-in, else "local".
+func Account(r *http.Request) string {
+	if r != nil {
+		if u := auth.UserOf(r); u != nil {
+			if u.Username != "" {
+				return u.Username
+			}
+			if u.ID != "" {
+				return u.ID
+			}
+		}
+	}
+	return AccountOf(nil)
+}
+
+// AccountOf is Account for a person known without a request (a standing
+// agent acting for them).
+func AccountOf(u *auth.User) string {
+	if u != nil {
+		if u.Username != "" {
+			return u.Username
+		}
+		if u.ID != "" {
+			return u.ID
+		}
+	}
+	if o := strings.TrimSpace(Getenv("PW_USER")); o != "" {
+		return o
+	}
+	return "local"
+}
+
+// Changed records a change to the main library: one line in the app log
+// for each path, with the account that made it (Account) and the action
+// (add, edit, replace, rename, move, copy, label, delete). A nil log
+// records nothing.
+func Changed(log *slog.Logger, r *http.Request, action string, paths ...string) {
+	ChangedAs(log, Account(r), action, paths...)
+}
+
+// ChangedAs is Changed for an account already known.
+func ChangedAs(log *slog.Logger, account, action string, paths ...string) {
+	for _, p := range paths {
+		if p = strings.Trim(p, "/"); p != "" {
+			if log != nil {
+				log.Info("main library: "+action, "account", account, "action", action, "path", p)
+			}
+			record(account, action, p, "")
+		}
+	}
+}
+
+// Record, when set, keeps each change Changed records as well, for the
+// History page (the index's change record beside its snapshots).
+var Record func(at time.Time, account, action, path, to string)
+
+func record(account, action, path, to string) {
+	if Record != nil {
+		Record(time.Now(), account, action, path, to)
+	}
+}
+
+// ChangedTo records an item moved, renamed or copied from one path to
+// another: Changed's line with the new path as to.
+func ChangedTo(log *slog.Logger, account, action, from, to string) {
+	from, to = strings.Trim(from, "/"), strings.Trim(to, "/")
+	if log != nil {
+		log.Info("main library: "+action, "account", account, "action", action, "path", from, "to", to)
+	}
+	record(account, action, from, to)
 }

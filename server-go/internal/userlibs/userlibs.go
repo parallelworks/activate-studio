@@ -718,11 +718,24 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("POST "+base+"/warm", h(true, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return jsonv.NewObject("hosts", float64(m.warm(w))), nil
 	}))
+	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
+	// ?index=1 deletes the index the Studio built first, as the person.
 	mux.HandleFunc("DELETE "+base+"/{id}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		index := ""
+		if r.URL.Query().Get("index") == "1" {
+			var err error
+			if index, err = m.deleteIndex(r.Context(), w, r.PathValue("id")); err != nil {
+				return nil, err
+			}
+		}
 		if err := m.remove(w, r.PathValue("id")); err != nil {
 			return nil, err
 		}
-		return jsonv.NewObject("ok", true), nil
+		o := jsonv.NewObject("ok", true)
+		if index != "" {
+			o.Set("index", index)
+		}
+		return o, nil
 	}))
 }
 
@@ -887,6 +900,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	// Its whole index is still being counted (countLater).
 	if d.ExtFound.Counting() {
 		o.Set("counting", true)
+	}
+	// The folder of an index the Studio built there, which Remove can delete.
+	if f := IndexFolder(d); f != "" {
+		o.Set("indexFolder", f)
 	}
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {

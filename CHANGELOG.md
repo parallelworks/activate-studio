@@ -2,6 +2,28 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.221 (2026-12-03)
+
+### Add a library on a GUFI server whose login runs only gufi_query (#1103)
+
+On a host whose login runs only gufi_query, the folder typed in Add a library is checked as an existing index with gufi_query and offered with Connect in one step, where before the form ran its build check and said the ssh connection failed. Folder browsing in the main form and in Connect an existing index lists an index tree's folders with gufi_query. A typed path is kept by Enter or by leaving the box, and a path with `~` or a folder that is not the top of an index gets one plain line. The host is marked once per host and key, and the mark survives a restart, so the refused first session happens once. The Search page offers search by meaning for an index whose vectors are in GUFI's `ext_vectors`. A test drives the whole flow against a login that refuses anything but gufi_query.
+
+### Everyone who signs in changes the main library (#1102)
+
+On a Studio with sign-in, everyone who signs in can add, edit, replace, rename, move, label and delete in the main library, in the Library and through the assistant's write tools; visitors change nothing. Settings, Indexing, Who may change files (`MAIN_LIBRARY_EDITORS`) limits it to adding, or to administrators. Each change writes an app log line with the account, the action and the path, and History lists who changed what. `write_kb_file` now makes a new file where the main library takes new files only.
+
+### Remove any library, with or without its index, and a note on home folders on cloud clusters (#1101)
+
+Every kind of library can be taken off the list, and Remove never deletes the folder that was indexed. Where the Studio built the index, Remove and delete index deletes that too, after naming the folder. People who are not administrators remove their own libraries. Home on a cloud cluster is kept across stop and start but deleted when the cluster is destroyed, so library cards, the My library form, the pw code folders, Settings and the workflow's run log say so where it applies, and suggest attached storage where there is any.
+
+### A code editor for text files (#1100)
+
+Edit opens a CodeMirror editor with line numbers, highlighting for common file kinds, find and replace, undo and redo, bracket matching and a Wrap switch, in light and dark and on phones and tablets. Saving, the check for someone else's change, Save mine as a copy and the unsaved-changes guard work as before. The editor loads when a file is first edited.
+
+### Other (#1094, #1095, #1096)
+
+docs/RELEASING.md describes landing changes and both release channels, with `deploy/release_stable.sh`. What's new reads a heading that lists several pull requests as one entry. The README is a short overview.
+
 ## v1.220 (2026-12-03)
 
 ### Libraries converted before v1.219 are written in GUFI's format alone at start (#1090)

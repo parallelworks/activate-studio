@@ -556,6 +556,9 @@ type diffOut struct {
 	Modified  []modified   `json:"modified"`
 	Renamed   []renamed    `json:"renamed"`
 	Counts    diffCounts   `json:"counts"`
+	// Changes are the changes made in the Studio between the two, with
+	// who made each (Change), the last 500.
+	Changes []Change `json:"changes"`
 }
 
 func capList[T any](xs []T) []T {
@@ -627,7 +630,7 @@ func (h *History) diff(fromID, toID string) (diffOut, error) {
 		return m
 	}
 	return diffOut{Available: true, From: meta(a), To: meta(b), Added: capList(added), Removed: capList(removed), Modified: capList(mods), Renamed: capList(ren),
-		Counts: diffCounts{len(added), len(removed), len(mods), len(ren)}}, nil
+		Counts: diffCounts{len(added), len(removed), len(mods), len(ren)}, Changes: h.changesBetween(a.TakenAt, b.TakenAt, 500)}, nil
 }
 
 func storedBytes(s []SnapshotMeta) int64 {

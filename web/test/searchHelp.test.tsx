@@ -110,6 +110,9 @@ describe('what the search box and the page say a search can match', () => {
     expect(searchReach([kb, words('site', 'Site'), words('names', 'Names only', false)], 'names')).toBe('names')
     expect(searchReach([kb, words('site', 'Site')], 'site')).toBe('words')
     expect(searchReach([kb, words('site', 'Site')], 'all')).toBe('meaning')
+    // An index connected as it is, with its vectors in GUFI's external databases.
+    const ext: PublicLibrary = { ...lib('gufi', 'Papers', null), caps: { index: true, fullText: true, vectors: false, extVectors: true } }
+    expect(searchReach([kb, ext], 'gufi')).toBe('meaning')
     expect(SEARCH_PLACEHOLDER.meaning).toMatch(/^Ask in plain words/)
     expect(SEARCH_PLACEHOLDER.names).toBe('Part of a file or folder name')
     expect(SEARCH_NOTE.words).toBe('Names and words, including Office and PDF content')

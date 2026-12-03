@@ -89,6 +89,8 @@ interface Server {
   /** A whole-folder build the index status reports: none, running, stopped or done. */
   build: 'none' | 'running' | 'cancelled' | 'done'
   deleted?: boolean
+  /** What /api/user-libraries/cloud-home says of each cluster. */
+  cloud?: Record<string, Record<string, unknown>>
   fail?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
@@ -117,6 +119,11 @@ function stubServer(s: Server) {
       return reply({ id: depth[1], depth: (body as { depth: string }).depth })
     }
     if (path === '/api/libraries' && method === 'GET') return reply({ canBuild: !!s.canBuild, bucketEndpoints: s.endpoints, libraries: s.libs.map(l => (l.primary ? { ...l, sourceRoot: s.primary, label: s.primary.split('/').pop() } : l)) })
+    const download = /^\/api\/libraries\/([^/]+)\/download$/.exec(path)
+    if (download && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === download[1] && l.build ? { ...l, build: { ...l.build, download: (body as { download: boolean }).download } } : l))
+      return reply({ library: s.libs.find(l => l.id === download[1]), job: null })
+    }
     const through = /^\/api\/libraries\/([^/]+)\/read-through(\/test)?$/.exec(path)
     if (through) {
       const b = body as { destination: string; root?: string; sshOptions?: string }
@@ -231,6 +238,15 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (path === '/api/user-libraries/cloud-home') {
+      const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
+      return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
+    }
+    if (path.startsWith('/api/user-libraries/') && method === 'DELETE') {
+      const id = decodeURIComponent(path.slice('/api/user-libraries/'.length))
+      s.user = s.user.filter(l => l.id !== id)
+      return reply({ ok: true, ...(url.includes('index=1') ? { index: 'deleted' } : {}) })
+    }
     if (path === '/api/agent-sites') return reply({ sites: [{ name: 'c1', kind: 'cluster' }, { name: 'here', kind: 'local' }] })
     if (path === '/api/setup/status') {
       if (!s.standalone) return reply({ firstRun: false, standalone: false, canRestart: false })
@@ -860,6 +876,30 @@ describe('Settings, Indexing, Libraries', () => {
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
   })
 
+  it('a library added elsewhere, such as the Library page\'s dialog, joins the list at once with its progress', async () => {
+    const s = server({ libs: [PRIMARY] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    expect(screen.queryByText('Papers', { selector: '.lib-name' })).toBeNull()
+    s.libs = [...s.libs, BUILT_HERE]
+    const { libraryAdded } = await import('../src/libraryWatch')
+    libraryAdded()
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Building')).toBeInTheDocument()
+    expect(row.textContent).toContain('120 folders')
+  })
+
+  it('says what the last pass left unread, and downloads a cloud folder\'s online only files when asked', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 3, onlineOnly: 1250 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents could not be read; the index log names them.')
+    expect(row.textContent).toContain('1,250 files are online only: indexed by name, not downloaded.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
+  })
+
   it('a built library rebuilds from its row', async () => {
     const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
     await renderPage(s)
@@ -1167,5 +1207,73 @@ describe('Settings, Indexing, Libraries', () => {
     expect(await within(detailOf('Notes')).findByRole('button', { name: 'View log' })).toBeInTheDocument()
     expect(within(main).queryByRole('button', { name: /Delete index|More actions/ })).toBeNull()
     expect(s.calls.some(c => c.url.startsWith('/api/setup/browse'))).toBe(false)
+  })
+})
+
+describe('removing a library from the list', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  /** The names of the items a library's More menu offers, and whether each is enabled. */
+  async function menuOf(name: string) {
+    fireEvent.click(within(rowOf(name)).getByRole('button', { name: `More actions for ${name}` }))
+    const items = await screen.findAllByRole('menuitem')
+    return items.map(i => ({ el: i, text: i.textContent ?? '', disabled: i.getAttribute('aria-disabled') === 'true' || i.hasAttribute('data-disabled') }))
+  }
+  const READY_REMOTE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null,
+    indexFolder: '/home/me/.activate-studio/indexes/data-1a2b3c4d', sourceRoot: '/home/me/data' }
+  const CONNECTED = { ...CLUSTER, id: 'u-c1-old', label: 'old index', existing: true, state: 'ready', run: null, indexRoot: '/data/old', sourceRoot: null, builtAt: '2026-10-01T00:00:00Z' }
+
+  it('one the Studio built on a remote system is removed with its index, as asked, and never its folder', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it; its index stays/), expect.stringMatching(/^Remove and delete index/)])
+    fireEvent.click(items[1].el)
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove data on box and delete its index?' })
+    expect(ask.textContent).toMatch(/deletes the index it built in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box\. The files in \/home\/me\/data are not touched/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove and delete' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data?index=1')).toBe(true))
+    await waitFor(() => expect(screen.queryByText('data on box', { selector: '.lib-name' })).toBeNull())
+  })
+
+  it('Remove alone keeps the index there, and says where', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    fireEvent.click(items[0].el)
+    const ask = await screen.findByRole('dialog', { name: 'Remove data on box?' })
+    expect(ask.textContent).toMatch(/The index stays where it is, in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box, and so do the files/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data')).toBe(true))
+  })
+
+  it('an index connected as it is is only taken off the list', async () => {
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [CONNECTED] })
+    await renderPage(s)
+    await waitFor(() => rowOf('old index'))
+    const items = await menuOf('old index')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it/)])
+  })
+
+  it('where people sign in, one of the deployment\'s libraries cannot be removed by someone who does not administer it, and says why', async () => {
+    const why = 'On a Studio with sign-in, the deployment\'s libraries are removed by its administrators. You can remove your own libraries.'
+    const s = server({ standalone: false, libs: [PRIMARY, { ...SITE, removeWhy: why }] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Site index'))
+    const items = await menuOf('Site index')
+    expect(items).toHaveLength(1)
+    expect(items[0].disabled).toBe(true)
+  })
+
+  it('a card says when its index or My library\'s folder is under home on a cloud cluster, and where storage attached to it is', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const mine = { ...CLUSTER, id: 'u-c1-my', label: 'My library', built: true, existing: false, state: 'ready', run: null, space: { account: 'u', acl: true, fs: 'ext4' },
+      sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio', indexRoot: '/home/u/.activate-studio/indexes/studio-1/studio', indexFolder: '/home/u/.activate-studio/indexes/studio-1', builtAt: '2026-10-01T00:00:00Z' }
+    const kept = { ...mine, id: 'u-c1-kept', label: 'Kept', space: undefined, sourceDir: '/shared/u/data', sourceRoot: '/shared/u/data', indexRoot: '/shared/u/idx/data', indexFolder: '/shared/u/idx' }
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [mine, kept], cloud: { c1: home } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('My library').textContent).toMatch(/Its folder and its index are under home on c1\. c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. NFS is mounted at \/shared, where \/shared\/u is yours\./))
+    expect(rowOf('Kept').textContent).not.toMatch(/under home/)
   })
 })

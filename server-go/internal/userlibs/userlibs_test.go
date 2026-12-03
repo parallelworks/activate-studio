@@ -768,7 +768,7 @@ func TestQueryOnlyHost(t *testing.T) {
 	match(t, stepDetail(r, "gufi"), `on the login's PATH\.$`, "gufi")
 	eq(t, []any{r.Body["shell"], r.Body["gufiBin"], r.Body["directories"]}, []any{false, "", 1}, "query only")
 	tilde := h.post("/api/user-libraries/ssh/test", map[string]any{"destination": "me@locked", "indexRoot": "~/idx/proj"})
-	match(t, stepDetail(tilde, "index"), `runs no shell, so ~ cannot be resolved there`, "tilde")
+	match(t, stepDetail(tilde, "index"), `runs only gufi_query, so ~ cannot be read there\. Type the absolute path of the index\.$`, "tilde")
 	added := h.post("/api/user-libraries/ssh", map[string]any{"destination": "me@locked", "indexRoot": index})
 	eq(t, added.Status, 200, "added")
 	defs := h.m.Users.Load("single")

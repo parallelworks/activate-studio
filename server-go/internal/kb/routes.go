@@ -954,6 +954,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "move", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -969,6 +970,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changedMoves(r, "move", o.Moved)
 		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
 		if err != nil {
 			return err
@@ -993,6 +995,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "copy", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -1008,6 +1011,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changedMoves(r, "copy", o.Moved)
 		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
 		if err != nil {
 			return err
@@ -1028,6 +1032,7 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changedMoves(r, "rename", o.Moved)
 		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
 		if err != nil {
 			return err
@@ -1057,6 +1062,7 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			first := func(h *JobHandle) { h.Progress("deleting", 0, trimSlashes(paths[0])) }
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", len(paths), first, func(ctx context.Context, h *JobHandle) (any, error) {
 				d := m.Files.DeletePaths(paths, func(done int, cur string) { h.Progress("deleting", done, cur) })
+				m.changed(r, "delete", d.Deleted...)
 				h.Progress("indexing", len(paths), "")
 				ms, err := reindex(ctx, d)
 				if err != nil {
@@ -1068,6 +1074,7 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		d := m.Files.DeletePaths(paths, nil)
+		m.changed(r, "delete", d.Deleted...)
 		ms, err := reindex(r.Context(), d)
 		if err != nil {
 			return err
@@ -1105,6 +1112,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 			if err := m.Files.DeleteDir(ctx, cleaned, abs); err != nil {
 				return nil, err
 			}
+			m.changed(r, "delete", cleaned)
 			return O("deleted", []string{cleaned}, "skipped", []Skipped{}), nil
 		})
 		writeJSON(w, 200, job)
@@ -1113,6 +1121,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if err := m.Files.DeleteDir(r.Context(), cleaned, abs); err != nil {
 		return err
 	}
+	m.changed(r, "delete", cleaned)
 	writeJSON(w, 200, O("deleted", cleaned))
 	return nil
 }
@@ -1162,6 +1171,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	m.changed(r, "delete", rel)
 	writeJSON(w, 200, O("deleted", rel, "indexMs", ms))
 	return nil
 }
@@ -1186,6 +1196,7 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changed(r, "new folder", cleaned)
 		writeJSON(w, 200, O("created", cleaned))
 		return nil
 	})
@@ -1204,6 +1215,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	m.changed(r, "upload", saved...)
 	if len(saved) == 0 {
 		return Error(400, "no files in request")
 	}
@@ -1237,6 +1249,7 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changed(r, "upload", saved)
 		ms, err := ReindexForDir(r.Context(), m.Files.Indexer, rel)
 		if err != nil {
 			return err
@@ -1393,6 +1406,7 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
+			m.changed(r, "label", g.rels...)
 			for _, k := range o.keys {
 				got[k] = o.vals[k].([]string)
 			}
@@ -1413,8 +1427,9 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) recoverTags(w http.ResponseWriter, r *http.Request) error {
-	if MainWriter != nil {
-		if ok, why := MainWriter(r); !ok {
+	// Taking labels back from the index is upkeep: the administrators'.
+	if MainAdmin != nil {
+		if ok, why := MainAdmin(r); !ok {
 			return Error(403, "%s", why)
 		}
 	}

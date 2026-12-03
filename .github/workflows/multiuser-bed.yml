@@ -16,6 +16,7 @@ on:
       - server-go/internal/platform/**
       - server-go/internal/remote/**
       - server-go/internal/libraries/**
+      - server-go/internal/mainlib/**
       - server-go/internal/userlibs/**
       - server-go/internal/extdb/**
       - server-go/internal/remotepass/**

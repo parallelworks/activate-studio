@@ -16,7 +16,7 @@ import { GRID_SUFFIXES, SheetWorkbook } from './SheetWorkbook'
 import { LockedButton } from './LockedButton'
 import { mainWritable, useAppConfig } from '../config'
 import { copyItemLink, copyLinkLabel } from '../itemLinks'
-import { TextEditor, type OpenText } from './TextEditor'
+import { loadCodeEditor, TextEditor, type OpenText } from './TextEditor'
 import { TextNote } from './TextNote'
 import { indexText } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, toEdit } from '../textFiles'
@@ -587,6 +587,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const [opening, setOpening] = useState(false)
   const [editError, setEditError] = useState('')
   const edit = useCallback(async (p: string) => {
+    void loadCodeEditor().catch(() => {})
     setOpening(true)
     setEditError('')
     try {
