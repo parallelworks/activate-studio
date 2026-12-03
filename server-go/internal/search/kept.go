@@ -11,7 +11,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
 
-// keptMax bounds the answers kept; past it they start over.
+// keptMax bounds the answers kept and the subtrees and roots remembered;
+// past it the oldest goes.
 const keptMax = 64
 
 // unlistableFor is how long a subtree folderStamps could not list is not
@@ -32,10 +33,10 @@ type keptAnswer struct {
 // under, however old: a change after it only makes the next check miss.
 type keptState struct {
 	mu         sync.Mutex
-	answers    map[string]keptAnswer
-	listed     map[string]string
+	answers    recent[keptAnswer]
+	listed     recent[string]
 	listing    map[string]bool
-	unlistable map[string]time.Time
+	unlistable recent[time.Time]
 	bg         sync.WaitGroup
 }
 
@@ -75,8 +76,8 @@ func (e *Engine) keptAnswer(ctx context.Context, l libraries.Library, plan gufi.
 	st := &e.keptState
 	lk := root + "\x00" + sub
 	st.mu.Lock()
-	k, hit := st.answers[keptKey(l, plan)]
-	last := st.listed[lk]
+	k, hit := st.answers.get(keptKey(l, plan))
+	last, _ := st.listed.get(lk)
 	st.mu.Unlock()
 	if !hit {
 		// Nothing to check: the walk is not held up by a listing.
@@ -106,15 +107,12 @@ func (e *Engine) listed(lk, stamp string, ok bool) {
 	st := &e.keptState
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.listed == nil || len(st.listed) >= keptMax {
-		st.listed, st.unlistable = map[string]string{}, map[string]time.Time{}
-	}
 	if ok {
-		st.listed[lk] = stamp
-		delete(st.unlistable, lk)
+		st.listed.set(lk, stamp)
+		st.unlistable.del(lk)
 	} else {
-		delete(st.listed, lk)
-		st.unlistable[lk] = time.Now()
+		st.listed.del(lk)
+		st.unlistable.set(lk, time.Now())
 	}
 }
 
@@ -130,7 +128,7 @@ func (e *Engine) keep(ctx context.Context, l libraries.Library, plan gufi.Plan, 
 	defer st.mu.Unlock()
 	if stamp == "" {
 		lk := root + "\x00" + sub
-		if st.listing[lk] || time.Since(st.unlistable[lk]) < unlistableFor {
+		if u, _ := st.unlistable.get(lk); st.listing[lk] || time.Since(u) < unlistableFor {
 			return
 		}
 		if st.listing == nil {
@@ -148,10 +146,7 @@ func (e *Engine) keep(ctx context.Context, l libraries.Library, plan gufi.Plan, 
 	}
 	k := keptAnswer{stamp: stamp, since: plan.Kept.Since, full: len(res.Rows) >= plan.Kept.Limit, res: res}
 	k.res.Rows = slices.Clone(res.Rows)
-	if st.answers == nil || len(st.answers) >= keptMax {
-		st.answers = map[string]keptAnswer{}
-	}
-	st.answers[keptKey(l, plan)] = k
+	st.answers.set(keptKey(l, plan), k)
 }
 
 // modifiedAfter is the rows of a recent answer whose time (the last

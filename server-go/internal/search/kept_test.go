@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
 
@@ -150,4 +152,32 @@ func TestCannedAnswersAreKeptUntilTheIndexChanges(t *testing.T) {
 	check(`{"sql": "SELECT name FROM vrpentries WHERE size > 25 ORDER BY name"}`, 1)
 	check(`{"builder": {"source": "files", "sort": "size"}}`, 1)
 	check(`{"builder": {"source": "files", "sort": "size"}}`, 1)
+}
+
+// Past keptMax answers, only the oldest is dropped; the rest stay kept.
+func TestKeptAnswersDropOnlyTheOldest(t *testing.T) {
+	ctx := WithKeptAnswers(t.Context())
+	e := &Engine{}
+	plan := gufi.Plan{Kept: &gufi.Kept{Key: "recent", Limit: 10}}
+	libs := make([]libraries.Library, keptMax+1)
+	for i := range libs {
+		libs[i] = libraries.Library{IndexRoot: t.TempDir()}
+		stamp, ok := kb.SubtreeStamp(libs[i].IndexRoot, "")
+		if !ok {
+			t.Fatalf("no stamp for %s", libs[i].IndexRoot)
+		}
+		e.keep(ctx, libs[i], plan, stamp, QueryResult{Rows: [][]string{{strconv.Itoa(i)}}})
+	}
+	if _, _, ok := e.keptAnswer(ctx, libs[0], plan); ok {
+		t.Error("the oldest answer is still kept")
+	}
+	var dropped []int
+	for i := 1; i < len(libs); i++ {
+		if res, _, ok := e.keptAnswer(ctx, libs[i], plan); !ok || res.Rows[0][0] != strconv.Itoa(i) {
+			dropped = append(dropped, i)
+		}
+	}
+	if len(dropped) > 0 {
+		t.Errorf("answers %v dropped, want only the oldest", dropped)
+	}
 }

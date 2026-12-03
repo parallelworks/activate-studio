@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestSearchWalksOnlyFoldersWithEntries(t *testing.T) {
 		e := &Engine{Reg: reg, GufiBin: bin, GufiIndex: root, KBRoot: kbRoot, IndexBase: ix, Getenv: getenv, Local: local,
 			Tags: &kb.Tags{Roots: kb.Roots{GufiIndex: root}, Runner: local}}
 		if !list {
-			e.walkLists.unlisted = map[string]time.Time{root: time.Now()}
+			e.walkLists.unlisted.set(root, time.Now())
 		}
 		libs, _, err := reg.Scope([]string{"kb"}, libraries.ViewerOf(""), "kb")
 		if err != nil || len(libs) != 1 {
@@ -268,7 +269,7 @@ func externalTextAfterTheCacheFills(t *testing.T, shard string, listed bool) {
 		e := &Engine{Reg: reg, GufiBin: bin, GufiIndex: root, KBRoot: kbRoot, IndexBase: ix, Getenv: getenv, Local: runner,
 			Tags: &kb.Tags{Roots: kb.Roots{GufiIndex: root}, Runner: runner}}
 		if !list {
-			e.walkLists.unlisted = map[string]time.Time{root: time.Now()}
+			e.walkLists.unlisted.set(root, time.Now())
 		}
 		libs, _, err := reg.Scope([]string{"kb"}, libraries.ViewerOf(""), "kb")
 		if err != nil || len(libs) != 1 {
@@ -362,5 +363,54 @@ func TestExternalMatchReadsTheStagesPatterns(t *testing.T) {
 		if _, ok := externalMatch([]string{"--external-copy", p, "SELECT 1;"}); ok {
 			t.Errorf("%s is taken, though Go may read it otherwise than PCRE2", p)
 		}
+	}
+}
+
+// Past keptMax roots that can't take a list, walkList forgets only the
+// oldest of them.
+func TestWalkListsForgetOnlyTheOldestRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("walkList keeps no lists on Windows")
+	}
+	e := &Engine{Tags: &kb.Tags{}}
+	dir := t.TempDir()
+	root := func(i int) string { return filepath.Join(dir, fmt.Sprint(i)) }
+	for i := range keptMax + 1 {
+		if _, ok := e.walkList(root(i), nil); ok {
+			t.Fatalf("a root that is not there takes a list")
+		}
+	}
+	w := &e.walkLists
+	if _, ok := w.unlisted.get(root(0)); ok {
+		t.Error("the oldest root is still remembered")
+	}
+	for i := 1; i <= keptMax; i++ {
+		if _, ok := w.unlisted.get(root(i)); !ok {
+			t.Errorf("root %d forgotten", i)
+		}
+	}
+}
+
+// recent drops its least recently set key past keptMax.
+func TestRecentDropsOnlyTheOldestKey(t *testing.T) {
+	var r recent[time.Time]
+	for i := range keptMax + 1 {
+		r.set(fmt.Sprint(i), time.Now())
+	}
+	if _, ok := r.get("0"); ok {
+		t.Error("the oldest key is still kept")
+	}
+	r.set("1", time.Now())
+	r.set("new", time.Now())
+	if _, ok := r.get("1"); !ok {
+		t.Error("a key set again is dropped first")
+	}
+	if _, ok := r.get("2"); ok {
+		t.Error("the oldest key is still kept")
+	}
+	r.del("3")
+	r.set("newer", time.Now())
+	if _, ok := r.get("4"); !ok {
+		t.Error("a deleted key still counts")
 	}
 }

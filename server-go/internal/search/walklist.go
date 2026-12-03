@@ -24,8 +24,8 @@ type walkLists struct {
 	mu sync.Mutex
 	// filled is when a root's folders' counts were last read for a list;
 	// unlisted, when a root was last found unable to take a list.
-	filled   map[string]time.Time
-	unlisted map[string]time.Time
+	filled   recent[time.Time]
+	unlisted recent[time.Time]
 	bg       sync.WaitGroup
 }
 
@@ -46,7 +46,8 @@ func (e *Engine) walkList(root string, stages []string) (dirs []string, ok bool)
 	}
 	w := &e.walkLists
 	w.mu.Lock()
-	skip := time.Since(w.unlisted[root]) < unlistedFor
+	u, _ := w.unlisted.get(root)
+	skip := time.Since(u) < unlistedFor
 	w.mu.Unlock()
 	if skip {
 		return nil, false
@@ -54,25 +55,17 @@ func (e *Engine) walkList(root string, stages []string) (dirs []string, ok bool)
 	dirs, fill, ok := e.Tags.FoldersWithEntries(root, external)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	filled, _ := w.filled.get(root)
 	switch {
 	case ok:
 	case !fill:
-		if w.unlisted == nil || len(w.unlisted) >= keptRoots {
-			w.unlisted = map[string]time.Time{}
-		}
-		w.unlisted[root] = time.Now()
-	case time.Since(w.filled[root]) >= fillEvery:
-		if w.filled == nil || len(w.filled) >= keptRoots {
-			w.filled = map[string]time.Time{}
-		}
-		w.filled[root] = time.Now()
+		w.unlisted.set(root, time.Now())
+	case time.Since(filled) >= fillEvery:
+		w.filled.set(root, time.Now())
 		w.bg.Go(func() { e.Tags.FolderTotals(context.Background(), root, "") })
 	}
 	return dirs, ok
 }
-
-// keptRoots bounds the roots remembered as unable to take a list.
-const keptRoots = 64
 
 // externalMatch is whether a file name matches a pattern of the stages'
 // --external-copy (nil when there is none); ok is false when a pattern is
