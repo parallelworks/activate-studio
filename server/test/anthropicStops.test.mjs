@@ -155,3 +155,21 @@ test('a request a gateway refuses piece by piece, effort at every level last of 
   assert.match(text, /pong/)
   assert.deepEqual(efforts, ['max', 'max', 'max', 'max', 'max', 'xhigh', 'high', '', ''])
 })
+
+test('the 1,024 floor is for thinking: a request without it keeps the cap it asked for', () => {
+  const label = { type: 'function', function: { name: 'label', parameters: { type: 'object', properties: { kind: { type: 'string' } } } } }
+  const forced = toAnthropic({ model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Label: light rain' }], max_tokens: 50, tools: [label], tool_choice: 'required' }, {})
+  assert.equal(forced.req.thinking, undefined)
+  assert.equal(forced.req.max_tokens, 50, 'a forced tool goes without thinking and keeps its cap')
+
+  const ask = { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'One word for light rain?' }], max_tokens: 50 }
+  const q = {}
+  const call = toAnthropic(ask, q)
+  assert.ok(call.req.thinking)
+  assert.equal(call.req.max_tokens, 1024, 'with thinking a small cap is raised')
+  assert.ok(relax(call, 'thinking: Extra inputs are not permitted', q))
+  assert.equal(call.req.thinking, undefined)
+  assert.equal(call.req.max_tokens, 50, 'the retry without thinking keeps the cap asked for')
+  assert.equal(toAnthropic(ask, q).req.max_tokens, 50, 'later requests to that model keep their cap')
+  assert.equal(toAnthropic({ ...ask, max_tokens: 9000 }, { noThinking: true, maxTokens: 4096 }).req.max_tokens, 4096, "the model's ceiling still holds")
+})

@@ -47,8 +47,8 @@ const AnthropicVersion = "2023-06-01"
 // request is sent again at its ceiling.
 const anthropicMaxTokens = 32000
 
-// anthropicMinTokens is the least output cap sent: Claude's thinking counts
-// against it, and a smaller cap can end a turn before its first word.
+// anthropicMinTokens is the least output cap sent with thinking: thinking
+// counts against it, and a smaller cap can end a turn before its first word.
 const anthropicMinTokens = 1024
 
 // IsAnthropic is whether requests to the endpoint go out in Anthropic's
@@ -366,6 +366,8 @@ type anthropicCall struct {
 	req          aRequest
 	clientStream bool
 	cached       bool
+	// asked is the caller's output cap, or anthropicMaxTokens.
+	asked int
 }
 
 // toAnthropic converts a chat completion request. quirks is what the model
@@ -463,21 +465,18 @@ func toAnthropic(body []byte, q anthropicQuirks) (*anthropicCall, error) {
 		out.ToolChoice = &aToolChoice{Type: "none"}
 	}
 
-	out.MaxTokens = anthropicMaxTokens
+	asked := anthropicMaxTokens
 	if in.MaxTokens != nil && *in.MaxTokens > 0 {
-		out.MaxTokens = int(*in.MaxTokens)
+		asked = int(*in.MaxTokens)
 	} else if in.MaxCompletionTokens != nil && *in.MaxCompletionTokens > 0 {
-		out.MaxTokens = int(*in.MaxCompletionTokens)
-	}
-	out.MaxTokens = max(out.MaxTokens, anthropicMinTokens)
-	if q.maxTokens > 0 && out.MaxTokens > q.maxTokens {
-		out.MaxTokens = q.maxTokens
+		asked = int(*in.MaxCompletionTokens)
 	}
 
 	forced := out.ToolChoice != nil && (out.ToolChoice.Type == "any" || out.ToolChoice.Type == "tool")
 	if !q.noThinking && !forced {
 		out.Thinking = &aThinking{Type: "adaptive", Display: "summarized"}
 	}
+	out.MaxTokens = q.tokenCap(asked, out.Thinking != nil)
 	if e := q.effortFor(mapEffort(in.ReasoningEffort)); e != "" && !q.noEffort {
 		out.OutputConfig = &aOutputConfig{Effort: e}
 	}
@@ -497,8 +496,21 @@ func toAnthropic(body []byte, q anthropicQuirks) (*anthropicCall, error) {
 			}
 		}
 	}
-	call := &anthropicCall{req: out, clientStream: in.Stream, cached: !q.noCache}
+	call := &anthropicCall{req: out, clientStream: in.Stream, cached: !q.noCache, asked: asked}
 	return call, nil
+}
+
+// tokenCap is the output cap sent for asked: at least anthropicMinTokens
+// with thinking, which counts against it, and at most the model's own.
+func (q anthropicQuirks) tokenCap(asked int, thinking bool) int {
+	n := asked
+	if thinking {
+		n = max(n, anthropicMinTokens)
+	}
+	if q.maxTokens > 0 && n > q.maxTokens {
+		n = q.maxTokens
+	}
+	return n
 }
 
 // body is the request as sent, with its cache breakpoints.
@@ -587,6 +599,7 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 		r.Temperature, r.TopP, q.noSampling = nil, nil, true
 	case r.Thinking != nil && thinkingRe.MatchString(errText):
 		r.Thinking, q.noThinking = nil, true
+		r.MaxTokens = q.tokenCap(a.asked, false)
 	case r.OutputConfig != nil && effortRe.MatchString(errText):
 		// A level above high steps down; a model that refuses high or
 		// below takes no effort at all.

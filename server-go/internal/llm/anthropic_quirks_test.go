@@ -304,3 +304,39 @@ func TestARequestRefusedPieceByPieceIsAnsweredWithoutEffort(t *testing.T) {
 		t.Fatalf("efforts sent %q, want %q", efforts, want)
 	}
 }
+
+// The 1,024 floor is for thinking, which counts against the cap: a request
+// sent without thinking, a forced tool or a model that refused thinking,
+// keeps the cap it asked for.
+func TestTheTokenFloorIsOnlyForThinking(t *testing.T) {
+	const tool = `"tools":[{"type":"function","function":{"name":"label","parameters":{"type":"object","properties":{"kind":{"type":"string"}}}}}]`
+	forced, err := toAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"Label: light rain"}],"max_tokens":50,`+tool+`,"tool_choice":"required"}`), anthropicQuirks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forced.req.Thinking != nil || forced.req.MaxTokens != 50 {
+		t.Errorf("a forced tool goes without thinking and keeps its cap: thinking %v, cap %d", forced.req.Thinking, forced.req.MaxTokens)
+	}
+
+	ask := []byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"One word for light rain?"}],"max_tokens":50}`)
+	call, err := toAnthropic(ask, anthropicQuirks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if call.req.Thinking == nil || call.req.MaxTokens != anthropicMinTokens {
+		t.Errorf("with thinking a small cap is raised: thinking %v, cap %d", call.req.Thinking, call.req.MaxTokens)
+	}
+	q := anthropicQuirks{}
+	if !call.relax("thinking: Extra inputs are not permitted", &q) {
+		t.Fatal("a refused thinking is retried")
+	}
+	if call.req.Thinking != nil || call.req.MaxTokens != 50 || !q.noThinking {
+		t.Errorf("the retry without thinking keeps the cap asked for: thinking %v, cap %d", call.req.Thinking, call.req.MaxTokens)
+	}
+	if again, _ := toAnthropic(ask, q); again.req.Thinking != nil || again.req.MaxTokens != 50 {
+		t.Errorf("later requests to that model keep their cap: thinking %v, cap %d", again.req.Thinking, again.req.MaxTokens)
+	}
+	if capped, _ := toAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"max_tokens":9000}`), anthropicQuirks{noThinking: true, maxTokens: 4096}); capped.req.MaxTokens != 4096 {
+		t.Errorf("the model's ceiling still holds: %d", capped.req.MaxTokens)
+	}
+}

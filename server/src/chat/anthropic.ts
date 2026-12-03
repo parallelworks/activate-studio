@@ -27,7 +27,7 @@ import type { EndpointOptions } from '../credentials.js'
 export const ANTHROPIC_VERSION = '2023-06-01'
 /** The output cap when the request names none: the Messages API requires one. */
 const MAX_TOKENS = 32000
-/** The least output cap sent: Claude's thinking counts against it. */
+/** The least output cap sent with thinking, which counts against it. */
 const MIN_TOKENS = 1024
 
 export const isAnthropic = (e?: EndpointOptions | null): boolean => e?.protocol === 'anthropic'
@@ -131,7 +131,8 @@ function toolChoiceOf(c: unknown): AToolChoice | undefined {
   return name ? { type: 'tool', name } : { type: 'auto' }
 }
 
-interface Call { req: ARequest; clientStream: boolean; cached: boolean }
+/** asked is the caller's output cap, or MAX_TOKENS. */
+interface Call { req: ARequest; clientStream: boolean; cached: boolean; asked: number }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toAnthropic(body: any, q: Quirks = {}): Call {
@@ -198,12 +199,11 @@ export function toAnthropic(body: any, q: Quirks = {}): Call {
     req.tool_choice = { type: 'none' }
   }
 
-  const asked = Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : Number(body?.max_completion_tokens) > 0 ? Number(body.max_completion_tokens) : MAX_TOKENS
-  req.max_tokens = Math.max(Math.trunc(asked), MIN_TOKENS)
-  if (q.maxTokens && req.max_tokens > q.maxTokens) req.max_tokens = q.maxTokens
+  const asked = Math.trunc(Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : Number(body?.max_completion_tokens) > 0 ? Number(body.max_completion_tokens) : MAX_TOKENS)
 
   const forced = req.tool_choice?.type === 'any' || req.tool_choice?.type === 'tool'
   if (!q.noThinking && !forced) req.thinking = { type: 'adaptive', display: 'summarized' }
+  req.max_tokens = tokenCap(asked, !!req.thinking, q)
   const effort = effortFor(mapEffort(body?.reasoning_effort), q)
   if (effort && !q.noEffort) req.output_config = { effort }
   if (!q.noSampling) {
@@ -213,7 +213,14 @@ export function toAnthropic(body: any, q: Quirks = {}): Call {
   const stop = typeof body?.stop === 'string' ? [body.stop] : Array.isArray(body?.stop) ? body.stop : []
   const stops = stop.filter((s: unknown) => typeof s === 'string' && s)
   if (stops.length) req.stop_sequences = stops
-  return { req, clientStream: body?.stream === true, cached: !q.noCache }
+  return { req, clientStream: body?.stream === true, cached: !q.noCache, asked }
+}
+
+/** The output cap sent for asked: at least MIN_TOKENS with thinking, which
+ *  counts against it, and at most the model's own. */
+function tokenCap(asked: number, thinking: boolean, q: Quirks): number {
+  const n = thinking ? Math.max(asked, MIN_TOKENS) : asked
+  return q.maxTokens && n > q.maxTokens ? q.maxTokens : n
 }
 
 const EPHEMERAL = { type: 'ephemeral' } as const
@@ -285,6 +292,7 @@ export function relax(call: Call, errText: string, q: Quirks): boolean {
     delete r.temperature; delete r.top_p; q.noSampling = true
   } else if (r.thinking && /thinking|adaptive|display/i.test(errText)) {
     delete r.thinking; q.noThinking = true
+    r.max_tokens = tokenCap(call.asked, false, q)
   } else if (r.output_config && /effort|output_config/i.test(errText)) {
     // A level above high steps down; a model that refuses high or below
     // takes no effort at all.
