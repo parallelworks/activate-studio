@@ -194,6 +194,17 @@ func exportEngine(t *testing.T, n int) (*Engine, string) {
 	getenv := func(k string) string { return env[k] }
 	gufiIndex := filepath.Join(ix, "gufi", "kb")
 	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 4})
+	// The registry counts a probed tree's tables in the background, which can
+	// outlive the test and race TempDir's removal of the index.
+	t.Cleanup(func() {
+		for quiet, end := 0, time.Now().Add(10*time.Second); quiet < 5 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if s := local.Stats(); s.Running+s.Queued == 0 {
+				quiet++
+			} else {
+				quiet = 0
+			}
+		}
+	})
 	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: gufiIndex, GufiBin: bin, Getenv: getenv, Runner: local})
 	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: gufiIndex, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}, exports
 }
