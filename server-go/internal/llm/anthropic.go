@@ -31,6 +31,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -311,6 +312,28 @@ func mapEffort(e string) string {
 	return ""
 }
 
+// effortLevels are output_config.effort's values, lowest first. Models
+// differ in the ones above high they take.
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// anthropicRetries is one retry for each thing relax can take out of a
+// request (thinking and a forced tool choice never go together), and two
+// more for max stepping down to xhigh and high before effort goes.
+const anthropicRetries = 8
+
+// effortFor is e, or below xhigh or max the highest level the model has
+// not refused.
+func (q anthropicQuirks) effortFor(e string) string {
+	i := slices.Index(effortLevels, e)
+	if i < 0 {
+		return e
+	}
+	for i > 2 && q.refusedEffort&(1<<i) != 0 {
+		i--
+	}
+	return effortLevels[i]
+}
+
 func toolChoiceOf(raw json.RawMessage) *aToolChoice {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || string(t) == "null" {
@@ -455,7 +478,7 @@ func toAnthropic(body []byte, q anthropicQuirks) (*anthropicCall, error) {
 	if !q.noThinking && !forced {
 		out.Thinking = &aThinking{Type: "adaptive", Display: "summarized"}
 	}
-	if e := mapEffort(in.ReasoningEffort); e != "" && !q.noEffort {
+	if e := q.effortFor(mapEffort(in.ReasoningEffort)); e != "" && !q.noEffort {
 		out.OutputConfig = &aOutputConfig{Effort: e}
 	}
 	if !q.noSampling {
@@ -565,7 +588,14 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 	case r.Thinking != nil && thinkingRe.MatchString(errText):
 		r.Thinking, q.noThinking = nil, true
 	case r.OutputConfig != nil && effortRe.MatchString(errText):
-		r.OutputConfig, q.noEffort = nil, true
+		// A level above high steps down; a model that refuses high or
+		// below takes no effort at all.
+		if i := slices.Index(effortLevels, r.OutputConfig.Effort); i > 2 {
+			q.refusedEffort |= 1 << i
+			r.OutputConfig = &aOutputConfig{Effort: q.effortFor(r.OutputConfig.Effort)}
+		} else {
+			r.OutputConfig, q.noEffort = nil, true
+		}
 	case r.ToolChoice != nil && (r.ToolChoice.Type == "any" || r.ToolChoice.Type == "tool") && choiceRe.MatchString(errText):
 		r.ToolChoice = &aToolChoice{Type: "auto"}
 	case a.cached && cacheRe.MatchString(errText):
@@ -580,6 +610,8 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 type anthropicQuirks struct {
 	noThinking, noEffort, noSampling, noCache bool
 	maxTokens                                 int
+	// refusedEffort has bit i set for effortLevels[i] refused (xhigh, max).
+	refusedEffort uint8
 }
 
 // quirksKey is the endpoint (host and path) and the credential it was
@@ -664,7 +696,7 @@ func (c *Client) anthropicChat(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		if res.StatusCode == http.StatusBadRequest && attempt < 6 {
+		if res.StatusCode == http.StatusBadRequest && attempt < anthropicRetries {
 			eb, _ := io.ReadAll(res.Body)
 			res.Body.Close()
 			if call.relax(apiErrorText(eb), &q) {

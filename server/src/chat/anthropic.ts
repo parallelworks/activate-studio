@@ -52,7 +52,11 @@ interface ARequest {
 }
 
 /** What a model at an endpoint refused before. */
-interface Quirks { noThinking?: boolean; noEffort?: boolean; noSampling?: boolean; noCache?: boolean; maxTokens?: number }
+interface Quirks {
+  noThinking?: boolean; noEffort?: boolean; noSampling?: boolean; noCache?: boolean; maxTokens?: number
+  /** Bit i set for EFFORTS[i] refused (xhigh, max). */
+  refusedEffort?: number
+}
 const quirks = new Map<string, Quirks>()
 /** Bounds what is remembered; past it the memory starts again. */
 const MAX_QUIRKS = 512
@@ -100,9 +104,24 @@ function toolInput(args: unknown): unknown {
   return {}
 }
 
+/** output_config.effort's values, lowest first. Models differ in the ones above high they take. */
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+/** One retry for each thing relax can take out of a request (thinking and a
+ *  forced tool choice never go together), and two more for max stepping
+ *  down to xhigh and high before effort goes. */
+const RETRIES = 8
+
 function mapEffort(e: unknown): string {
   if (e === 'none' || e === 'minimal') return 'low'
-  return typeof e === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(e) ? e : ''
+  return typeof e === 'string' && EFFORTS.includes(e) ? e : ''
+}
+
+/** e, or below xhigh or max the highest level the model has not refused. */
+function effortFor(e: string, q: Quirks): string {
+  let i = EFFORTS.indexOf(e)
+  if (i < 0) return e
+  while (i > 2 && ((q.refusedEffort ?? 0) & (1 << i))) i--
+  return EFFORTS[i]
 }
 
 function toolChoiceOf(c: unknown): AToolChoice | undefined {
@@ -185,7 +204,7 @@ export function toAnthropic(body: any, q: Quirks = {}): Call {
 
   const forced = req.tool_choice?.type === 'any' || req.tool_choice?.type === 'tool'
   if (!q.noThinking && !forced) req.thinking = { type: 'adaptive', display: 'summarized' }
-  const effort = mapEffort(body?.reasoning_effort)
+  const effort = effortFor(mapEffort(body?.reasoning_effort), q)
   if (effort && !q.noEffort) req.output_config = { effort }
   if (!q.noSampling) {
     if (typeof body?.temperature === 'number') req.temperature = body.temperature
@@ -267,7 +286,15 @@ export function relax(call: Call, errText: string, q: Quirks): boolean {
   } else if (r.thinking && /thinking|adaptive|display/i.test(errText)) {
     delete r.thinking; q.noThinking = true
   } else if (r.output_config && /effort|output_config/i.test(errText)) {
-    delete r.output_config; q.noEffort = true
+    // A level above high steps down; a model that refuses high or below
+    // takes no effort at all.
+    const i = EFFORTS.indexOf(r.output_config.effort)
+    if (i > 2) {
+      q.refusedEffort = (q.refusedEffort ?? 0) | (1 << i)
+      r.output_config = { effort: effortFor(r.output_config.effort, q) }
+    } else {
+      delete r.output_config; q.noEffort = true
+    }
   } else if ((r.tool_choice?.type === 'any' || r.tool_choice?.type === 'tool') && /tool_choice/i.test(errText)) {
     r.tool_choice = { type: 'auto' }
   } else if (call.cached && /cache_control/i.test(errText)) {
@@ -341,7 +368,7 @@ async function anthropicChat(url: string, init: RequestInit): Promise<Response> 
   for (let attempt = 0; ; attempt++) {
     // No redirects: fetch would carry x-api-key to another host.
     const res = await fetch(target, { ...init, method: 'POST', headers, body: anthropicBody(call), redirect: 'error' })
-    if (res.status === 400 && attempt < 6) {
+    if (res.status === 400 && attempt < RETRIES) {
       const text = await res.text()
       if (relax(call, apiErrorText(text), q)) {
         if (!quirks.has(key) && quirks.size >= MAX_QUIRKS) quirks.clear()

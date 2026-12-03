@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,5 +165,142 @@ func TestARedirectKeepsTheEndpointsHeadersOnItsHost(t *testing.T) {
 			first.Close()
 			other.Close()
 		}
+	}
+}
+
+// A model that refuses an effort above high is asked at the next level
+// down, and keeps the levels it takes; one that refuses effort at high goes
+// without it.
+func TestARefusedEffortStepsDown(t *testing.T) {
+	var mu sync.Mutex
+	var efforts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Model        string `json:"model"`
+			OutputConfig *struct {
+				Effort string `json:"effort"`
+			} `json:"output_config"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		e := ""
+		if b.OutputConfig != nil {
+			e = b.OutputConfig.Effort
+		}
+		mu.Lock()
+		efforts = append(efforts, e)
+		mu.Unlock()
+		switch {
+		case b.Model == "claude-sonnet-4-5" && e != "":
+			apiError(w, 400, "invalid_request_error", "output_config.effort: Extra inputs are not permitted")
+		case b.Model == "claude-opus-4-5" && (e == "xhigh" || e == "max"):
+			apiError(w, 400, "invalid_request_error", "output_config.effort: Input should be 'low', 'medium' or 'high'")
+		default:
+			streamed(w, b.Model, "", "pong", nil, 0)
+		}
+	}))
+	defer srv.Close()
+	c := newTestClient()
+	ep := &modelkeys.Endpoint{Auth: "x-api-key", Protocol: "anthropic"}
+	ask := func(model, effort string) []string {
+		t.Helper()
+		mu.Lock()
+		efforts = nil
+		mu.Unlock()
+		req, _ := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","reasoning_effort":"`+effort+`","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header = Headers("key-one", ep)
+		res, err := c.Do(req, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s at %s: status %d", model, effort, res.StatusCode)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), efforts...)
+	}
+	for _, step := range []struct {
+		model, effort string
+		sent          []string
+	}{
+		{"claude-opus-4-5", "max", []string{"max", "xhigh", "high"}},
+		{"claude-opus-4-5", "low", []string{"low"}},
+		{"claude-opus-4-5", "xhigh", []string{"high"}},
+		{"claude-opus-4-5", "medium", []string{"medium"}},
+		{"claude-opus-5-5", "max", []string{"max"}},
+		{"claude-sonnet-4-5", "high", []string{"high", ""}},
+		{"claude-sonnet-4-5", "low", []string{""}},
+	} {
+		if got := ask(step.model, step.effort); !slices.Equal(got, step.sent) {
+			t.Errorf("%s at %s: sent %q, want %q", step.model, step.effort, got, step.sent)
+		}
+	}
+}
+
+// A gateway that refuses each thing in turn, effort at every level last of
+// all but the cache, still answers once all of it is gone.
+func TestARequestRefusedPieceByPieceIsAnsweredWithoutEffort(t *testing.T) {
+	var mu sync.Mutex
+	var efforts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var b struct {
+			Model        string          `json:"model"`
+			MaxTokens    int             `json:"max_tokens"`
+			Temperature  *float64        `json:"temperature"`
+			Thinking     json.RawMessage `json:"thinking"`
+			OutputConfig *struct {
+				Effort string `json:"effort"`
+			} `json:"output_config"`
+		}
+		_ = json.Unmarshal(raw, &b)
+		e := ""
+		if b.OutputConfig != nil {
+			e = b.OutputConfig.Effort
+		}
+		mu.Lock()
+		efforts = append(efforts, e)
+		mu.Unlock()
+		switch {
+		case strings.Contains(string(raw), "EqQBCkYIBxgCKkBstale"):
+			apiError(w, 400, "invalid_request_error", "messages.1.content.0: Invalid `signature` in `thinking` block.")
+		case b.MaxTokens > 8192:
+			apiError(w, 400, "invalid_request_error", "max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens for "+b.Model)
+		case b.Temperature != nil:
+			apiError(w, 400, "invalid_request_error", "temperature: Extra inputs are not permitted")
+		case b.Thinking != nil:
+			apiError(w, 400, "invalid_request_error", "thinking: Extra inputs are not permitted")
+		case b.OutputConfig != nil:
+			apiError(w, 400, "invalid_request_error", "output_config.effort: Extra inputs are not permitted")
+		case strings.Contains(string(raw), "cache_control"):
+			apiError(w, 400, "invalid_request_error", "cache_control: Extra inputs are not permitted")
+		default:
+			streamed(w, b.Model, "", "pong", nil, 0)
+		}
+	}))
+	defer srv.Close()
+	ep := &modelkeys.Endpoint{Auth: "x-api-key", Protocol: "anthropic"}
+	body := `{"model":"claude-gateway-1","max_tokens":32000,"temperature":0.2,"reasoning_effort":"max","messages":[` +
+		`{"role":"system","content":"You answer from the knowledge base."},` +
+		`{"role":"user","content":"Which stations does the survey cover?"},` +
+		`{"role":"assistant","content":"Four.","thinking_blocks":[` + staleThinking + `]},` +
+		`{"role":"user","content":"Which four?"}]}`
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/v1/chat/completions", strings.NewReader(body))
+	req.Header = Headers("key-one", ep)
+	res, err := newTestClient().Do(req, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if res.StatusCode != 200 {
+		t.Fatalf("status %d after %d requests with efforts %q: %s", res.StatusCode, len(efforts), efforts, out)
+	}
+	if want := []string{"max", "max", "max", "max", "max", "xhigh", "high", "", ""}; !slices.Equal(efforts, want) {
+		t.Fatalf("efforts sent %q, want %q", efforts, want)
 	}
 }

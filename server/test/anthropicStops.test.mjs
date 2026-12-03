@@ -1,11 +1,13 @@
 // How the Studio's Anthropic adapter (server/src/chat/anthropic.ts) reports
-// the API's stop reasons. Anthropic is a stand-in on the loopback interface;
-// server-go/internal/llm/anthropic_stops_test.go checks the Go adapter alike.
+// the API's stop reasons, and what it asks of a model at its limits.
+// Anthropic is a stand-in on the loopback interface; the Go adapter's tests
+// (server-go/internal/llm/anthropic_stops_test.go, anthropic_quirks_test.go)
+// check the same.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 
-const { modelFetch } = await import('../dist/chat/anthropic.js')
+const { modelFetch, toAnthropic, relax } = await import('../dist/chat/anthropic.js')
 
 const anthropic = http.createServer((req, res) => {
   let raw = ''
@@ -78,4 +80,78 @@ test("an Anthropic endpoint's model listing follows a redirect on its own origin
 
   await assert.rejects(modelFetch(`http://127.0.0.1:${away.address().port}/v1/models`, { headers }, ep))
   assert.deepEqual(reached.map(h => [h['x-api-key'], h['x-tenant']]), [], 'the other host was sent the key and the tenant header')
+})
+
+test('an effort above high that a model refuses steps down, and its lower levels keep their effort', () => {
+  const ask = effort => ({ model: 'claude-opus-4-5', messages: [{ role: 'user', content: 'hi' }], reasoning_effort: effort })
+  const refused = "output_config.effort: Input should be 'low', 'medium' or 'high'"
+  const q = {}
+  const call = toAnthropic(ask('max'), q)
+  assert.equal(call.req.output_config?.effort, 'max')
+  assert.ok(relax(call, refused, q))
+  assert.equal(call.req.output_config?.effort, 'xhigh', 'max refused: xhigh next')
+  assert.ok(relax(call, refused, q))
+  assert.equal(call.req.output_config?.effort, 'high', 'xhigh refused: high next')
+  assert.ok(!q.noEffort)
+  assert.equal(toAnthropic(ask('low'), q).req.output_config?.effort, 'low', 'a lower level keeps its effort')
+  assert.equal(toAnthropic(ask('max'), q).req.output_config?.effort, 'high', 'what was refused is remembered')
+  assert.equal(toAnthropic(ask('max'), {}).req.output_config?.effort, 'max', 'for that model only')
+
+  const none = {}
+  const sonnet = toAnthropic({ ...ask('high'), model: 'claude-sonnet-4-5' }, none)
+  assert.ok(relax(sonnet, 'output_config.effort: Extra inputs are not permitted', none))
+  assert.equal(sonnet.req.output_config, undefined)
+  assert.equal(none.noEffort, true, 'a model that refuses high takes no effort')
+})
+
+test('a request a gateway refuses piece by piece, effort at every level last of all but the cache, is answered without effort', async t => {
+  const efforts = []
+  const gateway = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', d => { raw += d })
+    req.on('end', () => {
+      const b = JSON.parse(raw)
+      efforts.push(b.output_config?.effort ?? '')
+      const refuse = message => {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }))
+      }
+      if (raw.includes('EqQBCkYIBxgCKkBstale')) return refuse('messages.1.content.0: Invalid `signature` in `thinking` block.')
+      if (b.max_tokens > 8192) return refuse(`max_tokens: ${b.max_tokens} > 8192, which is the maximum allowed number of output tokens for ${b.model}`)
+      if (b.temperature !== undefined) return refuse('temperature: Extra inputs are not permitted')
+      if (b.thinking) return refuse('thinking: Extra inputs are not permitted')
+      if (b.output_config) return refuse('output_config.effort: Extra inputs are not permitted')
+      if (raw.includes('cache_control')) return refuse('cache_control: Extra inputs are not permitted')
+      const events = [
+        { type: 'message_start', message: { id: 'msg_01Gateway', type: 'message', role: 'assistant', model: b.model, content: [], usage: { input_tokens: 30, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'pong' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } },
+        { type: 'message_stop' },
+      ]
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''))
+    })
+  })
+  await new Promise(r => gateway.listen(0, '127.0.0.1', r))
+  t.after(() => gateway.close())
+  const stale = { type: 'thinking', thinking: 'The user wants the 2019 survey.', signature: 'EqQBCkYIBxgCKkBstale' }
+  const res = await modelFetch(`http://127.0.0.1:${gateway.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'x-api-key': 'sk-ant-api03-gateway', 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({
+      model: 'claude-gateway-1', max_tokens: 32000, temperature: 0.2, reasoning_effort: 'max',
+      messages: [
+        { role: 'system', content: 'You answer from the knowledge base.' },
+        { role: 'user', content: 'Which stations does the survey cover?' },
+        { role: 'assistant', content: 'Four.', thinking_blocks: [stale] },
+        { role: 'user', content: 'Which four?' },
+      ],
+    }),
+  }, endpoint)
+  const text = await res.text()
+  assert.equal(res.status, 200, `after ${efforts.length} requests with efforts ${JSON.stringify(efforts)}: ${text}`)
+  assert.match(text, /pong/)
+  assert.deepEqual(efforts, ['max', 'max', 'max', 'max', 'max', 'xhigh', 'high', '', ''])
 })
