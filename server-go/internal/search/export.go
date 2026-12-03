@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,14 +86,17 @@ func ExportPath(dir, name string) (string, error) {
 
 // ExportFiles are the files an export at path wrote, or would write: path,
 // or for raw SQL as text its files a thread (path.0, path.1, ...), in order.
+// A folder is never one; on a volume that ignores case, a file of another
+// spelling is.
 func ExportFiles(path string, raw bool) []string {
 	if !raw {
-		if _, err := os.Lstat(path); err != nil {
+		if st, err := os.Lstat(path); err != nil || st.IsDir() {
 			return nil
 		}
 		return []string{path}
 	}
-	ents, err := os.ReadDir(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -102,13 +107,19 @@ func ExportFiles(path string, raw bool) []string {
 	}
 	var pieces []piece
 	for _, ent := range ents {
-		suffix, ok := strings.CutPrefix(ent.Name(), base)
-		if !ok {
+		name := ent.Name()
+		if ent.IsDir() || len(name) <= len(base) || !strings.EqualFold(name[:len(base)], base) {
 			continue
 		}
-		if n, err := strconv.Atoi(suffix); err == nil && n >= 0 && strconv.Itoa(n) == suffix {
-			pieces = append(pieces, piece{n, filepath.Join(filepath.Dir(path), ent.Name())})
+		suffix := name[len(base):]
+		n, err := strconv.Atoi(suffix)
+		if err != nil || n < 0 || strconv.Itoa(n) != suffix {
+			continue
 		}
+		if name[:len(base)] != base && !sameEntry(filepath.Join(dir, name), filepath.Join(dir, base+suffix)) {
+			continue
+		}
+		pieces = append(pieces, piece{n, filepath.Join(dir, name)})
 	}
 	sort.Slice(pieces, func(a, b int) bool { return pieces[a].n < pieces[b].n })
 	out := make([]string, len(pieces))
@@ -118,87 +129,132 @@ func ExportFiles(path string, raw bool) []string {
 	return out
 }
 
+// sameEntry says whether a and b name one file, as two spellings of a name
+// do on a volume that ignores case.
+func sameEntry(a, b string) bool {
+	sa, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Lstat(b)
+	return err == nil && os.SameFile(sa, sb)
+}
+
 func removeAll(files []string) {
 	for _, f := range files {
 		os.Remove(f)
 	}
 }
 
-// stagingPrefix starts the folders exports are written in before they take
-// their names. No export name starts with ".", so none is served.
-const stagingPrefix = ".export-"
+// stagingDir is the folder in the export folder that exports are written in
+// before they take their names, one folder each. No export name starts with
+// ".", so nothing in it is served.
+const stagingDir = ".studio-staging"
 
-// sweepStaging removes the staging folders in dir a server that stopped
-// mid-export left: older than a day, when no export can still be running.
-func sweepStaging(dir string) {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return
+// makeStaging makes an export's staging folder, in dir's stagingDir, after
+// removing the ones there a server that stopped mid-export left: older than
+// a day, when no export can still be running. Only what is in stagingDir is
+// ever removed, and stagingDir must be a folder of its own, not a link.
+func makeStaging(dir string) (string, error) {
+	root := filepath.Join(dir, stagingDir)
+	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
 	}
-	for _, ent := range ents {
-		if !ent.IsDir() || !strings.HasPrefix(ent.Name(), stagingPrefix) {
-			continue
-		}
-		if st, err := ent.Info(); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
-			os.RemoveAll(filepath.Join(dir, ent.Name()))
+	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", root)
+	}
+	if ents, err := os.ReadDir(root); err == nil {
+		for _, ent := range ents {
+			if st, err := ent.Info(); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
+				os.RemoveAll(filepath.Join(root, ent.Name()))
+			}
 		}
 	}
+	return os.MkdirTemp(root, "export-")
 }
 
 func exportExists(name, dir string) error {
 	return apierr.New(409, "an export named %s is in %s already: give another name, or overwrite it with overwrite: true", name, dir)
 }
 
-// publish gives an export's files, written in a staging folder, their names
-// beside file, and then removes the files of the export they overwrote that
-// they did not replace. Without overwrite a name in use is refused, as Lstat
-// sees it: on a volume that ignores case, any spelling of it.
-func publish(written []string, file string, pieces, overwrite bool) ([]string, error) {
-	dir := filepath.Dir(file)
-	old := ExportFiles(file, pieces)
+var rename = os.Rename
+
+// publish gives an export's files, written in staging, their names beside
+// file. Without overwrite each takes its name by a hard link, which a file
+// of that name (on a volume that ignores case, of any spelling) refuses,
+// so nothing is ever replaced; a volume without hard links is refused
+// rather than risked. With overwrite, the files of the export it replaces
+// move into staging first and come back if a file fails to take its name;
+// a folder in the way is refused before anything moves.
+func publish(written []string, staging, file string, pieces, overwrite bool) ([]string, error) {
+	dir, name := filepath.Dir(file), filepath.Base(file)
 	out := make([]string, len(written))
 	for i, w := range written {
 		out[i] = filepath.Join(dir, filepath.Base(w))
-		if _, err := os.Lstat(out[i]); err == nil && !overwrite {
-			return nil, exportExists(filepath.Base(file), dir)
+	}
+	if !overwrite {
+		for i, w := range written {
+			if err := os.Link(w, out[i]); err != nil {
+				removeAll(out[:i])
+				if errors.Is(err, fs.ErrExist) {
+					return nil, exportExists(name, dir)
+				}
+				return nil, apierr.New(500, "the export folder takes no hard links (%v), so an export there cannot be kept without the risk of replacing a file of its name: export with overwrite: true", err)
+			}
+		}
+		return out, nil
+	}
+	for _, f := range out {
+		if st, err := os.Lstat(f); err == nil && st.IsDir() {
+			return nil, apierr.New(409, "a folder named %s is in %s, where the export goes", filepath.Base(f), dir)
 		}
 	}
-	if len(old) > 0 && !overwrite {
-		return nil, exportExists(filepath.Base(file), dir)
+	aside := filepath.Join(staging, ".replaced")
+	if err := os.Mkdir(aside, 0o700); err != nil {
+		return nil, err
+	}
+	var moved []string
+	restore := func() {
+		for _, f := range moved {
+			rename(filepath.Join(aside, filepath.Base(f)), f)
+		}
+	}
+	for _, f := range ExportFiles(file, pieces) {
+		if err := rename(f, filepath.Join(aside, filepath.Base(f))); err != nil {
+			restore()
+			return nil, apierr.New(500, "the export %s in %s could not be set aside to be replaced: %v", name, dir, err)
+		}
+		moved = append(moved, f)
 	}
 	for i, w := range written {
-		if err := os.Rename(w, out[i]); err != nil {
+		if err := rename(w, out[i]); err != nil {
 			removeAll(out[:i])
-			return nil, apierr.New(500, "the export could not take its name in %s: %v", dir, err)
-		}
-	}
-	replaced := make(map[string]bool, len(out))
-	for _, f := range out {
-		replaced[f] = true
-	}
-	for _, f := range old {
-		if !replaced[f] {
-			os.Remove(f)
+			restore()
+			return nil, apierr.New(500, "the export could not take its name in %s, so the one it was to replace stays: %v", dir, err)
 		}
 	}
 	return out, nil
 }
 
-// exportFreeFloor is the space left on an export's volume below which the
-// export is taken for cut short.
-const exportFreeFloor = 1 << 20
-
 var freeBytes = kb.FreeBytes
 
-// cutShort refuses an export a full volume may have cut short. gufi_query
-// does not check its writes, so what tells is the volume all but full
-// after it, or a text file whose last line lacks its newline.
-func cutShort(dir string, files []string, format string) error {
-	full := apierr.New(507, "the volume the export folder is on filled up as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
-	if free, ok := freeBytes(dir); ok && free < exportFreeFloor {
+// diskFullRe is SQLite's word, through gufi_query, for a write the volume
+// or a quota refused.
+var diskFullRe = regexp.MustCompile(`(?i)database or disk is full|disk quota exceeded|no space left on device`)
+
+// cutShort refuses an export a full volume or a quota cut short, as far as
+// it can tell: gufi_query does not check its writes to text files, so what
+// tells there is no space left after it, or a file whose last line lacks
+// its newline; SQLite says so on stderr.
+func cutShort(dir string, files []string, format, stderr string) error {
+	full := apierr.New(507, "the volume the export folder is on, or a quota on it, ran out of space as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
+	if free, ok := freeBytes(dir); ok && free <= 0 {
 		return full
 	}
 	if format != gufi.ExportText {
+		if diskFullRe.MatchString(stderr) {
+			return full
+		}
 		return nil
 	}
 	for _, f := range files {
@@ -328,11 +384,10 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, apierr.New(500, "the export folder cannot be made: %v", err)
 	}
-	sweepStaging(dir)
 	// gufi_query writes in a folder only this account can enter, and its
 	// files take their names in dir once whole: no link put in dir is
 	// followed, and an export being replaced stays until then.
-	staging, err := os.MkdirTemp(dir, stagingPrefix)
+	staging, err := makeStaging(dir)
 	if err != nil {
 		return nil, apierr.New(500, "the export folder cannot be written: %v", err)
 	}
@@ -344,16 +399,16 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
 	if err == nil {
+		err = cutShort(staging, written, o.Format, run.Stderr)
+	}
+	if err == nil {
 		err = res.count(written, o.Format)
 	}
 	if err == nil && plan.Raw && res.Rows == 0 {
 		err = gufi.RawError("", run.Stderr)
 	}
 	if err == nil {
-		err = cutShort(staging, written, o.Format)
-	}
-	if err == nil {
-		res.Files, err = publish(written, file, pieces, o.Overwrite)
+		res.Files, err = publish(written, staging, file, pieces, o.Overwrite)
 	}
 	if err != nil {
 		if errors.Is(err, gufi.ErrTimeout) {

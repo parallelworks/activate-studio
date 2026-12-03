@@ -52,6 +52,78 @@ func TestExportFilesAreTheFileOrItsThreadsFiles(t *testing.T) {
 	if got := ExportFiles(p, true); !reflect.DeepEqual(got, []string{p + ".0", p + ".2", p + ".10"}) {
 		t.Fatalf("%q", got)
 	}
+
+	// A folder is never an export's file; another spelling is one only where
+	// the volume takes it for the same name.
+	os.Mkdir(filepath.Join(dir, "q.tsv.3"), 0o755)
+	os.WriteFile(filepath.Join(dir, "Q.TSV.4"), nil, 0o644)
+	want := []string{p + ".0", p + ".2", p + ".10"}
+	if sameEntry(filepath.Join(dir, "Q.TSV.4"), p+".4") {
+		want = []string{p + ".0", p + ".2", filepath.Join(dir, "Q.TSV.4"), p + ".10"}
+	}
+	if got := ExportFiles(p, true); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q, not %q", got, want)
+	}
+	if got := ExportFiles(filepath.Join(dir, "q.tsv.3"), false); got != nil {
+		t.Fatalf("a folder: %q", got)
+	}
+}
+
+// Without overwrite, an export never replaces a file of its name, even one
+// made after the check before its run; with it, the files it replaces come
+// back when one of its files fails to take its name.
+func TestExportPublishNeverReplacesWhatItMayNot(t *testing.T) {
+	dir := t.TempDir()
+	staging := filepath.Join(dir, stagingDir, "export-1")
+	os.MkdirAll(staging, 0o700)
+	staged := filepath.Join(staging, "a.tsv")
+	os.WriteFile(staged, []byte("new\n"), 0o644)
+	final := filepath.Join(dir, "a.tsv")
+	os.WriteFile(final, []byte("old\n"), 0o644)
+	if _, err := publish([]string{staged}, staging, final, false, false); status(err) != 409 {
+		t.Fatalf("a name taken in the meantime: %v", err)
+	}
+	if b, _ := os.ReadFile(final); string(b) != "old\n" {
+		t.Fatalf("replaced without overwrite: %q", b)
+	}
+
+	pieces := []string{filepath.Join(staging, "r.tsv.0"), filepath.Join(staging, "r.tsv.1")}
+	for i, f := range pieces {
+		os.WriteFile(f, []byte(fmt.Sprintf("new %d\n", i)), 0o644)
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("r.tsv.%d", i)), []byte(fmt.Sprintf("old %d\n", i)), 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "r.tsv.2"), []byte("old 2\n"), 0o644)
+	saved := rename
+	t.Cleanup(func() { rename = saved })
+	rename = func(from, to string) error {
+		if from == pieces[1] {
+			return errors.New("injected")
+		}
+		return saved(from, to)
+	}
+	if _, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true); status(err) != 500 {
+		t.Fatalf("a piece that cannot take its name: %v", err)
+	}
+	for i := range 3 {
+		if b, _ := os.ReadFile(filepath.Join(dir, fmt.Sprintf("r.tsv.%d", i))); string(b) != fmt.Sprintf("old %d\n", i) {
+			t.Fatalf("r.tsv.%d after a failed replacement: %q", i, b)
+		}
+	}
+	rename = saved
+	os.RemoveAll(filepath.Join(staging, ".replaced"))
+	for i, f := range pieces {
+		os.WriteFile(f, []byte(fmt.Sprintf("new %d\n", i)), 0o644)
+	}
+	got, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%q %v", got, err)
+	}
+	if left := ExportFiles(filepath.Join(dir, "r.tsv"), true); !reflect.DeepEqual(left, got) {
+		t.Fatalf("the replaced export's third piece stayed: %q", left)
+	}
+	if b, _ := os.ReadFile(got[1]); string(b) != "new 1\n" {
+		t.Fatalf("%q", b)
+	}
 }
 
 func TestExportDir(t *testing.T) {
@@ -120,7 +192,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(exports, "all.tsv")
-	staged := regexp.MustCompile(` -o ` + regexp.QuoteMeta(filepath.Join(exports, stagingPrefix)) + `[^/ ]+/all\.tsv ` + regexp.QuoteMeta(e.GufiIndex) + `$`)
+	staged := regexp.MustCompile(` -o ` + regexp.QuoteMeta(filepath.Join(exports, stagingDir, "export-")) + `[^/ ]+/all\.tsv ` + regexp.QuoteMeta(e.GufiIndex) + `$`)
 	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\t' -a 1`) || !staged.MatchString(cmds[0].Command) {
 		t.Fatalf("the trace: %+v", cmds)
 	}
@@ -187,6 +259,15 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if st, err := os.Lstat(filepath.Join(exports, "linked.tsv")); err != nil || !st.Mode().IsRegular() {
 		t.Fatalf("linked.tsv is not the export's own file: %v", err)
 	}
+	os.MkdirAll(filepath.Join(exports, "folder.tsv", "kept"), 0o755)
+	for _, over := range []string{"false", "true"} {
+		if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"folder.tsv","overwrite":`+over+`}`), single, "kb"); status(err) != 409 {
+			t.Fatalf("a folder where the export goes, overwrite %s: %v", over, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(exports, "folder.tsv", "kept")); err != nil {
+		t.Fatal("an export took a folder of its name")
+	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","format":"sqlite"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("raw SQL as SQLite: %v", err)
 	}
@@ -212,7 +293,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	for _, x := range ents {
 		names = append(names, x.Name())
 	}
-	if !reflect.DeepEqual(names, []string{"all.db", "all.tsv", "dirs.db", "linked.tsv", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
+	if !reflect.DeepEqual(names, []string{".studio-staging", "all.db", "all.tsv", "dirs.db", "folder.tsv", "linked.tsv", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
 		t.Fatalf("the export folder holds %q", names)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
@@ -239,7 +320,8 @@ func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
 }
 
 // An export a full volume may have cut short is refused, and the export it
-// was to replace stays; a staging folder a stopped server left is swept.
+// was to replace stays; a staging folder a stopped server left is swept,
+// and nothing else is.
 func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	const n = 50
 	e, exports := exportEngine(t, n)
@@ -251,15 +333,18 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	}
 	before, _ := os.ReadFile(first.Path)
 
-	stale, fresh := filepath.Join(exports, stagingPrefix+"stale"), filepath.Join(exports, stagingPrefix+"fresh")
+	stale, fresh := filepath.Join(exports, stagingDir, "export-stale"), filepath.Join(exports, stagingDir, "export-fresh")
+	archive := filepath.Join(exports, ".export-archive")
 	os.Mkdir(stale, 0o700)
 	os.Mkdir(fresh, 0o700)
+	os.MkdirAll(filepath.Join(archive, "2025"), 0o755)
 	old := time.Now().Add(-48 * time.Hour)
 	os.Chtimes(stale, old, old)
+	os.Chtimes(archive, old, old)
 
 	saved := freeBytes
 	t.Cleanup(func() { freeBytes = saved })
-	freeBytes = func(string) (int64, bool) { return exportFreeFloor - 1, true }
+	freeBytes = func(string) (int64, bool) { return 0, true }
 	if _, err := e.Export(ctx, []byte(body), single, "kb"); status(err) != 507 {
 		t.Fatalf("on a full volume: %v", err)
 	}
@@ -272,9 +357,12 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatal("a staging folder in use was swept")
 	}
-	ents, _ := os.ReadDir(exports)
-	if len(ents) != 2 {
-		t.Fatalf("the export folder holds %d entries, not x.tsv and the fresh staging folder", len(ents))
+	if _, err := os.Stat(filepath.Join(archive, "2025")); err != nil {
+		t.Fatal("a folder of someone else's was swept")
+	}
+	ents, _ := os.ReadDir(filepath.Join(exports, stagingDir))
+	if len(ents) != 1 {
+		t.Fatalf("staging holds %d entries, not the fresh one alone", len(ents))
 	}
 }
 
@@ -284,11 +372,17 @@ func TestExportCutShortTextLacksItsLastNewline(t *testing.T) {
 	os.WriteFile(whole, []byte("/ix/a\t1\n/ix/b\t2\n"), 0o644)
 	os.WriteFile(cut, []byte("/ix/a\t1\n/ix/b"), 0o644)
 	os.WriteFile(empty, nil, 0o644)
-	if err := cutShort(dir, []string{whole, empty}, gufi.ExportText); err != nil {
+	if err := cutShort(dir, []string{whole, empty}, gufi.ExportText, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := cutShort(dir, []string{whole, cut}, gufi.ExportText); status(err) != 507 {
+	if err := cutShort(dir, []string{whole, cut}, gufi.ExportText, ""); status(err) != 507 {
 		t.Fatalf("a line cut off: %v", err)
+	}
+	if err := cutShort(dir, []string{whole}, gufi.ExportSQLite, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := cutShort(dir, []string{whole}, gufi.ExportSQLite, "Error: database or disk is full\n"); status(err) != 507 {
+		t.Fatalf("SQLite out of space: %v", err)
 	}
 }
 
