@@ -93,7 +93,33 @@ type UserDef struct {
 	// (docs/EXTDB-PREVIEW.md), as its last build or conversion there left
 	// them; nil for one never written so.
 	Ext *RemoteExt `json:"ext,omitempty"`
+	// ExtFound is what the connection test found of GUFI's common external
+	// databases beside the db.db files of an index there (the shards
+	// gufi_query --external-copy attaches): nil where it found none, or the
+	// GUFI there cannot look (docs/EXTDB-PREVIEW.md, Indexes the Studio
+	// only reads).
+	ExtFound *ExtFound `json:"extFound,omitempty"`
 }
+
+// ExtFound counts, over a whole index, the folders whose external
+// databases hold text (ext_bm25) and vectors (ext_vectors) in GUFI's common
+// schema, and those with the Studio's own words and gvec tables.
+type ExtFound struct {
+	Text bool `json:"text"`
+	// Legacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file) too.
+	Legacy  bool  `json:"legacy,omitempty"`
+	Vectors bool  `json:"vectors"`
+	Words   int64 `json:"words"`
+	Gvec    int64 `json:"gvec"`
+}
+
+// TextOnly: its text is in the external databases alone; no folder has a
+// words table.
+func (f *ExtFound) TextOnly() bool { return f != nil && f.Text && f.Words == 0 }
+
+// VectorsOnly: its vectors likewise, with no gvec in any folder.
+func (f *ExtFound) VectorsOnly() bool { return f != nil && f.Vectors && f.Gvec == 0 }
 
 // RemoteExt is a library built on another system in GUFI's common external
 // database schema: its shards beside each db.db of its index there, and its
