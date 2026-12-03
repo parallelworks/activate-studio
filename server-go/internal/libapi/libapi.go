@@ -348,7 +348,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 		// Where people sign in, the deployment's libraries are removed by
 		// its administrators.
 		if auth && !l.Primary && !l.Pinned {
-			v.RemoveWhy = s.removeWhy(r, l.ID)
+			v.RemoveWhy = s.removeWhy(r)
 		}
 		out = append(out, v)
 	}

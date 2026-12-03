@@ -50,14 +50,22 @@ func TestShared(t *testing.T) {
 	}
 }
 
-func TestInHome(t *testing.T) {
-	for _, c := range []struct {
-		p    string
-		want bool
-	}{{"~", true}, {"~/studio", true}, {"$HOME/x", true}, {"/home/ann/studio", true}, {"/home/ann", true},
-		{"/home/annie", false}, {"/shared/ann", false}, {"", false}} {
-		if got := InHome(c.p, "/home/ann"); got != c.want {
-			t.Errorf("InHome(%q) = %v", c.p, got)
-		}
+func TestStudioNote(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("STUDIO_CLUSTER_PROVIDER", "aws")
+	if n := StudioNote(home + "/studio-work/data/index"); n == nil || n["path"] != home+"/studio-work/data/index" {
+		t.Fatalf("under home on a cloud cluster: %v", n)
+	}
+	if n := StudioNote("/shared/studio-index"); n != nil {
+		t.Fatalf("outside home: %v", n)
+	}
+	t.Setenv("STUDIO_CLUSTER_PROVIDER", "existing")
+	if n := StudioNote(home + "/studio-work/data/index"); n != nil {
+		t.Fatalf("on an existing cluster: %v", n)
+	}
+	t.Setenv("STUDIO_CLUSTER_PROVIDER", "")
+	if n := StudioNote(home + "/studio-work/data/index"); n != nil {
+		t.Fatalf("not started by the workflow: %v", n)
 	}
 }

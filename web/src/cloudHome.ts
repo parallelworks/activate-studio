@@ -25,10 +25,11 @@ export function cloudHomeOf(cluster: string): Promise<CloudHome | null> {
 /** Each of these clusters as far as it is known, by name. */
 export function useCloudHomes(clusters: string[]): Record<string, CloudHome> {
   const [found, setFound] = useState<Record<string, CloudHome>>({})
-  const key = [...new Set(clusters)].sort().join('\n')
+  // '' is the Studio's own cluster, so the key is the list as JSON.
+  const key = JSON.stringify([...new Set(clusters)].sort())
   useEffect(() => {
     let live = true
-    for (const c of key ? key.split('\n') : []) {
+    for (const c of JSON.parse(key) as string[]) {
       void cloudHomeOf(c).then(h => { if (live && h) setFound(f => ({ ...f, [c]: h })) })
     }
     return () => { live = false }

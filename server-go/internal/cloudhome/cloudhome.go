@@ -143,19 +143,6 @@ func Under(p, dir string) bool {
 	return p == dir || dir == "/" || strings.HasPrefix(p, dir+"/")
 }
 
-// InHome says whether p, as written (~, ~/x, $HOME/x or absolute), is under
-// home.
-func InHome(p, home string) bool {
-	p = strings.TrimSpace(p)
-	switch {
-	case p == "~" || p == "$HOME" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "$HOME/"):
-		return true
-	case home == "":
-		return false
-	}
-	return Under(p, home)
-}
-
 // StudioNote is where the Studio keeps its settings, chats and libraries
 // (dir, INDEX_BASE) when that is under home on the cloud cluster it was
 // started on, with the shared storage mounted there; nil where it is not,

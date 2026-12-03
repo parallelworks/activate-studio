@@ -63,7 +63,7 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 			apierr.JSON(w, 200, map[string]bool{"ok": true})
 			return nil
 		}
-		if why := s.removeWhy(r, id); why != "" {
+		if why := s.removeWhy(r); why != "" {
 			return apierr.New(403, "%s", why)
 		}
 		if s.otherSite(r) {
@@ -84,15 +84,12 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 // Studio cannot remove one of the deployment's libraries.
 const removeOthers = "On a Studio with sign-in, the deployment's libraries are removed by its administrators. You can remove your own libraries."
 
-// removeWhy is why the person in r may not remove the deployment's library
-// id on a Studio with sign-in, "" where they may: an administrator, for
-// one added here rather than named in STUDIO_LIBRARIES.
-func (s *Service) removeWhy(r *http.Request, id string) string {
+// removeWhy is why the person in r may not remove one of the deployment's
+// libraries on a Studio with sign-in, "" for an administrator (the
+// registry refuses the main library and those STUDIO_LIBRARIES names).
+func (s *Service) removeWhy(r *http.Request) string {
 	if ok, _ := mainlib.Request(s.a, r); !ok {
 		return removeOthers
-	}
-	if s.Reg.AddedDef(id) == nil {
-		return "Named in the server's STUDIO_LIBRARIES setting; remove it there and restart the Studio."
 	}
 	return ""
 }
