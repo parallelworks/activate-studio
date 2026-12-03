@@ -630,7 +630,15 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		return 0, false
 	}
 	reused, ok, err = x.Unchanged(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
-	return reused, err == nil && ok && !logged
+	if err != nil || !ok || logged {
+		return 0, false
+	}
+	// The child makes the cache its builder's alone on every pass
+	// (extract.Run); a pass that does not start it must too.
+	if err := posixaccess.PrivateDir(cacheRoot); err != nil && posixaccess.FileLevel() {
+		return 0, false
+	}
+	return reused, true
 }
 
 // envLookup is os.Getenv for a child's environment: the last value of a

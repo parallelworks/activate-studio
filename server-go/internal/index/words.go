@@ -418,8 +418,11 @@ func keepWords(db, prev string, rows []wordRow) (kept int, ok bool) {
 		return 0, false
 	}
 	defer c.Close()
-	if _, err := c.ExecContext(ctx, "PRAGMA synchronous=OFF"); err != nil {
-		return 0, false
+	// secure_delete: a removed file's text leaves the pages it was on.
+	for _, q := range []string{"PRAGMA synchronous=OFF", "PRAGMA secure_delete=ON"} {
+		if _, err := c.ExecContext(ctx, q); err != nil {
+			return 0, false
+		}
 	}
 	if _, err := c.ExecContext(ctx, "ATTACH ? AS prev", sqliteuri.File(prev, "mode=ro")); err != nil {
 		return 0, false
@@ -517,7 +520,10 @@ func keepWords(db, prev string, rows []wordRow) (kept int, ok bool) {
 		if err != nil {
 			return 0, false
 		}
-		if rest*20 > big {
+		// A row deleted or replaced keeps its terms in the segments until a
+		// merge reaches them: a file removed (or text edited out) must leave
+		// db.db at this sync, as a whole write does.
+		if len(stale) > 0 || rest*20 > big {
 			if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('optimize')"); err != nil {
 				return 0, false
 			}

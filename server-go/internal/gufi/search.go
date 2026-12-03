@@ -278,7 +278,7 @@ const jsSpaceChars = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 
 // FtsSQL is full-text search's per-directory SQL for an fts5 expression.
 func FtsSQL(expr string, limit int) string {
-	return fmt.Sprintf("SELECT %s %s ORDER BY bm25(words) LIMIT %d;", ftsColumns, ftsFrom(expr), limit)
+	return fmt.Sprintf("SELECT %s %s ORDER BY bm25(words), 1 LIMIT %d;", ftsColumns, ftsFrom(expr), limit)
 }
 
 // NamesSQL is name search's per-directory SQL, or "" when the query names
