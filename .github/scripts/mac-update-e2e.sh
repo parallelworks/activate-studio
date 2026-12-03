@@ -45,7 +45,7 @@ collect() {
 }
 fail() { log "FAIL: $*"; shot failure; collect; exit 1; }
 version() { curl -fsS --max-time 3 "$API/api/version" 2>/dev/null; }
-field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {}, {"d": d}))' "$1" 2>/dev/null; }
+field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1" 2>/dev/null; }
 bundle_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null; }
 
 log "runner: $(sw_vers -productName) $(sw_vers -productVersion), user $(id -un)"

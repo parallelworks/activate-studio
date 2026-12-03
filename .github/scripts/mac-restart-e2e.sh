@@ -46,7 +46,7 @@ collect() {
 fatal() { log "FAIL: $*"; screencapture -x "$OUT/shots/zz-failure.png" 2>/dev/null; collect; exit 1; }
 check() { if eval "$2"; then log "ok: $1"; else log "FAILED: $1"; FAILS=$((FAILS + 1)); fi; }
 api() { curl -fsS --max-time 30 "$API$1"; }
-json() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {}, {"d": d}))' "$1"; }
+json() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1"; }
 lib_state() { python3 - "$LIBS" "$LIB" <<'PY' 2>/dev/null
 import json, sys
 d = json.load(open(sys.argv[1]))
