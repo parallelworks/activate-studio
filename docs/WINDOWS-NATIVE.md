@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. There is no installer and no desktop window yet. Windows users who want a release use WSL ([`WINDOWS.md`](WINDOWS.md)).
+*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. What a release still needs is listed under [Still to do](#still-to-do); the point of this work is that Windows no longer goes through WSL.
 
 ## What it runs
 
@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File run.ps1 -Root C:\studio -Library C:\Use
 
 The server listens on `http://127.0.0.1:4180/`.
 
-## Still to do
+## Still to do for a release
 
-- An installer, the updater, and the desktop window. `desktop/wails` already has its Windows files.
+- The desktop window, and the installer and updater that ship it. `desktop/wails` already has its Windows files.
 - A release build of all of the above, and tesseract built from the pinned sources as on the other platforms.
 - The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.
