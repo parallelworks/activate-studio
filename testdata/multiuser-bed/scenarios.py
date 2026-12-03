@@ -631,7 +631,7 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
-def space(user):
+def space(user, wait=120):
     st, j, b = call(user, "GET", "/api/user-libraries")
     for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
         if l.get("kind") == "space" or l.get("space"):
@@ -640,7 +640,7 @@ def space(user):
     if st != 200:
         return None
     lid = j["id"]
-    end = time.time() + 120
+    end = time.time() + wait
     while time.time() < end:
         _, j2, _ = call(user, "GET", "/api/user-libraries")
         l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
@@ -1249,8 +1249,10 @@ def cluster_gone():
     def gone_of(t):
         return next((d.get("gone") for n, d in t.events if n == "pwcode" and isinstance(d, dict)), "") or ""
 
-    lib = space(u)
-    check(f"{u}: My library is made on teamcluster", lib)
+    # Built on a runner busy with the scenarios before it: given longer.
+    lib = space(u, wait=300)
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
     a, b = new_chat(u), new_chat(u)
     ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
     check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
@@ -1278,9 +1280,12 @@ def cluster_gone():
         found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
         if found:
             break
+    # Earlier scenarios' chats of dan's on teamcluster are gone too.
     line = found[0].get("line", "") if found else ""
-    want = "2 pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
-    check(f"{u}: the Code page says the two sessions are gone, in one line", line == want, line or b_[:300])
+    convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+    n = len(convs)
+    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
     mach = found[0].get("machineId", "") if found else ""
 
     # The folder picker: the chats' folder is gone; one never made does not exist.
@@ -1303,11 +1308,12 @@ def cluster_gone():
         time.sleep(1)
         st, j, _ = call(u, "GET", "/api/code-page/gone")
         found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
-        if found and found[0].get("line", "").startswith("A pw code session"):
+        now = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+        if a not in now:
             break
     line = found[0].get("line", "") if found else ""
-    check(f"{u}: the Code page now names one session gone, chat b's", line.startswith("A pw code session this Studio opened is no longer on teamcluster.")
-          and [s.get("conversationId") for s in found[0].get("sessions", [])] == [b], json.dumps(found)[:400])
+    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
