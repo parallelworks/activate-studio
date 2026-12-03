@@ -154,3 +154,48 @@ func TestCommonExternalWalk(t *testing.T) {
 		t.Errorf("reading the entries itself: %v %s\nwant\n%s\ngot\n%s", err, direct.Stderr, out.Stdout, direct.Stdout)
 	}
 }
+
+// A text condition on the Query page, for a tree whose text is in its
+// shards alone (ExtText), in both its shards and the Studio's words
+// (ExtMixed), or in its words alone.
+func TestBuilderTextConditionByFormat(t *testing.T) {
+	b := BuilderPayload{Source: "files", Filters: []byte(`[{"field":"text","op":"match","value":"river"}]`), GroupBy: "none", Sort: "name", Dir: "asc", Limit: 10}
+	plan := func(p *Planner) Plan {
+		t.Helper()
+		pl, err := p.Builder(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl
+	}
+	only := plan(&Planner{IndexRoot: "/ix", ExtText: true, External: `\.db$`})
+	if len(only.Stages.X) != 1 || len(only.Stages.C) != 0 || strings.Contains(strings.Join(only.Args(), " "), "words") {
+		t.Errorf("the shards alone: %q", only.Args())
+	}
+	mixed := plan(&Planner{IndexRoot: "/ix", ExtMixed: true, External: `\.db$`})
+	if len(mixed.Stages.X) != 1 || len(mixed.Stages.C) != 1 {
+		t.Fatalf("both: %+v", mixed.Stages)
+	}
+	if c := mixed.Stages.C[0]; c[0] != HasWordsSQL || !strings.Contains(c[1], "INSERT INTO xt0 SELECT DISTINCT CAST(tinode AS INT64), NULL FROM tree.words WHERE wordf MATCH '\"river\"'") {
+		t.Errorf("the words where a folder has them: %q", c)
+	}
+	args := mixed.Args()
+	at := func(s string) int {
+		for i, a := range args {
+			if a == s {
+				return i
+			}
+		}
+		return -1
+	}
+	if !(at("--external-copy") >= 0 && at("--external-copy") < at("--internal-copy") && at("--internal-copy") < at("-E")) {
+		t.Errorf("order: %q", args)
+	}
+	if !strings.Contains(mixed.Stages.E, "xt0.m IS NULL OR xt0.m = vrpentries.mtime") {
+		t.Errorf("a file found by its words matches at any mtime: %s", mixed.Stages.E)
+	}
+	words := plan(&Planner{IndexRoot: "/ix"})
+	if len(words.Stages.X) != 0 || len(words.Stages.C) != 0 || !strings.Contains(words.Stages.E, "FROM words WHERE wordf MATCH") {
+		t.Errorf("words alone: %+v", words.Stages)
+	}
+}

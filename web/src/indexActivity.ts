@@ -125,7 +125,7 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
   if (job) {
     const ph = currentPhase(job)
     const pct = jobPercent(job)
-    const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : 'Indexing'
+    const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
     const text = ph ? `${what}: ${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ''}` : `${what}…`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
