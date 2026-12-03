@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
-	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 )
 
 // docx is a minimal Word document with one paragraph per line.
@@ -861,22 +860,34 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no POSIX modes")
 	}
-	if !posixaccess.FileLevel() {
-		t.Skip("no POSIX modes to check")
+	modes := func(want map[string]os.FileMode) {
+		t.Helper()
+		for p, w := range want {
+			st, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode().Perm() != w {
+				t.Errorf("%s: %v, want %v", p, st.Mode().Perm(), w)
+			}
+		}
 	}
-	dir := t.TempDir()
-	f := CacheFile(filepath.Join(dir, "cache"), "private/plan.pdf")
+	cache := filepath.Join(t.TempDir(), "cache")
+	f := CacheFile(cache, "private/plan.pdf")
 	if err := writeEntry(f, "secret text"); err != nil {
 		t.Fatal(err)
 	}
-	st, err := os.Stat(f)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("%s: %v %v, want 0600", f, st.Mode().Perm(), err)
-	}
-	os.Chmod(f, 0o644)
-	if ok, _, _ := fresh(f, time.Time{}, 1<<20); !ok {
+	modes(map[string]os.FileMode{f + cacheentry.Br: 0o600, filepath.Dir(f): 0o700})
+
+	// A plain entry an earlier version left open, in a folder it made 0755.
+	old := CacheFile(cache, "shared/notes.docx")
+	put(t, old, []byte("notes text"))
+	os.Chmod(old, 0o644)
+	os.Chmod(filepath.Dir(old), 0o755)
+	if ok, _, _ := fresh(old, time.Time{}, 1); !ok {
 		t.Fatal("entry not fresh")
 	}
+	modes(map[string]os.FileMode{old: 0o600, filepath.Dir(old): 0o700})
 }
 
 func TestHandOutOrderBiggestFirst(t *testing.T) {
