@@ -157,7 +157,9 @@ func newFontInfo(fv object.Value, resolver CMapResolver, streamLimit int) *fontI
 			f.defVertical = parseDefaultVertical(desc.Key("DW2"))
 			f.cidVertical = parseCIDVertical(desc.Key("W2"))
 			f.loadEmbedded = func() (map[uint32]string, error) {
-				return embeddedCompositeFallback(desc, streamLimit)
+				// Any worker may be first to need the program; parse it
+				// through a reader of its own.
+				return embeddedCompositeFallback(desc.Detached(), streamLimit)
 			}
 		}
 		return f
@@ -184,7 +186,9 @@ func newFontInfo(fv object.Value, resolver CMapResolver, streamLimit int) *fontI
 	f.differences = parseDifferences(fv.Key("Encoding").Key("Differences"))
 	f.fallback, f.fallbackFirst = fallbackEncoding(fv, f.differences)
 	f.loadEmbedded = func() (map[uint32]string, error) {
-		return embeddedSimpleFallback(fv, streamLimit)
+		// Any worker may be first to need the program; parse it
+		// through a reader of its own.
+		return embeddedSimpleFallback(fv.Detached(), streamLimit)
 	}
 	f.readWidths(fv)
 	return f

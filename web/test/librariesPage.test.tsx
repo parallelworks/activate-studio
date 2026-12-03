@@ -879,7 +879,7 @@ describe('Settings, Indexing, Libraries', () => {
     expect(select).toHaveTextContent('Text + OCR')
     fireEvent.click(select)
     const options = await screen.findAllByRole('option')
-    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files'])
+    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files', 'Meaning on whole files'])
     const all = options.find(o => o.textContent === 'Meaning on all files')!
     fireEvent.pointerDown(all)
     fireEvent.click(all)
@@ -893,6 +893,17 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(rowOf('Site index')).queryByRole('combobox')).toBeNull()
     expect(within(rowOf('Site index')).getByText('as built')).toBeInTheDocument()
     expect(screen.getByText(/Depth is how far an index goes/)).toBeInTheDocument()
+  })
+
+  it('an index it only reads with vectors in GUFI\'s external databases alone says it is searched by meaning', async () => {
+    const GUFI_FORMAT = { ...SITE, id: 'gufi-format', label: 'GUFI format', indexRoot: '/data/gufi-format', caps: { index: true, fullText: true, vectors: false, extVectors: true } }
+    const s = server({ libs: [PRIMARY, SITE, GUFI_FORMAT] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('GUFI format'))
+    expect(within(row).getByText('Names, metadata, text and meaning')).toBeInTheDocument()
+    expect(within(row).getByText('Text and meaning')).toBeInTheDocument()
+    // One with no vectors anywhere still says text alone.
+    expect(within(rowOf('Site index')).getByText('Names, metadata and text')).toBeInTheDocument()
   })
 
   describe('a new depth on a library built on a remote system', () => {

@@ -40,6 +40,9 @@ type Message struct {
 	ToolCallID string
 	ToolCalls  []ToolCall
 	Name       string
+	// Thinking is an Anthropic endpoint's thinking blocks for this
+	// assistant turn, sent back with it.
+	Thinking json.RawMessage
 }
 
 // Text is the content as a string (” for null).
@@ -76,6 +79,9 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	if m.Name != "" {
 		_ = o.SetValue("name", m.Name)
 	}
+	if len(m.Thinking) > 0 {
+		o.Set("thinking_blocks", m.Thinking)
+	}
 	return jsonobj.Marshal(o)
 }
 
@@ -87,11 +93,15 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		ToolCallID string          `json:"tool_call_id"`
 		ToolCalls  []ToolCall      `json:"tool_calls"`
 		Name       string          `json:"name"`
+		Thinking   json.RawMessage `json:"thinking_blocks"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{Role: fmt.Sprint(raw.Role), ToolCallID: raw.ToolCallID, ToolCalls: raw.ToolCalls, Name: raw.Name}
+	if !jsonobj.IsNullish(raw.Thinking) {
+		m.Thinking = raw.Thinking
+	}
 	if raw.Role == nil {
 		m.Role = ""
 	}
@@ -124,6 +134,9 @@ type Turn struct {
 	FinishReason *string
 	Model        *string
 	Usage        *Usage
+	// Thinking is the thinking_blocks an Anthropic endpoint's answer
+	// carries, for Message.Thinking.
+	Thinking json.RawMessage
 }
 
 // Callbacks receive content and reasoning as they arrive.
@@ -171,7 +184,7 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 	req, _ := http.NewRequestWithContext(ctx, "POST", WithQuery(base+"/chat/completions", target), bytes.NewReader(payload))
 	req.Header = headers
 	model, _ := jsonobj.String(body.Get("model"))
-	res, err := c.reach(req)
+	res, err := c.reach(req, target)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +211,10 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 			Choices []struct {
 				FinishReason *string `json:"finish_reason"`
 				Message      struct {
-					Content          any        `json:"content"`
-					ReasoningContent any        `json:"reasoning_content"`
-					ToolCalls        []ToolCall `json:"tool_calls"`
+					Content          any             `json:"content"`
+					ReasoningContent any             `json:"reasoning_content"`
+					ToolCalls        []ToolCall      `json:"tool_calls"`
+					ThinkingBlocks   json.RawMessage `json:"thinking_blocks"`
 				} `json:"message"`
 			} `json:"choices"`
 		}
@@ -236,6 +250,9 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 				t.ToolCalls = append(t.ToolCalls, ToolCall{Index: &i, ID: tc.ID, Type: typ, Function: tc.Function})
 			}
 			t.FinishReason = ch.FinishReason
+			if !jsonobj.IsNullish(ch.Message.ThinkingBlocks) {
+				t.Thinking = ch.Message.ThinkingBlocks
+			}
 		}
 		if len(full.Usage) > 0 && bytes.TrimSpace(full.Usage)[0] == '{' {
 			var u Usage
@@ -314,8 +331,9 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 			Choices []struct {
 				FinishReason *string `json:"finish_reason"`
 				Delta        *struct {
-					Content          any `json:"content"`
-					ReasoningContent any `json:"reasoning_content"`
+					Content          any             `json:"content"`
+					ReasoningContent any             `json:"reasoning_content"`
+					ThinkingBlocks   json.RawMessage `json:"thinking_blocks"`
 					ToolCalls        []struct {
 						Index    *int   `json:"index"`
 						ID       string `json:"id"`
@@ -358,6 +376,9 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 				if cb.OnReasoning != nil {
 					cb.OnReasoning(s)
 				}
+			}
+			if !jsonobj.IsNullish(ch.Delta.ThinkingBlocks) {
+				t.Thinking = ch.Delta.ThinkingBlocks
 			}
 			for _, tc := range ch.Delta.ToolCalls {
 				idx := 0

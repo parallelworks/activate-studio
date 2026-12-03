@@ -87,7 +87,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		if r.Action == "" {
 			r.Action = Reused
 		}
-		if Suffix(name) == ".pdf" && x.ocr && size < ocrTextCeiling*4 {
+		if x.rechecks(name, size) {
 			x.recheck(ctx, src, cache)
 		}
 		return r
@@ -132,15 +132,9 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 
 // updateDownmark is preextract.ts's step for one document.
 func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime time.Time, r *FileResult) {
-	if ok, size, _ := fresh(cache, mtime); ok && size > 0 {
-		// Current, and written by this converter: nothing to redo. A
-		// version mismatch reconverts this one file, which is what makes
-		// an upgrade reach a deployment that only ever indexes subtrees.
-		was := EntryVersion(cache)
-		if was == x.version || (was == x.version+noOCR && !x.ocr) {
-			r.Action = Reused
-			return
-		}
+	if x.downmarkCurrent(cache, mtime) {
+		r.Action = Reused
+		return
 	}
 	entry, warnings, err := x.Downmark(ctx, src)
 	r.Warnings = len(warnings)
@@ -166,6 +160,26 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime
 		return
 	}
 	r.Action, r.Converted, r.Err = Written, true, nil
+}
+
+// downmarkCurrent reports whether an entry is current and written by this
+// converter: nothing to redo. A version mismatch reconverts this one file,
+// which is what makes an upgrade reach a deployment that only ever indexes
+// subtrees.
+func (x *Extractor) downmarkCurrent(cache string, mtime time.Time) bool {
+	ok, size, _ := fresh(cache, mtime)
+	return ok && size > 0 && x.ownEntry(cache)
+}
+
+// ownEntry reports whether this converter wrote an entry.
+func (x *Extractor) ownEntry(cache string) bool {
+	was := EntryVersion(cache)
+	return was == x.version || (was == x.version+noOCR && !x.ocr)
+}
+
+// rechecks reports whether Update reads a current entry of this size again.
+func (x *Extractor) rechecks(name string, size int64) bool {
+	return Suffix(name) == ".pdf" && x.ocr && size < ocrTextCeiling*4
 }
 
 // recheck reads a current PDF entry whose text is thin for its page count
@@ -244,13 +258,7 @@ func (x *Extractor) native(src string) string {
 }
 
 func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime time.Time, r FileResult) FileResult {
-	ok, size, _ := fresh(cache, mtime)
-	if ok && x.opt.Vision.Model != "" {
-		// An empty entry while a vision model is configured was written
-		// by a failed request or before captions were switched on.
-		ok = size > 0
-	}
-	if ok {
+	if x.imageCurrent(cache, mtime) {
 		r.Action = Reused
 		return r
 	}
@@ -278,6 +286,64 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime ti
 	}
 	r.Action = Written
 	return r
+}
+
+// imageCurrent reports whether an image's entry is kept.
+func (x *Extractor) imageCurrent(cache string, mtime time.Time) bool {
+	ok, size, _ := fresh(cache, mtime)
+	// An empty entry while a vision model is configured was written by a
+	// failed request or before captions were switched on.
+	return ok && (x.opt.Vision.Model == "" || size > 0)
+}
+
+// kept is a file whose entry stat calls found current, which Update may
+// still read: its entry's converter or a short PDF's thin text decide.
+type kept struct {
+	src, name, cache string
+	downmark         bool
+	size             int64
+}
+
+// stated takes Update's steps for rel as far as stat calls decide them: ok
+// is false where Update reads the file, and k is the entry still to read
+// where they leave it open.
+func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
+	name := path.Base(rel)
+	kind := x.KindOf(name)
+	st, err := os.Stat(src)
+	if err != nil {
+		return nil, false
+	}
+	mtime := st.ModTime()
+	cache := CacheFile(cacheRoot, rel)
+	switch kind {
+	case KindNone, KindText:
+		return nil, true
+	case KindImage:
+		return nil, x.imageCurrent(cache, mtime)
+	}
+	if LockFile(name) {
+		return nil, true
+	}
+	ok, size, _ := fresh(cache, mtime)
+	downmark := kind == KindDownmark
+	if !ok || downmark && size == 0 {
+		return nil, false
+	}
+	return &kept{src: src, name: name, cache: cache, downmark: downmark, size: size}, true
+}
+
+// thinAgain reports whether Update reads a current entry with OCR again.
+func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
+	if !x.rechecks(k.name, k.size) {
+		return false
+	}
+	b, err := os.ReadFile(k.cache)
+	if err != nil {
+		return true
+	}
+	_, thin := x.thinText(ctx, k.src, pytext.ReadText(b, MaxText))
+	return thin
 }
 
 // SkipDirs are the folder names a pass does not enter: enrich.py's
@@ -343,6 +409,7 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 		p.Progress(0, total)
 	}
 	results := make([]FileResult, total)
+	order := handOutOrder(p.KBRoot, files, x.jobs)
 	work := make(chan int)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -364,7 +431,7 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 		}()
 	}
 feed:
-	for i := range files {
+	for _, i := range order {
 		select {
 		case work <- i:
 		case <-ctx.Done():
@@ -413,25 +480,99 @@ feed:
 	return s, ctx.Err()
 }
 
+// handOutOrder is the order the workers take files in: the biggest first,
+// so a big document met late does not leave the pass waiting on one worker
+// while the others sit idle. A file's size is a fair guess at its work.
+// With no more files than workers, every file starts at once anyway.
+func handOutOrder(root string, files []string, jobs int) []int {
+	order := make([]int, len(files))
+	for i := range order {
+		order[i] = i
+	}
+	if jobs < 2 || len(files) <= jobs {
+		return order
+	}
+	size := make([]int64, len(files))
+	for i, rel := range files {
+		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			size[i] = st.Size()
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool { return size[order[a]] > size[order[b]] })
+	return order
+}
+
 // Plan lists the files in scope that the cache holds text for, as
 // KB-relative slash-separated paths in sorted order. Folders named in
 // SkipDirs are not entered, a symbolic link to a file is read as the
 // file, and one to a folder is not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
+	var files []string
+	if err := x.walk(p, func(rel string) bool { files = append(files, rel); return true }); err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// Unchanged reports whether a pass would read nothing: Update would keep
+// the entry of every file Plan lists as it is. reused is how many of those
+// files downmark reads, the count a pass's summary gives. A new or changed
+// file shows in stat calls, so those come first, for every file, and stop
+// at the first file a pass would read; then the entries' versions; then
+// the page counts, which can start pdfinfo for each short PDF.
+func (x *Extractor) Unchanged(ctx context.Context, p PassOptions) (reused int, ok bool, err error) {
+	if p.CacheRoot == "" {
+		return 0, false, nil
+	}
+	var all []*kept
+	ok = true
+	err = x.walk(p, func(rel string) bool {
+		k, cur := x.stated(filepath.Join(p.KBRoot, filepath.FromSlash(rel)), rel, p.CacheRoot)
+		if !cur {
+			ok = false
+			return false
+		}
+		if k != nil {
+			all = append(all, k)
+			if k.downmark {
+				reused++
+			}
+		}
+		return true
+	})
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	for _, k := range all {
+		if k.downmark && !x.ownEntry(k.cache) {
+			return 0, false, nil
+		}
+	}
+	for _, k := range all {
+		if x.thinAgain(ctx, k) {
+			return 0, false, nil
+		}
+	}
+	return reused, true, nil
+}
+
+// walk calls each with the KB-relative slash-separated path of every file
+// Plan lists, in walk order, until each returns false.
+func (x *Extractor) walk(p PassOptions, each func(rel string) bool) error {
 	sub := strings.Trim(filepath.ToSlash(p.Subdir), "/")
 	start := p.KBRoot
 	if sub != "" {
 		for _, part := range strings.Split(sub, "/") {
 			if part == ".." {
-				return nil, errors.New("extract: subdir escapes the knowledge base")
+				return errors.New("extract: subdir escapes the knowledge base")
 			}
 			if SkipDirs[part] || staging.Name(part) {
-				return nil, nil
+				return nil
 			}
 		}
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
-	var files []string
 	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
@@ -469,12 +610,13 @@ func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 		if err != nil {
 			return nil
 		}
-		files = append(files, filepath.ToSlash(rel))
+		if !each(filepath.ToSlash(rel)) {
+			return fs.SkipAll
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("extract: %w", err)
+		return fmt.Errorf("extract: %w", err)
 	}
-	sort.Strings(files)
-	return files, nil
+	return nil
 }

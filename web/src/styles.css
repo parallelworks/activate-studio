@@ -771,6 +771,13 @@ textarea.field { line-height: 1.5; }
 .gufi-tool { min-width: 0; font-size: 13px; white-space: normal; }
 .gufi-tool-summary { display: block; line-height: 24px; color: var(--theme-muted-text-color, var(--pw-muted)); }
 .gufi-tool .gufi-cmds { margin-top: 0; }
+.gufi-listing { list-style: none; margin: 2px 0 6px; padding: 0; max-height: 240px; overflow-y: auto; line-height: 20px; }
+.gufi-listing li { overflow-wrap: anywhere; }
+.gufi-listing-dir { color: var(--theme-muted-text-color, var(--pw-muted)); }
+.gufi-hits { margin: 2px 0 6px; padding-left: 1.6em; max-height: 320px; overflow-y: auto; line-height: 20px; }
+.gufi-hits li { overflow-wrap: anywhere; margin-bottom: 4px; }
+.gufi-hit-where { font-size: 0.76rem; }
+.gufi-hit-snippet { font-size: 0.8rem; line-height: 1.35; }
 .gufi-cmds-note { margin: 6px 0 0; font-size: 0.76rem; }
 .saved-chip {
   display: inline-flex; align-items: center; border: 1px solid var(--pw-border-strong);
@@ -2525,18 +2532,18 @@ a.identity-btn { text-decoration: none; }
 .ix-found { margin-top: 4px; }
 .ix-meaning { margin-top: 10px; }
 .meaning-level { max-width: var(--settings-measure); }
-/* Index depth: the scale is inset by a tenth on each side, so each stop
-   sits over the middle of its name, which wraps within its fifth of the
+/* Index depth: the scale is inset by a twelfth on each side, so each stop
+   sits over the middle of its name, which wraps within its sixth of the
    width rather than being shortened. */
 .depth-control { max-width: var(--settings-measure); }
 .depth-note { display: block; margin-top: 4px; }
 .depth-scale { position: relative; display: flex; flex-direction: column; gap: 2px; }
-.depth-slider { box-sizing: border-box; padding-inline: 10%; }
+.depth-slider { box-sizing: border-box; padding-inline: calc(100% / 12); }
 /* Notches on the track (8px down, 4px tall, as the slider draws it) at the
    stops between its ends, but for the chosen one, where the thumb is. */
-.depth-notches { position: absolute; left: 10%; right: 10%; top: 8px; height: 4px; pointer-events: none; }
+.depth-notches { position: absolute; left: calc(100% / 12); right: calc(100% / 12); top: 8px; height: 4px; pointer-events: none; }
 .depth-notch { position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 50%; background: var(--theme-panel-bg, #fff); transform: translate(-50%, -50%); }
-.depth-stops { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start; }
+.depth-stops { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; }
 .depth-stop { appearance: none; background: none; border: 0; border-radius: 4px; padding: 2px; font: inherit; font-size: 12px; line-height: 1.3;
   color: var(--pw-muted); text-align: center; cursor: pointer; }
 @media (max-width: 520px) { .depth-stop { font-size: 11px; } }

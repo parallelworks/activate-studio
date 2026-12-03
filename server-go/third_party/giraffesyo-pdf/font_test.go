@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/giraffesyo/pdf/internal/object"
@@ -55,5 +56,47 @@ func TestLoadFontSharedAcrossStreams(t *testing.T) {
 	// A nil shared cache must degrade to per-stream caching, not panic.
 	if got := loadFont(map[string]*fontInfo{}, nil, res1, "F1", nil, 0); got == nil {
 		t.Error("loadFont with nil shared cache returned nil font")
+	}
+}
+
+// TestSharedFontProgramParsedOffItsBuildersReader: a font every page uses
+// is decoded by whichever worker meets it first, but its program is parsed
+// later by whichever worker first needs it, while the first worker goes on
+// reading objects through its own Reader. That parse must not go through
+// the first worker's Reader. Run with -race; without it the two map
+// writers end the process now and then ("concurrent map writes").
+func TestSharedFontProgramParsedOffItsBuildersReader(t *testing.T) {
+	const others = 256
+	objs := []string{
+		pdftest.Catalog(2),
+		pdftest.Pages(3),
+		pdftest.Page(2, 4, "<< /Font << /F1 5 0 R >> >>"),
+		pdftest.Stream("", "BT /F1 12 Tf (\001) Tj ET"),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Custom /FontDescriptor 6 0 R >>",
+		"<< /Type /FontDescriptor /FontName /Custom /Flags 32 /FontFile 7 0 R >>",
+		pdftest.Stream("", "/Encoding 256 array\ndup 1 /A put\nreadonly def"),
+	}
+	first := len(objs) + 1
+	for i := range others {
+		objs = append(objs, fmt.Sprintf("<< /N %d >>", i))
+	}
+	doc := pdftest.Build(1, objs...)
+	r, err := object.NewReader(bytes.NewReader(doc), int64(len(doc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := loadFont(map[string]*fontInfo{}, newFontCache(), object.Inherited(r.Page(1), "Resources"), "F1", nil, 1<<20)
+	if f == nil {
+		t.Fatal("font F1 not loaded")
+	}
+	done := make(chan string)
+	go func() { done <- f.embeddedText(1) }()
+	for n := first; n < first+others; n++ {
+		if got, _ := r.Object(n).Key("N").Int64(); got != int64(n-first) {
+			t.Fatalf("object %d /N = %d, want %d", n, got, n-first)
+		}
+	}
+	if got := <-done; got != "A" {
+		t.Errorf("embedded program's code 1 = %q, want %q", got, "A")
 	}
 }
