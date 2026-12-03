@@ -7,13 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
 	_ "modernc.org/sqlite" // pure Go: sqlite-vec's tables are read as plain tables, no extension
 )
@@ -43,8 +44,7 @@ type Source func(emit func(File) error) (dbs int, err error)
 // (gchunks), the text its vectors were made from. Any error reading the
 // folder leaves it out, as the Python script does.
 func folderVectors(dbPath string) []File {
-	u := url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&_pragma=busy_timeout(30000)"}
-	c, err := sql.Open("sqlite", u.String())
+	c, err := sql.Open("sqlite", sqliteuri.File(dbPath, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return nil
 	}

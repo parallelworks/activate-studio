@@ -44,7 +44,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "leaveout":
 		return remotepass.LeaveOutMain(args[1:], stderr)
 	case "embed":
-		return embedcli.Main(args[1:], stdout, stderr)
+		return embedcli.Main(args[1:], nil, stdout, stderr)
 	case "extdb":
 		return remotepass.ExtdbMain(args[1:], stdout, stderr)
 	case "verify":

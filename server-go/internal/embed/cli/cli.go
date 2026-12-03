@@ -5,8 +5,12 @@
 //	studio-server embed --index DIR [--model GGUF] [--onnx DIR] [--backend auto|onnx|lembed]
 //	  [--max-tokens 128|256] [--gufi-sqlite3 PATH] [--subdir REL] [--no-recurse] [--jobs N]
 //	  [--cache FILE] [--prune] [--max-chunks N] [--documents-only] [--progress] [--report FILE]
+//	  [--wait-for-go]
 //
-// is indexer/embed.py, with its arguments, output lines and exit codes, and
+// is indexer/embed.py, with its arguments, output lines and exit codes
+// (--wait-for-go is the Studio's own: load, then wait for a line "go" on
+// stdin before reading the index, and exit 0 having done nothing when
+// stdin ends without one), and
 //
 //	studio-server embed-query --onnx DIR
 //
@@ -19,12 +23,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -33,7 +39,7 @@ import (
 
 // Main is `embed`; it returns the exit status: 0, 1 when the pass failed,
 // 2 for a bad command line.
-func Main(args []string, stdout, stderr io.Writer) int {
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("embed", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	o := embed.PassOptions{}
@@ -54,8 +60,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Prune, "prune", false, "drop cache entries this index no longer uses (whole-index runs only)")
 	fs.IntVar(&o.MaxChunks, "max-chunks", embed.MaxChunks, "passages embedded per file, from its start")
 	fs.BoolVar(&o.DocumentsOnly, "documents-only", false, "embed documents and images only")
+	fs.BoolVar(&o.PreviousVectors, "previous-vectors", false, "update the vector tables a sync's folders kept from the previous index in place where they match")
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "write what was embedded to this JSON file")
+	wait := fs.Bool("wait-for-go", false, "load, then wait for a line \"go\" on stdin before reading the index")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -83,9 +91,21 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(out, "@progress %s\n", b)
 		}
 	}
+	if *wait {
+		o.Wait = func() bool {
+			if stdin == nil {
+				return false
+			}
+			line, _ := bufio.NewReader(stdin).ReadString('\n')
+			return strings.TrimSpace(line) == "go"
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	res, err := embed.Pass(ctx, o)
+	if errors.Is(err, embed.ErrCalledOff) {
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintln(o.Err, err)
 		return 1

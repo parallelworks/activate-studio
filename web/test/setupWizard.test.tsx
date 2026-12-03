@@ -453,6 +453,28 @@ describe('the setup wizard', () => {
     expect(screen.getByText(/^Sidebar: Library, Transfers, Search/)).not.toHaveTextContent('Assistant')
   })
 
+  it('takes Anthropic\'s API, with the Anthropic switch on for its address', async () => {
+    const s = server()
+    open(s)
+    next()
+    next()
+    next()
+    heading('AI features')
+    const anthropic = () => screen.getByRole('switch', { name: 'Anthropic Messages API' })
+    const url = await screen.findByLabelText('Base URL')
+    expect(anthropic()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.change(url, { target: { value: 'https://api.anthropic.com/v1' } })
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-api03-k7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    expect(await screen.findByText('2 models offered by models.example')).toBeInTheDocument()
+    const endpoint = { auth: 'x-api-key', headers: [], models: [], query: '', protocol: 'anthropic' }
+    expect(sent(s, 'POST', '/api/me/model-key/test').at(-1)).toEqual({ key: 'sk-ant-api03-k7', baseUrl: 'https://api.anthropic.com/v1', endpoint })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved. The Studio uses small-model through api.anthropic.com.')).toBeInTheDocument()
+    expect(sent(s, 'POST', '/api/me/model-key')).toEqual([{ key: 'sk-ant-api03-k7', baseUrl: 'https://api.anthropic.com/v1', persist: true, endpoint }])
+  })
+
   it('takes an endpoint with no key, such as a local model server', async () => {
     const s = server()
     open(s)

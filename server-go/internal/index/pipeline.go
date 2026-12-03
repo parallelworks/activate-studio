@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"io"
 	"io/fs"
 	"os"
@@ -23,6 +22,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -66,23 +67,58 @@ func child(sub, override string) (string, []string, error) {
 // file that failed are counted as the job's warnings. It runs in a process
 // group of its own, so stopping the job stops its workers too.
 func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
-	if c.aborted() {
-		return nil, ErrCancelled
-	}
-	cmd := exec.Command(t.cmd, t.args...)
-	cmd.Env = t.env
-	ownGroup(cmd)
-	stdout, err := cmd.StdoutPipe()
+	r, err := c.startTool(t, false)
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
+	return c.waitTool(ph.progressFn(), t, r)
+}
+
+// progressFn is ph's progress, nil for none.
+func (ph *phaseH) progressFn() func(done, total int, step *string) {
+	if ph == nil {
+		return nil
+	}
+	return ph.progress
+}
+
+// running is a tool started, its output not yet read.
+type running struct {
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser // nil unless asked for
+	stdout, stderr io.ReadCloser
+}
+
+func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
+	if c.aborted() {
+		return nil, ErrCancelled
+	}
+	r := &running{cmd: exec.Command(t.cmd, t.args...)}
+	cmd := r.cmd
+	cmd.Env = t.env
+	ownGroup(cmd)
+	var err error
+	if withStdin {
+		if r.stdin, err = cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+	}
+	if r.stdout, err = cmd.StdoutPipe(); err != nil {
+		return nil, err
+	}
+	if r.stderr, err = cmd.StderrPipe(); err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
+	return r, nil
+}
+
+// waitTool reads a started tool's output until it exits: runTool's second
+// half. Its @progress lines go to progress.
+func (c *jobCtx) waitTool(progress func(done, total int, step *string), t tool, r *running) ([]string, error) {
+	cmd, stdout, stderr := r.cmd, r.stdout, r.stderr
 	var mu sync.Mutex
 	var out, errTail, denied []string
 	last := time.Now()
@@ -142,8 +178,8 @@ func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
 					Total any     `json:"total"`
 					Step  *string `json:"step"`
 				}
-				if json.Unmarshal([]byte(line[10:]), &p) == nil && ph != nil {
-					ph.progress(jsInt(p.Done), jsInt(p.Total), p.Step)
+				if json.Unmarshal([]byte(line[10:]), &p) == nil && progress != nil {
+					progress(jsInt(p.Done), jsInt(p.Total), p.Step)
 				}
 				continue
 			}
@@ -515,9 +551,8 @@ func (ix *Indexer) extractorsFile() string { return filepath.Join(ix.P.IndexBase
 
 // documents is the extraction pass, `studio-server extract`, into the
 // extract cache: documents, and in Go the images and the formats enrich.py
-// read itself too.
-func (c *jobCtx) documents(s scope) error {
-	ix := c.ix
+// read itself too. ahead is the pass when it began beside the names phase.
+func (c *jobCtx) documents(s scope, ahead *docsAhead) error {
 	ph := c.phase("documents")
 	if !c.settings.Documents {
 		ph.skip("the index depth is names")
@@ -526,9 +561,93 @@ func (c *jobCtx) documents(s scope) error {
 	if err := ph.start(0); err != nil {
 		return err
 	}
-	cmd, pre, err := child("extract", "STUDIO_EXTRACT_BIN")
+	var note string
+	var err error
+	if ahead != nil {
+		note, err = ahead.wait(ph)
+	} else {
+		note, err = c.extractDocuments(s, ph.progress)
+	}
 	if err != nil {
 		return err
+	}
+	ph.finish(note)
+	return nil
+}
+
+// docsAhead is a sync's extraction pass begun beside its names phase,
+// which neither reads nor writes the extract cache. Its progress is held
+// until its phase starts.
+type docsAhead struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	note   string
+	err    error
+
+	mu          sync.Mutex
+	ph          *phaseH
+	held        bool
+	done0, all0 int
+	step0       *string
+}
+
+// startDocuments begins s's extraction pass; nil where the depth reads no
+// documents.
+func (c *jobCtx) startDocuments(s scope) *docsAhead {
+	if !c.settings.Documents {
+		return nil
+	}
+	a := &docsAhead{done: make(chan struct{})}
+	cc := *c
+	cc.ctx, a.cancel = context.WithCancel(c.ctx)
+	go func() {
+		defer close(a.done)
+		a.note, a.err = cc.extractDocuments(s, a.progress)
+	}()
+	return a
+}
+
+func (a *docsAhead) progress(done, total int, step *string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ph != nil {
+		a.ph.progress(done, total, step)
+		return
+	}
+	a.held, a.done0, a.all0 = true, done, total
+	if step != nil {
+		a.step0 = step
+	}
+}
+
+// wait shows the pass in ph and waits for its note.
+func (a *docsAhead) wait(ph *phaseH) (string, error) {
+	a.mu.Lock()
+	a.ph = ph
+	if a.held {
+		ph.progress(a.done0, a.all0, a.step0)
+	}
+	a.mu.Unlock()
+	<-a.done
+	return a.note, a.err
+}
+
+// stop ends a pass its sync no longer waits for, the child with it.
+func (a *docsAhead) stop() {
+	if a == nil {
+		return
+	}
+	a.cancel()
+	<-a.done
+}
+
+// extractDocuments runs the extraction pass where it has anything to read,
+// and is the documents phase's note.
+func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *string)) (string, error) {
+	ix := c.ix
+	cmd, pre, err := child("extract", "STUDIO_EXTRACT_BIN")
+	if err != nil {
+		return "", err
 	}
 	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
 		"--pdf-reader", c.settings.PDFReader)
@@ -546,15 +665,28 @@ func (c *jobCtx) documents(s scope) error {
 			args = append(args, "--soffice", so)
 		}
 	}
+	extractors := ""
 	if exists(ix.extractorsFile()) {
-		args = append(args, "--extractors", ix.extractorsFile())
+		extractors = ix.extractorsFile()
+		args = append(args, "--extractors", extractors)
 	}
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	out, err := c.runTool(ph, tool{name: "extract", cmd: cmd, args: args, env: env})
+	if reused, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR); ok {
+		if c.aborted() {
+			return "", ErrCancelled
+		}
+		return convertedNote(0, reused, 0), nil
+	}
+	t := tool{name: "extract", cmd: cmd, args: args, env: env}
+	r, err := c.startTool(t, false)
 	if err != nil {
-		return err
+		return "", err
+	}
+	out, err := c.waitTool(progress, t, r)
+	if err != nil {
+		return "", err
 	}
 	note := ""
 	if len(out) > 0 {
@@ -564,18 +696,83 @@ func (c *jobCtx) documents(s scope) error {
 			Failed    int `json:"failed"`
 		}
 		if json.Unmarshal([]byte(out[len(out)-1]), &s) == nil {
-			parts := []string{fmt.Sprintf("%d converted", s.Converted)}
-			if s.Reused > 0 {
-				parts = append(parts, fmt.Sprintf("%d unchanged", s.Reused))
-			}
-			if s.Failed > 0 {
-				parts = append(parts, fmt.Sprintf("%d could not be read", s.Failed))
-			}
-			note = strings.Join(parts, ", ")
+			note = convertedNote(s.Converted, s.Reused, s.Failed)
 		}
 	}
-	ph.finish(note)
-	return nil
+	return note, nil
+}
+
+// convertedNote is the documents phase's note from the extraction pass's
+// counts.
+func convertedNote(converted, reused, failed int) string {
+	parts := []string{fmt.Sprintf("%d converted", converted)}
+	if reused > 0 {
+		parts = append(parts, fmt.Sprintf("%d unchanged", reused))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d could not be read", failed))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// extractionUnchanged reports whether the extraction child would read
+// nothing: every file in scope it reads has an entry it would keep as it
+// is (or there is none), so it need not start. reused is the count it
+// would report. What this can't settle (the contributed extractors not
+// read, a folder not listed, a root build, whose pass also makes the
+// cache private) is left to the child, which reports it as before. ocr is
+// the OCR setting: where tesseract can't run, a thin PDF entry still
+// starts the child, which then keeps it.
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr bool) (reused int, ok bool) {
+	if posixaccess.FileLevel() {
+		return 0, false
+	}
+	getenv := envLookup(env)
+	var ext []extract.External
+	if path, required := cli.ExtractorsFile(extractors, getenv); path != "" {
+		var err error
+		if ext, err = extract.LoadExternal(path); err != nil {
+			if required || !errors.Is(err, os.ErrNotExist) {
+				return 0, false
+			}
+			ext = nil
+		}
+	}
+	logged := false
+	x, err := extract.ForPlan(extract.Options{
+		OCR:      ocr,
+		Vision:   extract.Vision{Model: getenv("ADE_VISION_MODEL")},
+		External: ext,
+		// A thin PDF's page count, as the child counts it.
+		Tools: &extract.Tools{Pdfinfo: extract.LookPathIn("pdfinfo", getenv("PATH"))},
+		Log:   func(string) { logged = true },
+	})
+	if err != nil {
+		return 0, false
+	}
+	reused, ok, err = x.Unchanged(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
+	if err != nil || !ok || logged {
+		return 0, false
+	}
+	// The child makes the cache its builder's alone on every pass
+	// (extract.Run); a pass that does not start it must too.
+	if err := posixaccess.PrivateDir(cacheRoot); err != nil && posixaccess.FileLevel() {
+		return 0, false
+	}
+	return reused, true
+}
+
+// envLookup is os.Getenv for a child's environment: the last value of a
+// key, as exec.Cmd passes it.
+func envLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if v, ok := strings.CutPrefix(env[i], key+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
 }
 
 func without(env []string, key string) []string {
@@ -592,6 +789,13 @@ type textScope struct {
 	kbRoot, index, cache string
 	subdir               string
 	noRecurse            bool
+	// previous is the live index a sync's tree replaces (WordsOptions).
+	previous string
+	// keepVectors: the meaning phase updates the vectors kept from
+	// previous in place (WordsOptions.KeepVectors).
+	keepVectors bool
+	// ahead are previous's clones started after names (startClones).
+	ahead *clonesAhead
 }
 
 // text writes the words tables (enrich.py's write step) over an index
@@ -627,7 +831,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Jobs: c.threads,
+		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
@@ -643,6 +847,16 @@ func (c *jobCtx) text(o textScope) error {
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// startClones starts the text phase's clones of previous, the live index
+// that index replaces, while the documents pass runs; nil where that phase
+// writes no words.
+func (c *jobCtx) startClones(index, previous string, noRecurse bool) *clonesAhead {
+	if c.settings.Depth == DepthNames {
+		return nil
+	}
+	return startClonesAhead(index, previous, noRecurse, c.threads)
 }
 
 // holdForTests holds a job at the start of its text phase while the file
@@ -680,33 +894,35 @@ type meaningScope struct {
 	index     string
 	noRecurse bool
 	prune     bool
+	// previous: the text phase kept the previous index's vector tables
+	// (textScope.keepVectors), which the embedder updates in place.
+	previous bool
 }
 
-// meaning is the embedder, `studio-server embed`, over an index tree with
-// the embedding cache.
-func (c *jobCtx) meaning(o meaningScope) error {
+// meaningRuns reports whether o's meaning phase will run.
+func (c *jobCtx) meaningRuns(o meaningScope) bool {
+	_, skip, err := c.meaningTool(o)
+	return skip == "" && err == nil
+}
+
+// meaningTool is the embedder, `studio-server embed`, over o's index tree
+// with the embedding cache, or why the meaning phase is skipped.
+func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	ix := c.ix
-	ph := c.phase("meaning")
 	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
 	if level == nil {
-		ph.skip("the index depth stops before search by meaning")
-		return nil
+		return t, "the index depth stops before search by meaning", nil
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
-		ph.skip("no embedding model")
-		return nil
+		return t, "no embedding model", nil
 	}
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
 	if !exists(sqlite3) {
-		ph.skip("no gufi_sqlite3")
-		return nil
-	}
-	if err := ph.start(0); err != nil {
-		return err
+		return t, "no gufi_sqlite3", nil
 	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
 	if err != nil {
-		return err
+		return t, "", err
 	}
 	args := append(pre, "--index", o.index, "--model", ix.P.EmbedModel, "--gufi-sqlite3", sqlite3, "--jobs", strconv.Itoa(c.threads),
 		"--cache", ix.P.EmbedCache, "--progress")
@@ -717,7 +933,95 @@ func (c *jobCtx) meaning(o meaningScope) error {
 	if o.prune {
 		args = append(args, "--prune")
 	}
-	out, err := c.runTool(ph, tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)})
+	if o.previous {
+		args = append(args, "--previous-vectors")
+	}
+	return tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)}, "", nil
+}
+
+// earlyEmbedder is a sync's embedder started while its documents and text
+// phases run, so the process's start and the loading of ONNX Runtime are
+// off the job's path: it waits on its input for go before reading the
+// index.
+type earlyEmbedder struct {
+	t    tool
+	r    *running
+	used bool
+}
+
+// startMeaningEarly starts o's embedder ahead of its phase; nil when the
+// phase will be skipped or the start failed, and the phase then starts it
+// as it would have.
+func (c *jobCtx) startMeaningEarly(o meaningScope) *earlyEmbedder {
+	t, skip, err := c.meaningTool(o)
+	if skip != "" || err != nil {
+		return nil
+	}
+	t.args = append(t.args, "--wait-for-go")
+	r, err := c.startTool(t, true)
+	if err != nil {
+		return nil
+	}
+	return &earlyEmbedder{t: t, r: r}
+}
+
+// release ends an embedder never told to go: its input closes, so it exits
+// having read nothing.
+func (e *earlyEmbedder) release() {
+	if e == nil || e.used {
+		return
+	}
+	e.used = true
+	e.r.stdin.Close()
+	exited := make(chan struct{})
+	go func() {
+		e.r.cmd.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		killGroup(e.r.cmd, true)
+		<-exited
+	}
+}
+
+// meaning is the embedder over an index tree, early's when it was started
+// ahead.
+func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
+	defer early.release()
+	ix := c.ix
+	ph := c.phase("meaning")
+	t, skip, err := c.meaningTool(o)
+	if skip != "" {
+		// The text phase kept vectors for a phase that now does not run:
+		// none of them may stay beside the new passages' words.
+		if o.previous {
+			if err := dropVectorTables(o.index, o.noRecurse); err != nil {
+				return err
+			}
+		}
+		ph.skip(skip)
+		return nil
+	}
+	if err := ph.start(0); err != nil {
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var out []string
+	if early != nil {
+		if c.aborted() {
+			return ErrCancelled
+		}
+		early.used = true
+		io.WriteString(early.r.stdin, "go\n")
+		early.r.stdin.Close()
+		out, err = c.waitTool(ph.progressFn(), early.t, early.r)
+	} else {
+		out, err = c.runTool(ph, t)
+	}
 	if err != nil {
 		return err
 	}
@@ -779,17 +1083,26 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	c.setCurrent(cleaned)
 	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
+	ahead := c.startDocuments(scope{subdir: cleaned})
+	defer ahead.stop()
 	built, err := c.names(src, staging, false)
 	if err != nil {
 		return err
 	}
-	if err := c.documents(scope{subdir: cleaned}); err != nil {
+	previous := filepath.Join(ix.P.GufiIndex, cleaned)
+	clones := c.startClones(built, previous, false)
+	defer clones.discard()
+	ms := meaningScope{index: built}
+	ms.previous = c.meaningRuns(ms)
+	early := c.startMeaningEarly(ms)
+	defer early.release()
+	if err := c.documents(scope{subdir: cleaned}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned)}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
-	if err := c.meaning(meaningScope{index: built}); err != nil {
+	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
 	if c.aborted() {
@@ -803,35 +1116,57 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	return nil
 }
 
-func (c *jobCtx) indexRootFiles() error {
+func (c *jobCtx) indexRootFiles() error { return c.indexAlone("") }
+
+// indexAlone indexes a folder's own files again, "" for the top: its db.db
+// alone, swapped in when built; the folders in it keep their indexes.
+func (c *jobCtx) indexAlone(rel string) error {
 	ix := c.ix
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-root-%d", c.rec.pub.ID))
-	c.setCurrent("(files at the top)")
+	src := filepath.Join(ix.P.KBRoot, rel)
+	if rel == "" {
+		c.setCurrent("(files at the top)")
+	} else {
+		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+			return fmt.Errorf("not a directory: %s", rel)
+		}
+		c.setCurrent(rel)
+	}
+	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
-	built, err := c.names(ix.P.KBRoot, staging, true)
+	ahead := c.startDocuments(scope{subdir: rel, noRecurse: true})
+	defer ahead.stop()
+	built, err := c.names(src, staging, true)
 	if err != nil {
 		return err
 	}
-	if err := c.documents(scope{noRecurse: true}); err != nil {
+	previous := filepath.Join(ix.P.GufiIndex, rel)
+	clones := c.startClones(built, previous, true)
+	defer clones.discard()
+	ms := meaningScope{index: built, noRecurse: true}
+	ms.previous = c.meaningRuns(ms)
+	early := c.startMeaningEarly(ms)
+	defer early.release()
+	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: built, cache: ix.P.ExtractCache, noRecurse: true}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
-	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {
+	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
 	if c.aborted() {
 		return ErrCancelled
 	}
-	if err := os.MkdirAll(ix.P.GufiIndex, 0o755); err != nil {
+	dest := filepath.Join(ix.P.GufiIndex, rel)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(ix.P.GufiIndex, "db.db")); err != nil {
+	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
 		return err
 	}
 	c.searchable()
-	ix.afterChange("")
+	ix.afterChange(rel)
 	return nil
 }
 
@@ -1055,6 +1390,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{p.ExtractCache, filepath.Join(to, "extract")},
 			{p.EmbedCache, filepath.Join(to, "embed-cache.db")},
 			{p.SweepState, filepath.Join(to, "sweep-state.json")},
+			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1104,6 +1440,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "extract"), p.ExtractCache},
 			{filepath.Join(mine, "embed-cache.db"), p.EmbedCache},
 			{filepath.Join(mine, "sweep-state.json"), p.SweepState},
+			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -1168,7 +1505,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
-	snapshot := ix.sweepSnapshot()
+	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(ix.P.GufiIndex, "db.db"))
 	c.with(func(j *IndexJob) {
 		if live {
@@ -1195,7 +1532,7 @@ func (c *jobCtx) buildWholeFolder() error {
 		c.searchable()
 		c.log("names are searchable")
 	}
-	if err := c.documents(scope{}); err != nil {
+	if err := c.documents(scope{}, nil); err != nil {
 		return err
 	}
 	if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: target, cache: ix.P.ExtractCache}); err != nil {
@@ -1207,7 +1544,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if !live {
 		ix.Hooks.InvalidateContext()
 	}
-	if err := c.meaning(meaningScope{index: target, prune: true}); err != nil {
+	if err := c.meaning(meaningScope{index: target, prune: true}, nil); err != nil {
 		return err
 	}
 	if c.aborted() {
@@ -1220,7 +1557,7 @@ func (c *jobCtx) buildWholeFolder() error {
 		c.searchable()
 	}
 	ix.afterChange("")
-	if err := ix.saveSweepState(snapshot); err != nil {
+	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
 	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
@@ -1266,7 +1603,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, p.DepthState, p.RootMark, p.SemanticMapDir,
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
 			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
 			if err := rmTree(d); err != nil {
 				return err

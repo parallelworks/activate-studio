@@ -273,10 +273,10 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 		every = int(n)
 	}
 	if body.Has("meaning") && !index.IsMeaningLevel(body.Get("meaning")) {
-		return apierr.New(400, "meaning: off, documents or full")
+		return apierr.New(400, "meaning: off, documents, full or whole")
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
-		return apierr.New(400, "depth: names, text, ocr, meaning-documents or meaning-full")
+		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
 	xs := transfers.Of(s.a)
 	v, ok := xs.OwnerViewer()

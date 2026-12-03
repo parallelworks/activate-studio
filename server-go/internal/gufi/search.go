@@ -334,7 +334,7 @@ const jsSpaceChars = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 
 // FtsSQL is full-text search's per-directory SQL for an fts5 expression.
 func FtsSQL(expr string, limit int) string {
-	return fmt.Sprintf("SELECT %s %s ORDER BY bm25(words) LIMIT %d;", ftsColumns, ftsFrom(expr), limit)
+	return fmt.Sprintf("SELECT %s %s ORDER BY bm25(words), 1 LIMIT %d;", ftsColumns, ftsFrom(expr), limit)
 }
 
 // NamesSQL is name search's per-directory SQL, or "" when the query names
@@ -622,7 +622,25 @@ type WalkLimits struct {
 	StudioVectors bool    `json:"studioVectors"`
 	External      *string `json:"external"`
 	DirectEntries bool    `json:"directEntries,omitempty"`
+	// Guard: the index keeps text or vectors in external databases in some
+	// folders and the Studio's own tables in others, so each statement
+	// that reads words or gvec runs as an --internal-copy (GUFI 0.8.1 and
+	// later) after a test that the folder has its tables: a folder without
+	// them is passed over, not failed (GuardedTables).
+	Guard bool `json:"guard,omitempty"`
+	// CommonOnly: the external databases hold GUFI's common schema alone,
+	// so the walk sends nothing for the Studio's earlier one
+	// (ext_bm25_by_file, ext_vectors_by_file).
+	CommonOnly bool `json:"commonOnly,omitempty"`
 }
+
+// GuardedTables are the tests an --internal-copy statement of a guarded
+// walk runs first: the folder's db.db (GUFI's tree) has the Studio's
+// words table, and its gvec, gchunks and gvecmodel.
+const (
+	HasWordsSQL = "SELECT 1 FROM tree.sqlite_master WHERE name = 'words';"
+	HasGvecSQL  = "SELECT 1 FROM (SELECT count(DISTINCT name) AS n FROM tree.sqlite_master WHERE name IN ('gvec', 'gchunks', 'gvecmodel')) WHERE n = 3;"
+)
 
 // QueryVector is a query embedding for the models a LIKE pattern names.
 type QueryVector struct {
@@ -735,17 +753,27 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 		E = append(E, "INSERT INTO t "+strings.Join(sel, " UNION ALL ")+";")
 	}
+	// guarded are the --internal-copy pairs of a guarded walk: the Studio's
+	// tables are read where a folder has them.
+	var guarded []string
+	own := func(test, stmt string) {
+		if lim.Guard {
+			guarded = append(guarded, "--internal-copy", test, stmt)
+		} else {
+			E = append(E, stmt)
+		}
+	}
 	if studioWords {
-		E = append(E, fmt.Sprintf("INSERT INTO t SELECT 'f', bm25(words), %s %s%s ORDER BY 2, 3 LIMIT %d;", ftsColumns, ftsFromOver(named, expr), and(""), lim.WordsPerDir))
+		own(HasWordsSQL, fmt.Sprintf("INSERT INTO t SELECT 'f', bm25(words), %s %s%s ORDER BY 2, 3 LIMIT %d;", ftsColumns, ftsFromOver(named, expr), and(""), lim.WordsPerDir))
 	}
 	var ext []string
-	if external != "" && expr != "" {
+	if external != "" && expr != "" && !lim.CommonOnly {
 		ext = append(ext, "INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			"replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
 			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25_by_file MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
-	if external != "" && len(vecs) > 0 {
+	if external != "" && len(vecs) > 0 && !lim.CommonOnly {
 		ext = append(ext, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+
@@ -755,15 +783,18 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	common := commonExternal(external, expr, vecs, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
-		// below fails after it is parsed; this one fails there first.
-		E = append(E, "SELECT 1 FROM gvec LIMIT 0;")
+		// below fails after it is parsed; this one fails there first. A
+		// guarded walk tests for gvec instead and passes the folder over.
+		if !lim.Guard {
+			E = append(E, "SELECT 1 FROM gvec LIMIT 0;")
+		}
 		const qe = "(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)"
 		if filter != nil {
-			E = append(E, fmt.Sprintf("INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, %s) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", qe)+
+			own(HasGvecSQL, fmt.Sprintf("INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, %s) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", qe)+
 				chunkSnippet+" "+
 				fmt.Sprintf("FROM %s e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE %s) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT %d;", entries, filter("e."), lim.VectorsPerDir))
 		} else {
-			E = append(E, "INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
+			own(HasGvecSQL, "INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 				chunkSnippet+" "+
 				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH %s ORDER BY distance LIMIT %d) k ", qe, lim.VectorsPerDir)+
 				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
@@ -797,6 +828,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	} else {
 		out = append(out, "-a", "1")
 	}
+	out = append(out, guarded...)
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",

@@ -12,13 +12,16 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // The text phase's writing step: enrich.py's write_dir. Every directory
@@ -53,6 +56,17 @@ type WordsOptions struct {
 	ImagesUseful bool
 	// Extractors are contributed extractors' suffixes, read from the cache.
 	Extractors []string
+	// Previous is the live index a sync's tree at Index replaces: each
+	// folder's rows whose file and text are unchanged are kept from there.
+	Previous string
+	// KeepVectors: the meaning phase runs after, with --previous-vectors,
+	// so a folder whose words are kept also keeps its gchunks, gvec and
+	// gvecmodel, for that phase to update in place, less the hashes of the
+	// passages of the files whose rows it writes anew (embed.ForgetPassages).
+	KeepVectors bool
+	// ahead holds clones of Previous started before the text phase
+	// (startClonesAhead); those it takes no folder's rows from are removed.
+	ahead *clonesAhead
 	// Progress gets the directories written of those found.
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
@@ -69,6 +83,8 @@ type WordsResult struct {
 	// Documents counts, per suffix of a document format, the files seen
 	// and those with no text (enrich.py's --report).
 	Documents map[string]*DocCount
+	// Kept counts the files whose rows were kept from Previous.
+	Kept int
 }
 
 // DocCount is one document type's count.
@@ -176,8 +192,8 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	if o.Progress != nil {
 		o.Progress(0, len(dirs))
 	}
-	jobs := max(1, min(o.Jobs, 8))
-	sem := make(chan struct{}, jobs)
+	defer o.ahead.discard()
+	sem := make(chan struct{}, wordsJobs(o.Jobs))
 	var wg sync.WaitGroup
 	var firstErr error
 	for _, wd := range dirs {
@@ -189,13 +205,14 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			n, seen, err := writeDir(wd, o)
+			n, kept, seen, err := writeDir(wd, o, sem)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", wd.db, err)
 			}
 			res.Files += n
+			res.Kept += kept
 			for s, c := range seen {
 				x := res.Documents[s]
 				if x == nil {
@@ -291,28 +308,29 @@ func pyErr(err error) string {
 	return err.Error()
 }
 
-func writeDir(wd wordDir, o WordsOptions) (int, map[string]*DocCount, error) {
-	type row struct{ ino, name, text string }
-	var rows []row
-	seen := map[string]*DocCount{}
-	for _, f := range wd.files {
-		var text string
-		ok := false
-		if f.text {
-			if b, err := readHead(filepath.Join(o.KBRoot, wd.rel, f.name)); err == nil {
-				text, ok = pytext.ReadText(b, extract.MaxText), true
-			}
-		} else {
-			cf := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(wd.rel, f.name)))
-			if b, err := os.ReadFile(cf); err == nil {
-				text, ok = pytext.ReadText(b, extract.MaxText), true
-				if extract.ImageSuffixes[f.suffix] && pytext.Strip(text) == "" && o.VisionModel {
-					ok = false
-				} else {
-					text = extract.IndexText(text)
-				}
-			}
+type wordRow struct{ ino, name, text string }
+
+// wordsTable is the words fts5 table's definition.
+const wordsTable = "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"
+
+func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen map[string]*DocCount, err error) {
+	var clone *previousClone
+	if o.Previous != "" && len(wd.files) > 0 {
+		clone = o.ahead.take(wd.db)
+		if clone == nil {
+			clone = startClone(wd.db, filepath.Join(o.Previous, wd.rel, "db.db"))
 		}
+		defer clone.discard()
+	}
+	texts := make([]string, len(wd.files))
+	read := make([]bool, len(wd.files))
+	spare(len(wd.files), sem, func(i int) {
+		texts[i], read[i] = readWordText(wd.files[i], wd.rel, o)
+	})
+	var rows []wordRow
+	seen = map[string]*DocCount{}
+	for i, f := range wd.files {
+		text, ok := texts[i], read[i]
 		document := !extract.TextSuffixes[f.suffix] && !extract.ImageSuffixes[f.suffix]
 		if document {
 			c := seen[f.suffix]
@@ -328,44 +346,867 @@ func writeDir(wd wordDir, o WordsOptions) (int, map[string]*DocCount, error) {
 			}
 			continue
 		}
-		rows = append(rows, row{fmt.Sprint(f.ino), f.name, text})
+		rows = append(rows, wordRow{fmt.Sprint(f.ino), f.name, text})
 	}
-	db, err := sql.Open("sqlite", "file:"+wd.db+"?_pragma=busy_timeout(60000)")
+	if len(rows) > 0 && clone != nil {
+		if k, ok := keepWords(wd.db, clone, rows, o.KeepVectors); ok {
+			return len(rows), k, seen, nil
+		}
+	}
+	db, err := sql.Open("sqlite", sqliteuri.File(wd.db, "_pragma=busy_timeout(60000)"))
 	if err != nil {
-		return 0, seen, err
+		return 0, 0, seen, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	// The index is rebuilt from the files at will: no waiting for the disk.
 	if _, err := db.Exec("PRAGMA synchronous=OFF"); err != nil {
-		return 0, seen, err
+		return 0, 0, seen, err
 	}
 	tx, err := db.Begin()
 	if err != nil {
-		return 0, seen, err
+		return 0, 0, seen, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec("DROP TABLE IF EXISTS words"); err != nil {
-		return 0, seen, err
+		return 0, 0, seen, err
 	}
-	if _, err := tx.Exec("CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"); err != nil {
-		return 0, seen, err
+	// A folder rewritten in place (a change of depth) keeps its passages
+	// for search until the meaning phase writes them again.
+	if err := embed.ForgetAllPassages(tx); err != nil {
+		return 0, 0, seen, err
 	}
-	if len(rows) > 0 {
-		st, err := tx.Prepare("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)")
-		if err != nil {
-			return 0, seen, err
+	if len(rows) == 0 {
+		if _, err := tx.Exec(WordsStub); err != nil {
+			return 0, 0, seen, err
 		}
-		for _, r := range rows {
-			if _, err := st.Exec(r.ino, r.name, r.text); err != nil {
-				st.Close()
-				return 0, seen, err
+		return 0, 0, seen, tx.Commit()
+	}
+	if _, err := tx.Exec(wordsTable); err != nil {
+		return 0, 0, seen, err
+	}
+	st, err := tx.Prepare("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)")
+	if err != nil {
+		return 0, 0, seen, err
+	}
+	for _, r := range rows {
+		if _, err := st.Exec(r.ino, r.name, r.text); err != nil {
+			st.Close()
+			return 0, 0, seen, err
+		}
+	}
+	st.Close()
+	return len(rows), 0, seen, tx.Commit()
+}
+
+// readWordText is f's text as its words row holds it; ok is false where
+// there is none to read.
+func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
+	if f.text {
+		b, err := readHead(filepath.Join(o.KBRoot, rel, f.name))
+		if err != nil {
+			return "", false
+		}
+		return pytext.ReadText(b, extract.MaxText), true
+	}
+	b, err := os.ReadFile(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
+	if err != nil {
+		return "", false
+	}
+	text = pytext.ReadText(b, extract.MaxText)
+	if extract.ImageSuffixes[f.suffix] && pytext.Strip(text) == "" && o.VisionModel {
+		return "", false
+	}
+	return extract.IndexText(text), true
+}
+
+// spare runs each(i) for every i below n, on this goroutine and on as many
+// more as sem has free slots for: a sync of one big folder reads its files
+// side by side, while a build whose folders hold every slot reads each
+// folder on its own worker as before.
+func spare(n int, sem chan struct{}, each func(int)) {
+	var next atomic.Int64
+	work := func() {
+		for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+			each(i)
+		}
+	}
+	var wg sync.WaitGroup
+helpers:
+	for range n - 1 {
+		select {
+		case sem <- struct{}{}:
+		default:
+			break helpers
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			work()
+		}()
+	}
+	work()
+	wg.Wait()
+}
+
+// previousClone is the previous index's db.db cloned and read through
+// while the folder's texts are read, for keepWords.
+type previousClone struct {
+	file string
+	done chan struct{}
+	err  error
+}
+
+// cloneStarted, where a test sets it, runs as each clone starts.
+var cloneStarted func()
+
+func startClone(db, prev string) *previousClone {
+	c := &previousClone{file: db + ".keep", done: make(chan struct{})}
+	os.Remove(c.file)
+	go func() {
+		defer close(c.done)
+		if cloneStarted != nil {
+			cloneStarted()
+		}
+		st, err := os.Stat(prev)
+		if err == nil && !st.Mode().IsRegular() {
+			err = errNotKept
+		}
+		if err == nil {
+			err = clonePrevious(prev, c.file)
+		}
+		if err == nil {
+			err = cacheFile(c.file)
+		}
+		c.err = err
+	}()
+	return c
+}
+
+// wait is the clone's error, once it is made.
+func (c *previousClone) wait() error {
+	<-c.done
+	return c.err
+}
+
+// discard removes the clone, once it is made, where keepWords did not move
+// it over db.
+func (c *previousClone) discard() {
+	<-c.done
+	os.Remove(c.file)
+}
+
+// wordsJobs is how many folders WriteWords writes at once.
+func wordsJobs(jobs int) int { return max(1, min(jobs, 8)) }
+
+// clonesAhead are clones of the previous index's db.db started once a
+// sync's names phase has made its tree, while the documents pass still
+// runs, so the text phase finds them made and read through.
+type clonesAhead struct {
+	mu     sync.Mutex
+	clones map[string]*previousClone
+}
+
+// startClonesAhead starts the clones of previous for the folders of index
+// that WriteWords (with these options) writes first.
+func startClonesAhead(index, previous string, noRecurse bool, jobs int) *clonesAhead {
+	a := &clonesAhead{clones: map[string]*previousClone{}}
+	n := wordsJobs(jobs)
+	filepath.WalkDir(index, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if len(a.clones) == n {
+			return fs.SkipAll
+		}
+		db := filepath.Join(p, "db.db")
+		if _, err := os.Stat(db); err == nil {
+			rel, _ := filepath.Rel(index, p)
+			a.clones[db] = startClone(db, filepath.Join(previous, rel, "db.db"))
+		}
+		if noRecurse {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return a
+}
+
+// take is db's clone started ahead, nil where there is none.
+func (a *clonesAhead) take(db string) *previousClone {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.clones[db]
+	delete(a.clones, db)
+	return c
+}
+
+// discard removes the clones not taken, once they are made.
+func (a *clonesAhead) discard() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	cs := a.clones
+	a.clones = nil
+	a.mu.Unlock()
+	for _, c := range cs {
+		c.discard()
+	}
+}
+
+// wordsShadows are the tables that hold all of an fts5 table.
+var wordsShadows = []string{"words_config", "words_content", "words_data", "words_docsize", "words_idx"}
+
+var errNotKept = errors.New("words written whole")
+
+// keepWords writes a folder's words table from clone, the previous index's
+// db.db, when its table has the same definition, shadow tables and
+// settings as a fresh one: it deletes and inserts only the rows whose
+// inode, name or text differ, when that keeps more text than it deletes,
+// gives the clone db's own tables and db's mode and owner, and moves it
+// over db. Cloning costs next to nothing where the
+// file system shares the blocks, where copying the table's rows costs as
+// much as writing them. The table ends with the same rows and statistics
+// as a fresh write, so every MATCH, bm25 and snippet answers the same;
+// only rowids differ, and no search orders by them. ok false: db is as it
+// was.
+func keepWords(db string, clone *previousClone, rows []wordRow, keepVectors bool) (kept int, ok bool) {
+	st, err := os.Stat(db)
+	if err != nil {
+		return 0, false
+	}
+	compact := db + ".compact"
+	os.Remove(compact)
+	defer os.Remove(compact)
+	if err := clone.wait(); err != nil {
+		return 0, false
+	}
+	out := clone.file
+	kept, compacted, err := graftWords(clone.file, db, compact, rows, keepVectors)
+	if compacted {
+		out = compact
+	}
+	if err == nil {
+		err = matchFile(out, st)
+	}
+	if err == nil {
+		err = os.Rename(out, db)
+	}
+	if err != nil {
+		return 0, false
+	}
+	return kept, true
+}
+
+// clonePrevious copies prev to dst under a read lock on prev, so that no
+// writer is partway through it.
+func clonePrevious(prev, dst string) error {
+	h, err := sql.Open("sqlite", sqliteuri.File(prev, "mode=ro&_pragma=busy_timeout(60000)"))
+	if err != nil {
+		return err
+	}
+	defer h.Close()
+	tx, err := h.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var mode string
+	if err := tx.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return err
+	}
+	// A WAL database's commits are partly in its log, not its file.
+	if mode == "wal" {
+		return errors.New("prev is in WAL mode")
+	}
+	if err := tx.QueryRow("SELECT count(*) FROM sqlite_master").Scan(new(int)); err != nil {
+		return err
+	}
+	return cloneFile(prev, dst)
+}
+
+// cacheFile reads file through once. A clone is a new file, none of whose
+// pages are cached, and SQLite reads what it needs one page at a time: on
+// kb-flat's 46 MB folder, planning on the clone took 219-228 ms against
+// 18 ms cached, and one sequential read caches the whole file in 18 ms.
+func cacheFile(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(io.Discard, f)
+	return err
+}
+
+// copyFile copies src to a new file dst (on Linux by copy_file_range,
+// which shares the blocks where the file system can).
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// matchFile gives dst want's mode and owner.
+func matchFile(dst string, want os.FileInfo) error {
+	keep := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+	if err := os.Chmod(dst, want.Mode()&keep); err != nil {
+		return err
+	}
+	if err := matchOwner(dst, want); err != nil {
+		return err
+	}
+	st, err := os.Stat(dst)
+	if err != nil {
+		return err
+	}
+	if st.Mode() != want.Mode() {
+		return fmt.Errorf("%s: mode %v, want %v", dst, st.Mode(), want.Mode())
+	}
+	return nil
+}
+
+// graftWords turns file, a clone of the previous db.db, into the new one:
+// its words rows changed as keepWords says, its vector tables kept with
+// keepVectors, and every other table, view, index and trigger db's, with
+// db's rows. compacted: the new one is at compact instead.
+func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kept int, compacted bool, err error) {
+	h, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
+	if err != nil {
+		return 0, false, err
+	}
+	defer h.Close()
+	ctx := context.Background()
+	c, err := h.Conn(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer c.Close()
+	exec := func(q string, args ...any) error {
+		_, err := c.ExecContext(ctx, q, args...)
+		return err
+	}
+	// The clone is this sync's alone until it is moved over db.
+	// secure_delete: a removed file's text leaves the pages it was on.
+	for _, q := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA secure_delete=ON"} {
+		if err := exec(q); err != nil {
+			return 0, false, err
+		}
+	}
+	if err := exec("ATTACH ? AS fresh", sqliteuri.File(db, "mode=ro")); err != nil {
+		return 0, false, err
+	}
+	ro, err := c.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	if err := sameWordsTable(ro, "main"); err != nil {
+		ro.Rollback()
+		return 0, false, err
+	}
+	if err := graftable(ro); err != nil {
+		ro.Rollback()
+		return 0, false, err
+	}
+	keep, stale, err := planWords(ro, rows)
+	ro.Rollback()
+	if err != nil {
+		return 0, false, err
+	}
+	// The previous index's other virtual tables (gvec, whose vec0 module
+	// only gufi_sqlite3 carries) leave the schema here, as DROP TABLE
+	// cannot reach them; their shadow tables are plain tables after.
+	if err := exec("PRAGMA writable_schema=ON"); err != nil {
+		return 0, false, err
+	}
+	vtabs := "DELETE FROM main.sqlite_master WHERE type = 'table' AND name <> 'words' AND rootpage = 0 AND sql LIKE 'CREATE VIRTUAL TABLE %'"
+	if keepVectors {
+		vtabs += " AND name <> 'gvec'"
+	}
+	if err := exec(vtabs); err != nil {
+		exec("PRAGMA writable_schema=RESET")
+		return 0, false, err
+	}
+	if err := exec("PRAGMA writable_schema=RESET"); err != nil {
+		return 0, false, err
+	}
+	tx, err := c.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback()
+	later, err := replaceSchema(tx, keepVectors)
+	if err != nil {
+		return 0, false, err
+	}
+	var optimize bool
+	if kept, optimize, err = applyWords(tx, rows, keep, stale); err != nil {
+		return 0, false, err
+	}
+	if keepVectors {
+		var written []string
+		for i, r := range rows {
+			if !keep[i] {
+				written = append(written, r.name)
 			}
 		}
-		st.Close()
+		if err := embed.ForgetPassages(tx, written); err != nil {
+			return 0, false, err
+		}
 	}
-	return len(rows), seen, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, false, err
+	}
+	if optimize {
+		// optimize writes the new segment before it frees the old ones.
+		// Kept vectors would leave it no free pages to write into, and the
+		// old segments' pages free after: the vectors go first, as without
+		// KeepVectors, and the meaning phase writes them whole.
+		if keepVectors {
+			before, err := freePages(ctx, c)
+			if err != nil {
+				return 0, false, err
+			}
+			if err := dropKeptVectors(ctx, c); err != nil {
+				return 0, false, err
+			}
+			after, err := freePages(ctx, c)
+			if err != nil {
+				return 0, false, err
+			}
+			later += after - before
+			keepVectors = false
+		}
+		if err := exec("INSERT INTO main.words(words) VALUES ('optimize')"); err != nil {
+			return 0, false, err
+		}
+	}
+	// A clone keeps the pages the previous file had free, and optimize
+	// frees the old segments; the meaning phase fills about later pages
+	// again. Past a tenth of the rest, the folder is compacted, so a synced
+	// folder stays within about a tenth of a fresh write's size.
+	free, err := freePages(ctx, c)
+	if err != nil {
+		return 0, false, err
+	}
+	var pages int
+	if err := c.QueryRowContext(ctx, "PRAGMA main.page_count").Scan(&pages); err != nil {
+		return 0, false, err
+	}
+	if waste := free - later; waste*10 > pages-waste {
+		// VACUUM makes every table again, and vec0 is not here: the
+		// meaning phase writes the vectors whole.
+		if keepVectors {
+			if err := dropKeptVectors(ctx, c); err != nil {
+				return 0, false, err
+			}
+		}
+		return kept, true, exec("VACUUM main INTO ?", compact)
+	}
+	return kept, false, nil
 }
+
+func freePages(ctx context.Context, c *sql.Conn) (n int, err error) {
+	err = c.QueryRowContext(ctx, "PRAGMA main.freelist_count").Scan(&n)
+	return n, err
+}
+
+// dropKeptVectors removes the passages and vectors a graft kept.
+func dropKeptVectors(ctx context.Context, c *sql.Conn) error {
+	if err := embed.DropVectors(ctx, c); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(ctx, "DROP TABLE IF EXISTS main.gchunks")
+	return err
+}
+
+// dropVectorTables removes the vector tables and passages of every db.db
+// in an index tree (its top one alone with noRecurse).
+func dropVectorTables(index string, noRecurse bool) error {
+	var dbs []string
+	if noRecurse {
+		dbs = []string{filepath.Join(index, "db.db")}
+	} else if err := filepath.WalkDir(index, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "db.db" {
+			dbs = append(dbs, p)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	for _, f := range dbs {
+		if !exists(f) {
+			continue
+		}
+		if err := func() error {
+			db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(60000)"))
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			conn, err := db.Conn(ctx)
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			if err := embed.DropVectors(ctx, conn); err != nil {
+				return err
+			}
+			_, err = conn.ExecContext(ctx, "DROP TABLE IF EXISTS main.gchunks")
+			return err
+		}(); err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+	}
+	return nil
+}
+
+var wordsRef = sync.OnceValues(func() ([2]string, error) {
+	h, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return [2]string{}, err
+	}
+	defer h.Close()
+	h.SetMaxOpenConns(1)
+	if _, err := h.Exec(wordsTable); err != nil {
+		return [2]string{}, err
+	}
+	tx, err := h.Begin()
+	if err != nil {
+		return [2]string{}, err
+	}
+	defer tx.Rollback()
+	return wordsDefinition(tx, "main")
+})
+
+// wordsDefinition is a words table's definition, shadow tables and
+// settings in schema, to compare.
+func wordsDefinition(tx *sql.Tx, schema string) ([2]string, error) {
+	names := "'words', '" + strings.Join(wordsShadows, "', '") + "'"
+	tables, err := queryText(tx, "SELECT name, sql FROM "+schema+".sqlite_master WHERE name IN ("+names+") ORDER BY name")
+	if err != nil {
+		return [2]string{}, err
+	}
+	config, err := queryText(tx, "SELECT k, v FROM "+schema+".words_config ORDER BY k")
+	return [2]string{tables, config}, err
+}
+
+// sameWordsTable reports whether schema's words table is one this build
+// writes.
+func sameWordsTable(tx *sql.Tx, schema string) error {
+	ref, err := wordsRef()
+	if err != nil {
+		return err
+	}
+	if got, err := wordsDefinition(tx, schema); err != nil || got != ref {
+		return errNotKept
+	}
+	return nil
+}
+
+// graftable reports whether main can take fresh's schema whole: the same
+// page size and vacuum mode, no virtual table in fresh, and no internal
+// table (sqlite_stat1) in either to carry over. main's sqlite_sequence
+// (gvec's vec0 tables count by AUTOINCREMENT) stays, emptied as they are
+// dropped; the meaning phase counts in it again.
+func graftable(tx *sql.Tx) error {
+	for _, p := range []string{"page_size", "auto_vacuum"} {
+		var a, b int
+		if err := tx.QueryRow("PRAGMA main." + p).Scan(&a); err != nil {
+			return err
+		}
+		if err := tx.QueryRow("PRAGMA fresh." + p).Scan(&b); err != nil {
+			return err
+		}
+		if a != b {
+			return fmt.Errorf("%s %d, the new db.db's %d", p, a, b)
+		}
+	}
+	var n int
+	q := `SELECT (SELECT count(*) FROM main.sqlite_master WHERE type = 'table' AND name LIKE 'sqlite\_%' ESCAPE '\' AND name <> 'sqlite_sequence') +
+		(SELECT count(*) FROM fresh.sqlite_master WHERE type = 'table' AND (name LIKE 'sqlite\_%' ESCAPE '\' OR (rootpage = 0 AND sql LIKE 'CREATE VIRTUAL TABLE %')))`
+	if err := tx.QueryRow(q).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return errors.New("internal or virtual tables to carry over")
+	}
+	return nil
+}
+
+// replaceSchema drops everything of main's but its words table, and its
+// vector tables with keepVectors, and makes fresh's tables, views, indexes
+// and triggers there, with fresh's rows and user_version and
+// application_id. later is the pages that dropping what fresh lacks
+// (gchunks, gvec's tables) frees, which the meaning phase writes again.
+func replaceSchema(tx *sql.Tx, keepVectors bool) (later int, err error) {
+	keep := map[string]bool{"words": true}
+	for _, t := range wordsShadows {
+		keep[t] = true
+	}
+	if keepVectors {
+		for _, t := range []string{"gvec", "gchunks", "gvecmodel"} {
+			keep[t] = true
+		}
+	}
+	type object struct{ typ, name, sql string }
+	list := func(schema string) ([]object, error) {
+		rs, err := tx.Query("SELECT type, name, sql FROM " + schema + ".sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
+		if err != nil {
+			return nil, err
+		}
+		defer rs.Close()
+		var out []object
+		for rs.Next() {
+			var o object
+			if err := rs.Scan(&o.typ, &o.name, &o.sql); err != nil {
+				return nil, err
+			}
+			if !keep[o.name] && !(keepVectors && strings.HasPrefix(o.name, "gvec_")) {
+				out = append(out, o)
+			}
+		}
+		return out, rs.Err()
+	}
+	old, err := list("main")
+	if err != nil {
+		return 0, err
+	}
+	made, err := list("fresh")
+	if err != nil {
+		return 0, err
+	}
+	inFresh := map[string]bool{}
+	for _, o := range made {
+		inFresh[o.name] = true
+	}
+	free := func() (n int, err error) {
+		err = tx.QueryRow("PRAGMA main.freelist_count").Scan(&n)
+		return n, err
+	}
+	drop := func(fresh bool) error {
+		for _, typ := range []string{"trigger", "view", "index", "table"} {
+			for _, o := range old {
+				if o.typ != typ || inFresh[o.name] != fresh {
+					continue
+				}
+				if _, err := tx.Exec("DROP " + strings.ToUpper(typ) + " IF EXISTS main." + sqlIdent(o.name)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	before, err := free()
+	if err != nil {
+		return 0, err
+	}
+	if err := drop(false); err != nil {
+		return 0, err
+	}
+	after, err := free()
+	if err != nil {
+		return 0, err
+	}
+	if err := drop(true); err != nil {
+		return 0, err
+	}
+	for _, o := range made {
+		if _, err := tx.Exec(o.sql); err != nil {
+			return 0, err
+		}
+	}
+	for _, o := range made {
+		if o.typ != "table" {
+			continue
+		}
+		if _, err := tx.Exec("INSERT INTO main." + sqlIdent(o.name) + " SELECT * FROM fresh." + sqlIdent(o.name)); err != nil {
+			return 0, err
+		}
+	}
+	for _, p := range []string{"user_version", "application_id"} {
+		var v int64
+		if err := tx.QueryRow("PRAGMA fresh." + p).Scan(&v); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA main.%s = %d", p, v)); err != nil {
+			return 0, err
+		}
+	}
+	return after - before, nil
+}
+
+func sqlIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// planWords matches main's words rows to rows: keep marks the rows whose
+// inode, name and text a row of main has, stale lists main's other rows.
+// errNotKept: keeping would delete as much text as it keeps.
+func planWords(tx *sql.Tx, rows []wordRow) (keep []bool, stale []int64, err error) {
+	at := make(map[string]int, len(rows))
+	for i, r := range rows {
+		at[r.name] = i
+	}
+	keep = make([]bool, len(rows))
+	keptChars, staleChars := 0, 0
+	q, err := tx.Query("SELECT id, c0, c1, c2 FROM main.words_content")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer q.Close()
+	for q.Next() {
+		var id int64
+		var ino, name, text sql.NullString
+		if err := q.Scan(&id, &ino, &name, &text); err != nil {
+			return nil, nil, err
+		}
+		if i, found := at[name.String]; found && name.Valid && ino.Valid && text.Valid && !keep[i] &&
+			rows[i].ino == ino.String && rows[i].text == text.String {
+			keep[i] = true
+			keptChars += len(text.String)
+			continue
+		}
+		stale = append(stale, id)
+		staleChars += len(text.String)
+	}
+	if err := q.Err(); err != nil {
+		return nil, nil, err
+	}
+	if keptChars <= staleChars {
+		return nil, nil, errNotKept
+	}
+	return keep, stale, nil
+}
+
+// applyWords deletes main's stale words rows and inserts the rows not
+// kept.
+func applyWords(tx *sql.Tx, rows []wordRow, keep []bool, stale []int64) (kept int, optimize bool, err error) {
+	del, err := tx.Prepare("DELETE FROM main.words WHERE rowid = ?")
+	if err != nil {
+		return 0, false, err
+	}
+	defer del.Close()
+	for _, id := range stale {
+		if _, err := del.Exec(id); err != nil {
+			return 0, false, err
+		}
+	}
+	ins, err := tx.Prepare("INSERT INTO main.words (tinode, fname, wordf) VALUES (?, ?, ?)")
+	if err != nil {
+		return 0, false, err
+	}
+	defer ins.Close()
+	for i, r := range rows {
+		if keep[i] {
+			kept++
+			continue
+		}
+		if _, err := ins.Exec(r.ino, r.name, r.text); err != nil {
+			return 0, false, err
+		}
+	}
+	// A delete leaves its terms' delete markers in a new segment until a
+	// merge reaches the oldest one, so syncs would grow the table. Once the
+	// segments beside the largest pass a twentieth of it, optimize makes
+	// it one segment, no bigger than a fresh write; rewriting the folder's
+	// whole index every sync would cost a large folder more than the rest
+	// of its sync.
+	if len(stale) > 0 || kept < len(rows) {
+		// fts5 holds this sync's writes in memory until commit; flushed,
+		// they are segments segmentPages sees.
+		if _, err := tx.Exec("INSERT INTO main.words(words) VALUES ('flush')"); err != nil {
+			return 0, false, err
+		}
+		big, rest, err := segmentPages(tx)
+		if err != nil {
+			return 0, false, err
+		}
+		optimize = rest*20 > big
+	}
+	return kept, optimize, nil
+}
+
+// fts5 keeps a segment's leaf pages at rowids segid<<37 + page number
+// (page numbers below 1<<31; the doclist indexes sit above them).
+const segmentShift = 37
+
+// segmentPages is the words index's largest segment and the rest of its
+// segments, in leaf pages, found by seeking from one segment to the next.
+func segmentPages(tx *sql.Tx) (big, rest int64, err error) {
+	next := int64(1) << segmentShift
+	for {
+		var id int64
+		err := tx.QueryRow("SELECT id FROM main.words_data WHERE id >= ? ORDER BY id LIMIT 1", next).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return big, rest, nil
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		first := id >> segmentShift << segmentShift
+		var last int64
+		if err := tx.QueryRow("SELECT max(id) FROM main.words_data WHERE id >= ? AND id < ?", first, first+1<<31).Scan(&last); err != nil {
+			return 0, 0, err
+		}
+		pages := last - first
+		if pages > big {
+			big, pages = pages, big
+		}
+		rest += pages
+		next = first + 1<<segmentShift
+	}
+}
+
+// queryText is a query's rows as one string, to compare.
+func queryText(tx *sql.Tx, q string) (string, error) {
+	rs, err := tx.Query(q)
+	if err != nil {
+		return "", err
+	}
+	defer rs.Close()
+	cols, err := rs.Columns()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	for rs.Next() {
+		if err := rs.Scan(ptrs...); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "%#v\n", vals)
+	}
+	return b.String(), rs.Err()
+}
+
+// WordsStub is the words of a folder with no text: an empty plain table
+// with the fts5 table's columns, its hidden ones too, one page where an
+// empty fts5 table takes six. Every statement that names words (bm25,
+// snippet, MATCH, a builder's text condition beside a name one) prepares
+// there, as fts5 overloads its functions on every connection, and finds
+// nothing. A table rather than a view, so a Studio from before it (DROP
+// TABLE IF EXISTS words) still re-indexes the folder.
+const WordsStub = "CREATE TABLE words (tinode, fname, wordf, words, rank)"
 
 // readHead reads a text file, enough of it for MaxText characters: four
 // bytes each at most, and twice that for "\r\n" pairs newline

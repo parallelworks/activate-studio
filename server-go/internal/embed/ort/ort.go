@@ -37,6 +37,7 @@ const (
 	fnSetSessionGraphOptimizationLvl = 23
 	fnSetIntraOpNumThreads           = 24
 	fnSetInterOpNumThreads           = 25
+	fnAddSessionConfigEntry          = 130
 	fnSessionGetInputCount           = 30
 	fnSessionGetOutputCount          = 31
 	fnSessionGetInputName            = 36
@@ -54,7 +55,7 @@ const (
 	fnReleaseValue                   = 96
 	fnReleaseTensorTypeAndShapeInfo  = 99
 	fnReleaseSessionOptions          = 100
-	tableSize                        = 101
+	tableSize                        = 131
 	loggingLevelError                = 3
 	graphOptimizationAll             = 99
 	tensorInt64                      = 7
@@ -159,10 +160,12 @@ type Session struct {
 	closed  bool
 }
 
-// SessionOptions are a session's thread counts. Zero means 1.
+// SessionOptions are a session's thread counts (zero means 1) and whether
+// its intra-op threads wait for work without spinning.
 type SessionOptions struct {
 	IntraOpThreads int
 	InterOpThreads int
+	NoSpinning     bool
 }
 
 // NewSession loads the model file at path.
@@ -179,6 +182,15 @@ func (r *Runtime) NewSession(model string, o SessionOptions) (*Session, error) {
 		r.call(fnSetSessionGraphOptimizationLvl, opts, graphOptimizationAll),
 	} {
 		if err := r.status(st); err != nil {
+			return nil, err
+		}
+	}
+	if o.NoSpinning {
+		k, v := cString("session.intra_op.allow_spinning"), cString("0")
+		err := r.status(r.call(fnAddSessionConfigEntry, opts, uintptr(unsafe.Pointer(&k[0])), uintptr(unsafe.Pointer(&v[0]))))
+		runtime.KeepAlive(k)
+		runtime.KeepAlive(v)
+		if err != nil {
 			return nil, err
 		}
 	}

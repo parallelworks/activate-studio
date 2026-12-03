@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -19,19 +20,26 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 )
 
-// The test binary stands in for `studio-server extract` when it is run with
-// INDEX_TEST_CHILD=extract (through a small wrapper script).
+// The test binary stands in for `studio-server extract` and `embed` when it
+// is run with INDEX_TEST_CHILD=extract or embed (through a small wrapper
+// script).
 func TestMain(m *testing.M) {
-	if os.Getenv("INDEX_TEST_CHILD") == "extract" {
+	switch os.Getenv("INDEX_TEST_CHILD") {
+	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
+	case "embed":
+		os.Exit(embedcli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
 
-const gufiBin = "/opt/gufi/bin"
+// gufiBin is GUFI's tools: STUDIO_GUFI_BIN, as the search tests read, or
+// where a Linux install puts them.
+var gufiBin = cmp.Or(os.Getenv("STUDIO_GUFI_BIN"), "/opt/gufi/bin")
 
 func haveGufi() bool {
 	_, err := os.Stat(filepath.Join(gufiBin, "gufi_dir2index"))
@@ -217,6 +225,57 @@ func TestBuildSyncAndDelete(t *testing.T) {
 		t.Fatal("removed folder still indexed")
 	}
 
+	// A new folder in a folder: that folder alone and the new one whole; a
+	// folder already in it keeps its index.
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "beta", "keep", "k.md"), "the keeper\n")
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[beta beta/keep]" {
+		t.Fatalf("sweep %v", body)
+	}
+	kept, err := os.Stat(filepath.Join(root, "beta", "keep", "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "beta", "fresh", "f.md"), "the newcomer\n")
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[beta beta/fresh]" {
+		t.Fatalf("sweep %v", body)
+	}
+	if now, err := os.Stat(filepath.Join(root, "beta", "keep", "db.db")); err != nil || !os.SameFile(kept, now) {
+		t.Fatal("a folder that did not change was indexed again")
+	}
+	if w := words(t, filepath.Join(root, "beta", "fresh", "db.db")); len(w) != 1 || w[0][1] != "f.md" {
+		t.Fatalf("new folder %q", w)
+	}
+	if w := words(t, filepath.Join(root, "beta", "db.db")); len(w) != 1 || w[0][1] != "note.md" {
+		t.Fatalf("beta %q", w)
+	}
+
+	// A file written over in place with its old time kept (cp -p, touch -r):
+	// its mtime says nothing changed, its ctime that it did.
+	time.Sleep(20 * time.Millisecond)
+	more := filepath.Join(f.kb, "alpha", "more.md")
+	was, _ := os.Stat(more)
+	write(t, more, "the quokka\n")
+	os.Chtimes(more, was.ModTime(), was.ModTime())
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[alpha]" {
+		t.Fatalf("sweep %v", body)
+	}
+	if !slices.ContainsFunc(words(t, filepath.Join(root, "alpha", "db.db")), func(w [3]string) bool { return w[2] == "the quokka\n" }) {
+		t.Fatal("the file written over was not indexed again")
+	}
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[]" {
+		t.Fatalf("indexing moved a ctime: %v", body)
+	}
+	// An index from before ctimes were kept: its first sync records them and
+	// takes nothing for changed by them.
+	time.Sleep(20 * time.Millisecond)
+	os.Chmod(more, 0o600)
+	os.Remove(CtimePath(f.ix.P.SweepState))
+	if _, body, _ = f.do("POST", "/api/index/sweep", nil); fmt.Sprint(body["changed"]) != "[]" || !exists(CtimePath(f.ix.P.SweepState)) {
+		t.Fatalf("first sync with no ctimes: %v", body)
+	}
+
 	// One folder, through the API, at once.
 	_, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "/alpha/more.md"})
 	if body["dir"] != "alpha" || body["label"] != "Updating alpha" {
@@ -359,6 +418,9 @@ func TestDepthChange(t *testing.T) {
 		{r("ocr", true, "standard"), r("meaning-documents", true, "standard"), "false true search by meaning"},
 		{r("meaning-full", true, "standard"), r("text", false, "standard"), "false false "},
 		{r("meaning-documents", true, "standard"), r("meaning-documents", true, "faster"), "false true search by meaning"},
+		{r("meaning-documents", true, "standard"), r("meaning-full", true, "standard"), "false true search by meaning"},
+		{r("meaning-full", true, "standard"), r("meaning-whole", true, "standard"), "false true search by meaning"},
+		{r("meaning-whole", true, "standard"), r("meaning-full", true, "standard"), "false false "},
 	}
 	for _, c := range cases {
 		ch := DepthChangeOf(c.was, c.now)
@@ -368,6 +430,35 @@ func TestDepthChange(t *testing.T) {
 	}
 	if DepthChangeOf(r("text", false, "standard"), r("text", false, "standard")) != nil {
 		t.Error("same record")
+	}
+}
+
+func TestMeaningArgs(t *testing.T) {
+	cases := map[MeaningLevel]string{
+		"off":       "[]",
+		"documents": "[--max-chunks 4 --documents-only]",
+		"full":      "[]",
+		"whole":     "[--max-chunks 1000]",
+	}
+	for level, want := range cases {
+		if got := fmt.Sprint(MeaningArgs(level, "standard")); got != want {
+			t.Errorf("%s: %s, want %s", level, got, want)
+		}
+	}
+	if got := fmt.Sprint(MeaningArgs("whole", "faster")); got != "[--max-chunks 1000 --max-tokens 128]" {
+		t.Errorf("whole, faster: %s", got)
+	}
+	if _, _, m := DepthParts(DepthMeaningWhole); m != "whole" {
+		t.Errorf("meaning-whole: meaning %s", m)
+	}
+}
+
+func TestSyncSteps(t *testing.T) {
+	indexed := map[string]bool{"a": true, "a/b": true, "c": true}
+	got := SyncSteps([]string{"a", "a/b", "a/new", "a/new/deep", "c", "d", "d/e"}, func(rel string) bool { return indexed[rel] })
+	want := []SyncStep{{Rel: "a", Alone: true}, {Rel: "a/b", Alone: true}, {Rel: "a/new"}, {Rel: "c", Alone: true}, {Rel: "d"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -521,4 +612,13 @@ func TestAnAdderStartsTheIndexJobForWhatTheyAdded(t *testing.T) {
 	if code, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "alpha"}); code != 403 {
 		t.Fatalf("a reader's index job: %d %v", code, body)
 	}
+}
+
+// phaseStates is a job's phases as id:state, in order.
+func phaseStates(j IndexJob) string {
+	var s []string
+	for _, p := range j.Phases {
+		s = append(s, p.ID+":"+p.State)
+	}
+	return strings.Join(s, " ")
 }
