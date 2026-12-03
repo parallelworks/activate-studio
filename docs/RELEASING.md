@@ -1,0 +1,162 @@
+# Landing changes and releasing
+
+How a change gets into `main`, and how `main` reaches installed apps and deployments. Setup, tests and the repository's layout are in [`CONTRIBUTING.md`](../CONTRIBUTING.md); what an installed app does with a release is in [`UPDATES.md`](UPDATES.md).
+
+## Landing a change
+
+1. Branch from `main`, one branch per change:
+
+   ```
+   git fetch origin
+   git switch -c fix/short-name origin/main
+   ```
+
+2. One pull request per change. A further fix to the same files goes on the open pull request's branch, not in a second pull request: two on the same lines conflict, and each costs a full CI run.
+3. Title it as a [Conventional Commit](https://www.conventionalcommits.org/) (`fix: …`, `feat(scope): …`, `docs: …`). The title becomes the squashed commit's subject, and GitHub ends that subject with ` (#N)`; the release scripts find pull requests by that suffix, so never edit it off.
+4. Write the description as the change note a reader will see: what was wrong or missing, what changed, how you verified it. The change log entry is made from it.
+5. Documentation goes in the same pull request as the change people will see: `docs/HELP.md`, the topic document it touches (`docs/REFERENCE.md`, `docs/LIBRARIES.md`, …), and `README.md` when it changes what the Studio offers ([`CONTRIBUTING.md`](../CONTRIBUTING.md), "The user guide"). `docs/HELP.md`'s paragraphs are single long lines: edit only the paragraph about your change, and never re-wrap, reorder or retitle the ones around it. Leave `CHANGELOG.md` to the release.
+6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml), `build-test` (container.yaml; skipped, which counts as passing, when only `web/` or `docs/` changed) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go`, `go-crossvet` and `mac-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
+
+   ```
+   gh pr checks N --watch --required
+   ```
+
+7. Update the branch from `main` only when GitHub reports a conflict, or when the change needs something merged since: the ruleset does not ask for an up-to-date branch, and a rebase starts every check again. A check that failed on a known flake (below) is rerun alone: `gh run rerun RUN_ID --failed`.
+8. Squash-merge on green. The ruleset asks for two approving reviews; a repository admin may merge without them with `--admin`, and only once every required check has passed:
+
+   ```
+   gh pr merge N --squash --admin --delete-branch
+   ```
+
+Commit messages carry no automated-assistant attribution (the organization's rules reject it), and no code, test or text names a host, site or the people a deployment serves.
+
+## The two channels
+
+| | Preview | Stable |
+|---|---|---|
+| Version | `vX.Y.N`, after the newest Stable `vX.Y` | `vX.Y` |
+| GitHub release | prerelease, never "latest" | "latest" |
+| Manifests | signed with `"channel": "preview"` | no channel field |
+| Fixed `macos` and `linux` releases (new installs, deployments that follow Stable) | left alone | updated to it |
+| Container image on ghcr.io | `:vX.Y.N` | `:vX.Y` and `:latest` |
+| Made by | `deploy/release_preview.sh` | a change log pull request, then `deploy/release_stable.sh` |
+
+Preview is the integration channel. Merged work goes out as Previews for the team to use on their installed apps; once a group of Previews has been used and tested, it goes to Stable in one release whose change log section lists those pull requests. A Preview install moves on to that Stable release by itself, since it is newer.
+
+- **Who is on Preview:** everyone who merges to `main` or tests it. Everyone else stays on Stable.
+- **Switching channel, going back:** Settings, General, Updates. What each choice does (the channel, Install a version, Move to Stable, Roll back) is in [`UPDATES.md`](UPDATES.md), "Channels", "Which versions install" and "The copy kept beside the app, and Roll back".
+- **Before a group of Previews goes to Stable:** run the libraries bed and the multi-user bed on the newest Preview's Linux build ([`UPDATES.md`](UPDATES.md), "Publishing a Preview release").
+- **Hosted deployments that run the release payload** ([`DEPLOY.md`](DEPLOY.md), "On ACTIVATE"): one launched from a GitHub release with Release `main` takes the newest Stable Linux app (the `linux` release) at its next relaunch; one pinned to a tag keeps that tag. The person who launched it can also update it in place from Settings, General, Updates, on either channel. Bundle and container deployments change only when relaunched with a new bundle (`deploy/make_bundle.sh`) or image.
+
+## A Preview release
+
+```
+DRY_RUN=1 deploy/release_preview.sh    # the checks, and what it would do
+WAIT=1 deploy/release_preview.sh       # origin/main's tip as the next vX.Y.N, then wait for its builds
+```
+
+It refuses a commit whose required checks have not passed, tags it, publishes the prerelease with standard notes (`PREVIEW_NOTES` adds text above them), and builds the macOS and Linux apps for the Preview channel. No change log pull request. The script's header lists its options; [`UPDATES.md`](UPDATES.md), "Publishing a Preview release", says what each step guarantees. Tell the team the version and the pull requests in it.
+
+## A Stable release
+
+One person releases at a time. Tell the others before you start: nothing else merges from the change log pull request until the tag is out.
+
+1. **Check what `main` holds** since the last Stable release, and that every pull request in it is meant to ship. Take out one that is not, with a revert pull request, before writing the change log.
+
+   ```
+   git fetch --tags origin
+   git log --oneline "$(gh release view --json tagName -q .tagName)..origin/main"
+   ```
+
+2. **Open the change log pull request** on `main`'s tip:
+
+   ```
+   git switch -c changelog-vX.Y origin/main
+   $EDITOR CHANGELOG.md
+   git commit -am "Change log through vX.Y"
+   git push -u origin changelog-vX.Y
+   gh pr create --title "Change log through vX.Y" --body "Change log through vX.Y."
+   ```
+
+   The new section goes above the previous one:
+
+   ```
+   ## v1.221 (2026-12-04)
+
+   ### Search: faster on large libraries (#1101)
+
+   The pull request's description, cut to what a user needs.
+
+   ### Fixes (#1102)
+
+   Each fix in a sentence; also #1104 and #1107.
+   ```
+
+   - The heading is `## vX.Y (YYYY-MM-DD)`.
+   - Each entry is `### Title (#N)`, ending in exactly one `(#N)`. The app's What's new reads only that form (`server/src/changelog.ts`): a heading such as `### Fixes (#1102, #1104)` is not an entry, and its text joins the entry above it. Group pull requests under one entry by naming the others in its body.
+   - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
+   - "Change log through …" is never an entry. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`.
+
+3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run.
+
+   ```
+   gh pr checks N --watch --required && gh pr merge N --squash --admin --delete-branch
+   ```
+
+4. **Write the release notes** to a file: one line per entry, user words, pull request numbers at the end.
+
+   ```
+   ACTIVATE Studio v1.221, Stable.
+
+   ## Since v1.220
+
+   - Search is faster on large libraries (#1101).
+   - Fixes for … (#1102, #1104, #1107).
+   ```
+
+5. **Release:**
+
+   ```
+   DRY_RUN=1 deploy/release_stable.sh vX.Y notes.md    # the checks and the commands, nothing changed
+   deploy/release_stable.sh vX.Y notes.md
+   ```
+
+   It releases `origin/main`'s tip (or the COMMIT given as a third argument), after checking that `CHANGELOG.md` there starts with the `vX.Y` section and that it names every pull request since the last Stable release, the commit's required checks, and the signing secrets. It lists the pull requests it releases. Then it tags (annotated), runs `gh release create vX.Y --verify-tag --latest --title vX.Y --notes-file notes.md`, waits a minute (a build dispatched sooner fails with "release not found"), dispatches `mac-app` and `linux-app` on the tag with `channel=stable`, watches `mac-app`, `linux-app`, `extractor` (started by the release) and `container-go` (started by `linux-app`) to success, and runs the checks below. That takes 30 to 45 minutes.
+
+6. **Announce it only when this passes:**
+
+   ```
+   deploy/release_stable.sh vX.Y --check
+   ```
+
+   It checks that the release is "latest" and not a prerelease; carries the macOS and Linux apps with their signed manifests (neither signed for Preview) and `index-extract-linux-x86_64` and `-aarch64`; that the `macos` and `linux` releases' manifests name `vX.Y`; and that the newest run of each of the four workflows for the tag passed.
+
+The same steps by hand, to redo one:
+
+```
+git tag -a vX.Y COMMIT -m "ACTIVATE Studio vX.Y" && git push origin refs/tags/vX.Y
+gh release create vX.Y --verify-tag --latest --title vX.Y --notes-file notes.md
+sleep 60
+gh workflow run mac-app.yml --ref vX.Y -f release=vX.Y -f channel=stable
+gh workflow run linux-app.yml --ref vX.Y -f release=vX.Y -f channel=stable
+gh run list --branch vX.Y            # mac-app, linux-app, extractor, container-go
+gh workflow run extractor.yml -f release=vX.Y       # only if the release did not start it
+gh workflow run container-go.yml --ref vX.Y -f release=vX.Y   # only if linux-app's release job did not
+```
+
+A published tag is never moved or deleted: installs may already have it. A fix is a new version.
+
+## When a build fails
+
+Read the failed step's log first (`gh run view RUN_ID --log-failed`). Then:
+
+| Symptom | What to do |
+|---|---|
+| A runner could not reach github.com, a mirror or a download (resolve, reset, timeout, 502), or ghcr.io refused a pull or push | `gh run rerun RUN_ID --failed` |
+| `make_dmg.sh`: `hdiutil` "Resource busy" or "Resource temporarily unavailable" on convert or detach (issue #851) | `gh run rerun RUN_ID --failed` |
+| `linux-app`, Rocky Linux 8: "nothing provides libgcc…" (its mirrors out of step) | wait a few minutes, then `gh run rerun RUN_ID --failed` |
+| `mac-app` `sign` job, notarization: "HTTP 403 A required agreement is missing" | the Apple Developer account holder accepts the new agreement in the developer account; then `gh run rerun RUN_ID --failed` |
+| `mac-app` or `linux-app` fails at once with "release not found" | it was dispatched too soon: dispatch it again |
+| A required check fails on the change log pull request | fix it or rerun it; the change log pull request never merges ahead of its checks |
+
+Rerunning `linux-app` starts `container-go` again when its release job passes. After the reruns pass, run `deploy/release_stable.sh vX.Y --check` again.

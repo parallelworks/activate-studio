@@ -85,6 +85,7 @@ The same documents, grouped by what you want to do, are listed in [`docs/README.
 | [`docs/MACOS.md`](docs/MACOS.md) | the macOS app, and running from a clone on macOS |
 | [`docs/UPDATES.md`](docs/UPDATES.md) | update channels (Stable and Preview), installing another version, the state snapshot and format, and what the Go version must keep |
 | [`docs/LINUX-APP.md`](docs/LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall, the install layout |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | landing a change (branch, checks, squash merge), the Preview and Stable channels, and publishing a release step by step |
 | [`docs/GUFI-MACOS.md`](docs/GUFI-MACOS.md) | GUFI built for macOS 14 and later: the published archive, building and checking it |
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2: install, window or browser, Windows folders under `/mnt/c`, labels and sync there |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | how the index, retrieval, and server work |
@@ -101,4 +102,4 @@ The same documents, grouped by what you want to do, are listed in [`docs/README.
 
 ## Contributing
 
-Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers setup, the repository layout, tests, pull requests, and releases. Report security issues through [`SECURITY.md`](SECURITY.md).
+Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers setup, the repository layout, tests and pull requests, and [`docs/RELEASING.md`](docs/RELEASING.md) how a change lands and ships. Report security issues through [`SECURITY.md`](SECURITY.md).
