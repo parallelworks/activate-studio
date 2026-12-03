@@ -10,7 +10,9 @@ Settings, Feature previews, **GUFI common external database schema**, then Save 
 
 On, nothing is converted at once. A library is written in GUFI's format after its next index update (a sync, a rebuild, an index job, or a bucket library's next listing), or now with **Write now** beside it in Feature previews. The writes come from what the index already holds: no file is read again. Each converted library is recorded in its `extdb.json`. Vectors are written with the text (see Vectors); nothing else needs setting, and `EXTDB_VECTORS=0` in the server's environment leaves them out.
 
-Off, the Studio stops converting libraries. A library already converted stays in GUFI's format, is kept up to date after each index update as before, and stays searchable by words and by meaning; nothing is rewritten back and nothing is read again. A library never converted stays in the Studio's own format, written exactly as before the preview. This preview has no way to convert a library back.
+Once converted, a library keeps its text and vectors in GUFI's format alone: the Studio's own `words`, `gchunks`, `gvec` and `gvecmodel` tables are dropped from its index (see Text in the shards alone).
+
+Off, the Studio stops converting libraries. A library already converted stays in GUFI's format alone, is kept up to date after each index update as before, and stays searchable by words and by meaning; nothing is rewritten back and nothing is read again. A library never converted stays in the Studio's own format, written exactly as before the preview. This preview has no way to convert a library back.
 
 With the switch off and no library converted, nothing about the external databases changes: every deployment takes this release with it off.
 
@@ -34,6 +36,36 @@ Each library keeps its spread tree and records in a folder of its own, and its s
 
 On another install, `<data>/index` is `INDEX_BASE`. A library the Studio built on another system is written there (see Libraries built on another system). An index the Studio only reads (connected) is not written; it is read in whichever format it holds (see Indexes the Studio only reads).
 
+### Text in the shards alone
+
+A folder library on this computer, and the main library, keep their text and vectors in one place once converted, as a library built on another system does. With the preview on, after Write now, after the next index update of a library not yet converted, and after a new library's first build:
+
+1. The text and vectors the index holds are exported to the library's artifact, loaded into its spread tree and written into the shards beside each `db.db`, as above.
+2. `gufi_query --external-copy` on this computer reads the shards back: the files in `ext_assets`, the passages in `ext_bm25` and, where vectors were written, the vectors in `ext_vectors`. Unless it reads as many files as were written, with passages (and vectors) among them, nothing is dropped: the library keeps its text in both places and Feature previews shows why (`its text stays in the Studio's tables too: …`).
+3. From each `db.db` read in step 1, the Studio drops `words`, and, where its vectors went into the shards, `gchunks`, `gvec` and `gvecmodel`. A `db.db` that a sync replaced since step 1 is passed over: its text goes at the next write. With `EXTDB_VECTORS=0`, or with no `gufi_sqlite3` (which `ext_vectors` and `gvec` need), the text moves and the vectors stay in `gvec`, still searched by meaning.
+4. The record (`extdb.json`) gains `"extOnly": true` and the number of `db.db` files dropped from, and Feature previews adds "and no copy in its index's own tables" to the library's counts. Its meaning map is made again, from `ext_vectors`.
+
+**Later index updates.** A sync, a rebuild, an index job or a depth change writes the Studio's tables of the folders it indexes, as always; the write that follows it (10 seconds after the update ends) exports those folders, refills their shards, and drops their tables again. Only folders whose `db.db` has the Studio's tables again, or that have no shard yet, have their shards written; every other folder's shards are left as they are and counted as before. Until that write ends, the tree mixes both formats and is read both ways (see A tree that mixes both formats). This holds with the preview off too: a library converted stays converted.
+
+**The main library.** Its write runs as one of its index jobs, Writing GUFI's format in the index activity, in turn with its syncs and index jobs, so no job writes a folder while its tables are dropped. A folder library built here holds its build lock while it is written.
+
+**A bucket library** keeps its text in its own shards and text store, not in `db.db` tables, so it has nothing to drop.
+
+**Readers and writers on this computer.**
+
+| Part of the Studio | Reads or writes | In a library converted here |
+| --- | --- | --- |
+| Index build, sync, index job, depth change | writes `words`, `gchunks`, `gvec`, `gvecmodel` in the folders it indexes | unchanged; the next write moves them into the shards |
+| GUFI format write (Write now, after an update) | reads the Studio's tables, writes the artifact, spread tree and shards, drops the tables | refills only the folders with tables again or no shard |
+| Search by words, refined search | `words` and `ext_bm25` | `ext_bm25` alone, once the probe has counted the tree |
+| Search by meaning | `gvec` and `ext_vectors` | `ext_vectors` alone, once counted |
+| Passage previews, a file's indexed text, the assistant's reads | `words`, then `ext_bm25` | `ext_bm25` |
+| Query page text condition | `words` or `ext_bm25` | `ext_bm25`; on a mixed tree both (see below) |
+| Meaning map and nearest files | `gvec` | `ext_vectors`, read by `gufi_query` here into the map's vectors file |
+| Details card counts | entries in `db.db` | unchanged |
+| Settings, Indexing, Libraries (what an index holds) | the probe | counts `ext_bm25` as text and `ext_vectors` as meaning |
+| Meaning pass | its embed cache (its own file, by model and passage), writes `gvec` | unchanged: a passage embedded before is not embedded again |
+
 **Shard classes and modes.** Each file's text goes into one shard of its folder, chosen against the folder's owner and group in GUFI's order: `ext_ur.db` when the folder's owner owns the file and may read it, else `ext_gr.db` when the folder's group is the file's and may read it, else `ext_or.db` when others may read it, else `ext_<uid>_<gid>.db` for the file's owner and group. So a folder's owner's own files are in `ext_ur.db` whatever else may read them. The modes are 0644, 0640, 0600, and for `ext_<uid>_<gid>.db` the file's own; unlike GUFI's `spread_to_external` (0060, 0006), the owner keeps read and write, so a Studio that is not root can read what it writes.
 
 **File system id.** For a folder library, `extra_info` is `STUDIO_FSID` when set, else the host's name and the mount point of the library's folder (`laptop:/System/Volumes/Data` on a Mac, from `statfs`; `/proc/self/mountinfo` on Linux). For a bucket library it is the bucket's endpoint and path as one name (`s3.us-east-1.amazonaws.com_research-data_projects`). It is recorded at a library's first conversion and kept, so a later change of host name does not re-key it. The spread tree's folder for it is the same id in lower case with `/` and `:` replaced by `_`.
@@ -54,7 +86,7 @@ A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My lib
 
 The file system id is the system's host name and the mount point of the library's folder there, read from that system (`STUDIO_FSID` in the login's environment overrides it), recorded at the first conversion and kept. Feature previews lists the GUFI index and spread tree of each, with copy buttons, as paths on that system.
 
-**Not both.** Unlike a library on this computer, whose text is in the shards and in the Studio's own tables, a library on another system keeps it in one place. Once the shards are written and read back, its build drops the Studio's `words` table from each `db.db`, and, when vectors were written, its `gchunks`, `gvec` and `gvecmodel` tables. With `EXTDB_VECTORS=0`, text moves to the shards and the vectors stay in `gvec`, still searched by meaning.
+**Not both.** As on this computer (see Text in the shards alone), a library on another system keeps its text in one place. Once the shards are written and read back, its build drops the Studio's `words` table from each `db.db`, and, when vectors were written, its `gchunks`, `gvec` and `gvecmodel` tables. With `EXTDB_VECTORS=0`, text moves to the shards and the vectors stay in `gvec`, still searched by meaning.
 
 **New builds.** With the preview on, a build there runs `gufi_dir2index` and the text pass, and the meaning pass where asked, into the Studio's tables as always, then moves them into the shards before the new index replaces the old one. A library written once in GUFI's format is written so by every later build, also with the preview off.
 
@@ -76,7 +108,7 @@ An index connected as it is, on this computer or on another system over `ssh` or
 
 **What a search sends there.** For an index whose text is in the shards alone, a search by words, a refined search, the Query page's text condition and a file's indexed text (passage previews, the file view and the assistant's reads) read `ext_bm25`, and nothing is sent to `words`. With its vectors there alone, a search by meaning reads `ext_vectors`; nothing is sent to `gvec`, `gchunks` or `gvecmodel`, and the earlier way of searching by meaning is not tried. External databases found in GUFI's common schema alone are not asked for the Studio's earlier one (`ext_bm25_by_file`, `ext_vectors_by_file`). A search without meaning, or of a library whose meaning search is off, sends no vector statement at all. The "Search across libraries" setting's `gufi_vt` reads only the Studio's tables, so a search over any library with text or vectors in external databases runs as walks.
 
-**A tree that mixes both formats.** Some folders may have the Studio's tables while others have text or vectors only in external databases. Such a tree is read both ways: the shards in every folder, as always, and the Studio's tables where a folder has them. GUFI 0.8.1 has `--internal-copy`, which runs a statement in a folder only after a test returns a row there. With it, each statement for `words`, and each for `gvec`, is an `--internal-copy` after a test that the folder's `db.db` has those tables (`SELECT 1 FROM tree.sqlite_master WHERE name = 'words';`), so a folder without them is passed over, not failed. A GUFI without `--internal-copy` is asked again with those statements in `-E`, where each folder without the tables fails that statement alone; the Studio counts those lines as expected and does not show them. The Query page's text condition on a mixed tree reads `words` alone, as before.
+**A tree that mixes both formats.** Some folders may have the Studio's tables while others have text or vectors only in external databases. Such a tree is read both ways: the shards in every folder, as always, and the Studio's tables where a folder has them. GUFI 0.8.1 has `--internal-copy`, which runs a statement in a folder only after a test returns a row there. With it, each statement for `words`, and each for `gvec`, is an `--internal-copy` after a test that the folder's `db.db` has those tables (`SELECT 1 FROM tree.sqlite_master WHERE name = 'words';`), so a folder without them is passed over, not failed. A GUFI without `--internal-copy` is asked again with those statements in `-E`, where each folder without the tables fails that statement alone; the Studio counts those lines as expected and does not show them. The Query page's text condition on a mixed tree reads both: the files whose passages match in a folder's shards, and, through an `--internal-copy` after the same test, those whose `words` match where a folder has them. A GUFI without `--internal-copy` is asked again without it, and finds the shards' text alone.
 
 **Shown.** Settings, Indexing, Libraries counts vectors in `ext_vectors` as search by meaning: such an index holds "Names, metadata, text and meaning", "Text and meaning as built".
 
@@ -138,8 +170,9 @@ Search reads both formats, by words and by meaning, before, during and after a s
 - There is no derived asset row and no document metadata chunk; `file_metadata` holds the Studio's extraction facts.
 - `extra_info` is one id per file system, recorded at a library's first conversion, not a value per file.
 - GUFI's example queries put the search phrase into a shell command (`blobop`, and the `strop`, `intop` and `lineop` functions run commands too). The Studio never uses these functions; run those queries on trusted input only.
-- A library built on another system loses the Studio's own tables once converted. A Studio older than this one, or a person's own tool, that reads `words` or `gvec` in its `db.db` files finds them gone; the Studio from this release on reads the shards. Turning the preview off does not bring them back; a library removed and built again with the preview off does.
-- The conversion there needs as much free space as the text and vectors it moves, beside the index, until the Studio's tables are dropped.
+- A library converted, here or on another system, loses the Studio's own tables. A Studio older than this one, or a person's own tool, that reads `words` or `gvec` in its `db.db` files finds them gone; the Studio from this release on reads the shards. Turning the preview off does not bring them back; a library removed and built again with the preview off does. A library on this computer converted by the Studio before this release (text in both places) loses its tables at its next write.
+- The conversion needs as much free space as the text and vectors it moves, beside the index, until the Studio's tables are dropped.
+- After an index update of a converted library, the folders it indexed hold the Studio's tables again until the next write drops them (10 seconds after the update, longer while a job runs). In that time the tree is read as a mixed one; with a GUFI older than 0.8.1 the Query page's text condition misses the files of those folders.
 - An index the Studio only reads is found to be in GUFI's format from a sample of 12 folders, then a count of the whole tree in the background; until the count is in, it is read as a mixed tree. An index on another system is counted at its connection test and at each Refresh: if other tools later add `words` to a folder of an index found to keep its text in the shards alone, those words are not searched until its next Refresh.
-- On a mixed tree, the Query page's text condition reads `words` alone, so files whose text is only in the shards do not match it there.
+- On a mixed tree with a GUFI older than 0.8.1, the Query page's text condition reads the shards alone, so files whose text is only in `words` do not match it there.
 - It is a preview: do not turn it on for a shared deployment people depend on.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"os"
 	"path"
@@ -287,6 +288,8 @@ func (m *Module) Neighbors(ctx context.Context, file string, k float64, id strin
 	a.once.Do(func() {
 		if t.Remote != nil {
 			a.v, a.err = m.remoteNeighbors(ctx, t, rel, n)
+		} else if v, ok, err := m.localExtNeighbors(ctx, t, rel, n); ok || err != nil {
+			a.v, a.err = v, err
 		} else {
 			a.v, a.err = m.localNeighbors(ctx, id, t.Index, rel, n)
 		}
@@ -299,6 +302,47 @@ func (m *Module) Neighbors(ctx context.Context, file string, k float64, id strin
 		}
 	})
 	return a.v, a.err
+}
+
+// localExtNeighbors are the files nearest one of an index here whose map
+// was made from the vectors in its external databases: from the file's
+// mean vector as its map has it, the nearest in those databases, as for a
+// library on another system. ok is false where its map was made from the
+// Studio's own vectors (gvec), or does not have the file.
+func (m *Module) localExtNeighbors(ctx context.Context, t Target, rel string, k int) (*jsonv.Object, bool, error) {
+	if !t.ExtVectors {
+		return nil, false, nil
+	}
+	raw, err := os.ReadFile(localVectors(t) + ".json")
+	if err != nil {
+		return nil, false, nil
+	}
+	var rec struct {
+		Model, Source string
+	}
+	if json.Unmarshal(raw, &rec) != nil || rec.Model == "" || rec.Source == "studio" {
+		return nil, false, nil
+	}
+	row := fetchedRow(localVectors(t), rel)
+	if row == nil {
+		return nil, false, nil
+	}
+	found, err := neighborsOf(ctx, m.localRunner(t.Index), t.Index, rec.Model, rec.Source, Dequantize(jsonv.String(get(row, "v")), 1), k)
+	if err != nil {
+		return nil, true, err
+	}
+	places := m.mapPlaces(t.Key, t.Out)
+	neighbors := []any{}
+	for _, f := range found {
+		if f[0].(string) == rel {
+			continue
+		}
+		if len(neighbors) == k {
+			break
+		}
+		neighbors = append(neighbors, neighborOf(f[0].(string), f[1].(float64), places))
+	}
+	return jsonv.NewObject("file", rel, "neighbors", neighbors), true, nil
 }
 
 func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int) (*jsonv.Object, error) {

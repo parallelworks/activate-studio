@@ -53,6 +53,10 @@ func init() {
 type Target struct {
 	ID, Key, Index, Out string
 	Remote              *RemoteTarget
+	// ExtVectors: an index here with vectors in its external databases
+	// (GUFI's ext_vectors), as a library written in GUFI's format keeps
+	// them; its map is made from what gufi_query reads there.
+	ExtVectors bool
 }
 
 // RemoteTarget is a library on another system: its root, its owner's
@@ -440,7 +444,11 @@ func (m *Module) libraryOf(id string, viewer libraries.Viewer) (*jsonv.Object, T
 			label = "main folder"
 		}
 		lib := jsonv.NewObject("id", id, "label", label, "kind", "main", "depth", m.Settings.Depth(libraries.PrimaryID), "vectors", !meaningOff)
-		return lib, Target{ID: id, Key: id, Index: m.GufiIndex, Out: m.SemanticMapDir}, meaningOff, nil
+		ext := false
+		if k := m.Reg.Known(m.GufiIndex); k != nil {
+			ext = k.Caps.ExtVectors
+		}
+		return lib, Target{ID: id, Key: id, Index: m.GufiIndex, Out: m.SemanticMapDir, ExtVectors: ext}, meaningOff, nil
 	}
 	l, err := m.Reg.Get(id, "", viewer)
 	if err != nil {
@@ -472,7 +480,54 @@ func (m *Module) libraryOf(id string, viewer libraries.Viewer) (*jsonv.Object, T
 		}
 		return lib, t, meaningOff, nil
 	}
-	return lib, Target{ID: id, Key: id, Index: l.IndexRoot, Out: m.mapDir(id)}, meaningOff, nil
+	return lib, Target{ID: id, Key: id, Index: l.IndexRoot, Out: m.mapDir(id), ExtVectors: l.Caps.ExtVectors}, meaningOff, nil
+}
+
+// localVectors is where the vectors an index here keeps in its external
+// databases are put for its map, beside the map's folder.
+func localVectors(t Target) string { return t.Out + "-" + vectorsFile }
+
+// localExtSource is the map's source for an index here whose vectors are
+// in its external databases: up to RemoteFiles files' mean vectors of
+// its model with the most files, fetched by gufi_query as for a library
+// on another system. Nil where its vectors are the Studio's own (gvec),
+// which IndexSource reads.
+func (m *Module) localExtSource(t Target) (semanticmap.Source, int, error) {
+	ctx := background()
+	run := m.localRunner(t.Index)
+	models, err := countVectors(ctx, run)
+	if err != nil || len(models) == 0 || models[0].Source == "studio" {
+		os.Remove(localVectors(t))
+		return nil, 0, err
+	}
+	best := models[0]
+	files, _, _, err := fetchVectors(ctx, run, t.Index, best, m.RemoteFiles())
+	if err != nil {
+		return nil, 0, err
+	}
+	var sb strings.Builder
+	for _, f := range files {
+		row := jsonv.NewObject("p", f.P, "r", f.R, "v", f.V)
+		if f.T != "" {
+			row.Set("t", f.T)
+		}
+		b, _ := jsonv.Marshal(row)
+		sb.Write(b)
+		sb.WriteByte('\n')
+	}
+	file := localVectors(t)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return nil, 0, err
+	}
+	if err := os.WriteFile(file+".tmp", []byte(sb.String()), 0o644); err != nil {
+		return nil, 0, err
+	}
+	if err := os.Rename(file+".tmp", file); err != nil {
+		return nil, 0, err
+	}
+	rec, _ := json.Marshal(map[string]any{"model": best.Model, "source": best.Source, "of": best.Files})
+	os.WriteFile(file+".json", rec, 0o644)
+	return semanticmap.VectorsSource(file, best.Model), int(best.Files), nil
 }
 
 func (m *Module) remoteMapTarget(id, root string) (Target, error) {
@@ -736,6 +791,16 @@ func (m *Module) build(t Target) error {
 		if t.Remote.Of > 0 {
 			of := t.Remote.Of
 			opt.Of = &of
+		}
+	} else if t.ExtVectors && t.Remote == nil {
+		ext, of, err := m.localExtSource(t)
+		if err != nil {
+			return err
+		}
+		if ext != nil {
+			src, opt.Of = ext, &of
+		} else {
+			src = semanticmap.IndexSource(t.Index)
 		}
 	} else {
 		src = semanticmap.IndexSource(t.Index)
