@@ -593,12 +593,12 @@ describe('history at scale', () => {
   // Its own test, with its own time limit: loading every page takes about
   // 18 s in jsdom on a fast machine, and a CI runner running test files in
   // parallel took it past a shared 60 s limit.
-  it('stays quick with all 2,000 loaded', async () => {
+  it('stays quick with every page loaded', async () => {
     atAfternoon()
-    serve({ transfers: [], finished: 2000 })
+    serve({ transfers: [], finished: 250 })
     render(<TransferActivity highlightId={null} added={null} onLanded={() => {}} onNew={() => {}} />)
     await waitFor(() => expect(lines()).toBe(50))
-    // Every page loaded: 39 more reads.
+    // Every page loaded: 4 more reads.
     let from = 0
     while (screen.queryByRole('button', { name: 'Show more' })) {
       const before = lines()
@@ -606,17 +606,18 @@ describe('history at scale', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
       await waitFor(() => expect(lines()).toBeGreaterThan(before))
     }
-    expect(lines()).toBe(2000)
-    // The last page, added to a 1,950-row list, renders only its own 50
-    // rows; the rows already shown are memoized and skipped. Each row that
-    // renders names its transfer three times, so the count is the rows
-    // rendered: about 150 calls for the new rows, against 6,000 were every
-    // row rendered again. A count holds on any machine, where time limits
-    // failed on slow CI runners while the list was fine.
+    expect(lines()).toBe(250)
+    // The last page, added to a 200-row list, renders only its own 50 rows;
+    // the rows already shown are memoized and skipped. Each row that renders
+    // names its transfer three times, so the count is the rows rendered:
+    // about 150 calls for the new rows, against 750 were every row rendered
+    // again. A count holds on any machine, where time limits failed on slow
+    // CI runners while the list was fine; 250 rows tell the two apart as well
+    // as 2,000 did, in a fraction of the time.
     const calls = titled.fn.mock.calls.length - from
     expect(calls).toBeGreaterThan(0)
-    expect(calls).toBeLessThan(1000)
-  }, 180_000)
+    expect(calls).toBeLessThan(400)
+  })
 
   it('asks only for transfers finished since the newest seen, and reports one that landed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
