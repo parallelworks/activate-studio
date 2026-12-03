@@ -32,8 +32,8 @@ import (
 // documents phase filled). The rows, and the table's definition, are
 // those enrich.py writes.
 
-// excludeDirs are enrich.py's EXCLUDE_DIRS: no words are read from a
-// folder with one of these names in its path.
+// excludeDirs are enrich.py's EXCLUDE_DIRS: with no WordsOptions.Skip, no
+// words are read from a folder with one of these names in its path.
 var excludeDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, "dist": true, "build": true,
 	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true,
@@ -56,6 +56,9 @@ type WordsOptions struct {
 	ImagesUseful bool
 	// Extractors are contributed extractors' suffixes, read from the cache.
 	Extractors []string
+	// Skip: no words are read from a folder with one of these names in its
+	// path; the index's skip file. Nil is excludeDirs.
+	Skip map[string]bool
 	// Previous is the live index a sync's tree at Index replaces: each
 	// folder's rows whose file and text are unchanged are kept from there.
 	Previous string
@@ -150,6 +153,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		walkRoot = filepath.Join(o.Index, o.Subdir)
 	}
 	fileLevel := posixaccess.FileLevel()
+	skip := o.Skip
+	if skip == nil {
+		skip = excludeDirs
+	}
 	var dirs []wordDir
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -174,7 +181,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		}
 		wd := wordDir{db: dbfile, rel: rel}
 		src := filepath.Join(o.KBRoot, rel)
-		if st, err := os.Stat(src); err == nil && st.IsDir() && !excludedRel(rel) {
+		if st, err := os.Stat(src); err == nil && st.IsDir() && !excludedRel(rel, skip) {
 			wd.files, wd.nameOnly = listWordFiles(src, st, rel, cacheable, o, fileLevel, warn)
 		}
 		dirs = append(dirs, wd)
@@ -235,12 +242,12 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	return res, firstErr
 }
 
-func excludedRel(rel string) bool {
+func excludedRel(rel string, skip map[string]bool) bool {
 	if rel == "" {
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if excludeDirs[part] {
+		if skip[part] {
 			return true
 		}
 	}

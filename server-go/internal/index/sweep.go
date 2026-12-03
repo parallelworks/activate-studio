@@ -89,7 +89,7 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 
 // scanKbDirs is each folder's latest change, and the folders denied.
 func (ix *Indexer) scanKbDirs() Scan {
-	s := ScanLatest(ix.P.KBRoot, ExcludeDirs, nil)
+	s := ScanLatest(ix.P.KBRoot, ix.SkipDirs())
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // LibraryPaths are where one library the Studio builds of a folder here
@@ -166,16 +168,9 @@ func MissingIndexDirs(built string, scan Scan) []string {
 	return out
 }
 
-// SkipDirs are the folder names gufi_dir2index passes over: the lines of
-// the skip file the main folder's index uses, which a library's own skip
-// file repeats.
+// SkipDirs are the folder names every pass over this index leaves out: the
+// lines of its skip file, written with skipfile.Default only when there is
+// none, so a person's edits to it stay.
 func (ix *Indexer) SkipDirs() []string {
-	b, _ := os.ReadFile(ix.ensureSkipFile())
-	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, l)
-		}
-	}
-	return out
+	return skipfile.Ensure(ix.P.SkipFile, func() []string { return skipfile.Default })
 }

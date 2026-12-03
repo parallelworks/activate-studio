@@ -32,8 +32,9 @@ mkdir -p "$STAGING"
 
 # gufi_dir2index creates $STAGING/<basename of KB_ROOT>.
 # -x records extended attributes; thread count sized to the host.
+# The folder names left out, one a line: written only when missing, so edits stay.
 SKIP_FILE="$INDEX_BASE/skip-dirs.txt"
-printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github > "$SKIP_FILE"
+[ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github > "$SKIP_FILE"
 # nproc is GNU; macOS answers through sysctl.
 THREADS="${INDEX_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 t0=$(date +%s)
@@ -63,7 +64,7 @@ if [ -n "$SERVER_BIN" ]; then
   echo "index passes: $SERVER_BIN"
   # Text: the extract cache (documents to Markdown, scans through
   # tesseract) and the words table of every folder.
-  "$SERVER_BIN" text --kb-root "$KB_ROOT" --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS"
+  "$SERVER_BIN" text --kb-root "$KB_ROOT" --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS" --skip-file "$SKIP_FILE"
   # Meaning (SKIP_EMBED=1 skips it): ONNX where its library and model are,
   # else the GGUF model through GUFI's sqlite-lembed.
   if [ -z "${SKIP_EMBED:-}" ] && { [ -f "$INDEX_BASE/models/minilm-l6/model.onnx" ] || [ -f "$MODEL" ]; }; then
