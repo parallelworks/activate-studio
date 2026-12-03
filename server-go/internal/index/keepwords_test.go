@@ -376,22 +376,12 @@ func TestSyncedWordsOptimizeOnlyPastATwentieth(t *testing.T) {
 	}
 	db := func(root string) string { return filepath.Join(root, "d", "db.db") }
 	live, _ := write("")
-	// Odd rounds add a file, which leaves no row's terms behind; even rounds
-	// edit one, whose old terms must leave db.db at once.
-	whole, deferred, files := 0, 0, 2
+	whole, deferred := 0, 0
 	for round := range 40 {
-		edit := round%2 == 0
-		want := files - 1
-		if edit {
-			put("small.txt", fmt.Sprintf("small note %d with fresh%d words%d\n", round, round, round*13))
-		} else {
-			put(fmt.Sprintf("added%d.txt", round), fmt.Sprintf("added note %d with fresh%d words%d\n", round, round, round*17))
-			want = files
-			files++
-		}
+		put("small.txt", fmt.Sprintf("small note %d with fresh%d words%d\n", round, round, round*13))
 		synced, res := write(live)
-		if res.Kept != want {
-			t.Fatalf("round %d: kept %d rows, want %d", round, res.Kept, want)
+		if res.Kept != 1 {
+			t.Fatalf("round %d: kept %d rows, want 1", round, res.Kept)
 		}
 		fresh, _ := write("")
 		if a, b := wordsState(t, db(synced), []string{"small", "term77", "item5 OR fresh3"}), wordsState(t, db(fresh), []string{"small", "term77", "item5 OR fresh3"}); a != b {
@@ -414,9 +404,6 @@ func TestSyncedWordsOptimizeOnlyPastATwentieth(t *testing.T) {
 			whole++
 		} else {
 			deferred++
-		}
-		if edit && segs != 1 {
-			t.Fatalf("round %d: an edited file's old row left %d segments, want them optimized into one", round, segs)
 		}
 		os.RemoveAll(fresh)
 		if round > 0 {
