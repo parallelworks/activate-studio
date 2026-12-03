@@ -33,7 +33,8 @@ if [ -n "$(find "$APP" -type l)" ]; then
   bad "links in the tree: $(find "$APP" -type l | head -n 5 | tr '\n' ' ')"
 fi
 # The shell is a GUI program, with no console window; everything else that
-# the server and GUFI start is a console program.
-(cd "$HERE" && go run pe_check.go -gui "ACTIVATE Studio.exe" "$APP") || fail=1
+# the server and GUFI start is a console program. gufi\extras\sh.exe loads
+# the Cygwin DLLs of gufi\bin, which is first on the PATH of what GUFI runs.
+(cd "$HERE" && go run pe_check.go -gui "ACTIVATE Studio.exe" -search gufi/extras=gufi/bin "$APP") || fail=1
 [ "$fail" = 0 ] && echo "check_app: ok"
 exit "$fail"

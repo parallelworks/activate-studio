@@ -122,8 +122,14 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 	e.set("STUDIO_CONFIG_FILE", filepath.Join(p.DataDir, "studio.env"))
 	e.set("STUDIO_RESTARTABLE", "1")
 	e.set("STUDIO_DATA_DIR", p.DataDir)
+	// Named PATH whatever Windows called it (Path, mostly): the server puts
+	// GUFI's bin first on the PATH it gives GUFI's programs by reading its
+	// environment under that name (internal/gufi EnvFor), and a Path beside
+	// it would win.
 	ocr := filepath.Join(p.Tree, "ocr", "bin")
-	if path, _ := e.get("PATH"); path != "" {
+	path, _ := e.get("PATH")
+	e.unset("PATH")
+	if path != "" {
 		e.set("PATH", ocr+string(filepath.ListSeparator)+path)
 	} else {
 		e.set("PATH", ocr)

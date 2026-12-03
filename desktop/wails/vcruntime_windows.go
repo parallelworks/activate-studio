@@ -16,9 +16,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// vcRuntimeDLLs: the Visual C++ runtime DLLs onnxruntime.dll imports
-// (deploy/windows/pe_check.go lists a build's imports).
-var vcRuntimeDLLs = []string{"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+// vcRuntimeDLLs: the Visual C++ runtime DLLs onnxruntime.dll 1.31.0 imports,
+// as deploy/windows/check_app.sh lists them for a build.
+var vcRuntimeDLLs = []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
 
 const vcRuntimeURL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 

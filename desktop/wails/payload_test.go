@@ -156,13 +156,13 @@ func TestPayloadEnvOnWindows(t *testing.T) {
 		}
 	}
 	list := e.list()
-	// Windows' keys whatever their case: the inherited Path is changed in
-	// place, under its own spelling, and kb_root is KB_ROOT.
+	// Windows' keys whatever their case: the inherited Path is the one PATH,
+	// under that name (the server reads it so), and kb_root is KB_ROOT.
 	if n := len(slices.DeleteFunc(slices.Clone(list), func(kv string) bool { return !strings.HasPrefix(strings.ToUpper(kv), "PATH=") })); n != 1 {
 		t.Errorf("%d PATH entries in %q", n, list)
 	}
-	if !slices.Contains(list, "Path="+want["PATH"]) {
-		t.Errorf("Path lost its spelling: %q", list)
+	if !slices.Contains(list, "PATH="+want["PATH"]) {
+		t.Errorf("no PATH= entry: %q", list)
 	}
 	if slices.Contains(list, "kb_root=C:\\old") {
 		t.Error("the inherited kb_root survived")

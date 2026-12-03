@@ -28,7 +28,16 @@ if ($running) {
 
 if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
   Write-Host "Installing $Name in $Dest..."
-  if (Test-Path -LiteralPath $Dest) { Remove-Item -LiteralPath $Dest -Recurse -Force }
+  if (Test-Path -LiteralPath $Dest) {
+    # Replaced as a whole: only an earlier copy of the app, or an empty folder.
+    $manifest = $null
+    try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch {}
+    $earlier = (Test-Path -LiteralPath $Exe) -and $manifest -and $manifest.name -eq $Name
+    if (-not $earlier -and (Get-ChildItem -LiteralPath $Dest -Force | Select-Object -First 1)) {
+      throw "$Dest holds something other than $Name. Choose an empty or new folder with -Dest."
+    }
+    Remove-Item -LiteralPath $Dest -Recurse -Force
+  }
   New-Item -ItemType Directory -Path $Dest -Force | Out-Null
   Copy-Item -Path (Join-Path $Src '*') -Destination $Dest -Recurse -Force
 }
@@ -69,7 +78,7 @@ if (-not $hasWebView) {
   Write-Warning "The Microsoft Edge WebView2 Runtime was not found; $Name offers to install it when it opens."
 }
 $sys = [Environment]::SystemDirectory
-$noVC = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path (Join-Path $sys $_)) }
+$noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path (Join-Path $sys $_)) }
 if ($noVC) {
   Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this computer lacks ($($noVC -join ', ')). " +
     'Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe')

@@ -7,9 +7,12 @@
 // tesseract's Cygwin DLLs in gufi\bin and ocr\bin, the ONNX runtime beside
 // studio-server.exe.
 //
-// Usage: go run pe_check.go [-gui NAME]... APP
+// Usage: go run pe_check.go [-gui NAME]... [-search DIR=ALSO]... APP
 //
-// A DLL that is in neither the importer's folder nor Windows is missing: one
+// -search names a folder whose programs also find DLLs in another, as
+// gufi\extras\sh.exe finds Cygwin's in gufi\bin, which the server puts on
+// the PATH of what GUFI runs. A DLL that is in neither the importer's folder
+// (or those) nor Windows is missing: one
 // the build makes or copies (cyg*, lib*, onnxruntime*, or a name found
 // elsewhere in the app). Microsoft's Visual C++ runtime (msvcp140,
 // vcruntime140*) is listed apart, since Windows does not always have it.
@@ -36,14 +39,25 @@ func (n *names) String() string     { return strings.Join(*n, ",") }
 func (n *names) Set(v string) error { *n = append(*n, v); return nil }
 
 func main() {
-	var gui names
+	var gui, search names
 	flag.Var(&gui, "gui", "a program that must use the GUI subsystem (repeatable)")
+	flag.Var(&search, "search", "DIR=ALSO: programs in DIR also find DLLs in ALSO (repeatable)")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: go run pe_check.go [-gui NAME]... APP")
+		fmt.Fprintln(os.Stderr, "usage: go run pe_check.go [-gui NAME]... [-search DIR=ALSO]... APP")
 		os.Exit(2)
 	}
 	root := flag.Arg(0)
+	also := map[string][]string{} // a folder: the other folders its programs find DLLs in
+	for _, s := range search {
+		dir, other, ok := strings.Cut(s, "=")
+		if !ok {
+			fmt.Fprintln(os.Stderr, "pe_check: -search takes DIR=ALSO")
+			os.Exit(2)
+		}
+		d := filepath.Join(root, filepath.FromSlash(dir))
+		also[d] = append(also[d], filepath.Join(root, filepath.FromSlash(other)))
+	}
 	var files []string
 	inApp := map[string][]string{} // a DLL's lowercase name: the folders that hold it
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -65,6 +79,7 @@ func main() {
 		os.Exit(2)
 	}
 	failed := false
+	imports := 0
 	vc := map[string][]string{}
 	system := map[string]bool{}
 	for _, f := range files {
@@ -76,7 +91,16 @@ func main() {
 			failed = true
 			continue
 		}
-		libs, err := file.ImportedLibraries()
+		// debug/pe's ImportedLibraries returns nothing; each imported symbol
+		// is "name:DLL".
+		syms, err := file.ImportedSymbols()
+		var libs []string
+		for _, s := range syms {
+			if i := strings.LastIndexByte(s, ':'); i >= 0 && !slices.Contains(libs, s[i+1:]) {
+				libs = append(libs, s[i+1:])
+			}
+		}
+		imports += len(libs)
 		subsystem := uint16(0)
 		machine := file.Machine
 		if oh, ok := file.OptionalHeader.(*pe.OptionalHeader64); ok {
@@ -100,10 +124,10 @@ func main() {
 				failed = true
 			}
 		}
-		dir := filepath.Dir(f)
+		dirs := append([]string{filepath.Dir(f)}, also[filepath.Dir(f)]...)
 		for _, lib := range libs {
 			k := strings.ToLower(lib)
-			if slices.Contains(inApp[k], dir) {
+			if slices.ContainsFunc(dirs, func(d string) bool { return slices.Contains(inApp[k], d) }) {
 				continue
 			}
 			switch {
@@ -117,7 +141,12 @@ func main() {
 			}
 		}
 	}
-	fmt.Printf("%d programs and libraries checked\n", len(files))
+	fmt.Printf("%d programs and libraries checked, %d imports\n", len(files), imports)
+	if imports == 0 {
+		// Every Windows program imports at least kernel32.dll.
+		fmt.Println("FAIL no imports were read")
+		failed = true
+	}
 	for _, k := range slices.Sorted(maps.Keys(vc)) {
 		fmt.Printf("Visual C++ runtime: %s, for %s\n", k, strings.Join(vc[k], ", "))
 	}
