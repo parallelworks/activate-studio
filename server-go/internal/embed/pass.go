@@ -244,10 +244,8 @@ func OpenCache(file string) (*sql.DB, error) {
 	// A rowid table on 8 KB pages: a 1.6 KB row fits its page five times,
 	// where WITHOUT ROWID spilled each vector to an overflow page of its own
 	// (4.7 KB a vector). page_size takes effect on a new file or a VACUUM.
-	if _, err := db.Exec("PRAGMA page_size=8192"); err != nil {
-		db.Close()
-		return nil, err
-	}
+	// Best effort: a read-only cache keeps its pages, and is read as it is.
+	db.Exec("PRAGMA page_size=8192")
 	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS emb (h TEXT PRIMARY KEY, v BLOB)"); err != nil {
 		db.Close()
 		return nil, err
@@ -278,9 +276,25 @@ func migrateCache(db *sql.DB) error {
 		return strings.Contains(strings.ToUpper(ddl), "WITHOUT ROWID")
 	}
 	if !isOld() {
+		// A move whose VACUUM was cut off (the process stopped, the disk
+		// filled) left the old table's pages free on 4 KB pages: vacuum
+		// again while they are most of the file.
+		var free, pages, size int64
+		c.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free)
+		c.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages)
+		c.QueryRowContext(ctx, "PRAGMA page_size").Scan(&size)
+		if size < 8192 && free*2 > pages {
+			c.ExecContext(ctx, "VACUUM")
+		}
 		return nil
 	}
+	// A cache this process may not write is read as it is: the old layout
+	// reads and looks up the same.
+	readOnly := func(err error) bool { return strings.Contains(err.Error(), "readonly") }
 	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		if readOnly(err) {
+			return nil
+		}
 		return err
 	}
 	if !isOld() { // another process moved it while this one waited
@@ -295,6 +309,9 @@ func migrateCache(db *sql.DB) error {
 	} {
 		if _, err := c.ExecContext(ctx, s); err != nil {
 			c.ExecContext(ctx, "ROLLBACK")
+			if readOnly(err) {
+				return nil
+			}
 			return err
 		}
 	}
