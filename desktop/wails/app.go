@@ -134,6 +134,11 @@ func (a *App) startup(ctx context.Context) {
 	if a.test != nil {
 		a.test.start()
 	}
+	// Opened from its disk image: the window offers to install it, and this
+	// copy starts no server (installoffer_darwin.go).
+	if a.offerInstall() {
+		return
+	}
 	go a.sup.Run()
 }
 
@@ -213,6 +218,9 @@ func (a *App) onServerEvent(e ServerEvent) {
 }
 
 func (a *App) retry() {
+	if a.offerInstall() {
+		return
+	}
 	a.setState(ShellState{Phase: "starting", Message: "Starting ACTIVATE Studio…"})
 	a.sup.Retry()
 }

@@ -1524,7 +1524,7 @@ ${ctx}` : ctx
         finalModel = turn.model ?? finalModel
         if (turn.finishReason === 'tool_calls' && turn.toolCalls.length > 0) {
           usedTools = true
-          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls })
+          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls, ...(turn.thinking ? { thinking_blocks: turn.thinking } : {}) })
           const calls = turn.toolCalls as WireToolCall[]
           // A model answering a broad question asks for many files at once
           // (a question about every in-process proposal asked for nine), and
