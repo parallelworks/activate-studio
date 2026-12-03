@@ -330,7 +330,8 @@ func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 func (r *Registry) Lacks(l Library, what string) bool {
 	has := l.Caps.FullText
 	if what == "vectors" {
-		has = l.Caps.Vectors
+		// Vectors in its external databases (ext_vectors) are searched too.
+		has = l.Caps.Vectors || l.Caps.ExtVectors
 	}
 	if has {
 		return false
@@ -343,9 +344,25 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if what == "vectors" {
-		return !k.Caps.Vectors
+		return !k.Caps.Vectors && !k.Caps.ExtVectors
 	}
 	return !k.Caps.FullText
+}
+
+// LacksOwnVectors says whether a library is known to have none of the
+// Studio's own vectors (gvec), wherever else it may have some.
+func (r *Registry) LacksOwnVectors(l Library) bool {
+	if l.Caps.Vectors {
+		return false
+	}
+	if l.Remote() {
+		return !l.VectorsUnknown
+	}
+	k := r.Known(l.IndexRoot)
+	if k == nil || k.ExactAt == "" || k.Stale {
+		return false
+	}
+	return !k.Caps.Vectors
 }
 
 // capsOf is the capabilities a listing shows: a fresh probe, else the

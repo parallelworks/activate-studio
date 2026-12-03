@@ -1368,7 +1368,7 @@ export interface Job {
 
 export interface IndexJob {
   id: number
-  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move'
+  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move' | 'extdb'
   dir: string
   label?: string
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'

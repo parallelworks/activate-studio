@@ -26,6 +26,9 @@ export interface ExtdbLibrary {
   writtenAt?: string
   files?: number
   shards?: number
+  /** Its text, and its vectors where they were moved, are in its shards
+   *  alone: the Studio's own tables are dropped from its index. */
+  extOnly?: boolean
   /** Shards given ext_vectors. */
   vectors?: number
   writing: boolean
@@ -103,9 +106,10 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
         Writes each library's text into external databases in the common schema GUFI is adopting, so GUFI's own
         tools (<code>gufi_query</code> and <code>gufi_vt</code> with <code>--external-copy ext</code>) can search it. A
         library is converted after its next index update, or with Write now, from what its index already holds: no
-        file is read again, and its older <code>studio_*</code> databases are removed. A library built on another
-        system is written there, as you, and then keeps its text and vectors in GUFI's format alone. Turning this off stops
-        converting libraries, and those already converted stay in the new format and stay searchable. Vectors for
+        file is read again, and its older <code>studio_*</code> databases are removed. Once converted, a library keeps
+        its text and vectors in GUFI's format alone: the Studio's own copies in its index are dropped, and each later
+        update writes only the folders it changed. A library built on another system is written there, as you. Turning
+        this off stops converting libraries, and those already converted stay in the new format and stay searchable. Vectors for
         search by meaning are written with the text, so Write now on a large bucket library takes a while. The schema
         is not released yet, so a later Studio may rewrite these files.{' '}
         <ExternalLink href={EXTDB_DOC_URL}>How it works and its risks</ExternalLink>
@@ -141,6 +145,7 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
               {l.format === 'ext' && (
                 <p className="muted extdb-facts">
                   {l.files ?? 0} files in {l.shards ?? 0} shards{l.vectors ? `, ${l.vectors} with vectors` : ''}
+                  {l.extOnly ? ", and no copy in its index's own tables" : ''}
                   {l.fsid ? <>; file system id <code>{l.fsid}</code></> : null}
                   {l.writtenAt ? `; written ${new Date(l.writtenAt).toLocaleString()}` : ''}
                 </p>

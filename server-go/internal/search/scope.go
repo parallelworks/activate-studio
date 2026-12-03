@@ -263,7 +263,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// where a library's vectors are only in its external databases
 	// (ext_vectors), whose folders have no gvec to read.
 	ownVec := func(l libraries.Library) bool {
-		return !l.ExtVectorsOnly && !(l.Caps.ExtVectors && !l.Primary && e.Reg.Lacks(l, "vectors"))
+		return !l.ExtVectorsOnly && !(l.Caps.ExtVectors && !l.Primary && e.Reg.LacksOwnVectors(l))
 	}
 	// ownWords: likewise the Studio's own words table, except where a
 	// library's text is only in its external databases (ext_bm25).

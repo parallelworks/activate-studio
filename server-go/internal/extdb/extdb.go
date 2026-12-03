@@ -259,6 +259,31 @@ func (a *Artifact) States() (map[Key]string, error) {
 	return out, rows.Err()
 }
 
+// Chunks are the text chunks the artifact holds for a key, in order.
+func (a *Artifact) Chunks(k Key) ([]Chunk, error) {
+	q := "SELECT CAST(chunk_sequence AS INTEGER), CAST(start_position AS INTEGER), CAST(end_position AS INTEGER), content FROM ext_bm25 WHERE asset_id = ? ORDER BY 1"
+	var rows *sql.Rows
+	var err error
+	if a.tx != nil {
+		rows, err = a.tx.Query(q, k.FileUUID())
+	} else {
+		rows, err = a.db.Query(q, k.FileUUID())
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Chunk
+	for rows.Next() {
+		var c Chunk
+		if err := rows.Scan(&c.Seq, &c.Start, &c.End, &c.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (a *Artifact) begin() error {
 	if a.tx != nil {
 		return nil

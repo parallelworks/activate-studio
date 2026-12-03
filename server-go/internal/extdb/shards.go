@@ -162,6 +162,11 @@ type ShardOptions struct {
 	// text alone.
 	GufiSqlite3 string
 	Ctx         context.Context
+	// Only, when set, picks the folders (paths on disk) whose shards are
+	// written; every other folder keeps the shards it has. A library whose
+	// text and vectors are in its shards alone has them written again only
+	// in the folders an index update wrote the Studio's tables into.
+	Only func(dir string) bool
 }
 
 type indexFile struct {
@@ -245,6 +250,21 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		}
 		dbFile := filepath.Join(dir, "db.db")
 		if _, err := os.Stat(dbFile); err != nil {
+			return nil
+		}
+		if o.Only != nil && !o.Only(dir) {
+			// Kept as they are, and counted, so the stats are the tree's.
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if mine.MatchString(e.Name()) {
+					files, vecs := shardHolds(filepath.Join(dir, e.Name()))
+					st.Shards++
+					st.Files += files
+					if vecs {
+						st.Vectors++
+					}
+				}
+			}
 			return nil
 		}
 		st.Dirs++
@@ -334,6 +354,20 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		return nil
 	})
 	return st, err
+}
+
+// shardHolds is how many files a shard holds, and whether it has
+// ext_vectors.
+func shardHolds(file string) (files int, vectors bool) {
+	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro&_pragma=busy_timeout(30000)")
+	if err != nil {
+		return 0, false
+	}
+	defer db.Close()
+	db.QueryRow("SELECT count(*) FROM ext_assets").Scan(&files)
+	var n int
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors'").Scan(&n)
+	return files, n > 0
 }
 
 // readDir is a folder's files from its db.db, and the folder's owner.

@@ -1626,6 +1626,22 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 
 // StartOtherJob is startOtherJob: work that is not an index pass, in turn
 // with the rest.
+// KindExtdb is the job that writes the main library's external databases
+// in GUFI's common schema (docs/EXTDB-PREVIEW.md).
+const KindExtdb = "extdb"
+
+// RunOtherJob runs work as a job of the folder's index, in turn with its
+// other jobs, so no sync swaps a folder of its tree while work runs, and
+// waits for it: its error, ErrCancelled, or ctx's.
+func (ix *Indexer) RunOtherJob(ctx context.Context, kind, label string, work func(log func(string)) error) error {
+	rec, err := ix.enqueue(kind, "", label, func(c *jobCtx) error { return work(c.log) }, "")
+	if err != nil {
+		return err
+	}
+	_, err = rec.wait(ctx)
+	return err
+}
+
 func (ix *Indexer) StartOtherJob(kind, label string, work func(log func(string)) error) (IndexJob, error) {
 	rec, err := ix.enqueue(kind, "", label, func(c *jobCtx) error { return work(c.log) }, "")
 	if err != nil {
