@@ -91,4 +91,4 @@ Text files, Office documents (`.docx`, `.pptx`, `.xlsx`, `.doc`), PDFs with a te
 | `soffice` (LibreOffice, `--soffice`) | a legacy file the built-in readers get nothing from | those files stay without text |
 | a vision model (`ADE_VISION_MODEL` and a gateway key) | describing images | images are read by OCR alone |
 
-Vectors are not written yet. When they are, they will need ONNX Runtime (`libonnxruntime` beside the program, or `STUDIO_ORT_LIB`) and the MiniLM model, as the Studio's search by meaning does; without them a run will write text only and say so in its summary.
+`vectors` needs `gufi_sqlite3` from a GUFI build with sqlite-vec and sqlite-lembed, and a MiniLM GGUF file (see Vectors). `shards` needs the same `gufi_sqlite3` to write `ext_vectors`; without it the shards hold text alone.
