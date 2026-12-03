@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from '@parallelworks/ui'
 import { AddLibrary, type AddOptions } from '../src/components/AddLibrary'
 import { addChoices, firstTarget } from '../src/components/addLibraryTarget'
 import { reloadAppConfig } from '../src/config'
@@ -301,6 +302,66 @@ describe('Connect an existing index', () => {
     expect(calls.find(c => c.url === '/api/libraries/check')?.body).toEqual({ indexRoot: '/idx' })
     fireEvent.click(button('Connect'))
     await waitFor(() => expect(onAdded).toHaveBeenCalled())
+  })
+})
+
+describe('a host whose login runs only gufi_query', () => {
+  const SSH_STEP = { name: 'ssh', ok: true, warn: true, short: 'Runs only gufi_query', detail: 'Connected to lab-2. Its login runs only gufi_query, so a folder cannot be indexed there. The folder is checked as an existing GUFI index instead, to connect read only.' }
+  const unlisted = (u: string) => (/^\/api\/user-libraries\/folders\?/.test(u)
+    ? json({ error: 'lab-2 runs only gufi_query for your login, so its folders are listed only inside a GUFI index. Type the absolute path of the index, the folder that holds its top db.db.' }, 409) : undefined)
+
+  it('takes the path typed in the main form as an index, with Connect, and no error', async () => {
+    space = { ok: true, queryOnly: true, shell: false, directories: 5, files: 40, vectors: true, steps: [SSH_STEP,
+      { name: 'gufi', ok: true, detail: 'gufi_query 0.8 on the login\'s PATH.' },
+      { name: 'index', ok: true, detail: 'A GUFI index of 5 directories and 40 files, with its text in GUFI\'s external databases.' }] }
+    const calls = stub((m, u) => (m === 'POST' && u === '/api/user-libraries/ssh' ? json({ id: 'u-p', label: 'papers' }) : unlisted(u)))
+    const { onAdded } = await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi/papers' } })
+    // Nothing can be listed there: Enter keeps the path typed.
+    await waitFor(() => expect(screen.getByTestId('agents-directory-note')).toHaveTextContent('runs only gufi_query'))
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/gufi/papers'))
+    await checked()
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('5 folders · 40 files · searched by words and meaning')
+    expect(within(screen.getByRole('list', { name: 'Warnings' })).getByText('Runs only gufi_query')).toBeInTheDocument()
+    expect(screen.queryByText(/ssh connection failed/i)).toBeNull()
+    expect(screen.queryByText('Check again')).toBeNull()
+    expect(screen.queryByText('Index depth')).toBeNull()
+    expect(button('Connect')).toBeEnabled()
+    fireEvent.click(button('Connect'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'u-p' }), false))
+    expect(calls.find(c => c.method === 'POST' && c.url === '/api/user-libraries/ssh')?.body).toEqual({ destination: 'lab-2', indexRoot: '/gufi/papers' })
+    expect(calls.some(c => c.url === '/api/user-libraries/space')).toBe(false)
+  })
+
+  it('says in one plain line that a folder is not an index, with no red card', async () => {
+    const line = '/gufi is not the top of a GUFI index. lab-2 runs only gufi_query, so it can only connect an existing GUFI index: give the top folder of the index tree, the one that holds db.db.'
+    space = { ok: false, queryOnly: true, shell: false, steps: [SSH_STEP, { name: 'gufi', ok: true, detail: 'gufi_query 0.8.' }, { name: 'index', ok: false, detail: line }] }
+    stub((_m, u) => unlisted(u))
+    await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await checked()
+    expect(screen.getByTestId('folder-check-notice')).toHaveTextContent(line)
+    expect(screen.getByTestId('folder-check')).not.toHaveClass('blocked')
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    expect(button('Connect')).toBeDisabled()
+  })
+
+  it('a path typed and left with Escape is not used, and says so', async () => {
+    const info = vi.spyOn(toast, 'info')
+    stub((_m, u) => unlisted(u))
+    await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi/papers' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Not used: /gufi/papers. Press Enter, or click outside the box, to keep a path you type.'))
+    expect(screen.getByTestId('add-library-folder')).toHaveTextContent('Choose a folder')
   })
 })
 

@@ -1376,8 +1376,24 @@ name bare, so a forced command that checks for a leading `gufi_query`
 finds it, and each other argument as a POSIX shell word, in single quotes
 where it holds anything but plain characters. Only `gufi_query` and
 `gufi_sqlite3` are sent; anything else is refused in the Studio with a
-reason. The library keeps the finding (`shell: false`), so after a
-restart its first command is `gufi_query`, not another try at the shell.
+reason. The library keeps the finding (`shell: false`), and the session
+pool keeps the mark for the host and the account's key in
+`remote-direct.json` in the data folder, so the refused session is the
+first contact alone: no later check, folder list, search or restart tries
+the shell again. While the first session to a host is opening, other
+requests there wait for it (the loop says `studio-loop-ready` once it
+runs) rather than each opening one.
+
+In Add a library the folder typed in the main form is checked the way
+the host allows: on such a host, as an existing index to connect
+(`POST /api/user-libraries/space/test` answers the connection test with
+`queryOnly: true`), and the form offers **Connect**. The folder list there
+uses `gufi_query` too: inside an index tree it lists the tree's folders
+(levels 0 and 1 of `vrsummary`), and above one the index folders below; elsewhere it says to type the absolute path. The count of
+a folder's files is left out. A path with `~`, or a folder that is not the
+top of an index, gets one plain line, not an error.
+`testdata/queryonly-bed` runs this flow in Chromium and WebKit against a
+forced command that refuses anything but `gufi_query`.
 
 On such a host:
 

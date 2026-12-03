@@ -26,7 +26,7 @@ export const stepWarnings = (steps: CheckStep[]): CheckWarning[] =>
  * holds, whether it is new, and warnings in a few words, each opening to
  * its detail. What stops it says what to do, in one line.
  */
-export function FolderCheckCard({ path, place, facts, counting = false, isNew = false, busy, warnings, blocked, steps, onAgain }: {
+export function FolderCheckCard({ path, place, facts, counting = false, isNew = false, busy, warnings, blocked, notice, steps, onAgain }: {
   path: string
   /** The computer it is on. */
   place: string
@@ -39,13 +39,17 @@ export function FolderCheckCard({ path, place, facts, counting = false, isNew = 
   warnings: CheckWarning[]
   /** Why it cannot be added, and what to do. */
   blocked?: string
+  /** Why it cannot be added where that is a plain fact of the host, not a
+   *  failure (a folder that is not an index on a host that only connects
+   *  them): one plain line in place of the error. */
+  notice?: string
   steps: CheckStep[]
   onAgain: () => void
 }) {
   const [details, setDetails] = useState(false)
   const line = busy ? 'Checking…' : isNew ? 'New, made when you index it' : facts ?? (counting ? 'Counting its files…' : '')
   return (
-    <section className={`lib-check${blocked ? ' blocked' : ''}`} aria-label="Folder check" aria-busy={busy} data-testid="folder-check">
+    <section className={`lib-check${blocked && !notice ? ' blocked' : ''}`} aria-label="Folder check" aria-busy={busy} data-testid="folder-check">
       <div className="lib-check-head">
         <FolderIcon aria-hidden className="lib-check-icon" />
         <div className="lib-check-what">
@@ -58,9 +62,15 @@ export function FolderCheckCard({ path, place, facts, counting = false, isNew = 
           <Button variant="ghost" size="xs" aria-expanded={details} onClick={() => setDetails(d => !d)}>{details ? 'Hide details' : 'Details'}</Button>
         )}
       </div>
-      {!busy && blocked && (
+      {!busy && blocked && !notice && (
         <div className="lib-check-blocked">
           <StatusLabel variant="error">{blocked}</StatusLabel>
+          <Button variant="ghost" size="xs" onClick={onAgain}>Check again</Button>
+        </div>
+      )}
+      {!busy && notice && (
+        <div className="lib-check-notice">
+          <p className="muted" data-testid="folder-check-notice">{notice}</p>
           <Button variant="ghost" size="xs" onClick={onAgain}>Check again</Button>
         </div>
       )}
