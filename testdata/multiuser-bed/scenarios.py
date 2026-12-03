@@ -985,6 +985,111 @@ def extdb_connected():
         root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/bob/gufi-src /home/bob/gufi-idx")
 
 
+def ext_row(lid):
+    """The library's row in Feature previews (olivia's view)."""
+    _, j, _ = call("olivia", "GET", "/api/extdb")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), None) if isinstance(j, dict) else None
+
+
+def ext_only(lid, index_root, files=None, secs=180):
+    """The row once its write has ended with its text in its shards alone
+    (and, given files, with that many files): the row, the shards there and
+    the Studio's tables left in its db.db files."""
+    end = time.time() + secs
+    while True:
+        x = ext_row(lid) or {}
+        n, tabs = on_disk(index_root)
+        if (x.get("extOnly") and not x.get("writing") and not tabs and (files is None or x.get("files") == files)) or time.time() > end:
+            return x, n, tabs
+        time.sleep(1)
+
+
+def local_search(lid, word):
+    """olivia's search of one library: a phrase is searched by meaning too."""
+    q = {"q": word, "library": lid}
+    st, j, b = call("olivia", "GET", "/api/search?" + urllib.parse.urlencode(q))
+    return (j if isinstance(j, dict) else {}), b
+
+
+def shard_times(index_root):
+    """Each shard of an index here, with its modification time."""
+    _, out, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' -printf '%P %T@\\n'")
+    return dict(l.split() for l in out.splitlines() if l.strip())
+
+
+@scenario("extdb-local", "the main library, on the Studio's own machine, converted to GUFI's common external database format keeps its text in its shards alone: searched by words, by meaning and on the Query page, updated folder by folder, and kept so with the preview off", fast=True)
+def extdb_local():
+    """A signed-in Studio builds no library of its own machine's folders
+    (only with sign-in off), so the library here is the main one."""
+    kb_index = "/srv/studio/index/gufi/kb"
+    _, was, _ = call("olivia", "GET", "/api/index/settings")
+    depth = (was or {}).get("depth") if isinstance(was, dict) else None
+    try:
+        st, j, b = call("olivia", "PUT", "/api/index/settings", {"depth": "meaning-documents"})
+        check("the main library's depth: search by meaning", st == 200, b[:300])
+        root("teamcluster", "mkdir -p /srv/studio/kb/birds && printf 'the heron colony nests by the river\\n' > /srv/studio/kb/birds/heron.txt && "
+             "printf 'kestrel survey of the moor\\n' > /srv/studio/kb/birds/kestrel.md && chown -R olivia:olivia /srv/studio/kb/birds")
+        for path in ("", "birds"):
+            st, j, b = call("olivia", "POST", "/api/index/job", {"path": path})
+            check(f"the main library indexed: {path or 'its top folder'}", st == 200, b[:300])
+            time.sleep(2)
+        n, tabs = on_disk(kb_index)
+        check("in the Studio's format: its words in its index, no shards", n == 0 and "words" in tabs, (n, tabs))
+        check("the preview on", *preview(True))
+        st, j, b = call("olivia", "POST", "/api/extdb/kb/write", {})
+        check("Write now", st == 200, b[:300])
+        x, n, tabs = ext_only("kb", kb_index)
+        check("written in GUFI's format, with none of the Studio's tables left in its index", x.get("format") == "ext" and x.get("extOnly") and n > 0 and not tabs, (x, n, tabs))
+        files = x.get("files") or 0
+        for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md"), ("TEAM-HANDBOOK-4410", "team-handbook.txt")):
+            j, b = local_search("kb", word)
+            hits = [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or []) or "name" in (h.get("kinds") or [])]
+            check(f"found by '{word}', once", hits == [name], hits or b[:300])
+            check(f"that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        if x.get("vectors"):
+            j, b = local_search("kb", "birds nesting near water")
+            names = [h.get("name") for h in j.get("hits", []) if "vector" in (h.get("kinds") or [])]
+            check("found by meaning, from the shards' vectors", names[:1] == ["heron.txt"], names or b[:300])
+            check("that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        body = {"library": "kb", "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                             "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+        st, j, b = call("olivia", "POST", "/api/query", body)
+        rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+        check("the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+        check("and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+
+        # An index job of one folder writes that folder's Studio tables; the
+        # write after it puts that folder alone into its shards and drops them.
+        before = shard_times(kb_index)
+        time.sleep(1.1)
+        root("teamcluster", "printf 'osprey nest count\\n' > /srv/studio/kb/birds/osprey.md && chown olivia:olivia /srv/studio/kb/birds/osprey.md")
+        st, j, b = call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        check("an index job of one folder", st == 200, b[:300])
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 1)
+        check("after it, one more file and none of the Studio's tables left", x.get("files") == files + 1 and not tabs, (x, tabs))
+        after = shard_times(kb_index)
+        top = [p for p in before if "/" not in p]
+        check("the top folder's shards were not written again", top and all(after.get(p) == before[p] for p in top), (before, after))
+        check("the folder's were", any(after.get(p) != before.get(p) for p in after if p.startswith("birds/")), (before, after))
+        j, b = local_search("kb", "osprey")
+        check("the new file found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["osprey.md"], b[:300])
+
+        check("the preview off", *preview(False))
+        root("teamcluster", "printf 'the tapir trail\\n' > /srv/studio/kb/birds/tapir.md && chown olivia:olivia /srv/studio/kb/birds/tapir.md")
+        call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 2)
+        check("off: it stays in its shards alone, and a change is written so", x.get("format") == "ext" and x.get("files") == files + 2 and not tabs, (x, tabs))
+        j, b = local_search("kb", "tapir")
+        check("off: the change found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["tapir.md"], b[:300])
+    finally:
+        preview(False)
+        if depth:
+            call("olivia", "PUT", "/api/index/settings", {"depth": depth})
+        root("teamcluster", "rm -rf /srv/studio/kb/birds")
+
+
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
 def together():
     tls("normal")
