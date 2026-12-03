@@ -90,7 +90,7 @@ export interface SettingsLibrary extends PublicLibrary {
   build?: {
     indexDir: string; managed: boolean; state: 'building' | 'ready' | 'updating' | 'failed'
     error: string | null; builtAt: string | null; files: number | null; dirs: number | null; progress: BuildProgress | null
-  }
+  } & BuildNotes
   /** A copy library: a folder in a Transfers location that Studio copies here and keeps in step. */
   copyOf?: LibraryCopyOf | null
   /** A bucket library: an ACTIVATE bucket, or an rclone remote's folder, indexed from its listing. */
@@ -260,6 +260,11 @@ export interface ReadThrough { destination: string; port: number | null; sshOpti
 export interface ReadThroughInput { destination: string; sshOptions?: string; root?: string }
 /** How far a build has got: a phase, and folders indexed so far. */
 export interface BuildProgress { phase: string; done: number; total: number; current: string | null }
+/** What the last pass over a folder here left unread, and how it reads
+ *  (libraries.BuildNotes): documents no reader could read, files a cloud
+ *  storage provider keeps online only, whether those are downloaded and
+ *  read too, and the type of the network share the folder is on. */
+export interface BuildNotes { unread?: number; onlineOnly?: number; download?: boolean; share?: string }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
 export interface PwSystem {
@@ -1098,6 +1103,9 @@ export const api = {
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
   rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
+  setLibraryDownload: (id: string, download: boolean) =>
+    sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),
   /** A folder or file of the current library, described from its index. */
   details: async (path: string, count = false): Promise<EntryDetails> => {
     const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`))

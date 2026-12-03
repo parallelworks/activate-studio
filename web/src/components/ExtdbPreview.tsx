@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Callout, CopyButton, ExternalLink, StatusLabel, Switch } from '@parallelworks/ui'
 import { okJSON } from '../api'
 import { OWN_REQUEST } from '../ownRequest'
+import { onLibrariesChanged } from '../libraryWatch'
 
 /** The preview's page in the repository, and its issue. */
 export const EXTDB_DOC_URL = 'https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md'
@@ -74,6 +75,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
 
   const load = () => extdbStatus().then(s => { setSt({ ...s, libraries: s.libraries ?? [] }); setError('') }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [saved])
+  // A library added while Settings stays mounted, hidden.
+  useEffect(() => onLibrariesChanged(() => void load()), [])
   // While a write waits or runs, or a build there writes, look again
   // every two seconds.
   const busy = !!st?.libraries.some(l => l.writing || l.building)

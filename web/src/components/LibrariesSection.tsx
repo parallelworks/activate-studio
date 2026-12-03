@@ -8,9 +8,10 @@ import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, end
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
-import { reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
 import { AddLibrary } from './AddLibrary'
+import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
 import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
@@ -318,6 +319,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     void loadLibs()
     void loadUser()
     void loadStatus()
+    // A library added elsewhere, such as the Library page's dialog, while
+    // this list stays mounted in hidden Settings.
+    return onLibrariesChanged(() => { void loadLibs(); void loadUser() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A library named in a search's or a query's "left out" line: its row is
@@ -629,7 +633,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     if (l.build) {
       const b = l.build
       const facts: ReactNode[] = [counts(b.dirs, b.files), b.builtAt && `indexed ${when(b.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [b.error].filter(Boolean)
+      const notes: ReactNode[] = [b.error, ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
       const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
         key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it', access: libraryAccess(l),

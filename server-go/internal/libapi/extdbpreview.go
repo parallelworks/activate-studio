@@ -577,8 +577,8 @@ type extdbLibrary struct {
 	Shards    int    `json:"shards"`
 	Vectors   int    `json:"vectors"`
 	Writing   bool   `json:"writing"`
-	// Building: a library on another system being built, whose build
-	// writes its format.
+	// Building: a library being built, here or on another system, whose
+	// build writes its format; the page follows it until it is done.
 	Building bool   `json:"building,omitempty"`
 	Error    string `json:"error,omitempty"`
 	// ExtOnly: its text (and, where they were moved, its vectors) are in
@@ -599,7 +599,8 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		rec := b.extRecordOf(l.ID)
 		dir := b.extDir(l.ID)
 		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
-			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID)}
+			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID),
+			Building: l.Building}
 		e.Artifact = filepath.Join(dir, "ext-text.db")
 		if l.Kind == "bucket" {
 			e.Artifact, _ = s.bucketTextPaths(l.ID)

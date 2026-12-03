@@ -1,6 +1,6 @@
 //go:build darwin
 
-package extdb
+package mounts
 
 import "golang.org/x/sys/unix"
 

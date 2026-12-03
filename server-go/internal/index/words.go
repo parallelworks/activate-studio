@@ -16,6 +16,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
@@ -49,6 +50,9 @@ type WordsOptions struct {
 	NoDocuments bool
 	// Soffice set: the formats LibreOffice reads are read from the cache.
 	Soffice bool
+	// Download reads text files that are online only (package dataless),
+	// which downloads them; off, they index by name.
+	Download bool
 	// VisionModel set: an empty image entry is a failed caption, not text.
 	VisionModel bool
 	// ImagesUseful: OCR or captions can read an image (enrich.py's
@@ -260,6 +264,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		return nil, 0
 	}
 	nameOnly := 0
+	// Online only files are left unread: reading one downloads it.
+	online := !o.Download && dataless.Possible()
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []wordFile
 	for _, e := range entries {
@@ -289,6 +295,9 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			if err != nil || cst.ModTime().Before(st.ModTime()) {
 				continue
 			}
+		}
+		if online && dataless.Is(abs, st) {
+			continue
 		}
 		if fileLevel && !posixaccess.Shared(srcSt, st) {
 			nameOnly++

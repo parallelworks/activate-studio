@@ -449,7 +449,10 @@ check counts its files for a few seconds only, to say what it holds
 install only) are offered above the folder to index, in Add a library
 and in setup: Documents, Desktop and Downloads (on Linux the XDG user
 folders from `~/.config/user-dirs.dirs`, else those names under the
-home folder), and on macOS `~/Library/Mail`. Each is
+home folder), and on macOS `~/Library/Mail` and each folder in
+`~/Library/CloudStorage`, where OneDrive, Google Drive, Dropbox and Box
+keep theirs as `<Provider>-<account>` (labelled "OneDrive (Contoso)",
+"Google Drive (me@example.com)"; only the folder's name is read). Each is
 `{ id, label, path, note, access }`, offered when it exists and is
 neither the main folder nor a library's source. Documents, Desktop and
 Downloads are not read to list them, since reading them on macOS asks
@@ -521,6 +524,67 @@ overlay, and the incremental indexer, which all assume the main folder
 today, to take a library's own folder, index, and caches; that is one
 change across the indexing code, left for when it can be made in one
 piece.
+
+While it builds, the card shows the phase and its counts
+(`build.progress.current`): "Extracting text, 12 of 340 documents",
+"Adding the text to the index, 3 of 9 folders", "Computing search by
+meaning, 40 of 120 files". The index package reports each phase of a
+library's passes as it starts, moves and finishes
+(`index.LibraryWorkOptions.Phase`). After a pass over the whole folder,
+`build.unread` counts the documents no reader could read (the index log
+names them), `build.onlineOnly` the files left online only (below), and
+`build.share` names the network share the folder is on.
+
+### Network shares
+
+A folder on an NFS, SMB, AFP or WebDAV share, or an sshfs or rclone
+mount (`mounts.Network`: the mount's type from `/proc/self/mountinfo` on
+Linux, statfs on macOS), is built like any other folder. Nothing in the
+passes is skipped there. What differs is the cost of a read: each read
+the client does not have cached is a round trip to the server, and the
+readers of PDFs and of Office and OpenDocument files (zip archives) seek
+around a file in small reads. So on a network share the extraction pass
+(`studio-server extract --stage auto`, the default) copies each document
+it is about to read into a temporary folder of this computer, with
+sequential reads of 4 MB, reads the copy, and removes it. A file over
+1 GB, or one whose copy cannot be made, is read in place. Text files are
+read once from start to end anyway and are not copied. The bytes read
+over the network are the same either way; the number of round trips is
+not.
+
+Measured on a Linux host with a FUSE pass-through that
+waits before every read, open and lookup (a stand-in for a share's round
+trip, with 1 MB reads and no page cache), over 113 files of 93 MB (60
+PDF, Word, PowerPoint and Excel files, the rest text), 8 jobs, OCR off:
+
+| Round trip | Read in place | Staged | Reads in place | Reads staged |
+|---|---|---|---|---|
+| 0 ms | 2.9 s | 2.9 s | 16,695 | 199 |
+| 2 ms | 30.1 s | 3.7 s | 16,695 | 199 |
+| 10 ms | 143.2 s | 6.6 s | 16,695 | 199 |
+| 30 ms | 225.8 s | 14.4 s | 10,638 | 199 |
+
+With OCR on at 10 ms: 268.2 s in place, 9.9 s staged. The extract cache
+the two write is the same byte for byte. A whole build of that folder
+(names, text and meaning) at 10 ms took 32 s.
+
+### Cloud storage folders
+
+OneDrive, Google Drive, Dropbox, Box and iCloud Drive keep files on a
+Mac as File Provider placeholders: a file kept online only is dataless
+(`SF_DATALESS` in `st_flags`). Listing it and its stat do not download
+it; reading it does. So by default a library leaves such files unread:
+every file is indexed by name, the extraction pass and the text pass pass
+by online only files (`package dataless`), and the pass's summary counts
+them (`onlineOnly`, text files included), which the card shows as "N
+files are online only: indexed by name, not downloaded". **Download and
+read them** (`PUT /api/libraries/<id>/download {download: true}`, kept as
+`build.download`) builds the library again with `--download`, which reads
+and so downloads them; `false` goes back for the next build. A file
+downloaded later, by opening it, is read at the next Rebuild: its
+folder's time does not change, so a sync does not see it. Elsewhere there
+are no such files; `STUDIO_DATALESS_XATTR=<attribute>` makes files that
+carry that extended attribute count as online only, for tests on Linux.
 
 ## Copies of a location
 

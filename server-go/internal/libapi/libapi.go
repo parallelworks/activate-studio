@@ -134,6 +134,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
 		mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
+		mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
 		mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
 		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
 		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
