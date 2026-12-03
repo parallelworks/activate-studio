@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.218 (2026-12-02)
+
+### GUFI preview writes libraries built on another system (#1063)
+
+With Settings, Feature previews, GUFI common external database schema on, a library the Studio builds on a cluster or host over `pw ssh` or `ssh` is written in GUFI's format at its next build. Its text, and its vectors unless `EXTDB_VECTORS=0`, go into the external databases beside each `db.db`, and the Studio's own `words`, `gchunks`, `gvec` and `gvecmodel` tables are dropped, so the text is kept in one place. Feature previews lists these libraries with their host's name, and Write now converts one in place on that system from what its index already holds, over the viewer's own session. Where the system's GUFI cannot read the format (no `--external-copy`, fts5 or sqlite-vec), the build keeps the Studio's format and says why. Search, the query builder, passage previews and the meaning map read a converted library from its external databases.
+
 ## v1.217 (2026-12-02)
 
 ### GUFI preview writes vectors by default (#1061)
