@@ -17,7 +17,7 @@ The listed paths begin with the index's path. `--strip /index/top` removes that,
 ## Running it
 
 ```sh
-index-extract files --list files.list --out text.db --strip /index/top --root /data/top
+index-extract files --prefix ext --list files.list --out text.db --strip /index/top --root /data/top
 ```
 
 Each file is read only when it is the version the list names: a file whose mtime or size differs is recorded as `changed` and not read, since its text would be keyed to the wrong version. A file of a kind nothing reads (`.bin`, say) is not opened at all. The summary is one JSON line on standard output: lines, bad lines, files by state, chunks, bytes read, seconds, the helper programs found (`helpers`) and what this run's files lost for want of one (`missing`). With `--progress`, `@progress {"phase":"files","done":N,"total":M,"bytes":B}` lines come first. Problems with single files go to standard error, one line each, and do not fail the run. The exit status is 0, 1 when the artifact could not be written or the run was stopped, and 2 for a bad command line.
@@ -34,7 +34,7 @@ Each file is read only when it is the version the list names: a file whose mtime
 
 ```sh
 #SBATCH --array=0-31
-index-extract files --list files.list --out "text-$SLURM_ARRAY_TASK_ID.db" \
+index-extract files --prefix ext --list files.list --out "text-$SLURM_ARRAY_TASK_ID.db" \
   --shard "$SLURM_ARRAY_TASK_ID/32" --strip /index/top --root /data/top --jobs "$SLURM_CPUS_PER_TASK"
 ```
 
@@ -46,7 +46,7 @@ A run goes on from what its artifact holds. Every file the artifact has a row fo
 
 ## Two formats
 
-`--prefix` chooses what `files`, `spread` and `shards` write. `studio`, the default, is the Studio's own format: its earlier schema, with no `file_metadata` and no vectors, an empty `extra_info` unless `--extra-info` sets one, a spread tree under `studio/` and shards named `studio_XX_<uid>_<gid>.db` (XX is `OR` when others may read the file, `GR` when the folder's group may, `UR` when the folder's owner may, and `NA` otherwise). `ext` is GUFI's common external database schema, described below, which the Studio writes for a library once its GUFI feature preview has converted it (docs/EXTDB-PREVIEW.md). Give the same prefix to every command on one artifact and spread tree.
+`--prefix` chooses what `files`, `spread` and `shards` write. For an index that GUFI's own tools query, or that should carry vectors, use `--prefix ext` on every command, as the examples here do. `studio`, the default, is the Studio's own format: its earlier schema, with no `file_metadata` and no vectors, an empty `extra_info` unless `--extra-info` sets one, a spread tree under `studio/` and shards named `studio_XX_<uid>_<gid>.db` (XX is `OR` when others may read the file, `GR` when the folder's group may, `UR` when the folder's owner may, and `NA` otherwise). `ext` is GUFI's common external database schema, described below, which the Studio writes for a library once its GUFI feature preview has converted it (docs/EXTDB-PREVIEW.md). Give the same prefix to every command on one artifact and spread tree.
 
 ## The artifact
 
