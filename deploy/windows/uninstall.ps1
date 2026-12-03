@@ -11,7 +11,7 @@ $Dir = $PSScriptRoot
 $Data = Join-Path $env:LOCALAPPDATA $Name
 # The folder goes as a whole: only when it is the app's.
 $manifest = $null
-try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dir 'manifest.json') | ConvertFrom-Json } catch {}
+try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dir 'manifest.json') | ConvertFrom-Json } catch { $manifest = $null }
 if (-not (Test-Path -LiteralPath (Join-Path $Dir "$Name.exe")) -or -not $manifest -or $manifest.name -ne $Name) {
   throw "$Dir is not an installed $Name (no $Name.exe and manifest.json): nothing removed."
 }

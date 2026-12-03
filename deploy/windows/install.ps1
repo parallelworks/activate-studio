@@ -35,7 +35,7 @@ if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
   if (Test-Path -LiteralPath $Dest) {
     # Replaced as a whole: only an earlier copy of the app, or an empty folder.
     $manifest = $null
-    try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch {}
+    try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $manifest = $null }
     $earlier = (Test-Path -LiteralPath $Exe) -and $manifest -and $manifest.name -eq $Name
     if (-not $earlier -and (Get-ChildItem -LiteralPath $Dest -Force | Select-Object -First 1)) {
       throw "$Dest holds something other than $Name. Choose an empty or new folder with -Dest."
@@ -61,7 +61,7 @@ $s.Save()
 
 # The entry in Settings, Apps, Installed apps.
 $version = ''
-try { $version = (Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json).version } catch {}
+try { $version = (Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json).version } catch { $version = '' }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio'
 New-Item -Path $key -Force | Out-Null
 $uninstall = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $Dest 'uninstall.ps1') + '"'

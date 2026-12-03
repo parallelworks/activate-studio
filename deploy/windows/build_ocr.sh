@@ -12,6 +12,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC2034  # read by the sourced lib.sh, for its messages
 NAME=build_ocr
 # shellcheck source=../common/lib.sh
 . "$HERE/../common/lib.sh"
@@ -33,5 +34,5 @@ mkdir -p "$O/bin" "$O/share/tessdata"
 cp "$(command -v tesseract)" "$O/bin/"
 cyg_dlls "$O/bin" "$O/bin/tesseract.exe"
 cp "$CACHE_DIR/eng-fast-$TESSDATA_TAG.traineddata" "$O/share/tessdata/eng.traineddata"
-[ -d /usr/share/tessdata/configs ] && cp -r /usr/share/tessdata/configs "$O/share/tessdata/"
+[ -d /usr/share/tessdata/configs ] && cp -R /usr/share/tessdata/configs "$O/share/tessdata/"
 echo "Done: $O, $(cygcheck -f "$(command -v tesseract)" | tr -d '\r') ($(du -sm "$O" | cut -f1) MB)"

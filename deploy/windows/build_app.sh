@@ -40,6 +40,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck disable=SC2034  # read by the sourced lib.sh, for its messages
 NAME=build_app
 # shellcheck source=../common/lib.sh
 . "$HERE/../common/lib.sh"
@@ -196,7 +197,7 @@ echo "The window..."
 # Built from a copy, with the icon, version and manifest (per-monitor DPI,
 # the common controls' current look) as a resource file beside main.go.
 cp -R "$PROJECT_ROOT/desktop/wails" "$WORK/shell"
-(cd "$WORK/shell" && GOOS= GOARCH= go run "$WINRES" simply --arch amd64 --out rsrc --manifest gui \
+(cd "$WORK/shell" && GOOS='' GOARCH='' go run "$WINRES" simply --arch amd64 --out rsrc --manifest gui \
   --icon "$HERE/../mac/AppIcon-1024.png" --product-name "$APP_NAME" --file-description "$APP_NAME" \
   --original-filename "$APP_NAME.exe" --product-version "$NUMERIC" --file-version "$NUMERIC" \
   --copyright "$(sed -n 's/^\(Copyright .*\)$/\1/p' "$PROJECT_ROOT/NOTICE" | head -n 1)")
