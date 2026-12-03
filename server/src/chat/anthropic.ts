@@ -20,6 +20,7 @@
  *
  * server-go/internal/llm/anthropic.go is the same conversion.
  */
+import { createHash } from 'node:crypto'
 import type { EndpointOptions } from '../credentials.js'
 
 /** The anthropic-version header sent when the endpoint's own headers name none. */
@@ -53,6 +54,8 @@ interface ARequest {
 /** What a model at an endpoint refused before. */
 interface Quirks { noThinking?: boolean; noEffort?: boolean; noSampling?: boolean; noCache?: boolean; maxTokens?: number }
 const quirks = new Map<string, Quirks>()
+/** Bounds what is remembered; past it the memory starts again. */
+const MAX_QUIRKS = 512
 
 /** Thinking blocks come back from the API as they were sent, and are marked
  *  so the conversion tells them from blocks it builds. */
@@ -257,12 +260,14 @@ export function relax(call: Call, errText: string, q: Quirks): boolean {
     const n = Number(cap[1])
     if (!(n > 0 && n < r.max_tokens)) return false
     r.max_tokens = q.maxTokens = n
+  } else if ((r.temperature !== undefined || r.top_p !== undefined) && /temperature|top_p|top_k/i.test(errText)) {
+    // Before thinking: "temperature may only be set to 1 when thinking is
+    // enabled" is about the caller's sampling, not the model.
+    delete r.temperature; delete r.top_p; q.noSampling = true
   } else if (r.thinking && /thinking|adaptive|display/i.test(errText)) {
     delete r.thinking; q.noThinking = true
   } else if (r.output_config && /effort|output_config/i.test(errText)) {
     delete r.output_config; q.noEffort = true
-  } else if ((r.temperature !== undefined || r.top_p !== undefined) && /temperature|top_p|top_k/i.test(errText)) {
-    delete r.temperature; delete r.top_p; q.noSampling = true
   } else if ((r.tool_choice?.type === 'any' || r.tool_choice?.type === 'tool') && /tool_choice/i.test(errText)) {
     r.tool_choice = { type: 'auto' }
   } else if (call.cached && /cache_control/i.test(errText)) {
@@ -308,16 +313,24 @@ async function anthropicChat(url: string, init: RequestInit): Promise<Response> 
   const [path, query] = url.split('?', 2)
   const target = path.replace(/\/chat\/completions$/, '/messages') + (query !== undefined ? `?${query}` : '')
   let host = ''
-  try { host = new URL(url).host } catch { /* named as given */ }
-  const key = `${host} ${String(body?.model ?? '')}`
+  try { const u = new URL(url); host = u.host + u.pathname.replace(/\/chat\/completions$/, '') } catch { /* named as given */ }
+  // The endpoint and the credential it was called with, by digest: one
+  // caller's refusals are not another's.
+  const h = new Headers(init.headers)
+  const cred = createHash('sha256').update(`${h.get('x-api-key') ?? ''}\0${h.get('authorization') ?? ''}\0${h.get('api-key') ?? ''}`).digest('hex').slice(0, 16)
+  const key = `${host} ${cred} ${String(body?.model ?? '')}`
   const q: Quirks = { ...quirks.get(key) }
   const call = toAnthropic(body, q)
   const headers = { ...(init.headers as Record<string, string>), 'Content-Type': 'application/json', Accept: 'text/event-stream' }
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(target, { ...init, method: 'POST', headers, body: anthropicBody(call) })
+    // No redirects: fetch would carry x-api-key to another host.
+    const res = await fetch(target, { ...init, method: 'POST', headers, body: anthropicBody(call), redirect: 'error' })
     if (res.status === 400 && attempt < 6) {
       const text = await res.text()
-      if (relax(call, apiErrorText(text), q)) { quirks.set(key, { ...q }); continue }
+      if (relax(call, apiErrorText(text), q)) {
+        if (!quirks.has(key) && quirks.size >= MAX_QUIRKS) quirks.clear()
+        quirks.set(key, { ...q }); continue
+      }
       return new Response(text, { status: 400, headers: res.headers })
     }
     // An error's body is Anthropic's {type, error: {type, message}}, whose

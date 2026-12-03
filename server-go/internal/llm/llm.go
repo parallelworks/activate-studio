@@ -105,7 +105,7 @@ func New(base, key func() string) *Client {
 		sk = "local"
 	}
 	return &Client{
-		Base: base, Key: key, HTTP: &http.Client{},
+		Base: base, Key: key, HTTP: &http.Client{CheckRedirect: keepKeyOnHost},
 		SidecarBase:     strings.TrimRight(os.Getenv("SIDECAR_MODEL_URL"), "/"),
 		SidecarKey:      sk,
 		SidecarEndpoint: os.Getenv("SIDECAR_ENDPOINT"),
@@ -1020,4 +1020,18 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 		return ToolProbe{"refused", reason}
 	}
 	return ToolProbe{"failed", fmt.Sprintf("%d: %s", r.status, reason)}
+}
+
+// keepKeyOnHost follows a redirect as net/http does, but a key sent in a
+// header of its own (x-api-key, api-key) does not follow it to another
+// host; net/http drops only Authorization and Cookie there.
+func keepKeyOnHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.URL.Host != via[0].URL.Host {
+		req.Header.Del("x-api-key")
+		req.Header.Del("api-key")
+	}
+	return nil
 }

@@ -22,6 +22,8 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -552,12 +554,14 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 			return false
 		}
 		r.MaxTokens, q.maxTokens = n, n
+	case (r.Temperature != nil || r.TopP != nil) && samplingRe.MatchString(errText):
+		// Before thinking: "temperature may only be set to 1 when thinking
+		// is enabled" is about the caller's sampling, not the model.
+		r.Temperature, r.TopP, q.noSampling = nil, nil, true
 	case r.Thinking != nil && thinkingRe.MatchString(errText):
 		r.Thinking, q.noThinking = nil, true
 	case r.OutputConfig != nil && effortRe.MatchString(errText):
 		r.OutputConfig, q.noEffort = nil, true
-	case (r.Temperature != nil || r.TopP != nil) && samplingRe.MatchString(errText):
-		r.Temperature, r.TopP, q.noSampling = nil, nil, true
 	case r.ToolChoice != nil && (r.ToolChoice.Type == "any" || r.ToolChoice.Type == "tool") && choiceRe.MatchString(errText):
 		r.ToolChoice = &aToolChoice{Type: "auto"}
 	case a.cached && cacheRe.MatchString(errText):
@@ -574,7 +578,16 @@ type anthropicQuirks struct {
 	maxTokens                                 int
 }
 
-func quirksKey(req *http.Request, model string) string { return req.URL.Host + " " + model }
+// quirksKey is the endpoint (host and path) and the credential it was
+// called with, by digest, and the model: one caller's refusals are not
+// another's.
+func quirksKey(req *http.Request, model string) string {
+	cred := sha256.Sum256([]byte(req.Header.Get("x-api-key") + "\x00" + req.Header.Get("Authorization") + "\x00" + req.Header.Get("api-key")))
+	return req.URL.Host + strings.TrimSuffix(req.URL.Path, "/chat/completions") + " " + hex.EncodeToString(cred[:8]) + " " + model
+}
+
+// maxQuirks bounds what is remembered; past it the memory starts again.
+const maxQuirks = 512
 
 func (c *Client) quirks(key string) anthropicQuirks {
 	c.mu.Lock()
@@ -587,6 +600,9 @@ func (c *Client) setQuirks(key string, q anthropicQuirks) {
 	defer c.mu.Unlock()
 	if c.anthropicQuirks == nil {
 		c.anthropicQuirks = map[string]anthropicQuirks{}
+	}
+	if _, has := c.anthropicQuirks[key]; !has && len(c.anthropicQuirks) >= maxQuirks {
+		clear(c.anthropicQuirks)
 	}
 	c.anthropicQuirks[key] = q
 }
@@ -635,6 +651,8 @@ func (c *Client) anthropicChat(req *http.Request) (*http.Response, error) {
 		r := req.Clone(req.Context())
 		r.URL = &u
 		r.Body = io.NopCloser(bytes.NewReader(b))
+		// A 307/308 resends this body, not the chat completion's.
+		r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
 		r.ContentLength = int64(len(b))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "text/event-stream")
