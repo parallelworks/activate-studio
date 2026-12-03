@@ -162,7 +162,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		set("kbLabel", orNil(jsval.Slice(str("kbLabel"), 60)))
 	}
 	if v, ok := in("sections"); ok {
-		if a, isArr := jsval.Array(v); isArr && len(a) > 0 {
+		// An empty list is the page's "every page", saved as such: unset falls
+		// back to a default list, which leaves pages out on a new install.
+		if a, isArr := jsval.Array(v); isArr {
 			out := []string{}
 			for i, e := range a {
 				if i == 20 {

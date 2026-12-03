@@ -22,15 +22,16 @@ import (
 // one does with no terminal: the address and code on stderr, then it waits.
 // A test approves by writing approve (the account that approved it); pw
 // then saves a credential, which whoami there reads. A test that lets the
-// code lapse writes expire. pid holds the stand-in's PID.
+// code lapse writes expire. pid holds the stand-in's PID, written before
+// the code is printed, so a test that has seen the code can read it.
 type deviceMachine struct {
 	dir                        string
 	cred, approve, expire, pid string
 	host                       string
 }
 
-const devicePrompt = `printf '%s\n\n  %s\n\n%s\n\n  %s\n\n%s\n' 'To sign in, open this page in a browser:' "https://$HOST/device" 'and enter this code:' 'WXYZ-1234' 'Waiting for approval...' >&2
-echo $$ > "$PIDF"
+const devicePrompt = `echo $$ > "$PIDF"
+printf '%s\n\n  %s\n\n%s\n\n  %s\n\n%s\n' 'To sign in, open this page in a browser:' "https://$HOST/device" 'and enter this code:' 'WXYZ-1234' 'Waiting for approval...' >&2
 while :; do
   if [ -f "$APPROVE" ]; then umask 077; printf '{"user":"%s"}' "$(cat "$APPROVE")" > "$CRED"; echo 'Signed in.' >&2; exit 0; fi
   if [ -f "$EXPIRE" ]; then echo 'Error: the device code expired' >&2; exit 1; fi
@@ -86,9 +87,8 @@ func waitDevice(t *testing.T, m *Module, want string) pwcode.DeviceSignIn {
 }
 
 // pidAlive says whether the stand-in whose PID file is file still runs.
-// The stand-in prints the code before it writes its PID, so a start that
-// has answered may not have written it yet: the file is read until it
-// holds a PID.
+// The stand-in writes its PID before it prints the code; the file is still
+// read until it holds a PID, in case a write has not landed yet.
 func pidAlive(t *testing.T, file string) bool {
 	t.Helper()
 	var b []byte
