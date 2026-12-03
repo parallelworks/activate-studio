@@ -1202,7 +1202,9 @@ export interface VersionCheck {
   requiresRelaunch: boolean
 }
 /** One pull request's change: its title, and its description as markdown. */
-export interface ChangeEntry { title: string; pr: number | null; body: string }
+/** `pr` is the first of `prs`, every pull request the entry's heading names
+ *  (servers before lists send `pr` alone). */
+export interface ChangeEntry { title: string; pr: number | null; prs?: number[]; body: string }
 /** A release an update brings, with its notes as entries. */
 export interface UpdateRelease { version: string; publishedAt: string | null; url: string | null; entries: ChangeEntry[] }
 /** relaunch: a release that replaces the whole app is in place; the app has to reopen. */
