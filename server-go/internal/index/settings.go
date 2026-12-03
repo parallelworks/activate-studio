@@ -387,6 +387,11 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 		set("depth", string(depth))
 		del("meaning")
 		del("embeddings")
+		if depth == DepthMeaningWhole {
+			// A version before meaning-whole skips a depth it does not know
+			// and reads "meaning": full is the nearest stop it has.
+			set("meaning", "full")
+		}
 	}
 	for _, k := range []string{"imageDescriptions", "legacyOffice"} {
 		if v, ok := body[k]; ok {

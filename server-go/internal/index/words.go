@@ -703,7 +703,8 @@ func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kep
 		return err
 	}
 	// The clone is this sync's alone until it is moved over db.
-	for _, q := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF"} {
+	// secure_delete: a removed file's text leaves the pages it was on.
+	for _, q := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA secure_delete=ON"} {
 		if err := exec(q); err != nil {
 			return 0, false, err
 		}
@@ -1136,7 +1137,10 @@ func applyWords(tx *sql.Tx, rows []wordRow, keep []bool, stale []int64) (kept in
 		if err != nil {
 			return 0, false, err
 		}
-		optimize = rest*20 > big
+		// A row deleted or replaced keeps its terms in the segments until a
+		// merge reaches them: a file removed (or text edited out) must leave
+		// db.db at this sync, as a whole write does.
+		optimize = len(stale) > 0 || rest*20 > big
 	}
 	return kept, optimize, nil
 }
