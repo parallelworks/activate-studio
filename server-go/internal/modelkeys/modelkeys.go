@@ -61,13 +61,16 @@ type Header struct {
 	Value string `json:"value"`
 }
 
-// Endpoint is EndpointOptions: what an OpenAI-compatible endpoint needs
-// beyond its base URL and key. Field order is Node's.
+// Endpoint is EndpointOptions: what an endpoint needs beyond its base URL
+// and key. Field order is Node's.
 type Endpoint struct {
 	Auth    string   `json:"auth,omitempty"`
 	Headers []Header `json:"headers,omitempty"`
 	Models  []string `json:"models,omitempty"`
 	Query   string   `json:"query,omitempty"`
+	// Protocol is "anthropic" for Anthropic's Messages API, "" for the
+	// OpenAI chat completions shape.
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // AuthOr is the header the key goes in, bearer when unset.
@@ -80,10 +83,11 @@ func (e *Endpoint) AuthOr() string {
 
 // Summary is endpointSummary: header names, never values.
 type Summary struct {
-	Auth    string   `json:"auth"`
-	Headers []string `json:"headers"`
-	Models  []string `json:"models"`
-	Query   string   `json:"query"`
+	Auth     string   `json:"auth"`
+	Headers  []string `json:"headers"`
+	Models   []string `json:"models"`
+	Query    string   `json:"query"`
+	Protocol string   `json:"protocol"`
 }
 
 // SummaryOf is endpointSummary(o), nil for no options.
@@ -91,7 +95,10 @@ func SummaryOf(o *Endpoint) *Summary {
 	if o == nil {
 		return nil
 	}
-	s := &Summary{Auth: o.AuthOr(), Headers: []string{}, Models: o.Models, Query: o.Query}
+	s := &Summary{Auth: o.AuthOr(), Headers: []string{}, Models: o.Models, Query: o.Query, Protocol: o.Protocol}
+	if s.Protocol == "" {
+		s.Protocol = "openai"
+	}
 	for _, h := range o.Headers {
 		s.Headers = append(s.Headers, h.Name)
 	}
@@ -380,10 +387,20 @@ func NormalizeEndpoint(raw any, stored *Endpoint) (*Endpoint, error) {
 	if len([]rune(query)) > 2000 || strings.ContainsAny(query, " \t\n\r\f\v#") {
 		return nil, problem("the query string has spaces or a #, or is too long")
 	}
-	if auth == "bearer" && len(headers) == 0 && len(models) == 0 && query == "" {
+	protocol := "openai"
+	if p, has := r["protocol"]; has && p != nil && p != "" {
+		protocol = jsString(p)
+	}
+	if protocol != "openai" && protocol != "anthropic" {
+		return nil, problem("unknown protocol %q", jsString(r["protocol"]))
+	}
+	if auth == "bearer" && len(headers) == 0 && len(models) == 0 && query == "" && protocol == "openai" {
 		return nil, nil
 	}
 	o := &Endpoint{Headers: headers, Models: models, Query: query}
+	if protocol != "openai" {
+		o.Protocol = protocol
+	}
 	if auth != "bearer" {
 		o.Auth = auth
 	}

@@ -40,8 +40,8 @@ const SECRET_FILE = path.join(INDEX_BASE, '.credentials-secret')
 const SESSION_TTL_MS = 12 * 3600 * 1000
 
 /**
- * What an OpenAI-compatible endpoint needs beyond its base URL and key, for
- * portals that differ from the OpenAI shape: the header the key goes in,
+ * What an endpoint needs beyond its base URL and key, for portals that
+ * differ from the OpenAI shape: the protocol, the header the key goes in,
  * headers of their own, model names for an endpoint that lists none, and a
  * query string every request carries. Kept with the key and protected the
  * same way, since a header value can be a secret too: encrypted at rest,
@@ -56,8 +56,11 @@ export interface EndpointOptions {
   models?: string[]
   /** Without the leading '?'. */
   query?: string
+  /** Anthropic's Messages API; OpenAI chat completions when absent. */
+  protocol?: 'anthropic'
 }
-export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string }
+export type EndpointProtocol = 'openai' | 'anthropic'
+export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string; protocol: EndpointProtocol }
 
 const AUTHS: EndpointAuth[] = ['bearer', 'api-key', 'x-api-key', 'none']
 /** The header each choice sends the key in. */
@@ -79,7 +82,7 @@ export const normalizeBaseUrl = (url: string | null | undefined): string | null 
 export function normalizeEndpointOptions(raw: unknown, stored?: EndpointOptions | null): EndpointOptions | null {
   if (raw === null || raw === undefined) return null
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('endpoint options must be an object')
-  const r = raw as { auth?: unknown; headers?: unknown; models?: unknown; query?: unknown }
+  const r = raw as { auth?: unknown; headers?: unknown; models?: unknown; query?: unknown; protocol?: unknown }
   const auth = (r.auth === undefined || r.auth === null || r.auth === '' ? 'bearer' : String(r.auth)) as EndpointAuth
   if (!AUTHS.includes(auth)) throw new Error(`unknown key header "${String(r.auth)}"`)
 
@@ -111,14 +114,17 @@ export function normalizeEndpointOptions(raw: unknown, stored?: EndpointOptions 
   const query = String(r.query ?? '').trim().replace(/^\?+/, '')
   if (query.length > 2000 || /[\s#]/.test(query)) throw new Error('the query string has spaces or a #, or is too long')
 
-  if (auth === 'bearer' && !headers.length && !models.length && !query) return null
-  return { ...(auth !== 'bearer' ? { auth } : {}), ...(headers.length ? { headers } : {}), ...(models.length ? { models } : {}), ...(query ? { query } : {}) }
+  const protocol = r.protocol === undefined || r.protocol === null || r.protocol === '' ? 'openai' : String(r.protocol)
+  if (protocol !== 'openai' && protocol !== 'anthropic') throw new Error(`unknown protocol "${String(r.protocol)}"`)
+
+  if (auth === 'bearer' && !headers.length && !models.length && !query && protocol === 'openai') return null
+  return { ...(auth !== 'bearer' ? { auth } : {}), ...(headers.length ? { headers } : {}), ...(models.length ? { models } : {}), ...(query ? { query } : {}), ...(protocol === 'anthropic' ? { protocol } : {}) }
 }
 
 /** What the browser may see of the options: header names, never values. */
 export function endpointSummary(o: EndpointOptions | null | undefined): EndpointSummary | null {
   if (!o) return null
-  return { auth: o.auth ?? 'bearer', headers: (o.headers ?? []).map(h => h.name), models: o.models ?? [], query: o.query ?? '' }
+  return { auth: o.auth ?? 'bearer', headers: (o.headers ?? []).map(h => h.name), models: o.models ?? [], query: o.query ?? '', protocol: o.protocol ?? 'openai' }
 }
 
 interface VaultEntry { blob: string; last4: string; addedAt: string; kind?: 'api-key' | 'token'; expiresAt?: string | null; baseUrl?: string | null; sharedBy?: string; sharedBySub?: string; /** EndpointOptions, encrypted like the key. */ opts?: string }
