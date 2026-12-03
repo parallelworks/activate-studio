@@ -61,7 +61,7 @@ func strOr(b map[string]json.RawMessage, k, d string) string {
 // the main library: on a Studio with sign-in, everyone but its
 // administrators. A persona kept to oneself is written outside it.
 func (c *Core) mayChangeMain(r *http.Request) error {
-	if ok, why := mainlib.Request(c.a, r); !ok {
+	if ok, why := mainlib.AdminRequest(c.a, r); !ok {
 		return apierr.New(403, "%s", why)
 	}
 	return nil

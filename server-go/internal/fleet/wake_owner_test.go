@@ -41,11 +41,15 @@ func TestAWakeCutOffByARestart(t *testing.T) {
 // On a Studio with sign-in, an agent with no record of its owner (one
 // taken over from the earlier engine) does not wake without the Studio's
 // tools: it waits for its owner, and wakes once they open the Fleet page.
-// The person's rights are theirs at each wake-up: a name or group taken
-// out of the administrators takes the agent out of the main library.
+// The person's rights are theirs at each wake-up: where only the
+// administrators change the main library (mainLibraryEditors), a name or
+// group taken out of them takes the agent out of it.
 func TestAnAgentActsForItsOwnerAsTheyAreNow(t *testing.T) {
 	f, _, _ := stand(t)
 	f.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	if err := f.A.Settings.Update(map[string]any{"mainLibraryEditors": "admins"}); err != nil {
+		t.Fatal(err)
+	}
 	admins := "cy,group:leads"
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string {
@@ -213,5 +217,29 @@ func TestAnAgentFromBeforeTheUpgradeIsUnchanged(t *testing.T) {
 	waitFor(t, "the wake-up", func() bool { g.mu.Lock(); defer g.mu.Unlock(); return !g.busy[a.ID] })
 	if s := g.Get(a.ID).Session; s != first {
 		t.Fatalf("the session was started again at the upgrade: %s then %s", first, s)
+	}
+}
+
+// By default everyone who signs in changes the main library, so a standing
+// agent works out of it for whoever owns it; with the main library left to
+// adding only, an owner who is no administrator gets a folder of its own.
+func TestAnAgentOfAnyoneSignedInWorksInTheMainLibrary(t *testing.T) {
+	f, _, _ := stand(t)
+	f.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+	mainlib.Getenv = func(string) string { return "" }
+	eve := &auth.User{ID: "eve", Username: "eve"}
+	a, err := f.Create(Input{Name: "Eve's", Goal: "Count.", Every: "manual"}, eve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, in := f.folder(f.Get(a.ID)); !in {
+		t.Fatal("an agent of a person signed in does not work out of the main library")
+	}
+	if err := f.A.Settings.Update(map[string]any{"mainLibraryEditors": "admins"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, in := f.folder(f.Get(a.ID)); in {
+		t.Fatal("with adding only, it still works out of the main library")
 	}
 }

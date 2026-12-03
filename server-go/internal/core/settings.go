@@ -62,7 +62,7 @@ const SettingsAdminOnly = "On a Studio with sign-in, only its administrators cha
 // administrators change them: the deployment's owner and STUDIO_ADMINS,
 // as for the main library.
 func (c *Core) SettingsLocked(r *http.Request) string {
-	if ok, _ := mainlib.Request(c.a, r); ok {
+	if ok, _ := mainlib.AdminRequest(c.a, r); ok {
 		return ""
 	}
 	return SettingsAdminOnly
@@ -489,6 +489,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 			return bad("mainLibraryAdders must be everyone or admins")
 		}
 		set("mainLibraryAdders", v)
+	}
+	if _, ok := in("mainLibraryEditors"); ok {
+		v := jsval.Trim(str("mainLibraryEditors"))
+		if !slices.Contains(settings.MainLibraryEditorModes, v) {
+			return bad("mainLibraryEditors must be everyone or admins")
+		}
+		set("mainLibraryEditors", v)
 	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))

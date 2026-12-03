@@ -67,6 +67,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
+	kb.MainAdmin = func(r *http.Request) (bool, string) { return mainlib.AdminRequest(a, r) }
 	kb.MainAdder = func(r *http.Request) (bool, string) {
 		_, add, why := mainlib.Access(a, r)
 		return add, why
@@ -376,17 +377,16 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// forRequest is l as the person in r may use it: the main library is read
-// only for a signed-in person who does not administer the Studio, and
-// takes new files and folders from them (AddOnly) where Settings lets
-// everyone who signs in add to it.
+// forRequest is l as the person in r may use it: the main library is
+// written by everyone signed in unless Settings narrows that, to adding
+// new files and folders (AddOnly) or to its administrators (mainlib).
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
 	if r == nil {
 		return l
 	}
 	// A name an administrator gives the Studio's own library is everyone's.
 	if l.NameSeenBy != "" && !l.Remote() && l.Owner == "" && s.authEnabled(r) {
-		if ok, _ := mainlib.Request(s.a, r); ok {
+		if ok, _ := mainlib.AdminRequest(s.a, r); ok {
 			l.NameSeenBy, l.NameBase = libraries.NameSeenByEveryone, l.DefaultLabel
 		}
 	}

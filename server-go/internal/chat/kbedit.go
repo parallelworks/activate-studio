@@ -2,6 +2,8 @@ package chat
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -99,6 +101,41 @@ func (m *Module) writeLibraryFile(abs string, data []byte) error {
 	}
 	if err := os.WriteFile(abs, data, 0o644); err != nil {
 		return nodeFSError(err, "open", abs)
+	}
+	return nil
+}
+
+// writeNewLibraryFile is writeLibraryFile for a name that must be free:
+// the bytes go to a temporary file beside it, linked into place, which
+// fails with fs.ErrExist where the name is taken.
+func (m *Module) writeNewLibraryFile(abs string, data []byte) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	dir := filepath.Dir(abs)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nodeFSError(err, "mkdir", dir)
+	}
+	f, err := os.CreateTemp(dir, ".studio-new-*")
+	if err != nil {
+		return nodeFSError(err, "open", abs)
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o644)
+	}
+	if err != nil {
+		return nodeFSError(err, "write", abs)
+	}
+	if err := os.Link(tmp, abs); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		return nodeFSError(err, "link", abs)
 	}
 	return nil
 }

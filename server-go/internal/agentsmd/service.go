@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -223,6 +224,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		if err := s.ApplyNamed(f, b.Instructions, b.Skills); err != nil {
 			return err
 		}
+		s.changed(r, t, "agents.md")
 		return s.answer(w, r, f, t)
 	})
 	h("POST /api/agents-md/remove", func(w http.ResponseWriter, r *http.Request) error {
@@ -244,8 +246,18 @@ func Register(mux *http.ServeMux, a *app.App) {
 				return wrap(err)
 			}
 		}
+		s.changed(r, t, "agents.md")
 		return s.answer(w, r, f, t)
 	})
+}
+
+// changed records a change to the instructions of a folder of the main
+// library (mainlib.Changed).
+func (s *Service) changed(r *http.Request, t Target, action string) {
+	if t.Space || t.Library != kb.PrimaryID {
+		return
+	}
+	mainlib.Changed(s.A.Log, r, action, t.Path)
 }
 
 // Default is the Studio's service once Register has run.
