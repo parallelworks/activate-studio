@@ -83,10 +83,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	// enrich.py's step: a current entry is kept (and a thin PDF's pages
 	// read again by OCR), anything else is read here.
-	thin := int64(0)
-	if Suffix(name) == ".pdf" && x.ocr {
-		thin = ocrTextCeiling * 4
-	}
+	thin := x.thinUnder(name)
 	ok, size, current := fresh(cache, mtime, thin)
 	if ok {
 		if r.Action == "" {
@@ -342,21 +339,33 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	if LockFile(name) {
 		return nil, true
 	}
-	atMost := int64(1) << 20
-	ok, size, _ := fresh(cache, mtime, atMost)
+	// As in Update, the size tells only an empty downmark entry and a thin
+	// PDF's, and a brotli entry's is counted by decoding it: no more is
+	// decoded than those need, for every document on every sync.
 	downmark := kind == KindDownmark
+	atMost := x.thinUnder(name)
+	if downmark {
+		atMost = max(atMost, 1)
+	}
+	ok, size, _ := fresh(cache, mtime, atMost)
 	if !ok || downmark && size == 0 {
 		return nil, false
 	}
 	return &kept{src: src, name: name, cache: cache, downmark: downmark, size: size}, true
 }
 
+// thinUnder is the text size under which a PDF's current entry is read
+// again with OCR, or 0 where none is.
+func (x *Extractor) thinUnder(name string) int64 {
+	if Suffix(name) == ".pdf" && x.ocr {
+		return ocrTextCeiling * 4
+	}
+	return 0
+}
+
 // thinAgain reports whether Update reads a current entry with OCR again.
 func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
-	thin := int64(0)
-	if Suffix(k.name) == ".pdf" && x.ocr {
-		thin = ocrTextCeiling * 4
-	}
+	thin := x.thinUnder(k.name)
 	if !(thin > 0 && k.size < thin) {
 		return false
 	}

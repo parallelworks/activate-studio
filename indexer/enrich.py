@@ -735,15 +735,27 @@ def cache_entry(cache_file: Path):
     return None
 
 
-def _cache_text(path: Path, form: str) -> str:
+def _decoded(path: Path, form: str) -> bytes:
+    """A compressed entry's text. A brotli entry that does not decode raises
+    OSError, as a missing one does: cache_stat decodes it whole, so a pass
+    extracts the file again. A cut gzipped one still raises EOFError, since
+    its size comes from its trailer and no pass would extract it again."""
     if form == '.br':
-        return io.TextIOWrapper(io.BytesIO(brotli.decompress(path.read_bytes())), errors='replace').read()
-    with gzip.open(path, 'rt', errors='replace') as fh:
+        try:
+            return brotli.decompress(path.read_bytes())
+        except brotli.error as exc:
+            raise OSError(f'{path}: {exc}') from exc
+    with gzip.open(path) as fh:
         return fh.read()
 
 
+def _cache_text(path: Path, form: str) -> str:
+    return io.TextIOWrapper(io.BytesIO(_decoded(path, form)), errors='replace').read()
+
+
 def cache_read(cache_file: Path) -> str:
-    """A cache entry's text; FileNotFoundError when there is none."""
+    """A cache entry's text; FileNotFoundError when there is none, OSError
+    when a brotli one does not decode."""
     found = cache_entry(cache_file)
     if found is None:
         raise FileNotFoundError(cache_file)
@@ -755,8 +767,9 @@ def cache_read(cache_file: Path) -> str:
 
 def cache_stat(cache_file: Path) -> tuple:
     """(mtime, size of its text) of a cache entry, a gzipped one's size from
-    its trailer, a brotli one's by decoding it (brotli records no size);
-    FileNotFoundError when there is none."""
+    its trailer, a brotli one's by decoding it (brotli records no size), so
+    a brotli entry cut short raises OSError, as a missing one does, and the
+    file is extracted again; FileNotFoundError when there is none."""
     found = cache_entry(cache_file)
     if found is None:
         raise FileNotFoundError(cache_file)
@@ -764,7 +777,7 @@ def cache_stat(cache_file: Path) -> tuple:
     if not form:
         return st.st_mtime, st.st_size
     if form == '.br':
-        return st.st_mtime, len(brotli.decompress(path.read_bytes()))
+        return st.st_mtime, len(_decoded(path, form))
     if st.st_size < 18:
         return st.st_mtime, 0
     with open(path, 'rb') as fh:

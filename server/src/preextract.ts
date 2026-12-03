@@ -217,6 +217,8 @@ export async function preExtract(opts: PreExtractOptions): Promise<PreExtractSum
     try { st = await fsp.stat(abs) } catch { return }
     const cacheFile = path.join(opts.cacheRoot, childRel + '.txt')
     try {
+      // The whole entry is decoded: one cut short throws, and is converted
+      // again.
       const cst = await statEntry(cacheFile)
       // Current source, and written by this converter: nothing to redo.
       // A version mismatch reconverts this one file, whatever the scope

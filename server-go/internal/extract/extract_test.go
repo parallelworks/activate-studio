@@ -939,3 +939,44 @@ func TestEntriesAreCompressed(t *testing.T) {
 		t.Fatalf("entry %q", got)
 	}
 }
+
+// Unchanged checks every document's entry on every sync, so it decodes no
+// more of a brotli entry than Update does: a byte, to tell an empty
+// downmark entry. An entry whose end is cut off shows how far each reads:
+// a pass keeps it, and so does Unchanged.
+func TestUnchangedDecodesNoMoreThanAPass(t *testing.T) {
+	ctx := context.Background()
+	kb, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kb, "a.docx")
+	put(t, src, docx(t, "Hello", "World"))
+	x := newX(t, Options{})
+	if r := x.Update(ctx, src, "a.docx", cache); r.Action != Written {
+		t.Fatalf("%+v", r)
+	}
+	f := CacheFile(cache, "a.docx")
+	text, err := cacheentry.Read(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := bytes.NewBuffer(text)
+	for v := uint64(1); long.Len() < 1<<20; v = v*6364136223846793005 + 1442695040888963407 {
+		fmt.Fprintf(long, " %x", v)
+	}
+	if err := cacheentry.Write(f, long.String()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(f + cacheentry.Br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(f+cacheentry.Br, st.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+	reused, same, err := x.Unchanged(ctx, PassOptions{KBRoot: kb, CacheRoot: cache})
+	if err != nil || !same || reused != 1 {
+		t.Errorf("Unchanged %d %v %v, want 1 true: it decoded past what a pass reads", reused, same, err)
+	}
+	if r := x.Update(ctx, src, "a.docx", cache); r.Action != Reused {
+		t.Errorf("a pass: %+v, want the entry reused", r)
+	}
+}

@@ -1,6 +1,6 @@
 import type { Stats } from 'node:fs'
 import fsp from 'node:fs/promises'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { brotliDecompressSync, constants as zlibConstants, gunzipSync } from 'node:zlib'
 
 /** Extract cache entries as the Go server keeps them: the entry named
  *  <rel>.txt holds its text brotli-compressed in <rel>.txt.br, or gzipped
@@ -57,10 +57,27 @@ export async function statEntry(file: string): Promise<{ mtimeMs: number; size: 
   }
 }
 
+/** The start of a brotli entry's text: at least n bytes of it, or all of
+ *  it when it is shorter. The decoder hands back text only when its input
+ *  runs out, and the Go server sizes the window to the entry, so given the
+ *  whole file it would decode all of it before the first byte: it is given
+ *  a growing part of the file instead, as the Go server's reader is
+ *  (cacheentry.go). */
+function brHead(b: Buffer, n: number): Buffer {
+  for (let k = 2048; ; k *= 4) {
+    const whole = k >= b.length
+    const out = brotliDecompressSync(whole ? b : b.subarray(0, k), {
+      finishFlush: whole ? zlibConstants.BROTLI_OPERATION_FINISH : zlibConstants.BROTLI_OPERATION_FLUSH,
+    })
+    if (whole || out.length >= n) return out
+  }
+}
+
 /** Up to n bytes from the start of the entry's text. */
 export async function entryHead(file: string, n: number): Promise<Buffer> {
   const f = await find(file)
   if (!f) throw missing(file)
+  if (f.form === BR) return brHead(await fsp.readFile(f.path), n).subarray(0, n)
   if (f.form !== '') return decode(f.form, await fsp.readFile(f.path)).subarray(0, n)
   const fh = await fsp.open(f.path, 'r')
   try {
