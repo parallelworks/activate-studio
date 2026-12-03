@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,12 @@ func (m *Module) toolsRoute(w http.ResponseWriter, r *http.Request) error {
 	eff := m.eff()
 	disabled := func(n string) bool { return slices.Contains(eff.DisabledTools, n) }
 	tools := []*jsonobj.Object{}
+	// The slash list is the person's (?mine=1); Settings lists them all.
+	without := r.URL.Query().Get("mine") == "1" && !m.pwCodeFor(r)
 	for _, t := range builtinSpecs {
+		if without && toolGroupOf(t.Name) == "agents" {
+			continue
+		}
 		o := reqbody.O("name", t.Name, "description", t.Description, "builtin", true, "enabled", !disabled(t.Name), "parameters", t.Parameters,
 			"implementation", "built-in (server/src/chat/tools.ts)")
 		if c, ok := toolCalls[t.Name]; ok {
@@ -59,7 +65,7 @@ func (m *Module) toolOptions(w http.ResponseWriter, r *http.Request) error {
 	}
 	options := m.readerToolOptions()
 	var own *string
-	if c := m.cred(r); c != nil && c.BaseURL == nil {
+	if c := m.platformCred(r); c != nil {
 		k := c.Key
 		own = &k
 	}
@@ -113,7 +119,8 @@ var goExecutors = map[string]func(m *Module, r *http.Request, args map[string]an
 // studioDocs are the documents studio_docs reads, by the name the model passes.
 var studioDocs = map[string]string{
 	"help": "HELP.md", "reference": "REFERENCE.md", "deploy": "DEPLOY.md", "architecture": "ARCHITECTURE.md", "customization": "CUSTOMIZATION.md", "libraries": "LIBRARIES.md",
-	"workflows": "WORKFLOWS.md", "agents": "AGENTS.md", "multi-user": "MULTI-USER.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
+	"workflows": "WORKFLOWS.md", "agents": "AGENTS.md", "multi-user": "MULTI-USER.md", "access-control": "ACCESS-CONTROL.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
+	"extdb-preview": "EXTDB-PREVIEW.md",
 }
 
 // toolError is a failure the tool reports as its result.
@@ -217,7 +224,19 @@ func (m *Module) toolStudioDocs(r *http.Request, args map[string]any, _ ToolCtx)
 	}
 	eff := m.eff()
 	md := helpdoc.Fill(string(b), eff.AppName, eff.KbLabel)
-	return &Outcome{Result: jsval.Slice(md, toolOutputCap), Summary: file + " (" + itoaInt(jsval.Len(md)) + " chars)"}, nil
+	req := helpdoc.Request{Section: argString(args, "section"), Find: argString(args, "find")}
+	if n, err := strconv.Atoi(argString(args, "part")); err == nil {
+		req.Part = n
+	}
+	summary := file
+	switch {
+	case strings.TrimSpace(req.Section) != "":
+		summary += ", " + strings.TrimSpace(req.Section)
+	case strings.TrimSpace(req.Find) != "":
+		summary += ", " + strings.TrimSpace(req.Find)
+	}
+	out := helpdoc.Read(md, req, toolOutputCap)
+	return &Outcome{Result: out, Summary: jsval.Slice(summary, 80) + " (" + itoaInt(jsval.Len(out)) + " chars)"}, nil
 }
 
 // nodeFSError is the message a failed fs call has in Node.
@@ -274,13 +293,15 @@ const customTimeout = 90 * time.Second
 const customMaxBuffer = 8 * 1024 * 1024
 
 // runCustomTool runs a configured command with the model's words as its
-// positional parameters, as execFile('bash', ['-lc', ...]) does.
+// positional parameters, as execFile('bash', ['-lc', ...]) does, in the
+// Studio's environment less its secrets (toolEnv).
 func (m *Module) runCustomTool(ctx context.Context, t customTool, args map[string]any) (*Outcome, error) {
 	extra := jsval.Slice(argString(args, "args"), 400)
 	argv := append([]string{"-lc", t.Command + ` "$@"`, t.Name}, splitToolArgs(extra)...)
 	ctx, cancel := context.WithTimeout(ctx, customTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", argv...)
+	cmd.Env = toolEnv(os.Environ())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &limitBuf{&stdout, customMaxBuffer}, &limitBuf{&stderr, customMaxBuffer}
 	if err := cmd.Run(); err != nil {

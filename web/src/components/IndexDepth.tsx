@@ -3,9 +3,10 @@ import { Field, Select, Slider, type SelectItem } from '@parallelworks/ui'
 import { api, type IndexDepth } from '../api'
 
 /**
- * How deep a library is indexed, as one scale of five stops, each adding to
+ * How deep a library is indexed, as one scale of six stops, each adding to
  * the one before: Names; Text, the words inside files; Text + OCR, text in
- * images and scanned pages; Meaning on documents; and Meaning on all files.
+ * images and scanned pages; Meaning on documents; Meaning on all files; and
+ * Meaning on whole files.
  * Each stop takes longer to index than the one before, search by meaning
  * most of all, and many folders (code, data, simulation output) need no
  * more than Text, so each library chooses. The main folder and a library
@@ -13,19 +14,27 @@ import { api, type IndexDepth } from '../api'
  * documents, which covers documents only.
  */
 
-export interface DepthStop { value: IndexDepth; label: string; help: string }
+export interface DepthStop { value: IndexDepth; label: string; help: string; line: string }
 
 export const DEPTHS: DepthStop[] = [
   { value: 'names', label: 'Names',
+    line: 'Search finds names. Nothing is read inside files.',
     help: 'Names, sizes, dates and owners of every file and folder. Search finds names; nothing is read from inside the files. The fastest.' },
   { value: 'text', label: 'Text',
+    line: 'Search finds names and the words in files.',
     help: 'Adds the words inside files: text, code, PDFs and Office documents. Search finds names and words.' },
   { value: 'ocr', label: 'Text + OCR',
+    line: 'Adds the text in images and scanned pages.',
     help: 'Adds text in images and scanned PDF pages, read by tesseract, and image descriptions where AI features make them.' },
   { value: 'meaning-documents', label: 'Meaning on documents',
+    line: 'Adds search by meaning over documents and images.',
     help: 'Adds search by meaning: a plain question also finds passages that say it in other words. Covers the first few passages of PDF, Office, text, Markdown and image files.' },
   { value: 'meaning-full', label: 'Meaning on all files',
+    line: 'Adds search by meaning over every file with text.',
     help: 'Search by meaning covers up to twelve passages of every file with text, code and data included. Indexing takes about three times as long as Meaning on documents.' },
+  { value: 'meaning-whole', label: 'Meaning on whole files',
+    line: 'Search by meaning reaches every passage of long files. The slowest.',
+    help: 'Search by meaning covers every passage of every file with text, not only the first twelve, so a question finds a passage deep in a long paper. Indexing takes longer the longer the files are: for a folder of papers, about five times as long as Meaning on all files.' },
 ]
 
 /** The stop a library built on this computer starts at. */
@@ -44,16 +53,18 @@ export const MEANING_LAST = 'Search by meaning is the slowest part of indexing, 
 export const meaningLastNote = (depth: IndexDepth) => (depth.startsWith('meaning') ? MEANING_LAST : null)
 /** Under a Meaning stop in the form that builds a library on another
  *  system: what the first build sends there, and the order the phases run in. */
-export const REMOTE_MEANING = 'Search by meaning there uses the Studio\'s embedding model. The first build on a remote computer sends the model and its packages for the Python there (about 70 MB, kept in ~/.activate-studio/embed), and the connection test says whether it can. It runs last: names and words are searchable first.'
+export const REMOTE_MEANING = 'Search by meaning there uses the Studio\'s embedding model. The first build on a remote computer sends the model and its packages for the Python there (about 70 MB, kept in ~/.activate-studio/embed), and the check says whether it can. It runs last: names and words are searchable first.'
 export const remoteMeaningNote = (depth: IndexDepth) => (depth.startsWith('meaning') ? REMOTE_MEANING : null)
 
 const stopOf = (depth: IndexDepth) => Math.max(0, DEPTHS.findIndex(d => d.value === depth))
 export const depthLabel = (depth: IndexDepth) => DEPTHS[stopOf(depth)].label
+/** What a stop adds, in a line. */
+export const depthHelp = (depth: IndexDepth) => DEPTHS[stopOf(depth)].line
 /** Whether a depth goes further than another. */
 export const deeper = (depth: IndexDepth, than: IndexDepth) => stopOf(depth) > stopOf(than)
 
 /** Whether a depth reads images and scans, where tesseract is installed. */
-const readsImages = (depth: IndexDepth) => stopOf(depth) >= stopOf('ocr')
+export const readsImages = (depth: IndexDepth) => stopOf(depth) >= stopOf('ocr')
 
 /**
  * The scale, notched at the stops between its ends and each stop named

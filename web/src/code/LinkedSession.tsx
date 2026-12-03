@@ -3,6 +3,8 @@ import { Button, statusTextClass, toast } from '@parallelworks/ui'
 import { ApprovalBlock, NoticeCard } from '@parallelworks/ui/ai'
 import { useTranslations } from 'use-intl'
 import type { PageSession } from './api'
+import { MachineLabel } from '../components/MachineLabel'
+import { assistantLabel } from './openInStudio'
 import { SessionMark } from './parts'
 
 /** Work a chat delegated to pw code: the session, the library folder it
@@ -21,8 +23,8 @@ const DELEGATED_STATE: Record<Delegated['state'], string> = {
 const fileHref = (rel: string) => `#open=file:${encodeURIComponent(rel).replace(/%2F/gi, '/')}`
 
 /**
- * The session a link to the Code page names (from Fleet, Agents, the
- * status panel or a chat's note): its state, what it waits on, answered in
+ * A session the Code page cannot show in its pane (its machine is one this
+ * Studio does not reach for the person, say): its state, what it waits on, answered in
  * place, the work a chat delegated to it, and the ways to open it.
  */
 export function LinkedSession({ session, machine, missing, delegated, why, inChat, url, onAnswer, onOpen, onClose }: {
@@ -36,7 +38,8 @@ export function LinkedSession({ session, machine, missing, delegated, why, inCha
   inChat: boolean
   url: string
   onAnswer: PwCodeStartScreen['answer']
-  onOpen: () => void
+  /** Unset where the Studio shows no Assistant. */
+  onOpen?: () => void
   onClose: () => void
 }) {
   const t = useTranslations('agents')
@@ -60,7 +63,7 @@ export function LinkedSession({ session, machine, missing, delegated, why, inCha
         <SessionMark session={session} machine={machine} size="row" />
         <strong className="code-linked-title">{sessionLabel(session, t)}</strong>
         <span className={statusTextClass(tone)}>{stateText}</span>
-        {machine && <span className="code-mono muted">{machine.name}</span>}
+        {machine && <MachineLabel machine={machine} className="code-mono muted" />}
       </div>
       {session.workspace && <div className="code-mono muted code-linked-path">{session.workspace}</div>}
       {delegated && <DelegatedNote d={delegated} />}
@@ -69,7 +72,7 @@ export function LinkedSession({ session, machine, missing, delegated, why, inCha
       ))}
       {inSession !== null && <p className="muted">{inSession}</p>}
       <div className="code-linked-actions">
-        <Button variant="primary" size="sm" onClick={onOpen} disabled={!!why} title={why || undefined}>{inChat ? 'Open its Studio chat' : 'Continue in Studio'}</Button>
+        {onOpen && <Button variant="primary" size="sm" onClick={onOpen} disabled={!!why} title={why || undefined}>{assistantLabel(inChat)}</Button>}
         {url && <Button variant="secondary" size="sm" href={url} target="_blank" rel="noopener noreferrer">Open in ACTIVATE</Button>}
       </div>
       {why && <p className="muted code-linked-why">{why}</p>}
@@ -77,7 +80,7 @@ export function LinkedSession({ session, machine, missing, delegated, why, inCha
   )
 }
 
-function DelegatedNote({ d }: { d: Delegated }) {
+export function DelegatedNote({ d }: { d: Delegated }) {
   return (
     <section className="code-delegated" aria-label="Delegated work">
       <p>

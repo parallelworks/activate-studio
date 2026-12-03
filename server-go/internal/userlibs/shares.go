@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +21,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
 // Folder sharing (docs/MULTI-USER.md, Folder sharing): the owner of a space
@@ -51,6 +55,9 @@ type Share struct {
 	// Opened is the folders above Folder the share opened for passing
 	// through, which a revoke closes again where no other share needs them.
 	Opened []string `json:"opened,omitempty"`
+	// Left is the recipients who removed the library they made from it, who
+	// are not told of it again.
+	Left []string `json:"left,omitempty"`
 }
 
 // Adopter is a recipient's library made from a share.
@@ -64,7 +71,14 @@ func (s Share) who() string { return s.Kind + ":" + s.Name }
 // shareStore guards INDEX_BASE/shares.json.
 type shareStore struct {
 	sharesMu sync.Mutex
-	idents   map[string]clusterIdent
+	// The registry as last read, for the listings (cachedShares).
+	sharesCacheMu    sync.Mutex
+	sharesCache      []Share
+	sharesCacheStamp string
+	idents           map[string]clusterIdent
+	looks            map[string]*shareLook
+	// shareNames is each cluster's names to share with (sharenames.go).
+	shareNames shareNameCache
 }
 
 type clusterIdent struct {
@@ -139,19 +153,30 @@ func newShareID() string {
 
 // shareSh applies ($1 apply) or takes back ($1 revoke) a share, as the
 // owner: $2 the folder, $3 user, group or everyone, $4 the account or
-// group, $5 r or w, $6 the space's folder. An apply prints opened=<folder>
+// group, $5 r or w, $6 the space's folder. With $7 1, an apply is refused
+// where another account could change that folder or move it (LooseSh, with
+// $8 the grants its owner made). An apply prints opened=<folder>
 // for each folder above the shared one that it opened for passing through,
 // which had no entry for the recipient before. A revoke reads, on standard
 // input, one per line, the folders above it to close again: those the
 // share opened that no other share to the same recipient needs.
 const shareSh = `set -f
-op=$1 f=$2 kind=$3 name=$4 perm=$5 root=$6
+op=$1 f=$2 kind=$3 name=$4 perm=$5 root=$6 LOOSE_OK=$8
 uid=$(id -u)
 fail() { printf '%s\n' "$2" >&2; exit "$1"; }
+` + transfers.LooseSh + `
 [ -d "$f" ] && [ ! -L "$f" ] || fail 4 "$f is not a folder."
 F=$(cd -P -- "$f" 2>/dev/null && pwd -P) || fail 4 "$f cannot be opened."
 R=$(cd -P -- "$root" 2>/dev/null && pwd -P) || fail 4 "$root cannot be opened."
 case "$F/" in "${R%/}"/*) ;; *) fail 6 "$f is not in your library.";; esac
+if [ "$7" = 1 ] && [ "$op" = apply ]; then
+  w=$(looseway "$R"); [ -n "$w" ] || w=$(looseroute "$root")
+  case "${w%% *}" in
+  '') ;;
+  owner) fail 13 "${w#* } belongs to another account, which could change what a share opens." ;;
+  *) fail 13 "Another account can write in ${w#* }, and could change what a share opens. Close it to other accounts, then share." ;;
+  esac
+fi
 [ "$(stat -c %u -- "$F")" = "$uid" ] || fail 7 "$F belongs to another account, so it cannot be shared from here."
 case "$kind" in
 user) id -u -- "$name" >/dev/null 2>&1 || fail 8 "There is no account $name there."; who=u:$name; long=user:$name ;;
@@ -270,6 +295,62 @@ func (s Share) json(adopted string) *jsonv.Object {
 	return o
 }
 
+// named is s with its library's name as its owner names it now, which a
+// rename since it was shared changed (internal/libraries names.go).
+func (m *Module) named(s Share) Share {
+	if m.eng != nil && m.eng.Reg != nil {
+		if n := m.eng.Reg.OwnName(s.Owner, s.Space); n != "" {
+			s.SpaceLabel = n
+		}
+	}
+	return s
+}
+
+// userLabel is the name a library of owner's is shown by to them.
+func (m *Module) userLabel(owner string, d *libraries.UserDef) string {
+	if m.eng != nil && m.eng.Reg != nil {
+		return m.eng.Reg.UserLabel(owner, d)
+	}
+	return d.ShownLabel(m.Users.AuthEnabled)
+}
+
+// shareSource is where a folder shared with someone comes from, for the
+// name its owner gives it (libraries.Registry.SetShareSource).
+func (m *Module) shareSource(id string) (owner, space, rel, account string, ok bool) {
+	for _, s := range m.cachedShares() {
+		if s.ID == id {
+			return s.Owner, s.Space, s.Rel, s.OwnerAccount, true
+		}
+	}
+	return "", "", "", "", false
+}
+
+// sharedOut: owner shared all of their library id with someone.
+func (m *Module) sharedOut(owner, id string) bool {
+	for _, s := range m.cachedShares() {
+		if s.Owner == owner && s.Space == id && s.Rel == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// cachedShares is the registry, read again when the file changes: the
+// libraries are listed on most requests.
+func (m *Module) cachedShares() []Share {
+	st, err := os.Stat(m.sharesFile())
+	if err != nil {
+		return nil
+	}
+	stamp := fmt.Sprintf("%d:%d", st.Size(), st.ModTime().UnixNano())
+	m.sharesCacheMu.Lock()
+	defer m.sharesCacheMu.Unlock()
+	if stamp != m.sharesCacheStamp {
+		m.sharesCache, m.sharesCacheStamp = m.loadShares(), stamp
+	}
+	return m.sharesCache
+}
+
 // spaceRoot is the folder of a space or shared library.
 func spaceRoot(d *libraries.UserDef) string {
 	if d.SourceRoot != nil && *d.SourceRoot != "" {
@@ -288,7 +369,7 @@ func (m *Module) ownSpace(ctx context.Context, w who, id string) (string, string
 		return "", "", nil, apierr.New(401, "Sign in to share.")
 	}
 	d := find(m.load(owner), id)
-	if d == nil || d.Space == nil {
+	if d == nil || d.Shareable() == nil {
 		return "", "", nil, apierr.New(404, "no such space")
 	}
 	// A space over plain ssh is on a Studio one person uses, with nobody
@@ -300,7 +381,7 @@ func (m *Module) ownSpace(ctx context.Context, w who, id string) (string, string
 	if key == "" {
 		return "", "", nil, apierr.New(409, "Sign the pw CLI in under Settings, Accounts, so the Studio can share as you.")
 	}
-	if err := m.sameAccount(ctx, d.Site, key, d.Space.UID); err != nil {
+	if err := m.sameAccount(ctx, d.Site, key, d.Shareable().UID); err != nil {
 		return "", "", nil, err
 	}
 	return owner, key, d, nil
@@ -310,27 +391,74 @@ func (m *Module) ownSpace(ctx context.Context, w who, id string) (string, string
 func (m *Module) listShares(w who, id string) (*jsonv.Object, error) {
 	owner := w.owner()
 	d := find(m.load(owner), id)
-	if owner == "" || d == nil || d.Space == nil {
+	if owner == "" || d == nil || d.Shareable() == nil {
 		return nil, apierr.New(404, "no such space")
 	}
 	list := []any{}
 	for _, s := range m.loadShares() {
 		if s.Owner == owner && s.Space == id {
-			list = append(list, s.json(""))
+			list = append(list, m.named(s).json(""))
 		}
 	}
-	return jsonv.NewObject("shares", list, "acl", d.Space.ACL, "fs", d.Space.FS, "account", d.Space.Account), nil
+	return jsonv.NewObject("shares", list, "acl", d.Shareable().ACL, "fs", d.Shareable().FS, "account", d.Shareable().Account), nil
 }
 
-// runShare runs shareSh; close is a revoke's folders to close again. It
-// returns the folders an apply opened.
+// shareToolSh runs the write helper $1, whose options are $2 (a line
+// each), to apply or take back a share, as shareSh does: $3 share or
+// unshare, $4 the library's folder, $5 the folder in it, $6 user, group or
+// everyone, $7 the account or group, $8 r or w, $9 1 where another account
+// can write in the folder. It turns the names into numbers, which a
+// program built without the system's libraries cannot.
+const shareToolSh = `set -f
+h=$1; opts=$2; op=$3; root=$4; rel=$5; kind=$6; name=$7; perm=$8; loose=$9
+fail() { printf '%s\n' "$2" >&2; exit "$1"; }
+[ -x "$h" ] || exit 40
+id=; groups=
+case "$kind" in
+user) id=$(id -u -- "$name" 2>/dev/null) || fail 8 "There is no account $name there."; groups=$(id -G -- "$name" 2>/dev/null) ;;
+group) id=$(getent group -- "$name" 2>/dev/null | cut -d: -f3); [ -n "$id" ] || fail 8 "There is no group $name there."
+  id -Gn | tr ' ' '\n' | grep -qxF -- "$name" || fail 9 "You are not in the group $name, so you cannot share with it." ;;
+esac
+IFS='
+'
+exec "$h" $opts - "$op" "$root" "$kind" "$id" "$name" "$perm" "$rel" "$groups" "$loose"`
+
+// runShare sets or takes back a share, through the write helper where it
+// runs (shareToolSh), else with shareSh; close is a revoke's folders to
+// close again. It returns the folders an apply opened.
 func (m *Module) runShare(ctx context.Context, site, key string, s Share, op string, close []string) ([]string, error) {
 	perm := "r"
 	if s.Access == "write" {
 		perm = "w"
 	}
 	input := strings.NewReader(strings.Join(append(close, ""), "\n"))
-	r, err := m.Pool.RunOnce(ctx, site, key, []string{"bash", "-c", shareSh, "_", op, s.Folder, s.Kind, s.Name, perm, s.Root}, 30*time.Minute, input)
+	run := func() (remote.Result, writehelper.Tool, error) {
+		input.Seek(0, io.SeekStart)
+		argv := []string{"bash", "-c", shareSh, "_", op, s.Folder, s.Kind, s.Name, perm, s.Root, "1", grantsLine(m.writeShares(s.Owner, s.Space))}
+		var t writehelper.Tool
+		if d := find(m.load(s.Owner), s.Space); d != nil {
+			if t = m.writeTool(ctx, s.Owner, d, site, key); t.Path != "" {
+				cmd, loose, opts := "share", "", ""
+				if op == "revoke" {
+					cmd = "unshare"
+				}
+				if d.Loose != nil {
+					loose = "1"
+				}
+				if t.Pin != "" {
+					opts = "--pin=" + t.Pin
+				}
+				argv = []string{"bash", "-c", shareToolSh, "_", t.Path, opts, cmd, s.Root, s.Rel, s.Kind, s.Name, perm, loose}
+			}
+		}
+		r, err := m.Pool.RunOnce(ctx, site, key, argv, 30*time.Minute, input)
+		return r, t, err
+	}
+	r, t, err := run()
+	if err == nil && t.Path != "" && (r.Code == transfers.ToolGone || r.Code == writehelper.ExitMoved) {
+		t.Missing()
+		r, _, err = run()
+	}
 	if err != nil {
 		return nil, m.sessionErr(remote.ShortName(site), key, err)
 	}
@@ -385,16 +513,16 @@ func (m *Module) noteOpened(id string, opened []string) {
 	})
 }
 
-// addShare grants a share, or changes the access of one already there.
-func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object) (*jsonv.Object, error) {
-	owner, key, d, err := m.ownSpace(ctx, w, id)
-	if err != nil {
-		return nil, err
-	}
-	rel, err := shareRel(field(b, "path"))
-	if err != nil {
-		return nil, err
-	}
+// shareAsk is a share as it is asked for.
+type shareAsk struct{ kind, name, access string }
+
+func (s *shareAsk) object() *jsonv.Object {
+	return jsonv.NewObject("path", "", "kind", s.kind, "name", s.name, "access", s.access)
+}
+
+// shareRequest reads whom a share is for and what it lets them do, and
+// refuses one the folder's file system or owner cannot give.
+func shareRequest(b *jsonv.Object, info libraries.SpaceInfo) (*shareAsk, error) {
 	kind, name, access := str(field(b, "kind")), strings.TrimSpace(str(field(b, "name"))), str(field(b, "access"))
 	if access == "" {
 		access = "read"
@@ -408,20 +536,54 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 		return nil, apierr.New(400, "Every account can be given read only. Share with a person or a group to let them write.")
 	case kind != "everyone" && !accountRe.MatchString(name):
 		return nil, apierr.New(400, "name: an account or group on the cluster")
-	case kind == "user" && name == d.Space.Account:
+	case kind == "user" && name == info.Account:
 		return nil, apierr.New(400, "That is your own account.")
-	case kind != "everyone" && !d.Space.ACL:
-		return nil, apierr.New(409, "Sharing with one person or group needs POSIX ACLs, which this file system (%s) does not take. You can share the folder with every account instead.", d.Space.FS)
+	case kind != "everyone" && !info.ACL:
+		return nil, apierr.New(409, "Sharing with one person or group needs POSIX ACLs, which this file system (%s) does not take. You can share the folder with every account instead.", info.FS)
 	}
 	if kind == "everyone" {
 		name = ""
 	}
+	return &shareAsk{kind, name, access}, nil
+}
+
+// writeShares is who a library of owner's is shared with for writing, as
+// ACL entries name them.
+func (m *Module) writeShares(owner, id string) []string {
+	var out []string
+	for _, s := range m.loadShares() {
+		if s.Owner == owner && s.Space == id && s.Access == "write" && s.Kind != "everyone" {
+			out = append(out, s.who())
+		}
+	}
+	return out
+}
+
+// addShare grants a share, or changes the access of one already there.
+func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object) (*jsonv.Object, error) {
+	owner, key, d, err := m.ownSpace(ctx, w, id)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := shareRel(field(b, "path"))
+	if err != nil {
+		return nil, err
+	}
+	if d.ReadOnly != nil {
+		return nil, apierr.New(409, "%s", *d.ReadOnly)
+	}
+	info := *d.Shareable()
+	ask, err := shareRequest(b, info)
+	if err != nil {
+		return nil, err
+	}
+	kind, name, access := ask.kind, ask.name, ask.access
 	root := spaceRoot(d)
 	folder := root
 	if rel != "" {
 		folder = strings.TrimRight(root, "/") + "/" + rel
 	}
-	s := Share{ID: newShareID(), Owner: owner, OwnerAccount: d.Space.Account, Space: id, SpaceLabel: d.ShownLabel(m.Users.AuthEnabled), Site: d.Site,
+	s := Share{ID: newShareID(), Owner: owner, OwnerAccount: info.Account, Space: id, SpaceLabel: d.ShownLabel(m.Users.AuthEnabled), Site: d.Site,
 		Root: root, Folder: folder, Rel: rel, Kind: kind, Name: name, Access: access, CreatedAt: isoNow()}
 	var was *Share
 	for _, x := range m.loadShares() {
@@ -442,7 +604,7 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 	}
 	s.Opened = opened
 	if was != nil {
-		s.ID, s.CreatedAt, s.Adopters, s.Opened = was.ID, was.CreatedAt, was.Adopters, union(was.Opened, opened)
+		s.ID, s.CreatedAt, s.Adopters, s.Left, s.Opened = was.ID, was.CreatedAt, was.Adopters, was.Left, union(was.Opened, opened)
 	}
 	err = m.modifyShares(func(list []Share) ([]Share, error) {
 		out := []Share{}
@@ -466,7 +628,7 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 			})
 		}
 	}
-	return s.json(""), nil
+	return m.named(s).json(""), nil
 }
 
 // keepFor is what other shares to the same recipient by the same owner
@@ -692,7 +854,7 @@ func (m *Module) sharedWithMe(ctx context.Context, w who) (*jsonv.Object, error)
 				adopted = a.Library
 			}
 		}
-		list = append(list, s.json(adopted))
+		list = append(list, m.named(s).json(adopted))
 	}
 	return jsonv.NewObject("shares", list, "account", account, "unreached", unreached), nil
 }
@@ -749,7 +911,7 @@ func (m *Module) addShared(ctx context.Context, w who, shareID string, b *jsonv.
 	bin := f.GufiBin
 	r := &buildReq{owner: owner,
 		host: probeHost{Site: site, Key: key, Name: remote.ShortName(site), Reached: remote.ShortName(site),
-			Advice: func(msg string) string { return pwAdvice(msg, site) }},
+			Advice: m.pwAdviceFor(site, key)},
 		conn: buildConn{SSHOptions: []string{}, Site: site},
 		spec: buildSpec{SourceRoot: f.Real, GufiBin: &bin}}
 	label := s.SpaceLabel
@@ -776,7 +938,8 @@ func (m *Module) addShared(ctx context.Context, w who, shareID string, b *jsonv.
 // checkShared is the check for a shared folder: the person can open it,
 // and GUFI can run as them.
 func (m *Module) checkShared(ctx context.Context, site, key, folder, from string) (*spaceFound, error) {
-	f, err := m.checkSpace(ctx, site, key, folder, false)
+	f, err := m.checkSpace(ctx, probeHost{Site: site, Key: key, Name: remote.ShortName(site), Reached: remote.ShortName(site),
+		Advice: m.pwAdviceFor(site, key)}, spaceAsk{folder: folder})
 	if err != nil {
 		return nil, err
 	}
@@ -803,7 +966,7 @@ func (m *Module) sharesChanged(owner string, d *libraries.UserDef) {
 	type lib struct{ owner, id string }
 	var todo []lib
 	for _, s := range m.loadShares() {
-		mine := d.Space != nil && s.Owner == owner && s.Space == d.ID
+		mine := d.Shareable() != nil && s.Owner == owner && s.Space == d.ID
 		fromIt := d.Shared != nil && s.ID == d.Shared.ShareID
 		if !mine && !fromIt {
 			continue
@@ -839,6 +1002,7 @@ func (m *Module) forgetAdopted(owner string, d *libraries.UserDef) {
 				}
 			}
 			list[i].Adopters = keep
+			list[i].Left = union(list[i].Left, []string{owner})
 		}
 		return list, nil
 	})

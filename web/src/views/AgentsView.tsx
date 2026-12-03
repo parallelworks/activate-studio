@@ -7,16 +7,18 @@ import {
 import { LogViewer } from '@parallelworks/ui/logviewer'
 import { PersonaIcon } from '../components/PersonaIcon'
 import { ApplyToFolder, changeFolder, type AgentFolder } from '../components/ApplyToFolder'
+import { useWatch } from '../live'
 import { FleetPage, topicVariant } from './FleetPage'
 import { libraryNames } from '../libraryNames'
-import { useAppConfig } from '../config'
+import { hasActivate, sectionAllowed, useAppConfig } from '../config'
+import { MachineLabel } from '../components/MachineLabel'
 
 /**
  * Agent instructions and skills: the markdown files that shape how agents
  * work, in one place a user can find. Instructions (persona files) are
  * applied to folders, where the Studio writes them into AGENTS.md for pw
- * code, and set a Studio chat's stance; skills are applied the same way
- * and loaded by the Studio assistant mid-conversation.
+ * code, and set a chat's stance; skills are applied the same way
+ * and loaded by the Studio mid-conversation.
  *
  * They are separated here because they do different jobs and the
  * difference decides which one somebody should write. A persona is a
@@ -71,7 +73,7 @@ function TakeOffLabel({ off }: { off: boolean }) {
   )
 }
 
-export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
+export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen: (path: string) => void }) {
   const cfg = useAppConfig()
   const [personas, setPersonas] = useState<Persona[]>([])
   const [skills, setSkills] = useState<Skill[]>([])
@@ -108,15 +110,17 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
   // Workflow runs the assistant launched, followed by the server across
   // restarts; listed here so long-running work has a place to be seen.
   const [runs, setRuns] = useState<PlatformRun[]>([])
-  useEffect(() => {
-    let stop = false
-    const tick = () => fetch('/api/runs').then(r => r.json()).then(d => { if (!stop) setRuns(d.runs ?? []) }).catch(() => {})
-    tick()
-    const t = setInterval(tick, 15_000)
-    return () => { stop = true; clearInterval(t) }
-  }, [])
-  const [page, setPageState] = useState<'fleet' | 'tasks' | 'library'>(() =>
+  useWatch<{ runs?: PlatformRun[] }>('/api/runs', 15_000, active, d => setRuns(d.runs ?? []))
+  const [picked, setPageState] = useState<'fleet' | 'tasks' | 'library'>(() =>
     (localStorage.getItem('ade-agents-page') as 'fleet' | 'tasks' | 'library') || 'fleet')
+  // Standing agents are pw code sessions: without ACTIVATE the tab shows only
+  // where there are some, to read or retire.
+  const without = cfg.loaded && !hasActivate(cfg)
+  const [standing, setStanding] = useState(0)
+  useWatch<{ agents?: unknown[] }>('/api/fleet', 15_000, active && without, d => setStanding(d.agents?.length ?? 0), () => setStanding(0))
+  const fleetShown = !without || standing > 0
+  const page = picked === 'fleet' && !fleetShown ? 'library' : picked
+  const codeShown = sectionAllowed('code', cfg)
   const setPage = (v: 'fleet' | 'tasks' | 'library') => { setPageState(v); localStorage.setItem('ade-agents-page', v) }
   useEffect(() => {
     // #view=agents:fleet opens the standing agents; any other section is a
@@ -233,7 +237,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
       if (!res.ok) throw new Error(d.error ?? `${res.status}`)
       toast.success(kind === 'persona'
         ? `Saved ${d.name}. Apply it to a folder again to bring a folder's AGENTS.md up to date.`
-        : `Saved ${d.name}. It is available in chat now.`)
+        : `Saved ${d.name}. It is available in Assistant now.`)
       setName(''); setDescription(''); setBody(''); setIcon(''); setEditing(null)
       await load()
     } catch (e) {
@@ -284,7 +288,6 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
   const fmtTokens = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
   // Where the agents run. Shown once in the task header when they share a
   // machine, and on each row only when they are spread across machines.
-  const hostLabel = (h: string) => h.split('/').pop() || h
   const hosts = new Set((detail?.agents ?? []).map(a => a.host).filter((h): h is string => !!h))
   const sharedHost = hosts.size === 1 ? [...hosts][0] : null
 
@@ -292,19 +295,19 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
     <div className="overview-view agents-view">
       <div className="card ov-head">
         <Tabs label="Agents" className="agents-tabs" value={page} onValueChange={setPage} items={[
-          { value: 'fleet', label: 'Fleet' },
+          ...(fleetShown ? [{ value: 'fleet' as const, label: 'Fleet' }] : []),
           { value: 'tasks', label: 'Earlier tasks' },
           { value: 'library', label: 'Instructions and skills' },
         ]} />
       </div>
 
-      {page === 'fleet' && <FleetPage personas={personas} onOpenTask={id => { setOpenTask(id); setPage('tasks') }} />}
+      {page === 'fleet' && <FleetPage active={active} personas={personas} onOpenTask={id => { setOpenTask(id); setPage('tasks') }} />}
 
       {page === 'tasks' && (
         <section className="card task-board-card">
           <Callout tone="info" size="sm" className="task-moved">
             Work you delegate now goes to pw code: one session in a library folder, with the agent instructions you choose
-            in its <code>AGENTS.md</code>. Find it on the <a href="#view=code">Code page</a> under <b>Delegated</b>. This page
+            in its <code>AGENTS.md</code>. {codeShown && <>Find it on the <a href="#view=code">Code page</a> under <b>Delegated</b>. </>}This page
             keeps the tasks of the earlier task engine to read: their agents, board and output, with their results in the
             library under <code>tasks/</code>.
           </Callout>
@@ -323,7 +326,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
                     <StatusDot {...taskOutcome(mi).look} />
                     <span className="task-card-state">{taskOutcome(mi).label}</span>
                     {(mi as { execution?: string }).execution === 'campaign' && (
-                      <StatusBadge>campaign · {((mi as { resource?: string }).resource ?? '').split('/').pop() || '?'}</StatusBadge>
+                      <StatusBadge>campaign · {(mi as { resource?: string }).resource ? <MachineLabel machine={{ name: (mi as { resource?: string }).resource }} /> : '?'}</StatusBadge>
                     )}
                     {mi.runtime === 'session' && <StatusBadge>pw code sessions</StatusBadge>}
                   </div>
@@ -344,7 +347,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
                 <div key={r.slug} className="run-row">
                   <StatusDot {...statusLook(r.state)} />
                   <span className="run-slug">{r.slug}</span>
-                  <span className="muted run-meta">{r.workflow}{r.resource ? ` on ${r.resource.replace(/^pw:\/\/[^/]+\//, '')}` : ''} · {r.state}{r.endedAt ? '' : ' · since ' + new Date(r.launchedAt).toLocaleTimeString()}</span>
+                  <span className="muted run-meta">{r.workflow}{r.resource ? <> on <MachineLabel machine={{ name: r.resource }} /></> : ''} · {r.state}{r.endedAt ? '' : ' · since ' + new Date(r.launchedAt).toLocaleTimeString()}</span>
                   {r.conversationId && <a href={`#chat=${r.conversationId}`}>chat</a>}
                 </div>
               ))}
@@ -356,7 +359,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
                 <StatusDot {...(() => { const row = taskRuns.find(t => t.id === detail.id); return row ? taskOutcome(row).look : statusLook(detail.state) })()} />
                 <span className="task-detail-title">
                   <span className="task-detail-objective">{detail.objective}</span>
-                  {sharedHost && <span className="tree-host" title={`Every agent in this task runs on ${sharedHost}`}>on {hostLabel(sharedHost)}</span>}
+                  {sharedHost && <span className="tree-host" title={`Every agent in this task runs on ${sharedHost}`}>on <MachineLabel machine={{ name: sharedHost }} /></span>}
                 </span>
                 <a className="task-results-link" href={`#open=file:tasks/${detail.id}`} onClick={e => { e.preventDefault(); onOpen(`tasks/${detail.id}`) }}>results in the library</a>
               </div>
@@ -371,7 +374,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
                         {a.depth > 0 && <span className="tree-elbow" style={{ left: `${a.depth * 20 - 8}px` }} />}
                         <StatusDot {...statusLook(a.state)} />
                         <span className="tree-name">{a.name}</span>
-                        {a.host && !sharedHost && <span className="tree-host" title={`Runs on ${a.host}`}>{hostLabel(a.host)}</span>}
+                        {a.host && !sharedHost && <span className="tree-host" title={`Runs on ${a.host}`}><MachineLabel machine={{ name: a.host }} /></span>}
                         <span className="tree-note muted">{a.note && a.state === 'canceled' ? a.note : a.state}{a.usage?.total ? ` · ${fmtTokens(a.usage.total)} tok${a.usage.cost != null ? ` · $${a.usage.cost.toFixed(2)}` : ''}` : ''}</span>
                         {a.resultPath && (
                           <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); onOpen(a.resultPath!) }}>result</Button>
@@ -385,8 +388,8 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
                           )}
                           {a.sessionId && (
                             <p className="muted">
-                              pw code session <code>{a.sessionId}</code>{a.host ? <> on <code>{hostLabel(a.host)}</code></> : null}; it may
-                              still be on the <a href={`#view=code?session=${encodeURIComponent(a.sessionId)}`}>Code page</a>.
+                              pw code session <code>{a.sessionId}</code>{a.host ? <> on <MachineLabel machine={{ name: a.host }} /></> : null}{codeShown && <>; it may
+                              still be on the <a href={`#view=code?session=${encodeURIComponent(a.sessionId)}`}>Code page</a></>}.
                             </p>
                           )}
                           {a.usage?.total ? <p className="muted">tokens: {fmtTokens(a.usage.input)} in, {fmtTokens(a.usage.output)} out, {fmtTokens(a.usage.total)} total{a.usage.cost != null ? `, $${a.usage.cost.toFixed(3)}` : ''}</p> : null}
@@ -432,7 +435,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
           <p className="muted view-sub">
             How an agent should work, written once and applied to the folders agents work in. <b>Apply to a folder</b> writes them
             into the folder's <code>AGENTS.md</code>, which pw code reads in every session there; your own text in that file stays as it is.
-            In Chat, the <b>Persona</b> button chooses one for a conversation: the Studio assistant takes it as its stance, and a pw code
+            In Assistant, the <b>Persona</b> button chooses one for a conversation: the Studio takes it as its stance, and a pw code
             chat works in <code>agents/&lt;name&gt;</code> with it in that folder's <code>AGENTS.md</code>. They are stored
             in the knowledge base{dir ? <> at <code>{dir}</code></> : null}, browsable under <code>.agents</code> in the Library, and labeled <code>agent-persona</code>.
           </p>
@@ -469,7 +472,7 @@ export function AgentsView({ onOpen }: { onOpen: (path: string) => void }) {
         <section className="card ov-list">
           <h3>Skills ({shownSkills.length}{filter ? ` of ${skills.length}` : ''})</h3>
           <p className="muted view-sub">
-            Task instructions loaded when the work matches the description. The Studio assistant loads them mid-conversation:
+            Task instructions loaded when the work matches the description. The Studio loads them mid-conversation:
             ask for the work, or name the skill. <b>Apply to a folder</b> also writes one to <code>.agents/skills</code> there for pw code,
             which uses a folder's skills once you have opened that folder in pw code and approved it. Write the
             description so it can tell when the skill applies.

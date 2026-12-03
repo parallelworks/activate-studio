@@ -122,7 +122,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 		}
 		content := msg.Text()
 		if i == last && strings.HasPrefix(jsTrim(content), "/") {
-			text, listing := m.expandSlashCommand(content)
+			text, listing := m.expandSlashCommand(r, content)
 			if listing != nil {
 				out.Listing = listing
 			} else if text != "" {
@@ -226,6 +226,9 @@ func offered(n string, platform, changesOK, localAgents bool) bool {
 	if !platform && needsPlatform(n) {
 		return false
 	}
+	if n == launchMonitorTool {
+		return changesOK
+	}
 	if !isPlatformTool(n) {
 		return true
 	}
@@ -300,6 +303,9 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 	username := ""
 	if account != nil {
 		username = account.Username
+	}
+	if isKBAsksFirst(name) {
+		args = m.mainPathsIn(r, args)
 	}
 	obj, canonical, problem := prepareArgs(name, args, username)
 	if problem == "" && isKBAsksFirst(name) {

@@ -364,8 +364,12 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	afterChange := false
 	messages := st.messages
 	push := func(ms ...llm.Message) { *messages = append(*messages, ms...) }
+	rowsAsked, rowsFile := 0, ""
+	if st.lastUser != nil {
+		rowsAsked, rowsFile = rowCap(st.lastUser.Text())
+	}
 	toolCtx := func() ToolCtx {
-		return ToolCtx{LabelScope: st.labelScope, Library: st.library, UserKey: st.pwToolKey, Model: strOrNil(model), ConversationID: strOrNil(st.convID), UserID: strOrNil(userID(r))}
+		return ToolCtx{LabelScope: st.labelScope, Library: st.library, UserKey: st.pwToolKey, Model: strOrNil(model), ConversationID: strOrNil(st.convID), UserID: strOrNil(userID(r)), RowsAsked: rowsAsked, RowsFile: rowsFile}
 	}
 
 	if st.resume != nil {
@@ -582,7 +586,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			if turn.Content != "" {
 				content = sp(turn.Content)
 			}
-			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls})
+			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls, Thinking: turn.Thinking})
 			base := len(*st.finalParts)
 			*st.finalParts = append(*st.finalParts, iterParts...)
 			parts := (*st.finalParts)[base:]
@@ -674,8 +678,21 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
+					var done []sentPart
 					for _, i := range seq {
+						part, ok := workbookPart(calls[i].Function.Arguments)
+						if ok {
+							if j := part.repeats(done); j >= 0 && !outcomes[j].Failed {
+								m.A.Log.Info("tool call not run: the rows of a part written earlier in this reply", "tool", calls[i].Function.Name)
+								outcomes[i] = &Outcome{Result: "[Not run: these rows are the same as the rows of an earlier write to " + part.path + " in this reply, so adding them would repeat them in the workbook. Its result is below; add the next rows instead.]\n" + outcomes[j].Result, Summary: "not run: the same rows as an earlier part"}
+								continue
+							}
+						}
 						run(i)
+						if ok && !outcomes[i].Failed {
+							part.i = i
+							done = append(done, part)
+						}
 					}
 				}()
 			}
@@ -732,9 +749,22 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					}
 					st.citedMu.Unlock()
 				}
+				parts[i].Listing = o.Listing
+				parts[i].Hits = o.Hits
+				// The listing and the hits, like the commands, are the asker's
+				// to see (conversations.WithOwnCommands).
+				if (o.Listing != nil || o.Hits != nil) && st.viewer != nil {
+					parts[i].GufiViewer = st.viewer.ID
+				}
 				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)
+				}
+				if o.Listing != nil {
+					_ = ev.SetValue("listing", o.Listing)
+				}
+				if o.Hits != nil {
+					_ = ev.SetValue("hits", o.Hits)
 				}
 				res.event("tool", ev)
 				result := o.Result
@@ -824,7 +854,12 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			heldText += pendingNote
 			pendingNote = ""
 		}
-		if jsTrim(turn.Content) == "" || (usedTools && !afterChange && !withheld && !showsSomething.MatchString(turn.Content) && jsval.Len(jsTrim(turn.Content)) < 200) {
+		// After tools, a short reply that says what it will do next ("Let
+		// me read the other file.") is not an answer, and the turn goes on
+		// to a final one; a short reply that answers ("The folder holds 1
+		// file: notes/readme.md") is the answer. It has been shown as it
+		// came, so a second, forced answer would follow it.
+		if jsTrim(turn.Content) == "" || (usedTools && !afterChange && !withheld && !showsSomething.MatchString(turn.Content) && jsval.Len(jsTrim(turn.Content)) < 200 && announcesNext(turn.Content)) {
 			// A model on the text protocol that says "I'll write it now"
 			// and stops is asked once to make the request, with its tools,
 			// rather than forced to a final answer without them.
@@ -946,7 +981,7 @@ var liveTools = map[string]bool{
 var changingTools = map[string]bool{
 	"write_kb_file": true, "edit_kb_file": true, "move_kb_files": true, "rename_kb_file": true, "copy_kb_files": true, "delete_kb_files": true, "apply_labels": true,
 	"start_agent": true, "agent_steer": true, "agent_goal": true, "agent_approve": true, "agent_stop": true, "delegate": true,
-	"run_workflow": true, "serve_model": true, "cancel_workflow_run": true,
+	"run_workflow": true, "serve_model": true, "cancel_workflow_run": true, launchMonitorTool: true, startDaemonTool: true,
 	"start_cluster": true, "resume_cluster": true, "stop_cluster": true, "destroy_cluster": true,
 	"transfer_files": true, "cancel_transfer": true, "save_transfer_location": true,
 	"save_chat_to_library": true,
@@ -1173,6 +1208,14 @@ const presearchNote = "The Studio searched the libraries for the user's message 
 // doing it ("I'll write the file now", "Let me create it").
 var announcesRe = regexp.MustCompile(`(?i)\b(i'll|i’ll|i will|let me|i am going to|i'm going to|i’m going to|going to|next,? i|now (writing|creating|saving|making)|writing (it|the|that)|creating (it|the|that))\b`)
 
+// announcesNext: text that says what the model will do next, not an
+// answer. "Let me know" offers more and is not counted.
+func announcesNext(text string) bool {
+	return announcesRe.MatchString(letMeKnowRe.ReplaceAllString(text, ""))
+}
+
+var letMeKnowRe = regexp.MustCompile(`(?i)\blet me know\b`)
+
 // maxNudges is how many times a turn's short or empty replies are answered
 // with nudgeNote.
 const maxNudges = 3
@@ -1260,6 +1303,99 @@ func askedRows(text string) int {
 	}
 	return best
 }
+
+// sentPart is a workbook part a round wrote: its path, and its rows.
+type sentPart struct {
+	i    int
+	path string
+	rows [][]any
+}
+
+// workbookPart reads a write_kb_file call that writes rows to one sheet of
+// a workbook; ok is false for any other call.
+func workbookPart(args string) (sentPart, bool) {
+	var v map[string]any
+	if json.Unmarshal([]byte(args), &v) != nil {
+		return sentPart{}, false
+	}
+	p, _ := v["path"].(string)
+	content, _ := v["content"].(string)
+	p = strings.ToLower(strings.Trim(p, "/"))
+	if !strings.HasSuffix(p, ".xlsx") || content == "" {
+		return sentPart{}, false
+	}
+	sheets, err := docwrite.Sheets(content)
+	if err != nil || len(sheets) != 1 || len(sheets[0].Rows) == 0 {
+		return sentPart{}, false
+	}
+	return sentPart{path: p, rows: sheets[0].Rows}, true
+}
+
+// repeats is the call of a part written before it in the round to the
+// same workbook with the same rows past the header (the header is the
+// first row of the round's first part to it), -1 for none. A model that
+// sends a first part as a replace and again as an append would otherwise
+// write its rows twice.
+func (p sentPart) repeats(done []sentPart) int {
+	var header []any
+	for _, d := range done {
+		if d.path == p.path {
+			header = d.rows[0]
+			break
+		}
+	}
+	if header == nil {
+		return -1
+	}
+	body := func(rows [][]any) string {
+		if len(rows) > 0 && rowText(rows[0]) == rowText(header) {
+			rows = rows[1:]
+		}
+		var b strings.Builder
+		for _, r := range rows {
+			b.WriteString(rowText(r))
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	mine := body(p.rows)
+	if mine == "" {
+		return -1
+	}
+	for _, d := range done {
+		if d.path == p.path && body(d.rows) == mine {
+			return d.i
+		}
+	}
+	return -1
+}
+
+func rowText(r []any) string {
+	cells := make([]string, len(r))
+	for k, c := range r {
+		cells[k] = strings.TrimSpace(fmt.Sprint(c))
+	}
+	return strings.Join(cells, "\x1f")
+}
+
+// rowCap is the count of rows a message asks a new workbook to hold and
+// the file it names ("" for none): a message that asks to write, create
+// or make something with a count of rows, not "more rows" or rows added
+// to a file already there. 0 when it asks for none. A model that sends
+// the parts of a workbook all at once cannot see the count until they
+// have run, so the write itself stops at it.
+func rowCap(text string) (int, string) {
+	if !makeVerbRe.MatchString(text) || moreRowsRe.MatchString(text) {
+		return 0, ""
+	}
+	n := askedRows(text)
+	if n == 0 {
+		return 0, ""
+	}
+	return n, askedFile(text)
+}
+
+var moreRowsRe = regexp.MustCompile(`(?i)\b(?:more|another|additional|extra)\s+(?:\d[\d,]*\s+)?(?:data\s+)?(?:rows|records|lines|entries)\b|\b(?:add|append)\b`)
 
 var (
 	heldPartRe = regexp.MustCompile(`(?:workbook of \d+ sheets? \(|now holds: )([^\n]*?)(?:\)[;,.] |\)$|; \d+ bytes in all)`)

@@ -16,13 +16,16 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/mcpclient"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
@@ -80,6 +83,9 @@ type Module struct {
 	// reached the Studio's tools (mcpbridge.go).
 	bridgeMu     sync.Mutex
 	bridgeVisits map[string]bridgeVisit
+	// bridgeReachK is whether each person's machines reach the Studio
+	// (mcpreach.go).
+	bridgeReachK *bridgeReachKept
 	// bridgeBusy is whose setup runs now (mcpsetup.go); bridgeRunFn and
 	// bridgeMachineFn stand in for pw ssh and the platform's machine list
 	// in tests.
@@ -89,6 +95,7 @@ type Module struct {
 	bridgeMachineFn  bridgeMachineFn
 	bridgeMachinesFn bridgeMachinesFn
 	bridgeAttachFn   bridgeAttachFn
+	bridgeReachFn    func(r *http.Request) (url, why string)
 	bridgeClustersFn bridgeClustersFn
 	access           Access
 
@@ -121,6 +128,8 @@ type Module struct {
 	notes *noteQueue
 	// pw is pw code chat's state (pwcodechat.go).
 	pw pwState
+	// live is the Studio assistant's replies running now (liveturn.go).
+	live liveTurns
 }
 
 // Default is the registered module.
@@ -136,6 +145,23 @@ func New(a *app.App) *Module {
 	m.MCP = remoteTools{m.mcp}
 	m.pf = platform.Of(a)
 	m.Plat = m.pf
+	// Whether pw code may run on Claude Code accounts here, for everything
+	// that starts or changes a pw code session (pwcode.CreateSession) and
+	// the routes that offer the accounts.
+	pwcode.ClaudeCode = pwcode.NewClaudeCodePolicy(a.Cfg.IndexBase,
+		func() string { return a.Settings.Effective().ClaudeCodeAccounts }, a.Settings.PersonalInstall)
+	// Whether pw code is offered to a person is kept a minute; it is asked
+	// again once their ACTIVATE sign-in or key changes, or the Studio's own.
+	if m.pf != nil {
+		m.pf.OnAccessChanged(func() { m.forgetPWCodeAvailability("") })
+	}
+	prev := a.Providers.CredentialChanged
+	a.Providers.CredentialChanged = func(owner string) {
+		m.forgetPWCodeAvailability(owner)
+		if prev != nil {
+			prev(owner)
+		}
+	}
 	m.held = newHeldStore(a.Cfg.IndexBase)
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
@@ -160,7 +186,15 @@ func New(a *app.App) *Module {
 	return m
 }
 
-func (m *Module) eff() settings.Effective { return m.A.Settings.Effective() }
+func (m *Module) eff() settings.Effective {
+	e := m.A.Settings.Effective()
+	// A custom tool runs a command as the Studio's own account: on a
+	// Studio with sign-in, only as its administrators last saved them.
+	if !m.A.Settings.CustomToolsApproved(e) {
+		e.CustomTools = []json.RawMessage{}
+	}
+	return e
+}
 
 // known is whether this server knows the viewer: with sign-in off there is
 // one, and with the front verifying identity it is the front's.
@@ -204,6 +238,17 @@ func (m *Module) cred(r *http.Request) *modelkeys.Cred {
 		m.Keys.Hydrate(id, r.Header.Get("Cookie"))
 	}
 	return m.Keys.ResolveOrSignIn(id)
+}
+
+// platformCred is the credential for the person's work on the platform
+// (pw code, the platform's tools, workflows): their own sign-in, else
+// their ACTIVATE key; never their endpoint's key.
+func (m *Module) platformCred(r *http.Request) *modelkeys.Cred {
+	id := userID(r)
+	if id != "" {
+		m.Keys.Hydrate(id, r.Header.Get("Cookie"))
+	}
+	return m.Keys.ResolvePlatform(id)
 }
 
 /* ---- the gateway and the deployment credential ---- */
@@ -304,15 +349,24 @@ func Register(mux *http.ServeMux, a *app.App) {
 			if v := m.viewerOf(r); v != nil {
 				w.ViewerID = v.ID
 			}
+			if a.Cfg.AuthEnabled() {
+				w.Admin = mainlib.Admin(mainlib.Of(a, r))
+			}
 			return w, true
 		},
-		ToNode: m.toNode,
+		Renamed: m.chatRenamed,
+		ToNode:  m.toNode,
 	}
+	codesessions.Listed, codesessions.Renamed = m.pageListed, m.pageRenamed
 	m.Convs.Register(mux, h)
 	m.chatSaveRoutes(h)
+	m.liveRoutes(h)
 	m.pwcodeRoutes(h)
 	m.pwcodeContinueRoutes(h)
 	m.pwcodeProxyRoutes(h)
+	m.pwcodeStartRoutes(h)
+	m.pwcodeSignInRoutes(h)
+	m.pwcodeDeviceRoutes(h)
 	m.keyRoutes(h)
 	h("GET /api/chat/models", m.models)
 	h("GET /api/ai/health", m.health)
@@ -330,26 +384,51 @@ func Register(mux *http.ServeMux, a *app.App) {
 	h("GET /api/mcp", m.mcpGet)
 	h("GET /api/mcp/bridge", m.bridgeRoute)
 	h("POST /api/mcp/bridge/setup", m.bridgeSetup)
+	h("POST /api/mcp/bridge/remove", m.bridgeRemove)
 	h("POST /api/mcp/bridge/prefs", m.bridgeDecline)
 	h("GET /api/mcp/bridge/machines", m.bridgeMachinesRoute)
+	h("GET /api/mcp/bridge/setup.sh", m.bridgeScript)
+	h("POST /api/mcp/bridge/reach", m.bridgeReachRoute)
 	m.attachmentRoutes(h)
 
 	a.Providers.GatewayConfigured = func(r *http.Request) bool { return m.GatewayKey() != "" }
 	a.Providers.GatewayKey = m.GatewayKey
 	a.Providers.Accounts = func(*http.Request) bool { return !m.Keys.Disabled() }
+	// Work on the platform for a person runs with their ACTIVATE key,
+	// never their endpoint's.
 	a.Providers.PersonalCred = func(sub, cookieHeader string) (string, string, bool) {
 		if sub != "" && cookieHeader != "" {
 			m.Keys.Hydrate(sub, cookieHeader)
 		}
-		c := m.Keys.Resolve(sub)
+		c := m.Keys.ResolveKey(sub)
 		if c == nil {
 			return "", "", false
 		}
-		base := ""
-		if c.BaseURL != nil {
-			base = *c.BaseURL
+		return c.Key, "", true
+	}
+	platform.Of(a).ClearOwnKey = func(owner string) {
+		if m.Keys.ResolveKey(owner) != nil && m.Keys.ResolveEndpoint(owner) != nil {
+			m.Keys.ClearOne(owner, false)
+		} else {
+			m.Keys.Clear(owner)
 		}
-		return c.Key, base, true
+		m.A.Providers.ForgetCredential(owner)
+	}
+	platform.Of(a).OwnKeys = func(r *http.Request, owner string) (key, endpoint *platform.Cred) {
+		if owner != modelkeys.SingleOwner {
+			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
+		}
+		of := func(c *modelkeys.Cred) *platform.Cred {
+			if c == nil {
+				return nil
+			}
+			out := &platform.Cred{Key: c.Key, BaseURL: c.Base()}
+			if c.Endpoint != nil {
+				out.Endpoint, _ = json.Marshal(c.Endpoint)
+			}
+			return out
+		}
+		return of(m.Keys.ResolveKey(owner)), of(m.Keys.ResolveEndpoint(owner))
 	}
 	// The MCP listing is Go's. Node's, which only its RAG proxy and /api/mcp
 	// still read, drops itself when the saved server list changes
@@ -448,4 +527,25 @@ func noModelCredential(shared bool) string {
 		return "No model credential of your own. Sign in with ACTIVATE, or add an OpenAI-compatible endpoint, under Settings, Accounts."
 	}
 	return "No model credential. Sign in with ACTIVATE, or add an OpenAI-compatible endpoint, under Settings, Accounts."
+}
+
+// signInFirst is what it says where everyone uses models of their own
+// (REQUIRE_PERSONAL_KEY).
+const signInFirst = modelkeys.SignInFirst
+
+// signInFirstFor is signInFirst, or sign in again for a person whose kept
+// ACTIVATE sign-in stopped working.
+func (m *Module) signInFirstFor(r *http.Request) string {
+	if u := user(r); u != nil && m.A.Providers.SignInStopped != nil && m.A.Providers.SignInStopped(u.ID) != "" {
+		return modelkeys.SignInAgain
+	}
+	return signInFirst
+}
+
+// noCredential is the one of them that holds for this Studio.
+func (m *Module) noCredential(r *http.Request) string {
+	if m.personalRequired(nil) {
+		return m.signInFirstFor(r)
+	}
+	return noModelCredential(m.A.Cfg.AuthEnabled())
 }

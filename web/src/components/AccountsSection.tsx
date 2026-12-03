@@ -1,31 +1,47 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Button, Callout, Checkbox, Disclosure, ExternalLink, Field, IconButton, Input, Loader, RadioGroup, Select,
-  type SelectItem, SettingModeOption, StatusBadge, StatusLabel, Table, Textarea,
+  type SelectItem, SettingModeOption, StatusBadge, StatusLabel, Switch, Table, Textarea,
 } from '@parallelworks/ui'
 import { CloseIcon } from '@parallelworks/ui/icons'
 import './ModelAccessSection.css'
-import { IndexGroup } from './IndexGroup'
+import { AccountRow } from './AccountRow'
 import { PlatformSignInPanel } from './PlatformSignInPanel'
 import { ClaudeAccountSlot } from './ClaudeAccountSlot'
 import {
-  type AccessStatus, AUTH_ITEMS, type CliSource, DeviceCode, type Device, type EndpointAuth, type EndpointSummary, type Health,
+  type AccessStatus, authFor, AUTH_ITEMS, type CliSource, DeviceCode, type Device, type EndpointAuth, type EndpointProtocol, type EndpointSummary, type Health,
   type HeaderRow, KIND_LABEL, type KeyStatus, type KeyTestResult, type LoginState, NO_KEY, type Note, PRESETS, type Subscriptions,
-  announceChange, api, chatModel, describeSource, errText, isLocalUrl, platformCredential, presetOf, readPlatformHost, testNote,
+  announceChange, api, chatModel, describeSource, errText, isAnthropicUrl, isLocalUrl, platformCredential, presetOf, readPlatformHost, testNote,
+  withProtocol,
 } from './accessShared'
 import { useAppConfig } from '../config'
+import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash } from '../accounts'
 
 /**
  * Settings, Accounts: the connections the Studio makes for the person, in
- * one place. ACTIVATE first: signing in (with ACTIVATE on a Studio several
- * people use, with the pw CLI on a Studio of one), or an ACTIVATE API key,
- * set up once, with who is signed in and what it turns on here, each part
- * with its state. Then an OpenAI-compatible endpoint, for models from any
- * other service, and a place for the Claude account pw code uses.
+ * one place, each a row that opens (AccountRow), with what it is for and
+ * its state. The Studio works without any of them: chat with a model of
+ * the person's own, local libraries, and remote computers over ssh.
+ * Settings, Model access says which of them the models come from.
  *
- * The Studio works without any of them: chat with a model of the person's
- * own, local libraries, and remote computers over ssh. Settings, Model
- * access says which of these the models come from.
+ * The rows, always in this order: an OpenAI-compatible endpoint, for models
+ * from any service; ACTIVATE, signing in (with ACTIVATE on a Studio several
+ * people use, with the pw CLI on a Studio of one) or an ACTIVATE API key,
+ * with who is signed in and what it turns on here; and the Claude Code
+ * accounts pw code uses. What needs nothing else comes first, and what
+ * builds on another after it: the endpoint stands alone, ACTIVATE adds the
+ * platform, and Claude Code accounts are for pw code, which ACTIVATE runs.
+ * Where everyone uses an account of their own (REQUIRE_PERSONAL_KEY),
+ * signing in with ACTIVATE comes first: the page says so, and its row
+ * starts open until then.
+ *
+ * A row in use (ACTIVATE signed in, an endpoint saved, a Claude Code
+ * account added) starts open and the others closed, so with none in use
+ * the page is a list of what can be set up. With AI features off ACTIVATE
+ * is the only account that turns anything on here, so it starts open.
+ * Each row's start is decided once, when its state is first known, and
+ * then stays as the person leaves it. An address may name a row to open
+ * and bring into view (accountsHref).
  *
  * On a Studio several people use, every account here is the person's own:
  * the deployment's ACTIVATE credential is its administrator's and is never
@@ -37,7 +53,7 @@ type Method = 'cli' | 'signin' | 'key'
 type NoteAt = Note & { at: 'activate' | 'endpoint' }
 
 /** A part of the Studio that ACTIVATE turns on, and how it stands. */
-export interface ActivatePart { part: string; state: 'on' | 'sign-in' | 'cli' | 'endpoint' | 'admin-endpoint' | 'sidecar'; detail?: string }
+export interface ActivatePart { part: string; state: 'on' | 'sign-in' | 'cli' | 'endpoint' | 'admin-endpoint' | 'env-endpoint' | 'sidecar'; detail?: string }
 
 /**
  * What ACTIVATE turns on in this Studio, each part with its state. Every
@@ -54,6 +70,7 @@ export function activateParts(access: AccessStatus, aiEnabled: boolean): Activat
   const m = access.models.source
   const models: ActivatePart[] = !aiEnabled ? [] : [
     m === 'endpoint' ? { part: 'Models', state: 'endpoint', detail: access.models.baseUrl ?? undefined }
+      : m === 'env-endpoint' ? { part: 'Models', state: 'env-endpoint', detail: access.models.baseUrl ?? undefined }
       : m === 'admin-endpoint' ? { part: 'Models', state: 'admin-endpoint', detail: access.models.baseUrl ?? undefined }
       : m === 'sidecar' ? { part: 'Models', state: 'sidecar' }
       : { part: 'Models', state: m === 'none' ? 'sign-in' : 'on' },
@@ -79,13 +96,15 @@ const PART_STATE: Record<ActivatePart['state'], ReactNode> = {
   cli: <StatusLabel variant="warning">pw CLI not found</StatusLabel>,
   endpoint: <StatusLabel variant="muted">From your endpoint</StatusLabel>,
   'admin-endpoint': <StatusLabel variant="muted">From the administrator's endpoint</StatusLabel>,
+  'env-endpoint': <StatusLabel variant="muted">From the endpoint in the Studio's environment</StatusLabel>,
   sidecar: <StatusLabel variant="muted">From the model served beside this Studio</StatusLabel>,
 }
 
 /** With AI features off (`aiEnabled` false) only ACTIVATE is here: no
  *  endpoint, no subscriptions, and models are not listed among its parts. */
-export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }: { requirePersonalKey?: boolean; aiEnabled?: boolean }) {
+export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   const cfg = useAppConfig()
+  const signInFirst = !!cfg.signInFirst
   const [access, setAccess] = useState<AccessStatus | null>(null)
   const [me, setMe] = useState<KeyStatus | null>(null)
   const [health, setHealth] = useState<Health | null>(null)
@@ -109,15 +128,54 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
   const [headerRows, setHeaderRows] = useState<HeaderRow[]>([])
   const [modelNames, setModelNames] = useState('')
   const [query, setQuery] = useState('')
+  const [protocol, setProtocol] = useState<EndpointProtocol>('openai')
+  // The protocol follows the base URL (Anthropic's own API, or not) until
+  // it is chosen, and a stored endpoint's is a choice.
+  const protocolChosen = useRef(false)
   const [advanced, setAdvanced] = useState(false)
   const filled = useRef(false)
-  const endpointCard = useRef<HTMLDivElement | null>(null)
   const fillEndpoint = (e: EndpointSummary | null | undefined) => {
     setAuth(e?.auth ?? 'bearer')
     setHeaderRows((e?.headers ?? []).map(name => ({ name, value: '', stored: true })))
     setModelNames((e?.models ?? []).join('\n'))
     setQuery(e?.query ?? '')
+    setProtocol(e?.protocol === 'anthropic' ? 'anthropic' : 'openai')
+    protocolChosen.current = e?.protocol === 'anthropic'
   }
+  const chooseProtocol = (next: EndpointProtocol) => {
+    if (next === protocol) return
+    setProtocol(next)
+    setAuth(a => authFor(a, next))
+  }
+  const followUrl = (url: string) => { if (!protocolChosen.current) chooseProtocol(isAnthropicUrl(url) ? 'anthropic' : 'openai') }
+
+  // Which rows are open: each set once, when its state is first known,
+  // then as the person leaves it. A row an address asked for opens, and
+  // is brought into view once it is drawn.
+  const [opened, setOpened] = useState<Partial<Record<AccountRowId, boolean>>>({})
+  const [reveal, setReveal] = useState<AccountRowId | null>(() => accountInHash(location.hash))
+  const [drawn, setDrawn] = useState(0)
+  const openRow = (id: AccountRowId, open: boolean) => setOpened(o => ({ ...o, [id]: open }))
+  const startRow = useCallback((id: AccountRowId, open: boolean) => {
+    setOpened(o => (id in o ? o : { ...o, [id]: open }))
+    setDrawn(n => n + 1)
+  }, [])
+  useEffect(() => {
+    const ask = (id: AccountRowId | null) => { if (id) setReveal(id) }
+    const onHash = () => ask(accountInHash(location.hash))
+    const onAsk = (e: Event) => ask((e as CustomEvent<AccountRowId>).detail)
+    window.addEventListener('hashchange', onHash)
+    window.addEventListener(OPEN_ACCOUNT, onAsk)
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener(OPEN_ACCOUNT, onAsk) }
+  }, [])
+  useEffect(() => {
+    if (!reveal) return
+    const el = document.getElementById(`account-${reveal}`)
+    if (!el) return
+    setOpened(o => ({ ...o, [reveal]: true }))
+    setReveal(null)
+    requestAnimationFrame(() => el.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
+  }, [reveal, drawn, access, me])
 
   // Signing the CLI in.
   const [loginHost, setLoginHost] = useState('')
@@ -130,6 +188,10 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
       setMe(k)
       setLoadError('')
       setLogin(l => a.login ?? l)
+      // ACTIVATE opens when signed in, or when it is the only account
+      // here (AI features off); the endpoint when one is saved.
+      startRow('activate', a.platform.source !== 'none' || !aiEnabled || signInFirst || !!a.signInStopped)
+      if (aiEnabled) startRow('endpoint', a.models.source === 'endpoint' || a.models.source === 'env-endpoint')
       // The way in use; on a shared Studio with none of the person's own
       // yet, signing in with ACTIVATE.
       setMethod(m => m ?? (a.platform.source === 'signin' ? 'signin'
@@ -151,7 +213,7 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
       setLoadError(errText(e))
     }
   }
-  useEffect(() => { void load() }, [aiEnabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cfg.loaded) void load() }, [aiEnabled, cfg.loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A device sign-in under way: ask how it stands until it settles.
   useEffect(() => {
@@ -204,6 +266,7 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
     headers: headerRows.filter(h => h.name.trim() || h.value.trim()).map(h => ({ name: h.name.trim(), ...(h.value.trim() ? { value: h.value.trim() } : {}) })),
     models: modelNames.split(/[\n,]/).map(m => m.trim()).filter(Boolean),
     query: query.trim(),
+    ...(protocol === 'anthropic' ? { protocol } : {}),
   })
   const saveKey = (at: NoteAt['at'], key: string, url: string, endpoint?: ReturnType<typeof endpointBody>) => run(at,
     async () => {
@@ -212,7 +275,12 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
     },
     'Saved.',
   )
-  const removeKey = (at: NoteAt['at']) => run(at, async () => { await api('/api/me/model-key/clear', { body: {} }); fillEndpoint(null) }, 'Removed.')
+  // Each row removes its own key; the other stays. Where Node keeps the
+  // keys there is one, and both rows remove it.
+  const removeKey = (at: NoteAt['at']) => run(at, async () => {
+    await api('/api/me/model-key/clear', { body: { which: at } })
+    if (at === 'endpoint' || !me?.activate) fillEndpoint(null)
+  }, 'Removed.')
   const test = (body: Record<string, unknown>) =>
     api<KeyTestResult>('/api/me/model-key/test', { body: { ...body, ...(chatModel() ? { model: chatModel() } : {}) } })
   const testEndpoint = async (key: string, url: string, endpoint: ReturnType<typeof endpointBody>) => {
@@ -230,14 +298,17 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
    *  card with the key that came with it. */
   const moveToEndpoint = (url: string) => {
     // A stored endpoint's options belong to its own address.
-    if (access?.models.source !== 'endpoint' || access.models.baseUrl !== url) fillEndpoint(null)
+    if (access?.models.source !== 'endpoint' || access.models.baseUrl !== url) {
+      fillEndpoint(null)
+      if (isAnthropicUrl(url)) { setProtocol('anthropic'); setAuth('x-api-key') }
+    }
     setBaseUrl(url)
     setPreset(presetOf(url))
     setEndpointInput(keyInput)
     setKeyInput('')
     setKeyHost('')
     setNote({ at: 'endpoint', tone: 'info', text: `Moved here, with ${url} as the base URL and the key you entered. Test it, then Save and use.` })
-    endpointCard.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    setReveal('endpoint')
   }
   /** Test of an ACTIVATE API key. An address with a path is tested as the
    *  endpoint it is. A host whose platform path does not exist is asked
@@ -315,14 +386,23 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
   )
 
   const single = access.single
-  const stored = me.mode !== 'none'
-  const keyStored = stored && access.models.source !== 'endpoint'
+  // The ACTIVATE key and the endpoint are kept apart (me.activate), so
+  // saving one leaves the other. Where Node keeps the keys there is one
+  // place for both, and saving one replaces the other.
+  const apart = !!me.activate
+  const keyMe = me.activate ?? me
+  const keyStored = apart ? me.activate!.mode !== 'none' : me.mode !== 'none' && access.models.source !== 'endpoint'
   const endpointStored = access.models.source === 'endpoint'
+  // The model key in the Studio's environment (OPENAI_API_KEY beside an
+  // endpoint that is not an ACTIVATE platform's): models, not ACTIVATE.
+  const envEndpoint = access.models.source === 'env-endpoint'
   const signInOffered = !single && !!access.signInOffered
   const signedIn = access.platform.source === 'signin'
   const p = access.platform.source
   const connected = p !== 'none'
   const own = p === 'signin' || p === 'key'
+  // A kept sign-in that stopped working, with nothing else in its place.
+  const stopped = !connected && !!access.signInStopped
 
   // The ways in, each named for what it is and said in one line. On a
   // shared Studio, signing in with ACTIVATE comes first: it is the
@@ -350,7 +430,7 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
   // options show without opening it.
   const namedHeaders = headerRows.filter(h => h.name.trim()).length
   const advancedParts = [
-    auth !== 'bearer' ? (auth === 'none' ? 'no key header' : `key in ${auth}`) : '',
+    auth !== authFor('bearer', protocol) ? (auth === 'none' ? 'no key header' : `key in ${auth}`) : '',
     namedHeaders ? `${namedHeaders} header${namedHeaders === 1 ? '' : 's'}` : '',
     modelNames.trim() ? 'model names' : '',
     query.trim() ? 'query string' : '',
@@ -363,26 +443,119 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
     </Callout>
   )
 
-  // Who the Studio is signed in to ACTIVATE as, for the card's heading.
+  // Who the Studio is signed in to ACTIVATE as, said first in its row.
   const who = access.cli?.stopped && !own ? 'Not using the pw CLI. The Studio works as for someone without ACTIVATE; sign in to use the parts below.'
-    : !connected ? 'Not signed in. The Studio works without ACTIVATE; sign in to use the parts below.'
+    : stopped ? `${SIGN_IN_STOPPED}: the platform no longer accepts it. Sign in again to use the parts below.`
+    : !connected ? `Not signed in. ${signInFirst ? 'Sign in with ACTIVATE first: the parts below run with your own sign-in.'
+      : single ? 'The Studio works without ACTIVATE; sign in to use the parts below.'
+      : 'Browsing and search work without ACTIVATE; sign in to use the parts below.'}`
     : `Signed in: ${describeSource(access.platform, single)}.`
 
   return (
     <div className="model-access accounts">
       <h1>Accounts</h1>
       <p className="muted view-sub">
-        The accounts this Studio uses for you, set up once. The Studio works without any of them: chat with a model of
-        your own{aiEnabled ? '' : ' (with AI features on)'}, libraries on this computer, and remote computers over ssh.
+        The accounts this Studio uses for you, set up once.{' '}
+        {single ? <>The Studio works without any of them: chat with a model of
+          your own{aiEnabled ? '' : ' (with AI features on)'}, libraries on this computer, and remote computers over ssh.</>
+          : signInFirst ? <>{!connected && 'Sign in with ACTIVATE first. '}My library, buckets, pw code, workflows and desktops run
+            with your own ACTIVATE sign-in or key{aiEnabled && ', and so do models, unless you save an endpoint of your own'}.
+            Browsing and searching {cfg.kbLabel} work without one.</>
+          : <>Browsing and searching {cfg.kbLabel} need none of them.</>}
         {aiEnabled && <> Which of them your models come from is under <a href="#view=settings:access">Model access</a>.</>}
       </p>
 
-      <div className="ix-cards">
-        <IndexGroup title="ACTIVATE" help={who}
-          actions={connected
-            ? <StatusLabel variant="success">Signed in</StatusLabel>
+      <div className="ix-cards accounts-rows">
+        {aiEnabled && (
+          <AccountRow id="endpoint" title="OpenAI-compatible endpoint" open={!!opened.endpoint} onOpenChange={x => openRow('endpoint', x)}
+            description={`Models from any service that speaks the OpenAI API or Anthropic's: a site AI portal${single ? ', a provider, or a model server on this computer' : ' or a provider'}.`}
+            state={endpointStored ? <StatusLabel variant="success">Saved</StatusLabel>
+              : envEndpoint ? <StatusLabel variant="success">In the Studio's environment</StatusLabel>
+              : <StatusLabel variant="muted">Not saved</StatusLabel>}>
+            <div>
+              {envEndpoint && (
+                <p className="identity-note env-endpoint-note" data-testid="env-endpoint">
+                  OPENAI_BASE_URL and OPENAI_API_KEY in the Studio's environment give the models at {access.models.baseUrl ?? access.models.host}.
+                  That key is a model key, not an ACTIVATE sign-in. An endpoint saved here is used instead.
+                </p>
+              )}
+              <p className="muted view-sub">
+                The base URL usually ends in /v1. It covers models only; the platform parts keep using ACTIVATE.
+                {single && ' A model server on this computer keeps working with no network.'}
+                {!apart && keyStored && ' Saving one replaces your ACTIVATE API key, which is kept in the same place.'}
+              </p>
+              <div className="key-row">
+                <Field layout="inline" compact label="Endpoint" className="provider-field">
+                  <Select className="provider-select" items={presets} value={preset}
+                    onValueChange={v => {
+                      if (!v) return
+                      setPreset(v)
+                      const x = PRESETS.find(y => y.value === v)
+                      if (!x?.url) return
+                      setBaseUrl(x.url)
+                      protocolChosen.current = false
+                      chooseProtocol(isAnthropicUrl(x.url) ? 'anthropic' : 'openai')
+                    }} />
+                </Field>
+              </div>
+              <div className="key-row">
+                <div className="grow">
+                  <Input aria-label="Base URL" value={baseUrl} autoComplete="off" placeholder="Base URL, such as https://host/v1"
+                    onChange={e => { setBaseUrl(e.target.value); setPreset(presetOf(e.target.value)); followUrl(e.target.value) }} />
+                </div>
+              </div>
+              <label className="key-persist">
+                <Switch checked={protocol === 'anthropic'} aria-label="Anthropic Messages API"
+                  onCheckedChange={v => { protocolChosen.current = true; chooseProtocol(v ? 'anthropic' : 'openai') }} />
+                <span>Anthropic Messages API, for Anthropic or a proxy that speaks its API: prompts are cached and the model's thinking is kept</span>
+              </label>
+              {!endpointStored && baseUrl.trim() !== '' && (
+                <p className="muted key-note">Filled in from the Endpoint choice. Nothing is used until you Save and use.</p>
+              )}
+              <div className="key-row">
+                <div className="grow">
+                  <Input type="password" aria-label="Endpoint key" value={endpointInput} autoComplete="off"
+                    placeholder={auth === 'none' ? 'No key is sent (Advanced, Key header)' : sameEndpoint ? 'Stored; type a new key to replace it' : local ? 'API key, if the server asks for one' : 'API key'}
+                    onChange={e => setEndpointInput(e.target.value)} />
+                </div>
+              </div>
+              <Disclosure className="endpoint-advanced" summaryClassName="endpoint-advanced-summary" panelClassName="endpoint-advanced-panel"
+                open={advanced} onOpenChange={setAdvanced} keepMounted
+                summary={`Advanced${advancedParts.length ? `: ${advancedParts.join(', ')}` : ', for portals that differ'}`}>
+                <EndpointAdvanced auth={auth} setAuth={setAuth} rows={headerRows} setRows={setHeaderRows}
+                  modelNames={modelNames} setModelNames={setModelNames} query={query} setQuery={setQuery} keepStored={sameEndpoint} />
+              </Disclosure>
+              {!single && (
+                <label className="key-persist">
+                  <Checkbox checked={persistKey} onCheckedChange={setPersistKey} />
+                  Remember in this browser (a sealed cookie; the server holds the key in memory only); unchecked keeps it for about 12 hours
+                </label>
+              )}
+              <div className="key-row access-actions">
+                <Button variant="primary" disabled={busy || !canSaveEndpoint}
+                  onClick={async () => { if (await saveKey('endpoint', endpointKey ?? '', baseUrl.trim(), endpointBody())) setEndpointInput('') }}>Save and use</Button>
+                <Button variant="secondary" disabled={busy || !baseUrl.trim()} onClick={() => void testEndpoint(endpointKey ?? NO_KEY, baseUrl.trim(), endpointBody())}>Test</Button>
+                {endpointStored && <Button variant="danger" disabled={busy} onClick={() => void removeKey('endpoint')}>Remove</Button>}
+              </div>
+              {preset === 'github' && (
+                <p className="muted key-note">
+                  Create a fine-grained personal access token with the Models (read) permission on GitHub, and paste it as the key.
+                </p>
+              )}
+              {noteHere('endpoint')}
+            </div>
+          </AccountRow>
+        )}
+
+        <AccountRow id="activate" title="ACTIVATE" open={!!opened.activate} onOpenChange={x => openRow('activate', x)}
+          description={aiEnabled ? 'Adds pw code, workflows, desktops, ACTIVATE systems and models.' : 'Adds pw code, workflows, desktops and ACTIVATE systems.'}
+          state={connected ? <StatusLabel variant="success">Signed in</StatusLabel>
+            : stopped ? <StatusLabel variant="warning">Sign in again</StatusLabel>
             : <StatusLabel variant="muted">Not signed in</StatusLabel>}>
-          <ActivatePartsTable parts={activateParts(access, aiEnabled)} />
+          <div>
+            <p className="muted view-sub account-who">{who}</p>
+            <ActivatePartsTable parts={activateParts(access, aiEnabled)} />
+          </div>
 
           <div>
             <Field group label="How you sign in" className="access-source">
@@ -420,7 +593,7 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
                 <p className="muted view-sub">
                   A token or API key from your ACTIVATE account (Account, API keys) covers the platform{aiEnabled ? ' and its models' : ''}.
                   The host is the platform's own, such as platform.example.com.
-                  {endpointStored && ' Saving one replaces your OpenAI-compatible endpoint, which is kept in the same place.'}
+                  {!apart && endpointStored && ' Saving one replaces your OpenAI-compatible endpoint, which is kept in the same place.'}
                 </p>
                 {signedIn && (
                   <p className="identity-note access-override">
@@ -467,10 +640,10 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
                 </div>
                 {keyStored && (
                   <p className="muted key-note">
-                    {me.mode === 'stored' && `Added ${me.addedAt?.slice(0, 10)}, ${single ? 'stored on this computer' : 'remembered in this browser'}.`}
-                    {me.mode === 'session' && `Held in memory until ${me.sessionExpiresAt ? new Date(me.sessionExpiresAt).toLocaleTimeString() : 'later today'}.`}
-                    {me.credExpiresAt && !me.credExpired && ` The token expires ${new Date(me.credExpiresAt).toLocaleString()}; a platform API key does not.`}
-                    {me.credExpired && me.credExpiresAt && ` The token expired ${new Date(me.credExpiresAt).toLocaleString()}.`}
+                    {keyMe.mode === 'stored' && `Added ${keyMe.addedAt?.slice(0, 10)}, ${single ? 'stored on this computer' : 'remembered in this browser'}.`}
+                    {keyMe.mode === 'session' && `Held in memory until ${keyMe.sessionExpiresAt ? new Date(keyMe.sessionExpiresAt).toLocaleTimeString() : 'later today'}.`}
+                    {keyMe.credExpiresAt && !keyMe.credExpired && ` The token expires ${new Date(keyMe.credExpiresAt).toLocaleString()}; a platform API key does not.`}
+                    {keyMe.credExpired && keyMe.credExpiresAt && ` The token expired ${new Date(keyMe.credExpiresAt).toLocaleString()}.`}
                   </p>
                 )}
                 {health?.status === 'ok' && health.platformAccess === false && access.models.source === 'key' && (
@@ -489,67 +662,10 @@ export function AccountsSection({ requirePersonalKey = false, aiEnabled = true }
             <SubscriptionsPanel platformOrigin={access.platformOrigin} host={access.platform.host}
               credential={platformCredential(access.platform)} onChanged={() => { announceChange(); void load(true) }} />
           )}
-        </IndexGroup>
+        </AccountRow>
 
-        {aiEnabled && (
-          <div ref={endpointCard}>
-            <IndexGroup title="OpenAI-compatible endpoint"
-              help="Models from any service that speaks the OpenAI API: a site AI portal, a provider, or a model server on this computer. It covers models only."
-              actions={endpointStored ? <StatusLabel variant="success">In use for models</StatusLabel> : <StatusLabel variant="muted">None</StatusLabel>}>
-              <div>
-                <p className="muted view-sub">
-                  The base URL usually ends in /v1. A model server on this computer keeps working with no network.
-                  {keyStored && ' Saving one replaces your ACTIVATE API key, which is kept in the same place.'}
-                </p>
-                <div className="key-row">
-                  <Field layout="inline" compact label="Endpoint" className="provider-field">
-                    <Select className="provider-select" items={presets} value={preset}
-                      onValueChange={v => { if (!v) return; setPreset(v); const x = PRESETS.find(y => y.value === v); if (x?.url) setBaseUrl(x.url) }} />
-                  </Field>
-                </div>
-                <div className="key-row">
-                  <div className="grow">
-                    <Input aria-label="Base URL" value={baseUrl} autoComplete="off" placeholder="Base URL, such as https://host/v1"
-                      onChange={e => { setBaseUrl(e.target.value); setPreset(presetOf(e.target.value)) }} />
-                  </div>
-                </div>
-                <div className="key-row">
-                  <div className="grow">
-                    <Input type="password" aria-label="Endpoint key" value={endpointInput} autoComplete="off"
-                      placeholder={auth === 'none' ? 'No key is sent (Advanced, Key header)' : sameEndpoint ? 'Stored; type a new key to replace it' : local ? 'API key, if the server asks for one' : 'API key'}
-                      onChange={e => setEndpointInput(e.target.value)} />
-                  </div>
-                </div>
-                <Disclosure className="endpoint-advanced" summaryClassName="endpoint-advanced-summary" panelClassName="endpoint-advanced-panel"
-                  open={advanced} onOpenChange={setAdvanced} keepMounted
-                  summary={`Advanced${advancedParts.length ? `: ${advancedParts.join(', ')}` : ', for portals that differ'}`}>
-                  <EndpointAdvanced auth={auth} setAuth={setAuth} rows={headerRows} setRows={setHeaderRows}
-                    modelNames={modelNames} setModelNames={setModelNames} query={query} setQuery={setQuery} keepStored={sameEndpoint} />
-                </Disclosure>
-                {!single && (
-                  <label className="key-persist">
-                    <Checkbox checked={persistKey} onCheckedChange={setPersistKey} />
-                    Remember in this browser (a sealed cookie; the server holds the key in memory only); unchecked keeps it for about 12 hours
-                  </label>
-                )}
-                <div className="key-row access-actions">
-                  <Button variant="primary" disabled={busy || !canSaveEndpoint}
-                    onClick={async () => { if (await saveKey('endpoint', endpointKey ?? '', baseUrl.trim(), endpointBody())) setEndpointInput('') }}>Save and use</Button>
-                  <Button variant="secondary" disabled={busy || !baseUrl.trim()} onClick={() => void testEndpoint(endpointKey ?? NO_KEY, baseUrl.trim(), endpointBody())}>Test</Button>
-                  {endpointStored && <Button variant="danger" disabled={busy} onClick={() => void removeKey('endpoint')}>Remove</Button>}
-                </div>
-                {preset === 'github' && (
-                  <p className="muted key-note">
-                    Create a fine-grained personal access token with the Models (read) permission on GitHub, and paste it as the key.
-                  </p>
-                )}
-                {noteHere('endpoint')}
-              </div>
-            </IndexGroup>
-          </div>
-        )}
-
-        <ClaudeAccountSlot />
+        <ClaudeAccountSlot open={!!opened['claude-code']} onOpenChange={x => openRow('claude-code', x)}
+          onKnown={n => startRow('claude-code', n > 0)} />
       </div>
 
       <p className="muted key-trust">
@@ -571,7 +687,7 @@ function ActivatePartsTable({ parts }: { parts: ActivatePart[] }) {
         {parts.map(r => (
           <tr key={r.part}>
             <Table.Item wrap>{r.part}</Table.Item>
-            <Table.Item wrap>{PART_STATE[r.state]}{r.state === 'endpoint' && r.detail ? <span className="muted"> {r.detail}</span> : null}</Table.Item>
+            <Table.Item wrap>{PART_STATE[r.state]}{(r.state === 'endpoint' || r.state === 'env-endpoint') && r.detail ? <span className="muted"> {r.detail}</span> : null}</Table.Item>
           </tr>
         ))}
       </Table>

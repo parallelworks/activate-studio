@@ -17,19 +17,49 @@ The names follow whether people sign in, so each mode has one My library.
 - Sign-in off (the Mac and Linux apps, a Studio one person uses): the main
   library is the person's own folder, read and written as them, and its
   default name is **My library** (`settings.MainLabelPersonal`). A folder of
-  their own on a remote computer (Add a library, Remote computer, **A new folder**) is
-  another library, named by its folder and shown with "(on <system>)". A
+  their own on a remote computer (Add a library, the computer, the
+  folder) is another library, named by its folder and shown with "(on <system>)". A
   folder made that way before this rule, stored under the name My library,
   keeps its record and files and is shown by its folder's name
   (`libraries.UserDef.ShownLabel`); nothing stored changes.
 - Sign-in on: the main library is the one people share, read only for all
   but its administrators, and its default name is **Shared library**
   (`settings.MainLabelShared`). **My library** is each person's own folder
-  on a remote computer (Add a library, Remote computer, **My own folder**).
+  on a remote computer (Add a library, a cluster, the folder, with **Use as
+  My library** on), where their chats are saved. Any other folder
+  they index is named by its folder.
 
 A name set in Settings, General (`kbLabel`) or by `KB_LABEL` is used in
 either mode. `/api/config` answers `signIn`, and the web app's
 `libraryNames()` (`web/src/libraryNames.ts`) gives the names the pages use.
+
+### Names
+
+Any library can be renamed: from its menu in the Library's tree, and in
+Settings, Indexing, Libraries (the pencil by its name). `PUT /api/libraries/{id}/name` takes `{"name": "..."}`, or an empty
+name or `null` to clear it. A name is a label only. The library's id,
+index root, `kb.StateKey`, and everything kept under them (labels, index
+settings, saved queries, links, chats) stay. What a name is kept in
+(`server-go/internal/libraries/names.go`):
+
+- The main library: the `kbLabel` setting, when its administrators (or
+  the one person of a Studio without sign-in) rename it.
+- A deployment library, pinned or added: `INDEX_BASE/library-names.json`,
+  by id, set by the same people.
+- Every other name: the person's own `INDEX_BASE/users/<hash>/library-names.json`
+  (mode 600 in a 700 folder), by the library's StateKey. That is their name for a
+  library of theirs, and their private name for one that is someone
+  else's: the main library, a deployment library, or a folder shared with
+  them. Two people's libraries never share a name, even with one id.
+
+A folder shared whole is shown to the people who added it by its owner's
+name for it, with the owner's account, unless they keep a name of their
+own. Each library listed says `defaultLabel` (its name with none given),
+`ownerLabel` (what everyone else sees, where the person's own name hides
+it), `nameBase` (what clearing the name brings back) and `nameSeenBy`
+(`everyone`, `shared` or `you`). Search, the chat tools and `@[name:path]`
+links find a library by its id or any of its names; a name two libraries
+share finds neither. Removing a library drops its names.
 
 ## What a library carries
 
@@ -50,12 +80,15 @@ nothing is stored or migrated. It has four parts:
   `system` its name and `via` one of `pw`, `ssh` or `workflow`), or
   `bucket`.
 - `readAs`: `you`, the viewer's own sign-in or ssh keys, for every library
-  a person adds on one of their systems, or `studio`, the account the
-  Studio runs as, for the libraries on this computer and in buckets, which
-  on a shared Studio are the deployment's.
+  a person adds on one of their systems and for their ACTIVATE buckets, or
+  `studio`, the account the Studio runs as, for the libraries on this
+  computer and in buckets of rclone remotes, which on a shared Studio are
+  the deployment's.
 - `write`: whether the viewer may change its files from the Library. Only
   libraries read as the viewer can be: My library, a folder shared with
-  them for writing, and an index they built on one of their systems.
+  them for writing, and an index they built on one of their systems, unless
+  another account could change its folder (`readOnlyWhy` then says how;
+  [Folders another account could change](#folders-another-account-could-change)).
 - `index`: `built` by the Studio, or `connected` as it was, which is always
   read only, and `sharedFrom`, the account that shared a folder.
 
@@ -183,29 +216,53 @@ the host its originals are read through when its own location cannot give a
 file (see "Reading originals through another host").
 
 **Add a library** (`web/src/components/AddLibrary.tsx`) is one form, used
-in Settings and in the Library's Add menu, in the terms of `access` above.
-*Where:* this computer (sign-in off), a system, or a bucket. *System:* one
-of the viewer's clusters over pw ssh (`PwSystemField`, the Studio's own
-cluster first), or a host over plain ssh where sign-in is off; it is
-picked once and the forms below take it. The form then says the library
-is read as the viewer there. *What:* on a remote computer, the viewer's own folder
-(My library), an index the Studio builds of a folder there, or an index
-that is there already, connected read only; here, a folder to build or an
-index to connect. A folder on a cluster can be built over the pw ssh
-session or, on a Studio the platform hosts, by the platform's index
-workflow (**Build with**). On a cluster, the folders others shared with
-the viewer there are listed under the form (`SharedWithMe`, by the
-share's `site`). A copy of a Transfers location is not here: it is made
-from Transfers (Copies of a location, below), and the form points there.
+in Settings and in the Library's Add menu, in two steps.
+
+*Where:* one row, a computer (`SystemChip`, the Code page's machine chip;
+the menu is `addLibraryTarget.tsx`) and a folder on it, chosen as the Code
+page chooses one (`DirectoryPicker`, over `GET
+/api/user-libraries/folders?cluster=|destination=` or `GET
+/api/libraries/folders`, listed as the viewer). The computers are this one
+(sign-in off), the viewer's clusters over pw ssh (the Studio's own first),
+the hosts of `~/.ssh/config` and any other over plain ssh (sign-in off),
+the viewer's ACTIVATE buckets, and a bucket of an rclone remote (sign-in
+off). `GET /api/user-libraries/ssh/hosts` answers the config's
+`Host` names only (`remote.ConfigHosts`): patterns and `Match` blocks are
+left out, `Include` is followed, and a Studio people sign in to is refused
+it. **Connect an existing index**, under the row, takes an index's path
+through the same steps. A Studio of one that reaches no cluster lists and
+says nothing of clusters.
+
+*The check* runs by itself when a folder is chosen (`useCheck`: it waits a
+moment, and is aborted when the choice changes): `POST
+/api/user-libraries/space/test`, `/api/libraries/build/check`,
+`/api/user-libraries/{pw,ssh}/test` or `/api/libraries/check`. Beside it,
+`POST .../count` counts the files, their bytes and main kinds for at most
+five seconds (`internal/folders`). `FolderCheckCard` shows the two as one
+card; a step that warns carries a few words (`short`) and its detail.
+
+*Review:* a name, who sees it, and the index depth, each with a default.
+Who sees it is asked of a folder on a cluster: only the viewer, or shared as it is added with a person, a group or
+everyone, for reading or for reading and writing (everyone for reading),
+through the same code as **Share…**. Otherwise the form says why not. With
+sign-in on, a folder only the viewer sees can be My library (**More
+options**). A folder here is seen by whoever uses the Studio. On a
+cluster, the folders others shared with the viewer there are listed under
+the form (`SharedWithMe`, by the share's `site`). A copy of a Transfers
+location is not here: it is made from Transfers (Copies of a location,
+below), and the form's **?** points there.
+
+A folder is built over the session: pw ssh, or plain ssh. The platform's
+index workflow is shown only where it is the one way to build
+(`workflowOnly`), under **More options**, with why.
+
 Only what this install supports is offered: building here and anything
 over ssh where sign-in is off (`canBuild` in `GET /api/libraries`, `ssh`
 in `GET /api/user-libraries`); pw ssh where the pw CLI is on this machine
-with a key to act with (`pw`), and on a Studio with sign-in off always
-(`pwOffered`), where the form says why it cannot be used yet (`pwWhy`:
-the Studio does not find the pw CLI, or the CLI is not signed in) with a
-way to Settings, Accounts; the workflow where the platform hosts the
-Studio, which is sign-in on or `PW_PLATFORM_HOST` set (`workflow`), and
-the client config's `platform`. A choice with one option is not shown. A
+with a key to act with (`pw`; `pwOffered` and `pwWhy` where it is not yet,
+which where people sign in the form says with a way to sign in); the
+workflow where the platform hosts the Studio, which is sign-in on or
+`PW_PLATFORM_HOST` set (`workflow`), and the client config's `platform`. A
 Studio on someone's own computer therefore never shows workflow or
 scheduler fields: it builds on a remote computer over the session instead.
 A build shows its phase and the folders indexed so far in its card
@@ -292,7 +349,7 @@ fields of the Add a library form for it:
 
 `label` is optional for every kind (the last part of the path otherwise),
 `mode` defaults to `connect`, and `depth` is one of the index depths
-(`names` to `meaning-full`). Paths are absolute or under `~`, which is
+(`names` to `meaning-whole`). Paths are absolute or under `~`, which is
 the importing person's home here, or their home on the remote system.
 `readThrough` is the host the files are read through (see "Reading
 originals through another host"): `destination`, `port`, `sshOptions`,
@@ -364,8 +421,8 @@ or Skipped.
 
 ## Libraries built from a folder on this computer
 
-On a Studio with sign-in off, **Add a library**, "This computer", "Build
-an index of a folder" indexes a folder here as the main folder is
+On a Studio with sign-in off, **Add a library**, "This computer" indexes
+a folder here as the main folder is
 indexed (`server/src/libraryBuild.ts`): `gufi_dir2index -x`, then text
 extraction (`preextract` and `indexer/enrich.py`), then embeddings
 (`indexer/embed.py`) where the model is installed, so full-text and
@@ -382,11 +439,11 @@ finds the library's names while the rest runs. Once the text is read the
 library is probed again, so search reads its words while meaning is
 computed, and a search by meaning names it with `not searched by meaning
 yet: meaning is still being computed`. Its semantic map is made once it
-is embedded. At a Meaning stop the form notes that search by meaning is
-the slowest phase and that a folder of more than about 500,000 files
-indexes faster at Text + OCR. Nothing counts the files before a build
-(counting them takes a walk of the whole tree), so the note does not
-depend on the folder's size and the default does not change with it.
+is embedded. In setup, a Meaning stop notes that search by meaning is the slowest
+phase and that a folder of more than about 500,000 files indexes faster
+at Text + OCR. The default does not depend on the folder's size: the
+check counts its files for a few seconds only, to say what it holds
+("at least" when it stopped short).
 
 **Suggested folders** (`GET /api/libraries/suggestions`, a single-user
 install only) are offered above the folder to index, in Add a library
@@ -530,8 +587,124 @@ offered only with sign-in off.
 
 ## Buckets
 
-Preview. On a Studio with sign-in off, **Add a library**, "Bucket"
-indexes a bucket, or a folder in one, of an rclone remote from its
+Preview. A bucket, or a folder in one, is indexed from its listing alone:
+one of the person's ACTIVATE buckets, read with their own ACTIVATE sign-in
+([ACTIVATE buckets](#activate-buckets)), or, on a Studio with sign-in off,
+a bucket of an rclone remote. Both are built, listed again, and read for
+text the same way.
+
+### ACTIVATE buckets
+
+**Add a library** lists the person's ACTIVATE buckets by name, under
+**ACTIVATE buckets**, beside their clusters. They are offered wherever the
+person has an ACTIVATE sign-in: on a Studio of one person, in the apps,
+and on a Studio people sign in to. There is no rclone, and no key is
+entered or kept.
+
+*What is needed.* The Studio's gateway is an ACTIVATE platform, the `pw`
+CLI is on the Studio's host, and its GUFI has `gufi_trace2index` (the app
+ships both). On a Studio of one person the sign-in is the Studio's own; on
+one people sign in to it is each person's, under Settings, Accounts, and
+never the deployment's or another person's. The platform decides which
+buckets a person has.
+
+`GET /api/libraries/buckets` lists them (`pw buckets ls -o json`) with
+each one's cloud, region and, when it cannot be read, `why`. `POST
+/api/libraries/buckets/folders` with `{ uri, path, endpoint }` is what is
+directly in a folder of one, for choosing it. `POST /api/libraries/bucket` takes `bucket` (the
+URI, `pw://<namespace>/<name>`) with optional `path`, `label`, `every` and
+`endpoint`. The form ticks several and adds each as a library of its own,
+with the same interval; a bucket and folder that are already a library of
+the person's answer 409.
+
+*How it is read* (`server-go/internal/pwbucket`). Each run asks `pw
+buckets get-token` for a credential of that bucket alone, and Studio asks
+the store with it: ListObjectsV2 pages of 1,000 keys on S3, the JSON
+interface on Google Cloud Storage, and a ranged GET for an object. A
+listing of 100,000 objects takes 101 requests of the store and 4 of the
+platform. A credential that ends during a listing is fetched again and the
+listing goes on after the last key. Where the store refuses or cannot be
+reached, and for Azure, the bucket is read through `pw buckets ls` and `pw
+buckets cat` instead, a run for each folder and file; the card says so and
+why. The pw CLI gives no token for Oracle Cloud ("unsupported CSP"), so
+those are shown and cannot be chosen.
+
+*The credential.* Studio holds a token in memory for the run that asked
+for it and never writes it to a file, logs it, or puts it in
+`libraries.json`. The pw CLI keeps what it fetches in its home, so it is
+run with a private one (mode 0700) that is removed as the run ends: in
+memory on Linux (`/dev/shm`), a temporary folder on macOS. The text pass
+reads objects through the Studio over a socket in a folder only the
+Studio's account opens, so the extractor is given no credential. pw is not
+given the Studio's own cloud credentials (the `AWS_*`, `GOOGLE_*`,
+`AZURE_*` and `CLOUDSDK_*` variables, and the files and metadata service
+they are otherwise found in): a bucket is read with what the platform gives
+for the person, or not at all. A home that a Studio cut off left behind is
+removed at the next start; those in use are locked and stay.
+
+*Region, partition and FIPS.* The region is what the platform says and is
+never guessed; the partition follows from it (`us-gov-*` is GovCloud, at
+`amazonaws.com` with its own regions). FIPS endpoints are asked where the
+pw CLI asks them, the US and Canada regions and GovCloud, unless
+`AWS_USE_FIPS_ENDPOINT=false` is in the Studio's environment. pw's own
+requests stay on FIPS hosts whatever it says.
+
+*Network.* Requests use the Studio's proxy (`HTTPS_PROXY`, `NO_PROXY`) and
+trusted certificates, as its other outbound requests do, and so does the
+pw CLI. Where the store is reached only through a VPC endpoint, **More
+options**, **Endpoint** takes its address
+(`https://bucket.vpce-0example.s3.us-gov-west-1.vpce.amazonaws.com`); the
+next bucket in that region is offered the same. `PUT
+/api/libraries/<id>/bucket` with `{ endpoint }` changes it. An endpoint is
+asked over https. The bucket's credential goes there, so it is one of the
+private endpoints of the bucket's own store (an S3 VPC endpoint, Google
+Private Service Connect) or a host in `STUDIO_BUCKET_ENDPOINTS`, an
+administrator's list, at the port it has there (443 where none is given).
+On a Studio people sign in to only the list is
+taken, and the form has it to choose from: the name of a VPC endpoint is
+anyone's to make, at any address of the Studio's network.
+`AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` in the Studio's environment is
+the default for every S3 bucket; one that is not an address is said in the
+log as the Studio starts, and buckets in AWS are not read until it is
+corrected, rather than read somewhere else. The Studio starts all the
+same. On a Studio people sign in to, what a failed connection says
+(certificates, addresses) is in the Studio's log, and the person is told
+that the store could not be reached.
+
+*Other sites.* Every route that has a token fetched, lists, reads an
+object or its text, rebuilds, or stops a pass answers the Studio's own
+pages only, with sign-in off as with it on: a request a browser says
+another site's page made (`Sec-Fetch-Site`, `Origin`, `Referer`) is
+refused (403). A browser sends `Sec-Fetch-Site` over https and on
+localhost. Elsewhere the Studio's page is known by a header it sends with
+its requests (`X-Studio-Request: 1`), which a page of another site cannot
+send without a CORS preflight, and the Studio grants none. A request with
+neither has its page's origin compared with the host the request was sent to
+(`Host`, `X-Forwarded-Host`) and with the Studio's own address
+(`STUDIO_SELF_URL`, `OIDC_REDIRECT_URI`); a file opened by its address, such
+as a download, is one. An endpoint is taken from the library or the body of a
+POST, never from an address.
+
+*Where people sign in.* The library is the person's alone. Its index is on
+the Studio's host under `INDEX_BASE/users/<hash>/buckets/<id>` (mode 0700,
+its record in `buckets.json`, 0600), not in the deployment's libraries:
+nobody else lists, searches, opens or changes it, and to them its id
+answers as one that does not exist. Its jobs show to them alone, and the
+Studio's logs name it by its id. Another person adds the same bucket with
+their own sign-in. It is listed again at its interval while the Studio
+keeps the person's sign-in (the one they kept under Settings, Accounts,
+across restarts) or within 15 minutes of a request of theirs; otherwise it
+waits, its card says so, and it is listed when they next open the Studio.
+Signing out of ACTIVATE or changing the key drops what was held at once.
+
+*Where an index came from.* Its `.studio-index.json` has `bucket`: the
+URI, the folder, the cloud, the region, the store's bucket and when it was
+listed. The index is a plain GUFI tree.
+
+### Buckets of rclone remotes
+
+On a Studio with sign-in off, **Another bucket (rclone remote)** indexes a
+bucket, or a folder in one, of an rclone remote from its
 listing alone (`server-go/internal/libapi/bucket.go`). Any S3 compatible
 store works, AWS or on premises (MinIO, Ceph and the like), since rclone
 needs only its endpoint and keys, and so does any other store rclone
@@ -569,8 +742,12 @@ changes. Two paths in one folder that hash alike are told apart by
 hashing again, in path order. `gufi_trace2index` builds the
 trace into a staging folder, which is checked and then swapped in, so
 search answers from the last listing while a new one runs. Paths longer
-than GUFI holds, names "." or "..", and a name listed twice are left out
-and counted. What the last listing found is kept in
+than GUFI holds, names that are empty (a key with a slash at its start, or
+two together), "." or "..", names with a control character other than a
+tab (a line break, say), and a name listed twice are left out and counted:
+no key is opened under another's name. rclone gives control characters as
+its own signs for them (`␉`), and what it lists so is indexed and opened by
+that name. What the last listing found is kept in
 `INDEX_BASE/libraries/<id>/bucket.json`: when it ran, objects, bytes,
 folders, entries left out, the requests it took, the provider rclone's
 configuration names, its seconds, and why it failed.
@@ -638,8 +815,14 @@ and a stopped pass goes on from where it stopped. What a pass added goes
 into the library's spread tree (`INDEX_BASE/libraries/<id>/spread`, under
 the library's fsid), and from there into the index's permission shards,
 `studio_UR_<uid>_<gid>.db` beside each `db.db` (objects are indexed as
-mode 0600 of the Studio's account), which search attaches as
-external databases. A new listing's index gets its shards from the spread
+mode 0600 of the Studio's account), which search attaches as external
+databases. With the GUFI feature preview on (docs/EXTDB-PREVIEW.md), the
+next listing or pass moves that text to GUFI's common schema instead:
+`ext_ur.db` shards, a spread tree under `ext/`, every record's
+`extra_info` the bucket's fsid, and, unless `EXTDB_VECTORS=0`, a vector per
+chunk from the Studio's embedder in an `ext_vectors` table. Nothing is
+read again, and the library stays in that format if the preview is
+turned off. A new listing's index gets its shards from the spread
 tree before it is swapped in, so the text stays searchable through every
 listing, and an object that changed or went loses its old text with the
 listing that finds it. The library's `textPass` in `bucket.json` records
@@ -649,7 +832,8 @@ helper it lacked, whether it was stopped, and why it failed.
 
 The fsid names the bucket's records in a spread tree: the store's
 endpoint host (for AWS `s3.<region>.amazonaws.com`, else the backend
-type), the bucket and the library's prefix, as one folder name, lower
+type; for an ACTIVATE bucket the store's own host, whatever endpoint it is
+asked at), the bucket and the library's prefix, as one folder name, lower
 case, other characters than `a-z0-9.-` made `_`, at most 80 characters
 with a hash of the whole when cut. It never uses the remote's name, which
 each computer chooses, so the same bucket gets the same name wherever its
@@ -657,7 +841,7 @@ text is read.
 
 ## Indexes built on a remote computer
 
-**Add a library**, "Remote computer", "Index a folder" builds
+**Add a library**, with a cluster or a host over ssh chosen, builds
 the index on the remote system itself, over the same session the Studio
 uses to read it: plain ssh (`user@host` or `user@host:port`, with your
 keys, agent, and `~/.ssh/config`, on a Studio with sign-in off) or
@@ -665,6 +849,91 @@ keys, agent, and `~/.ssh/config`, on a Studio with sign-in off) or
 a list (`GET /api/user-libraries/pw/systems`, below). No workflow and no scheduler are
 involved (`server/src/remoteBuild.ts`).
 
+The form uses `POST /api/user-libraries/space/test` and `.../space`, with
+`{cluster | destination, sshOptions?, sourceRoot, indexRoot?, gufiBin?,
+label?, depth?, create?, myLibrary?, share?: {kind, name?, access}}`. The
+check runs as the person and refuses only what makes the library
+unusable: a folder that cannot be opened or made, a file, the home folder
+or one that holds it, one in `~/.activate-studio`, a `~/.activate-studio`
+of another account, and no GUFI. A folder that does not exist yet is made
+with mode 700. It answers `owned`, `othersWrite`, `readOnly`, `canShare`,
+`shareWhy` and `myLibraryWhy` beside its steps. GUFI is the one named, the person's own
+copy (sent from the Studio's where that runs there), one only root can
+change, or one found where the connection test looks; one another account
+could change is used with a warning, and never for My library. A `share`
+that cannot be granted is refused before anything is made; one the system
+refuses afterwards leaves the library and comes back as `shareError`. With
+sign-in on, a request without `myLibrary` makes My library, as before the
+form asked.
+
+### Folders another account could change
+
+A folder that belongs to another account, that its group, every account or
+an ACL lets others write in, or that is under a folder another account
+could move (owned by another account other than root, or writable by others
+without the sticky bit), is indexed, read and written as the person, with a
+warning that says who else can change it (`othersWrite`, `spaceFound.Loose`,
+kept on the library as `loose`). Project folders on clusters are usually
+like this.
+
+Another account that can write in such a folder can rename what is in it, or
+put a link in its place, at any moment. A program that looks at a path and
+then uses it by name could be sent to another of the person's folders between
+the two. So every write in a library on another system runs through the write
+helper (`cmd/studio-write`, `internal/writehelper`): upload, parts of a large
+file, new folder, rename, move, delete, text files made and edited,
+transfers, sharing, and what the assistant and chats save. The Studio sends it, about 2 MB for linux-amd64 or
+linux-arm64, to `~/.activate-studio/write/<version>` the first time it writes
+there (`userlibs.writeTool`), checks its digest, and runs it as the person.
+
+- It opens the library's folder once and works from that descriptor. The
+  folder must be the one the library was added for, by inode and owner
+  (`pin`); another in its place, or a link, is refused. A folder the person
+  made again is taken when no other account could have put it there. For a
+  folder someone shared, which they may make again, only the owner is
+  compared.
+- It reaches everything else from there one folder at a time, with `openat2`
+  (`RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS`), or with `openat` and
+  `O_NOFOLLOW` on a kernel without it (RHEL 8). It creates, renames, removes
+  and changes modes and ACLs on descriptors. It follows no link and never
+  leaves the folder; a component swapped meanwhile is refused and nothing is
+  changed.
+- A transfer is staged in a folder of its own in the library, made by the
+  helper, closed to every other account and compared with its owner when it
+  lands. It is on the library's own file system, not in `~/.activate-studio`,
+  so a large transfer needs no room in the home folder, lands by one rename,
+  and takes the folder's group and default ACL. studio-copy writes through
+  the helper. rsync is started by it (`studio-write in`) and given the
+  staging folder as an open descriptor (`/proc/self/fd/9/`), so a name
+  swapped while it runs leads nowhere. Between file systems the helper copies
+  beside the name, then renames. CONDUIT writes by path, as a service of its
+  own, so it does not carry a transfer into a folder others can change.
+  rclone never writes on another system.
+- Sharing is applied by the helper on descriptors (`studio-write share`),
+  after a shell has turned the account or group into its number. Where
+  others can write in the folder, a file with more than one name is left as
+  it is, since another account may have put that name there.
+
+Read only is what is left where the helper cannot run: a system other than
+Linux on x86_64 or aarch64, a home folder mounted noexec, or a
+`~/.activate-studio` another account could change. There the shell helper
+makes the writes and checks the folder, the ones above it, the links on the
+way to it and its `pin` before each one (`transfers.LooseSh`, `guardSh`), and
+a folder another account could change is read only, with the reason in
+`readOnlyWhy`. Accounts and groups the owner shared the folder with for
+writing from the Studio are let through (`RemoteFS.Shared`). A group that has
+the account's own name is the account's own.
+
+This holds for every library written as a person, whenever it was added: one
+kept read only by v1.203.35 is written again, and one added before that has
+its folder checked at its first write (`Module.settle`). A rebuild reads the
+folder again (`spaceFound.keep`). Saved locations in Transfers that are no
+library are written as before, and so is the main library, which is on the
+Studio's own computer.
+
+### The check before a build
+
+The same build can be asked for without the form, as a library list does.
 **Test connection** (`POST /api/user-libraries/ssh/build/test`, or
 `.../pw/build/test`) reports five steps: the session reaches the system;
 GUFI is installed there, both `gufi_dir2index` and `gufi_query`, looked
@@ -816,7 +1085,8 @@ change. The account is read from their session the first time they write
 and kept with the library (`writer`); a session that later reaches another
 account is refused. Unlike My library, what the Studio writes takes the
 person's umask and the folder's default ACL, so a folder shared by group
-stays shared. As in My library, a path outside the library's folder, or
+stays shared; in a folder of the person's own that is closed to other
+accounts, it stays closed. As in My library, a path outside the library's folder, or
 one through a link, is refused before anything is written, the Library
 lists the folders as they are on disk, and the index is built again about
 20 seconds after the last change. An index connected as it is stays read
@@ -894,11 +1164,12 @@ run rebuilds instead. An index takes about 50 KB per directory.
 
 ## Indexes built on a cluster
 
-On a Studio the platform hosts, a user can also build through the
-platform's index workflow: Settings, Indexing, Libraries, **Add a library**, "A
-system", "Index a folder", **Build with** "Workflow job": a cluster from their active clusters, a directory
+Where a Studio the platform hosts cannot reach the viewer's clusters over
+pw ssh, Add a library builds through the platform's index workflow (under
+**More options**): a cluster from their active clusters, a directory
 (`$WORKDIR` by default), a label, and optionally a Slurm partition and
-account. A Studio on someone's own computer does not offer this; it
+account. Elsewhere it is not offered, and a library it built before is
+still refreshed, read and removed. A Studio on someone's own computer
 builds on the remote system over ssh or pw ssh instead (above). The
 Studio then:
 
@@ -947,8 +1218,9 @@ live in `INDEX_BASE/users/<owner hash>/libraries.json`. Routes:
 
 A library can also be an existing GUFI index on another machine that the
 Studio's host reaches with plain ssh: Settings, Indexing, Libraries, **Add a
-library**, "Remote computer", "A host over ssh…", "Connect an index", or the
-setup wizard. The host is written `user@host`, an
+library**, a host, **Connect an existing index**, or the setup wizard. The
+form lists the hosts `~/.ssh/config` names (below) and takes another by
+name. The host is written `user@host`, an
 alias from `~/.ssh/config`, or either with `:port`. A Host entry in
 `~/.ssh/config` applies as it does in a terminal, ProxyJump, ProxyCommand,
 Port, User and IdentityFile included, so a host behind a jump host or a
@@ -1230,7 +1502,7 @@ offered to MCP clients (`/api/mcp`), where it opens files the same way.
 
 An existing GUFI index on one of the user's running clusters is connected
 the same way, with `pw ssh <cluster>` in place of ssh: Settings,
-Libraries, **Add a library**, "Remote computer", "Connect an index", or the
+Libraries, **Add a library**, the cluster, **Connect an existing index**, or the
 setup wizard's Other libraries step. The system is picked from the user's systems on the platform
 (`GET /api/user-libraries/pw/systems`, which runs `pw clusters ls` with
 the same key): running ones first, one that is off marked so (it has to
@@ -1400,7 +1672,9 @@ and a reload land in the right library.
 
 ## Not yet
 
-For buckets: reading their text through the platform next to the data,
+For ACTIVATE buckets: Azure from the store itself, as S3 and Google are;
+sharing an index among the people who have the bucket. For all buckets:
+reading their text through the platform next to the data,
 bringing back only the index; images (OCR) and search by meaning; a
 bucket read through an rclone mount; and
 owners, groups and modes per entry for a Studio that people sign in to.

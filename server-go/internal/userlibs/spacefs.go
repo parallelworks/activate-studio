@@ -67,6 +67,9 @@ func (s spaceFiles) target(r *http.Request, lib kb.Library) (*transfers.RemoteFS
 	// Only the person whose library it is writes in it, and only in a
 	// space, a folder shared with them for writing, or a library they
 	// built on one of their systems.
+	if d != nil && o == owner && d.ReadOnly != nil {
+		return nil, w, "", nil, apierr.New(403, "%s", *d.ReadOnly)
+	}
 	if d == nil || !d.WrittenAsOwner() || o != owner {
 		return nil, w, "", nil, apierr.New(404, "no such space")
 	}
@@ -85,7 +88,9 @@ func (s spaceFiles) target(r *http.Request, lib kb.Library) (*transfers.RemoteFS
 	// theirs elsewhere takes their umask and the folder's own ACL. Neither
 	// writes through a link.
 	fs := &transfers.RemoteFS{R: transfers.PoolRunner{P: m.Pool}, SiteID: site, KeyText: key, Dir: root, Name: d.ShownLabel(m.Users.AuthEnabled),
-		Timeout: 10 * time.Minute, Private: !d.Mine(), NoLinks: d.Mine(), Kept: true}
+		Timeout: 10 * time.Minute, Private: !d.Mine(), NoLinks: d.Mine(), Own: d.Mine() && d.Own != nil, Kept: true}
+	fs.Shared = m.writeShares(owner, d.ID)
+	fs.Writer = func(ctx context.Context) transfers.WriteTool { return m.writeTool(ctx, owner, d, site, key) }
 	return fs, w, owner, d, nil
 }
 
@@ -323,7 +328,7 @@ func (c *capped) Read(p []byte) (int, error) {
 func stagingName(dir string) string {
 	var b [6]byte
 	rand.Read(b[:])
-	return path.Join(dir, ".studio-upload-"+hex.EncodeToString(b[:]))
+	return path.Join(dir, transfers.PartsPrefix+hex.EncodeToString(b[:]))
 }
 
 // Put writes beside the file, then puts it in place in one rename.
@@ -335,7 +340,7 @@ func (s spaceFiles) Put(r *http.Request, lib kb.Library, rel string, src io.Read
 	if rel == "" {
 		return apierr.New(400, "a file needs a name")
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.target(r, lib)
 	if err != nil {
 		return err
 	}
@@ -345,6 +350,7 @@ func (s spaceFiles) Put(r *http.Request, lib kb.Library, rel string, src io.Read
 	if dir == "." {
 		dir = ""
 	}
+	rewrote := s.m.rewriting(ctx, fs, owner, d, rel)
 	staged := stagingName(dir)
 	c := &capped{r: src, left: max}
 	if _, err := fs.Write(ctx, staged, c, 0, 0o644); err != nil {
@@ -358,7 +364,93 @@ func (s spaceFiles) Put(r *http.Request, lib kb.Library, rel string, src io.Read
 		fs.Remove(context.WithoutCancel(ctx), []string{staged}, nil)
 		return err
 	}
+	rewrote(rel)
 	return nil
+}
+
+// StartParts makes the folder a large file's parts are written in, beside
+// where the file goes.
+func (s spaceFiles) StartParts(r *http.Request, lib kb.Library, rel string, size, need int64) (string, error) {
+	rel, err := inSpace(rel)
+	if err != nil {
+		return "", err
+	}
+	if rel == "" {
+		return "", apierr.New(400, "a file needs a name")
+	}
+	fs, _, _, d, err := s.target(r, lib)
+	if err != nil {
+		return "", err
+	}
+	defer s.wrote(fs, d.Site, rel)
+	in := path.Dir(rel)
+	if in == "." {
+		in = ""
+	}
+	dir := stagingName(in)
+	// The answer may be lost while the folder is made: it goes too.
+	if err := fs.StartParts(r.Context(), dir, rel, size, need); err != nil {
+		if r.Context().Err() != nil {
+			fs.DropParts(context.WithoutCancel(r.Context()), dir)
+		}
+		return "", err
+	}
+	return dir, nil
+}
+
+// partsDir is dir as StartParts gave it, refused when it is anything else.
+func partsDir(dir string) (string, error) {
+	c, err := inSpace(dir)
+	if err == nil && (c != dir || !strings.HasPrefix(path.Base(c), transfers.PartsPrefix)) {
+		err = apierr.New(400, "not a folder of parts")
+	}
+	return c, err
+}
+
+func (s spaceFiles) WritePart(r *http.Request, lib kb.Library, dir string, off, n int64, src io.Reader) error {
+	dir, err := partsDir(dir)
+	if err != nil {
+		return err
+	}
+	fs, _, _, _, err := s.target(r, lib)
+	if err != nil {
+		return err
+	}
+	return fs.WritePart(r.Context(), dir, off, n, src)
+}
+
+func (s spaceFiles) LandParts(r *http.Request, lib kb.Library, dir, rel string, size int64) error {
+	dir, err := partsDir(dir)
+	if err == nil {
+		rel, err = inSpace(rel)
+	}
+	if err != nil {
+		return err
+	}
+	fs, _, owner, d, err := s.target(r, lib)
+	if err != nil {
+		return err
+	}
+	defer s.wrote(fs, d.Site, rel)
+	rewrote := s.m.rewriting(r.Context(), fs, owner, d, rel)
+	if err := fs.LandParts(r.Context(), dir, rel, size); err != nil {
+		return err
+	}
+	rewrote(rel)
+	return nil
+}
+
+func (s spaceFiles) DropParts(r *http.Request, lib kb.Library, dir string) error {
+	dir, err := partsDir(dir)
+	if err != nil {
+		return err
+	}
+	fs, _, _, d, err := s.target(r, lib)
+	if err != nil {
+		return err
+	}
+	defer s.wrote(fs, d.Site, dir)
+	return fs.DropParts(r.Context(), dir)
 }
 
 func (s spaceFiles) Rename(r *http.Request, lib kb.Library, rel, name string) (string, error) {
@@ -369,7 +461,7 @@ func (s spaceFiles) Rename(r *http.Request, lib kb.Library, rel, name string) (s
 	if rel == "" || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return "", apierr.New(400, "unusable name")
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.target(r, lib)
 	if err != nil {
 		return "", err
 	}
@@ -378,9 +470,12 @@ func (s spaceFiles) Rename(r *http.Request, lib kb.Library, rel, name string) (s
 	if to == rel {
 		return rel, nil
 	}
+	rewrote := s.m.rewriting(r.Context(), fs, owner, d, rel)
 	if _, err := fs.Land(r.Context(), []transfers.LandPair{{Staged: rel, Final: to}}); err != nil {
 		return "", err
 	}
+	s.m.linkMoved(owner, d, rel, to)
+	rewrote(to)
 	return to, nil
 }
 
@@ -392,7 +487,7 @@ func (s spaceFiles) Move(r *http.Request, lib kb.Library, rels []string, dest st
 	if err != nil {
 		return nil, nil, err
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.target(r, lib)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -429,9 +524,15 @@ func (s spaceFiles) Move(r *http.Request, lib kb.Library, rels []string, dest st
 	}
 	var moved []kb.Moved
 	if len(pairs) > 0 {
+		rewrote := map[string]func(string){}
+		for _, p := range pairs {
+			rewrote[p.Final] = s.m.rewriting(ctx, fs, owner, d, p.Staged)
+		}
 		done, err := fs.Land(ctx, pairs)
 		for _, to := range done {
 			moved = append(moved, kb.Moved{From: from[to], To: to})
+			s.m.linkMoved(owner, d, from[to], to)
+			rewrote[to](to)
 		}
 		if err != nil {
 			return moved, skipped, err
@@ -450,12 +551,13 @@ func (s spaceFiles) Delete(r *http.Request, lib kb.Library, rels []string) ([]st
 			return nil, nil, apierr.New(400, "refusing to remove the space's own folder")
 		}
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.target(r, lib)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer s.wrote(fs, d.Site, rels...)
 	done, err := fs.RemoveTrees(r.Context(), rels)
+	s.m.linkDeleted(owner, d, done)
 	if err != nil {
 		return done, nil, err
 	}
@@ -603,6 +705,18 @@ func (m *Module) queueSpaceBuild(w who, owner, id string, after time.Duration, t
 		m.mu.Unlock()
 		m.spaceBuild(w, owner, id, tries)
 	})
+}
+
+// spaceQueued is search.IndexQueued: a build of the space at indexRoot
+// waits for its changes to settle, or for the build under way to end.
+func (m *Module) spaceQueued(indexRoot string) bool {
+	o, d, err := m.Users.FindRoot(indexRoot)
+	if err != nil || d == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rebuilds[o+"\x00"+d.ID] != nil
 }
 
 // spaceBuild runs the build, or waits for one under way to finish, so

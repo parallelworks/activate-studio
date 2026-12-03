@@ -144,8 +144,8 @@ type pwSpec struct {
 }
 
 func newPwSpec(cluster, indexRoot, gufiBin, sourceRoot any) (pwSpec, error) {
-	c := str(cluster)
-	if !clusterRe.MatchString(c) {
+	c, ok := clusterSite(str(cluster))
+	if !ok {
 		return pwSpec{}, apierr.New(400, "cluster: the name of one of your running clusters")
 	}
 	idx, err := remotePath(indexRoot, "index directory")

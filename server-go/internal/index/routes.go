@@ -42,6 +42,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		ix.mu.Unlock()
 	}
 	ix.Hooks.RequireWritable = ix.defaultRequireWritable
+	ix.Hooks.RequireAddable = ix.defaultRequireAddable
 	ix.History = newHistory(ix)
 	ix.register(mux)
 	a.Providers.StartBuild = func(r *http.Request) (json.RawMessage, error) {
@@ -169,6 +170,16 @@ func jsString(v any) string {
 }
 
 func (ix *Indexer) defaultRequireWritable(r *http.Request, library string) error {
+	return ix.requireAccess(r, library, false)
+}
+
+// defaultRequireAddable is defaultRequireWritable that also lets through
+// a person who may add to the library though not change it.
+func (ix *Indexer) defaultRequireAddable(r *http.Request, library string) error {
+	return ix.requireAccess(r, library, true)
+}
+
+func (ix *Indexer) requireAccess(r *http.Request, library string, adding bool) error {
 	want := strings.TrimSpace(library)
 	if want == "" {
 		want = "kb"
@@ -200,9 +211,13 @@ func (ix *Indexer) defaultRequireWritable(r *http.Request, library string) error
 			Label       string `json:"label"`
 			Writable    bool   `json:"writable"`
 			ReadOnlyWhy string `json:"readOnlyWhy"`
+			AddOnly     bool   `json:"addOnly"`
 		}
 		if json.Unmarshal(raw, &l) != nil || l.ID != want {
 			continue
+		}
+		if adding && l.AddOnly {
+			return nil
 		}
 		if l.ReadOnlyWhy != "" {
 			return apierr.New(403, "%s", l.ReadOnlyWhy)
@@ -305,6 +320,10 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return int(f)
 	}
 
+	allowed := func(r *http.Request, j IndexJob) bool {
+		return ix.Hooks.JobAllowed == nil || ix.Hooks.JobAllowed(r, j.Dir)
+	}
+
 	mux.HandleFunc("GET /api/index/status", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		st := ix.Status()
 		o := st["\x00ordered"].(ordered)
@@ -347,7 +366,22 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, ordered{{"indexed", rel}, {"ms", ms}}.Map())
 	}))
 
-	mux.HandleFunc("POST /api/index/job", writable(func(w http.ResponseWriter, r *http.Request, body map[string]any) error {
+	// A person who may only add to the main library indexes what they
+	// added: the upload that adds files in batches leaves them to one job.
+	addable := func(h func(w http.ResponseWriter, r *http.Request, body map[string]any) error) http.HandlerFunc {
+		return wrap(func(w http.ResponseWriter, r *http.Request) error {
+			body := readBody(r)
+			gate := ix.Hooks.RequireAddable
+			if gate == nil {
+				gate = ix.Hooks.RequireWritable
+			}
+			if err := gate(r, primaryOf(r, body)); err != nil {
+				return err
+			}
+			return h(w, r, body)
+		})
+	}
+	mux.HandleFunc("POST /api/index/job", addable(func(w http.ResponseWriter, r *http.Request, body map[string]any) error {
 		// The job indexes the main library. Another library keeps its own
 		// index, updated after each change through the Studio; running
 		// this one for its path would index the main library's folder of
@@ -379,6 +413,9 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	}
 	getJob := wrap(func(w http.ResponseWriter, r *http.Request) error {
 		j, ok := ix.Job(jobID(r))
+		if ok && !allowed(r, j) {
+			return notFound(w)
+		}
 		if !ok {
 			if nodeJob(w, r) {
 				return nil
@@ -390,6 +427,9 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/index/job/{id}", getJob)
 
 	mux.HandleFunc("POST /api/index/job/{id}/cancel", writable(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
+		if j, ok := ix.Job(jobID(r)); ok && !allowed(r, j) {
+			return notFound(w)
+		}
 		j, ok := ix.Cancel(jobID(r))
 		if !ok {
 			if nodeJob(w, r) {

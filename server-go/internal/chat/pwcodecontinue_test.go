@@ -38,8 +38,19 @@ func (p *fakeCodePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := cutAny(r.URL.Path, "/api/code/machines/", "/ws/code/machines/"); ok {
 		machine, path, _ := strings.Cut(rest, "/sessions/")
 		route := "/v1/sessions/" + path
+		// A new session on the machine.
+		if m, ok := strings.CutSuffix(rest, "/sessions"); ok && !strings.Contains(m, "/") {
+			machine, route = m, "/v1/sessions"
+		}
 		if m, cc, ok := strings.Cut(rest, "/claude-code"); ok && !strings.Contains(m, "/") {
 			machine, route = m, "/v1/claude-code"+cc
+		}
+		// The folders a new session there could work in.
+		if m, ok := strings.CutSuffix(rest, "/palette"); ok && !strings.Contains(m, "/") {
+			machine, route = m, "/v1/palette"
+		}
+		if m, ok := strings.CutSuffix(rest, "/directories"); ok && !strings.Contains(m, "/") {
+			machine, route = m, "/v1/directories"
 		}
 		p.mu.Lock()
 		p.relayed = append(p.relayed, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
@@ -202,7 +213,7 @@ func TestContinueStaysReadOnlyWhereTheStudioCannotDriveIt(t *testing.T) {
 	}
 	// Open on another host: the question says it is taken over.
 	f.detail = map[string]any{"status": "live_elsewhere", "liveHost": "laptop.example"}
-	if _, out, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m1","session":"s1"}`); !strings.Contains(out["confirm"].(string), "open on laptop.example") || !strings.Contains(out["confirm"].(string), "takes it over") {
+	if _, out, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m1","session":"s1"}`); !strings.Contains(out["confirm"].(string), "open in another pw code on laptop.example") || !strings.Contains(out["confirm"].(string), "pw code daemon stop") {
 		t.Errorf("elsewhere: %v", out)
 	}
 	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"session":"../x"}`); code != 400 {
@@ -223,19 +234,23 @@ func TestAContinuedSessionTakenElsewhereFailsClosed(t *testing.T) {
 	}
 	f.detail = map[string]any{"status": "live_elsewhere", "liveHost": "laptop.example"}
 	sse := post(t, base, map[string]any{"conversationId": id, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "go on"}}})
-	if !strings.Contains(sse, "now open on laptop.example") || len(f.messages) != 0 || f.archived != 0 || len(f.created) != 0 {
+	if !strings.Contains(sse, "open in another pw code on laptop.example") || !strings.Contains(sse, "pw code daemon stop") || len(f.messages) != 0 || f.archived != 0 || len(f.created) != 0 {
 		t.Errorf("taken elsewhere: sent %q, archived %d\n%s", f.messages, f.archived, sse)
 	}
 	f.detail = map[string]any{"archivedAt": "2026-11-21T00:00:00Z"}
 	if sse := post(t, base, map[string]any{"conversationId": id, "userMessageId": "u2", "messages": []any{map[string]any{"role": "user", "content": "go on"}}}); !strings.Contains(sse, "was archived") || len(f.created) != 0 {
 		t.Errorf("archived since: %s", sse)
 	}
-	// The person's choice of the Studio assistant still holds.
-	if e, _ := m.engineFor(httptest.NewRequest("GET", "/", nil), engineStudio, id); e != engineStudio {
+	if e, _, _ := m.engineFor(httptest.NewRequest("GET", "/", nil), "", "", id); e != enginePWCode {
+		t.Errorf("a continued chat answers in pw code: %s", e)
+	}
+	// The person's choice of the Studio assistant holds, and stays the
+	// chat's until they switch again.
+	if e, _, _ := m.engineFor(httptest.NewRequest("GET", "/", nil), engineStudio, "", id); e != engineStudio {
 		t.Errorf("engine: %s", e)
 	}
-	if e, _ := m.engineFor(httptest.NewRequest("GET", "/", nil), "", id); e != enginePWCode {
-		t.Errorf("a continued chat answers in pw code: %s", e)
+	if e, _, _ := m.engineFor(httptest.NewRequest("GET", "/", nil), "", "", id); e != engineStudio {
+		t.Errorf("after a switch to the Studio assistant: %s", e)
 	}
 }
 

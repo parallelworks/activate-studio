@@ -312,12 +312,25 @@ func appMenu(a *App) *menu.Menu {
 	return m
 }
 
+var buildVersion = regexp.MustCompile(`"version":\s*"([^"]*)"`)
+
+// appVersion is the version in an app's build-info.json (appDir is its
+// Contents/Resources/app), or "".
+func appVersion(appDir string) string {
+	b, err := os.ReadFile(filepath.Join(appDir, "build-info.json"))
+	if err != nil {
+		return ""
+	}
+	if m := buildVersion.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
 func (a *App) about() {
 	v := version
-	if b, err := os.ReadFile(filepath.Join(a.cfg.AppDir, "build-info.json")); err == nil {
-		if m := regexp.MustCompile(`"version":\s*"([^"]*)"`).FindSubmatch(b); m != nil {
-			v = string(m[1])
-		}
+	if s := appVersion(a.cfg.AppDir); s != "" {
+		v = s
 	}
 	_, _ = wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{
 		Type:    wruntime.InfoDialog,

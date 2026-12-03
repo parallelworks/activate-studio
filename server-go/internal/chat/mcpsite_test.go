@@ -23,7 +23,7 @@ import (
 func existingStudio(t *testing.T, owner string, clusters []bridgeCluster, listErr error) (*Module, *fakeMachine, *[]string) {
 	t.Helper()
 	m, f, _ := setupStudio(t)
-	lab := bridgeMach{ID: "m-lab", Kind: "existing", Name: "labcluster", Owner: owner}
+	lab := bridgeMach{ID: "m-lab", Kind: "existing", Name: "labcluster", Owner: owner, Status: "connected"}
 	m.bridgeMachineFn = func(r *http.Request, id string) (bridgeMach, error) {
 		if id == lab.ID {
 			return lab, nil
@@ -134,7 +134,7 @@ func TestThePasteCommandAddsTheSameEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := "https://platform.example/me/session/ada/studio/api/mcp"
-	cmd := exec.Command("sh", "-c", bridgePaste(url))
+	cmd := exec.Command("sh", "-c", bridgePaste(url, ""))
 	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -158,7 +158,7 @@ func TestThePasteCommandAddsTheSameEntry(t *testing.T) {
 	if at, ours, current := e.target(); at != url || !ours || !current {
 		t.Errorf("entry %v %v %v", at, ours, current)
 	}
-	if strings.Contains(bridgePaste(url), bridgeKeyHole) {
+	if strings.Contains(bridgePaste(url, ""), bridgeKeyHole) {
 		t.Error("the paste command asks for a key")
 	}
 }
@@ -175,7 +175,7 @@ func TestTheCardHasThePasteCommand(t *testing.T) {
 	}
 	var out map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
-	if p, _ := out["paste"].(string); !strings.HasPrefix(p, "pw code mcp add --scope user --force studio -- sh -c '") {
+	if p, _ := out["paste"].(string); !strings.HasPrefix(p, `sh -c '`+pickCurl+`;t=$(pw auth token --print`) || strings.ContainsAny(p, "\n!") {
 		t.Errorf("paste %q", out["paste"])
 	}
 }

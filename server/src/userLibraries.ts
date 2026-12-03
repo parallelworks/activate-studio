@@ -228,7 +228,7 @@ export function remoteTarget(root: string | undefined | null): { site: string; k
   }
   // A host found to run only gufi_query is asked directly from the start,
   // after a restart too, rather than first trying the session loop.
-  if (d.shell === false) setDirect(site, true)
+  if (d.shell === false) setDirect(site, key, true)
   return { site, key, gufiBin: d.gufiBin, indexRoot: d.indexRoot, sourceRoot: d.sourceRoot, builtAt: d.builtAt, dyldLib }
 }
 
@@ -322,7 +322,7 @@ export async function remoteTree(root: string, rel: string): Promise<KbEntry[]> 
   // The folder's files and its subfolders: two gufi_query calls, side by
   // side, and nothing but gufi_query, so a host whose login runs only
   // gufi_query lists too. The SQL is fixed text and the path an argument.
-  // (The session loop sets DYLD_LIBRARY_PATH for a macOS host's tools.)
+  // (The session loop sets the library path for a macOS host's tools.)
   const q = gufiTool(t.gufiBin)
   const [filesRun, dirsRun] = await Promise.all([
     remoteGufi(t.site, t.key, [q, '-d', '\x1e', '-n', '1', '--min-level', '0', '--max-level', '0', '-E', 'SELECT name, type, size, mtime FROM vrpentries;', target], { source: 'library' }),
@@ -358,7 +358,7 @@ export async function remoteFile(root: string, rel: string): Promise<FileContent
  *  of a remote command is sent encoded, so no file name is ever read by a
  *  shell), joined to the root after the checks in cleanRel. */
 export async function readRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string, timeoutMs = 120_000): Promise<FileContent> {
-  if (isDirect(site)) throw new KbError(409, noFilesThere(site))
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
   if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
   const abs = path.posix.join(sourceRoot, sub)
@@ -386,7 +386,7 @@ export async function remoteDownload(root: string, rel: string): Promise<{ name:
 }
 
 export async function downloadRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string): Promise<{ name: string; body: Buffer }> {
-  if (isDirect(site)) throw new KbError(409, noFilesThere(site))
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
   if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
   const abs = path.posix.join(sourceRoot, sub)
@@ -681,10 +681,10 @@ export const ONLY_GUFI_QUERY = 'This host runs only gufi_query: connect existing
  *  shell there. */
 export async function connectStep(h: ProbeHost, run: Run, steps: SshStep[]) {
   // A test finds out afresh whether the login runs a shell.
-  setDirect(h.site, false)
+  setDirect(h.site, h.key, false)
   const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
   if (hello.code !== 0) {
-    steps.push({ name: 'ssh', ok: false, detail: isDirect(h.site) ? ONLY_GUFI_QUERY : h.advice(hello.stderr || `exit ${hello.code}`) })
+    steps.push({ name: 'ssh', ok: false, detail: isDirect(h.site, h.key) ? ONLY_GUFI_QUERY : h.advice(hello.stderr || `exit ${hello.code}`) })
     return null
   }
   const [os = '', home = ''] = hello.stdout.trim().split('\n')
@@ -878,9 +878,9 @@ async function probeIndexNow(h: ProbeHost, spec: { indexRoot: string; gufiBin: s
   // gufi_query (remoteExec.ts), not failed: a connected index needs nothing
   // else, so the test goes on with gufi_query --version as its own call,
   // in the directory given, else from the login's PATH.
-  setDirect(h.site, false)
+  setDirect(h.site, h.key, false)
   const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
-  if (hello.code !== 0 && isDirect(h.site)) {
+  if (hello.code !== 0 && isDirect(h.site, h.key)) {
     const given = spec.gufiBin && spec.gufiBin.startsWith('/') ? spec.gufiBin : null
     let first: RemoteResult
     try {
@@ -1527,7 +1527,7 @@ export function warmUserLibraries(viewerId: string | null | undefined): number {
 
 /** The shape Settings shows: no keys, and the remote paths, which are the user's own. */
 export function publicUserLibrary(d: UserLibraryDef & { job?: number }) {
-  return { id: d.id, label: d.label, transport: d.transport ?? 'pw', existing: !d.build && (d.transport === 'ssh' || !!d.existing), meaning: d.build ? indexSettings(d.id).meaning : null, depth: d.build ? indexSettings(d.id).depth : null, site: d.site, destination: d.destination ?? null, reached: reachedLabel(d), port: d.port ?? null, sshOptions: d.sshOptions?.length ? sshOptionsText(d.sshOptions) : null, jump: d.sshOptions?.length ? jumpOf(d.sshOptions) : null, gufiVersion: d.gufiVersion ?? null, sourceDir: d.sourceDir, sourceRoot: d.sourceRoot, indexRoot: d.indexRoot, state: d.state,
+  return { id: d.id, label: d.label, transport: d.transport ?? 'pw', existing: !d.build && (d.transport === 'ssh' || !!d.existing), meaning: d.build ? indexSettings(d.id).meaning : null, depth: d.build ? indexSettings(d.id).depth : null, site: d.site, machine: reachedLabel(d) ?? d.site, destination: d.destination ?? null, reached: reachedLabel(d), port: d.port ?? null, sshOptions: d.sshOptions?.length ? sshOptionsText(d.sshOptions) : null, jump: d.sshOptions?.length ? jumpOf(d.sshOptions) : null, gufiVersion: d.gufiVersion ?? null, sourceDir: d.sourceDir, sourceRoot: d.sourceRoot, indexRoot: d.indexRoot, state: d.state,
     run: d.run ? { slug: d.run.slug, mode: d.run.mode, startedAt: d.run.startedAt } : null, error: d.error, builtAt: d.builtAt,
     directories: d.directories, files: d.files, scheduler: d.scheduler, fullText: !!d.fullText, vectors: !!d.vectors, formatNote: formatNote(d.indexFormat), readThrough: publicReadThrough(d.readThrough),
     // Built here over the session: where the index is written, how far a

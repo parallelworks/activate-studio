@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
@@ -46,6 +47,10 @@ const pageMaxAnswer = 16 << 20
 // platform's own CreateSessionRequest.
 var createFields = []string{"workspace", "model", "effort", "allocation", "claudeAccount", "permissionMode", "prompt"}
 
+// StartTools is a new session's choice to add the Studio's tools to pw code
+// on its machine first (chat, bridgeAtStart). It is not sent on.
+const StartTools = "studioTools"
+
 // modeRank orders the permission modes by authority; plan is not a mode a
 // session starts in from here.
 var modeRank = map[string]int{"read-only": 0, "accept-edits": 1, "auto": 2, "bypass-permissions": 3}
@@ -66,6 +71,7 @@ func registerPage(mux *http.ServeMux, s *routes) {
 	}
 	mux.HandleFunc("GET "+pagePrefix+"/openai/models", s.pageModels)
 	mux.HandleFunc("GET "+pagePrefix+"/where", s.pageWhere)
+	mux.HandleFunc("GET "+pagePrefix+"/icon", s.pageIcon)
 }
 
 // pageWhere says where the page's sessions are: on this computer, or on
@@ -147,6 +153,9 @@ func crossSite(r *http.Request) bool {
 	return r.Header.Get("Origin") != "" && !sessions.SameOrigin(r)
 }
 
+// CrossSite is crossSite, for the chat's routes the Code page's pane uses.
+func CrossSite(r *http.Request) bool { return crossSite(r) }
+
 // pageTarget is where the page's request for machine goes: this computer's
 // pw code (local, with the machine it lists and whether the viewer is held
 // to their own sessions), or the platform as the viewer (key).
@@ -209,6 +218,21 @@ func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, 
 		writeProblem(w, http.StatusUnauthorized, "The platform refused your credential; sign in again, or renew your API key under Settings, Accounts.")
 		return
 	}
+	if method == http.MethodGet && path == "/api/code/sessions" && res.StatusCode == http.StatusOK {
+		raw = claudeCodeListing(r, raw)
+		raw = twinListing(raw)
+		signIn := s.a.Cfg.AuthEnabled()
+		var viewer string
+		if v, err := s.p.ViewerOf(r); err == nil {
+			viewer = v.Username()
+		}
+		raw = studioHomeListing(raw, signIn, viewer, s.localHere(r, signIn))
+		if Listed != nil {
+			if v, err := jsonv.Decode(raw); err == nil {
+				Listed(r, jsonv.Arr(jsonv.Path(v, "sessions")))
+			}
+		}
+	}
 	ct := res.Header.Get("Content-Type")
 	if ct == "" {
 		ct = "application/json"
@@ -240,8 +264,8 @@ func callLocal(w http.ResponseWriter, r *http.Request, c pwcode.Client, method, 
 func (t *pageTarget) localMachineView() *jsonv.Object {
 	m := t.machine
 	o := jsonv.NewObject("id", m.ID, "name", m.Name, "kind", "local", "owner", "", "hostname", m.Hostname,
-		"status", m.Status, "daemonId", m.DaemonID, "claudeCodeAllowed", false, "remoteStart", !t.only,
-		"directories", !t.only, "sessionGroups", true)
+		"status", m.Status, "os", runtime.GOOS, "daemonId", m.DaemonID, "claudeCodeAllowed", false, "remoteStart", !t.only,
+		"directories", !t.only, "sessionGroups", true, StudioHome, true)
 	// The new session form offers the modes the daemon accepts; without
 	// them the package falls back to a list that has no auto.
 	if len(m.PermissionModes) > 0 {
@@ -262,25 +286,68 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 		s.forward(w, r, t, http.MethodGet, "/api/code/sessions", nil)
 		return
 	}
+	machines, sessions, err := t.localListing(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if Listed != nil {
+		Listed(r, sessions)
+	}
+	writeJSON(w, http.StatusOK, jsonv.NewObject("machines", machines, "sessions", sessions))
+}
+
+// localListing is this computer and its sessions the viewer may see.
+func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, err error) {
 	list, err := pwcode.ListSessions(r.Context(), t.local)
 	if err != nil {
-		writeErr(w, platform.KbError(502, "pw code on this computer did not answer: "+err.Error()))
-		return
+		return nil, nil, platform.KbError(502, "pw code on this computer did not answer: "+err.Error())
 	}
 	rows := jsonv.Arr(list)
 	if rows == nil {
 		rows = jsonv.Arr(jsonv.Path(list, "sessions"))
 	}
-	out := []any{}
+	sessions = []any{}
 	for _, x := range rows {
 		o := jsonv.Obj(x)
 		if o == nil || (t.only && !t.own[jsonv.String(jsonv.Path(o, "id"))]) {
 			continue
 		}
 		o.Set("machineId", t.machine.ID)
-		out = append(out, o)
+		sessions = append(sessions, o)
 	}
-	writeJSON(w, http.StatusOK, jsonv.NewObject("machines", []any{t.localMachineView()}, "sessions", out))
+	return []any{t.localMachineView()}, sessions, nil
+}
+
+// Listing is the machines and sessions the Code page lists for the person
+// r is from (GET /api/code-page/sessions), for the Studio's own use: what
+// waits on them is read from the same listing the page draws.
+func Listing(r *http.Request) (machines, sessions []any, err error) {
+	s := registered.Load()
+	if s == nil {
+		return nil, nil, platform.KbError(409, "pw code sessions are not listed here.")
+	}
+	t, err := s.pageTarget(r, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.local != nil {
+		return t.localListing(r)
+	}
+	// A resource whose host runs a pw code daemon of its own is listed once,
+	// as that daemon's machine (MergeTwins).
+	ms, ss, _, err := MergedListing(r, s.p)
+	if err != nil {
+		return nil, nil, err
+	}
+	machines, sessions = []any{}, []any{}
+	for _, m := range ms {
+		machines = append(machines, ClaudeCodeShown(r, m))
+	}
+	for _, x := range ss {
+		sessions = append(sessions, x)
+	}
+	return machines, sessions, nil
 }
 
 // pageDirectories lists the folders of one directory on the machine, for
@@ -299,7 +366,7 @@ func (s *routes) pageDirectories(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{"path": {r.URL.Query().Get("path")}, "filter": {r.URL.Query().Get("filter")}}.Encode()
 	if t.local != nil {
 		if t.only {
-			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a Studio chat here, which works in your own folder.")
+			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a chat in Assistant, which works in your own folder.")
 			return
 		}
 		callLocal(w, r, t.local, http.MethodGet, "/v1/directories?"+q, nil)
@@ -321,7 +388,8 @@ func (s *routes) pageClaude(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if t.local != nil {
+	// Where Claude Code accounts are off for the person, there are none.
+	if t.local != nil || pwcode.ClaudeCodeOff(r.Context()) != "" {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
@@ -378,6 +446,12 @@ func readJSONObject(r *http.Request) (*jsonv.Object, error) {
 // allows read-only.
 func (s *routes) machineCeiling(r *http.Request, machine string) (string, string) {
 	m, err := PlatformMachine(r, s.p, machine)
+	return ceilingOf(m, err)
+}
+
+// ceilingOf is machineCeiling for the machine as the platform listed it,
+// or the error reading it.
+func ceilingOf(m *jsonv.Object, err error) (string, string) {
 	if err != nil {
 		return "read-only", "the Studio could not read the machine's ceiling"
 	}
@@ -394,11 +468,15 @@ func (s *routes) machineCeiling(r *http.Request, machine string) (string, string
 // checkMode refuses a mode above the machine's ceiling, or one the Studio
 // does not know.
 func (s *routes) checkMode(r *http.Request, machine, mode string) error {
+	return checkModeOn(mode, func() (string, string) { return s.machineCeiling(r, machine) })
+}
+
+func checkModeOn(mode string, machineCeiling func() (string, string)) error {
 	want, ok := modeRank[mode]
 	if !ok {
 		return platform.KbError(400, "The Studio does not start a session in "+mode+" mode.")
 	}
-	ceiling, why := s.machineCeiling(r, machine)
+	ceiling, why := machineCeiling()
 	if want > modeRank[ceiling] {
 		msg := "This machine lets sessions be given at most " + ceiling + " from elsewhere"
 		if why != "" {
@@ -448,6 +526,16 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusBadRequest, "The folder must be a full path on the machine.")
 		return
 	}
+	if err := pwcode.ClaudeCodeRefused(r.Context(), body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	// For the chat only: the platform and pw code have no such field.
+	tools, choseTools := in.Get(StartTools)
+	if _, ok := tools.(bool); choseTools && !ok {
+		writeProblem(w, http.StatusBadRequest, StartTools+" must be true or false.")
+		return
+	}
 	mode := jsonv.String(jsonv.Path(body, "permissionMode"))
 	if mode == "" {
 		mode = "read-only"
@@ -460,24 +548,86 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.local != nil {
 		if t.only {
-			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a Studio chat here, which works in your own folder.")
+			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a chat in Assistant, which works in your own folder.")
 			return
 		}
 		if _, ok := modeRank[mode]; !ok {
 			writeProblem(w, http.StatusBadRequest, "The Studio does not start a session in "+mode+" mode.")
 			return
 		}
+		if s.startInChat(w, r, machine, nil, body, mode) {
+			return
+		}
 		s.a.Log.Info("code page: started a session", "machine", machine, "mode", mode, "via", "this computer")
 		callLocal(w, r, t.local, http.MethodPost, "/v1/sessions", body)
 		return
 	}
-	if err := s.checkMode(r, machine, mode); err != nil {
+	mach, machErr := PlatformMachine(r, s.p, machine)
+	if err := checkModeOn(mode, func() (string, string) { return ceilingOf(mach, machErr) }); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if machErr == nil {
+		// A resource whose host runs a pw code daemon of its own starts
+		// there, on that daemon (MergeTwins).
+		if id := jsonv.String(jsonv.Path(mach, "id")); id != "" {
+			machine = id
+		}
+		chat := body
+		if choseTools {
+			chat = body.Clone()
+			chat.Set(StartTools, tools)
+		}
+		if s.startInChat(w, r, machine, mach, chat, mode) {
+			return
+		}
 	}
 	raw, _ := jsonv.Marshal(body)
 	s.a.Log.Info("code page: started a session", "user", s.viewerName(r), "machine", machine, "mode", mode, "via", "platform")
 	s.forward(w, r, t, http.MethodPost, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/sessions", raw)
+}
+
+// Listed and Renamed, set by the chat, are told of the viewer's sessions as
+// the page's listing has them, and of a name the page gave one, so a chat
+// and its session keep one name.
+var (
+	Listed  func(r *http.Request, rows []any)
+	Renamed func(r *http.Request, id, name string)
+)
+
+// answered keeps the status of an answer.
+type answered struct {
+	http.ResponseWriter
+	status int
+}
+
+func (a *answered) WriteHeader(s int) { a.status = s; a.ResponseWriter.WriteHeader(s) }
+
+// StartInChat, set by the chat, starts a Code page session as a chat's is
+// started, with the Studio's tools and instructions, and makes its chat:
+// mach is the machine as the platform lists it to the viewer (nil for this
+// computer on a Studio with no platform), and body the request, its mode
+// already held to the machine's ceiling. It answers the session, or false
+// where a chat is not offered here, and the page's own start goes on.
+var StartInChat func(r *http.Request, machine string, mach, body *jsonv.Object) (*jsonv.Object, bool, error)
+
+// startInChat answers the request with StartInChat's session; false where
+// it made none.
+func (s *routes) startInChat(w http.ResponseWriter, r *http.Request, machine string, mach, body *jsonv.Object, mode string) bool {
+	if StartInChat == nil {
+		return false
+	}
+	v, ok, err := StartInChat(r, machine, mach, body)
+	if err != nil {
+		writeErr(w, err)
+		return true
+	}
+	if !ok {
+		return false
+	}
+	s.a.Log.Info("code page: started a session", "user", s.viewerName(r), "machine", machine, "mode", mode, "via", "chat")
+	writeJSON(w, http.StatusCreated, v)
+	return true
 }
 
 // pageSession is one of pwcode.PageRoute's requests about a session.
@@ -541,6 +691,16 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if mode != "" {
 		s.a.Log.Info("pw code: permission mode changed", "user", s.viewerName(r), "machine", machine, "session", id, "mode", mode, "via", "plan answer on the Code page")
+	}
+	if key == "POST /rename" && Renamed != nil && body != nil {
+		a := &answered{ResponseWriter: w, status: http.StatusOK}
+		w = a
+		name := jsonv.String(jsonv.Path(body, "name"))
+		defer func() {
+			if a.status < 300 {
+				Renamed(r, id, name)
+			}
+		}()
 	}
 	if t.local != nil {
 		var b any

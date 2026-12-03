@@ -7,6 +7,11 @@ import {
   KIND_ORDER, TransferError, bytesText, joinPath, rangeSelect, sortEntries, transferApi,
   type BrowseEntry, type BrowseResult, type TransferLocation,
 } from '../transferApi'
+import type { PublicLibrary } from '../api'
+import { useNamedLocations } from '../libraryLabel'
+import { useAppConfig } from '../config'
+import { locationMachine, MachineGlyph, TransferEnd } from './MachineLabel'
+import { nameTip } from './NameTip'
 
 /** One side of the transfer page: where it is, and what in it is selected. */
 export interface PaneState {
@@ -52,13 +57,18 @@ export const SAVE_LOCATION = '\u0000save-location'
 /** The location chooser's groups, in the page's order, each location with
  *  its detail line, and unavailable ones disabled with their reason. With
  *  `canSave`, a last group offers to save a new location. */
-function locationItems(locations: TransferLocation[], canSave: boolean): ComboboxGroup<string>[] {
+function locationItems(locations: TransferLocation[], canSave: boolean, libraries: readonly PublicLibrary[]): ComboboxGroup<string>[] {
+  const icon = (id: string) => {
+    const machine = locationMachine(id, libraries)
+    return machine ? <MachineGlyph machine={machine} /> : undefined
+  }
   const groups: ComboboxGroup<string>[] = KIND_ORDER.map(({ kind, label }) => ({
     label,
     icon: kind === 'rclone' ? <CloudGlyph /> : undefined,
     items: locations.filter(l => l.kind === kind).map(l => ({
       value: l.id,
       label: l.label,
+      icon: icon(l.id),
       description: l.available ? l.detail : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`,
       hint: [l.indexed ? 'Indexed' : '', l.writable ? '' : 'Read only'].filter(Boolean).join(', ') || undefined,
       // A library Studio cannot reach can still be chosen when the pane
@@ -94,7 +104,7 @@ function LibraryLimit({ location, onSave }: { location: TransferLocation; onSave
 }
 
 export function TransferPane({
-  name, locations, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true,
+  name, locations: listed, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true,
 }: {
   /** Names the pane for assistive technology, such as "First location". */
   name: string
@@ -115,7 +125,10 @@ export function TransferPane({
    *  transfer started from Search or Query: no boxes, nothing selected. */
   selectable?: boolean
 }) {
+  // A library's name with its mark (libraryLabel.tsx).
+  const locations = useNamedLocations(listed)
   const location = locations.find(l => l.id === state.locationId) ?? null
+  const libraries = useAppConfig().libraries ?? []
   const [listing, setListing] = useState<BrowseResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<{ status: number; text: string } | null>(null)
@@ -192,7 +205,7 @@ export function TransferPane({
           <Combobox<string>
             aria-label={`${name}: location`}
             placeholder="Choose a location"
-            items={locationItems(locations, !!onSaveLocation)}
+            items={locationItems(locations, !!onSaveLocation, libraries)}
             value={state.locationId}
             onValueChange={v => {
               if (v === SAVE_LOCATION) onSaveLocation?.()
@@ -206,7 +219,7 @@ export function TransferPane({
         <a className="xfer-add-location" href="#view=settings:transfers">Add a location</a>
         {location && (
           <div className="xfer-pane-facts">
-            <span className="xfer-pane-detail" title={location.detail}>{location.detail}</span>
+            <span className="xfer-pane-detail" title={location.detail}><TransferEnd location={location.id}>{location.detail}</TransferEnd></span>
             {location.indexed && <StatusBadge size="sm" variant="muted">Indexed</StatusBadge>}
             {!location.writable && <StatusBadge size="sm" variant="muted">Read only</StatusBadge>}
           </div>
@@ -286,7 +299,7 @@ export function TransferPane({
                   {visible.map(e => {
                     const on = selectable && selectedSet.has(e.name)
                     return (
-                      <tr key={e.name} className={on ? 'on' : undefined} aria-selected={selectable ? on : undefined}
+                      <tr key={e.name} {...nameTip(e.name, e.type === 'dir' ? '' : e.type === 'link' ? 'Link' : bytesText(e.size))} className={on ? 'on' : undefined} aria-selected={selectable ? on : undefined}
                         onClick={ev => rowClick(ev, e.name)}
                         onDoubleClick={() => { if (e.type === 'dir') go(joinPath(state.path, e.name)) }}>
                         {selectable && <td className="xfer-col-check">
@@ -296,8 +309,8 @@ export function TransferPane({
                         <td className="xfer-col-name"><span className="xfer-name">
                           <span className={`xfer-glyph ${e.type}`}>{e.type === 'dir' ? <FolderGlyph /> : e.type === 'link' ? <LinkGlyph /> : <FileGlyph />}</span>
                           {e.type === 'dir'
-                            ? <button type="button" className="xfer-dir" onClick={() => go(joinPath(state.path, e.name))} title={`Open ${e.name}`}>{e.name}</button>
-                            : <span className="xfer-file" title={e.type === 'link' ? `${e.name} (link)` : e.name}>{e.name}</span>}
+                            ? <button type="button" className="xfer-dir" data-tip-text="" onClick={() => go(joinPath(state.path, e.name))}>{e.name}</button>
+                            : <span className="xfer-file" data-tip-text="">{e.name}</span>}
                         </span></td>
                         <td className="xfer-col-size">{e.type === 'dir' ? '' : bytesText(e.size)}</td>
                         <td className="xfer-col-mtime">{modifiedText(e.mtime)}</td>

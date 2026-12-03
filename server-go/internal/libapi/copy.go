@@ -38,6 +38,9 @@ var copyKinds = []string{transfers.KindSaved, transfers.KindHost, transfers.Kind
 // copyTick is how often the background loop sees which copies are due.
 var copyTick = time.Minute
 
+// copyLook is the look Update now asks for (a variable for the tests).
+var copyLook = (*builds).update
+
 // copies is what runs for copy libraries: one look at a time per library,
 // the looks asked for or running, and the transfer of a look that has one.
 type copies struct {
@@ -177,7 +180,7 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 		}
 	}
 	if werr := b.s.Reg.WriteCopyState(id, st); werr != nil {
-		b.log(fmt.Sprintf("library %s: recording its look for changes: %s", id, werr))
+		b.log(fmt.Sprintf("library %s: recording its look for changes: %s", b.libName(id), werr))
 	}
 	return res, true, err
 }
@@ -194,11 +197,11 @@ func (b *builds) update(ctx context.Context, id string) {
 	switch {
 	case !ran:
 	case err != nil:
-		b.log(fmt.Sprintf("library %s: looking for changes at its location failed: %s", id, err))
+		b.log(fmt.Sprintf("library %s: looking for changes at its location failed: %s", b.libName(id), err))
 	case res.Transfer != "":
-		b.log(fmt.Sprintf("library %s: brought %d files from its location and removed %d", id, res.Files, res.Deleted))
+		b.log(fmt.Sprintf("library %s: brought %d files from its location and removed %d", b.libName(id), res.Files, res.Deleted))
 		if _, err := b.sync(id); err != nil {
-			b.log(fmt.Sprintf("library %s: sync failed: %s", id, err))
+			b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
 		}
 	}
 }
@@ -270,10 +273,10 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 		every = int(n)
 	}
 	if body.Has("meaning") && !index.IsMeaningLevel(body.Get("meaning")) {
-		return apierr.New(400, "meaning: off, documents or full")
+		return apierr.New(400, "meaning: off, documents, full or whole")
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
-		return apierr.New(400, "depth: names, text, ocr, meaning-documents or meaning-full")
+		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
 	xs := transfers.Of(s.a)
 	v, ok := xs.OwnerViewer()
@@ -362,7 +365,7 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	s.builds.copies.look(id, 1)
 	go func() {
 		defer s.builds.copies.look(id, -1)
-		s.builds.update(s.builds.ctx, id)
+		copyLook(s.builds, s.builds.ctx, id)
 	}()
 	lib, err := s.settingsLibrary(id)
 	if err != nil {

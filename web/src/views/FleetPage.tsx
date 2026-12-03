@@ -9,6 +9,8 @@ import { PersonaIcon } from '../components/PersonaIcon'
 import { commandHead } from '../commandHead'
 import { NeedsActivate } from '../components/NeedsActivate'
 import { needsActivate } from '../accounts'
+import { readNow, shownInterval, useWatch } from '../live'
+import { MachineLabel } from '../components/MachineLabel'
 
 /**
  * The operator base: standing agents with goals, their state, their
@@ -64,22 +66,25 @@ export const journalTime = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-export function FleetPage({ personas, onOpenTask }: { personas: Persona[]; onOpenTask: (taskId: string) => void }) {
+export function FleetPage({ active = true, personas, onOpenTask }: { active?: boolean; personas: Persona[]; onOpenTask: (taskId: string) => void }) {
   const [agents, setAgents] = useState<Agent[]>([])
   const [templates, setTemplates] = useState<Template[]>([])
   const [open, setOpen] = useState<string | null>(null)
   // #view=agents:fleet?agent=<id> (Status Activity's link) opens that agent.
+  // A hand-made link whose id does not decode opens none.
   useEffect(() => {
     const pick = () => {
       const m = location.hash.match(/^#view=agents:fleet\?(?:.*&)?agent=([^&]+)/)
-      if (m) setOpen(decodeURIComponent(m[1]))
+      if (!m) return
+      try { setOpen(decodeURIComponent(m[1])) } catch { /* not an id */ }
     }
     pick()
     window.addEventListener('hashchange', pick)
     return () => window.removeEventListener('hashchange', pick)
   }, [])
   // The approval whose whole command is on screen: Approve runs it whole,
-  // so it is offered only then, as on the Code page.
+  // so it is offered only then, as on the Code page. A call with a tool and
+  // no command has nothing to open and is approvable as it is.
   const [whole, setWhole] = useState('')
   const [detail, setDetail] = useState<{ agent: Agent; journal: Journal[]; session: SessionView | null; approval?: Approval | null } | null>(null)
   const [message, setMessage] = useState('')
@@ -93,21 +98,20 @@ export function FleetPage({ personas, onOpenTask }: { personas: Persona[]; onOpe
   const [acted, setActed] = useState(0)
   const [form, setForm] = useState({ name: '', goal: '', persona: '', model: '', resource: '', every: '1h', onRunEnd: true, watchPath: '', maxTicks: '', maxTokens: '', maxTurns: '' })
 
-  const refresh = () => fetch('/api/fleet').then(r => r.json()).then(d => { setAgents(d.agents ?? []); setUnavailable(d.unavailable ?? null); setError(null) }).catch(() => {})
+  useWatch<{ agents?: Agent[]; unavailable?: string | null }>('/api/fleet', 10_000, active, d => { setAgents(d.agents ?? []); setUnavailable(d.unavailable ?? null); setError(null) })
+  const refresh = () => { readNow('/api/fleet').catch(() => {}) }
   useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 10_000)
     fetch('/api/fleet/templates').then(r => r.json()).then(d => setTemplates(d.templates ?? [])).catch(() => {})
-    return () => clearInterval(t)
   }, [])
   useEffect(() => {
     if (!open) { setDetail(null); return }
+    if (!active) return
     let stop = false
     const load = () => fetch(`/api/fleet/${encodeURIComponent(open)}`).then(r => r.json()).then(d => { if (!stop && d.agent) setDetail({ agent: d.agent, journal: d.journal ?? [], session: d.session ?? null, approval: d.approval ?? null }) }).catch(() => {})
     load()
-    const t = setInterval(load, 5_000)
-    return () => { stop = true; clearInterval(t) }
-  }, [open, acted])
+    const t = shownInterval(load, 5_000)
+    return () => { stop = true; t() }
+  }, [open, acted, active])
 
   const act = async (id: string, name: string, body?: Record<string, unknown>) => {
     const r = await fetch(`/api/fleet/${encodeURIComponent(id)}/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
@@ -216,6 +220,7 @@ export function FleetPage({ personas, onOpenTask }: { personas: Persona[]; onOpe
               <div className="task-card-top">
                 <StatusDot {...statusLook(a.state)} />
                 <span className="task-card-state">{a.state}</span>
+                {a.resource && <MachineLabel machine={{ name: a.resource }} className="task-card-machine" />}
                 <PersonaIcon icon={iconOf(a.persona)} name={a.persona ?? a.name} size={18} />
               </div>
               <div className="task-card-objective">{a.name}</div>
@@ -259,7 +264,7 @@ export function FleetPage({ personas, onOpenTask }: { personas: Persona[]; onOpe
                     )}
                     {!detail.approval.command && detail.approval.reason && <span className="fleet-approval-reason">{detail.approval.reason}</span>}
                     <span className="fleet-approval-actions">
-                      {detail.approval.approvable && whole === detail.approval.id && <Button variant="primary" size="sm" onClick={() => void act(detail.agent.id, 'approve', { approval: detail.approval!.id, allowed: true })}>Approve</Button>}
+                      {detail.approval.approvable && (!detail.approval.command || whole === detail.approval.id) && <Button variant="primary" size="sm" onClick={() => void act(detail.agent.id, 'approve', { approval: detail.approval!.id, allowed: true })}>Approve</Button>}
                       <Button variant="secondary" size="sm" onClick={() => void act(detail.agent.id, 'approve', { approval: detail.approval!.id, allowed: false })}>Deny</Button>
                     </span>
                   </>

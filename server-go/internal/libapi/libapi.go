@@ -67,6 +67,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
+	kb.MainAdder = func(r *http.Request) (bool, string) {
+		_, add, why := mainlib.Access(a, r)
+		return add, why
+	}
 	// remote-stats.json keeps counts only for libraries that still exist:
 	// a removed library's entry goes with it, and entries left by earlier
 	// removals are dropped when the file is read.
@@ -77,8 +81,12 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	users.OnRemoved(func(root string) { kb.ForgetRemoteStats(a.Cfg.IndexBase, root) })
 	kb.LoadRemoteStats(a.Cfg.IndexBase)
+	s.Reg.OnRemoved(func(id string) { kb.LinkStore().DropLibrary("", id) })
 	a.Providers.Libraries = func(r *http.Request, kbLabel, viewer string) ([]json.RawMessage, error) {
 		v := libraries.ViewerOf(viewer)
+		if r != nil {
+			s.bucketVisit(r)
+		}
 		var out []json.RawMessage
 		for _, l := range s.Reg.List(kbLabel, v) {
 			b, err := json.Marshal(libraries.Public(s.forRequest(r, l)))
@@ -94,6 +102,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	mux.HandleFunc("GET /api/search", h(s.search))
 	mux.HandleFunc("GET /api/libraries", h(s.list))
+	mux.HandleFunc("POST /api/libraries/cited", h(s.citedPaths))
 	mux.HandleFunc("GET /api/kb/details", h(s.details))
 	mux.HandleFunc("GET /api/kb/topology", h(s.topology))
 	mux.HandleFunc("GET /api/libraries/{id}/topology", h(s.topology))
@@ -106,15 +115,20 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("GET /api/query/saved", h(s.savedList))
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))
+	mux.HandleFunc("PUT /api/libraries/{id}/name", h(s.setName))
 	// The library write routes, builds and read-through settings: Go's in
 	// Node-free mode. With Node beside, they stay Node's, which keeps the
 	// libraries it builds and syncs in its own memory.
+	kb.LocalIndexing = s.localIndexing
 	if a.NodeFree() {
 		mux.HandleFunc("POST /api/libraries", h(s.addLibrary))
 		mux.HandleFunc("DELETE /api/libraries/{id}", h(s.removeLibrary))
 		mux.HandleFunc("PUT /api/libraries/{id}/depth", h(s.setDepth))
 		mux.HandleFunc("PUT /api/libraries/{id}/meaning", h(s.setMeaning))
 		mux.HandleFunc("POST /api/libraries/build/check", h(s.buildCheck))
+		mux.HandleFunc("POST /api/libraries/build/count", h(s.localCount))
+		mux.HandleFunc("GET /api/libraries/folders", h(s.localFolders))
+		mux.HandleFunc("POST /api/libraries/check", h(s.indexCheck))
 		mux.HandleFunc("POST /api/libraries/build", h(s.buildAdd))
 		mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
@@ -123,12 +137,27 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
 		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
 		mux.HandleFunc("POST /api/libraries/bucket", h(s.bucketAdd))
+		mux.HandleFunc("GET /api/libraries/buckets", h(s.pwBucketsList))
+		mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
 		mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
 		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
 		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
 		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
 		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))
+		// The GUFI common external database preview (extdbpreview.go).
+		mux.HandleFunc("GET /api/extdb", h(s.extdbStatus))
+		mux.HandleFunc("POST /api/extdb/{id}/write", h(s.extdbWrite))
+		index.Of(a).OnChange(func(string) { s.builds.extChanged(libraries.PrimaryID) })
 		index.Of(a).Hooks.RequestAllLibrarySyncs = s.builds.requestAllSyncs
+		index.Of(a).Hooks.JobAllowed = s.jobAllowed
+		changed := a.Providers.CredentialChanged
+		a.Providers.CredentialChanged = func(owner string) {
+			s.builds.pwb.forget(owner)
+			if changed != nil {
+				changed(owner)
+			}
+		}
+		a.OnStart("libraries: ACTIVATE buckets", s.pwStart)
 		a.OnIndexWork("libraries: sync", s.builds.startSync)
 		a.OnIndexWork("libraries: copies", s.builds.startCopies)
 		a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
@@ -307,27 +336,58 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	libs := s.Reg.ProbeAll(r.Context(), s.kbLabel())
+	viewer, verr := s.viewer(r)
+	if verr == nil {
+		s.Reg.NamesFor(libs, viewer)
+	}
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
 	for _, l := range libs {
 		out = append(out, s.Reg.SettingsView(s.forRequest(r, l)))
+	}
+	// A person's own bucket libraries, where people sign in; those that
+	// waited for them are listed now.
+	s.bucketVisit(r)
+	if v := viewer; verr == nil && v != nil {
+		for _, d := range s.Reg.Owned(s.Reg.Users().OwnerOf(*v)) {
+			if l, err := s.Reg.Get(d.ID, s.kbLabel(), v); err == nil {
+				out = append(out, s.Reg.SettingsView(l))
+			}
+		}
 	}
 	// canBuild: localBuildOffered(), libraries built of folders here
 	// where nobody signs in.
 	apierr.JSON(w, 200, struct {
 		Libraries []libraries.SettingsLibrary `json:"libraries"`
 		CanBuild  bool                        `json:"canBuild"`
-	}{out, !s.authEnabled(r)})
+		// Buckets: Add a library speaks of ACTIVATE buckets (pwShown).
+		Buckets bool `json:"buckets"`
+		// BucketEndpoints: the endpoints a bucket can be given, where people
+		// sign in (STUDIO_BUCKET_ENDPOINTS).
+		BucketEndpoints []string `json:"bucketEndpoints,omitempty"`
+	}{out, !s.authEnabled(r), s.pwShown(r), s.bucketEndpoints(r)})
 	return nil
 }
 
 // forRequest is l as the person in r may use it: the main library is read
-// only for a signed-in person who does not administer the Studio.
+// only for a signed-in person who does not administer the Studio, and
+// takes new files and folders from them (AddOnly) where Settings lets
+// everyone who signs in add to it.
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
-	if !l.Primary || !l.Writable || r == nil {
+	if r == nil {
 		return l
 	}
-	if ok, why := mainlib.Request(s.a, r); !ok {
-		return libraries.ReadOnlyFor(l, why)
+	// A name an administrator gives the Studio's own library is everyone's.
+	if l.NameSeenBy != "" && !l.Remote() && l.Owner == "" && s.authEnabled(r) {
+		if ok, _ := mainlib.Request(s.a, r); ok {
+			l.NameSeenBy, l.NameBase = libraries.NameSeenByEveryone, l.DefaultLabel
+		}
+	}
+	if !l.Primary || !l.Writable {
+		return l
+	}
+	if write, add, why := mainlib.Access(s.a, r); !write {
+		l = libraries.ReadOnlyFor(l, why)
+		l.AddOnly = add
 	}
 	return l
 }

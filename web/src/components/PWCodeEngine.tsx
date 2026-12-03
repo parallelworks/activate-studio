@@ -1,21 +1,21 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ACCOUNTS_HREF, SIGN_IN_TO_USE, needsActivate } from '../accounts'
+import { needsActivate } from '../accounts'
 import { Button, Callout, ExternalLink, Popover } from '@parallelworks/ui'
-import { useChat } from '@parallelworks/ui/ai'
-import { type Engine, getEngine, setEngine } from '../labelScope'
+import { CodeIcon } from '@parallelworks/ui/icons'
+import { ApprovalBlock, type ApprovalPart, type ApprovalQuestion, useChat } from '@parallelworks/ui/ai'
+import { type EngineInfo, readEngine, switchEngine, useEngine } from '../chatEngine'
+import { useChatSessionHref } from '../code/chatSession'
+import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
+import { sessionToolsSaid } from './studioTools'
 import { liveModel, onModel } from '../pwcode/liveModel'
-import { cachedChat, readChat, type ChatRecord } from '../chatRecord'
-
-/** GET /api/chat/engine: what answers by default, and whether pw code is
- *  offered to this person (with why not). */
-interface EngineInfo { setting: 'auto' | 'pwcode' | 'studio'; default: 'pwcode' | 'studio'; pwcode: boolean; reason: string | null; toolsDown?: string | null }
+import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
-interface ToolsState { connected: boolean; count: number; error?: string }
+interface ToolsState { connected: boolean; count: number; error?: string; relay?: boolean; has?: boolean; machineHas?: boolean }
 
 /** continued: the chat continues a session from the Code page, on the
  *  platform's machine `machine`. */
-interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; continued?: boolean; machine?: string }
+interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; modelFrom?: string; continued?: boolean; machine?: string; machineName?: string; relay?: boolean }
 
 /** A model id's last part, as the chat bar names it: "haiku" for
  *  claude-code/haiku, "gpt-6.2-sol" for owner:codex/gpt-6.2-sol. */
@@ -23,21 +23,16 @@ export function shortModel(id?: string): string {
   return id ? id.slice(id.lastIndexOf('/') + 1) : ''
 }
 
-/** The address of a pw code session on the Code page. */
-export function codePageLink(machine: string, session: string): string {
-  return `#view=code?${new URLSearchParams({ machine, session })}`
-}
-
 const ENGINES: { value: 'pwcode' | 'studio'; label: string; hint: string }[] = [
   { value: 'pwcode', label: 'pw code', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in PW Code on the web.' },
-  { value: 'studio', label: 'Studio assistant', hint: "Answers from the libraries with this Studio's own tools and the model chosen below." },
+  { value: 'studio', label: 'Studio', hint: "Answers from the libraries with this Studio's own tools and the model chosen below." },
 ]
 
 function sessionInfo(c: ChatRecord | undefined): SessionInfo {
   const p = c?.pwcode as Record<string, unknown> | undefined
   if (!p) return {}
   const str = (k: string) => (typeof p[k] === 'string' ? p[k] as string : undefined)
-  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), continued: !!p.continued, machine: str('machine') }
+  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), modelFrom: str('modelFrom'), continued: !!p.continued, machine: str('machine'), machineName: str('machineName'), relay: !!p.relay }
 }
 
 /** The pw code session a conversation has, from the conversation itself
@@ -57,14 +52,17 @@ function useSession(conversationId: string | null): SessionInfo {
     // The kept record first (chatRecord.ts), then the read the chat's other
     // parts share.
     setS(sessionInfo(cachedChat(conversationId)))
+    let told = false
     readChat(conversationId)
-      .then(c => { if (!gone && c.pwcode) setS(sessionInfo(c)) })
+      .then(c => { if (!gone && !told && c.pwcode) setS(sessionInfo(c)) })
       .catch(() => {})
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail as SessionInfo & { conversationId?: string }
       // The note is the session's as the server has it now: a new session
       // has none, so an old session's note does not stay.
-      if (d.conversationId === conversationId) setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote }))
+      if (d.conversationId !== conversationId) return
+      told = told || !!d.session
+      setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom }))
     }
     window.addEventListener('ade-pwcode-session', on)
     return () => { gone = true; window.removeEventListener('ade-pwcode-session', on) }
@@ -74,30 +72,54 @@ function useSession(conversationId: string | null): SessionInfo {
 
 /**
  * The chat bar's choice of what answers this conversation: pw code or the
- * Studio assistant. Shown where pw code is offered (or chosen for the
- * Studio and unavailable, to say why); the conversation's PW Code on the
- * web link sits in its menu once pw code has answered.
+ * Studio. Shown where pw code is offered (or chosen for the Studio and
+ * unavailable, to say why), and never to someone without ACTIVATE, who has
+ * one answer and nothing to choose. The links to the conversation's session
+ * sit in its menu, and Open in Code beside it, once pw code has answered.
  */
 export function PWCodeEngine({ conversationId }: { conversationId: string | null }) {
-  const [info, setInfo] = useState<EngineInfo | null>(null)
-  const [chosen, setChosen] = useState<Engine>(() => getEngine(conversationId))
+  // What answers, from the one place the chat's parts learn it
+  // (chatEngine.ts); this reads it again when something may have changed
+  // it, and never because it changed.
+  const engine = useEngine(conversationId)
+  const info = engine.info ?? null
   const [open, setOpen] = useState(false)
   const session = useSession(conversationId)
+  const { isStreaming } = useChat()
 
-  const read = useCallback(() => {
-    fetch('/api/chat/engine').then(r => (r.ok ? r.json() : null)).then(setInfo, () => setInfo(null))
-  }, [])
+  const read = useCallback(() => { void readEngine(conversationId) }, [conversationId])
   useEffect(() => {
     read()
-    // A fallback changes what answers by default for a while.
+    // A sign-in (in this tab or another), or pw code failing to reach the
+    // Studio's tools, changes what answers.
     window.addEventListener('ade:model-access-changed', read)
     window.addEventListener('ade-pwcode-fallback', read)
+    // So does one made outside the Studio (the pw CLI at a terminal), which
+    // nothing tells the page of: read again when the person comes back to
+    // the tab. Shown and focused at once make one read (readEngine).
+    const back = () => { if (document.visibilityState === 'visible') read() }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
     return () => {
       window.removeEventListener('ade:model-access-changed', read)
       window.removeEventListener('ade-pwcode-fallback', read)
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener('focus', back)
     }
   }, [read])
-  useEffect(() => { setChosen(getEngine(conversationId)) }, [conversationId])
+  // Read again each time the menu opens and when a reply ends: cheap, and
+  // never stale.
+  useEffect(() => { if (open) read() }, [open, read])
+  // Its links go to other pages, and the chat stays mounted behind them: the
+  // menu goes as the address changes. (App routes those clicks itself, so
+  // they never reach the links.)
+  useEffect(() => {
+    if (!open) return
+    const gone = () => setOpen(false)
+    window.addEventListener('hashchange', gone)
+    return () => window.removeEventListener('hashchange', gone)
+  }, [open])
+  useEffect(() => { if (!isStreaming) read() }, [isStreaming, read])
   const [tools, setTools] = useState<ToolsState | null>(null)
   useEffect(() => {
     setTools(null)
@@ -110,33 +132,78 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
     return () => { gone = true }
   }, [open, conversationId, session.session])
 
-  // pw code waiting only for an ACTIVATE sign-in shows too, saying so.
-  const shown = !!info && (info.pwcode || info.setting === 'pwcode' || !!session.url || needsActivate(info.reason))
-  const current: 'pwcode' | 'studio' = (info && (chosen || info.default)) || 'studio'
-  return shown && info ? <EngineMenu {...{ info, current, session, tools, open, setOpen, conversationId, setChosen }} /> : null
+  // Without ACTIVATE there is no pw code; signing in is under Settings,
+  // Accounts.
+  const cfg = useAppConfig()
+  const none = !!info && !info.pwcode && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
+  // A sign-in made outside the Studio, learned here first: Code and the
+  // Library's New pw code chat here show with it. One after which pw code
+  // still cannot answer says another reason than the sign-in.
+  const late = !!info && (info.pwcode || (!!info.reason && !needsActivate(info.reason))) && cfg.loaded && !hasActivate(cfg)
+  useEffect(() => { if (late) reloadAppConfig() }, [late])
+  const shown = !!info && !none && (info.pwcode || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
+  const current: 'pwcode' | 'studio' = engine.current || (info?.current ?? info?.default ?? 'studio')
+  const codeHref = useChatSessionHref()(conversationId, session)
+  if (!shown || !info) return null
+  return (
+    <>
+      {codeHref && current === 'pwcode' && (
+        <a className="scope-btn open-in-code" href={codeHref} title="Open this conversation's session in Code">
+          <CodeIcon width={13} height={13} aria-hidden /><span className="persona-label">Open in Code</span>
+        </a>
+      )}
+      <EngineMenu {...{ info, current, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read }} />
+    </>
+  )
+}
+
+/** The note on which model pw code runs a chat on, its setting a link and
+ *  the models' full ids on hover. */
+function ModelNote({ session }: { session: SessionInfo }) {
+  const note = session.modelNote ?? ''
+  const at = note.indexOf('Settings, External access')
+  const ids = [session.modelFrom, session.model].filter(Boolean).join(' → ')
+  const text = at < 0 ? <>{note}</> : <>{note.slice(0, at)}<a href="#view=settings:rag">Settings, External access</a>{note.slice(at + 'Settings, External access'.length)}</>
+  return <span title={ids || undefined}>{text}</span>
 }
 
 /** The chat bar's engine button and its menu. */
-function EngineMenu({ info, current, session, tools, open, setOpen, conversationId, setChosen }: {
-  info: EngineInfo; current: 'pwcode' | 'studio'; session: SessionInfo; tools: ToolsState | null; open: boolean
-  setOpen: (v: boolean) => void; conversationId: string | null; setChosen: (v: Engine) => void
+function EngineMenu({ info, current, session, codeHref, tools, open, setOpen, conversationId, running, reread }: {
+  info: EngineInfo; current: 'pwcode' | 'studio'; session: SessionInfo; codeHref?: string; tools: ToolsState | null; open: boolean
+  setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void
 }) {
   // The canvas says what answers, so the composer's model picker, which
-  // sets the Studio assistant's model only, is hidden while pw code does.
+  // sets the Studio's model only, is hidden while pw code does.
   useEffect(() => {
     const canvas = document.querySelector('.chat-canvas')
     canvas?.setAttribute('data-engine', current)
     return () => canvas?.removeAttribute('data-engine')
   }, [current])
+  const [error, setError] = useState('')
+  useEffect(() => { if (!open) setError('') }, [open])
+  const close = () => setOpen(false)
   // pw code answers with its own model, which the composer's picker does
   // not set; the picker is hidden while pw code answers (styles.css).
-  const pwModel = session.modelNote || (session.model ? `This chat runs on ${session.model}.` : "It runs on pw code's own model, or the one Settings names.")
+  const pwModel = session.modelNote
+    ? <ModelNote session={session} />
+    : session.model ? <span title={session.model}>This chat runs on {shortModel(session.model)}.</span> : <>It runs on pw code&apos;s own model, or the one Settings names.</>
+  // A relayed chat moves to a new session on its machine, which has the
+  // tools pw code there has now; its next message carries the chat over.
+  const [starting, setStarting] = useState(false)
+  const startNew = async () => {
+    if (!conversationId) return
+    setStarting(true); setError('')
+    try {
+      const res = await fetch(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/new-session`, { method: 'POST' })
+      const d = (await res.json().catch(() => ({}))) as { session?: string; url?: string; model?: string; error?: string }
+      if (!res.ok) throw new Error(d.error ?? `${res.status}`)
+      window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId, session: d.session, url: d.url, model: d.model } }))
+      reread(); close()
+    } catch (e) { setError(String((e as Error).message ?? e)) } finally { setStarting(false) }
+  }
   const pick = (v: 'pwcode' | 'studio') => {
-    // The Studio's default is kept as '', so a change of setting reaches it.
-    const value: Engine = v === info.default ? '' : v
-    setEngine(value, conversationId)
-    setChosen(value)
-    setOpen(false)
+    if (v === current || running) { close(); return }
+    switchEngine(v, conversationId).then(() => { reread(); close() }, e => setError(String((e as Error).message ?? e)))
   }
   return (
     <Popover
@@ -146,7 +213,7 @@ function EngineMenu({ info, current, session, tools, open, setOpen, conversation
       align="end"
       className="scope-menu persona-menu engine-menu"
       trigger={
-        <button className={`scope-btn engine-btn ${current === 'pwcode' ? 'active' : ''}`} title="What answers this conversation: pw code or the Studio assistant">
+        <button className={`scope-btn engine-btn ${current === 'pwcode' ? 'active' : ''}`} title="What answers this conversation: pw code or the Studio">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9.2 3 6.8 13"/></svg>
           <span className="persona-label">{current === 'pwcode' ? (session.model ? `pw code · ${shortModel(session.model)}` : 'pw code') : 'Studio'}</span>
         </button>
@@ -154,34 +221,29 @@ function EngineMenu({ info, current, session, tools, open, setOpen, conversation
     >
       {ENGINES.map(e => {
         const off = e.value === 'pwcode' && !info.pwcode
+        const busy = running && e.value !== current
         return (
-          <button key={e.value} className={`persona-row ${current === e.value ? 'on' : ''}`} disabled={off} aria-pressed={current === e.value} onClick={() => pick(e.value)}>
-            <span className="persona-name">{e.label}{e.value === info.default && <span className="persona-shared">default</span>}</span>
-            <span className="muted">{off && info.reason ? (needsActivate(info.reason) ? `${SIGN_IN_TO_USE}.` : info.reason) : e.value === 'pwcode' ? `${e.hint} ${pwModel}` : e.hint}</span>
+          <button key={e.value} className={`persona-row ${current === e.value ? 'on' : ''}`} disabled={off || busy} aria-pressed={current === e.value} onClick={() => pick(e.value)}>
+            <span className="persona-name">{e.label}{e.value === info.default && <span className="persona-shared" title="What a new chat starts with">default</span>}</span>
+            <span className="muted">{off && info.reason ? info.reason : e.value === 'pwcode' ? <>{e.hint} {pwModel}</> : e.hint}</span>
           </button>
         )
       })}
-      {!info.pwcode && needsActivate(info.reason) && (
-        <p className="engine-tools engine-tools-off">
-          {info.reason} <a href={ACCOUNTS_HREF} onClick={() => setOpen(false)}>Open Accounts</a>
-        </p>
-      )}
-      {tools && (
-        <p className={`engine-tools ${tools.connected ? '' : 'engine-tools-off'}`}>
-          {tools.connected
-            ? `This chat's pw code session has the Studio's tools: ${tools.count} of them, the index included.`
-            : session.continued
-              ? `This chat's pw code session does not have the Studio's tools${tools.error ? `: ${tools.error}` : ''}. The next message tries to reconnect them.`
-              : `This chat's pw code session does not have the Studio's tools${tools.error ? `: ${tools.error}` : ''}. The next message reconnects them or starts a session that has them.`}
-        </p>
-      )}
-      {!tools && session.continued && (
-        <p className="engine-tools engine-tools-off">This session began outside the Studio, so it works with its own tools and not the Studio's library tools: pw code cannot add them to a session that already exists.</p>
-      )}
+      {running && <p className="engine-tools engine-tools-off">A reply is being written; switch what answers when it ends.</p>}
+      {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}
+      {(tools || session.continued) && current === 'pwcode' && (() => {
+        const said = sessionToolsSaid({ tools, continued: !!session.continued, relay: !!session.relay || !!tools?.relay, machine: session.machineName || session.machine })
+        return (
+          <p className={`engine-tools ${said.ok ? '' : 'engine-tools-off'}`}>
+            {said.text}
+            {said.offerNew && conversationId && <>{' '}<button type="button" className="code-approval-more" disabled={running || starting} onClick={() => void startNew()}>{starting ? 'Starting…' : 'Start a new session there with them'}</button></>}
+          </p>
+        )
+      })()}
       {!tools && !session.continued && info.toolsDown && <p className="engine-tools engine-tools-off">{info.toolsDown}</p>}
-      {session.continued && session.machine && session.session && (
+      {codeHref && (
         <p className="engine-web">
-          This chat continues a pw code session. <a href={codePageLink(session.machine, session.session)} onClick={() => setOpen(false)}>See it on the Code page</a>
+          {session.continued && 'This chat continues a pw code session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
       {session.url && (
@@ -193,12 +255,82 @@ function EngineMenu({ info, current, session, tools, open, setOpen, conversation
   )
 }
 
-/** A question pw code asks (an ask): its options are picked by label. */
-interface Question { question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] }
-interface Approval { id: string; kind?: string; tool?: string; command?: string; reason?: string; plan?: string; questions?: Question[] }
-/** One question's answer as the person gives it: the options picked, and
- *  what they typed. */
-interface Answer { picked: string[]; text: string }
+/**
+ * In a chat both engines have answered, each reply of the Studio's says
+ * so beside its model (pw code's already read "pw code · model"), and the
+ * replies' details stay in view, so a chat that switched reads clearly.
+ */
+export function EngineMarks() {
+  const { currentConversation } = useChat()
+  const messages = (currentConversation?.messages ?? []) as { id: string; role: string; model?: string }[]
+  const replies = messages.filter(m => m.role === 'assistant' && !m.id.startsWith('note-'))
+  const pw = (m: { id: string; model?: string }) => m.id.startsWith('pwc-') || m.id.startsWith('pwh-') || !!m.model?.startsWith('pw code')
+  const mixed = replies.some(pw) && replies.some(m => !pw(m))
+  useEffect(() => {
+    const canvas = document.querySelector('.chat-canvas')
+    if (!canvas) return
+    if (!mixed) { canvas.removeAttribute('data-engines-mixed'); return }
+    canvas.setAttribute('data-engines-mixed', '')
+    const mark = () => {
+      for (const meta of canvas.querySelectorAll('.chat-meta')) {
+        const model = meta.children[1] as HTMLElement | undefined
+        if (!model || model.dataset.engineLabel !== undefined || /^\d/.test(model.textContent ?? '')) continue
+        model.dataset.engineLabel = (model.textContent ?? '').startsWith('pw code') ? '' : 'Studio'
+      }
+    }
+    mark()
+    const mo = new MutationObserver(mark)
+    mo.observe(canvas, { childList: true, subtree: true })
+    return () => { mo.disconnect(); canvas.removeAttribute('data-engines-mixed') }
+  }, [mixed, currentConversation?.id])
+  return null
+}
+
+/**
+ * When the Studio answers a pw code chat for a person pw code is
+ * not for here (no ACTIVATE sign-in of theirs, say), the server stores a
+ * note after its reply saying why (engine_fallback). This reads the chat
+ * again once that reply ends, so the note shows at once; the styles draw
+ * it as a quiet line (its links carry ENGINE_NOTE_MARK).
+ */
+export function EngineNoteReader() {
+  const { currentConversation, isStreaming, loadConversation } = useChat()
+  const owed = useRef(new Set<string>())
+  const [told, bump] = useState(0)
+  const load = useRef(loadConversation)
+  load.current = loadConversation
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent).detail?.conversationId as string | undefined
+      if (id) { owed.current.add(id); bump(n => n + 1) }
+    }
+    window.addEventListener('ade:engine-fallback', on)
+    return () => window.removeEventListener('ade:engine-fallback', on)
+  }, [])
+  const id = currentConversation?.id ?? null
+  useEffect(() => {
+    if (!id || isStreaming || !owed.current.has(id)) return
+    // The chat takes a read of the conversation only once it has settled
+    // the reply it streamed, a moment after the stream ends; a read made
+    // ahead of an open, before the reply ended, has no note.
+    const t = setTimeout(() => {
+      owed.current.delete(id)
+      takeReadAhead(id)
+      void load.current(id)
+    }, NOTE_READ_MS)
+    return () => clearTimeout(t)
+  }, [id, isStreaming, told])
+  return null
+}
+
+/** How long after a reply ends the chat is read again for its note. */
+const NOTE_READ_MS = 1_000
+
+/** In each link of a fallback note (EngineNoteReader), as the server
+ *  writes it. */
+export const ENGINE_NOTE_MARK = 'note=engine'
+
+interface Approval { id: string; kind?: string; tool?: string; command?: string; reason?: string; plan?: string; questions?: ApprovalQuestion[] }
 interface Asked { conversationId: string; url?: string; approval: Approval }
 
 /* pw code's open requests for approval, by conversation. They live outside
@@ -280,8 +412,6 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
   const asked = usePending()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  // An ask's answers so far, by approval and question.
-  const [answers, setAnswers] = useState<Record<string, Answer[]>>({})
   // What to change in a plan, sent with Reject; and the long plans shown
   // whole, which Approve waits for.
   const [feedback, setFeedback] = useState<Record<string, string>>({})
@@ -320,20 +450,15 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
   }
   const a = mine[0]
   const questions = a.approval.kind === 'ask' ? a.approval.questions ?? [] : []
-  const given = answers[a.approval.id] ?? questions.map(() => ({ picked: [], text: '' }))
-  const setGiven = (i: number, next: Answer) => setAnswers(m => ({ ...m, [a.approval.id]: given.map((g, j) => (j === i ? next : g)) }))
-  const complete = questions.length > 0 && given.every(g => g.picked.length > 0 || g.text.trim() !== '')
+  // The session view's own question card, with its option previews and notes.
+  const asks: ApprovalPart = { kind: 'approval', id: a.approval.id, approvalKind: 'ask', questions }
   const plan = a.approval.kind === 'plan' ? a.approval.plan ?? '' : ''
   const folded = plan.length > PLAN_FOLD && !whole[a.approval.id]
   const change = (feedback[a.approval.id] ?? '').trim()
   const what = a.approval.kind === 'plan' ? 'pw code has a plan for you to approve'
     : a.approval.kind === 'ask' ? (questions.length === 1 ? 'pw code asks you a question' : 'pw code asks you some questions')
     : `pw code asks to run ${a.approval.tool ?? 'a tool'}`
-  const action = a.approval.kind === 'ask' ? <>
-    <Button variant="primary" size="sm" loading={busy === a.approval.id + 'true'} disabled={!!busy || !complete}
-      onClick={() => void answer(a, true, { answers: questions.map((q, i) => ({ question: q.question, picked: given[i].picked, text: given[i].text.trim() })) })}>Send</Button>
-    <Button variant="secondary" size="sm" loading={busy === a.approval.id + 'chat'} disabled={!!busy} onClick={() => void answer(a, false, { chat: true })}>Talk it through</Button>
-  </> : a.approval.kind === 'plan' ? <>
+  const action = a.approval.kind === 'ask' ? undefined : a.approval.kind === 'plan' ? <>
     <Button variant="primary" size="sm" loading={busy === a.approval.id + 'true'} disabled={!!busy || folded}
       title={folded ? 'Show the whole plan to approve it' : undefined} onClick={() => void answer(a, true)}>Approve</Button>
     <Button variant="secondary" size="sm" loading={busy === a.approval.id + 'false'} disabled={!!busy}
@@ -345,23 +470,14 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
   return (
     <div ref={ref} className="cred-banner pwcode-approval" style={place}>
       <Callout variant="bar" tone="warning" live title={what} action={action}>
-        {questions.map((q, i) => (
-          <fieldset key={i} className="pwcode-question">
-            <legend>{q.header ? <strong>{q.header}: </strong> : null}{q.question}</legend>
-            {(q.options ?? []).map(o => {
-              const on = given[i].picked.includes(o.label)
-              return (
-                <label key={o.label} className="pwcode-option">
-                  <input type={q.multiSelect ? 'checkbox' : 'radio'} name={`${a.approval.id}-${i}`} checked={on}
-                    onChange={() => setGiven(i, { ...given[i], picked: q.multiSelect ? (on ? given[i].picked.filter(x => x !== o.label) : [...given[i].picked, o.label]) : [o.label] })} />
-                  <span>{o.label}{o.description ? <span className="muted"> · {o.description}</span> : null}</span>
-                </label>
-              )
-            })}
-            <input className="pwcode-answer" type="text" aria-label={`Your own answer to: ${q.question}`} placeholder={q.options?.length ? 'Or your own answer' : 'Your answer'}
-              value={given[i].text} onChange={e => setGiven(i, { ...given[i], text: e.target.value })} />
-          </fieldset>
-        ))}
+        {questions.length > 0 && (
+          <div className="pwcode-ask">
+            <ApprovalBlock key={a.approval.id} part={asks} onApprovalAnswer={(_, v) => {
+              if (v.kind !== 'ask') return
+              return v.chat ? answer(a, false, { chat: true }) : answer(a, true, { answers: questions.map((q, i) => ({ question: q.question, ...v.answers[i] })) })
+            }} />
+          </div>
+        )}
         {a.approval.command && <code className="pwcode-command">{a.approval.command}</code>}
         {plan && <>
           <p className={folded ? 'pwcode-plan' : 'pwcode-plan pwcode-plan-whole'}>{folded ? plan.slice(0, PLAN_FOLD) + '…' : plan}</p>
@@ -382,7 +498,7 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
 }
 
 /**
- * Says why the Studio assistant answered a message pw code was to answer:
+ * Says why the Studio answered a message pw code was to answer:
  * pw code could not reach the Studio's tools. Shown in that conversation
  * until it is dismissed or pw code answers there again.
  */
@@ -409,7 +525,7 @@ export function PWCodeNotice({ conversationId }: { conversationId: string | null
   const close = () => setNotes(n => { const { [conversationId]: _, ...rest } = n; return rest })
   return (
     <div className="cred-banner pwcode-notice">
-      <Callout variant="bar" tone="info" title="The Studio assistant answered this message"
+      <Callout variant="bar" tone="info" title="The Studio answered this message"
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
         <p>{note}</p>
       </Callout>

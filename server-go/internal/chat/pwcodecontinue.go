@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
@@ -89,6 +90,9 @@ func (m *Module) pwcodeHere(ctx context.Context, r *http.Request) (*pwHere, erro
 	if st == nil {
 		return nil, pwErr(502, "Your pw code daemon did not answer.")
 	}
+	// Where Claude Code accounts are off unless in use, whether this
+	// person's pw code already has some, which keeps them on for them.
+	pwcode.LookForAccounts(ctx, client, pwcode.Viewer(r.Context()))
 	return &pwHere{client: client, site: site,
 		daemonID: jsonv.String(jsonv.Path(st, "machineId")), hostname: jsonv.String(jsonv.Path(st, "hostname")), status: st}, nil
 }
@@ -101,9 +105,14 @@ type pwHereAt struct {
 // pwcodeHereCached is pwcodeHere kept a minute per viewer, since the Code
 // page asks every 20 seconds and a daemon on a cluster is a pw ssh away.
 func (m *Module) pwcodeHereCached(ctx context.Context, r *http.Request) (*pwHere, error) {
+	return m.pwcodeHereWithin(ctx, r, time.Minute)
+}
+
+// pwcodeHereWithin is pwcodeHere as it answered at most keep ago.
+func (m *Module) pwcodeHereWithin(ctx context.Context, r *http.Request, keep time.Duration) (*pwHere, error) {
 	who := userID(r)
 	m.pw.mu.Lock()
-	if a, ok := m.pw.here[who]; ok && time.Since(a.at) < time.Minute {
+	if a, ok := m.pw.here[who]; ok && time.Since(a.at) < keep {
 		m.pw.mu.Unlock()
 		return a.h, nil
 	}
@@ -202,7 +211,8 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 		str := func(k string) string { return jsonv.String(jsonv.Path(o, k)) }
 		switch str("kind") {
 		case "user":
-			turns = append(turns, &turn{user: str("text")})
+			typed, _, _ := strings.Cut(str("text"), relayInstructionsHead)
+			turns = append(turns, &turn{user: typed})
 		case "assistant", "recap", "plan_view", "goal_view":
 			if t := strings.TrimSpace(str("text")); t != "" {
 				cur().text = append(cur().text, t)
@@ -302,7 +312,7 @@ func continueConfirm(status, liveHost string) string {
 		if liveHost != "" {
 			where = liveHost
 		}
-		return "This session is open on " + where + ". Continuing it here takes it over from there. " + base
+		return "This session is open in another pw code on " + where + ", and pw code lets only one run it at a time: the chat can drive it once that one lets it go (pw code daemon status there shows it, pw code daemon stop closes it). " + base
 	case "running":
 		return "This session is working on a reply now. The chat follows from your next message. " + base
 	case "awaiting_approval":
@@ -321,7 +331,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 			if c.Title != nil {
 				title = *c.Title
 			}
-			chats = append(chats, reqbody.O("session", id, "conversationId", c.ID, "title", title, "continued", c.PWCode.Continued))
+			chats = append(chats, reqbody.O("session", id, "conversationId", c.ID, "title", title, "continued", c.PWCode.Continued, "machine", proxyMachine(c.PWCode)))
 		}
 		// Sessions on the viewer's other machines go through the relay.
 		var relayWhy any
@@ -333,7 +343,14 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		if err != nil {
 			return reqbody.OK(w, reqbody.O("available", false, "reason", apiMessage(err), "chats", chats, "relay", relay, "relayReason", relayWhy))
 		}
-		return reqbody.OK(w, reqbody.O("available", true, "daemonId", here.daemonID, "hostname", here.hostname, "chats", chats, "relay", relay, "relayReason", relayWhy))
+		// Whether this Studio offers Claude Code accounts to the person,
+		// and why not (pwcode.ClaudeCode).
+		var claudeWhy any
+		if why := pwcode.ClaudeCodeOff(r.Context()); why != "" {
+			claudeWhy = why
+		}
+		return reqbody.OK(w, reqbody.O("available", true, "daemonId", here.daemonID, "hostname", here.hostname, "chats", chats, "relay", relay, "relayReason", relayWhy,
+			"claudeCode", claudeWhy == nil, "claudeCodeReason", claudeWhy))
 	})
 	// Continue one of the viewer's sessions in a new chat. The first call
 	// checks and answers with what to ask the person; the call with
@@ -358,13 +375,28 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		// theirs before the platform is read: nothing is read as the
 		// Studio's account.
 		ctx := r.Context()
-		here, hereErr := m.pwcodeHere(ctx, r)
+		// The daemon is the one found for them within the minute (the page
+		// asked as it opened); read along with the platform's listing, which
+		// says the session is theirs.
+		if m.pwcodeUnavailable(ctx, r) != "" && m.relayUnavailable(r) != "" {
+			return pwErr(409, m.pwcodeUnavailable(ctx, r))
+		}
+		var mach *codesessions.Machine
+		var v *codesessions.View
+		var here *pwHere
+		var hereErr, findErr error
+		var wg sync.WaitGroup
+		// Each with its own copy of the request: finding who it is from
+		// keeps the answer on it.
+		hereReq, findReq := r.WithContext(ctx), r.WithContext(ctx)
+		wg.Go(func() { here, hereErr = m.pwcodeHereCached(ctx, hereReq) })
+		wg.Go(func() { mach, v, findErr = codesessions.Find(findReq, m.pf, in.Machine, in.Session) })
+		wg.Wait()
 		if hereErr != nil && m.relayUnavailable(r) != "" {
 			return hereErr
 		}
-		mach, v, err := codesessions.Find(r, m.pf, in.Machine, in.Session)
-		if err != nil {
-			return err
+		if findErr != nil {
+			return findErr
 		}
 		if hereErr != nil || !sameMachine(mach, here) {
 			return m.continueRelayed(w, r, mach, v, in.Session, in.Confirmed)
@@ -386,6 +418,9 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		// The session is loaded into this daemon, which takes it from a
 		// daemon on another host that had it open.
 		if _, err := pwcode.AttachSession(ctx, here.client, in.Session); err != nil {
+			if status == "live_elsewhere" {
+				return pwErr(409, heldWhy(liveHost))
+			}
 			return pwErr(502, "pw code did not open the session here: "+apiMessage(err))
 		}
 		model := jsonv.String(jsonv.Path(d, "model"))
@@ -421,6 +456,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		}
 		title := v.Title
 		c := m.Conv.CreateWith(&title, owner, msgs, link)
+		m.sessionNamed(c, d)
 		m.A.Log.Info("pw code chat: continued a session from the Code page", "session", in.Session, "conversation", c.ID, "status", status)
 		return reqbody.OK(w, reqbody.O("conversationId", c.ID, "tools", tools))
 	})
@@ -447,11 +483,24 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, "The pw code session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
 	}
+	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	if t.relay {
+		// Open in the pw code on its host's own computer: the chat moves
+		// there. Open elsewhere: the message would not reach it.
+		if c := m.chatOfLink(r, l); c != nil {
+			if nt, moved := m.followHolder(r, c, status, liveHost); moved {
+				*t = *nt
+				*l = *c.PWCode
+				return nil
+			}
+		}
+		if status == "live_elsewhere" {
+			return pwErr(409, heldWhy(liveHost))
+		}
 		return nil
 	}
-	if jsonv.String(jsonv.Path(d, "status")) == "live_elsewhere" {
-		return pwErr(409, "The pw code session this chat continues is now open on "+firstNonEmpty(jsonv.String(jsonv.Path(d, "liveHost")), "another machine")+". Continue it again from the Code page to take it back.")
+	if status == "live_elsewhere" {
+		return pwErr(409, heldWhy(liveHost))
 	}
 	if _, err := pwcode.SessionMCP(ctx, t.client, l.Session); err != nil {
 		var de *pwcode.DaemonError
@@ -496,16 +545,21 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	}
 	workspace := jsonv.String(jsonv.Path(d, "workspace"))
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
+	set, has := m.relayedTools(r, mach.ID, d)
 	if !confirmed {
-		return reqbody.OK(w, reqbody.O("confirm", relayConfirm(mach.Name, workspace, status, liveHost, m.A.Cfg.AuthEnabled()), "status", status, "title", v.Title, "relay", true,
-			"studioTools", m.bridgeOffer(r, bridgeMach{ID: mach.ID, Kind: mach.Kind, Name: mach.Name, Owner: mach.Owner})))
+		return reqbody.OK(w, reqbody.O("confirm", relayConfirm(mach.Name, workspace, status, liveHost, m.A.Cfg.AuthEnabled(), set), "status", status, "title", v.Title, "relay", true,
+			"studioTools", m.bridgeOffer(r, bridgeMach{ID: mach.ID, Kind: mach.Kind, Name: mach.Name, Owner: mach.Owner, Status: mach.Status})))
 	}
 	model := jsonv.String(jsonv.Path(d, "model"))
 	link := &conversations.PWCodeLink{Site: pwcode.RelaySite(mach.ID), Relay: true, Session: session, Workspace: workspace,
 		URL: v.URL, Model: model, CreatedAt: m.Conv.Now(), Continued: true, Machine: mach.ID, MachineName: mach.Name}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	// Where pw code there has this Studio's tools, the session is given the
+	// Studio's instructions with the chat's first message, as one started
+	// from here is: nothing has told it of them.
+	link.HasTools, link.Untold = has, set
 	hist, dropped := continuedHistory(jsonv.Arr(jsonv.Path(d, "history")), model, now)
-	note := conversations.Message{ID: fmt.Sprintf("note-continued-%d", time.Now().UnixMilli()), Role: "assistant", Content: sp(continueNote(v, dropped, relayNote(mach.Name))), Timestamp: now}
+	note := conversations.Message{ID: fmt.Sprintf("note-continued-%d", time.Now().UnixMilli()), Role: "assistant", Content: sp(continueNote(v, dropped, relayNote(mach.Name, set))), Timestamp: now}
 	if len(hist) > 0 {
 		hist[0].ParentID = &note.ID
 	}
@@ -517,7 +571,37 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	}
 	title := v.Title
 	c := m.Conv.CreateWith(&title, owner, msgs, link)
+	m.sessionNamed(c, d)
 	m.A.Log.Info("pw code chat: continued a session on another machine through the platform", "session", session, "conversation", c.ID, "status", status)
+	toolsNote := "This session runs on " + mach.Name + " and keeps its own tools there, not the Studio's library tools."
+	switch {
+	case has:
+		toolsNote = "This session runs on " + mach.Name + ", where pw code has this Studio's tools."
+	case set:
+		toolsNote = "This session runs on " + mach.Name + ". pw code there has this Studio's tools now; one that opened before they were added keeps its own."
+	}
 	return reqbody.OK(w, reqbody.O("conversationId", c.ID, "relay", true,
-		"tools", reqbody.O("connected", false, "count", 0, "note", "This session runs on "+mach.Name+" and keeps its own tools there, not the Studio's library tools.")))
+		"tools", reqbody.O("connected", has, "count", 0, "note", toolsNote)))
+}
+
+// relayedTools is whether pw code on machine has this Studio's tools for r's
+// viewer, as the Studio last set it up (set), and whether the session d there
+// is known to have them: it was made since, or has used one. pw code gives
+// them to a session as it opens, so another of them may or may not.
+func (m *Module) relayedTools(r *http.Request, machine string, d any) (set, has bool) {
+	url, why := m.bridgeReach(r)
+	p := m.bridgePrefs().get(userID(r), machine)
+	if why != "" || p.URL == "" || p.URL != url {
+		return false, false
+	}
+	at, err := time.Parse(time.RFC3339, p.At)
+	if made, merr := time.Parse(time.RFC3339Nano, jsonv.String(jsonv.Path(d, "createdAt"))); err == nil && merr == nil && made.After(at) {
+		return true, true
+	}
+	for _, x := range jsonv.Arr(jsonv.Path(d, "history")) {
+		if jsonv.String(jsonv.Path(x, "kind")) == "tool_call" && strings.HasPrefix(jsonv.String(jsonv.Path(x, "toolName")), studioToolPrefix) {
+			return true, true
+		}
+	}
+	return true, false
 }

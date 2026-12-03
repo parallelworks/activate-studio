@@ -16,6 +16,8 @@ type Who struct {
 	UserID, Username string
 	// ViewerID is viewerOf(req)?.id: 'local' with sign-in off.
 	ViewerID string
+	// Admin: they administer this Studio, with sign-in on.
+	Admin bool
 }
 
 // Routes are the conversation routes over a store.
@@ -27,38 +29,91 @@ type Routes struct {
 	// Who identifies the request; ok false hands it to Node, which knows
 	// the viewer where this server does not.
 	Who func(r *http.Request) (Who, bool)
+	// Renamed, when set, gives a title a person gave a chat to the pw code
+	// session it runs in, and says why the session did not take it, or "".
+	Renamed func(r *http.Request, c *Conversation) string
 	// ToNode passes a request on.
 	ToNode func(w http.ResponseWriter, r *http.Request, why string)
 }
 
-// VisibleTo is visibleTo(c, username).
-func (rt *Routes) VisibleTo(c *Conversation, username string) bool {
+// VisibleTo says whether who may read c. With sign-in, a visitor who has
+// not signed in reads none, owned or not, shared history or not. One with
+// no owner, made before sign-in was turned on or by a visitor, is its
+// administrators' where chats are not shared.
+func (rt *Routes) VisibleTo(c *Conversation, who Who) bool {
+	if rt.visitor(who) {
+		return false
+	}
 	// A chat that drives a pw code session on another of its owner's
 	// machines holds that session's turns, copied from their machine: it
 	// is theirs alone, even where chat history is shared.
-	if rt.AuthEnabled() && c.PWCode != nil && c.PWCode.Relay && c.OwnerName() != "" {
-		return username != "" && c.OwnerName() == username
-	}
-	if rt.SharedHistory() || !rt.AuthEnabled() {
+	relayed := c.PWCode != nil && c.PWCode.Relay
+	if !rt.AuthEnabled() || rt.SharedHistory() && !relayed {
 		return true
 	}
-	if c.OwnerName() == "" {
-		return true
-	}
-	return username != "" && c.OwnerName() == username
+	return rt.MayChange(c, who)
 }
 
-// FindVisible is findVisible(id, username).
-func (rt *Routes) FindVisible(id, username string) (*Conversation, error) {
+// visitor: sign-in is on and who has not signed in.
+func (rt *Routes) visitor(who Who) bool {
+	return rt.AuthEnabled() && who.UserID == "" && who.Username == ""
+}
+
+// FindVisible is conversation id as who may read it. A visitor is asked to
+// sign in, the same for every id, one that is there or not.
+func (rt *Routes) FindVisible(id string, who Who) (*Conversation, error) {
+	if rt.visitor(who) {
+		return nil, apierr.New(401, SignInToChat)
+	}
 	c := rt.Store.Get(id)
-	if c == nil || !rt.VisibleTo(c, username) {
+	if c == nil || !rt.VisibleTo(c, who) {
 		return nil, apierr.New(404, "conversation not found")
 	}
 	return c, nil
 }
 
-// Summary is summary(c).
-func Summary(c *Conversation) *jsonobj.Object {
+// OnlyOwner is the refusal of a change to a chat the person may read and
+// whose it is not.
+const OnlyOwner = "Only the person whose chat this is can change it."
+
+// OnlyAdmins is the refusal of a change to a chat with no owner.
+const OnlyAdmins = "Only an administrator of this Studio can change a chat that has no owner."
+
+// SignInToChat is the refusal of a chat to a visitor who has not signed in:
+// it would have no owner, so the visitor could not see it.
+const SignInToChat = "Sign in to chat. Each chat belongs to the person who started it."
+
+// MayChange says whether who may change c. With sign-in that is its owner
+// alone, shared history or not and whoever administers the Studio: others
+// read it. One with no owner is its administrators'.
+func (rt *Routes) MayChange(c *Conversation, who Who) bool {
+	if !rt.AuthEnabled() {
+		return true
+	}
+	if c.OwnerName() == "" {
+		return who.Admin
+	}
+	return who.Username == c.OwnerName()
+}
+
+// FindOwn is conversation id to be changed by who: not found where they may
+// not see it, refused where they may only read it.
+func (rt *Routes) FindOwn(id string, who Who) (*Conversation, error) {
+	c, err := rt.FindVisible(id, who)
+	if err != nil {
+		return nil, err
+	}
+	if !rt.MayChange(c, who) {
+		if c.OwnerName() == "" {
+			return nil, apierr.New(403, OnlyAdmins)
+		}
+		return nil, apierr.New(403, OnlyOwner)
+	}
+	return c, nil
+}
+
+// Summary is summary(c); own says whether the person it is for may change it.
+func Summary(c *Conversation, own bool) *jsonobj.Object {
 	o := reqbody.O("id", c.ID)
 	if c.Title != nil {
 		reqbody.Put(o, "title", *c.Title)
@@ -71,8 +126,8 @@ func Summary(c *Conversation) *jsonobj.Object {
 	reqbody.Put(o, "messageCount", len(c.Messages))
 	reqbody.Put(o, "createdAt", c.CreatedAt)
 	reqbody.Put(o, "updatedAt", c.UpdatedAt)
-	reqbody.Put(o, "isOwner", true)
-	reqbody.Put(o, "canCollaborate", true)
+	reqbody.Put(o, "isOwner", own)
+	reqbody.Put(o, "canCollaborate", own)
 	return o
 }
 
@@ -102,8 +157,8 @@ func (rt *Routes) list(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := []*jsonobj.Object{}
 	for _, c := range Sorted(rt.Store.List()) {
-		if rt.VisibleTo(c, who.Username) {
-			out = append(out, Summary(c))
+		if rt.VisibleTo(c, who) {
+			out = append(out, Summary(c, rt.MayChange(c, who)))
 		}
 	}
 	return reqbody.OK(w, out)
@@ -114,7 +169,7 @@ func (rt *Routes) get(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return nil
 	}
-	c, err := rt.FindVisible(r.PathValue("id"), who.Username)
+	c, err := rt.FindVisible(r.PathValue("id"), who)
 	if err != nil {
 		return err
 	}
@@ -122,10 +177,15 @@ func (rt *Routes) get(w http.ResponseWriter, r *http.Request) error {
 	if rt.Held != nil {
 		held = rt.Held(r, c.ID)
 	}
+	own := rt.MayChange(c, who)
 	c = WithOwnCommands(WithHolders(rt.Store.WithUnanswered(c), held, who.ViewerID), who.ViewerID, rt.AuthEnabled())
 	o := reqbody.Parse(c)
-	reqbody.Put(o, "isOwner", true)
-	reqbody.Put(o, "canCollaborate", true)
+	// What answers it, for one stored before that was kept too.
+	if e := c.AnsweredBy(); e != "" {
+		reqbody.Put(o, "engine", e)
+	}
+	reqbody.Put(o, "isOwner", own)
+	reqbody.Put(o, "canCollaborate", own)
 	return reqbody.OK(w, o)
 }
 
@@ -138,6 +198,9 @@ func (rt *Routes) create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if rt.AuthEnabled() && who.Username == "" {
+		return apierr.New(401, SignInToChat)
+	}
 	var title *string
 	if t, has := b.M()["title"]; has && t != nil {
 		// title ?? null: a non-string title is stored as given by Node; a
@@ -149,7 +212,7 @@ func (rt *Routes) create(w http.ResponseWriter, r *http.Request) error {
 			title = &s
 		}
 	}
-	return reqbody.OK(w, Summary(rt.Store.Create(title, who.Username)))
+	return reqbody.OK(w, Summary(rt.Store.Create(title, who.Username), true))
 }
 
 func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
@@ -157,7 +220,7 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return nil
 	}
-	if _, err := rt.FindVisible(r.PathValue("id"), who.Username); err != nil {
+	if _, err := rt.FindOwn(r.PathValue("id"), who); err != nil {
 		return err
 	}
 	b, err := reqbody.Read(r)
@@ -172,7 +235,13 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
 	if c == nil {
 		return apierr.New(404, "conversation not found")
 	}
-	return reqbody.OK(w, Summary(c))
+	o := Summary(c, true)
+	if rt.Renamed != nil && title != nil {
+		if why := rt.Renamed(r, c); why != "" {
+			reqbody.Put(o, "sessionKeeps", why)
+		}
+	}
+	return reqbody.OK(w, o)
 }
 
 func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
@@ -191,7 +260,7 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(400, "conversationId, id, and text are required")
 	}
 	cid := reqbody.JSString(conv)
-	if _, err := rt.FindVisible(cid, who.Username); err != nil {
+	if _, err := rt.FindOwn(cid, who); err != nil {
 		return err
 	}
 	return reqbody.OK(w, reqbody.O("queued", rt.Store.QueueSteer(cid, id, sliceRunes(text, 4000))))
@@ -225,9 +294,8 @@ func (rt *Routes) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			order = append(order, s)
 		}
 	}
-	me := who.Username
 	gone := rt.Store.Delete(ids, func(c *Conversation) bool {
-		return rt.VisibleTo(c, me) && (!rt.AuthEnabled() || c.OwnerName() == "" || c.OwnerName() == me)
+		return rt.VisibleTo(c, who) && rt.MayChange(c, who)
 	})
 	goneSet := map[string]bool{}
 	for _, id := range gone {
@@ -251,10 +319,11 @@ func (rt *Routes) deleteOne(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	id := r.PathValue("id")
-	if c := rt.Store.Get(id); c != nil && !rt.VisibleTo(c, who.Username) {
-		return apierr.New(404, "conversation not found")
+	// With sign-in, one that is not there is answered as another person's.
+	if _, err := rt.FindOwn(id, who); err != nil && (rt.AuthEnabled() || rt.Store.Get(id) != nil) {
+		return err
 	}
-	rt.Store.Delete(map[string]bool{id: true}, func(*Conversation) bool { return true })
+	rt.Store.Delete(map[string]bool{id: true}, func(c *Conversation) bool { return rt.MayChange(c, who) })
 	return reqbody.OK(w, reqbody.O("deleted", id))
 }
 

@@ -1,6 +1,9 @@
 package settings
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -58,9 +61,16 @@ type Effective struct {
 	// AgentExecution chose how the retired task engine ran its agents;
 	// nothing reads it now. Kept so saved settings and the legacy Node
 	// server keep their shape.
-	AgentExecution         string            `json:"agentExecution"`
-	VoiceEnabled           bool              `json:"voiceEnabled"`
-	VoiceURL               string            `json:"voiceUrl"`
+	AgentExecution string `json:"agentExecution"`
+	// VoiceEnabled is VOICE_ENABLED=1 alone: a saved voiceEnabled is not
+	// read, since Settings no longer offers voice.
+	VoiceEnabled bool   `json:"voiceEnabled"`
+	VoiceURL     string `json:"voiceUrl"`
+	// ExtdbPreview is the GUFI common external database preview
+	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
+	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
+	// it on for a deployment.
+	ExtdbPreview           bool              `json:"extdbPreview"`
 	SetupDone              bool              `json:"setupDone"`
 	AiEnabled              bool              `json:"aiEnabled"`
 	Updates                UpdatePolicy      `json:"updates"`
@@ -92,13 +102,30 @@ type Effective struct {
 	// PWCodePermissionMode is the permission mode they start in; "" for
 	// the daemon's default.
 	PWCodePermissionMode string `json:"pwcodePermissionMode"`
+	// ClaudeCodeAccounts is whether pw code may run on Claude Code
+	// accounts here: "on", "off", or "auto" (on for a Studio of one, off
+	// where several people sign in or the platform deployed it, except for
+	// a person already using them). See ClaudeCodeModes.
+	ClaudeCodeAccounts string `json:"claudeCodeAccounts"`
+	// MainLibraryAdders is who adds files to the main library on a Studio
+	// with sign-in: "everyone" who signs in (the default) or its "admins"
+	// alone. Replacing, renaming, moving, labeling, editing and removing
+	// what is there stay with its administrators either way (mainlib).
+	MainLibraryAdders string `json:"mainLibraryAdders"`
+	// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0 (Store.CustomToolsOff); not
+	// a setting, so not in the JSON.
+	CustomToolsOff bool `json:"-"`
 }
 
 // ChatEngines are chatEngine's values; PWCodeModes are
 // pwcodePermissionMode's (never bypass-permissions).
 var (
 	ChatEngines = []string{"auto", "pwcode", "studio"}
-	PWCodeModes = []string{"", "read-only", "accept-edits", "auto", "plan"}
+	// MainLibraryAdderModes are mainLibraryAdders' values.
+	MainLibraryAdderModes = []string{"everyone", "admins"}
+	PWCodeModes           = []string{"", "read-only", "accept-edits", "auto", "plan"}
+	// ClaudeCodeModes are claudeCodeAccounts's values.
+	ClaudeCodeModes = []string{"auto", "on", "off"}
 )
 
 // PersonalPrompts, PersonalSections and PersonalMission are settings.ts's.
@@ -180,6 +207,10 @@ func MainLabelFor(signIn bool) string {
 
 func (s *Store) MainLabel() string { return MainLabelFor(s.authEnabled) }
 
+// MainDefaultLabel is the main library's name with no kbLabel saved: the
+// deployment's KB_LABEL, else the name for the Studio's mode.
+func (s *Store) MainDefaultLabel() string { return s.envOr("KB_LABEL", s.MainLabel()) }
+
 // SignIn is whether people sign in to this Studio.
 func (s *Store) SignIn() bool { return s.authEnabled }
 
@@ -256,8 +287,11 @@ func (s *Store) envOr(k, d string) string {
 
 // Effective is effectiveSettings(): saved settings over environment
 // defaults.
-func (s *Store) Effective() Effective {
-	m := s.Saved()
+func (s *Store) Effective() Effective { return s.EffectiveOf(s.Saved()) }
+
+// EffectiveOf is the effective settings were m the saved ones: what a save
+// of m would make them.
+func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	env := s.env
 	setupDone := field[bool](m, "setupDone")
 	freshPersonal := s.PersonalInstall() && !or(setupDone, false)
@@ -318,6 +352,7 @@ func (s *Store) Effective() Effective {
 	e.RagProxyEnabled = or(b("ragProxyEnabled"), env("RAG_PROXY_ENABLED") != "0")
 	e.HistoryIntervalSec = or(num("historyIntervalSec"), envNum("HISTORY_INTERVAL_SEC", "86400"))
 	e.McpServers = or(raws("mcpServers"), []json.RawMessage{})
+	e.CustomToolsOff = s.CustomToolsOff()
 	e.DelegationEnabled = or(b("delegationEnabled"), env("DELEGATION_ENABLED") != "0")
 	e.DelegationMaxAgents = or(num("delegationMaxAgents"), envNum("DELEGATION_MAX_AGENTS", "6"))
 	rounds := JSNumber(env("STUDIO_MAX_TOOL_ROUNDS"))
@@ -334,8 +369,11 @@ func (s *Store) Effective() Effective {
 		exec = *v
 	}
 	e.AgentExecution = exec
-	e.VoiceEnabled = or(b("voiceEnabled"), env("VOICE_ENABLED") == "1")
+	// Voice is off unless the environment turns it on: a deployment that
+	// switched it on in Settings, which no longer offers it, loses it.
+	e.VoiceEnabled = env("VOICE_ENABLED") == "1"
 	e.VoiceURL = or(str("voiceUrl"), env("VOICE_URL"))
+	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {
@@ -352,7 +390,7 @@ func (s *Store) Effective() Effective {
 	e.RagTopK = or(num("ragTopK"), Number(min(max(topK, 1), 20)))
 	e.RagAdvertiseRagModel = or(b("ragAdvertiseRagModel"), env("RAG_ADVERTISE_RAG_MODEL") == "1")
 	e.RagAdvertiseAgentModel = or(b("ragAdvertiseAgentModel"), env("RAG_ADVERTISE_AGENT_MODEL") != "0")
-	e.ChatSharedHistory = or(b("chatSharedHistory"), env("CHAT_SHARED_HISTORY") != "0")
+	e.ChatSharedHistory = s.sharedHistory(m)
 	e.RagEndpointAutoStart = or(b("ragEndpointAutoStart"), env("RAG_ENDPOINT_AUTOSTART") == "1")
 	e.RagEndpointName = or(str("ragEndpointName"), env("RAG_ENDPOINT_NAME"))
 	e.RequirePersonalKey = or(b("requirePersonalKey"), env("REQUIRE_PERSONAL_KEY") == "1")
@@ -375,12 +413,32 @@ func (s *Store) Effective() Effective {
 	if !slices.Contains(ChatEngines, e.ChatEngine) {
 		e.ChatEngine = "auto"
 	}
+	e.MainLibraryAdders = or(str("mainLibraryAdders"), env("MAIN_LIBRARY_ADDERS"))
+	if !slices.Contains(MainLibraryAdderModes, e.MainLibraryAdders) {
+		e.MainLibraryAdders = "everyone"
+	}
 	e.PWCodeModel = or(str("pwcodeModel"), env("PWCODE_MODEL"))
 	e.PWCodePermissionMode = or(str("pwcodePermissionMode"), env("PWCODE_PERMISSION_MODE"))
 	if !slices.Contains(PWCodeModes, e.PWCodePermissionMode) {
 		e.PWCodePermissionMode = ""
 	}
+	e.ClaudeCodeAccounts = or(str("claudeCodeAccounts"), claudeCodeEnv(env("CLAUDE_CODE_ACCOUNTS")))
+	if !slices.Contains(ClaudeCodeModes, e.ClaudeCodeAccounts) {
+		e.ClaudeCodeAccounts = "auto"
+	}
 	return e
+}
+
+// claudeCodeEnv reads CLAUDE_CODE_ACCOUNTS: on or off (also 1 or 0, true
+// or false); anything else, or nothing, is auto.
+func claudeCodeEnv(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "1", "true":
+		return "on"
+	case "off", "0", "false":
+		return "off"
+	}
+	return "auto"
 }
 
 func asPolicy(raw json.RawMessage) UpdatePolicy {
@@ -427,4 +485,48 @@ func defaultSearchTimeLimit(ms string) Number {
 		return Number(n / 1000)
 	}
 	return 20
+}
+
+// CustomToolsApprovedKey is where the saved settings keep a digest of the
+// custom tools as an administrator (or the one person of a Studio without
+// sign-in) last saved them. PUT /api/settings writes it; nothing a request
+// sends sets it.
+const CustomToolsApprovedKey = "customToolsApproved"
+
+// CustomToolsDigest is the digest of a list of custom tools.
+func CustomToolsDigest(tools []json.RawMessage) string {
+	var b bytes.Buffer
+	b.WriteByte('[')
+	for i, t := range tools {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if json.Compact(&b, t) != nil {
+			b.Write(t)
+		}
+	}
+	b.WriteByte(']')
+	sum := sha256.Sum256(b.Bytes())
+	return hex.EncodeToString(sum[:])
+}
+
+// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0: no custom tool, from Settings
+// or a tool file, is offered or run, and Settings takes no change to the
+// saved ones, which are kept as they are.
+func (s *Store) CustomToolsOff() bool { return s.env("STUDIO_CUSTOM_TOOLS") == "0" }
+
+// CustomToolsApproved says whether e's custom tools may run. Each runs a
+// command as the Studio's own account, so on a Studio with sign-in they
+// run only as its administrators last saved them: a list that reached the
+// settings file any other way (an older release saved by someone else, a
+// hand edit) waits until an administrator saves Settings again.
+func (s *Store) CustomToolsApproved(e Effective) bool {
+	if !s.authEnabled || len(e.CustomTools) == 0 {
+		return true
+	}
+	var d string
+	if json.Unmarshal(s.Saved()[CustomToolsApprovedKey], &d) != nil || d == "" {
+		return false
+	}
+	return d == CustomToolsDigest(e.CustomTools)
 }

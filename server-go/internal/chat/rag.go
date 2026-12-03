@@ -39,6 +39,26 @@ const VoiceStyle = "You are speaking aloud in a live voice conversation. Answer 
 
 const noBearer = "bearer API key required"
 
+// AgentNeedsPerson is the refusal of agent mode (studio-agent and
+// studio-voice) on a Studio where people sign in. Agent mode runs this
+// Studio's tools, and /v1 is outside sign-in: neither the caller's key nor
+// the platform's gateway says which person of this Studio is calling, so
+// it would run them for anyone with a key the gateway takes.
+const AgentNeedsPerson = "studio-agent and studio-voice run this Studio's tools, and where people sign in to this Studio they run only for a person signed in here. This address does not know who is calling: use studio-rag here, or the Assistant in the Studio."
+
+// agentRefused: agent mode on a Studio with sign-in.
+func (m *Module) agentRefused(requested string) bool {
+	return m.A.Cfg.AuthEnabled() && m.resolveModel(requested).Mode == "agent"
+}
+
+// refuseAgent answers agentRefused's calls, in the shape OpenAI clients
+// read, and logs them. Nothing reaches a model or a tool.
+func (m *Module) refuseAgent(w http.ResponseWriter, model string) error {
+	m.rag.logCall(&ragCall{At: nowISO(), Model: model, Mode: "agent", AuthSource: "none", DurationMs: new(int64),
+		Status: "error", Detail: sp("rejected: agent mode runs only for a person signed in to this Studio")})
+	return reqbody.JSON(w, 403, reqbody.O("error", reqbody.O("message", AgentNeedsPerson, "type", "agent_mode")))
+}
+
 // callerAuth is whose credential a call runs on and where it goes: the
 // gateway (BaseURL ""), or an endpoint of the caller's own.
 type callerAuth struct {
@@ -271,6 +291,46 @@ func unauthorized(w http.ResponseWriter) error {
 	return reqbody.JSON(w, 401, reqbody.O("error", reqbody.O("message", noBearer)))
 }
 
+// v1Refused is why a /v1 call is refused where each person uses their own
+// credential (REQUIRE_PERSONAL_KEY), "" when it is not: /v1 knows no
+// signed-in person, so a call is a person's on the key it brings, and one
+// that brings none, or brings the Studio's own (the registration
+// forwarder's, which the platform's gateway and anyone on the host reach
+// without a key), would be a person's call on the Studio's credential.
+func (m *Module) v1Refused(r *http.Request) string {
+	if !m.eff().RequirePersonalKey || !m.A.Cfg.AuthEnabled() || m.Keys.Disabled() {
+		return ""
+	}
+	b := bearerOf(r)
+	switch {
+	case b == "":
+		return "no credential"
+	case headerString(r, "X-Studio-Injected-Key") == "1":
+		return "the Studio's credential, added by the registration forwarder"
+	case m.studiosKey(b):
+		return "the Studio's credential"
+	}
+	return ""
+}
+
+// studiosKey is whether b is a credential of the Studio's own.
+func (m *Module) studiosKey(b string) bool {
+	for _, k := range []string{m.GatewayKey(), m.deploymentModelsKey()} {
+		if k != "" && b == k {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseV1 answers a call v1Refused refuses with the Assistant's words, in
+// the shape OpenAI clients read, and logs it.
+func (m *Module) refuseV1(w http.ResponseWriter, model, why string) error {
+	m.rag.logCall(&ragCall{At: nowISO(), Model: model, Mode: "?", AuthSource: "none", DurationMs: new(int64),
+		Status: "error", Detail: sp("rejected: " + why + "; each person uses their own credential here")})
+	return reqbody.JSON(w, 401, reqbody.O("error", reqbody.O("message", signInFirst, "type", "credential")))
+}
+
 func (m *Module) v1Models(w http.ResponseWriter, r *http.Request) error {
 	if !m.known() {
 		m.toNode(w, r, "the RAG proxy's call log is Node's where Node identifies the viewer")
@@ -280,6 +340,12 @@ func (m *Module) v1Models(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	m.refreshAccess(r, 0)
+	if why := m.v1Refused(r); why != "" {
+		return m.refuseV1(w, "(models)", why)
+	}
+	if _, why, words := m.v1Person(r); why != "" {
+		return m.refusePerson(w, "(models)", why, words)
+	}
 	a := m.callerKey(r)
 	if a == nil {
 		return unauthorized(w)
@@ -295,7 +361,9 @@ func (m *Module) v1Models(w http.ResponseWriter, r *http.Request) error {
 		data = append(data, entry(id, "studio"))
 		has[id] = true
 	}
-	if eff.RagAdvertiseAgentModel {
+	// Agent mode is not offered where it would be refused.
+	agent := !m.A.Cfg.AuthEnabled()
+	if eff.RagAdvertiseAgentModel && agent {
 		add("studio-agent")
 		add("studio-voice")
 	}
@@ -304,6 +372,9 @@ func (m *Module) v1Models(w http.ResponseWriter, r *http.Request) error {
 	}
 	if strings.Join(r.URL.Query()["all"], ",") == "1" {
 		for _, id := range []string{"studio-agent", "studio-rag"} {
+			if id == "studio-agent" && !agent {
+				continue
+			}
 			if !has[id] {
 				add(id)
 			}
@@ -359,6 +430,24 @@ func (m *Module) v1Completions(w http.ResponseWriter, r *http.Request) error {
 		}
 		return v
 	}
+	if why := m.v1Refused(r); why != "" {
+		model := "?"
+		if v := field("model"); v != nil {
+			model = reqbody.JSString(v)
+		}
+		return m.refuseV1(w, model, why)
+	}
+	if v := field("model"); v != nil && m.agentRefused(reqbody.JSString(v)) {
+		return m.refuseAgent(w, reqbody.JSString(v))
+	}
+	person, why, words := m.v1Person(r)
+	if why != "" {
+		model := "?"
+		if v := field("model"); v != nil {
+			model = reqbody.JSString(v)
+		}
+		return m.refusePerson(w, model, why, words)
+	}
 	if a == nil {
 		model := "?"
 		if v := field("model"); v != nil {
@@ -389,6 +478,9 @@ func (m *Module) v1Completions(w http.ResponseWriter, r *http.Request) error {
 	authSource := a.Source
 	if headerString(r, "X-Studio-Injected-Key") == "1" {
 		authSource = "deployment (injected by registration forwarder)"
+	}
+	if person != nil {
+		authSource += " of " + person.Username
 	}
 	m.A.Log.Info("rag proxy call", "model", requested, "underlying", underlying, "mode", mode, "authSource", authSource)
 	started := time.Now()
@@ -486,7 +578,7 @@ func (m *Module) passThrough(w http.ResponseWriter, r *http.Request, body *jsono
 	}
 	done := m.A.Stream()
 	defer done()
-	up, err := m.LLM.HTTP.Do(req)
+	up, err := m.LLM.Do(req, a.Endpoint)
 	if err != nil {
 		return fmt.Errorf("fetch failed: %w", err)
 	}
@@ -601,11 +693,22 @@ func (m *Module) agentic(ctx context.Context, r *http.Request, underlying string
 		messages = append(messages, clientMessage(raw))
 	}
 	specs := []json.RawMessage{}
+	// What the model is offered is all that runs: a call to any other tool,
+	// one that asks first or one the model made up, runs nothing.
+	offered := map[string]bool{}
+	custom := map[string]bool{}
+	for _, s := range customToolSpecs(m.eff(), m.Ext) {
+		custom[s.Name] = true
+	}
 	for _, s := range activeToolSpecs(m.eff(), m.Ext) {
 		// No one is present to approve a change, so the tools that change
-		// something are not offered (and do not run if called).
-		if !asksFirst(s.Name) {
+		// something are not offered. A custom tool runs a command as the
+		// Studio's account, and /v1 knows a caller only by a key the model
+		// gateway takes, so it is never offered here, with sign-in or
+		// without; it runs in the Studio's own chats.
+		if !asksFirst(s.Name) && !custom[s.Name] {
 			specs = append(specs, s.JSON())
+			offered[s.Name] = true
 		}
 	}
 	final := ""
@@ -626,10 +729,14 @@ func (m *Module) agentic(ctx context.Context, r *http.Request, underlying string
 			if turn.Content != "" {
 				content = llm.Str(turn.Content)
 			}
-			messages = append(messages, llm.Message{Role: "assistant", Content: content, ToolCalls: turn.ToolCalls})
+			messages = append(messages, llm.Message{Role: "assistant", Content: content, ToolCalls: turn.ToolCalls, Thinking: turn.Thinking})
 			for _, tc := range turn.ToolCalls {
 				ck := tc.Function.Name + ":" + tc.Function.Arguments
 				result, ok := cache[ck]
+				if !ok && !offered[tc.Function.Name] {
+					result, ok = "The tool "+tc.Function.Name+" is not available here, so nothing ran. Use only the tools offered, or answer in plain text.", true
+					cache[ck] = result
+				}
 				if !ok {
 					out, err := m.Tools.Execute(r, tc.Function.Name, tc.Function.Arguments, ToolCtx{UserKey: key})
 					if err != nil {

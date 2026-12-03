@@ -51,11 +51,13 @@ mark=$1; cmd=$2; root=$3; shift 3
 # already open to them, when it is readable as they read the folder. The
 # nearest folder that exists decides, so a path made in several levels
 # takes one answer. A default ACL, where there is one, wins over either.
-like() { [ "${PRIV:-}" = 1 ] || return 0; local a=$1; while [ ! -d "$a" ]; do a=$(dirof "$a"); done; if [ -n "$(find -- "$a" -maxdepth 0 -perm -004 2>/dev/null)" ]; then umask 022; else umask 077; fi; }
+# With PRIV=2 (a folder of the person's own), a folder open to its group is
+# written with their umask, as its group reads it; a closed one stays closed.
+like() { [ -n "${PRIV:-}" ] || return 0; local a=$1; while [ ! -d "$a" ]; do a=$(dirof "$a"); done; if [ -n "$(find -- "$a" -maxdepth 0 -perm -004 2>/dev/null)" ]; then umask 022; elif [ "$PRIV" = 2 ] && [ -n "$(find -- "$a" -maxdepth 0 -perm -040 2>/dev/null)" ]; then :; else umask 077; fi; }
 # closed: in a private location, a folder closed to other accounts with no
 # ACL of its own; a file a mover wrote (rsync keeps the source's mode) and
 # landed there is closed the same way, as like makes what the helper writes.
-closed() { [ "${PRIV:-}" = 1 ] || return 1; [ -z "$(find -- "$1" -maxdepth 0 -perm -004 2>/dev/null)" ] || return 1; case "$(ls -ld -- "$1" 2>/dev/null | cut -d' ' -f1)" in *+) return 1;; esac; return 0; }
+closed() { [ -n "${PRIV:-}" ] || return 1; [ -z "$(find -- "$1" -maxdepth 0 -perm -004 2>/dev/null)" ] || return 1; [ "$PRIV" = 2 ] && [ -n "$(find -- "$1" -maxdepth 0 -perm -040 2>/dev/null)" ] && return 1; case "$(ls -ld -- "$1" 2>/dev/null | cut -d' ' -f1)" in *+) return 1;; esac; return 0; }
 [ "$cmd" = read ] || printf '%s\n' "$mark"
 fail() { printf '%s\n' "$2" >&2; exit "$1"; }
 [ "$cmd" = home ] && { cd -P ~ 2>/dev/null && pwd -P; exit; }
@@ -73,13 +75,17 @@ dirof() { case "$1" in */*) printf '%s' "${1%/*}";; *) printf .;; esac; }
 # their folders (one open to more people, say). The nearest part that
 # exists is looked at, before anything is made.
 plain() {
-  [ "${PRIV:-}" = 1 ] || [ "${LINKS:-}" = 1 ] || return 0
+  [ -n "${PRIV:-}" ] || [ "${LINKS:-}" = 1 ] || return 0
   local a=$1
   while [ ! -e "$a" ] && [ ! -L "$a" ]; do a=$(dirof "$a"); done
   [ -L "$a" ] && return 1
   [ -d "$a" ] || a=$(dirof "$a")
   [ "$(cd -P -- "$a" 2>/dev/null && pwd -P)" = "$(cd -L -- "$a" 2>/dev/null && pwd -L)" ]
 }
+# mine: in a private location, the folder this is in is this account's and
+# closed to every other, so nothing in it is another's doing.
+mine() { [ -n "${PRIV:-}" ] || return 0; [ -O . ] || return 1; case "$(ls -ld . | cut -c5-10)" in ------|--S---) return 0;; esac; return 1; }
+if [ "${GUARD:-}" = 1 ]; then case "$cmd" in list|list2|walk|stat|ident|free|sha|read) ;; *) guard ;; esac; fi
 G=0; find . -maxdepth 0 -printf '' >/dev/null 2>&1 && G=1
 F='%y\t%s\t%T@\t%m\t%p\0'
 SF='%HT%t%z%t%m%t%Lp%t%N'
@@ -136,7 +142,25 @@ stat)
     inside "$(dirof "$p")" || fail 6 "$p leads outside the location"
     one "$p"
   done ;;
+ident)
+  # What tells each path from another file that takes its name: type, 1 if
+  # this account can read it (a folder: list and enter it), device:inode,
+  # when it was made, and, for a link, the inode it leads to.
+  while IFS= read -r -d '' p; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    inside "$(dirof "$p")" || fail 6 "$p leads outside the location"
+    r=0; [ -r "$p" ] && { [ ! -d "$p" ] || [ -x "$p" ]; } && r=1
+    l=
+    if [ $G = 1 ]; then
+      [ -L "$p" ] && l=$(find -L "$p" -maxdepth 0 -printf %i 2>/dev/null)
+      find "$p" -maxdepth 0 -printf "%y\t$r\t%D:%i\t%B@\t$l\t%p\0"
+    else
+      [ -L "$p" ] && l=$(stat -L -f %i -- "$p" 2>/dev/null)
+      stat -f "%HT%t$r%t%d:%i%t%B%t$l%t%N" -- "$p" | tr '\n' '\0'
+    fi
+  done ;;
 free) df -Pk -- "${1:-.}" 2>/dev/null | awk 'NR==2 {print $4}' ;;
+guard) exit 0 ;;
 sha)
   if command -v sha256sum >/dev/null 2>&1; then H="sha256sum"; elif command -v shasum >/dev/null 2>&1; then H="shasum -a 256"; else H="openssl dgst -sha256 -r"; fi
   while IFS= read -r -d '' p; do
@@ -161,6 +185,39 @@ write)
   [ -n "$2" ] && TZ=UTC touch -t "$2" -- "./$n" 2>/dev/null
   [ "$3" = x ] && chmod u+x -- "./$n" 2>/dev/null
   exit 0 ;;
+pstart)
+  # A folder of its own ($1) for the parts of a file that will be named $2,
+  # with $3 KB free for it. It is closed to other accounts from the start;
+  # the file in it takes the modes and ACL it would have beside it, and
+  # keeps them when it is named.
+  p=$1; d=$(dirof "$p"); n=${p##*/}
+  case "$n" in .studio-upload-*) ;; *) fail 5 "not a folder of parts";; esac
+  plain "$d" || fail 6 "$2 goes through a link"
+  a=$d; while [ ! -d "$a" ]; do a=$(dirof "$a"); done
+  inside "$a" || fail 6 "$2 leads outside the location"
+  if [ -d "$2" ] || [ -L "$2" ]; then fail 10 "$2 is already there and is not a file"; fi
+  free=$(df -Pk -- "$a" 2>/dev/null | awk 'NR==2 {print $4}')
+  case "$free" in ''|*[!0-9]*) ;; *) [ "$free" -ge "$3" ] || fail 14 "$free";; esac
+  like "$p"; mkdir -p -- "$d" 2>/dev/null; inside "$d" || fail 6 "$2 leads outside the location"
+  cd -P -- "$d" || fail 8 "$2: the folder cannot be opened"
+  mkdir -m 700 -- "./$n" 2>/dev/null || fail 8 "$2 could not be written there"
+  if ! { cd -P -- "./$n" && mine && : > ./data; }; then rm -f ./data; cd .. && rmdir -- "./$n" 2>/dev/null; fail 8 "$2 could not be written there"; fi ;;
+part)
+  # What comes on standard input, $3 bytes, at MB $2 of the file in $1.
+  p=$1; d=$(dirof "$p")
+  case "${p##*/}" in .studio-upload-*) ;; *) fail 5 "not a folder of parts";; esac
+  plain "$d" || fail 6 "$p goes through a link"
+  inside "$p" || fail 4 "the parts that arrived are no longer there"
+  cd -P -- "$p" || fail 4 "the parts that arrived are no longer there"
+  P=$(pwd -P); case "$P/" in "$Rp"*) ;; *) fail 6 "$p leads outside the location";; esac
+  mine && [ -f ./data ] && [ ! -L ./data ] || fail 4 "the parts that arrived are no longer there"
+  # Blocks of 1 MB out whatever size they come in, so any dd can seek.
+  e=$(LC_ALL=C dd of=./data ibs=65536 obs=1048576 seek="$2" conv=notrunc 2>&1) || case "$e" in
+    *"o space left"*|*uota*) fail 14 "there is no space left there";;
+    *) fail 8 "a part could not be written: $(printf '%s' "$e" | head -n 1)";;
+  esac
+  got=$(printf '%s\n' "$e" | sed -n 's/^\([0-9][0-9]*\) bytes.*/\1/p')
+  [ -z "$got" ] || [ "$got" = "$3" ] || fail 12 "a part did not arrive whole" ;;
 mkdir) [ -z "$1" ] && exit 0; plain "$1" || fail 6 "$1 goes through a link"; like "$1"; mkdir -p -- "$1" 2>/dev/null; [ -d "$1" ] || fail 8 "$1 could not be made"; inside "$1" || fail 6 "$1 leads outside the location" ;;
 land)
   while IFS= read -r -d '' a && IFS= read -r -d '' b && IFS= read -r -d '' f; do
@@ -180,6 +237,56 @@ land)
     closed "$d" && chmod go-rwx -- "$b" 2>/dev/null
     printf '%s\0' "$b"
   done ;;
+text)
+  # A file's bytes, to edit: the checks swap makes, and at most $2 of them.
+  b=$1; d=$(dirof "$b"); n=${b##*/}
+  plain "$d" || fail 6 "$b goes through a link"
+  [ -d "$d" ] || fail 4 "$b is not there"
+  inside "$d" || fail 6 "$b leads outside the location"
+  cd -P -- "$d" 2>/dev/null || fail 4 "$b is not there"
+  P=$(pwd -P); case "$P/" in "$Rp"*) ;; *) fail 6 "$b leads outside the location";; esac
+  [ -L "./$n" ] && fail 7 "$b is a link"
+  [ -e "./$n" ] || fail 4 "$b is not there"
+  [ -f "./$n" ] || fail 5 "$b is not a plain file"
+  [ -w "./$n" ] || fail 15 "$b is not yours to change"
+  head -c "$2" -- "./$n" || fail 12 "$b could not be read"
+  exit 0 ;;
+swap)
+  # The bytes on standard input take the place of a file's, only while it
+  # still has the checksum the change was made from. They go into a file
+  # beside it first, and count once their own checksum is right. The file
+  # keeps its mode, group, ACL and attributes; another account's file is
+  # written where it is, so it stays that account's.
+  b=$1; d=$(dirof "$b"); n=${b##*/}; s=$4
+  plain "$d" || fail 6 "$b goes through a link"
+  [ -d "$d" ] || fail 14 "$b is not there any more"
+  inside "$d" || fail 6 "$b leads outside the location"
+  cd -P -- "$d" 2>/dev/null || fail 8 "$b: the folder cannot be opened"
+  P=$(pwd -P); case "$P/" in "$Rp"*) ;; *) fail 6 "$b leads outside the location";; esac
+  [ -L "./$n" ] && fail 7 "$b is a link"
+  [ -e "./$n" ] || fail 14 "$b is not there any more"
+  [ -f "./$n" ] || fail 5 "$b is not a plain file"
+  [ -w "./$n" ] || fail 15 "$b is not yours to change"
+  if command -v sha256sum >/dev/null 2>&1; then H="sha256sum"; elif command -v shasum >/dev/null 2>&1; then H="shasum -a 256"; else H="openssl dgst -sha256 -r"; fi
+  sum() { local h; h=$($H < "$1") && printf '%s' "${h%% *}"; }
+  trap 'rm -f -- "./$s" "./$s-was"' EXIT
+  ( umask 077; set -C; cat > "./$s" ) 2>/dev/null || fail 9 "$b: its folder takes no new file"
+  [ "$(sum "./$s")" = "$3" ] || fail 12 "$b: the change did not arrive whole"
+  h=$(sum "./$n") || fail 12 "$b could not be read"
+  [ "$h" = "$2" ] || { printf '%s\n' "$h"; fail 13 "$b has changed"; }
+  if [ -O "./$n" ]; then
+    chgrp --reference="./$n" -- "./$s" 2>/dev/null
+    cp --attributes-only --preserve=xattr -- "./$n" "./$s" 2>/dev/null
+    cp --attributes-only --preserve=mode -- "./$n" "./$s" 2>/dev/null || chmod --reference="./$n" -- "./$s" 2>/dev/null || chmod "$(stat -f %Lp -- "./$n" 2>/dev/null)" "./$s" 2>/dev/null || fail 9 "$b: its permissions could not be kept"
+    mv -f -- "./$s" "./$n" 2>/dev/null || fail 9 "$b could not be replaced"
+  else
+    ( umask 077; set -C; cat -- "./$n" > "./$s-was" ) 2>/dev/null || fail 9 "$b could not be written"
+    dd if="./$s" of="./$n" oflag=nofollow bs=65536 2>/dev/null || {
+      dd if="./$s-was" of="./$n" oflag=nofollow bs=65536 2>/dev/null && fail 9 "$b could not be written"
+      trap 'rm -f -- "./$s"' EXIT; fail 9 "$b could not be written; what it held is in $s-was beside it"
+    }
+  fi
+  exit 0 ;;
 remove)
   while IFS= read -r -d '' k && IFS= read -r -d '' p; do
     inside "$(dirof "$p")" || fail 6 "$p leads outside the location"
@@ -223,6 +330,17 @@ type RemoteFS struct {
 	// one, no write goes through a link, but what is written takes the
 	// owner's umask and the folder's default ACL.
 	NoLinks bool
+	// Own: a folder of the viewer's own, written with no link followed and
+	// with their umask, except that a folder closed to other accounts stays
+	// closed to them.
+	Own bool
+	// Writer finds the write helper on the location's host, sending it when
+	// it is not there (WriteTool): set for a person's library, whose writes
+	// run through it. Where it cannot run, each write checks first that no
+	// other account can write in the folder or move it (LooseSh), other than
+	// those in Shared, as ACL entries name them, and is refused otherwise.
+	Writer func(ctx context.Context) WriteTool
+	Shared []string
 	// Kept: commands other than reading and writing a file go over the
 	// session kept open to the host (Kept), as the Library's searches do,
 	// rather than a session started for each. A session to a cluster
@@ -243,9 +361,11 @@ func toolArgv(mark, cmd, root string, args ...string) []string {
 }
 
 // privateTool is the helper for a private location (RemoteFS.Private),
-// and linksTool for one whose writes only refuse links (RemoteFS.NoLinks).
+// ownTool for a folder of the viewer's own (RemoteFS.Own), and linksTool
+// for one whose writes only refuse links (RemoteFS.NoLinks).
 const (
 	privateTool = "PRIV=1\n" + tool
+	ownTool     = "PRIV=2\n" + tool
 	linksTool   = "LINKS=1\n" + tool
 )
 
@@ -261,15 +381,22 @@ func toolArgvOf(script, mark, cmd, root string, args ...string) []string {
 	return append([]string{"bash", "-c", script, "studio", mark, cmd, root}, args...)
 }
 
-// script is the helper the location's commands run.
-func (r *RemoteFS) script() string {
+// script is the shell helper the location's commands run, which refuses a
+// write another account could redirect when guarded.
+func (r *RemoteFS) script(guarded bool) string {
+	guard := ""
+	if guarded {
+		guard = "GUARD=1\n" + LooseOK(r.Shared) + guardSh
+	}
 	switch {
 	case r.Private:
-		return privateTool
+		return guard + privateTool
+	case r.Own:
+		return guard + ownTool
 	case r.NoLinks:
-		return linksTool
+		return guard + linksTool
 	}
-	return tool
+	return guard + tool
 }
 
 // afterMark is a helper's output after its marker line; ok false when the
@@ -421,7 +548,20 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 	if t <= 0 {
 		t = 10 * time.Minute
 	}
-	res, _, err := runToolWith(ctx, mark, r.Kept, r.script(), r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+	script, w := r.scriptFor(ctx, cmd)
+	res, _, err := runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+	if err == nil && again(res.Code) && w != nil {
+		// The helper is sent again, or the folder read again, and the command
+		// with it.
+		lost(w)
+		if rewind(input) {
+			script, w = r.scriptFor(ctx, cmd)
+			res, _, err = runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+		}
+		if err == nil && res.Code == ToolGone && w != nil {
+			return res, errToolGone(r.Name)
+		}
+	}
 	if err != nil {
 		return res, r.named(502, messageOf(err))
 	}
@@ -439,16 +579,23 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 	if msg == "" {
 		msg = fmt.Sprintf("the command ended with status %d", res.Code)
 	}
-	status := 502
-	switch res.Code {
-	case 4:
-		status = 404
-	case 5, 6, 7, 11:
-		status = 400
-	case 10:
-		status = 409
+	if res.Code == codeGuard && w == nil {
+		msg = r.refused(ctx, msg)
 	}
-	return res, r.named(status, msg)
+	return res, r.named(statusOfCode(res.Code), msg)
+}
+
+// rewind has a command's input start over; false when it cannot.
+func rewind(input io.Reader) bool {
+	if input == nil {
+		return true
+	}
+	s, ok := input.(io.Seeker)
+	if !ok {
+		return false
+	}
+	_, err := s.Seek(0, io.SeekStart)
+	return err == nil
 }
 
 // named puts the location's name before a message once. The remote
@@ -632,6 +779,66 @@ func (r *RemoteFS) Stat(ctx context.Context, rels []string) (map[string]FileInfo
 	return out, nil
 }
 
+// PathIdent is what tells the file at a path from another that takes its
+// name, and whether the account can read it.
+type PathIdent struct {
+	Type     byte // f, d, l or o
+	Readable bool
+	Dev, Ino string
+	// Birth is when it was made, "" where the host does not say.
+	Birth string
+}
+
+// Ident is PathIdent of each of rels that is there; ok false on a host
+// that does not say (an account that takes SFTP only).
+func (r *RemoteFS) Ident(ctx context.Context, rels []string) (map[string]PathIdent, bool, error) {
+	out := map[string]PathIdent{}
+	if len(rels) == 0 {
+		return out, true, nil
+	}
+	if r.SFTPOnly(ctx) {
+		return nil, false, nil
+	}
+	named := make([]string, len(rels))
+	for i, rel := range rels {
+		// "./" so that no name is taken for an option of find.
+		named[i] = "./" + rel
+		if rel == "" {
+			named[i] = "."
+		}
+	}
+	res, err := r.run(ctx, nulList(named), "ident")
+	if err != nil {
+		return nil, true, err
+	}
+	for _, rec := range bytes.Split(res.Raw, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		f := strings.SplitN(string(rec), "\t", 6)
+		if len(f) != 6 {
+			return nil, false, nil
+		}
+		dev, ino, ok := strings.Cut(f[2], ":")
+		if !ok || ino == "" {
+			return nil, false, nil
+		}
+		if f[4] != "" {
+			ino += ">" + f[4]
+		}
+		birth := f[3]
+		if n, err := strconv.ParseFloat(birth, 64); err != nil || n <= 0 {
+			birth = ""
+		}
+		p := strings.TrimPrefix(f[5], "./")
+		if p == "." {
+			p = ""
+		}
+		out[p] = PathIdent{Type: typeOf(f[0]), Readable: f[1] == "1", Dev: dev, Ino: ino, Birth: birth}
+	}
+	return out, true, nil
+}
+
 func (r *RemoteFS) Walk(ctx context.Context, rels []string, limit int) (Walked, error) {
 	if r.SFTPOnly(ctx) {
 		return r.sftpWalk(ctx, rels, limit)
@@ -734,8 +941,9 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 	if r.SFTPOnly(ctx) {
 		return r.sftpRead(ctx, rel)
 	}
+	script, w := r.scriptFor(ctx, "read")
 	mark := marker()
-	cmd, err := r.command(toolArgv(mark, "read", r.Dir, rel))
+	cmd, err := r.command(toolArgvOf(script, mark, "read", r.Dir, rel))
 	if err != nil {
 		return nil, err
 	}
@@ -761,7 +969,10 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 		}
 		if rerr != nil || len(head) > maxPreamble {
 			cmd.Kill()
-			cmd.Wait()
+			if werr := cmd.Wait(); w != nil && exitOf(werr) == ToolGone {
+				lost(w)
+				return nil, errToolGone(r.Name)
+			}
 			msg := lastLine(remote.QuietStderr(stderr.String()))
 			if msg == "" {
 				msg = "the host did not start sending the file"
@@ -801,7 +1012,8 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 		}
 		src = io.MultiReader(bytes.NewReader(head), src)
 	}
-	cmd, err := r.command(toolArgvOf(r.script(), marker(), "write", r.Dir, rel, touchTime(mtime), x))
+	script, w := r.scriptFor(ctx, "write")
+	cmd, err := r.command(toolArgvOf(script, marker(), "write", r.Dir, rel, touchTime(mtime), x))
 	if err != nil {
 		return 0, err
 	}
@@ -818,17 +1030,45 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 	in.Close()
 	if cerr != nil {
 		cmd.Kill()
-		cmd.Wait()
+		err := cmd.Wait()
+		// A helper that refused stopped reading: what it said is why.
+		msg := lastLine(remote.QuietStderr(stderr.String()))
+		code := exitOf(err)
+		if again(code) {
+			lost(w)
+		}
+		if w != nil && code > 0 && msg != "" {
+			return n, r.named(statusOfCode(code), msg)
+		}
 		return n, cerr
 	}
 	if err := cmd.Wait(); err != nil {
+		code := exitOf(err)
+		if again(code) {
+			lost(w)
+		}
+		if w != nil && code == ToolGone {
+			return n, errToolGone(r.Name)
+		}
 		msg := lastLine(remote.QuietStderr(stderr.String()))
 		if msg == "" {
 			msg = err.Error()
 		}
-		return n, r.named(502, msg)
+		if code == codeGuard && w == nil {
+			msg = r.refused(ctx, msg)
+		}
+		return n, r.named(statusOfCode(code), msg)
 	}
 	return n, nil
+}
+
+// exitOf is how a command ended: its exit status, 0 for none.
+func exitOf(err error) int {
+	var e interface{ ExitCode() int }
+	if errors.As(err, &e) {
+		return e.ExitCode()
+	}
+	return 0
 }
 
 func (r *RemoteFS) Mkdir(ctx context.Context, rel string) error {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { cachedChat, readChat, type ChatRecord } from '../chatRecord'
-import { getEngine } from '../labelScope'
+import { type Engine, readEngine, useEngine } from '../chatEngine'
 import { sessionMachine } from './api'
+import type { Owed } from './carried'
 
 /** A chat's pw code session as the Studio keeps it (conversations.PWCodeLink). */
 export interface ChatLink {
@@ -9,15 +10,55 @@ export interface ChatLink {
   relay?: boolean
   machine?: string
   machineName?: string
+  /** The resource the chat started on, before it moved to the pw code on
+   *  that resource's host that had its session open. */
+  hostOf?: string
+  /** Where another pw code has the session open, which the chat cannot
+   *  move to (PWCodeHeldNote). */
+  heldOn?: string
   continued?: boolean
   toolsError?: string
+  /** On another machine: the session started with the Studio's tools. */
+  hasTools?: boolean
+  /** The Studio started it where the person chose. */
+  picked?: boolean
   url?: string
+  /** The chat's turns the session is told with the next message sent from
+   *  its view (server-go chat, pwcodefirst.go). */
+  owed?: Owed
 }
 
-/** The chat's session as its record has it, or null. */
+/** The engine stored for the chat, as its record has it ('' for nothing
+ *  yet): what is shown until the Studio says what answers it. */
+function storedEngine(c: ChatRecord | null | undefined): Engine {
+  return c?.engine === 'pwcode' || c?.engine === 'studio' ? c.engine : ''
+}
+
+/** Whether the Studio assistant gave the chat's last reply: its pw code
+ *  session has not seen it, so the chat's next message goes through the
+ *  Studio, which gives the session the turns it missed, and not straight
+ *  to the session from its own view. One it is owed goes with a message
+ *  from there too. */
+function behindOf(c: ChatRecord | null | undefined): boolean {
+  const replies = ((c?.messages ?? []) as { id?: string; role?: string; model?: string | null }[])
+    .filter(m => m.role === 'assistant' && !String(m.id ?? '').startsWith('note-'))
+  const last = replies[replies.length - 1]
+  if (!last) return false
+  const id = String(last.id ?? '')
+  const owed = linkOf(c)?.owed, ids = (c?.messages ?? []).map(m => (m as { id?: string }).id)
+  if (owed && ids.indexOf(owed.upto) >= ids.indexOf(last.id)) return false
+  return !(id.startsWith('pwc-') || id.startsWith('pwh-') || String(last.model ?? '').startsWith('pw code'))
+}
+
+/** The chat's session as its record has it, or null: another person's is
+ *  theirs alone, and their chat is read as a thread. */
 function linkOf(c: ChatRecord | null | undefined): ChatLink | null {
+  if (c?.isOwner === false) return null
   return c?.pwcode?.session ? c.pwcode as ChatLink : null
 }
+
+/** How long a read for a change that failed waits before it is tried again. */
+const RETRY_MS = 1000
 
 /**
  * The open chat's pw code session, when it is shown with the session view:
@@ -25,41 +66,60 @@ function linkOf(c: ChatRecord | null | undefined): ChatLink | null {
  * reply's stream names the session as soon as pw code has one, so the view
  * takes over from its first events. A chat opened before starts from its
  * kept record (chatRecord.ts), so its session shows at once, and its
- * record is read again behind it; a chat never opened waits for that read.
+ * record is read again behind it; a chat never opened waits for that read
+ * (`known` once it has come).
  */
-export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean } {
-  const [read, setRead] = useState<{ id: string | null; link: ChatLink | null }>(() => ({ id: conversationId, link: linkOf(cachedChat(conversationId)) }))
-  const [engine, setEngineState] = useState(() => getEngine(conversationId))
-  const [engineOf, setEngineOf] = useState(conversationId)
+export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean; known: boolean } {
+  const fromCache = (id: string | null) => ({ id, link: linkOf(cachedChat(id)), engine: storedEngine(cachedChat(id)), behind: behindOf(cachedChat(id)), known: !id || !!cachedChat(id) })
+  const [read, setRead] = useState(() => fromCache(conversationId))
   // On a switch, what is known of the new chat counts from the same render.
-  const link = read.id === conversationId ? read.link : linkOf(cachedChat(conversationId))
-  const chosen = engineOf === conversationId ? engine : getEngine(conversationId)
+  const cur = read.id === conversationId ? read : fromCache(conversationId)
+  const link = cur.link
+  // What answers it: the Studio's word (chatEngine.ts), the one source the
+  // chat's parts share. Until it comes, the engine its record stores; the
+  // record never sets what answers it, which for a person pw code is not
+  // for here is the Studio assistant whatever the record says.
+  const engine = useEngine(conversationId)
+  const chosen = engine.current || (engine.info === undefined ? cur.engine : '')
   useEffect(() => {
-    setEngineState(getEngine(conversationId))
-    setEngineOf(conversationId)
-    setRead({ id: conversationId, link: linkOf(cachedChat(conversationId)) })
+    setRead(fromCache(conversationId))
     if (!conversationId) return
     let gone = false
-    const reread = () => readChat(conversationId)
-      .then(c => { if (!gone) setRead({ id: conversationId, link: linkOf(c) }) })
-      .catch(() => { if (!gone) setRead({ id: conversationId, link: null }) })
-    void reread()
-    const onSession = (e: Event) => {
+    void readEngine(conversationId)
+    // Reads may end out of order: one that began before what is shown was
+    // read says nothing new. One that fails leaves what is known, and is
+    // tried again, since a chat's new session shows with it alone.
+    let begun = 0, shownFrom = 0, timer = 0
+    const reread = (again = 2) => {
+      const n = ++begun
+      window.clearTimeout(timer)
+      return readChat(conversationId).then(c => {
+        if (gone || n < shownFrom) return
+        shownFrom = n
+        setRead({ id: conversationId, link: linkOf(c), engine: storedEngine(c), behind: behindOf(c), known: true })
+      }, () => {
+        if (gone || n < begun) return
+        setRead(prev => (prev.id === conversationId ? { ...prev, known: true } : { id: conversationId, link: null, engine: '', behind: false, known: true }))
+        if (again) timer = window.setTimeout(() => void reread(again - 1), RETRY_MS)
+      })
+    }
+    void reread(0)
+    // A new session, or a finished reply, changes what the record says of
+    // the chat's session and its last reply. What answers it is not read
+    // from the record, so a change of that leads to no read here.
+    const onChange = (e: Event) => {
       const d = (e as CustomEvent).detail as { conversationId?: string; session?: string }
-      if (d?.conversationId === conversationId && d.session) void reread()
+      if (d?.conversationId === conversationId && (e.type !== 'ade-pwcode-session' || d.session)) void reread()
     }
-    const onEngine = (e: Event) => {
-      const d = (e as CustomEvent).detail as { conversationId?: string | null }
-      if (!d?.conversationId || d.conversationId === conversationId) setEngineState(getEngine(conversationId))
-    }
-    window.addEventListener('ade-pwcode-session', onSession)
-    window.addEventListener('ade:chat-engine', onEngine)
+    window.addEventListener('ade-pwcode-session', onChange)
+    window.addEventListener('ade:chat-answered', onChange)
     return () => {
       gone = true
-      window.removeEventListener('ade-pwcode-session', onSession)
-      window.removeEventListener('ade:chat-engine', onEngine)
+      window.clearTimeout(timer)
+      window.removeEventListener('ade-pwcode-session', onChange)
+      window.removeEventListener('ade:chat-answered', onChange)
     }
   }, [conversationId])
-  const shown = !!link?.session && chosen !== 'studio'
-  return { link, machine: link ? sessionMachine(link) : '', shown }
+  const shown = !!link?.session && chosen !== 'studio' && !cur.behind
+  return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known }
 }

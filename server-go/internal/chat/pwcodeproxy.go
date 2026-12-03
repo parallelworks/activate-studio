@@ -78,6 +78,22 @@ func writeProblem(w http.ResponseWriter, status int, msg string) error {
 	return nil
 }
 
+// noPageSession is the answer for a session of the Code page's that is not
+// the viewer's to see here: there is none, or another person's chat holds
+// it.
+const noPageSession = "This Studio has no pw code session of yours with that id."
+
+// asPage is err as the Code page's session c answers it: a session the
+// daemon does not have is answered as one in another person's chat is.
+func asPage(c *conversations.Conversation, err error) error {
+	if c.ID == "" {
+		if status, _ := problemOf(err); status == http.StatusNotFound {
+			return pwErr(404, noPageSession)
+		}
+	}
+	return err
+}
+
 // problemOf is an error's status and words for the reader.
 func problemOf(err error) (int, string) {
 	var de *pwcode.DaemonError
@@ -92,12 +108,16 @@ func problemOf(err error) (int, string) {
 }
 
 // proxiedSession is the viewer's own chat with the session the path names,
-// and its daemon reached as them.
+// and its daemon reached as them. A session no chat of theirs holds is the
+// Code page's (pageSession).
 func (m *Module) proxiedSession(r *http.Request) (*conversations.Conversation, *pwTarget, error) {
 	id := r.PathValue("id")
 	c := m.ownChats(r)[id]
-	if c == nil || c.PWCode == nil || r.PathValue("machine") != proxyMachine(c.PWCode) {
-		return nil, nil, pwErr(404, "This Studio has no chat of yours with that pw code session.")
+	if c == nil || c.PWCode == nil {
+		return m.pageSession(r)
+	}
+	if m := r.PathValue("machine"); m != proxyMachine(c.PWCode) && !movedFrom(c, m) {
+		return nil, nil, pwErr(404, "That pw code session is not on this machine.")
 	}
 	if _, err := m.ownPWChat(r, c.ID); err != nil {
 		return nil, nil, err
@@ -112,16 +132,67 @@ func (m *Module) proxiedSession(r *http.Request) (*conversations.Conversation, *
 	return c, t, nil
 }
 
+// pageSession is a session the Code page shows in its own pane, which no
+// chat of the viewer's holds: reached as the viewer, by the same two ways a
+// chat is. "studio" is their own pw code where the Studio drives it
+// (pwcodeDaemon: this computer's on a Studio one person uses, else their
+// own daemon on its cluster, with their own sign-in or key); another
+// machine's is reached through the platform with their credential, which
+// answers for their sessions only. The Studio's account is never used. The
+// conversation it stands under has no id, so nothing is kept of it here.
+func (m *Module) pageSession(r *http.Request) (*conversations.Conversation, *pwTarget, error) {
+	id, machine := r.PathValue("id"), r.PathValue("machine")
+	if !pwcode.IsRouteID(id) || !pwcode.IsRouteID(machine) {
+		return nil, nil, pwErr(404, "No such session.")
+	}
+	if codesessions.CrossSite(r) {
+		return nil, nil, pwErr(403, "Sessions are directed from the Studio's own pages.")
+	}
+	link := &conversations.PWCodeLink{Session: id, Machine: machine, Continued: true}
+	c := &conversations.Conversation{PWCode: link}
+	if machine == directMachine {
+		if why := m.pwcodeUnavailable(r.Context(), r); why != "" {
+			return nil, nil, pwErr(409, why)
+		}
+		client, site, err := m.pwcodeDaemon(r)
+		if err != nil {
+			return nil, nil, err
+		}
+		link.Site = site
+		return c, &pwTarget{client: client, site: site}, m.inAnothersChat(id)
+	}
+	link.Relay, link.Site = true, pwcode.RelaySite(machine)
+	t, err := m.relayTarget(r, link)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, t, m.inAnothersChat(id)
+}
+
+// inAnothersChat refuses a session that a chat here runs in, for a viewer
+// none of whose chats does. It is asked last, so the viewer who could not
+// reach the session's machine is told so as of any session there.
+func (m *Module) inAnothersChat(session string) error {
+	for _, o := range m.Conv.List() {
+		if o.PWCode != nil && o.PWCode.Session == session {
+			return pwErr(404, noPageSession)
+		}
+	}
+	return nil
+}
+
 func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/sessions/{id}", m.codeProxy)
 		h(method+" /api/code/machines/{machine}/sessions/{id}/{rest...}", m.codeProxy)
 	}
 	h("GET /api/pwcode-feed/machines/{machine}/sessions/{id}/events", m.codeFeed)
-	h("GET /api/pwcode-feed/sessions", m.codeListFeed)
 	h("GET /api/chat/pwcode/{id}/machine", m.codeMachine)
 	h("GET /api/code/sessions", m.codeListing)
 	h("POST /api/chat/pwcode/{id}/follow", m.codeFollow)
+	h("POST /api/chat/pwcode/names", m.codeNames)
+	// Followed by an open page (internal/live), which reads with GET.
+	h("GET /api/chat/pwcode/names", m.codeNames)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/claude-code/{rest...}", m.codeAccounts)
 	}
@@ -151,6 +222,9 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	key := pwcode.MachineRoute(r.Method, suffix)
 	if key == "" {
 		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to pw code; do it in PW Code on the web or where pw code runs.")
+	}
+	if why := pwcode.ClaudeCodeOff(r.Context()); why != "" {
+		return writeProblem(w, http.StatusForbidden, why)
 	}
 	machine := r.PathValue("machine")
 	client, err := m.machineTarget(r, machine)
@@ -197,16 +271,22 @@ var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/g
 // maxImage is the largest image the Studio passes on.
 const maxImage = 25 << 20
 
+// imageBodyLimit is the largest image the session view saves with a
+// session: pw code takes an image of up to 5 MiB, sent as base64 in JSON,
+// which is a third larger. Under the 1 MiB every other request is held to,
+// a screenshot past about 750 KB was refused and never reached the model.
+const imageBodyLimit = 8 << 20
+
 // codeImage passes one of the session's images on as the session's
 // machine serves it.
-func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, t *pwTarget, route string) error {
+func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, route string) error {
 	g, ok := t.client.(pwcode.ByteGetter)
 	if !ok {
 		return writeProblem(w, http.StatusNotImplemented, "The Studio cannot read this session's images.")
 	}
 	b, err := g.GetBytes(r.Context(), route, maxImage)
 	if err != nil {
-		return writeErr(w, err)
+		return writeErr(w, asPage(c, err))
 	}
 	typ, _, _ := strings.Cut(b.Type, ";")
 	typ = strings.ToLower(strings.TrimSpace(typ))
@@ -228,14 +308,14 @@ func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, t *pwTarget, 
 // a refusal is the route's usual error. A daemon without the route (an
 // older pw code) is read once whole here and answered in the same form,
 // so the page does not ask twice, one after the other.
-func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, t *pwTarget, g pwcode.StreamGetter, id, route string) error {
+func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, g pwcode.StreamGetter, route string) error {
 	s, err := g.GetStream(r.Context(), route)
 	if err != nil {
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed) {
-			return m.transcriptFromDetail(w, r, t, id)
+			return m.transcriptFromDetail(w, r, c, t)
 		}
-		return writeErr(w, err)
+		return writeErr(w, asPage(c, err))
 	}
 	defer s.Body.Close()
 	typ, _, _ := strings.Cut(s.Type, ";")
@@ -269,14 +349,14 @@ const transcriptTail = 200
 // transcriptFromDetail answers a transcript read from the session's whole
 // detail, as a daemon with the route does: its end first, the earlier
 // history after it.
-func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, t *pwTarget, id string) error {
-	route := "/v1/sessions/" + url.PathEscape(id)
+func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget) error {
+	route := "/v1/sessions/" + url.PathEscape(c.PWCode.Session)
 	if p := r.URL.Query().Get("previews"); p != "" {
 		route += "?" + url.Values{"previews": {p}}.Encode()
 	}
 	v, err := t.client.Call(r.Context(), http.MethodGet, route, nil, 0)
 	if err != nil {
-		return writeErr(w, err)
+		return writeErr(w, asPage(c, err))
 	}
 	o := jsonv.Obj(v)
 	if o == nil {
@@ -293,6 +373,11 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, t 
 	at := max(0, len(history)-n)
 	tail := o.Clone()
 	tail.Set("history", append([]any{}, history[at:]...))
+	// Where the end begins, so the view keeps each message's row as the
+	// earlier history arrives.
+	if at > 0 {
+		tail.Set("historyStart", at)
+	}
 	head, err := jsonv.Marshal(tail)
 	if err != nil {
 		return err
@@ -390,7 +475,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 		return pwErr(409, "That session is not this chat's session cleared: it works in another folder.")
 	}
 	l := *c.PWCode
-	l.Session = next
+	l.Session, l.Owed = next, nil
 	m.Conv.SetPWCode(c.ID, &l)
 	m.A.Log.Info("pw code chat: followed a cleared session", "user", userID(r), "conversation", c.ID, "from", c.PWCode.Session, "to", next, "site", l.Site)
 	return reqbody.OK(w, reqbody.O("session", next))
@@ -398,12 +483,6 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 
 // codeProxy sends one of the view's requests on to the session.
 func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
-	c, t, err := m.proxiedSession(r)
-	if err != nil {
-		return writeErr(w, err)
-	}
-	ctx := r.Context()
-	id := c.PWCode.Session
 	suffix := ""
 	if rest := r.PathValue("rest"); rest != "" {
 		suffix = "/" + rest
@@ -412,9 +491,24 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	if key == "" {
 		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to a pw code session; do it in PW Code on the web or where the session runs.")
 	}
+	c, t, err := m.proxiedSession(r)
+	if err != nil {
+		return writeErr(w, err)
+	}
+	ctx := r.Context()
+	id := c.PWCode.Session
+	if key == "GET /claude-code/accounts" {
+		if why := pwcode.ClaudeCodeOff(ctx); why != "" {
+			return writeProblem(w, http.StatusForbidden, why)
+		}
+	}
 	var body any
 	if r.Method == http.MethodPost || r.Method == http.MethodPatch {
-		rb, err := reqbody.Read(r)
+		limit := reqbody.Limit
+		if key == "POST /images" {
+			limit = imageBodyLimit
+		}
+		rb, err := reqbody.ReadUpTo(r, limit)
 		if err != nil {
 			return writeProblem(w, http.StatusBadRequest, apiMessage(err))
 		}
@@ -426,12 +520,24 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			body = jsonv.NewObject()
 		}
 	}
+	if f := misnamedField(body); f != "" {
+		return writeProblem(w, http.StatusBadRequest, "Not a field of this request: "+f+".")
+	}
+	// The view's first reads: a relayed session another pw code has open
+	// on the host of the chat's machine moves the chat there, and the page
+	// reads the chat again (X-Studio-Chat-Moved).
+	if key == "GET " || key == "GET /transcript" {
+		if nt, moved := m.holderCheck(r, c, t); moved {
+			t = nt
+			w.Header().Set("X-Studio-Chat-Moved", c.ID)
+		}
+	}
 	if key == "GET /images/{ref}" || key == "GET /github-images/{asset}" {
 		route := "/v1/sessions/" + url.PathEscape(id) + suffix
 		if q := r.URL.RawQuery; q != "" {
 			route += "?" + q
 		}
-		return m.codeImage(w, r, t, route)
+		return m.codeImage(w, r, c, t, route)
 	}
 	if key == "GET /transcript" {
 		if g, ok := t.client.(pwcode.StreamGetter); ok {
@@ -439,10 +545,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			if q := r.URL.RawQuery; q != "" {
 				route += "?" + q
 			}
-			return m.codeStream(w, r, t, g, id, route)
+			return m.codeStream(w, r, c, t, g, route)
 		}
 	}
 	var lastSeq int64
+	sentText, owed := "", ""
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
@@ -460,7 +567,27 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if err := m.checkCommand(r, c, t, body); err != nil {
 			return writeErr(w, err)
 		}
+	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
+		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
+			return writeErr(w, err)
+		}
 	case "POST /messages":
+		sentText = jsonv.String(jsonv.Path(body, "text"))
+		if err := m.refusedLine(sentText); err != nil {
+			return writeErr(w, err)
+		}
+		if o := jsonv.Obj(body); o != nil {
+			text := sentText
+			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
+				text += m.relayInstructions(r)
+			} else if note := untoldScope(c, t, sentText); note != "" {
+				text += relayInstructionsHead + note
+			}
+			owed = owedContext(c, sentText)
+			if text = owed + text; text != sentText {
+				o.Set("text", text)
+			}
+		}
 		m.studioToolsFor(ctx, r, c, t)
 		if d, err := pwcode.GetSession(ctx, t.client, id); err == nil {
 			if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
@@ -489,16 +616,21 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if err != nil {
-		return writeErr(w, err)
+		return writeErr(w, asPage(c, err))
 	}
 	switch key {
 	case "GET ":
 		if o := jsonv.Obj(v); o != nil && !t.relay {
 			o.Set("machineId", directMachine)
 		}
+		m.sessionNamed(c, v)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
+		}
+		if o := jsonv.Obj(body); o != nil && o.Has("model") {
+			alloc := jsonv.String(jsonv.Path(o, "allocation"))
+			m.choseModel(r, jsonv.String(jsonv.Path(o, "model")), &alloc, t.relay)
 		}
 	case "POST /approvals/{approval}":
 		if mode := jsonv.String(jsonv.Path(body, "mode")); mode != "" {
@@ -514,8 +646,31 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 				m.logModeChange(r, c, t, mode, "command")
 			}
 		}
+	case "GET /palette":
+		m.learnFrom(r, c.PWCode, v)
+		if o := jsonv.Obj(v); o != nil {
+			o.Set("notListed", notListed(jsonv.Arr(jsonv.Path(v, "commands"))))
+		}
 	case "POST /messages":
-		m.recordSent(r, c, t, jsonv.String(jsonv.Path(body, "text")), lastSeq)
+		if note := untoldScope(c, t, sentText); note != "" {
+			c.PWCode.ScopeNote = note
+			l := *c.PWCode
+			m.Conv.SetPWCode(c.ID, &l)
+		}
+		if owed != "" {
+			c.PWCode.Owed = nil
+			l := *c.PWCode
+			m.Conv.SetPWCode(c.ID, &l)
+		}
+		if c.PWCode.Untold {
+			l := *c.PWCode
+			l.Untold = false
+			m.Conv.SetPWCode(c.ID, &l)
+			if l.LastMessage == "" {
+				m.nameTold(r, c, t, sentText)
+			}
+		}
+		m.recordSent(r, c, t, sentText, lastSeq)
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -563,6 +718,9 @@ func (m *Module) checkSettings(r *http.Request, c *conversations.Conversation, t
 			return pwErr(400, "The Studio changes a session's mode, model and effort only; change "+k+" where the session runs.")
 		}
 	}
+	if err := pwcode.ClaudeCodeRefused(r.Context(), o); err != nil {
+		return err
+	}
 	if !o.Has("permissionMode") {
 		return nil
 	}
@@ -581,41 +739,45 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 	if !t.relay {
 		return nil
 	}
-	ceiling, name, why := defaultRemoteCeiling, firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine), ""
+	name := firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine)
 	mach, err := codesessions.PlatformMachine(r, m.pf, c.PWCode.Machine)
-	if err != nil || mach == nil {
-		ceiling, why = "read-only", " (the Studio could not read the machine's limit from ACTIVATE, so it allows read-only)"
+	if err != nil {
+		mach = nil
 	} else {
-		if s := jsonv.String(jsonv.Path(mach, "remoteMaxPermissionMode")); s != "" {
-			ceiling = s
-		}
 		name = firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), name)
 	}
-	if _, ok := modeRank[ceiling]; !ok {
-		ceiling, why = "read-only", " (ACTIVATE names a limit the Studio does not know, "+ceiling+", so it allows read-only)"
-	}
+	ceiling, why := remoteCeiling(mach)
 	if modeRank[mode] > modeRank[ceiling] {
 		return pwErr(403, name+" takes at most "+ceiling+" from ACTIVATE"+why+". A wider mode is set on the machine itself, in pw code there.")
 	}
 	return nil
 }
 
-// sessionCommands are the slash commands that manage the session or how its
-// machine takes remote control: the Code page's, or the machine's own.
-var sessionCommands = map[string]bool{"rename": true, "fork": true, "archive": true, "resume": true, "remote-control": true}
-
 // checkCommand holds a slash command to the chat's rules: /permissions with
 // a mode is a mode change, held to the same check as the picker's (and
 // logged once it succeeds); one that manages the session is refused.
 func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t *pwTarget, body any) error {
-	name := jsonv.String(jsonv.Path(body, "name"))
-	if sessionCommands[name] {
-		return pwErr(403, "/"+name+" is not sent from a chat: manage the session on the Code page, or where it runs.")
+	o := jsonv.Obj(body)
+	if o == nil {
+		return pwErr(400, "Name the command.")
+	}
+	name, err := m.sentCommand(r.Context(), t, c.PWCode.Session, o)
+	if err != nil {
+		return err
+	}
+	// What is checked is what is sent.
+	o.Set("name", name)
+	args := strings.TrimSpace(jsonv.String(jsonv.Path(body, "args")))
+	// Claude Code accounts, where they are off: neither the command that
+	// manages them nor a switch to one of their models.
+	if name == "claude-code" || (name == "model" && pwcode.IsClaudeModel(args)) {
+		if why := pwcode.ClaudeCodeOff(r.Context()); why != "" {
+			return pwErr(403, why)
+		}
 	}
 	if name != "permissions" {
 		return nil
 	}
-	args := strings.TrimSpace(jsonv.String(jsonv.Path(body, "args")))
 	if args == "" {
 		return nil
 	}
@@ -653,6 +815,10 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 	}
 	s, err := studioMCPState(ctx, t.client, l.Session)
 	if err == nil && s == nil {
+		// One the Studio started without its tools keeps saying why.
+		if l.Continued && l.Picked {
+			return
+		}
 		if l.Continued {
 			m.setToolsNote(c, "")
 			return
@@ -693,6 +859,11 @@ func (m *Module) setToolsNote(c *conversations.Conversation, why string) {
 // chat, which its list and search read, and records the session's reply
 // there when it ends.
 func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text string, after int64) {
+	// The Code page's own pane: no chat holds it.
+	if c.ID == "" {
+		return
+	}
+	m.giveWaitingName(r, c, t)
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -727,10 +898,10 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 		})
 		close(events)
 	}()
-	go func() {
+	m.pw.bg.Go(func() {
 		defer cancel()
 		turn.run(events, followErr)
-	}()
+	})
 }
 
 // codeMachine is the chat's machine as the view reads it (an
@@ -754,7 +925,7 @@ func (m *Module) writeMachine(w http.ResponseWriter, r *http.Request, l *convers
 		if err != nil {
 			return err
 		}
-		return reqbody.OK(w, mach)
+		return reqbody.OK(w, codesessions.ClaudeCodeShown(r, mach))
 	}
 	name := l.MachineName
 	var st any
@@ -767,12 +938,21 @@ func (m *Module) writeMachine(w http.ResponseWriter, r *http.Request, l *convers
 	if name == "" {
 		name, _ = os.Hostname()
 	}
+	return reqbody.OK(w, m.ownMachine(r, name, st))
+}
+
+// ownMachine is the machine record of the pw code the Studio drives for
+// the viewer, from what its daemon reported (st, nil when it did not).
+func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object {
 	owner := ""
 	if u := user(r); u != nil {
 		owner = u.Username
 	}
 	rec := jsonv.NewObject("id", directMachine, "name", firstNonEmpty(name, "this Studio's machine"), "kind", "local",
-		"owner", owner, "status", "connected")
+		"owner", owner, "status", "connected", codesessions.StudioHome, true)
+	if owner != "" {
+		rec.Set(codesessions.RunsAs, owner)
+	}
 	// What the session view offers follows what the daemon allows, as the
 	// platform's machine record carries it: signing an account in, removing
 	// one, and the Claude Code integration itself.
@@ -781,7 +961,17 @@ func (m *Module) writeMachine(w http.ResponseWriter, r *http.Request, l *convers
 			rec.Set(k, v)
 		}
 	}
-	return reqbody.OK(w, rec)
+	// Which of the viewer's machines it is, for its resource's name and icon:
+	// its daemon's id, unless the name is of another host it was on before.
+	if host := jsonv.String(jsonv.Path(st, "hostname")); name == "" || strings.EqualFold(name, host) {
+		if id := jsonv.String(jsonv.Path(st, "machineId")); id != "" {
+			rec.Set("daemonId", id)
+		}
+		if host != "" {
+			rec.Set("hostname", host)
+		}
+	}
+	return codesessions.ClaudeCodeShown(r, rec)
 }
 
 // directFacts are the daemon's status fields the machine record passes on.
@@ -820,7 +1010,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	up, err := pwcode.OpenEvents(ctx, t.client, c.PWCode.Session, after)
 	if err != nil {
-		return writeErr(w, err)
+		return writeErr(w, asPage(c, err))
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
@@ -931,12 +1121,54 @@ func writeErr(w http.ResponseWriter, err error) error {
 }
 
 // codeListing is /api/code/sessions as the view polls it, for the viewer's
-// own pw code chats only: their machines (the platform's for relayed
-// sessions, the Studio's own for the rest) and their sessions.
+// own pw code chats, and the session the Code page has open (?open=
+// machine/session): their machines (the platform's for relayed sessions,
+// the Studio's own for the rest) and their sessions.
 func (m *Module) codeListing(w http.ResponseWriter, r *http.Request) error {
+	machines, rows := m.ownListing(r, true)
+	// How pw code on each cluster stands with ACTIVATE, for the Code
+	// page's machine menu.
+	clusters := map[*jsonv.Object]string{}
+	var objs []*jsonv.Object
+	for _, v := range machines {
+		if o := jsonv.Obj(v); o != nil {
+			c := machineCluster(o)
+			if jsonv.Path(o, codesessions.StudioHome) == true {
+				c = m.ownCluster()
+			}
+			if c != "" {
+				clusters[o] = c
+				objs = append(objs, o)
+			}
+		}
+	}
+	m.annotateSignIns(r, objs, clusters)
+	return reqbody.OK(w, jsonv.NewObject("machines", machines, "sessions", rows))
+}
+
+// codeNames reads what the viewer's chats' sessions are called now, so the
+// chats are called the same, and answers how many changed.
+func (m *Module) codeNames(w http.ResponseWriter, r *http.Request) error {
+	changed := 0
+	if len(m.ownChats(r)) > 0 {
+		before := m.Conv.Titles()
+		m.ownListing(r, false)
+		for id, was := range before {
+			if c := m.Conv.Get(id); c != nil && deref(c.Title) != was {
+				changed++
+			}
+		}
+	}
+	return reqbody.OK(w, reqbody.O("changed", changed))
+}
+
+// ownListing is the viewer's own machines and sessions codeListing answers;
+// own machine included, when it is to be listed with no chat on it. Each
+// part is read as the viewer, at the same time.
+func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []any) {
 	ctx := r.Context()
 	own := m.ownChats(r)
-	machines, sessionsOut := []any{}, []any{}
+	machines, rows = []any{}, []any{}
 	relayed, direct := map[string]bool{}, false
 	for _, c := range own {
 		if c.PWCode.Relay {
@@ -945,47 +1177,87 @@ func (m *Module) codeListing(w http.ResponseWriter, r *http.Request) error {
 			direct = true
 		}
 	}
+	openMachine, openID, _ := strings.Cut(r.URL.Query().Get("open"), "/")
+	if openID != "" && openMachine != directMachine {
+		relayed[openMachine] = true
+	}
+	// shown is whether the row of a session on machine is listed: a chat of
+	// the viewer's holds it there, or the Code page has it open.
+	shown := func(s *jsonv.Object, relay bool, machine string) bool {
+		id := jsonv.String(jsonv.Path(s, "id"))
+		c := own[id]
+		if c == nil {
+			return id != "" && id == openID && machine == openMachine
+		}
+		return c.PWCode.Relay == relay && (!relay || c.PWCode.Machine == machine)
+	}
+	var wg sync.WaitGroup
+	// Each with its own copy of the request: finding who it is from keeps
+	// the answer on it.
+	farReq, machineReq, rowsReq := r.WithContext(ctx), r.WithContext(ctx), r.WithContext(ctx)
+	var farMachines, farRows, nearMachines, nearRows []any
 	if len(relayed) > 0 {
-		if ms, ss, err := codesessions.PlatformListing(r, m.pf); err == nil {
+		wg.Go(func() {
+			ms, ss, err := codesessions.PlatformListing(farReq, m.pf)
+			if err != nil {
+				return
+			}
 			for _, mach := range ms {
 				if relayed[jsonv.String(jsonv.Path(mach, "id"))] {
-					machines = append(machines, mach)
+					farMachines = append(farMachines, codesessions.ClaudeCodeShown(farReq, mach))
 				}
 			}
 			for _, s := range ss {
-				if c := own[jsonv.String(jsonv.Path(s, "id"))]; c != nil && c.PWCode.Relay && c.PWCode.Machine == jsonv.String(jsonv.Path(s, "machineId")) {
-					sessionsOut = append(sessionsOut, s)
+				if shown(s, true, jsonv.String(jsonv.Path(s, "machineId"))) {
+					farRows = append(farRows, s)
 				}
 			}
-		}
+		})
 	}
 	// The Studio's own machine is listed whenever pw code is offered to
 	// the person, chats or not: a new pw code chat's composer offers its
 	// models before the first message makes a session there.
-	if direct || m.pwcodeUnavailable(ctx, r) == "" {
-		rec := &bodyRecorder{header: http.Header{}}
-		if m.writeMachine(rec, r, &conversations.PWCodeLink{}) == nil && rec.status < 400 {
-			if v, err := jsonv.Decode(rec.body); err == nil && jsonv.Obj(v) != nil {
-				machines = append(machines, v)
-			}
-		}
-		if t, err := m.pwcodeTarget(ctx, r, nil); err == nil {
-			if list, err := pwcode.ListSessions(ctx, t.client); err == nil {
-				rows := jsonv.Arr(list)
-				if rows == nil {
-					rows = jsonv.Arr(jsonv.Path(list, "sessions"))
-				}
-				for _, s := range rows {
-					o := jsonv.Obj(s)
-					if c := own[jsonv.String(jsonv.Path(o, "id"))]; o != nil && c != nil && !c.PWCode.Relay {
-						o.Set("machineId", directMachine)
-						sessionsOut = append(sessionsOut, o)
-					}
+	if direct || (ownMachine && m.pwcodeUnavailable(ctx, r) == "") {
+		wg.Go(func() {
+			rec := &bodyRecorder{header: http.Header{}}
+			if m.writeMachine(rec, machineReq, &conversations.PWCodeLink{}) == nil && rec.status < 400 {
+				if v, err := jsonv.Decode(rec.body); err == nil && jsonv.Obj(v) != nil {
+					nearMachines = append(nearMachines, v)
 				}
 			}
-		}
+		})
+		wg.Go(func() {
+			client, _, err := m.pwcodeDaemon(rowsReq)
+			if err != nil {
+				return
+			}
+			list, err := pwcode.ListSessions(ctx, client)
+			if err != nil {
+				return
+			}
+			for _, s := range sessionRows(list) {
+				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) {
+					o.Set("machineId", directMachine)
+					nearRows = append(nearRows, o)
+				}
+			}
+		})
 	}
-	return reqbody.OK(w, jsonv.NewObject("machines", machines, "sessions", sessionsOut))
+	wg.Wait()
+	machines = append(append(machines, farMachines...), nearMachines...)
+	rows = append(append(rows, farRows...), nearRows...)
+	for _, s := range rows {
+		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
+	}
+	return machines, rows
+}
+
+// sessionRows is a daemon's list of sessions, in either form it has.
+func sessionRows(list any) []any {
+	if rows := jsonv.Arr(list); rows != nil {
+		return rows
+	}
+	return jsonv.Arr(jsonv.Path(list, "sessions"))
 }
 
 // bodyRecorder keeps a handler's answer for another to use.
@@ -1004,49 +1276,3 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (b *bodyRecorder) WriteHeader(s int) { b.status = s }
-
-// codeListFeed stands for the platform's feed of changes to the sessions
-// list (/ws/code/sessions): it sends only its heartbeat, so the view reads
-// the list by polling /api/code/sessions, which carries the viewer's own
-// pw code chats only.
-func (m *Module) codeListFeed(w http.ResponseWriter, r *http.Request) error {
-	if !sessions.SameOrigin(r) {
-		return writeProblem(w, http.StatusForbidden, "Only this Studio's pages open the sessions feed.")
-	}
-	beat, err := strconv.Atoi(firstNonEmpty(r.URL.Query().Get("heartbeat"), "10"))
-	if err != nil || beat < 1 || beat > 60 {
-		return writeProblem(w, http.StatusBadRequest, "Invalid heartbeat interval")
-	}
-	srv := websocket.Server{
-		Handshake: func(*websocket.Config, *http.Request) error { return nil },
-		Handler: func(ws *websocket.Conn) {
-			ws.PayloadType = websocket.TextFrame
-			ws.MaxPayloadBytes = 4 << 10
-			gone := make(chan struct{})
-			go func() {
-				defer close(gone)
-				var s string
-				for websocket.Message.Receive(ws, &s) == nil {
-				}
-			}()
-			t := time.NewTicker(time.Duration(beat) * time.Second)
-			defer t.Stop()
-			defer ws.Close()
-			for {
-				select {
-				case <-gone:
-					return
-				case <-r.Context().Done():
-					return
-				case <-t.C:
-					_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-					if websocket.Message.Send(ws, feedHeartbeat) != nil {
-						return
-					}
-				}
-			}
-		},
-	}
-	srv.ServeHTTP(hijacker{w}, r)
-	return nil
-}

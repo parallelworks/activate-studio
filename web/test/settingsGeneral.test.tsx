@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openUpdates } from '../src/api'
 import { ServerSection, addressOn } from '../src/components/ServerSection'
 import { GENERAL_TABS, SettingsView, settingsTarget } from '../src/views/SettingsView'
+import { reloadAppConfig, useAppConfig } from '../src/config'
+
+function Config() { useAppConfig(); return null }
 
 // A switch forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -31,6 +34,11 @@ interface Server {
   posts: { url: string; body: unknown }[]
   portReply: Record<string, unknown>
   noCors: string[]
+  problems: Record<string, string>
+  /** The GUFI preview saved on, and /api/extdb's libraries. */
+  extdb?: boolean
+  /** /api/extdb's vectorsOn: false where the server sets EXTDB_VECTORS=0. */
+  noVectors?: boolean
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -38,7 +46,7 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 function stub(over: Partial<Server> = {}): Server {
   const s: Server = {
     setup: { firstRun: false, standalone: true, canRestart: true, launcher: true, port: 4180, portNext: null, branding: { light: null, dark: null } },
-    puts: [], posts: [], noCors: [],
+    puts: [], posts: [], noCors: [], problems: {},
     portReply: { saved: true, restarting: true, port: 4190 },
     ...over,
   }
@@ -48,7 +56,15 @@ function stub(over: Partial<Server> = {}): Server {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (init?.mode === 'no-cors') { s.noCors.push(url); return new Response(null, { status: 200 }) }
     if (url === '/api/settings' && method === 'PUT') { s.puts.push(body); return reply({ effective: { ...EFFECTIVE, ...body } }) }
-    if (url === '/api/settings') return reply({ effective: EFFECTIVE, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 } })
+    if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: !s.noVectors, libraries: [
+      { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z', extOnly: true },
+      { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
+      { id: 'cluster-runs', label: 'runs', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs', spread: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/ext-text.db', format: 'studio', writing: false, error: "gufi_query in /opt/gufi/bin cannot read GUFI's common external databases: unrecognized option" },
+      { id: 'cluster-done', label: 'done', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/i/done', spread: '/home/ada/i/.extdb/spread', extTree: '/home/ada/i/.extdb/spread/ext', artifact: '/home/ada/i/.extdb/ext-text.db', format: 'ext', fsid: 'cluster.example.org:/home', files: 3, shards: 2, writing: false },
+      { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
+    ] })
+    if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
+    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
     if (url === '/api/setup/port') { s.posts.push({ url, body }); return reply(s.portReply) }
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
@@ -76,7 +92,7 @@ describe('Settings, General tabs', () => {
     expect(settingsTarget('branding')).toEqual({ section: 'general', tab: 'appearance', anchor: 'branding' })
     // Libraries and the old Indexing tab moved to the Indexing section.
     expect(settingsTarget('libraries')).toEqual({ section: 'indexing', tab: 'libraries' })
-    expect(settingsTarget('indexing')).toEqual({ section: 'indexing', tab: 'sync-search' })
+    expect(settingsTarget('indexing')).toEqual({ section: 'indexing', tab: 'libraries' })
     expect(settingsTarget('nonsense')).toEqual({ section: 'general', tab: 'appearance' })
     // No tab shares an id with a section.
     for (const t of GENERAL_TABS) expect(settingsTarget(t.value).section).toBe('general')
@@ -95,7 +111,7 @@ describe('Settings, General tabs', () => {
     // Appearance last, since a click on the tab already open changes nothing.
     const where: Record<string, (string | RegExp)[]> = {
       Sidebar: ['Library', 'Search', 'Query'],
-      'AI features': ['Chat, Agents, and other features that call a model', 'Mission and context', 'Suggested questions (one per line)', 'Vision model for image captioning'],
+      'AI features': ['Assistant, Agents, and other features that call a model', 'Mission and context', 'Suggested questions (one per line)', 'Vision model for image captioning'],
       Server: ['Port'],
       Appearance: ['Theme', 'Surface tone', 'Accent color', 'Branding', 'Product name', 'Icon', 'Classification banner (empty for none)'],
     }
@@ -179,17 +195,156 @@ describe('Settings, General tabs', () => {
     await waitFor(() => expect(s.puts).toContainEqual({ accent: 'teal' }))
   })
 
-  it('Feature previews: voice says what it does, and shows its setup only when on', async () => {
-    stub()
+  it('says beside the brand icon when the server cannot show the configured one, and again once it is changed', async () => {
+    const s = stub({ problems: { light: 'there is no file at that path on the server' } })
+    s.setup = { ...s.setup, standalone: false }
+    at('#view=settings:appearance')
+    render(<SettingsView />)
+    const warning = await screen.findByText('The brand icon cannot be shown: there is no file at that path on the server. The Studio mark is shown instead.')
+    // Beside the icon settings, in Branding.
+    const field = screen.getByLabelText('Brand icon (URL, or a path on the server)')
+    expect(field.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    s.problems = {}
+    fireEvent.change(field, { target: { value: '/data/branding/logo.png' } })
+    fireEvent.blur(field)
+    await waitFor(() => expect(s.puts).toContainEqual({ iconUrl: '/data/branding/logo.png' }))
+    await waitFor(() => expect(screen.queryByText(/cannot be shown/)).toBeNull())
+  })
+
+  it('names each icon that cannot be shown, and says nothing when all can', async () => {
+    const s = stub({ problems: { dark: 'its server answered 404', favicon: 'it is not an image' } })
+    at('#view=settings:appearance')
+    render(<SettingsView />)
+    expect(await screen.findByText('The dark mode icon cannot be shown: its server answered 404. The Studio mark is shown instead.')).toBeTruthy()
+    expect(screen.getByText('The tab icon (APP_FAVICON) cannot be shown: it is not an image. The Studio mark is shown instead.')).toBeTruthy()
+    cleanup()
+    s.problems = {}
+    render(<SettingsView />)
+    await screen.findByText('Product name')
+    expect(screen.queryByText(/cannot be shown/)).toBeNull()
+  })
+
+  it('Feature previews: no voice, and the GUFI switch says what it does, with its links', async () => {
+    const s = stub()
     at('#view=settings:previews')
     render(<SettingsView />)
-    expect(await screen.findByText(/^Voice conversations: talk with the assistant out loud/)).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'false')
+    const sw = await screen.findByRole('switch', { name: 'GUFI common external database schema' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
     expect(screen.queryByLabelText('Unmute session URL')).toBeNull()
-    expect(screen.queryByText(/Kyutai/)).toBeNull()
-    fireEvent.click(screen.getByRole('switch', { name: 'Voice conversations' }))
-    expect(await screen.findByLabelText('Unmute session URL')).toBeInTheDocument()
-    expect(screen.getByText(/Kyutai/)).toBeInTheDocument()
+    expect(screen.queryByText(/Kyutai|Unmute/)).toBeNull()
+    const box = screen.getByTestId('extdb-preview')
+    expect(box.textContent).toContain('--external-copy ext')
+    expect(box.textContent).toContain('those already converted stay in the new format and stay searchable')
+    expect(box.textContent).toContain("Once converted, a library keeps its text and vectors in GUFI's format alone: the Studio's own copies in its index are dropped, and each later update writes only the folders it changed.")
+    expect(box.textContent).toContain('Vectors for search by meaning are written with the text, so Write now on a large bucket library takes a while.')
+    expect(box.textContent).not.toContain('EXTDB_VECTORS')
+    expect(within(box).getByRole('link', { name: /How it works and its risks/ })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md')
+    expect(within(box).getByRole('link', { name: /The preview's issue/ })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/issues/1048')
+    // Off as saved: no library list.
+    expect(screen.queryByText('Write now')).toBeNull()
+    fireEvent.click(sw)
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ extdbPreview: true }))
+  })
+
+  it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {
+    const s = stub({ extdb: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const kb = await screen.findByTestId('extdb-kb')
+    expect(within(kb).getByText('/data/index/gufi/kb')).toBeInTheDocument()
+    expect(within(kb).getByText('/data/index/extdb/spread/ext')).toBeInTheDocument()
+    expect(within(kb).getByText('GUFI format')).toBeInTheDocument()
+    expect(within(kb).getByRole('button', { name: 'Copy GUFI index path' })).toBeInTheDocument()
+    expect(within(kb).getByRole('button', { name: 'Copy ext spread tree path' })).toBeInTheDocument()
+    expect(kb.textContent).toContain("5 files in 3 shards, and no copy in its index's own tables")
+    const papers = screen.getByTestId('extdb-papers')
+    expect(within(papers).getByText("Studio's own format")).toBeInTheDocument()
+    fireEvent.click(within(papers).getByRole('button', { name: 'Write now' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/papers/write'))
+    expect(screen.queryByTestId('extdb-no-vectors')).toBeNull()
+  })
+
+  it('Feature previews, GUFI on where the server sets EXTDB_VECTORS=0: says the text is written alone', async () => {
+    stub({ extdb: true, noVectors: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    expect((await screen.findByTestId('extdb-no-vectors')).textContent).toBe('This server sets EXTDB_VECTORS=0, so libraries are written with their text alone.')
+  })
+
+  it('Feature previews, GUFI on: a library built on another system, with its host, and Write now there', async () => {
+    const s = stub({ extdb: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const runs = await screen.findByTestId('extdb-cluster-runs')
+    expect(within(runs).getByText('on cluster.example.org')).toBeInTheDocument()
+    expect(within(runs).getByText('/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs')).toBeInTheDocument()
+    expect(within(runs).getByText('/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext')).toBeInTheDocument()
+    expect(within(runs).getByRole('button', { name: 'Copy GUFI index path' })).toBeInTheDocument()
+    expect(within(runs).getByText("Studio's own format")).toBeInTheDocument()
+    // Why its last try kept the Studio's format, in one line.
+    expect(runs.textContent).toContain('cannot read GUFI\'s common external databases')
+    fireEvent.click(within(runs).getByRole('button', { name: 'Write now' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/cluster-runs/write'))
+    // One being built is written by its build: no Write now meanwhile.
+    // One already in GUFI's format is written again by its next build.
+    const models = screen.getByTestId('extdb-cluster-models')
+    expect(within(models).getByText('Building…')).toBeInTheDocument()
+    expect(within(models).getByRole('button', { name: 'Write now' })).toBeDisabled()
+    expect(within(screen.getByTestId('extdb-cluster-done')).getByRole('button', { name: 'Write now' })).toBeDisabled()
+  })
+})
+
+describe('Settings, agent mode where people sign in', () => {
+  // The configuration is kept between tests: read again for each.
+  async function open(hash: string, signIn: boolean) {
+    const s = stub()
+    const inner = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) =>
+      String(input) === '/api/config' ? Promise.resolve(reply({ appName: 'Studio', user: { id: 'u', username: 'u' }, signIn })) : inner(input, init)))
+    render(<Config />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 30)) })
+    at(hash)
+    render(<SettingsView />)
+    return s
+  }
+  afterEach(() => cleanup())
+
+  it('offers no voice setting there', async () => {
+    await open('#view=settings:previews', true)
+    expect(await screen.findByRole('switch', { name: 'GUFI common external database schema' })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
+    expect(screen.queryByTestId('voice-signin')).toBeNull()
+  })
+
+  it('says so beside the grounded model, which keeps studio-rag', async () => {
+    await open('#view=settings:rag', true)
+    expect((await screen.findByTestId('agent-mode-signin')).textContent).toContain('studio-agent and studio-voice are refused and not listed')
+  })
+
+  it('says studio-rag answers only people of this Studio, and offers no platform registration', async () => {
+    await open('#view=settings:rag', true)
+    expect((await screen.findByTestId('rag-people-only')).textContent).toContain('it answers only people of this Studio')
+    expect(screen.getByText('Not registered on the platform')).toBeInTheDocument()
+    expect(screen.getByText(/so it would answer no one/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Register now' })).toBeNull()
+    expect(screen.queryByText('Register on the platform automatically at startup')).toBeNull()
+  })
+
+  it('says nothing of it on a Studio of one', async () => {
+    await open('#view=settings:previews', false)
+    expect(await screen.findByRole('switch', { name: 'GUFI common external database schema' })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
+    cleanup()
+    await open('#view=settings:rag', false)
+    expect((await screen.findAllByText(/^Grounded model/)).length).toBeGreaterThan(0)
+    expect(screen.getByText(/The right choice inside tool-calling harnesses/)).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-mode-signin')).toBeNull()
+    expect(screen.queryByTestId('rag-people-only')).toBeNull()
+    expect(screen.queryByText(/so it would answer no one/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Register now' })).toBeInTheDocument()
+    expect(screen.getByText('Register on the platform automatically at startup')).toBeInTheDocument()
   })
 })
 

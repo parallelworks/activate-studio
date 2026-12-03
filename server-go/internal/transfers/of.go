@@ -45,6 +45,15 @@ func Of(a *app.App) *Service {
 		Runner:    runner,
 		Shell:     runner.RemoteShell,
 		Libraries: func(ctx context.Context, v Viewer) []LibraryLoc { return libraryLocs(a, runner, v) },
+		Machine: func(site string) string {
+			if !remote.IsSSH(site) {
+				return ""
+			}
+			if h := pool.ReachedHost(site); h != nil {
+				return h.Label
+			}
+			return ""
+		},
 		Clusters: func(ctx context.Context, v Viewer) ([]string, error) {
 			sites, err := (&agentsites.Sites{P: p}).ListSites(ctx, v.Key, v.AuthOn)
 			if err != nil {
@@ -119,8 +128,8 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 		own = v.PlatformKey()
 	}
 	out := Viewer{ID: v.UserID(), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
-	if ok, why := mainlib.Request(a, r); !ok {
-		out.MainReadOnly = why
+	if write, add, why := mainlib.Access(a, r); !write {
+		out.MainReadOnly, out.MainAddOnly = why, add
 	}
 	return out, nil
 }
@@ -167,12 +176,7 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			case t.Def.Shell != nil && !*t.Def.Shell:
 				x.Why = remote.NoShell(t.Site)
 			default:
-				// A space is written as in the Library: what lands is closed
-				// to other accounts unless its folder is open to them, and
-				// no write goes through a link.
-				// A library the viewer built on one of their systems is
-				// written as them the same way, without the space's closing.
-				x.FS = &RemoteFS{R: run, SiteID: t.Site, KeyText: t.Key, Dir: t.SourceRoot, Name: remote.SiteName(t.Site), Private: l.Space, NoLinks: l.Mine}
+				x.FS = userFS(run, t, l, a.Providers)
 				if l.Space || l.Mine {
 					x.Space = l.IndexRoot
 				}
@@ -213,8 +217,10 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			}
 		}
 		x.Writable, x.ReadOnly = LibraryWritable(l.Writable, by, v.AuthOn)
-		if l.Primary && v.MainReadOnly != "" {
-			x.Writable, x.ReadOnly = false, v.MainReadOnly
+		if why := libraryReadOnly(l, v); why != "" {
+			x.Writable, x.ReadOnly = false, why
+		} else if l.Primary && v.MainAddOnly {
+			x.AddOnly = x.Writable
 		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
@@ -235,6 +241,38 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 	return out
 }
 
+// userFS is a person's library on one of their systems, written as in the
+// Library: in a space, what lands is closed to other accounts unless its
+// folder is open to them, and no write goes through a link. A library the
+// viewer built is written as them the same way, without the space's
+// closing. Every write runs through the write helper there; where it cannot
+// run, the folder is checked at each write, apart from those its owner
+// shared it with.
+func userFS(run Runner, t *libraries.Target, l libraries.Library, p app.Providers) *RemoteFS {
+	fs := &RemoteFS{R: run, SiteID: t.Site, KeyText: t.Key, Dir: t.SourceRoot, Name: remote.SiteName(t.Site), Private: l.Space, NoLinks: l.Mine, Own: l.Own}
+	if t.Def.Writes() && p.LibraryWriter != nil {
+		fs.Writer = func(ctx context.Context) WriteTool { return p.LibraryWriter(ctx, l.IndexRoot, t.Site, t.Key) }
+		if p.WriteShares != nil {
+			fs.Shared = p.WriteShares(l.IndexRoot)
+		}
+	}
+	return fs
+}
+
+// libraryReadOnly is why the viewer writes nothing in a library they reach: the
+// main library of a Studio others administer, or a folder where another
+// account could send what lands elsewhere. "" where neither holds.
+func libraryReadOnly(l libraries.Library, v Viewer) string {
+	if l.Primary {
+		if v.MainAddOnly {
+			// It takes new files: plan refuses the rest (AddOnly).
+			return ""
+		}
+		return v.MainReadOnly
+	}
+	return l.ReadOnlyWhy
+}
+
 // bucketReadOnly is why a bucket library is not a place for transfers: its
 // objects are in an rclone remote, which is a location of its own.
 func bucketReadOnly(b *libraries.BucketOf) string {
@@ -244,6 +282,9 @@ func bucketReadOnly(b *libraries.BucketOf) string {
 	}
 	if b.Path != "" {
 		where += ", " + b.Path
+	}
+	if b.PW() {
+		return "it is an index of the ACTIVATE bucket " + where + "; copy to and from it with pw buckets cp, or from ACTIVATE"
 	}
 	return "it is an index of " + where + "; transfer to and from that rclone remote instead"
 }

@@ -34,6 +34,11 @@ func TestOwnLibraryIsWrittenAsItsOwner(t *testing.T) {
 	id := b.Body["id"].(string)
 	got := h.waitFor(id)
 	eq(t, []any{got["state"], got["mine"]}, []any{"ready", true}, "built and written as the person")
+	if d := find(h.m.load("single"), id); !d.Guard || d.Own == nil || d.Own.UID != os.Getuid() || d.ReadOnly != nil {
+		t.Fatalf("what the check found: %+v", d)
+	}
+	// One added before that check has none of it, and stays as it was.
+	h.m.Users.Update("single", id, func(d *libraries.UserDef) { d.Guard, d.Own = false, nil })
 
 	SpaceEvery = 50 * time.Millisecond
 	t.Cleanup(func() { SpaceEvery = 20 * time.Second })
@@ -100,7 +105,14 @@ func TestOwnLibraryIsWrittenAsItsOwner(t *testing.T) {
 	}
 
 	// A session that reaches another account than the one kept is refused.
-	h.m.Users.Update("single", id, func(d *libraries.UserDef) { d.Writer.UID++ })
+	// (What the check found in the background since is put aside.)
+	for range 200 {
+		if d := find(h.m.load("single"), id); d.Guard {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.m.Users.Update("single", id, func(d *libraries.UserDef) { d.Own, d.Writer.UID = nil, d.Writer.UID+1 })
 	h.m.mu.Lock()
 	h.m.accounts = nil
 	h.m.mu.Unlock()

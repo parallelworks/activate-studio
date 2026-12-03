@@ -65,6 +65,105 @@ type UserDef struct {
 	// systems is written as, read from their session the first time they
 	// write in it; nil until then and for every other library.
 	Writer *WriterInfo `json:"writer,omitempty"`
+	// Own is what the check found about a library of the owner's own (Mine)
+	// whose folder their account owns, so they can share it; nil where
+	// another account owns the folder, and for every other library.
+	Own *SpaceInfo `json:"own,omitempty"`
+	// Guard: the folder was checked when the library was added or since.
+	Guard bool `json:"guard,omitempty"`
+	// Loose is who else can change what is in its folder, or the folder
+	// itself, in words for its owner; nil where nobody can. The check sets
+	// it when the library is added and each time it is refreshed. Writes go
+	// through the write helper (transfers.WriteTool), which nobody can send
+	// elsewhere.
+	Loose *string `json:"loose,omitempty"`
+	// ReadOnly is why the Library does not write in a library that its
+	// owner otherwise could: Loose holds, and the write helper cannot run on
+	// its system.
+	ReadOnly *string `json:"writesOff,omitempty"`
+	// Pin is the folder the library was added for, as INODE:UID, which the
+	// write helper compares with the one it opens. The inode is 0 for a
+	// folder someone shared, which they may make again.
+	Pin string `json:"pin,omitempty"`
+	// Before is the reason a library was read only before the write helper
+	// (v1.203.35); Load turns it into Loose.
+	Before *string `json:"readOnly,omitempty"`
+	// Ext is how a library the Studio built on another system keeps its
+	// text and vectors in GUFI's common external database schema
+	// (docs/EXTDB-PREVIEW.md), as its last build or conversion there left
+	// them; nil for one never written so.
+	Ext *RemoteExt `json:"ext,omitempty"`
+	// ExtFound is what the connection test found of GUFI's common external
+	// databases beside the db.db files of an index there (the shards
+	// gufi_query --external-copy attaches): nil where it found none, or the
+	// GUFI there cannot look (docs/EXTDB-PREVIEW.md, Indexes the Studio
+	// only reads).
+	ExtFound *ExtFound `json:"extFound,omitempty"`
+}
+
+// ExtFound counts, over a whole index, the folders whose external
+// databases hold text (ext_bm25) and vectors (ext_vectors) in GUFI's common
+// schema, and those with the Studio's own words and gvec tables.
+type ExtFound struct {
+	Text bool `json:"text"`
+	// Legacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file) too.
+	Legacy  bool  `json:"legacy,omitempty"`
+	Vectors bool  `json:"vectors"`
+	Words   int64 `json:"words"`
+	Gvec    int64 `json:"gvec"`
+}
+
+// TextOnly: its text is in the external databases alone; no folder has a
+// words table.
+func (f *ExtFound) TextOnly() bool { return f != nil && f.Text && f.Words == 0 }
+
+// VectorsOnly: its vectors likewise, with no gvec in any folder.
+func (f *ExtFound) VectorsOnly() bool { return f != nil && f.Vectors && f.Gvec == 0 }
+
+// RemoteExt is a library built on another system in GUFI's common external
+// database schema: its shards beside each db.db of its index there, and its
+// spread tree, artifact and record (extdb.json) in Dir on that system.
+type RemoteExt struct {
+	// Format is that of its index there now: "ext" with its text (and,
+	// unless VectorsKept, its vectors) in the shards alone and none of the
+	// Studio's tables for them in any db.db, "studio" with them there.
+	Format string `json:"format"`
+	// Converted: it was written in GUFI's format once, so each build there
+	// writes it so, also with the preview off.
+	Converted bool `json:"converted,omitempty"`
+	// VectorsKept: written without vectors (EXTDB_VECTORS=0), its vectors
+	// stay in the Studio's tables (gvec) beside text in the shards.
+	VectorsKept bool   `json:"vectorsKept,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	Fsid        string `json:"fsid,omitempty"`
+	WrittenAt   string `json:"writtenAt,omitempty"`
+	Files       int    `json:"files"`
+	Shards      int    `json:"shards"`
+	// Vectors counts the shards with ext_vectors, Chunks the vectors.
+	Vectors int `json:"vectors"`
+	Chunks  int `json:"chunks"`
+	// Why is why its last build or conversion kept the Studio's format,
+	// or what went wrong after the shards were written, in one line.
+	Why string `json:"why,omitempty"`
+}
+
+// ExtText: its index has no words table; its text is in the shards.
+func (e *RemoteExt) ExtText() bool { return e != nil && e.Format == "ext" }
+
+// ExtVectorsOnly: its vectors are in the shards alone (no gvec).
+func (e *RemoteExt) ExtVectorsOnly() bool { return e.ExtText() && !e.VectorsKept && e.Chunks > 0 }
+
+// migrate reads a definition an earlier version kept.
+func (d *UserDef) migrate() {
+	if d.Before == nil {
+		return
+	}
+	if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
+		found += "."
+		d.Loose = &found
+	}
+	d.Before = nil
 }
 
 // WriterInfo is the account and uid on the system a library is written as.
@@ -110,17 +209,38 @@ func (d *UserDef) WritableBy(owner string, authEnabled bool) bool {
 // WrittenAsOwner: the Library writes in it as its owner (a space, a
 // folder shared with them for writing, or a library of theirs, Mine).
 func (d *UserDef) WrittenAsOwner() bool {
+	return d.ReadOnly == nil && d.Writes()
+}
+
+// Writes: the Library writes in it as its owner, wherever a write there
+// cannot be sent elsewhere.
+func (d *UserDef) Writes() bool {
 	return d.Space != nil || (d.Shared != nil && d.Shared.Access == "write") || d.Mine()
 }
 
-// Account is the cluster account and uid a space or a shared library was
-// made for; ok false for any other library.
+// Shareable is what the check found about a folder its owner can share: a
+// space, or a library of theirs over a folder their account owns; nil for
+// any other.
+func (d *UserDef) Shareable() *SpaceInfo {
+	if d.Space != nil {
+		return d.Space
+	}
+	if d.Own != nil && d.Mine() {
+		return d.Own
+	}
+	return nil
+}
+
+// Account is the cluster account and uid a space, a shared library or a
+// folder of the owner's own was made for; ok false for any other library.
 func (d *UserDef) Account() (account string, uid int, ok bool) {
 	switch {
 	case d.Space != nil:
 		return d.Space.Account, d.Space.UID, true
 	case d.Shared != nil:
 		return d.Shared.Account, d.Shared.UID, true
+	case d.Own != nil && d.Mine():
+		return d.Own.Account, d.Own.UID, true
 	case d.Writer != nil && d.Mine():
 		return d.Writer.Account, d.Writer.UID, true
 	}
@@ -165,6 +285,9 @@ type RemoteBuild struct {
 	StartedAt  string         `json:"startedAt"`
 	Depth      string         `json:"depth,omitempty"`
 	Progress   *BuildProgress `json:"progress,omitempty"`
+	// Convert: this run writes the index there in GUFI's format in place
+	// (Write now in Feature previews), not a build.
+	Convert bool `json:"convert,omitempty"`
 }
 
 // IsSSH is transport ssh.
@@ -218,6 +341,7 @@ func (u *Users) Load(owner string) []UserDef {
 	for _, r := range raw {
 		var d UserDef
 		if json.Unmarshal(r, &d) == nil && userIDRe.MatchString(d.ID) {
+			d.migrate()
 			out = append(out, d)
 		}
 	}

@@ -78,7 +78,16 @@ func TestEnvFor(t *testing.T) {
 		}
 	}
 	mac := EnvFor(bin, base, nil, EnvOptions{GOOS: "darwin"})
-	if !slices.Contains(mac, "DYLD_LIBRARY_PATH="+filepath.Join(root, "lib")) || !slices.Contains(mac, "LD_LIBRARY_PATH=/opt/x") {
+	if !slices.Contains(mac, "DYLD_FALLBACK_LIBRARY_PATH="+filepath.Join(root, "lib")+":/usr/local/lib:/usr/lib") || !slices.Contains(mac, "LD_LIBRARY_PATH=/opt/x") {
+		t.Error(mac)
+	}
+	for _, kv := range mac {
+		if strings.HasPrefix(kv, "DYLD_LIBRARY_PATH=") {
+			t.Error("DYLD_LIBRARY_PATH slows every GUFI start on macOS:", kv)
+		}
+	}
+	mac = EnvFor(bin, append(base, "DYLD_FALLBACK_LIBRARY_PATH=/opt/y"), nil, EnvOptions{GOOS: "darwin"})
+	if !slices.Contains(mac, "DYLD_FALLBACK_LIBRARY_PATH="+filepath.Join(root, "lib")+":/opt/y") {
 		t.Error(mac)
 	}
 	plain := EnvFor(bin, base, nil, EnvOptions{NoLibraries: true})
@@ -110,5 +119,16 @@ func TestRowsShaping(t *testing.T) {
 	big := strings.Repeat("x\x1e1\n", MaxRows+1)
 	if r := p.Rows(agg, big); len(r.Rows) != MaxRows || !r.Truncated {
 		t.Fatal(len(r.Rows), r.Truncated)
+	}
+}
+
+// What is still arriving is no search result, whoever built the index.
+func TestWalkRowsLeaveOutWhatIsArriving(t *testing.T) {
+	row := func(p, name string) string {
+		return strings.Join([]string{"n", "1", "/ix/kb/" + p, name, "1", "2", ""}, Delim) + "\n"
+	}
+	got := WalkRows(row("a/data.tar", "data.tar")+row("a/.studio-upload-1/data", "data")+row(".studio-transfer-1/b.txt", "b.txt"), []string{"/ix/kb"}, []string{"kb"})
+	if len(got) != 1 || got[0].Path != "a/data.tar" {
+		t.Errorf("rows %+v", got)
 	}
 }

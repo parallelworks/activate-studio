@@ -92,6 +92,16 @@ func (p place) writable() error {
 	return mainLibraryWritable(p.r)
 }
 
+// addable is nil when the person may add new files and folders to this
+// library: writable, or the main library where they may only add to it
+// (kb.RequireAddable); a copy writes over nothing.
+func (p place) addable() error {
+	if p.space {
+		return p.writable()
+	}
+	return mainLibraryAddable(p.r)
+}
+
 // check refuses a path that leaves the library or names a hidden or
 // excluded folder.
 func (p place) check(rel string) error {
@@ -343,6 +353,19 @@ func (m *Module) toolPlace(r *http.Request, ctx ToolCtx, args map[string]any, re
 
 // isFolder says whether rel is a folder in a space, from its parent's
 // listing.
+// folderAt says whether rel is a folder, in the main library or a space.
+func (p place) folderAt(rel string) bool {
+	if !p.space {
+		abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+		if err != nil {
+			return false
+		}
+		st, err := os.Stat(abs)
+		return err == nil && st.IsDir()
+	}
+	return p.isFolder(rel)
+}
+
 func (p place) isFolder(rel string) bool {
 	entries, err := kb.SpaceFiles.List(p.r, p.lib, parentOf(rel))
 	if err != nil {

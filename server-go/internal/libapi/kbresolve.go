@@ -22,7 +22,7 @@ func ToKB(l libraries.Library) kb.Library {
 	return kb.Library{
 		ID: l.ID, Label: l.Label, IndexRoot: l.IndexRoot, SourceRoot: l.SourceRoot, CacheRoot: l.CacheRoot,
 		Writable: l.Writable, Primary: l.Primary, Pinned: l.Pinned, Indexed: l.Caps.Index,
-		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil,
+		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: l.ReadOnlyWhy,
 	}
 }
 
@@ -77,6 +77,9 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 		return nil, err
 	}
 	if l.Bucket != nil {
+		if err := k.s.openVisit(r, l); err != nil {
+			return nil, err
+		}
 		return k.s.bucketFile(r.Context(), l, rel)
 	}
 	if l.ReadThrough != nil {
@@ -98,6 +101,9 @@ func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (strin
 		return "", nil, err
 	}
 	if l.Bucket != nil {
+		if err := k.s.openVisit(r, l); err != nil {
+			return "", nil, err
+		}
 		return k.s.bucketDownload(r.Context(), l, rel)
 	}
 	if l.ReadThrough != nil {
@@ -116,7 +122,7 @@ func (k kbResolver) Stat(r *http.Request, lib kb.Library, rel string) (int64, in
 	if err != nil {
 		return 0, 0, err
 	}
-	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site) {
+	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site, t.Key) {
 		return -1, 0, nil
 	}
 	o, err := k.s.Engine.StatRemoteFile(r.Context(), t.Site, t.Key, t.SourceRoot, rel, 60*time.Second)

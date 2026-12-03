@@ -92,6 +92,19 @@ func (c *RelayClient) relayPath(method, route string) string {
 		}
 		return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/claude-code" + suffix + query
 	}
+	// A new session on the machine: the platform's own create, which the
+	// Code page uses too.
+	if method == http.MethodPost && route == "/v1/sessions" {
+		return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/sessions"
+	}
+	// The folders a new session there could work in.
+	if query, ok := strings.CutPrefix(route, "/v1/directories?"); ok && method == http.MethodGet {
+		return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/directories?" + query
+	}
+	// What one started in a folder there could run.
+	if query, ok := strings.CutPrefix(route, "/v1/palette?"); ok && method == http.MethodGet {
+		return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/palette?" + query
+	}
 	rest, ok := strings.CutPrefix(route, "/v1/sessions/")
 	if !ok {
 		return ""
@@ -104,7 +117,9 @@ func (c *RelayClient) relayPath(method, route string) string {
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		id, suffix = rest[:i], rest[i:]
 	}
-	if id == "" || ProxyRoute(method, suffix) == "" {
+	// The session's name, which the Studio keeps as its chat's; a page does
+	// not send this through the chat.
+	if rename := method == http.MethodPost && suffix == "/rename" && query == ""; id == "" || (!rename && ProxyRoute(method, suffix) == "") {
 		return ""
 	}
 	return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/sessions/" + id + suffix + query

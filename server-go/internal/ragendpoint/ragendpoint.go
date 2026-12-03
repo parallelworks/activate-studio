@@ -22,11 +22,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
+
+// NotWhereSignIn is why the grounded model is not registered on the
+// platform where people sign in to this Studio: there /v1 answers only
+// people of this Studio, each with their own key, and the platform's gateway
+// calls a registered model with no caller's key (internal/chat, v1Person).
+const NotWhereSignIn = "Not registered on the platform: where people sign in to this Studio, its grounded model answers only people of this Studio, each with their own ACTIVATE key, and the platform calls a registered model without the caller's key, so it would answer no one. People call this Studio's /v1 with their own key instead."
 
 // Subcommand is the forwarder's subcommand name.
 const Subcommand = "rag-forward"
@@ -51,6 +59,9 @@ type Endpoint struct {
 	p        *platform.Platform
 	settings *settings.Store
 	port     int
+	// authEnabled and keysOff are the configuration's sign-in and
+	// DISABLE_PERSONAL_KEYS.
+	authEnabled, keysOff bool
 	// Self is the forwarder command: this binary and the subcommand.
 	Self []string
 
@@ -62,7 +73,12 @@ type Endpoint struct {
 // New is the endpoint for a.
 func New(a *app.App, p *platform.Platform) *Endpoint {
 	self, _ := os.Executable()
-	return &Endpoint{p: p, settings: a.Settings, port: a.Cfg.Port, Self: []string{self, Subcommand}, status: Status{State: "stopped"}}
+	e := &Endpoint{p: p, settings: a.Settings, port: a.Cfg.Port, authEnabled: a.Cfg.AuthEnabled(), keysOff: a.Cfg.DisablePersonalKeys,
+		Self: []string{self, Subcommand}, status: Status{State: "stopped"}}
+	if e.authEnabled {
+		e.status.Detail = NotWhereSignIn
+	}
+	return e
 }
 
 var nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
@@ -154,6 +170,9 @@ func (e *Endpoint) Start() Status {
 		return st
 	}
 	e.mu.Unlock()
+	if e.authEnabled {
+		return e.fail(NotWhereSignIn)
+	}
 	targs, _, ok := e.target()
 	if !ok {
 		return e.fail("No explicit platform target: set PW_CONTEXT or PW_PLATFORM_HOST for this deployment, otherwise the proxy would register on whatever platform the host’s pw CLI happens to point at.")
@@ -171,7 +190,14 @@ func (e *Endpoint) Start() Status {
 	args = append(args, "--openai", "--name", name, "--subdomain", name, "-o", "text", "--")
 	args = append(args, e.Self...)
 	cmd := exec.Command(cli, args...)
-	cmd.Env = e.p.EnvironAsDeployment(map[string]string{"STUDIO_TARGET_PORT": strconv.Itoa(e.port), "STUDIO_INJECT_KEY": key})
+	// The forwarder adds the Studio's key to a call that brings none; where
+	// each person uses their own credential (REQUIRE_PERSONAL_KEY) it adds
+	// nothing, and /v1 refuses such a call (internal/chat, v1Refused).
+	inject := key
+	if e.personalRequired() {
+		inject = ""
+	}
+	cmd.Env = e.p.EnvironAsDeployment(map[string]string{"STUDIO_TARGET_PORT": strconv.Itoa(e.port), "STUDIO_INJECT_KEY": inject})
 	t := &tail{e: e, cmd: cmd}
 	cmd.Stdout, cmd.Stderr = t, t
 	e.mu.Lock()
@@ -223,6 +249,11 @@ func (e *Endpoint) Start() Status {
 	return st
 }
 
+// personalRequired: each person uses their own credential.
+func (e *Endpoint) personalRequired() bool {
+	return e.settings.Effective().RequirePersonalKey && e.authEnabled && !e.keysOff
+}
+
 func (e *Endpoint) fail(detail string) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -255,6 +286,10 @@ func (e *Endpoint) MaybeAutoStart(log func(string)) {
 	if !eff.RagEndpointAutoStart || !eff.RagProxyEnabled {
 		return
 	}
+	if e.authEnabled {
+		log("rag endpoint auto-start skipped: " + NotWhereSignIn)
+		return
+	}
 	if _, detail, ok := e.target(); !ok {
 		log("rag endpoint auto-start skipped: no explicit platform target (set PW_CONTEXT or PW_PLATFORM_HOST)")
 	} else {
@@ -262,6 +297,10 @@ func (e *Endpoint) MaybeAutoStart(log func(string)) {
 	}
 	e.Start()
 }
+
+// AdminOnly is the refusal of a start or stop to a signed-in person who
+// does not administer the Studio.
+const AdminOnly = "On a Studio with sign-in, only its administrators start or stop the Studio's model endpoint."
 
 // Register serves the three routes, fills the StopRagEndpoint provider,
 // auto-starts at start where this process owns the track's jobs, and
@@ -271,9 +310,20 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Endpoint {
 	h := func(f func() Status) http.HandlerFunc {
 		return platform.Handler(a.Log, func(http.ResponseWriter, *http.Request) (any, error) { return f().json(), nil })
 	}
+	// Starting or stopping it registers the Studio's model on the platform
+	// with the deployment's credential, for everyone: on a Studio with
+	// sign-in, its administrators' to do.
+	admin := func(f func() Status) http.HandlerFunc {
+		return platform.Handler(a.Log, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+			if ok, _ := mainlib.Request(a, r); !ok {
+				return nil, apierr.New(403, "%s", AdminOnly)
+			}
+			return f().json(), nil
+		})
+	}
 	mux.Handle("GET /api/rag/endpoint", h(e.Status))
-	mux.Handle("POST /api/rag/endpoint/start", h(e.Start))
-	mux.Handle("POST /api/rag/endpoint/stop", h(e.Stop))
+	mux.Handle("POST /api/rag/endpoint/start", admin(e.Start))
+	mux.Handle("POST /api/rag/endpoint/stop", admin(e.Stop))
 	a.Providers.StopRagEndpoint = func(*http.Request) { e.Stop() }
 	if p.OwnsJobs() {
 		a.OnStart("rag endpoint: auto-start", func(context.Context) { e.MaybeAutoStart(func(m string) { a.Log.Info(m) }) })

@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 func marshalJS(v any) ([]byte, error) {
@@ -91,6 +92,39 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if stages == nil {
 		return nil, nil
 	}
+	// A GUFI before 0.8.1 has no --internal-copy: a guarded walk reads the
+	// Studio's tables in -E there, where a folder without them fails that
+	// statement alone (gufitrace counts it as expected).
+	if lim.Guard {
+		out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true)
+		var uo *errUnknownOption
+		if !errors.As(err, &uo) {
+			if err != nil {
+				return nil, err
+			}
+			return gufi.WalkRows(out, printed, roots), nil
+		}
+		lim.Guard = false
+		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
+	}
+	out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true)
+	var uo *errUnknownOption
+	if errors.As(err, &uo) {
+		out, err = e.walkOnce(ctx, stages, roots, printed, isRemote, false)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gufi.WalkRows(out, printed, roots), nil
+}
+
+// walkOnce runs a walk's stages; current false is for a GUFI before
+// --external-copy and --no-print-sql-on-err.
+func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, isRemote, current bool) (string, error) {
+	threads := localThreads()
+	if !isRemote {
+		threads = walkThreads(printed)
+	}
 	exec := func(current bool) (string, error) {
 		s := stages
 		if !current {
@@ -98,7 +132,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 				s = append(append([]string{}, s[:i]...), s[i+3:]...)
 			}
 		}
-		args := []string{"-n", strconv.Itoa(localThreads()), "-d", Delim, "-a", "1"}
+		args := []string{"-n", strconv.Itoa(threads), "-d", Delim}
 		if current {
 			args = append(args, "--no-print-sql-on-err")
 		}
@@ -108,15 +142,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		}
 		return e.runLocal(ctx, append(args, printed...), 60*time.Second)
 	}
-	out, err := exec(true)
-	var uo *errUnknownOption
-	if errors.As(err, &uo) {
-		out, err = exec(false)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return exec(current)
 }
 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of
@@ -167,6 +193,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		rank := num(r[1])
 		row := r[2:]
 		h := gufi.SearchHit{Path: e.toKbRel(row[0], indexRoot), Name: row[1], Size: num(row[2]), Mtime: num(row[3]), Rank: &rank}
+		if staging.In(h.Path) {
+			continue
+		}
 		if r[0] == "f" {
 			h.Snippet, h.Score, h.Mode = gufi.WithoutProvenance(row[4]), 1, gufi.KindFTS
 			fts = append(fts, h)
@@ -433,6 +462,9 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		pth := p[2]
 		if p[1] != "." && p[1] != "" {
 			pth = p[1] + "/" + p[2]
+		}
+		if staging.In(pth) {
+			continue
 		}
 		hits = append(hits, gufi.SearchHit{Path: pth, Name: p[2], Snippet: gufi.WithoutProvenance(gufi.PassageSnippet(strings.Join(p[4:], " "))), Score: dist, Mode: gufi.KindVector})
 	}

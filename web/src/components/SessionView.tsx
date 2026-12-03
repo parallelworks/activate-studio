@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { shownTimeout } from '../live'
 import { Button, Callout, StatusDot } from '@parallelworks/ui'
 import { openBeside, openFullView } from '../sideBySide'
 import { DesktopView, isDesktop } from './DesktopView'
+import { statusLook } from '../statusLook'
+import { Dotted, MachineLabel } from './MachineLabel'
 
 /**
  * One platform session as a card: its state, the run that opened it, and
@@ -104,10 +107,10 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
 
   useEffect(() => {
     let stop = false
-    let timer = 0
+    let cancel = () => {}
     let had = !!initial
     const load = () => {
-      window.clearTimeout(timer)
+      cancel()
       fetch(`/api/sessions/item?user=${encodeURIComponent(user)}&name=${encodeURIComponent(name)}${host ? `&host=${encodeURIComponent(host)}` : ''}${run ? `&run=${encodeURIComponent(run)}` : ''}`)
         .then(async r => {
           const d = await r.json().catch(() => ({}))
@@ -118,16 +121,16 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
         .then(d => {
           if (stop) return
           setError('')
-          if (!d) { setGone(true); timer = window.setTimeout(load, 30_000); return }
+          if (!d) { setGone(true); cancel = shownTimeout(load, 30_000); return }
           had = true
           setS(d); setGone(false)
-          timer = window.setTimeout(load, d.status === 'running' ? 30_000 : 10_000)
+          cancel = shownTimeout(load, d.status === 'running' ? 30_000 : 10_000)
         })
-        .catch(e => { if (!stop) { setError(String((e as Error).message)); timer = window.setTimeout(load, 15_000) } })
+        .catch(e => { if (!stop) { setError(String((e as Error).message)); cancel = shownTimeout(load, 15_000) } })
     }
     recheck.current = load
     load()
-    return () => { stop = true; window.clearTimeout(timer); recheck.current = () => {} }
+    return () => { stop = true; cancel(); recheck.current = () => {} }
   }, [user, name, host, run])
 
   const running = s?.status === 'running' && !gone
@@ -151,10 +154,10 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
   return (
     <div className="session-view" ref={rootRef}>
       <div className="session-bar">
-        <StatusDot variant={unsure ? 'warning' : running ? 'success' : gone ? 'muted' : 'warning'} size={7} />
+        <StatusDot {...(unsure ? { variant: 'warning' as const } : gone ? { variant: 'muted' as const } : { variant: 'warning' as const, ...statusLook(s?.status ?? '') })} size={7} />
         <span className="session-name">{s?.name ?? (name || (run ? `Session of ${run}` : host))}</span>
         <span className="muted session-meta">
-          {[s?.run ? `${s.run.workflow} · ${s.run.slug}` : s?.type, s?.resource ? `on ${s.resource}` : '', gone ? 'no longer listed' : unsure ? 'state unknown' : s && !running ? (s.status || 'not running') : ''].filter(Boolean).join(' · ')}
+          <Dotted parts={[s?.run ? `${s.run.workflow} · ${s.run.slug}` : s?.type, s?.resource && <>on <MachineLabel machine={{ name: s.resource }} /></>, gone ? 'no longer listed' : unsure ? 'state unknown' : s && !running ? (s.status || 'not running') : '']} />
         </span>
         {running && s?.url && (
           <span className="session-bar-actions">

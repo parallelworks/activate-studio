@@ -16,12 +16,15 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
 // FileName is the instructions file pw code reads.
-const FileName = "AGENTS.md"
+const FileName = ownfile.Name
 
 // SkillsDir is the folder pw code finds a workspace's skills in.
 const SkillsDir = ".agents/skills"
@@ -56,7 +59,16 @@ func CheckName(name string) error {
 	return nil
 }
 
-func begin(name string) string {
+// StudioSection is the section the Studio keeps in the folders of its own
+// that its pw code chats work in: how to find files with its tools. It is
+// not one of the instructions a person applies, so it is not listed.
+// A file with nothing but it is not library content (internal/ownfile).
+const StudioSection = ownfile.Section
+
+func begin(name, body string) string {
+	if name == StudioSection {
+		return ownfile.Begin(body)
+	}
 	return "<!-- ACTIVATE Studio instructions " + name + ": begin. ACTIVATE Studio replaces this section when these instructions are applied again and removes it when they are taken off. Write your own text outside it. -->"
 }
 
@@ -133,7 +145,7 @@ func Apply(text, name, body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	section := begin(name) + "\n\n" + body + "\n\n" + end(name)
+	section := begin(name, body) + "\n\n" + body + "\n\n" + end(name)
 	for _, s := range ss {
 		if s.name == name {
 			return text[:s.start] + section + text[s.end:], nil
@@ -255,7 +267,7 @@ func Read(f Folder) (State, error) {
 	if found {
 		st.Exists = true
 		names, err := Applied(string(b))
-		st.Instructions = names
+		st.Instructions = slices.DeleteFunc(names, func(n string) bool { return n == StudioSection })
 		if err != nil {
 			st.Problem = err.Error()
 		}
@@ -296,6 +308,10 @@ func ApplyInstructions(f Folder, name, body string) error {
 	f.Changed([]string{FileName})
 	return nil
 }
+
+// ApplyStudio writes the Studio's own section (StudioSection) into f's
+// AGENTS.md.
+func ApplyStudio(f Folder, body string) error { return ApplyInstructions(f, StudioSection, body) }
 
 // RemoveInstructions takes the named instructions out of f's AGENTS.md,
 // deleting the file when nothing else is left in it. removed is false

@@ -5,6 +5,8 @@ import { About } from '../src/components/About'
 import { HelpView } from '../src/views/HelpView'
 import { StatusFooter } from '../src/components/StatusFooter'
 import { openAbout } from '../src/api'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 const VERSION = { version: 'v1.150', commit: 'abc1234', builtAt: null, startedAt: '2026-10-22T00:00:00Z', source: 'git' }
@@ -101,3 +103,39 @@ describe('the Studio mark in the accent', () => {
   })
 })
 
+describe('the icons a browser installs', () => {
+  const web = join(__dirname, '..')
+  // Width and height from the PNG's header.
+  const size = (f: string) => { const b = readFileSync(join(web, 'public', f)); return [b.readUInt32BE(16), b.readUInt32BE(20)] }
+  it('are the header\'s mark, at the sizes the manifest and the page name', () => {
+    expect(readFileSync(join(web, 'public', 'favicon.svg'), 'utf8')).toBe(readFileSync(join(web, 'icons', 'icon.svg'), 'utf8'))
+    expect(size('icon-192.png')).toEqual([192, 192])
+    expect(size('icon-512.png')).toEqual([512, 512])
+    expect(size('icon-maskable-512.png')).toEqual([512, 512])
+    expect(size('apple-touch-icon.png')).toEqual([180, 180])
+  })
+})
+
+describe('the tab icon', () => {
+  afterEach(() => { for (const l of document.querySelectorAll('link[rel="icon"]')) l.remove() })
+
+  it('keeps the icon the server wrote into the page when it is the same, and drops the one for a dark device once the app sets it', async () => {
+    const { setTabIcon } = await import('../src/config')
+    document.head.insertAdjacentHTML('beforeend',
+      '<link rel="icon" href="/api/favicon?v=1" /><link rel="icon" href="/api/favicon?variant=dark&amp;v=2" media="(prefers-color-scheme: dark)" />')
+    const first = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!
+    setTabIcon('/api/favicon?v=1')
+    const links = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toBe(first)
+    expect(links[0].getAttribute('href')).toBe('/api/favicon?v=1')
+    setTabIcon('/api/favicon?variant=dark&v=2')
+    expect(document.querySelector('link[rel="icon"]')!.getAttribute('href')).toBe('/api/favicon?variant=dark&v=2')
+  })
+
+  it('adds one where the page has none', async () => {
+    const { setTabIcon } = await import('../src/config')
+    setTabIcon('/favicon.svg')
+    expect(document.querySelector('link[rel="icon"]')!.getAttribute('href')).toBe('/favicon.svg')
+  })
+})

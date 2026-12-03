@@ -2,7 +2,8 @@ import { ReactElement, Suspense, lazy, useCallback, useEffect, useMemo, useRef, 
 import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel, Tabs } from '@parallelworks/ui'
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
-import { api, withLibrary, FileContent, type OfficeBlock, type OfficeOutline } from '../api'
+import { api, itemOf, withLibrary, FileContent, type OfficeBlock, type OfficeOutline } from '../api'
+import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
 import { TagMenu } from './TagMenu'
 const ModelViewer = lazy(() => import('./ModelViewer').then(m => ({ default: m.ModelViewer })))
@@ -13,6 +14,12 @@ import { pageWidth, stepZoom, useSettled, ZOOM_MAX, ZOOM_MIN, ZoomView, type Zoo
 import { CsvTable, DELIMITED_SUFFIXES } from './CsvTable'
 import { GRID_SUFFIXES, SheetWorkbook } from './SheetWorkbook'
 import { LockedButton } from './LockedButton'
+import { mainWritable, useAppConfig } from '../config'
+import { copyItemLink, copyLinkLabel } from '../itemLinks'
+import { TextEditor, type OpenText } from './TextEditor'
+import { TextNote } from './TextNote'
+import { indexText } from '../transfers'
+import { TEXT_MAX, TEXT_TOO_LARGE, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
@@ -364,6 +371,59 @@ export function findPattern(terms: string[]): RegExp {
   }).join('|'), 'giu')
 }
 
+/** Why the Indexed text tab is empty: the library is indexing, the file
+ *  changed after its last pass, or it was indexed and has no text. */
+/** The background sync's interval in words; it runs a minute apart at
+ *  the least. */
+function syncEvery(sec: number): string {
+  const min = Math.round(Math.max(sec, 60) / 60)
+  if (min < 2) return 'minute'
+  if (min < 120) return `${min} minutes`
+  const h = Math.round(min / 60)
+  return h < 48 ? `${h} hours` : `${Math.round(h / 24)} days`
+}
+
+/** What brings the index up to date at once; null where it is Sync now and
+ *  the viewer may not (the main library is read only for them). */
+const catchUpNow = (c: 'sync' | 'rebuild', canSync: boolean) => c === 'rebuild' ? 'Rebuild in Settings, Indexing, Libraries'
+  : canSync ? 'Sync now at the bottom of the navigation' : null
+
+const shortDate = (d: Date) => d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** The line above indexed text that is older than the file, or null. */
+function staleIndexedText(file: FileContent, canSync: boolean): string | null {
+  const ix = file.index
+  if (!ix || ix.state === 'unindexed') return null
+  const changed = `This text is from before the file changed on ${shortDate(new Date(file.mtime * 1000))}.`
+  if (ix.state === 'indexing') return `${changed} The library is indexing now; the new text appears here when that ends.`
+  if ('catchUp' in ix) {
+    const now = catchUpNow(ix.catchUp, canSync)
+    if (!(ix.syncEvery > 0)) return `${changed} The background sync is paused, so ${now ?? 'an administrator\'s sync'} updates it.`
+    return `${changed} It updates at the next background sync (every ${syncEvery(ix.syncEvery)})${now ? `, or at once with ${now}` : ''}.`
+  }
+  const at = new Date(ix.indexedAt)
+  return `${changed} The library's last index pass was${Number.isNaN(at.getTime()) ? ' before that' : ` on ${shortDate(at)}`}; rebuild the library to update it.`
+}
+
+function noIndexedText(file: FileContent, isImage: boolean, canSync: boolean): string {
+  const ix = file.index
+  if (ix?.state === 'indexing') return 'Not indexed yet. The library is indexing now; its text appears here when that ends.'
+  if (ix?.state === 'unindexed') {
+    return `This library has no index yet. ${ix.catchUp === 'sync' ? (canSync ? 'Build index in Settings, Indexing, Building' : 'An administrator\'s build of it') : catchUpNow(ix.catchUp, canSync)} adds its text.`
+  }
+  if (ix?.state === 'newer' && 'catchUp' in ix) {
+    const now = catchUpNow(ix.catchUp, canSync)
+    if (!(ix.syncEvery > 0)) return `Added or changed since the library's last index pass. The background sync is paused, so ${now ?? 'an administrator\'s sync'} adds its text.`
+    return `Added or changed since the library's last index pass. The background sync, every ${syncEvery(ix.syncEvery)}, adds its text${now ? `; ${now} adds it at once` : ''}.`
+  }
+  if (ix?.state === 'newer') {
+    const at = new Date(ix.indexedAt)
+    const when = Number.isNaN(at.getTime()) ? '' : ` on ${at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+    return `Added or changed after the library's last index pass${when}. Rebuild the library to add its text.`
+  }
+  return `No text is stored in the index for this file${isImage ? ' yet; the next index pass adds OCR text and a description' : ''}.`
+}
+
 /** Indexed text longer than this (UTF-16 units) is shown as plain text:
  *  formatting a long manual's text as Markdown holds the page for seconds
  *  in WebKit (the Linux and macOS windows), about a second in Chromium. */
@@ -389,11 +449,17 @@ function ZoomImage({ src, alt, fit, zoom, onError }: { src: string; alt: string;
   )
 }
 
-export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
+export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, labelsLocked, onCopyWithTransfers }: {
   path: string | null
   /** Text to land on and highlight, typically the search query that led here. */
   find?: string
   onDeleted: (path: string) => void
+  /** Opens another file here; text files are edited where it is given. */
+  onOpen?: (path: string) => void
+  /** Copies the file with Transfers, offered where it is too large to download. */
+  onCopyWithTransfers?: (() => void) | undefined
+  /** A file just made, which opens in the editor, once for each value. */
+  startEditing?: { path: string } | null
   /** Why the file cannot be deleted here, for a file in a read-only
    *  library; Delete is then disabled and says so. */
   readOnly?: string | null
@@ -410,6 +476,9 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
   // The file was open and is no longer there: moved, renamed or deleted
   // by something else (the assistant, another window, the file system).
   const [gone, setGone] = useState(false)
+  const cfg = useAppConfig()
+  const { linkBase } = cfg
+  const canSync = mainWritable(cfg)
   const [tab, setTab] = useState<Tab>('preview')
   // Zoom for a PDF's or Office file's pages, or an image (ZoomView). The
   // buttons show while such a preview is on screen.
@@ -446,6 +515,7 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
   const [gridFailed, setGridFailed] = useState('')
   const [printGone, setPrintGone] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [tags, setTags] = useState<{ own: string[]; inherited: string[] }>({ own: [], inherited: [] })
   // Find in this file. Matches are painted with the CSS Custom Highlight
   // API rather than by wrapping text in <mark>, because the rendered
@@ -512,7 +582,36 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
     return () => window.removeEventListener('ade-tags-changed', load)
   }, [path])
 
+  // The file's text in the editor, and why it could not be opened there.
+  const [editing, setEditing] = useState<OpenText | null>(null)
+  const [opening, setOpening] = useState(false)
+  const [editError, setEditError] = useState('')
+  const edit = useCallback(async (p: string) => {
+    setOpening(true)
+    setEditError('')
+    try {
+      const t = await api.textFile(p)
+      if (open.current.path !== p) return
+      const as = toEdit(t.content)
+      if (as) setEditing({ path: p, version: t.version, ...as })
+      else setEditError('The lines of this file end in more than one way (CRLF and LF), which the editor could not keep. Download it to change it.')
+    } catch (e) {
+      if (open.current.path === p) setEditError(String((e as Error).message ?? e))
+    } finally {
+      if (open.current.path === p) setOpening(false)
+    }
+  }, [])
+  const started = useRef<{ path: string } | null>(null)
   useEffect(() => {
+    if (!startEditing || started.current === startEditing || startEditing.path !== path || file?.path !== path) return
+    started.current = startEditing
+    if (file.kind === 'text' && file.source === 'raw') void edit(path)
+  }, [startEditing, path, file, edit])
+
+  useEffect(() => {
+    setEditing(null)
+    setOpening(false)
+    setEditError('')
     setFile(null)
     setError(null)
     setConfirming(false)
@@ -543,18 +642,23 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
   // Looks at the open file again, on a sign that it may have changed: the
   // library changed, the window came back, or part of the preview failed
   // to load. A file that is gone is said to be, once, and nothing asks
-  // for it again; a rewritten one is shown as it is now.
+  // for it again; a rewritten one is shown as it is now. `anew` shows it as
+  // it is whatever its size and time say (the time is in whole seconds).
+  const inEditor = useRef(false)
+  inEditor.current = editing !== null
   const open = useRef<{ path: string | null; file: FileContent | null; gone: boolean }>({ path, file, gone })
   open.current = { path, file, gone }
   const checking = useRef<{ path: string; result: Promise<FileCheck> } | null>(null)
-  const recheck = useCallback((): Promise<FileCheck> => {
+  const recheck = useCallback((anew = false): Promise<FileCheck> => {
     const { path: p, file: was, gone: isGone } = open.current
+    // Not under an edit, whose save looks for itself.
+    if (inEditor.current) return Promise.resolve('same')
     if (isGone) return Promise.resolve('missing')
     if (!p || !was || was.path !== p) return Promise.resolve('same')
-    if (checking.current?.path === p) return checking.current.result
+    if (!anew && checking.current?.path === p) return checking.current.result
     const result = api.file(p).then((f): FileCheck => {
       if (open.current.path !== p) return 'same'
-      if (f.mtime === was.mtime && f.size === was.size) return 'same'
+      if (!anew && f.mtime === was.mtime && f.size === was.size) return 'same'
       setFile(f)
       setPreviewGone(null)
       return 'changed'
@@ -587,6 +691,35 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
           variant="bare"
           title="Nothing open"
           description="Pick a file from the tree, drop new material on the Add button, or find something in Search."
+        />
+      </div>
+    )
+  }
+  if (editing && editing.path === path) {
+    return (
+      <TextEditor
+        key={path}
+        open={editing}
+        onClose={() => { inEditor.current = false; setEditing(null); void recheck(true) }}
+        onSaved={async r => {
+          void indexText(path, { reindexing: r.reindexing })
+          // The view the editor gives way to is of the file as saved.
+          const f = await api.file(path).catch(() => null)
+          if (f && open.current.path === path) setFile(f)
+        }}
+        onCopied={r => { void indexText(r.path, { created: true, reindexing: r.reindexing }); onOpen?.(r.path) }}
+      />
+    )
+  }
+  // A folder opened by link (the chat's "Open the N files written") is
+  // shown in the tree; the viewer says so rather than failing.
+  if (error && /is a directory/i.test(error)) {
+    return (
+      <div className="viewer empty">
+        <EmptyState
+          variant="bare"
+          title={shown(path)}
+          description="A folder. Its files are listed in the tree; pick one to open it."
         />
       </div>
     )
@@ -637,6 +770,8 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
   // Markdown turns its columns into code blocks and reflows its rows.
   const extractedMarkdown = file.source === 'extracted' && file.format === 'markdown'
 
+  const editLocked = readOnly ?? (file.size > TEXT_MAX ? `${TEXT_TOO_LARGE} Download it to change it.` : null)
+
   // A failed delete replaces the view with the error, as a failed open does.
   const doDelete = async () => {
     try {
@@ -647,16 +782,18 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
     }
   }
 
+  const stale = file.content == null ? null : staleIndexedText(file, canSync)
   const indexedView = file.content == null
-    ? <p className="muted pad">No text is stored in the index for this file{isImage ? ' yet; the next index pass adds OCR text and a description' : ''}.</p>
+    ? <p className="muted pad">{noIndexedText(file, isImage, canSync)}</p>
     : (
       <div className="viewer-body">
         {previewGone !== null && isOffice && (
           <p className="muted preview-gone-note">A preview of this file needs LibreOffice, so this is its indexed text.</p>
         )}
+        {stale && <p className="muted index-stale" role="status">{stale}</p>}
         <Callout tone="warning" size="sm" className="index-note">This is the text representation stored in the search index, not the original file.</Callout>
         {(isMarkdown || extractedMarkdown) && file.content.length <= MARKDOWN_FORMAT_MAX
-          ? <div className="md-body"><Streamdown>{file.content}</Streamdown></div>
+          ? <div className="md-body"><Streamdown key={file.content}>{file.content}</Streamdown></div>
           : <pre className="text-body">{file.content}</pre>}
         {file.truncated && <p className="muted">Preview truncated; use Download for the full file.</p>}
       </div>
@@ -679,7 +816,7 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
       key={`${path}@${file.mtime}@${file.size}`}
       sandbox="allow-scripts allow-modals"
       src={withLibrary(`/api/kb/html?path=${encodeURIComponent(path)}`)}
-      title={path}
+      title={shown(path)}
       className="html-preview-frame"
     />
   ) : isModel ? (
@@ -729,8 +866,9 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
     </>
   ) : isText ? (
     <div className="viewer-body">
+      {/* Streamdown keeps a heading whose place in the text is as it was, whatever it says now. */}
       {isMarkdown
-        ? <div className="md-body"><Streamdown>{file.content ?? ''}</Streamdown></div>
+        ? <div className="md-body"><Streamdown key={file.content}>{file.content ?? ''}</Streamdown></div>
         : <pre className="text-body">{file.content ?? ''}</pre>}
       {file.truncated && <p className="muted">Preview truncated; use Download for the full file.</p>}
     </div>
@@ -776,7 +914,11 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
               <IconButton variant="secondary" size="sm" icon={<ZoomInIcon />} label="Zoom in" disabled={zoom >= ZOOM_MAX - 0.001} onClick={() => zoomControl.current?.zoomTo(stepZoom(zoom, 1))} />
             </span>
           )}
+          {onOpen && isText && file.source === 'raw' && (editLocked
+            ? <LockedButton reason={editLocked}>Edit</LockedButton>
+            : <Button variant="secondary" size="sm" loading={opening} onClick={() => void edit(path)} title="Edit this file's text">Edit</Button>)}
           <Button variant="secondary" size="sm" onClick={() => setFindOpen(o => !o)} title="Find text in this file">Find</Button>
+          <Button variant="secondary" size="sm" title={`${copyLinkLabel(linkBase)}. It opens only for people who can open the file.`} onClick={() => void copyItemLink(itemOf(file.path), linkBase)}>Copy link</Button>
           {labelsLocked
             ? <LockedButton reason={labelsLocked}>Labels</LockedButton>
             : (
@@ -791,7 +933,11 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
             // dialog (Save as PDF among its destinations).
             <Button variant="secondary" size="sm" href={withLibrary(`/api/kb/html?path=${encodeURIComponent(path)}&print=1`)} target="_blank" rel="noopener" reloadDocument title="Open the page in a new tab and print it, or save it as a PDF">Print</Button>
           )}
-          <Button variant="primary" size="sm" href={api.downloadUrl(file.path)} reloadDocument>Download</Button>
+          <Button variant="primary" size="sm" loading={downloading} onClick={() => {
+            setDownloading(true)
+            void saveChecked(api.downloadUrl(file.path), file.path.split('/').pop() || 'download', { copyWithTransfers: onCopyWithTransfers })
+              .finally(() => setDownloading(false))
+          }}>Download</Button>
           {readOnly
             ? (
               <LockedButton reason={readOnly} variant="outline">Delete</LockedButton>
@@ -808,6 +954,8 @@ export function Viewer({ path, find, onDeleted, readOnly, labelsLocked }: {
           />
         </span>
       </div>
+      <TextNote path={path} />
+      {editError && <Callout tone="error" size="sm" title="This file cannot be edited here" className="text-editor-error" onDismiss={() => setEditError('')}>{editError}</Callout>}
       {/* The find bar and the body sit inside the tabs, so the shown view is
           the tab's panel. A file with one view shows no tab row. */}
       <Tabs

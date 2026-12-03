@@ -71,11 +71,16 @@ type Names struct {
 
 // Outcome is a tool's result.
 type Outcome struct {
-	Result  string               `json:"result"`
-	Summary string               `json:"summary"`
-	Failed  bool                 `json:"failed,omitempty"`
-	Gufi    json.RawMessage      `json:"gufi,omitempty"`
-	Files   []conversations.File `json:"files,omitempty"`
+	Result  string                 `json:"result"`
+	Summary string                 `json:"summary"`
+	Failed  bool                   `json:"failed,omitempty"`
+	Gufi    json.RawMessage        `json:"gufi,omitempty"`
+	Files   []conversations.File   `json:"files,omitempty"`
+	Listing *conversations.Listing `json:"listing,omitempty"`
+	Hits    *conversations.Hits    `json:"hits,omitempty"`
+	// cite is the files a pw code session may cite of the result, where they
+	// are not Files.
+	cite []conversations.File
 }
 
 // ToolCtx is executeTool's ctx.
@@ -88,6 +93,11 @@ type ToolCtx struct {
 	Model          *string  `json:"model"`
 	ConversationID *string  `json:"conversationId"`
 	UserID         *string  `json:"userId"`
+	// RowsAsked is the count of rows the user's message asks a new
+	// workbook to hold, 0 for none; RowsFile is the file it names, "" for
+	// any (rowCap). A workbook write holds no more than that.
+	RowsAsked int    `json:"rowsAsked,omitempty"`
+	RowsFile  string `json:"rowsFile,omitempty"`
 }
 
 // Prepared is prepareArgs's answer.

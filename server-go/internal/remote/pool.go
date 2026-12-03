@@ -56,7 +56,7 @@ var loop = strings.Join([]string{
 	"while IFS= read -r line; do",
 	`  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done`,
 	`  if [ "$os" = Darwin ]; then`,
-	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac`,
+	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac`,
 	"  fi",
 	`  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"`,
 	"  printf '%s o%s e%s\\n' \"$rc\" \"$(base64 <\"$t/o\" | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " \"$t/e\" | base64 | tr -d '\\n')\"",
@@ -67,10 +67,12 @@ var loop = strings.Join([]string{
 // BootstrapCommand is bootstrapCommand: the command that starts the loop.
 func BootstrapCommand(site string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(loop))
+	// The whole script is in single quotes, so the login shell expands
+	// nothing: csh and tcsh refuse $( with "Illegal variable name".
 	if IsSSH(site) {
-		return `bash -c "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"`
+		return `bash -c 'eval "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"'`
 	}
-	return `bash -c "$(echo ` + b64 + ` | base64 -d)"`
+	return `bash -c 'eval "$(echo ` + b64 + ` | base64 -d)"'`
 }
 
 // Result is a command's answer (RemoteResult).
@@ -363,7 +365,7 @@ func (p *Pool) Command(site, key string, argv []string) (*exec.Cmd, error) {
 	if len(argv) == 0 {
 		return nil, apierr.New(400, "no command")
 	}
-	if p.IsDirect(site) {
+	if p.IsDirect(site, key) {
 		return nil, apierr.New(409, "%s", NoShell(site))
 	}
 	cmd, err := p.spawn(site, key, DirectCommand(argv))
@@ -415,22 +417,26 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 
 // ---- hosts that run only gufi_query ----
 
-// SetDirect marks or clears a site whose login runs nothing but gufi_query.
-func (p *Pool) SetDirect(site string, on bool) {
+// SetDirect marks or clears a site whose login, for the key's account,
+// runs nothing but gufi_query. It is the account's login that is limited
+// (a forced command in its authorized_keys), so one person's mark says
+// nothing about another's session on the same site.
+func (p *Pool) SetDirect(site, key string, on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if on {
-		p.direct[site] = true
+		p.direct[channelID(site, key)] = true
 	} else {
-		delete(p.direct, site)
+		delete(p.direct, channelID(site, key))
 	}
 }
 
-// IsDirect reports whether a site runs only gufi_query.
-func (p *Pool) IsDirect(site string) bool {
+// IsDirect reports whether the site runs only gufi_query for the key's
+// account.
+func (p *Pool) IsDirect(site, key string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.direct[site]
+	return p.direct[channelID(site, key)]
 }
 
 var queryTool = regexp.MustCompile(`(?:^|/)gufi_(?:query|sqlite3)$`)
@@ -700,7 +706,7 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 	}
 	if !started && refusedLoop(site, code, stderr) {
-		p.SetDirect(site, true)
+		p.SetDirect(site, key, true)
 		for _, pd := range waiting {
 			pd.timer.Stop()
 			if queryTool.MatchString(pd.argv[0]) {
@@ -725,6 +731,22 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 
 func channelID(site, key string) string {
 	return KeyID(key) + "|" + site
+}
+
+// Live reports whether a session with the site is open, so that a request
+// there makes no connection.
+func (p *Pool) Live(site, key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.channels[channelID(site, key)] {
+		c.mu.Lock()
+		dead := c.dead || c.killed
+		c.mu.Unlock()
+		if !dead {
+			return true
+		}
+	}
+	return false
 }
 
 // pick is a session for the next request: an idle one, else a new one
@@ -786,7 +808,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	if p.IsDirect(site) {
+	if p.IsDirect(site, key) {
 		if queryTool.MatchString(argv[0]) {
 			return p.RunOnce(ctx, site, key, argv, timeout, nil)
 		}
@@ -860,7 +882,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 // CPUs is remoteCpus: nproc, else getconf, else sysctl; 4 when none can be
 // read (asked again next time) and on a host that runs only gufi_query.
 func (p *Pool) CPUs(ctx context.Context, site, key string) int {
-	if p.IsDirect(site) {
+	if p.IsDirect(site, key) {
 		return 4
 	}
 	id := channelID(site, key)

@@ -54,7 +54,7 @@ describe('the main library for a signed-in person who does not administer the St
     await configLoaded()
     fireEvent.contextMenu(await screen.findByText('reports'))
     await screen.findByRole('menuitem', { name: /^Download as zip/ })
-    for (const name of ['New folder', 'Upload files…', 'Upload a folder…', 'Rename…', 'Cut', 'Labels…', 'Delete folder…']) {
+    for (const name of ['New folder', 'New file…', 'Upload files…', 'Upload a folder…', 'Rename…', 'Cut', 'Labels…', 'Delete folder…']) {
       expect(item(name), name).toHaveAttribute('aria-disabled', 'true')
     }
     // Reading and copying out stay.
@@ -83,8 +83,37 @@ describe('the main library for a signed-in person who does not administer the St
     await configLoaded()
     fireEvent.contextMenu(await screen.findByText('reports'))
     await screen.findByRole('menuitem', { name: /^Download as zip/ })
-    for (const name of ['New folder', 'Upload files…', 'Rename…', 'Labels…', 'Delete folder…']) {
+    for (const name of ['New folder', 'New file…', 'Upload files…', 'Rename…', 'Labels…', 'Delete folder…']) {
       expect(item(name), name).not.toHaveAttribute('aria-disabled', 'true')
     }
+  })
+})
+
+// Where Settings lets everyone who signs in add to the main library, the
+// server marks it addOnly: new files and folders go in, and nothing there
+// is changed, with the reason the server gives.
+const ADDS = 'On a Studio with sign-in, you can add files and folders to the main library; only its administrators replace, rename, move, label, edit or delete what is there.'
+describe('the main library for a signed-in person who may add to it', () => {
+  it('offers adding and nothing that changes what is there', async () => {
+    serve({ writable: false, addOnly: true, readOnlyWhy: ADDS, access: { where: 'here', readAs: 'studio', write: false, index: 'built' } })
+    render(<LibraryView display={null} onDisplay={() => {}} />)
+    await configLoaded()
+    fireEvent.contextMenu(await screen.findByText('reports'))
+    await screen.findByRole('menuitem', { name: /^Download as zip/ })
+    for (const name of ['New folder', 'Upload files…', 'Upload a folder…']) {
+      expect(item(name), name).not.toHaveAttribute('aria-disabled', 'true')
+    }
+    for (const name of ['New file…', 'Rename…', 'Cut', 'Labels…', 'Delete folder…']) {
+      expect(item(name), name).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(document.body.textContent).toContain('only its administrators replace')
+  })
+
+  it('opens + Add for files', async () => {
+    serve({ writable: false, addOnly: true, readOnlyWhy: ADDS, access: { where: 'here', readAs: 'studio', write: false, index: 'built' } })
+    render(<LibraryView display={null} onDisplay={() => {}} />)
+    await configLoaded()
+    await screen.findByText('reports')
+    expect(screen.getByRole('button', { name: '+ Add' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 })

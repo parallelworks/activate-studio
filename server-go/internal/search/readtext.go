@@ -12,6 +12,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
 // IndexTextCap is INDEX_TEXT_CAP: the most characters of a file the
@@ -32,18 +33,36 @@ type IndexedText struct {
 // A folder without that text is read for the file's chunks in an external
 // database in GUFI's common schema (ext_bm25), joined in order.
 func (e *Engine) IndexedTextState(ctx context.Context, indexRoot, dir, name string) IndexedText {
-	args := []string{"-n", "1", "--min-level", "0", "--max-level", "0", "-E", "SELECT wordf FROM words WHERE fname = " + q(name) + " LIMIT 1;"}
-	got := e.indexedText(ctx, indexRoot, dir, args)
-	if got.State == "text" {
-		return got
-	}
 	remote := strings.HasPrefix(indexRoot, libraries.RemotePrefix)
+	got := IndexedText{State: "none"}
+	if !e.textOnlyExternal(indexRoot) {
+		args := []string{"-n", "1", "--min-level", "0", "--max-level", "0", "-E", "SELECT wordf FROM words WHERE fname = " + q(name) + " LIMIT 1;"}
+		got = e.indexedText(ctx, indexRoot, dir, args)
+		if got.State == "text" {
+			return got
+		}
+	}
 	if ext := externalTextArgs(name); ext != nil && (remote || hasExternal(filepath.Join(indexRoot, dir))) {
 		if alt := e.indexedText(ctx, indexRoot, dir, ext); alt.State == "text" {
 			return alt
 		}
 	}
 	return got
+}
+
+// textOnlyExternal says whether an index keeps its text in GUFI's
+// external databases alone, with no words table in any folder
+// (Library.ExtText), so its words table is not asked for.
+func (e *Engine) textOnlyExternal(indexRoot string) bool {
+	if e.Reg == nil {
+		return false
+	}
+	if strings.HasPrefix(indexRoot, libraries.RemotePrefix) {
+		t, err := e.Target(indexRoot)
+		return err == nil && t != nil && (t.Def.Ext.ExtText() || t.Def.ExtFound.TextOnly())
+	}
+	k := e.Reg.Known(indexRoot)
+	return k != nil && !k.Stale && k.Caps.ExtTextOnly
 }
 
 // hasExternal says whether a folder of an index here holds a file other
@@ -137,7 +156,7 @@ func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string
 	close(done)
 	rels := []string{}
 	for _, p := range strings.Split(out.String(), "\n") {
-		if p == "" {
+		if p == "" || ownfile.At(p) {
 			continue
 		}
 		if len(rels) >= limit {

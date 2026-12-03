@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,11 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -54,50 +57,152 @@ const bridgeShimName = "studio-mcp"
 // CLI's token (fetched again every four minutes, and once more on a 401),
 // and writes the Studio's answer as one line. A notification has no
 // answer; a request the Studio did not answer gets a JSON-RPC error, so
-// pw code is not left waiting. ${...} is not used, since pw code would
-// read ${NAME} as its own.
-const bridgeShim = `u=$1; p=$2
+// pw code is not left waiting. The error says why, from curl's own exit
+// code and message when no HTTP answer came (DNS, a refused or timed out
+// connection, TLS, a proxy), and the same line goes to stderr, which pw
+// code logs. ${...} is not used, since pw code would read ${NAME} as its
+// own.
+var bridgeShim = `u=$1; p=$2
 umask 077
 d=$(mktemp -d 2>/dev/null) || { d="$TMPDIR"; [ -n "$d" ] || d=/tmp; d="$d/studio-mcp.$$"; mkdir -p "$d" || exit 1; }
 trap 'rm -rf "$d"' EXIT
 trap 'exit 0' HUP INT TERM
+h=$(printf '%s' "$u" | sed 's|^[A-Za-z]*://||; s|[/?#].*||')
+case "$h" in *:*) hp=$h ;; *) hp=$h:443 ;; esac
 t=; a=0
 tok() { t=$("$p" auth token --print 2>/dev/null | tail -n 1); a=$(date +%s); printf 'Authorization: Bearer %s\n' "$t" >"$d/h"; }
-post() { curl -sS --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
+` + pickCurl + `
+` + curlUsedSh + `
+post() { "$cu" -sS --connect-timeout 30 --max-time 900 -o "$d/o" -w '%{http_code}' -H @"$d/h" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary @"$d/b" "$u" 2>"$d/e"; }
+why() {
+  case "$c" in
+  000|'') e=$(grep '^curl: (' "$d/e" | tail -n 1); [ -n "$e" ] || e=$(grep . "$d/e" | tail -n 1)
+    e=$(printf '%s' "$e" | tr '\r\t' '  ' | tr -d '\000-\037"\\' | cut -c1-300 | sed 's/ *$//')
+    ` + curlCase() + `
+    w="$w. curl exit $x: $e. $(cw)" ;;
+  401|403) if [ -z "$t" ]; then w="` + whyNoToken + `"; elif [ "$c" = 401 ]; then w="` + why401 + `"; else w="` + why403 + `"; fi ;;
+  404) w="Nothing answers at $u (HTTP 404): the Studio may be stopped, or at another address." ;;
+  502|503|504) w="ACTIVATE reached no Studio at $u (HTTP $c): it may be stopped or still starting." ;;
+  *) w="The Studio did not answer (HTTP $c)." ;;
+  esac
+  printf 'studio-mcp: %s\n' "$w" >&2
+}
 while IFS= read -r l || [ -n "$l" ]; do
   [ -n "$l" ] || continue
   printf '%s' "$l" >"$d/b"
   n=$(date +%s)
   if [ -z "$t" ] || [ $((n - a)) -ge 240 ]; then tok; fi
-  c=$(post)
-  if [ "$c" = 401 ]; then tok; c=$(post); fi
+  c=$(post); x=$?
+  if [ "$c" = 401 ]; then tok; c=$(post); x=$?; fi
   case "$c" in
   200) tr -d '\r\n' <"$d/o"; echo ;;
   202|204) ;;
-  *) i=$(sed -nE 's/^\{"jsonrpc":"2\.0","id":(-?[0-9]+|"[^"\\]*")[,}].*/\1/p' "$d/b")
-     [ -z "$i" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"The Studio did not answer (HTTP %s). On this machine, pw auth token --print must give your own ACTIVATE sign-in."}}\n' "$i" "$c" ;;
+  *) why
+     i=$(sed -nE 's/^\{"jsonrpc":"2\.0","id":(-?[0-9]+|"[^"\\]*")[,}].*/\1/p' "$d/b")
+     [ -z "$i" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"%s"}}\n' "$i" "$w" ;;
   esac
 done
 `
 
 // bridgeLook finds pw and curl on the machine, who its pw CLI is signed
 // in as, and the studio entry in the person's pw code user settings.
-const bridgeLook = `p=$(command -v pw 2>/dev/null)
+var bridgeLook = `p=$(command -v pw 2>/dev/null)
 if [ -z "$p" ]; then for c in "$HOME/pw/pw" "$HOME/.local/bin/pw" "$HOME/bin/pw" /usr/local/bin/pw /opt/homebrew/bin/pw; do if [ -x "$c" ]; then p=$c; break; fi; done; fi
 printf 'pw=%s\n' "$p"
-if command -v curl >/dev/null 2>&1; then echo curl=1; fi
+if [ -x /usr/bin/curl ] || command -v curl >/dev/null 2>&1; then echo curl=1; fi
 [ -n "$p" ] || exit 0
-printf 'who=%s\n' "$("$p" auth whoami 2>/dev/null | tail -n 1)"
+w=$("$p" auth whoami 2>&1) && printf 'who=%s\n' "$(printf '%s' "$w" | tail -n 1)" || printf 'whoerr=%s\n' "$(printf '%s' "$w" | tail -n 1)"
 printf 'entry=%s\n' "$("$p" code mcp get --scope user "$1" -o json 2>/dev/null | tr -d '\r\n')"
 `
 
 // bridgePaste is the command a person pastes in a terminal on the machine
 // to do what Set up for me does there: the same entry, which uses that
-// machine's own pw sign-in, so it needs no key.
-func bridgePaste(url string) string {
+// machine's own pw sign-in, so it needs no key. Made for one machine, the
+// entry names it in its address, so the Studio knows which machine a
+// session that starts there is on.
+func bridgePaste(url, machine string) string {
+	if pwcode.IsRouteID(machine) {
+		url += bridgeMachineParam + machine
+	}
 	return "pw code mcp add --scope user --force " + studioMCPName + " -- sh -c " + bridgeQuote(bridgeShim) +
 		" " + bridgeShimName + " " + bridgeQuote(url) + ` "$(command -v pw)"`
 }
+
+// bridgeMachineParam names the machine in an entry's address.
+const bridgeMachineParam = "?machine="
+
+// bridgeScriptPath is where the Studio serves bridgePaste as a script, for
+// bridgeFetch.
+const bridgeScriptPath = "/api/mcp/bridge/setup.sh"
+
+// bridgeFetch is bridgePaste as one short line: it fetches the same command
+// from the Studio, through the session proxy with the person's own pw
+// sign-in on that machine, and runs it. The token goes to curl on its
+// input (-H @-), never on a command line there. url is the Studio's MCP
+// endpoint, as bridgeURL gives it. The line is one sh -c in single quotes
+// (remote.Sh), so it pastes into csh and tcsh as into bash or zsh, and
+// what it fetches runs only when the fetch worked.
+//
+// What fails before the setup arrives is said in plain words on stderr
+// (mcpwhy.go): pw or curl missing, pw not signed in, the machine unable to
+// open a secure connection to the Studio's host, and the Studio's own
+// refusals. host is this deployment's platform host, for pw auth.
+func bridgeFetch(url, machine, host string) string {
+	at := strings.TrimSuffix(url, "/api/mcp") + bridgeScriptPath
+	if pwcode.IsRouteID(machine) {
+		at += bridgeMachineParam + machine
+	}
+	return remote.Sh(bridgeFetchScript, at, firstNonEmpty(host, "<your ACTIVATE host>"))
+}
+
+// bridgeFetchScript is bridgeFetch's script: $1 the setup's address, $2
+// the platform host. It is one line with no ! in it, which pastes into
+// csh and tcsh as into bash or zsh.
+var bridgeFetchScript = strings.Join([]string{
+	pickCurl,
+	`t=$(pw auth token --print|tail -n1);r="Run pw auth $2, then this again."`,
+	`[ -n "$t" ]||{ echo "studio: ` + fetchNoSignIn + `">&2;exit 1;}`,
+	`f=$(mktemp)||exit 1;s=$(echo "Authorization: Bearer $t"|$cu -s -o "$f" -w %{http_code} -H @- "$1");x=$?;h=${1#*://};h=${h%%/*}`,
+	`case $x:$s in 0:200)sh "$f";x=$?;rm -f "$f";exit $x;;` + fetchCase + `esac;rm -f "$f"`,
+	// A curl that failed is named with its TLS library (curl -V's fifth
+	// word), and so is a curl first on the PATH it passed over, or that
+	// there is no system curl.
+	`case $x in 0|127);;*)o=$(command -v curl);u=$(command -v $cu);w="$w Used $u, $($cu -V|head -n1|cut -d" " -f5)";[ $cu = curl ]&&w="$w, no /usr/bin/curl";[ -z "$o" ]||[ $o = $u ]||w="$w, not $o first on the PATH";w="$w.";;esac`,
+	`echo "studio: $w">&2;exit 1`,
+}, ";")
+
+// bridgeScript is GET /api/mcp/bridge/setup.sh?machine=: bridgePaste for
+// the person whose pw sign-in fetched it, to run once on that machine. It
+// holds no key, and only a request through the session proxy gets it.
+func (m *Module) bridgeScript(w http.ResponseWriter, r *http.Request) error {
+	if bridgeCrossSite(r) {
+		return pwErr(403, "Fetch this from a terminal, with your pw sign-in.")
+	}
+	url, why := m.bridgeReach(r)
+	if why != "" {
+		// Plain text: the paste command prints it as it is.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(409)
+		_, err := io.WriteString(w, why)
+		return err
+	}
+	machine := r.URL.Query().Get("machine")
+	if machine != "" && !pwcode.IsRouteID(machine) {
+		return pwErr(400, "machine: one of your machines")
+	}
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, err := io.WriteString(w, "command -v pw >/dev/null 2>&1 || { echo \"studio: "+whyNoPW+"\" >&2; exit 1; }\n"+
+		setupCurlCheck+" || { echo \"studio: "+whyNoCurl+"\" >&2; exit 1; }\n"+
+		bridgePaste(url, machine)+" && echo \"pw code here has this Studio's tools from its next session.\"\n")
+	return err
+}
+
+// setupCurlCheck is the setup script's test that a curl is there.
+var setupCurlCheck = "[ -x /usr/bin/curl ] || command -v curl >/dev/null 2>&1"
+
+// bridgeUnpaste is the command that takes bridgePaste's entry out again.
+const bridgeUnpaste = "pw code mcp remove --scope user " + studioMCPName
 
 // bridgeQuote is s in single quotes for a POSIX shell.
 func bridgeQuote(s string) string {
@@ -118,14 +223,46 @@ type bridgeRunner func(ctx context.Context, site, key string, argv []string, tim
 // attaches a server to a live session (sessionMCPAttach).
 type bridgeMach struct {
 	ID, Kind, Name, Owner string
-	Attach                bool
+	// Status is the machine's state in the platform's pw code listing, the
+	// one the Code page shows: connected when it is on and its pw code
+	// answers ACTIVATE.
+	Status string
+	Attach bool
+	// Create: its pw code takes the Studio's tools in the request that makes
+	// a session (sessionMCPCreate, asked for of ACTIVATE).
+	Create bool
 }
+
+// gives: a session started on it from here is given the Studio's tools as
+// it starts, with nothing set up on the machine.
+func (b bridgeMach) gives() bool { return b.Attach || b.Create }
 
 func machOf(o *jsonv.Object) bridgeMach {
 	attach, _ := jsonv.Path(o, "sessionMCPAttach").(bool)
+	create, _ := jsonv.Path(o, "sessionMCPCreate").(bool)
 	return bridgeMach{ID: jsonv.String(jsonv.Path(o, "id")), Kind: jsonv.String(jsonv.Path(o, "kind")),
-		Name: jsonv.String(jsonv.Path(o, "name")), Owner: jsonv.String(jsonv.Path(o, "owner")), Attach: attach}
+		Name: jsonv.String(jsonv.Path(o, "name")), Owner: jsonv.String(jsonv.Path(o, "owner")),
+		Status: jsonv.String(jsonv.Path(o, "status")), Attach: attach, Create: create}
 }
+
+// bridgeOnline is whether mach is online as the Code page says it is: on,
+// with its pw code connected to ACTIVATE. The Studio neither offers its
+// tools on a machine that is not, nor opens pw ssh to one to add them.
+func bridgeOnline(mach bridgeMach) error {
+	switch {
+	case mach.Status == "connected":
+		return nil
+	case mach.Kind == machineWorkspace && mach.Status == "starting":
+		return pwErr(409, "Your user workspace is starting. Add the tools once it is on.")
+	case mach.Kind == machineWorkspace:
+		return pwErr(409, "Your user workspace is not running. Start it, then add the tools.")
+	}
+	return pwErr(409, firstNonEmpty(mach.Name, mach.ID)+" is not connected. Start it, then add the tools.")
+}
+
+// machineWorkspace is the kind, and the id, the platform's pw code listing
+// gives the viewer's own user workspace, and the name pw ssh knows it by.
+const machineWorkspace = "workspace"
 
 // bridgeMachineFn is the viewer's machine as the platform lists it to them
 // (a test seam).
@@ -164,10 +301,13 @@ func (m *Module) bridgeMachines(r *http.Request) ([]bridgeMach, error) {
 	if m.bridgeMachinesFn != nil {
 		return m.bridgeMachinesFn(r)
 	}
-	machines, _, err := codesessions.PlatformListing(r, m.pf)
+	// A resource whose host runs a pw code daemon of its own is that
+	// daemon's machine, set up through the resource (codesessions.MergeTwins).
+	machines, _, alias, err := codesessions.MergedListing(r, m.pf)
 	if err != nil {
 		return nil, err
 	}
+	m.twinPrefs(r, alias)
 	out := make([]bridgeMach, 0, len(machines))
 	for _, o := range machines {
 		out = append(out, machOf(o))
@@ -185,13 +325,10 @@ func (m *Module) bridgeCheck(r *http.Request, mach bridgeMach) (key string, err 
 	if u == nil || u.Username == "" {
 		return "", pwErr(401, "Sign in to set up pw code.")
 	}
+	if why := bridgeByHand(mach); why != "" {
+		return "", pwErr(409, why)
+	}
 	switch {
-	case mach.Kind == "local":
-		return "", pwErr(409, name+" is a computer that connected itself to ACTIVATE, and the Studio cannot open a terminal on it: do it yourself in a terminal there.")
-	case mach.Kind != "cloud" && mach.Kind != "instance" && mach.Kind != "existing":
-		return "", pwErr(409, "The Studio does not know how to reach "+name+" (an ACTIVATE machine of kind "+firstNonEmpty(mach.Kind, "unknown")+"): do it yourself in a terminal there.")
-	case mach.Name == "" || !bridgeName.MatchString(mach.Name) || mach.Owner != "" && !bridgeName.MatchString(mach.Owner):
-		return "", pwErr(409, "The Studio cannot name "+name+" to pw ssh: do it yourself in a terminal there.")
 	case mach.Kind != "existing" && !strings.EqualFold(mach.Owner, u.Username):
 		return "", pwErr(403, name+" is "+firstNonEmpty(mach.Owner, "someone else")+"'s, not yours: only its owner sets up pw code there.")
 	}
@@ -202,15 +339,47 @@ func (m *Module) bridgeCheck(r *http.Request, mach bridgeMach) (key string, err 
 	return key, nil
 }
 
-// bridgeSite is the pw ssh site of the viewer's machine mach, always
-// pw://<owner>/<name> (pw ssh finds no cluster by its bare name), and
-// their own ACTIVATE credential. An existing cluster's owner is the one
-// the pw code listing gives; where it gives none, the one the viewer's own
-// cluster listing gives for that name; and only then the viewer.
+// bridgeByHand is why the Studio has no pw ssh to mach, whoever asks: the
+// person adds the tools there with a command (bridgePaste) instead.
+func bridgeByHand(mach bridgeMach) string {
+	name := firstNonEmpty(mach.Name, mach.ID)
+	switch {
+	case mach.Kind == "local":
+		return name + " is a computer that connected itself to ACTIVATE, and the Studio cannot open a terminal on it: do it yourself in a terminal there."
+	case mach.Kind == machineWorkspace:
+		// pw ssh names the viewer's own workspace by the word alone, and
+		// the platform lists only the viewer's own (bridgeCheck holds the
+		// owner to them).
+		if mach.ID != machineWorkspace {
+			return "The Studio cannot name " + name + " to pw ssh: do it yourself in a terminal there."
+		}
+		return ""
+	case mach.Kind != "cloud" && mach.Kind != "instance" && mach.Kind != "existing":
+		return "The Studio does not know how to reach " + name + " (an ACTIVATE machine of kind " + firstNonEmpty(mach.Kind, "unknown") + "): do it yourself in a terminal there."
+	case mach.Name == "" || !bridgeName.MatchString(mach.Name) || mach.Owner != "" && !bridgeName.MatchString(mach.Owner):
+		return "The Studio cannot name " + name + " to pw ssh: do it yourself in a terminal there."
+	}
+	return ""
+}
+
+// bridgeSite is the pw ssh site of the viewer's machine mach, and their own
+// ACTIVATE credential. A resource's is always pw://<owner>/<name> (pw ssh
+// finds no cluster by its bare name): an existing cluster's owner is the
+// one the pw code listing gives; where it gives none, the one the viewer's
+// own cluster listing gives for that name; and only then the viewer. The
+// viewer's user workspace is the word workspace, which pw ssh takes for the
+// workspace of the key's own user (pw://<owner>/workspace would be a
+// cluster of that name), so with their key it can be no one else's.
 func (m *Module) bridgeSite(r *http.Request, mach bridgeMach) (site, key string, err error) {
 	key, err = m.bridgeCheck(r, mach)
 	if err != nil {
 		return "", "", err
+	}
+	if err := bridgeOnline(mach); err != nil {
+		return "", "", err
+	}
+	if mach.Kind == machineWorkspace {
+		return machineWorkspace, key, nil
 	}
 	owner := mach.Owner
 	if owner == "" {
@@ -329,8 +498,9 @@ func (m *Module) bridgeListed(r *http.Request, id, name string) (bridgeMach, err
 
 // bridgeOfferT is what the Studio says of its tools on a machine for the
 // viewer: set (pw code there has this Studio, as the Studio last found
-// it), declined (they said not to add it there), offer, or unavailable,
-// with why.
+// it), declined (they said not to add it there), offer, command (the
+// Studio cannot reach it, and the person can with a command), or
+// unavailable, with why.
 type bridgeOfferT struct {
 	State     string `json:"state"`
 	Machine   string `json:"machine"`
@@ -338,25 +508,71 @@ type bridgeOfferT struct {
 	Why       string `json:"why,omitempty"`
 	// Available is whether the Studio can set it up there (the card).
 	Available bool `json:"available"`
+	// Allows is the tools pw code there would run without asking.
+	Allows []string `json:"allows,omitempty"`
+	// Attach: the machine takes the Studio's tools into a session as it
+	// starts, so one started from here has them without a setup.
+	Attach bool `json:"attach,omitempty"`
+	// Chosen: the person has said to add them there, so a session started
+	// there adds them with no question.
+	Chosen bool `json:"chosen,omitempty"`
+	// Held: what kept the Studio from adding them as a session started
+	// there; it does not try again until the person says to.
+	Held string `json:"held,omitempty"`
+	// Reach is whether the machine reached the Studio's address over
+	// HTTPS when last asked (mcpreach.go); absent when not asked lately.
+	Reach *bridgeReachT `json:"reach,omitempty"`
+	// Command adds the tools in a terminal on a machine the Studio does not
+	// reach, and Uncommand takes them out.
+	Command   string `json:"command,omitempty"`
+	Uncommand string `json:"uncommand,omitempty"`
 }
 
 func (m *Module) bridgeOffer(r *http.Request, mach bridgeMach) bridgeOfferT {
 	o := bridgeOfferT{Machine: firstNonEmpty(mach.Name, mach.ID), MachineID: mach.ID}
 	url, why := m.bridgeReach(r)
-	if why == "" {
-		if _, err := m.bridgeCheck(r, mach); err != nil {
-			why = apiMessage(err)
-		}
-	}
 	if why != "" {
 		o.State, o.Why = "unavailable", why
 		return o
 	}
-	o.Available = true
+	if a, ok := m.bridgeReaches().kept(userID(r), mach.ID, url); ok {
+		o.Reach = &a
+	}
 	p := m.bridgePrefs().get(userID(r), mach.ID)
+	set := p.URL != "" && p.URL == url
+	o.Attach = mach.gives() && m.viewerPlatformKey(r) != ""
+	o.Chosen, o.Held = p.Add, p.Held
+	if _, err := m.bridgeCheck(r, mach); err != nil {
+		why = apiMessage(err)
+	}
+	if why != "" && !o.Attach {
+		o.State, o.Why = "unavailable", why
+		if bridgeByHand(mach) == "" || user(r) == nil || m.viewerPlatformKey(r) == "" {
+			return o
+		}
+		o.State, o.Command, o.Uncommand = "command", bridgeFetch(url, mach.ID, m.authHost()), bridgeUnpaste
+		if set {
+			o.State = "set"
+		}
+		return o
+	}
+	if set {
+		// Set up already: so it stays while the machine is off, though it
+		// is not checked again until it is on.
+		o.State, o.Available, o.Allows = "set", why == "" && bridgeOnline(mach) == nil, m.bridgeAllows(r)
+		if why != "" && bridgeByHand(mach) != "" {
+			o.Command, o.Uncommand = bridgeFetch(url, mach.ID, m.authHost()), bridgeUnpaste
+		}
+		return o
+	}
+	// Offered, declined or not, only on a machine that is on with its pw
+	// code connected: one that comes on later is offered then.
+	if err := bridgeOnline(mach); err != nil {
+		o.State, o.Why = "unavailable", apiMessage(err)
+		return o
+	}
+	o.Available, o.Allows = why == "", m.bridgeAllows(r)
 	switch {
-	case p.URL != "" && p.URL == url:
-		o.State = "set"
 	case p.Declined:
 		o.State = "declined"
 	default:
@@ -400,7 +616,10 @@ type bridgeEntry struct {
 func (e *bridgeEntry) target() (url string, ours, current bool) {
 	c := e.Config
 	if c.Command == "sh" && len(c.Args) >= 4 && c.Args[0] == "-c" && c.Args[2] == bridgeShimName {
-		return c.Args[3], true, c.Args[1] == bridgeShim
+		at, _, _ := strings.Cut(c.Args[3], bridgeMachineParam)
+		// An entry made through the session loop has lost the shim's
+		// final newline.
+		return at, true, strings.TrimRight(c.Args[1], "\n") == strings.TrimRight(bridgeShim, "\n")
 	}
 	if c.URL != "" {
 		return c.URL, false, false
@@ -411,8 +630,10 @@ func (e *bridgeEntry) target() (url string, ours, current bool) {
 // bridgeLooked is what bridgeLook found on the machine.
 type bridgeLooked struct {
 	pw, who string
-	curl    bool
-	entry   *bridgeEntry
+	// whoErr is what pw auth whoami said when it failed.
+	whoErr string
+	curl   bool
+	entry  *bridgeEntry
 }
 
 func parseBridgeLook(out string) bridgeLooked {
@@ -426,6 +647,8 @@ func parseBridgeLook(out string) bridgeLooked {
 			l.curl = v == "1"
 		case "who":
 			l.who = strings.TrimSpace(v)
+		case "whoerr":
+			l.whoErr = strings.TrimSpace(v)
 		case "entry":
 			var e bridgeEntry
 			if strings.TrimSpace(v) != "" && json.Unmarshal([]byte(v), &e) == nil {
@@ -470,17 +693,11 @@ func (m *Module) bridgeSetup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	who := userID(r)
-	m.bridgeMu.Lock()
-	if m.bridgeBusy == nil {
-		m.bridgeBusy = map[string]bool{}
+	release, err := m.bridgeClaim(r)
+	if err != nil {
+		return err
 	}
-	if m.bridgeBusy[who] {
-		m.bridgeMu.Unlock()
-		return pwErr(409, "The Studio is already setting up pw code for you; wait for it to finish.")
-	}
-	m.bridgeBusy[who] = true
-	m.bridgeMu.Unlock()
-	defer func() { m.bridgeMu.Lock(); delete(m.bridgeBusy, who); m.bridgeMu.Unlock() }()
+	defer release()
 
 	// A machine the Studio set up, or found set up, for this Studio is not
 	// opened again unless the person asks to check it.
@@ -499,7 +716,7 @@ func (m *Module) bridgeSetup(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, out)
 	}
 	if out["worked"] == true {
-		m.bridgePrefs().set(who, mach.ID, bridgePref{URL: url})
+		m.bridgePrefs().set(who, mach.ID, bridgePref{URL: url, Add: true})
 	}
 	// The session in front of them: pw code reads its servers when a
 	// session starts, and a daemon that attaches one to a live session
@@ -517,6 +734,35 @@ func (m *Module) bridgeSetup(w http.ResponseWriter, r *http.Request) error {
 	return reqbody.OK(w, out)
 }
 
+// bridgeClaim is the one setup or removal a person runs at a time; the
+// answer ends it.
+func (m *Module) bridgeClaim(r *http.Request) (func(), error) {
+	who := userID(r)
+	m.bridgeMu.Lock()
+	defer m.bridgeMu.Unlock()
+	if m.bridgeBusy == nil {
+		m.bridgeBusy = map[string]bool{}
+	}
+	if m.bridgeBusy[who] {
+		return nil, pwErr(409, "The Studio is already setting up pw code for you; wait for it to finish.")
+	}
+	m.bridgeBusy[who] = true
+	return func() { m.bridgeMu.Lock(); delete(m.bridgeBusy, who); m.bridgeMu.Unlock() }, nil
+}
+
+func bridgeUnreached(machine, site string, err error) error {
+	return pwErr(502, "The Studio could not reach "+machine+" with pw ssh as you, at "+site+" ("+firstLine(apiMessage(err), 300)+"). Do it yourself in a terminal there.")
+}
+
+// bridgeLookAt is bridgeLook's answer from the machine.
+func (m *Module) bridgeLookAt(r *http.Request, site, key, machine string) (bridgeLooked, error) {
+	res, err := m.bridgeRun()(r.Context(), site, key, []string{"sh", "-c", bridgeLook, "studio-look", studioMCPName}, 90*time.Second)
+	if err != nil {
+		return bridgeLooked{}, bridgeUnreached(machine, site, err)
+	}
+	return parseBridgeLook(res.Stdout), nil
+}
+
 // bridgeInstall looks at pw code on the machine, adds the entry where it is
 // missing or out of date, and tries it.
 func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMach, url string, replace bool) (map[string]any, error) {
@@ -524,26 +770,29 @@ func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMac
 	ctx := r.Context()
 	machine := firstNonEmpty(mach.Name, mach.ID)
 	who := userID(r)
-	reached := func(err error) error {
-		return pwErr(502, "The Studio could not reach "+machine+" with pw ssh as you, at "+site+" ("+firstLine(apiMessage(err), 300)+"). Do it yourself in a terminal there.")
-	}
-	res, err := run(ctx, site, key, []string{"sh", "-c", bridgeLook, "studio-look", studioMCPName}, 90*time.Second)
+	look, err := m.bridgeLookAt(r, site, key, machine)
 	if err != nil {
-		return nil, reached(err)
+		return nil, err
 	}
-	look := parseBridgeLook(res.Stdout)
 	me := user(r).Username
 	switch {
 	case look.pw == "":
-		return nil, pwErr(409, "pw is not on "+machine+" for your account, so the Studio cannot add itself to pw code there. Do it yourself where pw code runs.")
+		return nil, pwErr(409, "pw is not installed on "+machine+" for your account, or not on the PATH there, and the Studio's tools need its sign-in. Install the pw CLI there, then press Set up for me again.")
 	case !look.curl:
-		return nil, pwErr(409, "curl is not installed on "+machine+", which the entry sends the Studio's tools through. Do it yourself instead, with a key of yours in the command.")
+		return nil, pwErr(409, "curl is not installed on "+machine+", and the Studio's tools are reached with it. Install curl there, then press Set up for me again.")
+	case look.who == "":
+		_, expired := pwcode.SignInFailure(look.whoErr)
+		expired = expired || strings.Contains(strings.ToLower(look.whoErr), "expired")
+		return nil, pwErr(409, pwcode.SignInMessageThen(machine, m.authHost(), expired, "Press Set up for me again."))
 	case !strings.EqualFold(look.who, me):
-		as := look.who
-		if as == "" {
-			as = "no one"
-		}
-		return nil, pwErr(409, "pw on "+machine+" is signed in as "+as+", not as you ("+me+"), and the entry uses its sign-in. Run pw auth there as yourself, then set up again.")
+		return nil, pwErr(409, "pw on "+machine+" is signed in as "+look.who+", not as you ("+me+"), and the Studio's tools there use its sign-in. In a terminal there, run pw auth "+firstNonEmpty(m.authHost(), "with your ACTIVATE host")+" as yourself, then press Set up for me again.")
+	}
+	// The machine must reach the Studio's address over HTTPS, as the
+	// entry does, before anything is written there.
+	if a, err := m.bridgeReachOn(ctx, site, key, who, mach, url); err != nil {
+		return nil, err
+	} else if !a.OK {
+		return nil, pwErr(409, machine+" cannot reach this Studio: "+a.Why)
 	}
 	changed, replaced := false, ""
 	if e := look.entry; e != nil {
@@ -566,12 +815,19 @@ func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMac
 		add := []string{look.pw, "code", "mcp", "add", "--scope", "user", "--force", studioMCPName, "--", "sh", "-c", bridgeShim, bridgeShimName, url, look.pw}
 		res, err := run(ctx, site, key, add, 90*time.Second)
 		if err != nil {
-			return nil, reached(err)
+			return nil, bridgeUnreached(machine, site, err)
 		}
 		if res.Code != 0 {
 			return nil, pwErr(502, "pw code on "+machine+" did not take the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
 		}
 		m.A.Log.Info("mcp setup: the Studio's tools added to pw code", "user", who, "machine", machine, "replaced", replaced != "")
+	}
+	// The tools that only read run there without asking (mcpallow.go). A
+	// machine whose settings cannot take that still gets the entry.
+	allows := m.bridgeAllows(r)
+	added, allowWhy := bridgeRulesRun(ctx, run, site, key, "add", machineRules(allows))
+	if added > 0 {
+		m.A.Log.Info("mcp setup: the Studio's tools that read are allowed in pw code", "user", who, "machine", machine, "rules", added)
 	}
 	// Try it as a session there would: one tools/list through the shim,
 	// which the Studio records as this person's when it arrives.
@@ -603,7 +859,7 @@ func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMac
 		}
 	}
 	return map[string]any{"done": true, "changed": changed, "replaced": replaced != "", "machine": machine,
-		"tools": tools, "worked": why == "", "why": why}, nil
+		"tools": tools, "worked": why == "", "why": why, "allows": allows, "allowed": added, "allowWhy": allowWhy}, nil
 }
 
 // bridgeAttach is the live attach: POST /api/code/machines/{machine}/
@@ -644,10 +900,119 @@ func (m *Module) bridgeAttach() bridgeAttachFn {
 	}
 }
 
-// bridgeDecline is POST /api/mcp/bridge/prefs {machineId, add}: whether
-// the person wants the Studio's tools added on that machine. Not wanting
-// them there keeps the Studio from offering them again for it until they
-// choose them.
+// bridgeChoose keeps whether the person wants the Studio's tools on machine.
+func (m *Module) bridgeChoose(who, machine string, add bool) {
+	p := m.bridgePrefs().get(who, machine)
+	if p.Add != add || p.Declined == add {
+		p.Add, p.Declined, p.Held = add, !add, ""
+		m.bridgePrefs().set(who, machine, p)
+	}
+}
+
+// bridgeStartWait is the most a session's start waits for the Studio's
+// tools to be added on its machine first.
+const bridgeStartWait = 45 * time.Second
+
+// bridgeAtStart adds the Studio's tools to pw code on mach before a session
+// starts there, since pw code reads its servers as one starts. chose is the
+// person's choice with this start, nil for the one they made before: with
+// none, or where they said not to, nothing is done. Where the tools could
+// not be added, why says so, and the session starts without them. What will
+// not change by itself (another Studio's entry, pw signed in as someone
+// else) is kept, so the next start does not wait for the same answer.
+func (m *Module) bridgeAtStart(r *http.Request, mach bridgeMach, url string, chose *bool) (has bool, why string) {
+	who := userID(r)
+	if chose != nil {
+		m.bridgeChoose(who, mach.ID, *chose)
+	}
+	p := m.bridgePrefs().get(who, mach.ID)
+	switch {
+	case p.URL == url:
+		return true, ""
+	case !p.Add || p.Declined:
+		return false, ""
+	case p.Held != "":
+		return false, p.Held
+	}
+	if bridgeByHand(mach) != "" {
+		return false, ""
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), bridgeStartWait)
+	defer cancel()
+	// A request of its own: resolving the viewer writes to the request.
+	r = r.WithContext(ctx)
+	site, key, err := m.bridgeSite(r, mach)
+	if err != nil {
+		return false, apiMessage(err)
+	}
+	release, err := m.bridgeClaim(r)
+	if err != nil {
+		return false, apiMessage(err)
+	}
+	defer release()
+	out, err := m.bridgeInstall(r, site, key, mach, url, false)
+	var refused *apierr.Error
+	switch {
+	case errors.As(err, &refused) && refused.Status == http.StatusConflict:
+		p.Held = apiMessage(err)
+	case err != nil:
+		why = apiMessage(err)
+	case out["ask"] == true:
+		at, _ := out["current"].(string)
+		p.Held = "pw code there has a studio entry for " + at + ", which the Studio does not replace by itself."
+	case out["worked"] != true:
+		why, _ = out["why"].(string)
+	default:
+		p.URL = url
+	}
+	if p.Held == "" && p.URL != url {
+		m.A.Log.Warn("mcp setup: a session starts without the Studio's tools", "user", who, "machine", mach.Name, "why", why)
+		return false, firstLine(why, 300)
+	}
+	m.bridgePrefs().set(who, mach.ID, p)
+	return p.URL == url, firstLine(p.Held, 300)
+}
+
+// bridgeMachineSeen keeps that a machine's pw code has this Studio, when a
+// session that starts there reaches the tools through an entry that names
+// the machine (bridgePaste): how the Studio knows it of one it cannot open.
+func (m *Module) bridgeMachineSeen(r *http.Request) {
+	machine, who := r.URL.Query().Get("machine"), userID(r)
+	if who == "" || !pwcode.IsRouteID(machine) {
+		return
+	}
+	url, why := m.bridgeReach(r)
+	if why != "" {
+		return
+	}
+	prefs := m.bridgePrefs()
+	if p := prefs.get(who, machine); p.URL == url || p.URL == "" && prefs.count(who) >= bridgeMachinesMost {
+		return
+	}
+	prefs.set(who, machine, bridgePref{URL: url, Add: true})
+	// A session just started there from here is the one that reached them.
+	for _, c := range m.Conv.List() {
+		if l := c.PWCode; l != nil && l.Relay && l.Picked && !l.HasTools && l.Machine == machine && deref(c.Owner) == user(r).Username && m.bridgeJustMade(l) {
+			now := *l
+			now.HasTools, now.ToolsError = true, ""
+			m.Conv.SetPWCode(c.ID, &now)
+		}
+	}
+}
+
+// bridgeJustMade is whether l's session was started within the last minutes.
+func (m *Module) bridgeJustMade(l *conversations.PWCodeLink) bool {
+	at, err := time.Parse(time.RFC3339, l.CreatedAt)
+	return err == nil && time.Since(at) < 5*time.Minute
+}
+
+// bridgeMachinesMost is the most machines kept for one person.
+const bridgeMachinesMost = 500
+
+// bridgeDecline is POST /api/mcp/bridge/prefs {machineId, add | forget}:
+// whether the person wants the Studio's tools added on that machine. Not
+// wanting them there keeps the Studio from offering them again for it until
+// they choose them; forget is neither, for a machine they took them out of.
 func (m *Module) bridgeDecline(w http.ResponseWriter, r *http.Request) error {
 	if bridgeCrossSite(r) {
 		return pwErr(403, "Change this from this Studio's own pages.")
@@ -664,9 +1029,12 @@ func (m *Module) bridgeDecline(w http.ResponseWriter, r *http.Request) error {
 	if _, err := m.bridgeListed(r, id, ""); err != nil {
 		return err
 	}
-	p := m.bridgePrefs().get(userID(r), id)
-	p.Declined = !add
-	m.bridgePrefs().set(userID(r), id, p)
+	if forget, _ := rb.Get("forget").(bool); forget {
+		// The person takes them out themselves, where the Studio cannot.
+		m.bridgePrefs().set(userID(r), id, bridgePref{})
+		return reqbody.OK(w, reqbody.O("ok", true))
+	}
+	m.bridgeChoose(userID(r), id, add)
 	return reqbody.OK(w, reqbody.O("ok", true))
 }
 
@@ -691,11 +1059,13 @@ func (m *Module) bridgeMachinesRoute(w http.ResponseWriter, r *http.Request) err
 }
 
 // bridgePref is what the Studio keeps of one person's machine: the Studio
-// URL pw code there was last found or set up to reach, and whether they
-// said not to add the tools there.
+// URL pw code there was last found or set up to reach, whether they said to
+// add the tools there or not to, and what kept the Studio from adding them.
 type bridgePref struct {
 	URL      string `json:"url,omitempty"`
+	Add      bool   `json:"add,omitempty"`
 	Declined bool   `json:"declined,omitempty"`
+	Held     string `json:"held,omitempty"`
 	At       string `json:"at,omitempty"`
 }
 
@@ -731,6 +1101,13 @@ func (s *bridgePrefStore) get(user, machine string) bridgePref {
 	defer s.mu.Unlock()
 	s.load()
 	return s.all[user][machine]
+}
+
+func (s *bridgePrefStore) count(user string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	return len(s.all[user])
 }
 
 func (s *bridgePrefStore) set(user, machine string, p bridgePref) {

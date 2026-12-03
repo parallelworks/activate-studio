@@ -1,15 +1,19 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
@@ -21,7 +25,74 @@ func (c *Core) getSettings(w http.ResponseWriter, r *http.Request) error {
 	// deployment credential or the host's pw CLI login.
 	o.SetValue("deploymentCredential", c.a.Providers.GatewayConfigured(r))
 	o.SetValue("gufiLogFile", c.a.Providers.GufiLogInfo())
+	// Claude Code accounts as they stand for this person, and why they may
+	// not change the setting (its administrators do, where people sign in).
+	cc := jsonobj.New()
+	cc.SetValue("on", pwcode.ClaudeCodeOff(r.Context()) == "")
+	cc.SetValue("personal", c.a.Settings.PersonalInstall())
+	locked := c.SettingsLocked(r)
+	if locked != "" {
+		cc.SetValue("locked", locked)
+	}
+	o.SetValue("claudeCode", cc)
+	// Why the person may not change the Studio's settings; absent when
+	// they may.
+	if locked != "" {
+		o.SetValue("locked", locked)
+	}
+	// Whether the saved custom tools may run (settings.CustomToolsApproved).
+	o.SetValue("customToolsApproved", c.a.Settings.CustomToolsApproved(c.a.Settings.Effective()))
+	if c.a.Settings.CustomToolsOff() {
+		o.SetValue("customToolsOff", true)
+	}
+	// A configured icon that cannot be shown, and why (pageicons.go).
+	ctx, stop := context.WithTimeout(r.Context(), 3*time.Second)
+	defer stop()
+	o.SetValue("iconProblems", c.IconProblems(ctx, true))
 	return ok(w, o)
+}
+
+// SettingsAdminOnly is the refusal of a change to the Studio's settings to
+// a signed-in person who does not administer it.
+const SettingsAdminOnly = "On a Studio with sign-in, only its administrators change its settings."
+
+// SettingsLocked is why the person in r may not change the Studio's
+// settings, or "": on a Studio with sign-in they apply to everyone (and
+// custom tools run commands as the Studio's own account), so only its
+// administrators change them: the deployment's owner and STUDIO_ADMINS,
+// as for the main library.
+func (c *Core) SettingsLocked(r *http.Request) string {
+	if ok, _ := mainlib.Request(c.a, r); ok {
+		return ""
+	}
+	return SettingsAdminOnly
+}
+
+// savedMap is next as Settings.EffectiveOf takes it.
+func savedMap(next *jsonobj.Object) map[string]json.RawMessage {
+	m := map[string]json.RawMessage{}
+	for _, k := range next.Keys() {
+		m[k] = next.Get(k)
+	}
+	return m
+}
+
+// changedSettings is the settings whose effective value differs between a
+// and b, by their names in the API.
+func changedSettings(a, b settings.Effective) []string {
+	var am, bm map[string]json.RawMessage
+	ab, _ := json.Marshal(a)
+	bb, _ := json.Marshal(b)
+	json.Unmarshal(ab, &am)
+	json.Unmarshal(bb, &bm)
+	var out []string
+	keys, _ := jsonobj.Parse(ab)
+	for _, k := range keys.Keys() {
+		if string(am[k]) != string(bm[k]) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 var (
@@ -91,7 +162,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		set("kbLabel", orNil(jsval.Slice(str("kbLabel"), 60)))
 	}
 	if v, ok := in("sections"); ok {
-		if a, isArr := jsval.Array(v); isArr && len(a) > 0 {
+		// An empty list is the page's "every page", saved as such: unset falls
+		// back to a default list, which leaves pages out on a new install.
+		if a, isArr := jsval.Array(v); isArr {
 			out := []string{}
 			for i, e := range a {
 				if i == 20 {
@@ -235,8 +308,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("agentExecution", s)
 	}
-	if v, ok := in("voiceEnabled"); ok {
-		set("voiceEnabled", jsval.Truthy(v))
+	// voiceEnabled is no longer taken: voice is VOICE_ENABLED's alone.
+	if v, ok := in("extdbPreview"); ok {
+		set("extdbPreview", jsval.Truthy(v))
 	}
 	if _, ok := in("voiceUrl"); ok {
 		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceUrl")), "")
@@ -349,9 +423,17 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("ragTopK", n)
 	}
-	for _, f := range []string{"ragAdvertiseRagModel", "ragAdvertiseAgentModel", "chatSharedHistory", "ragEndpointAutoStart", "requirePersonalKey"} {
+	for _, f := range []string{"ragAdvertiseRagModel", "ragAdvertiseAgentModel", "ragEndpointAutoStart", "requirePersonalKey"} {
 		if v, ok := in(f); ok {
 			set(f, jsval.Truthy(v))
+		}
+	}
+	// The form sends back what it shows: only a change of it is a choice,
+	// so a save of other settings does not pin the default.
+	if v, ok := in("chatSharedHistory"); ok {
+		if on := jsval.Truthy(v); on != c.a.Settings.Effective().ChatSharedHistory {
+			set("chatSharedHistory", on)
+			set(settings.SharedHistoryChosenKey, true)
 		}
 	}
 	if _, ok := in("bannerText"); ok {
@@ -401,6 +483,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set(f.key, raw)
 	}
+	if _, ok := in("mainLibraryAdders"); ok {
+		v := jsval.Trim(str("mainLibraryAdders"))
+		if !slices.Contains(settings.MainLibraryAdderModes, v) {
+			return bad("mainLibraryAdders must be everyone or admins")
+		}
+		set("mainLibraryAdders", v)
+	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))
 		if !slices.Contains(settings.ChatEngines, v) {
@@ -410,6 +499,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if _, ok := in("pwcodeModel"); ok {
 		set("pwcodeModel", orNil(jsval.Slice(jsval.Trim(str("pwcodeModel")), 120)))
+	}
+	if _, ok := in("claudeCodeAccounts"); ok {
+		v := jsval.Trim(str("claudeCodeAccounts"))
+		if !slices.Contains(settings.ClaudeCodeModes, v) {
+			return bad("claudeCodeAccounts must be auto, on or off")
+		}
+		set("claudeCodeAccounts", v)
 	}
 	if _, ok := in("pwcodePermissionMode"); ok {
 		v := jsval.Trim(str("pwcodePermissionMode"))
@@ -442,6 +538,36 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		n := slugRe.ReplaceAllString(strings.ToLower(str("ragEndpointName")), "-")
 		set("ragEndpointName", orNil(jsval.Slice(edgeDash.ReplaceAllString(n, ""), 40)))
 	}
+	// Every setting applies to the whole Studio. The forms send back what
+	// they show, so a value as it already stands is no change; any change
+	// is its administrators', and none of the request is saved otherwise.
+	after := c.a.Settings.EffectiveOf(savedMap(next))
+	if why := c.SettingsLocked(r); why != "" {
+		if changed := changedSettings(c.a.Settings.Effective(), after); len(changed) > 0 {
+			return apierr.New(http.StatusForbidden, "%s Not saved: %s.", why, strings.Join(changed, ", "))
+		}
+		o := jsonobj.New()
+		o.SetValue("effective", c.a.Settings.Effective())
+		o.SetValue("saved", c.a.Settings.SavedObject())
+		return ok(w, o)
+	}
+	// With STUDIO_CUSTOM_TOOLS=0 the saved custom tools are kept as they
+	// are: none is added or changed, and a save, by someone Settings does
+	// not show them to, approves none.
+	off := c.a.Settings.CustomToolsOff()
+	if off && !sameRaws(c.a.Settings.Effective().CustomTools, after.CustomTools) {
+		return apierr.New(http.StatusForbidden, "%s", CustomToolsOff)
+	}
+	// Custom tools run as they were last saved here, by an administrator
+	// (settings.CustomToolsApproved). With them off, the approval stays
+	// as it was.
+	switch {
+	case off:
+	case c.a.Cfg.AuthEnabled() && len(after.CustomTools) > 0:
+		next.SetValue(settings.CustomToolsApprovedKey, settings.CustomToolsDigest(after.CustomTools))
+	default:
+		next.Delete(settings.CustomToolsApprovedKey)
+	}
 	if err := c.a.Settings.WriteObject(next); err != nil {
 		return err
 	}
@@ -453,6 +579,16 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	o.SetValue("effective", c.a.Settings.Effective())
 	o.SetValue("saved", next)
 	return ok(w, o)
+}
+
+// CustomToolsOff is the refusal of a change to custom tools where
+// STUDIO_CUSTOM_TOOLS=0.
+const CustomToolsOff = "Custom tools are off on this Studio (STUDIO_CUSTOM_TOOLS=0): the saved ones are kept, and none can be added or changed."
+
+// sameRaws is whether two lists of JSON values are the same, ignoring
+// spacing.
+func sameRaws(a, b []json.RawMessage) bool {
+	return settings.CustomToolsDigest(a) == settings.CustomToolsDigest(b)
 }
 
 func isStringValue(v json.RawMessage) bool { _, ok := jsonobj.String(v); return ok }

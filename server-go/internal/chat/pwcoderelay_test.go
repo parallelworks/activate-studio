@@ -79,7 +79,7 @@ func TestContinueASessionOnAnotherMachineThroughTheRelay(t *testing.T) {
 	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/"+id+"/approvals/ap1", `{"allowed":true}`); code != 200 {
 		t.Errorf("approve: %d", code)
 	}
-	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/"+id+"/approvals/ap2", `{"kind":"ask","answers":[{"question":"Which mesh?","picked":["Fine"]},{"question":"Why?","text":"accuracy"}]}`); code != 200 {
+	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/"+id+"/approvals/ap2", `{"kind":"ask","answers":[{"question":"Which mesh?","picked":["Fine"],"notes":" only near the inlet "},{"question":"Why?","text":"accuracy"},{"question":"Anything else?","notes":"no pick"}]}`); code != 200 {
 		t.Errorf("ask: %d", code)
 	}
 	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/"+id+"/approvals/ap3", `{"kind":"plan","allowed":false,"message":"split step 2"}`); code != 200 {
@@ -94,7 +94,7 @@ func TestContinueASessionOnAnotherMachineThroughTheRelay(t *testing.T) {
 	}
 	want := []string{
 		`ap1 {"allowed":true}`,
-		`ap2 {"answers":[{"question":"Which mesh?","picked":["Fine"]},{"question":"Why?","picked":[],"text":"accuracy"}]}`,
+		`ap2 {"answers":[{"question":"Which mesh?","picked":["Fine"],"notes":"only near the inlet"},{"question":"Why?","picked":[],"text":"accuracy"},{"question":"Anything else?","picked":[]}]}`,
 		`ap3 {"allowed":false,"feedback":"split step 2"}`,
 		`ap5 {"allowed":true,"mode":"accept-edits"}`,
 		`ap6 {"allowed":true,"mode":"accept-edits"}`,
@@ -161,6 +161,23 @@ func TestTheRelayIsNeverTheStudiosAccount(t *testing.T) {
 	}
 }
 
+// Where the Code page lists this computer's own sessions, with no platform,
+// nothing is relayed, whatever credential the Studio holds.
+func TestNothingIsRelayedWithNoPlatform(t *testing.T) {
+	m, _, plat, _ := relayModule(t, &fakePW{}, &fakePW{})
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if why := m.relayUnavailable(r); why != "" {
+		t.Fatalf("with a platform: %q", why)
+	}
+	m.A.Providers.LocalCode = func(*http.Request) bool { return true }
+	if why := m.relayUnavailable(r); !strings.Contains(why, "not connected to an ACTIVATE platform") {
+		t.Errorf("why: %q", why)
+	}
+	if len(plat.relayed) != 0 {
+		t.Errorf("relayed %v", plat.relayed)
+	}
+}
+
 func TestARelayedChatIsOnlyItsOwners(t *testing.T) {
 	local, remote := &fakePW{}, &fakePW{}
 	m, _, plat, _ := relayModule(t, local, remote)
@@ -207,10 +224,10 @@ func TestARelayedChatIsOnlyItsOwners(t *testing.T) {
 		shared = on
 		direct2(id, http.StatusNotFound)
 		message(id, http.StatusNotFound)
-		if _, err := m.Convs.FindVisible(id, "bob"); err == nil {
+		if _, err := m.Convs.FindVisible(id, conversations.Who{Username: "bob"}); err == nil {
 			t.Errorf("bob sees the relayed chat (shared %v)", on)
 		}
-		if _, err := m.Convs.FindVisible(id, "ada"); err != nil {
+		if _, err := m.Convs.FindVisible(id, conversations.Who{Username: "ada"}); err != nil {
 			t.Errorf("ada does not see her relayed chat: %v", err)
 		}
 	}
@@ -225,10 +242,10 @@ func TestARelayedChatIsOnlyItsOwners(t *testing.T) {
 		t.Errorf("bob reached ada's chats or session: %d messages, %v, %d calls", n, plat.relayed, remote.calls)
 	}
 	// The question before continuing says so, where people sign in.
-	if q := relayConfirm("other-box", "", "idle", "", true); !strings.Contains(q, "Only you can see the chat in this Studio, even where chats are shared") {
+	if q := relayConfirm("other-box", "", "idle", "", true, false); !strings.Contains(q, "Only you can see the chat in this Studio, even where chats are shared") {
 		t.Errorf("confirm: %s", q)
 	}
-	if q := relayConfirm("other-box", "", "idle", "", false); strings.Contains(q, "Only you") {
+	if q := relayConfirm("other-box", "", "idle", "", false, false); strings.Contains(q, "Only you") {
 		t.Errorf("confirm without sign-in: %s", q)
 	}
 }

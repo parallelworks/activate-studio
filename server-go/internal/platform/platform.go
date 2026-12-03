@@ -15,6 +15,7 @@ package platform
 
 import (
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -41,6 +42,10 @@ type Options struct {
 
 // Platform is one process's platform state.
 type Platform struct {
+	// accessHooks are told when the Studio's own access changes.
+	accessMu    sync.Mutex
+	accessHooks []func()
+
 	indexBase, kbRoot string
 	lookup            func(string) (string, bool)
 	log               *slog.Logger
@@ -50,6 +55,18 @@ type Platform struct {
 	// SignInKey is the access token of a person's own sign-in made through
 	// the Studio, "" for none (internal/personal sets it).
 	SignInKey func(owner string) string
+	// SignInStopped is why a person's kept sign-in stopped working, ""
+	// while it works or with none (internal/personal).
+	SignInStopped func(owner string) string
+	// OwnKeys is the person's ACTIVATE key and their own model endpoint as
+	// the Studio's key store holds them (owner is SingleOwner with sign-in
+	// off), each nil when absent; set by the chat track, where the keys are
+	// kept, so the viewer and every route read the same two.
+	OwnKeys func(r *http.Request, owner string) (key, endpoint *Cred)
+	// ClearOwnKey removes the one owner's stored ACTIVATE key where the Go
+	// server keeps the keys: only that key when an endpoint is kept beside
+	// it, else what is stored. Nil leaves it to Node (AccessChanged).
+	ClearOwnKey func(owner string)
 
 	// startupContext is PW_CONTEXT as the server started with it, which
 	// following the CLI restores.

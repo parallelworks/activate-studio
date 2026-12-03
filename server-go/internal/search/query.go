@@ -67,7 +67,16 @@ type QueryCommand struct {
 }
 
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
+	if ext := ExternalPattern(); ext != nil {
+		switch {
+		case l.ExtText:
+			p.ExtText, p.External = true, *ext
+		case l.Caps.ExtText && l.Caps.FullText:
+			// Text in its shards and the Studio's words in some folders.
+			p.ExtMixed, p.External = true, *ext
+		}
+	}
 	if l.Remote() {
 		t, err := e.Target(l.IndexRoot)
 		if err != nil {
@@ -272,6 +281,12 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Library, plan gufi.Plan) (QueryResult, error) {
 	t0 := time.Now()
 	so, se, err := e.run(ctx, l, plan.Args(), plan.Subtree)
+	if len(plan.Stages.C) > 0 && ((err != nil && unknownOptionRe.MatchString(err.Error())) || unknownOptionRe.MatchString(se)) {
+		// A GUFI without --internal-copy, which prints its usage on stdout
+		// and the option on stderr: the shards' text alone.
+		plan.Stages.C = nil
+		so, se, err = e.run(ctx, l, plan.Args(), plan.Subtree)
+	}
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -285,7 +300,11 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 }
 
 func readsWords(plan gufi.Plan) bool {
-	for _, s := range []string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G} {
+	stmts := append([]string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G}, plan.Stages.X...)
+	for _, c := range plan.Stages.C {
+		stmts = append(stmts, c[1])
+	}
+	for _, s := range stmts {
 		if wordsRe.MatchString(s) {
 			return true
 		}

@@ -1,3 +1,5 @@
+import { OWN_REQUEST } from './ownRequest'
+import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
 import type { GridSheetData } from './components/SheetGrid'
@@ -24,9 +26,16 @@ export interface PublicLibrary {
    *  for a signed-in person on a shared Studio, where only its
    *  administrators change it (labels included). */
   readOnlyWhy?: string
+  /** The viewer may add new files and folders, though the library is
+   *  otherwise read only for them (readOnlyWhy says why): the main library
+   *  on a shared Studio, where Settings lets everyone who signs in add to
+   *  it. Nothing there is replaced. */
+  addOnly?: boolean
   pinned: boolean
   source: boolean
-  caps: { index: boolean; fullText: boolean; vectors: boolean }
+  /** vectors is the Studio's own (gvec); extVectors, vectors in GUFI's
+   *  external databases (ext_vectors), which search by meaning reads too. */
+  caps: { index: boolean; fullText: boolean; vectors: boolean; extVectors?: boolean }
   /** The cluster a user's own library lives on. */
   site?: string | null
   /** The cluster a library in a folder on the Studio's own server is on,
@@ -45,6 +54,8 @@ export interface PublicLibrary {
   space?: boolean
   /** A library the viewer built on one of their systems, written as them. */
   mine?: boolean
+  /** One whose folder the viewer owns, so they can share it. */
+  own?: boolean
   /** Where it is, whose account reads it, whether the viewer may write in
    *  it, and whether its index was built or connected. */
   access?: LibraryAccess
@@ -52,13 +63,23 @@ export interface PublicLibrary {
   sharedFrom?: string
   /** A bucket library: its files are objects read one at a time. */
   fromBucket?: boolean
+  /** Its name when nobody has named it, which clearing a name brings back. */
+  defaultLabel?: string
+  /** The name everyone else sees it by, where the viewer's own name hides it. */
+  ownerLabel?: string
+  /** Who sees a name the viewer gives it: everyone who sees the library, the
+   *  people it is shared with as well, or the viewer alone. */
+  nameSeenBy?: 'everyone' | 'shared' | 'you'
+  /** The name it is shown by once the viewer's name for it is cleared. */
+  nameBase?: string
 }
 /** How much of a library search by meaning covers; follows the depth. */
-export type MeaningLevel = 'off' | 'documents' | 'full'
+export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
 /** How deep a library is indexed, each stop adding to the one before:
  *  names; the words inside files; text in images and scans (OCR); search by
- *  meaning over documents; and over every file with text. */
-export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full'
+ *  meaning over documents; over every file with text; and over every
+ *  passage of every file with text. */
+export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full' | 'meaning-whole'
 /** Settings' listing adds where each library points. */
 export interface SettingsLibrary extends PublicLibrary {
   indexRoot: string
@@ -72,15 +93,25 @@ export interface SettingsLibrary extends PublicLibrary {
   }
   /** A copy library: a folder in a Transfers location that Studio copies here and keeps in step. */
   copyOf?: LibraryCopyOf | null
-  /** A bucket library: an rclone remote's folder indexed from its listing. */
+  /** A bucket library: an ACTIVATE bucket, or an rclone remote's folder, indexed from its listing. */
   bucket?: LibraryBucket | null
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */
 export interface LibraryBucket {
-  /** The Transfers location id (rclone:<remote>), and the bucket and prefix in it. */
+  /** The ACTIVATE bucket's URI (pw://<namespace>/<bucket>) and the folder in
+   *  it, or the Transfers location id (rclone:<remote>) and the bucket and
+   *  prefix in it. */
   location: string; path: string
   label?: string
+  /** An ACTIVATE bucket's cloud and region, and another address its store is
+   *  asked at. */
+  csp?: string; region?: string; endpoint?: string
+  /** How an ACTIVATE bucket was last read: the store itself ('direct') or
+   *  through the pw CLI ('pw'), and why not the store. */
+  route?: string; routeWhy?: string
+  /** A listing waits for its owner, whose sign-in the Studio does not keep. */
+  waits?: boolean
   /** Minutes between listings; 0 only when asked. */
   every: number
   listedAt: string | null
@@ -156,9 +187,30 @@ export function textCost(e: BucketTextEstimate): { money: string; time: string }
     : `At ${ASSUMED_TEXT_RATE / 1e6} MB a second it takes about ${span}; the first pass measures the real rate, which depends on the link to the store.`
   return { money, time }
 }
+/** One of the viewer's ACTIVATE buckets (GET /api/libraries/buckets). */
+export interface PwBucket {
+  uri: string; name: string; namespace: string; label: string
+  /** aws, google, azure or oracle. */
+  csp: string
+  region: string
+  ready: boolean
+  /** Why it cannot be read here; absent when it can be tried. */
+  why?: string
+}
+const CLOUD: Record<string, string> = { aws: 'AWS', google: 'Google Cloud', azure: 'Azure', oracle: 'Oracle Cloud' }
+/** A bucket's endpoint as a choice: the store's own, those the administrator
+ *  lists, and the one it has when that is listed no more. */
+export const endpointItems = (listed: string[], now: string) =>
+  [{ value: '', label: 'The store\'s own' }, ...[...new Set([...listed, ...(now ? [now] : [])])].map(e => ({ value: e, label: e.replace(/^https:\/\//, '') }))]
+
+/** Where an ACTIVATE bucket is kept, in words. */
+export const pwBucketPlace = (b: Pick<PwBucket, 'csp' | 'region'>): string => [CLOUD[b.csp] ?? b.csp, b.region].filter(Boolean).join(' ')
+/** What is in a folder of one of them. */
+export interface PwBucketFolder { path: string; parent: string | null; dirs: string[]; objects: number; more: boolean }
 /** What one listing of a bucket library costs, in words: the requests it
- *  takes, priced at AWS's rate where rclone names AWS as the provider. */
-export function listingCost(b: Pick<LibraryBucket, 'requests' | 'provider' | 'every'>): string {
+ *  takes, priced at AWS's rate where AWS is the provider. */
+export function listingCost(b: Pick<LibraryBucket, 'requests' | 'provider' | 'every' | 'route'>): string {
+  if (b.route === 'pw') return `${b.requests.toLocaleString()} ${b.requests === 1 ? 'run' : 'runs'} of pw buckets a listing, each at least one list request`
   const reqs = `${b.requests.toLocaleString()} list ${b.requests === 1 ? 'request' : 'requests'}`
   if (b.provider === 'AWS') {
     const each = b.requests / 1000 * S3_LIST_PER_1000
@@ -172,7 +224,7 @@ export function listingCost(b: Pick<LibraryBucket, 'requests' | 'provider' | 'ev
 }
 /** Where a bucket library's listing comes from, in words. */
 export function bucketWhere(b: Pick<LibraryBucket, 'location' | 'path' | 'label'>): string {
-  return `${b.label || b.location.replace(/^rclone:/, '')}${b.path ? `, ${b.path}` : ''}`
+  return `${b.label || b.location.replace(/^rclone:|^pw:\/\//, '')}${b.path ? `, ${b.path}` : ''}`
 }
 /** Where a copy library's files come from, how often Studio looks, and
  *  what the last look found (POST /api/libraries/copy). */
@@ -207,7 +259,13 @@ export interface ReadThroughInput { destination: string; sshOptions?: string; ro
 export interface BuildProgress { phase: string; done: number; total: number; current: string | null }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
-export interface PwSystem { name: string; label: string; status: string; running: boolean; type: string | null }
+export interface PwSystem {
+  name: string; label: string; status: string; running: boolean; type: string | null
+  /** Whose it is, where the platform says. */
+  owner?: string
+  /** What picks its icon (code/machineIcon.ts), where the platform says. */
+  imageUrl?: string; csp?: string; schedulerType?: string; os?: string
+}
 export interface PwSystems { usable: boolean; why: string | null; systems: PwSystem[]; error: string | null }
 
 export interface UserLibrary {
@@ -218,6 +276,11 @@ export interface UserLibrary {
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
+  /** The machine it is on as the Studio names it everywhere: over ssh the
+   *  user@host ssh reaches, so a host, user@host or an ssh config alias for
+   *  one account on one host are one machine; else its site. Matches the
+   *  library list's site for the same library. */
+  machine?: string
   port?: number | null
   /** Over ssh: the options its ssh runs with, as typed, and the jump host they name. */
   sshOptions?: string | null
@@ -254,6 +317,16 @@ export interface UserLibrary {
   /** Built by the Studio on one of the viewer's systems, so read and
    *  written as them in the Library. */
   mine?: boolean
+  /** One whose folder the viewer owns, so they can share it. */
+  own?: { account: string; acl: boolean; fs: string } | null
+  /** Why the Library does not write in its folder: another account could
+   *  change where a write goes, and the Studio's write helper, which nobody
+   *  can send elsewhere, cannot run there. */
+  readOnlyWhy?: string | null
+  /** Who else can change what is in a folder the Library writes in. */
+  othersWrite?: string | null
+  /** Added with a share that could not be set: why. */
+  shareError?: string
   access?: LibraryAccess
   /** A folder another account shared with the viewer. */
   shared?: { from: string; access: 'read' | 'write'; share: string } | null
@@ -286,10 +359,40 @@ export interface SpaceStatus {
 }
 /** The space check: its steps, the folder, and what it would create. */
 export interface SpaceCheck {
-  ok: boolean; steps: { name: string; ok: boolean; detail: string; warn?: boolean }[]
+  ok: boolean; steps: { name: string; ok: boolean; detail: string; warn?: boolean; short?: string }[]
   sourceRoot: string; create: string[]; account: string; acl: boolean; fs: string
+  /** The viewer owns the folder, or will once it is made. */
+  owned?: boolean
+  /** Who else can change what is in it; null where nobody can. */
+  othersWrite?: string | null
+  /** Why the Library would not write in it; null where it would. */
+  readOnly?: string | null
+  /** Whether the viewer can share it, and why not. */
+  canShare?: boolean; shareWhy?: string | null
+  /** Why it cannot be My library; null where it can. */
+  myLibraryWhy?: string | null
+  /** The viewer's account can write in the folder itself. */
+  writable?: boolean
+  /** What search by meaning needs there: about how many megabytes the first
+   *  build sends, or why there is none; neither where it is there. */
+  embedMB?: number; embedWhy?: string
 }
+/** What a folder holds, as far as was looked (`partial`: at least this). */
+export interface FolderCount { files: number; bytes: number; kinds: { name: string; files: number }[]; partial?: boolean }
+/** A folder to index on one of the viewer's systems. */
+export interface SpaceAsk { sourceRoot: string; cluster?: string; destination?: string; sshOptions?: string; indexRoot?: string; gufiBin?: string }
 /** A folder of a space shared with an account, a group or every account. */
+/** A cluster's people and groups to share with (GET
+ *  /api/user-libraries/share-names). Partial is a list the cluster gave
+ *  only part of, or none of, with why; a typed name still goes. */
+export interface ShareNames {
+  cluster: string
+  users: { name: string; full?: string }[]
+  groups: { name: string; mine?: boolean }[]
+  partial: boolean
+  why?: string
+}
+
 export interface FolderShare {
   id: string; from: string; space: string; path: string; label: string; folder: string
   kind: 'user' | 'group' | 'everyone'; name: string; access: 'read' | 'write'; createdAt: string
@@ -301,17 +404,26 @@ export interface FolderShare {
 }
 /** The viewer's pw CLI sign-in on a Studio several people use. */
 export interface PlatformSignIn {
-  state: 'none' | 'starting' | 'waiting' | 'signed-in' | 'failed'
+  /** expired: kept, but it stopped working (renewing it failed, or the
+   *  platform refused its token); message says why, and the person signs in again. */
+  state: 'none' | 'starting' | 'waiting' | 'signed-in' | 'expired' | 'failed'
   host?: string; url?: string; code?: string; account?: string; signedInAt?: string; message?: string; startedAt?: string
 }
 
 async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
-  const res = await fetch(url, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw Object.assign(new Error((data as { error?: string }).error ?? `${url}: ${res.status}`), { status: res.status })
   return data as T
+}
+
+/** A text file as a save left it. */
+export interface TextSaved {
+  path: string; version: string; size: number
+  /** Its library updates its own index after the change. */
+  reindexing?: boolean
 }
 
 let warmedAt = 0
@@ -405,6 +517,13 @@ export function splitLibraryPath(p: string): { id: string; rel: string } | null 
 export function libraryOf(p: string): string {
   return current === ALL ? splitLibraryPath(p)?.id ?? ALL : current
 }
+/** A path on screen as its library and the path there. */
+export function itemOf(p: string): { library: string; path: string } {
+  const clean = p.replace(/^\/+/, '')
+  if (current !== ALL) return { library: current, path: clean }
+  const t = splitLibraryPath(clean)
+  return { library: t?.id ?? ALL, path: t?.rel ?? '' }
+}
 // Routes that take All mode's prefixed paths themselves, when read (GET).
 // Every other request addresses one library, so in All mode a request on a
 // path goes to that path's library, which is what keeps files viewable and
@@ -494,6 +613,16 @@ export interface FileContent {
   content: string | null
   source: 'raw' | 'extracted' | 'none'
   format?: 'markdown' | 'text'
+  /** Why the Indexed text is not the file's as it is, when the index is
+   *  the reason: indexing now, the file is newer than the index (shown
+   *  with no text, or above the older text), or no index yet. A library
+   *  on another system says when its last pass was (indexedAt, ISO); one
+   *  on this computer how often its background sync runs (seconds, 0 when
+   *  paused) and what indexes the change at once. */
+  index?: { state: 'indexing' }
+    | { state: 'newer'; indexedAt: string }
+    | { state: 'newer'; syncEvery: number; catchUp: 'sync' | 'rebuild' }
+    | { state: 'unindexed'; catchUp: 'sync' | 'rebuild' }
 }
 
 /** A search's scope and refined fields (refine.ts on the server). */
@@ -593,7 +722,7 @@ export interface IndexSettingsInfo {
 export type WorkbookSheet = GridSheetData & { sheets: { name: string; hidden?: boolean }[]; index: number }
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(withLibrary(url), signal ? { signal } : undefined)
+  const res = await fetch(withLibrary(url), { headers: OWN_REQUEST, ...(signal ? { signal } : {}) })
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
@@ -606,7 +735,7 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 async function postJson<T>(url: string, body: unknown, routed = false): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
     body: JSON.stringify(body && typeof body === 'object' && !routed ? withLib(body as object) : body),
   })
   const data = await res.json().catch(() => ({}))
@@ -614,10 +743,62 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
   return data as T
 }
 
+/** A request of an upload that failed: `status` is 0 when it got no answer. */
+export class UploadError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
+/** How long a part may go with nothing sent and no answer. A part that has
+ *  been sent waits for the library's host to write it. */
+const PART_STALL_MS = 180_000
+
+/** Waits before a failed file is asked to be removed again. */
+const DROP_WAITS = [5_000, 10_000, 30_000, ...Array<number>(28).fill(60_000)]
+
+async function uploadCall<T>(url: string, init: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(url, init)
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e
+    throw new UploadError('connection failed', 0)
+  }
+  return uploadAnswer<T>(res.status, await res.text().catch(() => ''))
+}
+
+/** What an upload's request answered. A part that took long to write began
+ *  its answer before it was done, so its body says if that failed; and a page
+ *  in place of the answer is a sign-in or a proxy's error. */
+export function uploadAnswer<T>(status: number, text: string): T {
+  let data: any = null
+  try { data = JSON.parse(text) } catch { /* not the Studio's answer, or cut short */ }
+  const ok = status >= 200 && status < 300
+  if (ok && data && data.error === undefined) return data as T
+  throw new UploadError(data?.error ?? `upload: ${status}`, ok ? data?.status ?? 502 : status)
+}
+
+/** Where an upload into dir goes: the query its requests carry, the paths it
+ *  answers with as the tree shows them, and its index pass. Taken when the
+ *  person adds the files, so a library chosen while they go up changes nothing. */
+export interface UploadTarget { query: string; back: (path: string) => string; index: { path: string; library?: string } }
+
 export const api = {
+  uploadTarget: (dir: string): UploadTarget => {
+    const url = withLibrary(`/api/kb/upload?dir=${encodeURIComponent(dir)}`)
+    const t = current === ALL ? splitLibraryPath(dir) : null
+    const id = t?.id ?? current
+    return { query: url.slice(url.indexOf('?')), back: prefixFor(dir), index: { path: t?.rel ?? dir, ...(id === PRIMARY ? {} : { library: id }) } }
+  },
   tree: (path: string, hidden = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
   file: (path: string) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`),
   downloadUrl: (path: string) => withLibrary(`/api/kb/download?path=${encodeURIComponent(path)}`),
+  /** Lists several picked items for one download (POST
+   *  /api/kb/download-items); the answer is read by libraryDownload.ts. */
+  listDownload: (paths: string[]) => fetch('/api/kb/download-items', {
+    method: 'POST',
+    headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
+    body: JSON.stringify(withLib({ paths })),
+  }),
   rawUrl: (path: string, version?: number) => withLibrary(`/api/kb/raw?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ''}`),
   pdfUrl: (path: string) => withLibrary(`/api/kb/pdf?path=${encodeURIComponent(path)}`),
   deleteFiles: async (paths: string[]) => {
@@ -659,6 +840,19 @@ export const api = {
     return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[] }>(`/api/search?${params}`, opts.signal)
   },
   health: () => getJson<{ ok: boolean; gufi: boolean }>(`/healthz`),
+  /** A text file's whole text, to edit, with its version. */
+  textFile: (path: string) => getJson<{ path: string; content: string; version: string; size: number }>(`/api/kb/text?path=${encodeURIComponent(path)}`),
+  /** Writes a text file over the version named, or makes a new one (NO_BASE).
+   *  Refused with a TextConflict rather than written over something else. */
+  saveText: async (path: string, text: string, base: string): Promise<TextSaved> => {
+    const res = await fetch(withLibrary(`/api/kb/text?path=${encodeURIComponent(path)}&base=${base}`, 'PUT'), {
+      method: 'PUT', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text,
+    })
+    const d = await res.json().catch(() => ({})) as Partial<TextSaved> & { error?: string; conflict?: 'changed' | 'missing' | 'exists' }
+    if (res.status === 409 && d.conflict) throw new TextConflict(d.conflict, d.error ?? 'the file was not saved', d.version)
+    if (!res.ok || typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
+    return { ...(d as TextSaved), path: prefixFor(path)(d.path) }
+  },
   mkdir: async (path: string) => {
     const r = await postJson<{ created: string }>(`/api/kb/mkdir`, { path })
     return { ...r, created: prefixFor(path)(r.created) }
@@ -686,14 +880,15 @@ export const api = {
   uploadFiles: async (
     files: (File | { file: File; rel: string })[],
     dir: string,
-    opts: { deferIndex?: boolean; onBytes?: (sent: number) => void; signal?: AbortSignal } = {},
+    opts: { deferIndex?: boolean; onBytes?: (sent: number) => void; signal?: AbortSignal; to?: UploadTarget } = {},
   ) => {
+    const { query, back } = opts.to ?? api.uploadTarget(dir)
     // Where each file goes is said apart from the file: a part's filename
     // reaches the server as a bare name, whatever folders it was sent with.
     const form = new FormData()
     form.append('paths', JSON.stringify(files.map(f => (f instanceof File ? f.name : f.rel))))
     for (const f of files) form.append('file', f instanceof File ? f : f.file)
-    const url = withLibrary(`/api/kb/upload?dir=${encodeURIComponent(dir)}${opts.deferIndex ? '&index=0' : ''}`)
+    const url = `/api/kb/upload${query}${opts.deferIndex ? '&index=0' : ''}`
     // XHR rather than fetch: only XHR reports how much of the body has gone
     // out, which is what makes a large upload legible while it runs.
     return await new Promise<UploadResult>((resolve, reject) => {
@@ -711,7 +906,7 @@ export const api = {
         let data: any = {}
         try { data = JSON.parse(xhr.responseText) } catch { /* non-JSON error body */ }
         if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(data.error ?? `upload: ${xhr.status}`))
-        resolve({ ...data, saved: (Array.isArray(data.saved) ? data.saved : []).map(prefixFor(dir)) } as UploadResult)
+        resolve({ ...data, saved: (Array.isArray(data.saved) ? data.saved : []).map(back) } as UploadResult)
       }
       xhr.onerror = () => reject(new Error('upload: connection failed'))
       xhr.ontimeout = () => reject(new Error('upload: timed out'))
@@ -719,21 +914,71 @@ export const api = {
     })
   },
 
+  /** Begins a large file, which goes up in parts of `part` bytes. */
+  startParts: (rel: string, size: number, to: UploadTarget, signal?: AbortSignal) =>
+    uploadCall<{ id: string; part: number; parts: number; path: string }>(`/api/kb/upload-parts${to.query}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: rel, size }), signal,
+    }),
+  /** One part of a large file, as the body itself. Ends with an error when
+   *  nothing has moved for a while, so it can be sent again. */
+  sendPart: (id: string, n: number, body: Blob, opts: { onBytes?: (sent: number) => void; signal?: AbortSignal } = {}) =>
+    new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      let stalled: ReturnType<typeof setTimeout> | undefined
+      const alive = () => {
+        clearTimeout(stalled)
+        stalled = setTimeout(() => { reject(new UploadError('nothing was sent for a while', 0)); xhr.abort() }, PART_STALL_MS)
+      }
+      const cancel = () => xhr.abort()
+      if (opts.signal?.aborted) return reject(new DOMException('cancelled', 'AbortError'))
+      opts.signal?.addEventListener('abort', cancel, { once: true })
+      xhr.onloadend = () => { clearTimeout(stalled); opts.signal?.removeEventListener('abort', cancel) }
+      xhr.onabort = () => reject(new DOMException('cancelled', 'AbortError'))
+      xhr.upload.onprogress = e => { alive(); opts.onBytes?.(e.loaded) }
+      xhr.onprogress = alive
+      xhr.onload = () => {
+        try { uploadAnswer(xhr.status, xhr.responseText); resolve() } catch (e) { reject(e as Error) }
+      }
+      xhr.onerror = () => reject(new UploadError('connection failed', 0))
+      xhr.open('PUT', `/api/kb/upload-parts/${id}/${n}`)
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+      alive()
+      xhr.send(body)
+    }),
+  /** One part of a file the desktop window listed, which the window sends. */
+  sendListedPart: (id: string, n: number, linked: string, offset: number, length: number, signal?: AbortSignal) =>
+    uploadCall<unknown>('/__shell/dropped-part', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: JSON.stringify({ upload: id, part: n, file: linked, offset, length }),
+    }),
+  finishParts: async (id: string, to: UploadTarget, signal?: AbortSignal) => {
+    const data = await uploadCall<UploadResult>(`/api/kb/upload-parts/${id}/finish`, { method: 'POST', signal })
+    return { ...data, saved: (Array.isArray(data.saved) ? data.saved : []).map(to.back) }
+  },
+  /** Removes what a large file that failed or was cancelled had sent. Goes
+   *  out even as the page closes, and again while nothing answers: what cut
+   *  the file off may cut this off too. The server does it after 30 minutes. */
+  dropParts: (id: string, waits: number[] = DROP_WAITS): Promise<void> =>
+    fetch(`/api/kb/upload-parts/${id}`, { method: 'DELETE', keepalive: true }).then(r => r.status < 500, () => false).then(ok => {
+      const [wait, ...rest] = waits
+      if (!ok && wait !== undefined) setTimeout(() => { void api.dropParts(id, rest) }, wait)
+    }),
+
   /** Files the desktop window listed: the window streams them from disk to
    *  the same upload, and this answers with what the upload answered. */
-  sendListed: async (files: { rel: string; linked?: string }[], dir: string, signal?: AbortSignal) => {
+  sendListed: async (files: { rel: string; linked?: string }[], dir: string, signal?: AbortSignal, to: UploadTarget = api.uploadTarget(dir)) => {
     const res = await fetch('/__shell/dropped-send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
-        target: withLibrary(`/api/kb/upload?dir=${encodeURIComponent(dir)}&index=0`),
+        target: `/api/kb/upload${to.query}&index=0`,
         files: files.map(f => ({ id: f.linked, rel: f.rel })),
       }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? `upload: ${res.status}`)
-    return { ...data, saved: (Array.isArray(data.saved) ? data.saved : []).map(prefixFor(dir)) } as UploadResult
+    return { ...data, saved: (Array.isArray(data.saved) ? data.saved : []).map(to.back) } as UploadResult
   },
 
   dirs: () => getJson<{ dirs: string[] }>('/api/kb/dirs'),
@@ -786,6 +1031,10 @@ export const api = {
   },
   revealIndexLog: () => postJson<{ opened: string }>('/api/index/log/reveal', {}),
   indexSettings: () => getJson<IndexSettingsInfo>('/api/index/settings'),
+  /** The name the person gives a library, or null for the one it had. Its
+   *  id, index and everything kept under them stay. */
+  renameLibrary: (id: string, name: string | null) =>
+    sendJson<{ library: PublicLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/name`, { name }),
   setLibraryDepth: async (id: string, depth: IndexDepth) => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/depth`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ depth }) })
     const data = await res.json().catch(() => ({}))
@@ -804,15 +1053,17 @@ export const api = {
   // In All mode the folder's prefix names its library, and a library's top
   // folder (an upload into the library itself) is one to index too, which
   // withLib leaves to All and the server refuses: routed here instead.
-  startIndexJob: (dir: string) => {
+  startIndexJob: (dir: string, to?: UploadTarget) => {
     const t = current === ALL ? splitLibraryPath(dir) : null
-    return t
+    return to ? postJson<IndexJob>('/api/index/job', to.index, true) : t
       ? postJson<IndexJob>('/api/index/job', { path: t.rel, ...(t.id === PRIMARY ? {} : { library: t.id }) }, true)
       : postJson<IndexJob>('/api/index/job', { path: dir })
   },
   indexJob: (id: number) => getJson<IndexJob>(`/api/index/job/${id}`),
   /** `canBuild`: libraries can be built from folders on this computer. */
-  libraries: () => getJson<{ libraries: SettingsLibrary[]; canBuild?: boolean }>('/api/libraries'),
+  /** `bucketEndpoints`: what a bucket's endpoint is chosen from, where people
+   *  sign in and the administrator lists any. */
+  libraries: () => getJson<{ libraries: SettingsLibrary[]; canBuild?: boolean; buckets?: boolean; bucketEndpoints?: string[] }>('/api/libraries'),
   /** `ssh`: libraries over ssh are offered; `pw`: over pw ssh, usable now;
    *  `pwOffered`: pw ssh is shown as a choice, with `pwWhy` saying why it
    *  cannot be used yet; `workflow`: building on a cluster through the
@@ -840,10 +1091,15 @@ export const api = {
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
+  sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
   spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
-  testSpace: (body: { sourceRoot: string; cluster?: string; destination?: string }) => sendJson<SpaceCheck>('POST', '/api/user-libraries/space/test', body),
-  addSpace: (body: { sourceRoot: string; cluster?: string; destination?: string; label?: string; depth?: IndexDepth; create?: boolean }) =>
+  addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
+  /** The people and groups of the cluster a share is on, listed there as
+   *  the viewer: by a space's library id, or a cluster's name for a space
+   *  not made yet. */
+  shareNames: (by: { library: string } | { cluster: string }) =>
+    sendJson<ShareNames>('GET', `/api/user-libraries/share-names?${'library' in by ? `library=${encodeURIComponent(by.library)}` : `cluster=${encodeURIComponent(by.cluster)}`}`),
   spaceShares: (id: string) =>
     sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`),
   addShare: (id: string, body: { path: string; kind: FolderShare['kind']; name?: string; access: FolderShare['access'] }) =>
@@ -871,7 +1127,7 @@ export const api = {
   updateCopy: (id: string) => postJson<{ library: SettingsLibrary; started: boolean }>(`/api/libraries/${encodeURIComponent(id)}/update`, {}),
   /** How often a bucket library is listed again, in minutes (0: only when asked). */
   setBucketEvery: async (id: string, every: number) => {
-    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ every }) })
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ every }) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { library: SettingsLibrary }
@@ -886,23 +1142,32 @@ export const api = {
   addLibrary: (def: { id: string; label?: string; indexRoot: string; sourceRoot?: string }) =>
     postJson<{ library: SettingsLibrary }>('/api/libraries', def),
   bucketTextEstimate: async (id: string): Promise<BucketTextEstimate> => {
-    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text`)
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text`, { headers: OWN_REQUEST })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as BucketTextEstimate
   },
+  setBucketEndpoint: async (id: string, endpoint: string) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status} ${res.statusText}`)
+  },
+  /** The viewer's ACTIVATE buckets, or why there are none to choose from. */
+  pwBuckets: () => getJson<{ available: boolean; why?: string; buckets: PwBucket[] }>('/api/libraries/buckets'),
+  pwBucketFolder: (uri: string, path: string, endpoint = '') =>
+    postJson<PwBucketFolder>('/api/libraries/buckets/folders', { uri, path, ...(endpoint ? { endpoint } : {}) }, true),
   setBucketText: async (id: string, text: boolean) => {
-    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { library: SettingsLibrary }
   },
   stopBucketText: async (id: string) => {
-    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text/stop`, { method: 'POST' })
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text/stop`, { method: 'POST', headers: OWN_REQUEST })
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `${res.status}`)
   },
   removeLibrary: async (id: string) => {
-    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}`, { method: 'DELETE', headers: OWN_REQUEST })
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `remove: ${res.status}`)
   },
 }
@@ -1103,7 +1368,7 @@ export interface Job {
 
 export interface IndexJob {
   id: number
-  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move'
+  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move' | 'extdb'
   dir: string
   label?: string
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'
@@ -1132,6 +1397,8 @@ export interface ModelsResponse {
   impaired?: { id: string; locked: boolean; reason?: string; unlock_url: string | null }[]
   unreachableSessions?: unknown[]
   error?: string
+  /** 'credential': nothing is listed since there is no account to list with. */
+  kind?: string
   credential?: string
 }
 const MODELS_REUSE_MS = 15_000
@@ -1153,3 +1420,7 @@ export function fetchModels(opts: { refresh?: boolean } = {}): Promise<ModelsRes
 }
 /** Forget the reused listing, so the next ask goes to the server. */
 export function forgetModels(): void { modelsLast = null; modelsAt = 0 }
+
+/** The machine a person's library is on, as the server names it (machine;
+ *  reached or site from a server that does not say). */
+export const userMachine = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached'>): string => u.machine ?? u.reached ?? u.site

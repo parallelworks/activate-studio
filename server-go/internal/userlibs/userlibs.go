@@ -37,6 +37,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
 // Module is the user libraries of one server.
@@ -66,8 +68,14 @@ type Module struct {
 	SignedIn func(owner string) bool
 	// FromSignIn: key is an access token of someone's ACTIVATE sign-in.
 	FromSignIn func(key string) bool
+	// RedirectURI is where a sign-in comes back to (OIDC_REDIRECT_URI), at
+	// the Studio's own address.
+	RedirectURI string
 	// Background is the context builds are followed and files sent in.
 	Background func() context.Context
+	// ExtPreview says whether the GUFI common external database preview is
+	// on (extdbPreview): a build there writes GUFI's format (extdb.go).
+	ExtPreview func() bool
 
 	mu        sync.Mutex
 	passed    map[string]passedProbe
@@ -80,14 +88,19 @@ type Module struct {
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
 	// Helpers is a folder of the helpers by platform
-	// (<platform>/studio-remote), looked in first (STUDIO_REMOTE_HELPERS).
+	// (<platform>/studio-remote and studio-write), looked in first
+	// (STUDIO_REMOTE_HELPERS).
 	Helpers string
 	// GufiBin is the Studio's own GUFI (GUFI_BIN); a space gets a copy of
 	// the bundle above it (spaces.go).
 	GufiBin string
+	// Home, in tests, stands in for the home folder of the account the
+	// Studio runs as.
+	Home string
 	spaceState
 	spaceWrites
 	shareStore
+	writeTools
 }
 
 type follower struct {
@@ -118,6 +131,8 @@ func Of(a *app.App) *Module {
 	m.Users = libraries.Of(a).Users()
 	m.Settings = libraries.Of(a).FileSettings()
 	m.eng = search.Of(a)
+	m.eng.Reg.SetShareSource(m.shareSource)
+	m.eng.Reg.SetSharedOut(m.sharedOut)
 	m.Helpers = os.Getenv("STUDIO_REMOTE_HELPERS")
 	m.GufiBin = a.Cfg.GufiBin
 	m.Jobs = func() *kb.Jobs {
@@ -127,6 +142,7 @@ func Of(a *app.App) *Module {
 		return m.ownJobs()
 	}
 	m.Background = func() context.Context { return context.Background() }
+	m.ExtPreview = func() bool { return a.Settings != nil && a.Settings.Effective().ExtdbPreview }
 	// A job in a person's space is theirs to read (kb.JobOwner).
 	kb.JobOwner = func(r *http.Request) string {
 		w, err := m.whoOf(r)
@@ -135,6 +151,7 @@ func Of(a *app.App) *Module {
 		}
 		return w.ID
 	}
+	m.RedirectURI = a.Cfg.OIDC.RedirectURI
 	m.SignedIn = func(owner string) bool {
 		f := a.Providers.SignInKey
 		return f != nil && owner != single && f(owner) != ""
@@ -167,6 +184,7 @@ func Of(a *app.App) *Module {
 	prev := a.Providers.CredentialChanged
 	a.Providers.CredentialChanged = func(owner string) {
 		m.lists.forgetOwner(owner)
+		m.forgetLooks(owner)
 		if prev != nil {
 			prev(owner)
 		}
@@ -294,19 +312,66 @@ func (m *Module) keyOf(w who, owner string) string {
 	return m.P.GatewayKey()
 }
 
+// refusedRe is the platform turning a key away: an HTTP 401, or the pw
+// CLI's own words for it ("Authentication has expired. Please authenticate
+// again using 'pw auth'.").
+var refusedRe = regexp.MustCompile(`(?i)unauthori[sz]ed|status 401|authentication has expired|please authenticate again`)
+
+// refusedKey is what to do when the platform refused key, used for a
+// person on the cluster named name ("" when it was for no one cluster): sign
+// in again when it came from their ACTIVATE sign-in, else sign in. Running
+// pw auth, as the CLI says, would sign in the Studio's own account.
+func (m *Module) refusedKey(name, key string) string {
+	on, forOn := "", ""
+	if name != "" {
+		on, forOn = " on "+name, " for "+name
+	}
+	if m.FromSignIn != nil && m.FromSignIn(key) {
+		return "The platform refused your ACTIVATE sign-in" + forOn + " (Unauthorized). Sign out under Settings, Accounts, sign in again, then try again."
+	}
+	return "The platform refused the credential the Studio used for you" + on + " (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again."
+}
+
+// personsKey: key is a person's own, not the one the Studio's computer
+// has (the deployment's key or the pw CLI's sign-in), which pw auth renews.
+func (m *Module) personsKey(key string) bool {
+	return key != "" && (m.P == nil || key != m.P.GatewayKey())
+}
+
+// pwAdviceFor is pwAdvice for a session with key: a refused key that is a
+// person's own is said as sessionErr says it, since pw auth on the Studio's
+// computer is not theirs to run.
+func (m *Module) pwAdviceFor(cluster, key string) func(string) string {
+	return func(msg string) string {
+		if m.personsKey(key) && refusedRe.MatchString(msg) {
+			return m.refusedKey(remote.ShortName(cluster), key)
+		}
+		return pwAdvice(msg, cluster)
+	}
+}
+
 // sessionErr is why a person's session with key to the cluster named name
 // did not open, saying what to do when the platform refused the key: sign
 // in again when it came from their ACTIVATE sign-in, else sign in.
 func (m *Module) sessionErr(name, key string, err error) error {
 	msg := err.Error()
-	if l := strings.ToLower(msg); strings.Contains(l, "unauthorized") || strings.Contains(l, "status 401") {
-		if m.FromSignIn != nil && m.FromSignIn(key) {
-			return apierr.New(502, "The platform refused your ACTIVATE sign-in for %s (Unauthorized). Sign out under Settings, Accounts, sign in again, then try again.", name)
-		}
-		return apierr.New(502, "The platform refused the credential the Studio used for you on %s (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again.", name)
+	if l := strings.ToLower(msg); strings.Contains(l, "unauthorized") || strings.Contains(l, "status 401") || (m.personsKey(key) && refusedRe.MatchString(msg)) {
+		return apierr.New(502, "%s", m.refusedKey(name, key))
+	}
+	if why := homeNotShared(name, msg); why != "" {
+		return apierr.New(502, "%s", why)
+	}
+	// The platform has no such cluster for this key: said as the connect
+	// check says it, with whose it is when it was named in full.
+	if m := clusterNotFoundRe.FindStringSubmatch(msg); m != nil {
+		return apierr.New(502, "%s", pwAdvice(msg, m[1]))
 	}
 	return apierr.New(502, "Your session to %s did not open: %s", name, msg)
 }
+
+// clusterNotFoundRe is pw ssh's answer for a cluster the key cannot reach,
+// after the site the pool names it by.
+var clusterNotFoundRe = regexp.MustCompile(`^(\S+): (?:\S+ )?\[ERROR\] Cluster not found`)
 
 // sshAllowed: libraries over ssh only for the one user of a Studio with
 // sign-in off.
@@ -462,9 +527,29 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m := Of(a)
 	m.Routes(mux, a.Log)
 	kb.SpaceFiles = m.SpaceFiles()
+	kb.SpaceText = spaceFiles{m}
+	kb.Links = spaceFiles{m}
+	kb.Folders = spaceFiles{m}
+	kb.LibraryFolders = spaceFiles{m}
+	m.Users.OnRemoved(m.linksRemoved)
+	search.IndexQueued = m.spaceQueued
 	a.Providers.SpaceFolder = m.SpaceFolder
 	a.Providers.SpaceChanged = m.SpaceTransferred
 	a.Providers.SpaceAccount = m.SpaceAccount
+	a.Providers.WriteShares = func(root string) []string {
+		owner, d, err := m.Users.FindRoot(root)
+		if err != nil || d == nil {
+			return nil
+		}
+		return m.writeShares(owner, d.ID)
+	}
+	a.Providers.LibraryWriter = func(ctx context.Context, root, site, key string) writehelper.Tool {
+		owner, d, err := m.Users.FindRoot(root)
+		if err != nil || d == nil {
+			return writehelper.Tool{Why: "The library is not there any more."}
+		}
+		return m.writeTool(ctx, owner, d, site, key)
+	}
 	if !a.Cfg.FrontAuth {
 		registerWhoami(mux, a)
 	}
@@ -478,9 +563,10 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 			// the same way whether the route reads it or not.
 			var body *jsonv.Object
 			if read {
+				// A body that cannot be read is said to be, not a 500.
 				b, err := platform.BodyObject(r)
 				if err != nil {
-					return nil, err
+					return nil, platform.BadBody(err)
 				}
 				body = b
 			}
@@ -556,6 +642,15 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 			return m.public(w.owner(), d, job), nil
 		}))
 	}
+	mux.HandleFunc("GET "+base+"/ssh/hosts", h(false, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.sshHosts(w)
+	}))
+	mux.HandleFunc("GET "+base+"/folders", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.remoteFolders(r, w)
+	}))
+	mux.HandleFunc("POST "+base+"/space/count", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		return m.countSpace(r.Context(), w, b)
+	}))
 	mux.HandleFunc("GET "+base+"/space", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return m.spaceStatus(w), nil
 	}))
@@ -563,11 +658,18 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		return m.testSpace(r.Context(), w, b)
 	}))
 	mux.HandleFunc("POST "+base+"/space", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
-		d, job, err := m.addSpace(context.WithoutCancel(r.Context()), w, b)
+		d, job, shareErr, err := m.addSpace(context.WithoutCancel(r.Context()), w, b)
 		if err != nil {
 			return nil, err
 		}
-		return m.public(w.owner(), d, job), nil
+		o := m.public(w.owner(), d, job)
+		if shareErr != "" {
+			o.Set("shareError", shareErr)
+		}
+		return o, nil
+	}))
+	mux.HandleFunc("GET "+base+"/share-names", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.shareNamesFor(r, w)
 	}))
 	mux.HandleFunc("GET "+base+"/{id}/shares", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return m.listShares(w, r.PathValue("id"))
@@ -585,6 +687,11 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		return m.sharedWithMe(r.Context(), w)
 	}))
 	mux.HandleFunc("POST "+base+"/shared-with-me/{share}/add", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		// The sharer knows the share's ID, so only the Studio's own page
+		// adds it for someone.
+		if sessions.OtherSite(r, os.Getenv("STUDIO_SELF_URL"), m.RedirectURI) {
+			return nil, apierr.New(403, "A page of another site cannot add a folder for you."+sessions.OtherSiteRemedy)
+		}
 		d, job, err := m.addShared(context.WithoutCancel(r.Context()), w, r.PathValue("share"), b)
 		if err != nil {
 			return nil, err
@@ -648,14 +755,31 @@ func (m *Module) listDefs(ctx context.Context, w who) []libraries.UserDef {
 		}
 	}
 	defs := m.load(owner)
-	// Where each ssh library lands, so the next listing names the account
-	// and host reached. Never waited on.
+	// Where each ssh library lands (ssh -G, read from the local ssh config
+	// and kept ten minutes), so this listing names the account and host
+	// reached, as the library list does (libraries.ReachedLabel). Two
+	// libraries added as host, user@host or a config alias are then on one
+	// machine wherever machines are listed.
+	var wg sync.WaitGroup
+	for _, site := range sshSitesOf(defs) {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.Pool.ReachedHost(site) }()
+	}
+	wg.Wait()
+	return defs
+}
+
+// sshSitesOf is each ssh site among defs, once.
+func sshSitesOf(defs []libraries.UserDef) []string {
+	var out []string
+	seen := map[string]bool{}
 	for i := range defs {
-		if site := sshSiteOf(&defs[i]); site != "" {
-			go m.Pool.ReachedHost(site)
+		if site := sshSiteOf(&defs[i]); site != "" && !seen[site] {
+			seen[site] = true
+			out = append(out, site)
 		}
 	}
-	return defs
+	return out
 }
 
 func (m *Module) pwSystems(r *http.Request, w who, _ *jsonv.Object) (any, error) {
@@ -681,9 +805,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 		meaning, depth = m.Settings.Meaning(settingsKey(owner, d.ID)), m.Settings.Depth(settingsKey(owner, d.ID))
 	}
 	var reached any
+	machine := d.Site
 	if site := sshSiteOf(d); site != "" {
 		if r := m.Pool.ReachedKnown(site); r != nil {
-			reached = r.Label
+			reached, machine = r.Label, r.Label
 		}
 	}
 	var sshOptions, jump any
@@ -734,8 +859,8 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	for _, g := range d.Gaps {
 		gaps = append(gaps, g)
 	}
-	o := jsonv.NewObject("id", d.ID, "label", d.ShownLabel(m.Users.AuthEnabled), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
-		"meaning", meaning, "depth", depth, "site", d.Site, "destination", optional(d.Destination), "reached", reached,
+	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
+		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,
 		"run", run, "error", optional(d.Error), "builtAt", optional(d.BuiltAt),
@@ -752,6 +877,14 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {
 		o.Set("space", jsonv.NewObject("account", d.Space.Account, "acl", d.Space.ACL, "fs", d.Space.FS))
+	}
+	if d.Own != nil && d.Mine() {
+		o.Set("own", jsonv.NewObject("account", d.Own.Account, "acl", d.Own.ACL, "fs", d.Own.FS))
+	}
+	if d.ReadOnly != nil {
+		o.Set("readOnlyWhy", *d.ReadOnly)
+	} else if d.Loose != nil && writable {
+		o.Set("othersWrite", *d.Loose)
 	}
 	if d.Shared != nil {
 		o.Set("shared", jsonv.NewObject("from", d.Shared.From, "access", d.Shared.Access, "share", d.Shared.ShareID))
@@ -918,6 +1051,7 @@ func fromProbe(d *libraries.UserDef, p *probe) {
 		d.FullText = ptr(true)
 	}
 	d.Vectors = p.Vectors
+	d.ExtFound = p.ExtFound
 	d.IndexFormat = p.IndexFormat
 	d.State = "ready"
 	if p.BuiltAt != nil {
@@ -964,7 +1098,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	indexRoot := deref(p.IndexRoot)
 	defs := m.load(owner)
 	for _, d := range defs {
-		if !d.IsSSH() && d.Site == spec.Cluster && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
+		if !d.IsSSH() && sameSite(d.Site, spec.Cluster) && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
 			return nil, apierr.New(409, "This index is already a library: %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}
@@ -1087,6 +1221,9 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		}
 		if p.FullText != nil {
 			x.FullText = p.FullText
+			// Counted again with the index: what it found of GUFI's
+			// external databases, or none.
+			x.ExtFound = p.ExtFound
 		}
 		if p.Vectors != nil {
 			x.Vectors = p.Vectors
@@ -1121,7 +1258,7 @@ func (m *Module) remove(w who, id string) error {
 		}
 	}
 	// A space's shares end with it; a library made from a share leaves it.
-	if gone != nil && gone.Space != nil {
+	if gone != nil && gone.Shareable() != nil {
 		m.endShares(w, owner, gone)
 	}
 	defer m.forgetAdopted(owner, gone)

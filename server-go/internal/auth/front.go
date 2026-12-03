@@ -30,6 +30,18 @@ func UserOf(r *http.Request) *User {
 	return u
 }
 
+// UserFromContext is the user a request's context carries, as UserOf
+// reads it, for work that has the context and not the request.
+func UserFromContext(ctx context.Context) *User {
+	u, _ := ctx.Value(ctxKey{}).(*User)
+	return u
+}
+
+// ContextWithUser is ctx carrying u, as WithUser's request does.
+func ContextWithUser(ctx context.Context, u *User) context.Context {
+	return context.WithValue(ctx, ctxKey{}, u)
+}
+
 // WithUser is r carrying u.
 func WithUser(r *http.Request, u *User) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
@@ -114,6 +126,13 @@ var assetRe = regexp.MustCompile(`(?i)\.(m?js|css|map|png|jpe?g|gif|svg|ico|webp
 // public, and the sign-in redirect is for the page that loads them.
 func isAsset(p string) bool { return strings.HasPrefix(p, "/assets/") || assetRe.MatchString(p) }
 
+// isBrandImage is the deployment's own icon, which a browser installing the
+// Studio or adding it to a home screen may ask for without the person's
+// cookies. The Studio's own icons are assets, open in the same way.
+func isBrandImage(r *http.Request) bool {
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/api/brand-icon" || r.URL.Path == "/api/favicon")
+}
+
 // LoginURL is the sign-in route with a return path.
 func LoginURL(returnTo string) string { return LoginPath + "?returnTo=" + encodeURIComponent(returnTo) }
 
@@ -171,7 +190,7 @@ func (f *Front) Gate(w http.ResponseWriter, r *http.Request) *http.Request {
 			return r
 		}
 	}
-	if !f.required() {
+	if !f.required() || isBrandImage(r) {
 		return r
 	}
 	if invalid {

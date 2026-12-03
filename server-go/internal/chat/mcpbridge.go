@@ -54,7 +54,7 @@ func (m *Module) personGrant(r *http.Request, token string) bool {
 // main library by default, no chat of the Studio's.
 func (m *Module) personCtx(r *http.Request) ToolCtx {
 	tc := ToolCtx{UserID: strOrNil(userID(r))}
-	if cred := m.cred(r); cred != nil && cred.Base() == "" && cred.Key != "" {
+	if cred := m.platformCred(r); cred != nil && cred.Key != "" {
 		tc.UserKey = sp(cred.Key)
 	}
 	return tc
@@ -166,7 +166,13 @@ func (m *Module) bridgeRoute(w http.ResponseWriter, r *http.Request) error {
 	out.SetValue("available", true)
 	out.SetValue("url", url)
 	out.SetValue("command", bridgeCommand(url))
-	out.SetValue("paste", bridgePaste(url))
+	var setup *bridgeOfferT
+	on := ""
+	if id := r.URL.Query().Get("conversation"); id != "" {
+		o := m.bridgeSetupOffer(r, id)
+		setup, on = &o, o.MachineID
+	}
+	out.SetValue("paste", bridgeFetch(url, on, m.authHost()))
 	out.SetValue("tools", len(tools))
 	out.SetValue("ownKey", deref(tc.UserKey) != "")
 	out.SetValue("platformTools", slices.ContainsFunc(tools, func(s ToolSpec) bool { return isPlatformTool(s.Name) }))
@@ -178,8 +184,8 @@ func (m *Module) bridgeRoute(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		out.SetValue("seen", nil)
 	}
-	if id := r.URL.Query().Get("conversation"); id != "" {
-		out.SetValue("setup", m.bridgeSetupOffer(r, id))
+	if setup != nil {
+		out.SetValue("setup", setup)
 	}
 	return reqbody.OK(w, out)
 }
@@ -187,6 +193,9 @@ func (m *Module) bridgeRoute(w http.ResponseWriter, r *http.Request) error {
 // bridgeReach is the Studio's MCP endpoint for r's viewer on another
 // machine, or why there is none.
 func (m *Module) bridgeReach(r *http.Request) (url, why string) {
+	if m.bridgeReachFn != nil {
+		return m.bridgeReachFn(r)
+	}
 	u := user(r)
 	switch {
 	case !m.A.Cfg.AuthEnabled() || u == nil || u.Source != "proxy":

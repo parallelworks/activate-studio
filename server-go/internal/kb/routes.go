@@ -14,11 +14,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -35,8 +37,19 @@ type Module struct {
 	Jobs     *Jobs
 	// Fetch is the client /api/kb/upload-url fetches with.
 	Fetch *http.Client
+	// sel holds selections listed for a download (selectionzip.go).
+	sel selections
+
+	// Links is the IDs Copy link gives, and Audit who made and opened them.
+	Links *links.Store
+	Audit *links.Audit
 
 	stats statsCache
+	up    uploads
+
+	// own is which AGENTS.md files of spaces are the Studio's (ownInSpace).
+	ownMu sync.Mutex
+	own   map[string]bool
 }
 
 // forgetting drops the module's counts whenever the index changes.
@@ -77,7 +90,9 @@ func New(a *app.App) *Module {
 	m.Libs = &Libraries{Roots: roots, Pinned: os.Getenv("STUDIO_LIBRARIES"), AuthEnabled: a.Cfg.AuthEnabled(),
 		Label: func() string { return a.Settings.Effective().KbLabel }}
 	m.Previews = &Previews{Roots: roots}
-	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix}
+	m.Links, m.Audit = links.New(roots.IndexBase), links.NewAudit(roots.IndexBase)
+	m.Links.Warn = func(msg string, args ...any) { a.Log.Warn(msg, args...) }
+	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links}
 	runner := a.Gufi
 	if runner == nil {
 		runner = gufi.NewRunner(gufi.NewLocal(a.Cfg.GufiBin), a.Log, gufi.OptionsFrom(a.Cfg.Gufi))
@@ -102,6 +117,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 		return err
 	}
 	a.AddBusy(m.Jobs.Running)
+	a.AddBusy(m.up.active)
+	a.OnStop("files: end uploads", func() int { m.stopUploads(); return 0 })
+	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
 	// server, Node's own timer does it (tags.ts).
@@ -126,7 +144,11 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	}
 	h("GET /api/kb/tree", m.tree)
 	h("GET /api/kb/file", m.file)
+	h("GET /api/kb/text", m.openText)
+	h("PUT /api/kb/text", m.saveText)
 	h("GET /api/kb/download", m.download)
+	h("POST /api/kb/download-items", m.downloadItems)
+	h("GET /api/kb/download-items/{id}", m.downloadSelection)
 	h("GET /api/kb/raw", m.raw)
 	h("GET /api/kb/html", m.html)
 	h("GET /api/kb/pdf", m.pdf)
@@ -138,19 +160,25 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/dirs", m.dirs)
 	h("GET /api/kb/stats", m.statsRoute)
 	h("POST /api/kb/move", m.spaceAware("move", m.move))
-	h("POST /api/kb/copy", m.spaceAware("copy", m.copy))
+	h("POST /api/kb/copy", added(m.spaceAware("copy", m.copy)))
 	h("POST /api/kb/rename", m.spaceAware("rename", m.rename))
 	h("POST /api/kb/delete", m.spaceAware("delete", m.bulkDelete))
 	h("DELETE /api/kb/dir", m.spaceAware("dir", m.deleteDir))
 	h("DELETE /api/kb/file", m.spaceAware("file", m.deleteFile))
 	h("POST /api/kb/mkdir", m.spaceAware("mkdir", m.mkdir))
-	h("POST /api/kb/upload", m.spaceAware("upload", m.upload))
-	h("POST /api/kb/upload-url", m.spaceAware("upload-url", m.uploadURL))
+	h("POST /api/kb/upload", added(m.spaceAware("upload", m.upload)))
+	h("POST /api/kb/upload-parts", m.startParts)
+	h("PUT /api/kb/upload-parts/{id}/{n}", m.putPart)
+	h("POST /api/kb/upload-parts/{id}/finish", added(m.finishParts))
+	h("DELETE /api/kb/upload-parts/{id}", m.dropParts)
+	h("POST /api/kb/upload-url", added(m.spaceAware("upload-url", m.uploadURL)))
 	h("GET /api/tags", m.vocabulary)
 	h("GET /api/kb/tags", m.getTags)
 	h("POST /api/kb/tags", m.postTags)
 	h("POST /api/kb/tags/recover", m.recoverTags)
 	h("GET /api/jobs/{id}", m.job)
+	h("POST /api/links", m.makeLink)
+	h("GET /api/links/{id}", m.openLink)
 }
 
 /* ---- requests ---- */
@@ -447,6 +475,9 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if note := localIndexNote(lib, sub, out); note != nil {
+			out.Set("index", note)
+		}
 		writeJSON(w, 200, out.Set("path", rel))
 		return nil
 	}
@@ -469,6 +500,9 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 	out, err := ReadFileContent(rel, root, m.cacheRoot(lib))
 	if err != nil {
 		return err
+	}
+	if note := localIndexNote(lib, rel, out); note != nil {
+		out.Set("index", note)
 	}
 	writeJSON(w, 200, out)
 	return nil
@@ -868,6 +902,31 @@ func (m *Module) writableLib(r *http.Request, b body) error {
 	return RequireWritable(lib)
 }
 
+// addableLib is the library of a request that only adds new files or
+// folders, checked as RequireAddable checks it.
+func (m *Module) addableLib(r *http.Request, b body) (Library, error) {
+	lib, err := m.lib(r, b)
+	if err != nil {
+		return lib, err
+	}
+	return lib, RequireAddable(lib)
+}
+
+// addition is mutation for a request that only adds new files or folders:
+// a person who may only add to the library is let through, and fn is told
+// so (noReplace), so nothing there is written over.
+func (m *Module) addition(w http.ResponseWriter, r *http.Request, fn func(b body, noReplace bool) error) error {
+	b, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	lib, err := m.addableLib(r, b)
+	if err != nil {
+		return m.handled(w, r, err)
+	}
+	return fn(b, lib.AddOnly)
+}
+
 // mutation reads the body and checks the library is writable.
 func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body) error) error {
 	b, err := readBody(r)
@@ -920,7 +979,9 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	// A copy never writes over a file: it is named "<name> copy" where the
+	// name is taken, so a person who may only add to the library copies.
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1108,7 +1169,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 /* ---- uploads ---- */
 
 func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1131,14 +1192,15 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
-	if err := m.writableLib(r, body{}); err != nil {
+	lib, err := m.addableLib(r, body{})
+	if err != nil {
 		return m.handled(w, r, err)
 	}
 	dir := "uploads"
 	if v, ok := q(r, "dir"); ok {
 		dir = v
 	}
-	saved, rel, err := m.Files.Upload(r, dir)
+	saved, rel, err := m.Files.upload(r, dir, lib.AddOnly)
 	if err != nil {
 		return err
 	}
@@ -1162,7 +1224,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, noReplace bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1171,7 +1233,7 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 		if v, ok := b.str("dir"); ok {
 			dir = v
 		}
-		saved, rel, err := m.Files.FetchURL(r.Context(), u, dir, m.Fetch)
+		saved, rel, err := m.Files.fetchURL(r.Context(), u, dir, m.Fetch, noReplace)
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 # Deploying
 
-Three ways to run the Studio, how people sign in to a shared one, then how it reaches a model. Settings and branding are in [`CUSTOMIZATION.md`](CUSTOMIZATION.md).
+Three ways to run the Studio, how people sign in to a shared one and what its administrators set, then how it reaches a model. Settings and branding are in [`CUSTOMIZATION.md`](CUSTOMIZATION.md).
 
 ## On ACTIVATE
 
@@ -55,7 +55,7 @@ The README's quick start is the whole procedure. Values that differ per deployme
 A Studio serves one person unless it is told how to tell people apart. Two ways, which can be used together:
 
 - **Behind the ACTIVATE session proxy:** set `AUTH_JWKS_URL` to `https://<platform host>/api/platform/keys`. The proxy forwards a short-lived JWT naming the user with each request ([`CUSTOMIZATION.md`](CUSTOMIZATION.md)).
-- **Through an OpenID Connect provider:** ACTIVATE (a feature preview) or any provider with a discovery document, such as Keycloak, Entra ID or Okta. People sign in once and the Studio keeps a session for them. Sign-in is handled by the Go server, which starts Node behind it (`server-go`, `STUDIO_NODE_SPAWN=1`; [`GO-PORT.md`](GO-PORT.md)); the Node server started on its own does not offer it.
+- **Through an OpenID Connect provider:** ACTIVATE (a feature preview) or any provider with a discovery document, such as Keycloak, Entra ID or Okta. People sign in once and the Studio keeps a session for them. The releases and the deployment workflow run the Go server, which handles sign-in; the Node server a clone starts does not.
 
 A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-in session decides. Either way the Studio runs in shared mode: setup, the pw CLI's sign-in and other deployment-level controls are closed, and each person brings their own model and platform key under Settings, Accounts.
 
@@ -71,18 +71,54 @@ A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-
 | `AUTH_ACCOUNT_CLAIM`, `AUTH_UID_CLAIM`, `AUTH_GID_CLAIM` | claims carrying a host account name and a numeric uid and gid, where the provider releases them (for example `uidNumber` and `gidNumber` from a directory). Recorded on the signed-in user for later use; nothing acts on them yet |
 | `OIDC_END_SESSION` | `1`: sign-out also ends the provider's session (its `end_session_endpoint`). By default sign-out ends the Studio's session only |
 | `OIDC_SESSION_MAX_AGE_SEC` | how long a sign-in lasts, default 43200 (12 hours) |
-| `STUDIO_ADMINS` | who changes the main library on a Studio with sign-in, besides the deployment's owner (`PW_USER`): user names, ids, e-mail addresses or `group:NAME`, separated by commas or spaces. Everyone else reads it only |
-| `OIDC_REQUIRED` or `AUTH_REQUIRED` | `1`: API requests need a signed-in user, and a page load without one goes to sign-in. `/healthz`, the app's script and style files, and a mission worker's token on `/api/mcp` stay open |
+| `STUDIO_ADMINS` | who changes the main library and the Studio's settings on a Studio with sign-in, besides the deployment's owner (`PW_USER`): user names, ids, e-mail addresses or `group:NAME`, separated by commas or spaces. Everyone else reads it only |
+| `STUDIO_CUSTOM_TOOLS` | `0`: custom tools are off. Settings hides them, the server refuses a change to them, and no tool, saved or from a tool file, is offered or run; saved ones are kept. On by default. A custom tool runs a command as the Studio's account, which reads everyone's chats and kept sign-ins ([`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see)), so a deployment holding CUI should set it unless it needs them |
+| `REQUIRE_PERSONAL_KEY` | `1`: chat, models and **Suggest labels…** refuse the administrator's endpoint and the model served beside the Studio, so each person uses their own sign-in or key; a person's own bucket library describes its images with theirs. `DISABLE_PERSONAL_KEYS=1` is its opposite, and wins when both are set |
+| `CHAT_SHARED_HISTORY` | `1`: everyone signed in can open and read everyone's chats, under **All chats**. Off by default with sign-in, and an administrator's choice in Settings, General, AI features comes first. Answers can quote files from people's own libraries |
+| `OIDC_REQUIRED` or `AUTH_REQUIRED` | `1`: API requests need a signed-in user, and a page load without one goes to sign-in. `/healthz`, the app's script, style and icon files, the brand image (`APP_ICON`, `APP_FAVICON`), and a mission worker's token on `/api/mcp` stay open |
+
+**The strict posture** is `AUTH_REQUIRED=1` and `REQUIRE_PERSONAL_KEY=1`: every request is a signed-in person's, and each person's chat runs on their own credential. The deployment workflow's **Multi-user, personal keys required** sets both and takes the platform host from the form. With it, name the administrators in `STUDIO_ADMINS`, list the bucket endpoints below, and give the Studio a fixed address. Where it holds CUI, also set `STUDIO_CUSTOM_TOOLS=0` unless it needs custom tools. The form's **Sign-in and Sharing** group sets the first two as **Administrators** and **Bucket Endpoints**, `CHAT_SHARED_HISTORY=1` as **Shared Chat History**, `STUDIO_CUSTOM_TOOLS=0` as **Custom tools** turned off, and sign-in through ACTIVATE as below; **Public Studio URL**, under App & Bundle, is the fixed address. Who can see what is in [`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see).
 
 The username from the provider is not assumed to be an account on any host. ACTIVATE releases `sub`, `name`, `preferred_username`, `email` and `groups`, and no uid or gid; its username can differ from a person's login on a cluster. Name `AUTH_ACCOUNT_CLAIM` only for a provider whose claim is the host account.
 
 The provider's tokens stay on the server and identify the person; they are never used to call the platform or a model. Running workflows, sessions and platform models as the person still needs their own platform key under Settings, Accounts. Sessions are kept across restarts, encrypted, in `INDEX_BASE/oidc-sessions.enc`; the key is `INDEX_BASE/.oidc-session-key`, written 0600, and deleting it ends every sign-in. Signing in again does not ask for a password while the provider's own session lasts. With `offline_access`, the Studio refreshes the provider's tokens as they expire, and a person the provider no longer admits is signed out within the access token's lifetime (an hour on ACTIVATE).
 
+### ACTIVATE buckets on a Studio people sign in to
+
+Each person can add their own ACTIVATE buckets as libraries, with nothing to set per person (Preview; [`LIBRARIES.md`](LIBRARIES.md#activate-buckets)). It is on when:
+
+- the gateway is the platform's (`PW_GATEWAY_URL` or `OPENAI_BASE_URL`, such as `https://platform.example.com/api/openai/v1`), a Government platform the same as a commercial one;
+- the `pw` CLI is on the host (`PW_CLI` names another);
+- GUFI has `gufi_trace2index`, which the packages ship.
+
+Each person signs in to ACTIVATE under Settings, Accounts (the device code, or an API key of their own) and then chooses their buckets in **Add a library**. Without one the menu says so; the deployment's credential is never used for it, with or without `REQUIRE_PERSONAL_KEY=1`. A person who keeps their sign-in has their buckets listed on schedule while they are away; one who does not has them listed when they open the Studio.
+
+| Variable | Meaning |
+|---|---|
+| `AWS_USE_FIPS_ENDPOINT` | `false`: ask the regular S3 endpoints. By default FIPS endpoints are asked in GovCloud and in the US and Canada regions, as the pw CLI asks them |
+| `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` | an address every S3 bucket is asked at, such as one VPC endpoint. One that is not an address is an error in the log as the Studio starts, and AWS buckets are not read until it is corrected |
+| `STUDIO_BUCKET_ENDPOINTS` | the only hosts, separated by commas, that people may choose as a bucket's endpoint, such as `bucket.vpce-0example.s3.us-gov-west-1.vpce.amazonaws.com` or `s3.storage.example.com:9443`. A host is taken at the port it is listed with, 443 where none is given. Without the list nobody chooses one. Where sign-in is off, the store's own private endpoints (S3 VPC endpoints, Google Private Service Connect) are taken besides |
+| `STUDIO_SELF_URL` | the Studio's own address (`http://studio.example.com`). Set it, or `OIDC_REDIRECT_URI`, where the Studio is served over plain http through a proxy that rewrites `Host` and sets no `X-Forwarded-Host`: without it a download or picture of a file in an ACTIVATE bucket looks like another site's there and is refused (403), and so is adding, changing or rebuilding a library if the proxy drops the page's `X-Studio-Request` header |
+| `HTTPS_PROXY`, `NO_PROXY` | as for the Studio's other outbound requests; the pw CLI is run with them too. Put the stores' hosts in `NO_PROXY` (`.amazonaws.com`) if they are reached without it |
+| `SSL_CERT_FILE` | a bundle with the network's own certificate authority, for the Studio and the pw CLI |
+
+The host asks the platform and the store itself, so both have to be reachable from it: directly, through the proxy, or through a VPC endpoint. When one cannot be, the person is told so and the Studio's log says why. The pw CLI is run without the host's own cloud credentials (`AWS_*`, `GOOGLE_*`, `AZURE_*`, `CLOUDSDK_*`, and instance metadata on AWS). The indexes are in `INDEX_BASE/users`, about what the same number of files would take.
+
+### Links that last
+
+Copy link makes addresses that start with the Studio's own, so they stop working when it changes. The address is the first of these that applies:
+
+1. `STUDIO_SELF_URL`, where it is https and not loopback (the deployment form's **Public Studio URL**).
+2. `OIDC_REDIRECT_URI` without `/api/auth/callback`.
+3. The address the page is open at.
+
+Set the first to the Studio's fixed subdomain (`pw subdomains reserve <label>` gives one), or launch again under the same session name, which keeps the subdomain. The link log in `INDEX_BASE/link-log`, one file a month, has who made and opened links and when, with the ID of the item and no path; keep it with the audit logs, since nothing removes it. `INDEX_BASE/links.json` maps an ID to its path and is as sensitive as a file listing. See [`REFERENCE.md`](REFERENCE.md#links-to-items).
+
 ### Registering the Studio with ACTIVATE
 
 An organization administrator registers the application once; this changes platform settings and is not done by the Studio.
 
-1. Pick the Studio's address. The application is registered for one exact redirect URI, so the address has to be fixed: reserve a subdomain (`pw subdomains reserve <label>`) and serve the Studio's session on it, giving `https://<label>.<sessions domain>`.
+1. Pick the Studio's address. The application is registered for one exact redirect URI, so the address has to be fixed: reserve a subdomain (`pw subdomains reserve <label>`) and serve the Studio's session on it, giving `https://<label>.<sessions domain>`. Links to items (Copy link) start with this address, so they last as long as it does; a Studio without its own sign-in keeps its links over a relaunch under the same session name, whose subdomain is the same.
 2. Turn on the *OIDC Applications* preview in your account settings, open Organization, Settings, Applications, and add a **web** application with redirect URI `https://<label>.<sessions domain>/api/auth/callback` and post-logout redirect URI `https://<label>.<sessions domain>/`. Allow the scopes `openid`, `profile`, `email` and `groups`, and `offline_access` if sessions should refresh. Create a client secret; it is shown once. The same through the API:
 
    ```bash
@@ -96,7 +132,7 @@ An organization administrator registers the application once; this changes platf
    ```
 
    `subjectType` `username` makes `sub` name the user, as the session proxy's JWT does, so a person keeps the same conversations and keys whichever way they arrive; check the subject the footer's identity panel shows after the first sign-in. **Allowed groups** restricts who may sign in, and **Require two-step verification** admits only sessions that completed it.
-3. Start the Studio with:
+3. In the deployment form, give **Public Studio URL** (`https://<label>.<sessions domain>`), **Platform Host** under Models, and **ACTIVATE Sign-in Client ID** and **Client Secret** under **Sign-in and Sharing**; the form sets the rest. Started another way, set:
 
    ```
    OIDC_ISSUER=https://<platform host>/api/oidc

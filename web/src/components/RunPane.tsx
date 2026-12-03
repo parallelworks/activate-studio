@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Callout, EmptyState, IconButton, Loader, StatusDot, Tabs, type BadgeVariant } from '@parallelworks/ui'
+import { shownTimeout } from '../live'
+import { Button, Callout, EmptyState, IconButton, Loader, StatusDot, Tabs } from '@parallelworks/ui'
+import { statusLook } from '../statusLook'
 import { CloseIcon } from '@parallelworks/ui/icons'
 import { useChat, useChatStream } from '@parallelworks/ui/ai'
 import { initializeValues } from '@parallelworks/ui/form'
@@ -65,12 +67,10 @@ const json = async <T,>(r: Response): Promise<T> => {
   return r.json() as Promise<T>
 }
 
-/** A run's status as a dot: blue and pulsing while it runs. */
+/** A run's status as a dot: blue while it waits or runs, pulsing once it runs. */
 function RunDot({ status }: { status: string }) {
-  const tone: BadgeVariant = status === 'running' || status === 'starting' ? 'info'
-    : status === 'completed' ? 'success'
-    : status === 'error' || status === 'failed' ? 'error' : 'muted'
-  return <StatusDot variant={tone} pulse={tone === 'info'} className="run-dot" />
+  const look = statusLook(status)
+  return <StatusDot variant={look.variant ?? 'muted'} pulse={look.pulse} className="run-dot" />
 }
 
 /** One line saying what is still on its way. */
@@ -94,28 +94,28 @@ export function RunPane({ slug, onClose }: { slug: string; onClose: () => void }
 
   // The run, every few seconds until it ends.
   useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined
+    let live = true, stop = () => {}
     picked.current = false; setRun(null); setSession(null); setDoc(null); setError(''); setTab('form')
     const tick = () => fetch(`/api/runs/item?slug=${encodeURIComponent(slug)}`).then(r => json<PaneRun>(r))
-      .then(r => { if (!live) return; setRun(r); if (!r.terminal) timer = setTimeout(tick, 4000) })
-      .catch(e => { if (live) { setError(String((e as Error).message)); timer = setTimeout(tick, 10000) } })
+      .then(r => { if (!live) return; setRun(r); if (!r.terminal) stop = shownTimeout(tick, 4000) })
+      .catch(e => { if (live) { setError(String((e as Error).message)); stop = shownTimeout(tick, 10000) } })
     tick()
-    return () => { live = false; clearTimeout(timer) }
+    return () => { live = false; stop() }
   }, [slug])
 
   // The session the run opened, once it is up.
   useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined
+    let live = true, stop = () => {}
     const tick = () => fetch(`/api/sessions?run=${encodeURIComponent(slug)}`).then(r => json<{ sessions: PaneSession[] }>(r))
       .then(r => {
         if (!live) return
         const s = r.sessions.find(x => /running|active|ready/i.test(x.status)) ?? null
         setSession(s)
-        if (!s) timer = setTimeout(tick, 8000)
+        if (!s) stop = shownTimeout(tick, 8000)
       })
-      .catch(() => { if (live) timer = setTimeout(tick, 15000) })
+      .catch(() => { if (live) stop = shownTimeout(tick, 15000) })
     tick()
-    return () => { live = false; clearTimeout(timer) }
+    return () => { live = false; stop() }
   }, [slug])
 
   // The workflow's form, for the inputs the run was given.

@@ -3,7 +3,7 @@ import { Button, Callout, type CalloutTone, ExternalLink, Field, Loader, RadioGr
 import './ModelAccessSection.css'
 import { NeedsActivate } from './NeedsActivate'
 import { type AccessStatus, type Health, type KeyStatus, announceChange, api, describeSource, errText } from './accessShared'
-import { ACCOUNTS_HREF, openAccounts } from '../accounts'
+import { ACCOUNTS_HREF, SIGN_IN_STOPPED, accountsHref, openAccounts } from '../accounts'
 
 export { endpointBase, readPlatformHost, testNote, type AccessStatus, type KeyTestResult } from './accessShared'
 
@@ -18,7 +18,7 @@ export { endpointBase, readPlatformHost, testNote, type AccessStatus, type KeyTe
  * endpoint is stored removes the endpoint, after saying so.
  */
 
-type From = 'activate' | 'endpoint' | 'sidecar' | 'admin-endpoint' | 'none'
+type From = 'activate' | 'endpoint' | 'sidecar' | 'admin-endpoint' | 'env-endpoint' | 'none'
 
 /** Where models come from now, as the choice names it. */
 export function modelsFrom(a: AccessStatus): From {
@@ -26,6 +26,7 @@ export function modelsFrom(a: AccessStatus): From {
     case 'endpoint': return 'endpoint'
     case 'sidecar': return 'sidecar'
     case 'admin-endpoint': return 'admin-endpoint'
+    case 'env-endpoint': return 'env-endpoint'
     case 'none': return 'none'
     default: return 'activate'
   }
@@ -101,11 +102,15 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
   const own = access.platform.source === 'signin' || access.platform.source === 'key'
   const offline = health?.status === 'offline'
   const keyRequired = health?.status === 'key-required'
-  const title = from === 'none'
+  const stopped = !connected && !!access.signInStopped
+  const title = stopped && (from === 'none' || keyRequired)
+    ? `${SIGN_IN_STOPPED}: sign in again under Accounts`
+    : from === 'none'
     ? 'No model access yet'
-    : keyRequired ? 'This deployment requires your own model credential'
+    : keyRequired ? 'Sign in with ACTIVATE first: the models here need an account of your own'
     : `Models: ${describeSource(access.models, single)}`
-  const tone: CalloutTone = from === 'none' || keyRequired
+  const tone: CalloutTone = stopped && (from === 'none' || keyRequired) ? 'warning'
+    : from === 'none' || keyRequired
     ? (requirePersonalKey || single ? 'warning' : 'default')
     : !health ? 'default'
     : health.status === 'ok' ? 'success'
@@ -118,15 +123,17 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
       value: 'activate', label: 'ACTIVATE',
       description: connected
         ? `The models of your ACTIVATE account, with ${describeSource(access.platform, single)}.`
+        : stopped ? `The models of your ACTIVATE account. ${SIGN_IN_STOPPED}: sign in again under Accounts.`
         : 'The models of your ACTIVATE account. Sign in with ACTIVATE under Accounts first.',
     },
     {
       value: 'endpoint', label: 'OpenAI-compatible endpoint',
       description: from === 'endpoint'
         ? `${access.models.baseUrl ?? 'Your endpoint'}, set up under Accounts.`
-        : 'A site AI portal, a provider, or a model server on this computer. Add one under Accounts first.',
+        : `A site AI portal${single ? ', a provider, or a model server on this computer' : ' or a provider'}. Add one under Accounts first.`,
     },
     ...(from === 'sidecar' ? [{ value: 'sidecar' as From, label: 'The model served beside this Studio', description: 'Set by the deployment, for anyone without an account of their own.' }] : []),
+    ...(from === 'env-endpoint' ? [{ value: 'env-endpoint' as From, label: 'The endpoint in the Studio\'s environment', description: `${access.models.baseUrl ?? 'An OpenAI-compatible endpoint'}, from OPENAI_BASE_URL and OPENAI_API_KEY. It is a model key, not an ACTIVATE sign-in.` }] : []),
     ...(from === 'admin-endpoint' ? [{ value: 'admin-endpoint' as From, label: 'The administrator\'s endpoint', description: `${access.models.baseUrl ?? 'An OpenAI-compatible endpoint'}, set by the administrator for anyone without an account of their own.` }] : []),
   ]
   const shown = pending ?? from
@@ -134,7 +141,8 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
   const useActivate = async () => {
     setBusy(true); setError('')
     try {
-      await api('/api/me/model-key/clear', { body: {} })
+      // Only the endpoint: an ACTIVATE key kept beside it stays.
+      await api('/api/me/model-key/clear', { body: { which: 'endpoint' } })
       announceChange()
       setPending(null)
       await load(true)
@@ -150,7 +158,7 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
     <div className="model-access">
       <h1>Model access</h1>
       <p className="muted view-sub">
-        Where the Studio's models come from, for chat and the assistant. The accounts behind them are under{' '}
+        Where the Studio's models come from, for Assistant and the other AI features. The accounts behind them are under{' '}
         <a href={ACCOUNTS_HREF}>Accounts</a>.
       </p>
 
@@ -169,7 +177,7 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
         )}
         {from === 'none' ? (
           <p className="muted key-note">
-            Sign in with ACTIVATE, or add an OpenAI-compatible endpoint, under <a href={ACCOUNTS_HREF}>Accounts</a>.
+            {stopped ? 'Sign in again with ACTIVATE' : 'Sign in with ACTIVATE'}, or add an OpenAI-compatible endpoint, under <a href={ACCOUNTS_HREF}>Accounts</a>.
           </p>
         ) : health && health.status !== 'ok' && (health.message || modelsError) && (
           <p className="muted key-note">{health.message || modelsError}</p>
@@ -181,7 +189,7 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
           </p>
         )}
         {me.mode !== 'none' && me.credExpired && me.credExpiresAt && (
-          <p className="identity-note">Your token expired {new Date(me.credExpiresAt).toLocaleString()}. Add a current one under <a href={ACCOUNTS_HREF}>Accounts</a>.</p>
+          <p className="identity-note">Your token expired {new Date(me.credExpiresAt).toLocaleString()}. Add a current one under <a href={accountsHref('activate')}>Accounts</a>.</p>
         )}
       </Callout>
 
@@ -207,7 +215,7 @@ export function ModelAccessSection({ requirePersonalKey = false }: { requirePers
         ))}
       {pending === 'endpoint' && (
         <Callout tone="info" className="rag-banner" title="Add an endpoint under Accounts"
-          action={<Button variant="secondary" size="sm" onClick={openAccounts}>Open Accounts</Button>}>
+          action={<Button variant="secondary" size="sm" onClick={() => openAccounts('endpoint')}>Open Accounts</Button>}>
           Under OpenAI-compatible endpoint, enter its base URL and key, then Save and use. Models then come from it.
         </Callout>
       )}

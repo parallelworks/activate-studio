@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
 // A folder of a library downloads as a zip of what the Library shows in
@@ -34,8 +36,9 @@ const (
 // and where it is read from.
 type zipFile struct {
 	name string
-	abs  string // a file on this host
-	rel  string // a file of a library elsewhere, by its path in the library
+	abs  string   // a file on this host
+	rel  string   // a file of a library elsewhere, by its path in the library
+	lib  *Library // that library, where a zip holds files of several
 	size int64
 	mod  time.Time
 }
@@ -76,7 +79,7 @@ func localFolderFiles(abs, name string) ([]zipFile, error) {
 			}
 			return nil
 		}
-		if d.IsDir() || !d.Type().IsRegular() {
+		if d.IsDir() || !d.Type().IsRegular() || ownfile.At(p) {
 			return nil
 		}
 		info, err := d.Info()
@@ -174,7 +177,11 @@ func (m *Module) sendZip(w http.ResponseWriter, r *http.Request, lib Library, na
 			}
 			src = fh
 		} else {
-			_, data, err := LibraryResolver.Download(r, lib, f.rel)
+			from := lib
+			if f.lib != nil {
+				from = *f.lib
+			}
+			_, data, err := LibraryResolver.Download(r, from, f.rel)
 			if err != nil {
 				continue
 			}

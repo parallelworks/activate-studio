@@ -58,7 +58,7 @@ func TestRcloneSource(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("%d %s %s", rc, stdout.String(), stderr.String())
 	}
-	a, err := extdb.Create(out)
+	a, err := extdb.CreateAs(out, extdb.LegacyPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +66,7 @@ func TestRcloneSource(t *testing.T) {
 	a.Close()
 	want := map[int64]string{1: extdb.StateText, 2: extdb.StateChanged, 3: extdb.StateSkipped, 4: extdb.StateMissing, 5: extdb.StateSkipped}
 	for ino, st := range want {
+		// The Studio's own format: an empty extra_info.
 		if got := states[extdb.Key{Inode: ino, Mtime: ino * 10}]; got != st {
 			t.Errorf("inode %d: %s, want %s", ino, got, st)
 		}
@@ -77,6 +78,23 @@ func TestRcloneSource(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(out), "object-*")); len(left) != 0 {
 		t.Errorf("objects left behind: %v", left)
+	}
+	// GUFI's format: with no --extra-info, an rclone source's records
+	// carry its remote.
+	extOut := filepath.Join(t.TempDir(), "ext.db")
+	if rc := Main([]string{"files", "--prefix", "ext", "--out", extOut, "--rclone", "store:bkt/pre", "--rclone-bin", bin, "--max-size", "1000", "--no-ocr"}, strings.NewReader(list), &stdout, &stderr); rc != 0 {
+		t.Fatalf("%d %s %s", rc, stdout.String(), stderr.String())
+	}
+	ea, err := extdb.Create(extOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extStates, _ := ea.States()
+	ea.Close()
+	for ino, st := range want {
+		if got := extStates[extdb.Key{Inode: ino, Mtime: ino * 10, ExtraInfo: "rclone:store:bkt/pre"}]; got != st {
+			t.Errorf("ext inode %d: %s, want %s", ino, got, st)
+		}
 	}
 	if rc := Main([]string{"files", "--out", out, "--rclone", "store:x", "--root", "/tmp"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("--root with --rclone: %d", rc)

@@ -7,9 +7,11 @@ import { RowCheck } from '../components/Explorer'
 import { LibraryScope } from '../components/LibraryScope'
 import { warmRemoteHosts } from '../api'
 import { useAppConfig } from '../config'
+import { libraryLabel, labelOfId } from '../libraryLabel'
 import { SEARCH_PLACEHOLDER, librariesInScope, meaningOn, searchReach, useSearchScope } from '../searchReach'
 import { openInLibrary, readScope, saveScope, scopeIsSeveral, scopeParam, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
+import { MODE_LABEL, findFor, foundBy } from '../foundBy'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toCsv, toTsv } from '../tableExport'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
@@ -44,12 +46,6 @@ export function searchHash(st: SearchState): string {
   return `#view=search?${p}`
 }
 
-const MODE_LABEL: Record<SearchHit['mode'], string> = {
-  fts: 'words',
-  vector: 'meaning',
-  name: 'name',
-  path: 'folder',
-}
 // The badge tones have no purple; matches by meaning keep theirs from .pill-vector.
 const MODE_TONE: Record<SearchHit['mode'], BadgeVariant> = {
   fts: 'info',
@@ -58,23 +54,6 @@ const MODE_TONE: Record<SearchHit['mode'], BadgeVariant> = {
   path: 'muted',
 }
 
-/** Every way a hit was found, for its badge's tooltip: the badge names the
- *  most exact one. */
-export function foundBy(h: Pick<SearchHit, 'mode' | 'kinds'>): string {
-  const what: Record<SearchHit['mode'], string> = { fts: 'its words', name: 'its name', path: 'a folder it is in', vector: 'its meaning' }
-  const kinds = h.kinds?.length ? h.kinds : [h.mode]
-  const parts = kinds.map(k => what[k])
-  return `Found by ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]}`
-}
-
-/** What the opened file's find bar starts with: the words searched for,
- *  when the file was found by its words. A file found only by its meaning,
- *  name or folder need not hold those words, and a find bar reading "No
- *  matches" over it says the search was wrong. */
-export function findFor(h: Pick<SearchHit, 'mode' | 'kinds'>, words: string): string | undefined {
-  const kinds = h.kinds?.length ? h.kinds : [h.mode]
-  return kinds.includes('fts') && words.trim() ? words : undefined
-}
 
 /** Search results as a table for export: one row per result, in the order
  *  shown, with how it was found, its size in bytes and its modified time in
@@ -312,7 +291,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
                 <span className="result-path">{h.path}</span>
                 <span className="result-pills">
                   {several && h.library && (
-                    <span title="The library this match is in"><StatusBadge>{h.library.label}</StatusBadge></span>
+                    <span title="The library this match is in"><StatusBadge>{labelOfId(h.library.id, libraries, cfg.signIn)}</StatusBadge></span>
                   )}
                   {(h.tags ?? []).map(t => <span key={t} className="tag-pill on small">{t}</span>)}
                   <span title={foundBy(h)}><StatusBadge variant={MODE_TONE[h.mode]} className={h.mode === 'vector' ? 'pill-vector' : undefined}>{MODE_LABEL[h.mode]}</StatusBadge></span>
@@ -341,7 +320,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
       )}
       {transferOpen && transferItems.length > 0 && (
         <ResultsTransferDialog items={transferItems}
-          labels={Object.fromEntries(libraries.map(l => [l.id, l.label]))}
+          labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />
       )}
@@ -387,8 +366,8 @@ export function SearchHelp({ libraries }: { libraries: PublicLibrary[] }) {
             crack" finds a report on fatigue failure that never uses those words. It runs for a few plain words; quotes,
             operators, one short word, or a code such as ABC-12 match words only. Each library&apos;s depth sets it, under{' '}
             <a href="#view=settings:libraries">Settings, Indexing, Libraries</a>: Meaning on documents covers documents and images,
-            Meaning on all files every file with text, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
-              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
+            Meaning on all files up to twelve passages of every file with text, Meaning on whole files every passage, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
+              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'whole' ? 'whole files' : l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
             ))}.
           </p>
           <p>

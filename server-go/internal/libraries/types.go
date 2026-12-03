@@ -12,6 +12,8 @@
 package libraries
 
 import (
+	"strings"
+
 	"encoding/json"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -22,6 +24,22 @@ type Caps struct {
 	Index    bool `json:"index"`
 	FullText bool `json:"fullText"`
 	Vectors  bool `json:"vectors"`
+	// ExtVectors: external databases beside its db.db files hold vectors
+	// in GUFI's common schema (ext_vectors), which a search by meaning
+	// reads; Vectors is the Studio's own (gvec) alone.
+	ExtVectors bool `json:"extVectors,omitempty"`
+	// ExtText: they hold text in GUFI's common schema (ext_bm25, or the
+	// earlier ext_bm25_by_file); FullText counts it with the Studio's own
+	// words.
+	ExtText bool `json:"extText,omitempty"`
+	// ExtLegacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file), which a walk reads beside GUFI's.
+	ExtLegacy bool `json:"extLegacy,omitempty"`
+	// ExtTextOnly and ExtVectorsOnly: the whole tree was counted and no
+	// folder has the Studio's own table (words, gvec) beside them, so a
+	// search reads the external databases alone (Library.ExtText).
+	ExtTextOnly    bool `json:"extTextOnly,omitempty"`
+	ExtVectorsOnly bool `json:"extVectorsOnly,omitempty"`
 }
 
 // LocalBuild is an index the Studio builds of a folder on this computer.
@@ -133,17 +151,31 @@ type CopyState struct {
 	Error *string `json:"error"`
 }
 
-// BucketOf is where a bucket library's listing comes from: a folder (a
-// bucket, or a prefix in one) of an rclone remote in Transfers. Studio
-// indexes the listing alone and reads an object only when it is opened
-// (docs/LIBRARIES.md, Buckets). The library has no folder on this host.
+// BucketOf is where a bucket library's listing comes from: an ACTIVATE
+// bucket or a folder in one, read with its owner's own pw sign-in, or a
+// folder (a bucket, or a prefix in one) of an rclone remote in Transfers.
+// Studio indexes the listing alone and reads an object only when it is
+// opened (docs/LIBRARIES.md, Buckets). The library has no folder on this
+// host.
 type BucketOf struct {
-	// Location is the Transfers location id (rclone:<remote>); Path the
-	// bucket and prefix in it.
+	// Location is the ACTIVATE bucket's URI (pw://<namespace>/<bucket>), or
+	// the Transfers location id (rclone:<remote>). Path is the prefix in
+	// that bucket, or the bucket and prefix in that remote.
 	Location string `json:"location"`
 	Path     string `json:"path"`
 	// Label is the location's label when the library was added.
 	Label string `json:"label,omitempty"`
+	// CSP, Region, Store and Account are where an ACTIVATE bucket is kept,
+	// as the platform said when it was added: its cloud, the region there,
+	// the bucket's own name there, and an Azure container's storage
+	// account. No credential is ever kept with them.
+	CSP     string `json:"csp,omitempty"`
+	Region  string `json:"region,omitempty"`
+	Store   string `json:"store,omitempty"`
+	Account string `json:"account,omitempty"`
+	// Endpoint is another address to ask the store at (a VPC endpoint), as
+	// the person gave it; "" for the store's own.
+	Endpoint string `json:"endpoint,omitempty"`
 	// Every is how often Studio lists it again, in minutes; 0 only when
 	// asked.
 	Every int `json:"every"`
@@ -156,6 +188,9 @@ type BucketOf struct {
 	// text pass (libapi.BucketFsid).
 	Fsid string `json:"fsid,omitempty"`
 }
+
+// PW reports whether it is an ACTIVATE bucket.
+func (b *BucketOf) PW() bool { return b != nil && strings.HasPrefix(b.Location, "pw://") }
 
 // BucketTextMax is the largest object a bucket library's text pass reads;
 // a larger one is left unread.
@@ -204,12 +239,25 @@ type BucketState struct {
 	Bytes   int64 `json:"bytes"`
 	Folders int64 `json:"folders"`
 	Skipped int64 `json:"skipped"`
-	// Requests estimates the list requests the listing took: an object
-	// store answers up to 1,000 keys a request.
+	// Requests is the list requests the listing took. Of an rclone remote
+	// it is an estimate (an object store answers up to 1,000 keys a
+	// request); of an ACTIVATE bucket read directly, the count, and of one
+	// listed by the pw CLI, its runs, one a folder.
 	Requests int64 `json:"requests"`
 	// Provider is the s3 provider rclone's configuration names (AWS,
-	// Minio, Ceph, ...), "" when it names none.
+	// Minio, Ceph, ...), or an ACTIVATE bucket's cloud; "" when not known.
 	Provider string `json:"provider"`
+	// Route is how an ACTIVATE bucket was listed: "direct" (its store, with
+	// the bucket's short-term token) or "pw" (the pw CLI), and RouteWhy why
+	// it was not direct.
+	Route    string `json:"route,omitempty"`
+	RouteWhy string `json:"routeWhy,omitempty"`
+	// TriedAt is when the last listing that failed ended; nil once one
+	// succeeds.
+	TriedAt *string `json:"triedAt,omitempty"`
+	// Waits is set when a listing is due and waits for its owner, who has
+	// no sign-in kept here, to open the Studio.
+	Waits bool `json:"waits,omitempty"`
 	// Seconds is how long the listing took.
 	Seconds float64 `json:"seconds"`
 	// Error is why the last listing failed; nil when it did not.
@@ -228,15 +276,21 @@ type Def struct {
 	ReadThrough *ReadThrough `json:"readThrough,omitempty"`
 	CopyOf      *CopyOf      `json:"copyOf,omitempty"`
 	Bucket      *BucketOf    `json:"bucket,omitempty"`
+	// Owner is the person whose bucket library it is, on a Studio where
+	// people sign in (owned.go); "" for the Studio's own. It comes from the
+	// folder the definition is in, never from the definition.
+	Owner string `json:"-"`
 }
 
 // Library is a mounted library, as every module sees it.
 type Library struct {
 	// ReadOnlyWhy: see PublicLibrary.
 	ReadOnlyWhy string `json:"-"`
-	ID          string
-	Label       string
-	IndexRoot   string
+	// AddOnly: see PublicLibrary.
+	AddOnly   bool `json:"-"`
+	ID        string
+	Label     string
+	IndexRoot string
 	// SourceRoot is where the files are, when reachable from this host.
 	SourceRoot string
 	CacheRoot  string
@@ -252,6 +306,14 @@ type Library struct {
 	// VectorsUnknown: a library on another system whose vectors were never
 	// looked for; Caps.Vectors false then means unknown.
 	VectorsUnknown bool
+	// ExtText: an index that keeps its text in GUFI's common external
+	// databases alone, with no words table in any folder, and
+	// ExtVectorsOnly its vectors likewise, with no gvec: a walk reads the
+	// shards and sends nothing to the Studio's tables. Set for a library the
+	// Studio converted on another system (UserDef.Ext), and for any other
+	// index from what its probe found (Caps.ExtTextOnly, ExtVectorsOnly, or
+	// UserDef.ExtFound for one on another system).
+	ExtText, ExtVectorsOnly bool
 	// Site is the system a user's own library lives on.
 	Site        string
 	Format      *FormatRecord
@@ -261,18 +323,32 @@ type Library struct {
 	// Bucket is set for a bucket library: its index is here, its objects
 	// are read from the remote one at a time.
 	Bucket *BucketOf
+	// Owner is the person whose own bucket library it is (Def.Owner).
+	Owner string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
 	// Mine: a library the viewer built on one of their systems, written
 	// as them through the same path as a space (UserDef.Mine).
 	Mine bool
+	// Own: Mine, over a folder the viewer's account owns, so they can share
+	// it (UserDef.Own).
+	Own bool
 	// SharedFrom is the account that shared the folder, for a library made
 	// from someone else's share.
 	SharedFrom string
 	// Access is what the library is and how the viewer reaches it
 	// (access.go); set for every library listed.
 	Access Access
+	// DefaultLabel is the name it has when nobody has named it (names.go);
+	// OwnerLabel the one everyone else sees, set where the viewer's own
+	// name hides it; NameSeenBy who sees a name the viewer gives it.
+	DefaultLabel string
+	OwnerLabel   string
+	NameSeenBy   string
+	// NameBase is the name the viewer sees once their name is cleared.
+	NameBase    string
+	sharedLabel string
 }
 
 // Remote reports whether the library is on another system.
@@ -303,6 +379,7 @@ type PublicLibrary struct {
 	FormatNote *string `json:"formatNote"`
 	Space      bool    `json:"space,omitempty"`
 	Mine       bool    `json:"mine,omitempty"`
+	Own        bool    `json:"own,omitempty"`
 	SharedFrom string  `json:"sharedFrom,omitempty"`
 	// FromBucket: its files are objects read from a bucket one at a time.
 	FromBucket bool `json:"fromBucket,omitempty"`
@@ -314,8 +391,24 @@ type PublicLibrary struct {
 	// write in it, and whether its index was built or connected.
 	Access Access `json:"access"`
 	// ReadOnlyWhy is why the viewer may not change a library others may:
-	// the main library for a signed-in person on a shared Studio.
+	// the main library for a signed-in person on a shared Studio, or a
+	// library of theirs that another account could send a write out of.
 	ReadOnlyWhy string `json:"readOnlyWhy,omitempty"`
+	// AddOnly: the viewer may add new files and folders, though the
+	// library is read only for them otherwise (the main library on a
+	// shared Studio for everyone who signs in, unless Settings keeps it
+	// to its administrators). Nothing there is written over.
+	AddOnly bool `json:"addOnly,omitempty"`
+	// DefaultLabel is its name when nobody has named it; OwnerLabel the
+	// name everyone else sees, where the viewer's own name hides it;
+	// NameSeenBy who sees a name the viewer gives it: everyone, the
+	// people it is shared with as well, or the viewer alone.
+	DefaultLabel string `json:"defaultLabel,omitempty"`
+	OwnerLabel   string `json:"ownerLabel,omitempty"`
+	NameSeenBy   string `json:"nameSeenBy,omitempty"`
+	// NameBase is the name it is shown by once the viewer's name for it is
+	// cleared: its own, or the one everyone else sees.
+	NameBase string `json:"nameBase,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -331,8 +424,9 @@ func strOrNil(s string) *string {
 func Public(l Library) PublicLibrary {
 	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
-		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
-		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy}
+		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
+		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

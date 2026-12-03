@@ -9,5 +9,9 @@
   {"name": "saved nulls", "env": {"APP_NAME": "Env"}, "saved": {"appName": null, "updates": null, "sections": null}},
   {"name": "search time limit from the environment", "env": {"STUDIO_SEARCH_DEADLINE_MS": "45000"}, "saved": null},
   {"name": "search time limit saved", "env": {"STUDIO_SEARCH_DEADLINE_MS": "45000"}, "saved": {"searchTimeLimitSec": 0}},
-  {"name": "search time limit env not a number", "env": {"STUDIO_SEARCH_DEADLINE_MS": "soon"}, "saved": null}
+  {"name": "search time limit env not a number", "env": {"STUDIO_SEARCH_DEADLINE_MS": "soon"}, "saved": null},
+  {"name": "voice saved on is not read", "env": {}, "saved": {"voiceEnabled": true, "voiceUrl": "https://voice.example"}},
+  {"name": "voice from the environment", "env": {"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"}, "saved": null},
+  {"name": "GUFI preview saved", "env": {}, "saved": {"extdbPreview": true}},
+  {"name": "GUFI preview from the environment", "env": {"EXTDB_PREVIEW": "1"}, "saved": null}
 ]

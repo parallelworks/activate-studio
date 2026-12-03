@@ -102,8 +102,14 @@ func (s *Routes) deploymentSource(v *platform.Viewer, single bool) *jsonv.Object
 	if s.p.Stopped() {
 		return jsonv.NewObject("source", "none", "host", nil, "context", nil)
 	}
-	if s.p.APIKeyEnv() != "" {
+	if s.p.EnvKeyIsActivate() {
 		return jsonv.NewObject("source", "env", "host", host, "context", nil)
+	}
+	// OPENAI_API_KEY beside an endpoint that is not an ACTIVATE platform's
+	// is that endpoint's model key: models come from it, and it is no
+	// ACTIVATE sign-in (sources).
+	if s.p.EnvModelKey() {
+		return jsonv.NewObject("source", "env-endpoint", "host", host, "context", nil, "baseUrl", nullable(s.p.GatewayBase()))
 	}
 	if s.p.CLICredential() != "" {
 		var ctx any
@@ -124,22 +130,30 @@ func (s *Routes) sources(v *platform.Viewer) (models, plat *jsonv.Object) {
 		status, _ = jsonv.Decode(v.KeyStatus)
 	}
 	dep := s.deploymentSource(v, single)
-	cred := v.Cred
-	mine := func(source string, host any) *jsonv.Object {
+	// The person's endpoint serves models only; their ACTIVATE key the
+	// platform, and models when they have no endpoint. A person may have
+	// both.
+	endpoint, key := v.EndpointCred(), v.KeyCred()
+	mine := func(source string, host any, cred *platform.Cred) *jsonv.Object {
+		last4, kind := jsonv.Path(status, "last4"), jsonv.Path(status, "kind")
+		if cred != v.Cred {
+			// The status the viewer carries describes its Cred, the other key.
+			last4, kind = nil, nil
+		}
 		return jsonv.NewObject("source", source, "host", host, "context", nil, "baseUrl", nullable(cred.BaseURL),
-			"last4", jsonv.Path(status, "last4"), "kind", jsonv.Path(status, "kind"))
+			"last4", last4, "kind", kind)
 	}
 	gw := hostOf(s.p.GatewayBase())
 	// The person's own platform sign-in comes before a pasted key, for
 	// models and the platform; an endpoint still serves models.
 	signIn := jsonv.NewObject("source", "signin", "host", gw, "context", nil)
 	switch {
-	case cred != nil && cred.BaseURL != "":
-		models = mine("endpoint", hostOf(cred.BaseURL))
+	case endpoint != nil:
+		models = mine("endpoint", hostOf(endpoint.BaseURL), endpoint)
 	case v.SignIn != "":
 		models = signIn
-	case cred != nil:
-		models = mine("key", gw)
+	case key != nil:
+		models = mine("key", gw, key)
 	case jsonv.Str(jsonv.Path(dep, "source")) != "none":
 		models = dep
 	case strings.TrimSuffix(s.p.Getenv("SIDECAR_MODEL_URL"), "/") != "":
@@ -150,8 +164,15 @@ func (s *Routes) sources(v *platform.Viewer) (models, plat *jsonv.Object) {
 	switch {
 	case v.SignIn != "":
 		plat = signIn
-	case cred != nil && cred.BaseURL == "":
-		plat = mine("key", gw)
+	case key != nil:
+		plat = mine("key", gw, key)
+	case single && jsonv.Str(jsonv.Path(dep, "source")) == "env-endpoint":
+		// A model key is no ACTIVATE credential; the pw CLI's sign-in
+		// still is (HasActivate).
+		plat = jsonv.NewObject("source", "none", "host", nil, "context", nil)
+		if s.p.HasActivate() {
+			plat = s.cliSignIn()
+		}
 	case single:
 		plat = dep
 	default:
@@ -159,6 +180,31 @@ func (s *Routes) sources(v *platform.Viewer) (models, plat *jsonv.Object) {
 		plat = jsonv.NewObject("source", "none", "host", nil, "context", nil)
 	}
 	return models, plat
+}
+
+// cliSignIn is the pw CLI's sign-in that HasActivate found, where the
+// gateway is no platform's: the context it uses for the gateway, else the
+// CLI's current one, with that context's platform.
+func (s *Routes) cliSignIn() *jsonv.Object {
+	name := s.p.CredentialContextName()
+	if name == "" {
+		name = s.p.ActiveContextName()
+	}
+	var host any
+	for _, c := range s.p.ListContexts() {
+		if jsonv.Str(jsonv.Path(c, "name")) == name {
+			host = nullable(jsonv.Str(jsonv.Path(c, "server")))
+		}
+	}
+	return jsonv.NewObject("source", "cli", "host", host, "context", nullable(name))
+}
+
+// signInStopped is why the viewer's kept sign-in stopped working, "".
+func (s *Routes) signInStopped(v *platform.Viewer) string {
+	if s.p.SignInStopped == nil || v.User == nil {
+		return ""
+	}
+	return s.p.SignInStopped(v.User.ID)
 }
 
 func (s *Routes) requireSingle(v *platform.Viewer) error {
@@ -180,7 +226,10 @@ func (s *Routes) get(w http.ResponseWriter, r *http.Request) (any, error) {
 	out := jsonv.NewObject("single", single, "authEnabled", v.AuthEnabled, "models", models, "platform", plat,
 		"deployment", s.deploymentSource(v, single), "gatewayHost", hostOf(s.p.GatewayBase()), "platformOrigin", nullable(s.p.Origin()),
 		// Each person can sign in with ACTIVATE (internal/personal).
-		"signInOffered", v.AuthEnabled && s.p.Getenv("DISABLE_PERSONAL_KEYS") != "1")
+		"signInOffered", v.AuthEnabled && s.p.Getenv("DISABLE_PERSONAL_KEYS") != "1",
+		// Why the person's kept ACTIVATE sign-in stopped working, or null:
+		// they are asked to sign in again.
+		"signInStopped", nullable(s.signInStopped(v)))
 	if single {
 		info := s.p.Info(fresh)
 		contexts := s.p.ListContexts()
@@ -195,7 +244,10 @@ func (s *Routes) get(w http.ResponseWriter, r *http.Request) (any, error) {
 			"active", nullable(s.p.ActiveContextName()),
 			"used", nullable(s.p.CredentialContextName()),
 			"gatewayFromEnv", s.p.GatewayFromEnv(),
-			"envKey", s.p.APIKeyEnv() != "",
+			// PW_API_KEY, or OPENAI_API_KEY for an ACTIVATE platform's
+			// gateway; envModelKey is OPENAI_API_KEY for another endpoint.
+			"envKey", s.p.APIKeyEnv() != "" && (s.p.Getenv("PW_API_KEY") != "" || s.p.PlatformGateway()),
+			"envModelKey", s.p.EnvModelKey(),
 			// Stop using the pw CLI: the Studio reads none of the computer's
 			// ACTIVATE credentials (stopped in access.json).
 			"stopped", s.p.Stopped(),
@@ -264,10 +316,29 @@ func (s *Routes) source(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, platform.KbError(400, err.Error())
 	}
 	if c, _ := body.Get("clearKey"); jsonv.Truthy(c) {
-		if err := s.p.AccessChanged(true); err != nil {
-			return nil, err
+		// Where the Go server keeps the keys it removes the key, and an
+		// endpoint kept beside it stays.
+		if f := s.p.ClearOwnKey; f != nil {
+			var kept *platform.Cred
+			if v.KeyCred() != nil {
+				kept = v.EndpointCred()
+			}
+			f(platform.SingleOwner)
+			if err := s.p.AccessChanged(false); err != nil {
+				return nil, err
+			}
+			v = s.viewerAfterClear(r, v)
+			if kept != nil && s.p.Node() == nil {
+				c := *v
+				c.Cred, c.Endpoint = kept, kept
+				v = &c
+			}
+		} else {
+			if err := s.p.AccessChanged(true); err != nil {
+				return nil, err
+			}
+			v = s.viewerAfterClear(r, v)
 		}
-		v = s.viewerAfterClear(r, v)
 	}
 	s.p.InvalidateProviderProbes()
 	s.ResetAccounts()
@@ -323,7 +394,7 @@ func (s *Routes) viewerAfterClear(r *http.Request, v *platform.Viewer) *platform
 		return v
 	}
 	c := *v
-	c.Cred = nil
+	c.Cred, c.Endpoint = nil, nil
 	if c.KeyStatus != nil {
 		c.KeyStatus = []byte(`{"mode":"none"}`)
 	}

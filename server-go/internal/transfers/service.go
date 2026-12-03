@@ -22,6 +22,10 @@ type Viewer struct {
 	// MainReadOnly is why the viewer may not change the main library
 	// (mainlib): on a Studio with sign-in, everyone but its administrators.
 	MainReadOnly string
+	// MainAddOnly: the viewer may add new files and folders to the main
+	// library though not change it (mainlib.Access): a transfer copies into
+	// it, never over what is there, and moves nothing out of it.
+	MainAddOnly bool
 }
 
 // owner is the id a transfer is kept under.
@@ -43,6 +47,8 @@ type LibraryLoc struct {
 	// ReadOnly is why a library whose files are reachable is not writable,
 	// for the location's Detail; "" otherwise.
 	ReadOnly string
+	// AddOnly: the library takes new files only (Location.AddOnly).
+	AddOnly bool
 	// Indexed: the library has an index, so it is searchable. The
 	// location's Indexed shows it.
 	Indexed bool
@@ -91,6 +97,9 @@ type Deps struct {
 	Shell func(site, key string) (argv, env []string, err error)
 	// Libraries are the viewer's libraries.
 	Libraries func(ctx context.Context, v Viewer) []LibraryLoc
+	// Machine is the user@host an ssh site lands on, as ssh -G resolves
+	// it (cached by the pool); "" when it is not ssh or ssh cannot say.
+	Machine func(site string) string
 	// Clusters are the viewer's active clusters, by name.
 	Clusters func(ctx context.Context, v Viewer) ([]string, error)
 	Settings SettingsStore

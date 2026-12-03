@@ -14,7 +14,9 @@ package pwcode
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -39,6 +42,14 @@ const ProtocolVersion = 2
 type DaemonError struct {
 	Message string
 	Status  int
+	// Unreached: the daemon was not reached, or did not answer in time,
+	// on Site ("" for this host's); Message says what the pipe or socket
+	// said.
+	Unreached bool
+	Site      string
+	// stale: it failed on a kept bridge whose proxy had gone, before it
+	// reached a daemon (bridge.go), so it may be sent again.
+	stale bool
 }
 
 func (e *DaemonError) Error() string { return e.Message }
@@ -64,6 +75,11 @@ type Service struct {
 	starting *startFlight
 
 	bridges *bridges
+
+	signInOnce sync.Once
+	deviceOnce sync.Once
+	device     *devices
+	signIn     *signIns
 }
 
 type startFlight struct {
@@ -145,7 +161,7 @@ func Request(ctx context.Context, client Doer, method, route string, body any, t
 	}
 	req, err := http.NewRequestWithContext(cctx, method, "http://daemon"+route, rd)
 	if err != nil {
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error()}
+		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	req.Header.Set("Accept", "application/json")
@@ -194,7 +210,19 @@ func statusError(status int, parsed any, text []byte) error {
 	if detail == "" {
 		detail = strconv.Itoa(status)
 	}
+	if WantsModel(detail) {
+		return &DaemonError{Message: NoModel, Status: status}
+	}
 	return &DaemonError{Message: "pw code daemon: " + detail, Status: status}
+}
+
+// NoModel is what the Studio says where pw code has no model to run on: pw
+// code's own words send the person to its terminal.
+const NoModel = "No model is set. Choose one beside the message box, or add one under Settings, Accounts."
+
+// WantsModel is whether a refusal is pw code's for want of a model.
+func WantsModel(said string) bool {
+	return strings.Contains(said, "model is required") && strings.Contains(said, "interactive TUI")
 }
 
 // Bytes is an answer whose body is not JSON, such as an image, as it came.
@@ -215,7 +243,7 @@ func RequestBytes(ctx context.Context, client Doer, route string, max int64) (*B
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "http://daemon"+route, nil)
 	if err != nil {
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error()}
+		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	res, err := client.Do(req)
@@ -263,7 +291,7 @@ func RequestStream(ctx context.Context, client Doer, route string) (*Stream, err
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "http://daemon"+route, nil)
 	if err != nil {
 		cancel()
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error()}
+		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	req.Header.Set("Accept", "application/json")
@@ -325,13 +353,14 @@ func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*B
 // its errno code, else its message.
 func transportError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &DaemonError{Message: "pw code daemon did not answer in time"}
+		return &DaemonError{Message: "pw code daemon did not answer in time", Unreached: true}
 	}
 	var de *DaemonError
 	if errors.As(err, &de) {
 		return de
 	}
-	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err)}
+	var st *errStale
+	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
 }
 
 func errCode(err error) string {
@@ -449,7 +478,7 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 			args = append(args, "--context", c)
 		}
 		if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30 * time.Second}); err != nil {
-			return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300)}
+			return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
 		}
 		for i := 0; i < 40 && st == nil; i++ {
 			time.Sleep(250 * time.Millisecond)
@@ -470,10 +499,47 @@ func trimJS(s string) string { return wsTrim.ReplaceAllString(s, "") }
 
 func sid(id string) string { return "/v1/sessions/" + platform.EncodeURIComponent(id) }
 
+// PlanMode is the permission mode of a session that only plans; defaultMode
+// is the one pw code starts in where it was never told another.
+const (
+	PlanMode    = "plan"
+	defaultMode = "accept-edits"
+)
+
 // CreateSession is POST /v1/sessions with the request as given (an
-// object whose absent fields are left out, as Node's).
+// object whose absent fields are left out, as Node's). Where Claude Code
+// accounts are off for the person ctx is for (ClaudeCode), a session on a
+// claude-code/ model or a Claude account is refused before pw code is
+// asked, and one pw code starts on such a model by its own default is
+// archived and refused.
+//
+// pw code keeps the mode of any session, /plan's too, as the mode of every
+// later one that names none. A session the Studio makes starts as its
+// settings say, "pw code's default (asks before commands)", so one that
+// comes up in plan mode unasked is made again in pw code's own default.
 func CreateSession(ctx context.Context, c Client, req *jsonv.Object) (*jsonv.Object, error) {
-	return obj(c.Call(ctx, http.MethodPost, "/v1/sessions", req, 0))
+	if err := ClaudeCodeRefused(ctx, req); err != nil {
+		return nil, err
+	}
+	s, err := obj(c.Call(ctx, http.MethodPost, "/v1/sessions", req, 0))
+	if err == nil && jsonv.String(jsonv.Path(s, "permissionMode")) == PlanMode && jsonv.String(jsonv.Path(req, "permissionMode")) == "" {
+		// Nothing was said in it.
+		if id := jsonv.String(jsonv.Path(s, "id")); id != "" {
+			_, _ = c.Call(ctx, http.MethodDelete, sid(id), nil, 0)
+		}
+		req = req.Clone()
+		req.Set("permissionMode", defaultMode)
+		s, err = obj(c.Call(ctx, http.MethodPost, "/v1/sessions", req, 0))
+	}
+	if err == nil && s != nil && IsClaudeModel(jsonv.String(jsonv.Path(s, "model"))) {
+		if why := ClaudeCodeOff(ctx); why != "" {
+			if id := jsonv.String(jsonv.Path(s, "id")); id != "" {
+				_, _ = ArchiveSession(ctx, c, id)
+			}
+			return nil, apierr.New(403, "%s pw code started the session on its default model, %s; choose another model, such as under Settings, External access, pw code model.", why, jsonv.String(jsonv.Path(s, "model")))
+		}
+	}
+	return s, err
 }
 
 // ListSessions is GET /v1/sessions.
@@ -514,7 +580,43 @@ func ArchiveSession(ctx context.Context, c Client, id string) (any, error) {
 
 // SendMessage queues a message as the session's next turn.
 func SendMessage(ctx context.Context, c Client, id, text string) (*jsonv.Object, error) {
-	return obj(c.Call(ctx, http.MethodPost, sid(id)+"/messages", jsonv.NewObject("text", text), 0))
+	return SendMessageWith(ctx, c, id, text, nil)
+}
+
+// Image is one image a message goes with, as SaveImage saved it: the
+// placeholder its text names it by ("[Image #1]"), where the session's
+// machine keeps it, and its type.
+type Image struct{ Placeholder, Path, Mime string }
+
+// SendMessageWith queues a message with images as the session's next turn.
+func SendMessageWith(ctx context.Context, c Client, id, text string, images []Image) (*jsonv.Object, error) {
+	body := jsonv.NewObject("text", text)
+	if len(images) > 0 {
+		list := make([]any, len(images))
+		for i, im := range images {
+			list[i] = jsonv.NewObject("placeholder", im.Placeholder, "path", im.Path, "mime", im.Mime)
+		}
+		body.Set("images", list)
+	}
+	return obj(c.Call(ctx, http.MethodPost, sid(id)+"/messages", body, 0))
+}
+
+// MaxImageBytes is the largest image pw code takes with a message.
+const MaxImageBytes = 5 << 20
+
+// SaveImage is POST /v1/sessions/:id/images: the image is kept on the
+// session's machine for the next message, numbered seq, and is named by
+// the path it answers with.
+func SaveImage(ctx context.Context, c Client, id string, seq int, mime string, data []byte) (string, error) {
+	v, err := obj(c.Call(ctx, http.MethodPost, sid(id)+"/images", jsonv.NewObject("seq", seq, "mime", mime, "data", base64.StdEncoding.EncodeToString(data)), 0))
+	if err != nil {
+		return "", err
+	}
+	p := jsonv.String(jsonv.Path(v, "path"))
+	if p == "" {
+		return "", errors.New("pw code did not say where it kept the image")
+	}
+	return p, nil
 }
 
 // AnswerApproval answers an approval request: {allowed, denyMessage?}.
@@ -614,4 +716,13 @@ func obj(v any, err error) (*jsonv.Object, error) {
 // session's later turns run on that model.
 func SetSessionModel(ctx context.Context, c Client, id, model string) (any, error) {
 	return c.Call(ctx, http.MethodPatch, sid(id)+"/settings", jsonv.NewObject("model", model), 0)
+}
+
+// Reauthenticate has session id read its machine's credential store again
+// (POST /v1/sessions/:id/reauthenticate with no credential): a session the
+// daemon made before the machine was signed in keeps no platform address
+// until then. Nothing is sent with it.
+func Reauthenticate(ctx context.Context, c Client, id string) error {
+	_, err := c.Call(ctx, http.MethodPost, sid(id)+"/reauthenticate", jsonv.NewObject(), 0)
+	return err
 }

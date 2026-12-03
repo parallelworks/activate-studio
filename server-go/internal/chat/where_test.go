@@ -25,6 +25,7 @@ import (
 // in the space, by library id and path. Every path it is handed is kept,
 // so a test sees one that tried to leave the space.
 type spaceFake struct {
+	kbpkg.SpaceFS
 	kbpkg.Resolver
 	libs   []kbpkg.Library
 	files  map[string]string
@@ -32,6 +33,8 @@ type spaceFake struct {
 	handed []string
 	// down is why the space cannot be reached, as a 409; "" when it can.
 	down string
+	// changed is the libraries Changed was told of.
+	changed []string
 }
 
 func (s *spaceFake) All(*http.Request) ([]kbpkg.Library, error) { return s.libs, nil }
@@ -99,7 +102,9 @@ func (s *spaceFake) Move(_ *http.Request, lib kbpkg.Library, rels []string, dest
 func (s *spaceFake) Delete(*http.Request, kbpkg.Library, []string) ([]string, []kbpkg.Skipped, error) {
 	return nil, nil, nil
 }
-func (s *spaceFake) Changed(*http.Request, kbpkg.Library, []string) {}
+func (s *spaceFake) Changed(_ *http.Request, lib kbpkg.Library, _ []string) {
+	s.changed = append(s.changed, lib.ID)
+}
 
 type whereBed struct {
 	m     *Module
@@ -128,12 +133,15 @@ func newWhereBed(t *testing.T) *whereBed {
 		{ID: kbpkg.PrimaryID, Label: "Team library", Writable: true, Primary: true},
 		{ID: "space-ada", Label: "My library", Space: true, Writable: true},
 	}}
-	prevR, prevS, prevW := kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter
+	prevR, prevS, prevW, prevA := kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter, kbpkg.MainAdder
+	kbpkg.MainAdder = nil
 	kbpkg.LibraryResolver, kbpkg.SpaceFiles = space, space
 	kbpkg.MainWriter = func(r *http.Request) (bool, string) {
 		return r.Header.Get("X-Admin") == "1", "On a Studio with sign-in, the main library is read only: only its administrators change it."
 	}
-	t.Cleanup(func() { kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter = prevR, prevS, prevW })
+	t.Cleanup(func() {
+		kbpkg.LibraryResolver, kbpkg.SpaceFiles, kbpkg.MainWriter, kbpkg.MainAdder = prevR, prevS, prevW, prevA
+	})
 	return &whereBed{m: Default, kb: kb, space: space}
 }
 

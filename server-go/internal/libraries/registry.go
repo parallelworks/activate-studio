@@ -62,7 +62,10 @@ type Options struct {
 	// then); Learn finds it in the background. Both may be nil.
 	ReachedLabel func(site string) string
 	Learn        func(site string)
-	Log          *slog.Logger
+	// MainDefault is the main library's name with no name saved for it
+	// (KB_LABEL, else the name for the Studio's mode); nil for the latter.
+	MainDefault func() string
+	Log         *slog.Logger
 }
 
 // Registry is the library list and what each tree supports.
@@ -72,6 +75,8 @@ type Registry struct {
 	mu         sync.Mutex
 	added      []Def
 	addedStamp string
+	owned      map[string]ownedList // by the owner's folder
+	ownedHash  map[string]string    // an owned library's id to that folder
 	known      map[string]KnownCaps
 	knownKeys  []string
 	knownStamp string
@@ -86,6 +91,8 @@ type Registry struct {
 	bucketListing func(id string) bool
 	bucketReading func(id string) bool
 	mapSchedule   func(id string, delay time.Duration)
+	names         namesStore
+	sharedOutFn   func(owner, id string) bool
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a
@@ -143,8 +150,17 @@ func (r *Registry) Users() *Users { return r.o.Users }
 // Settings is the index settings the registry reads.
 func (r *Registry) Settings() IndexSettings { return r.o.Settings }
 
-// BuiltLibraryDir is builtLibraryDir: where a built library keeps its files.
+// BuiltLibraryDir is builtLibraryDir: where a built library keeps its
+// files, in its owner's own folder for a person's bucket library.
 func (r *Registry) BuiltLibraryDir(id string) string {
+	if ownedRe.MatchString(id) {
+		r.mu.Lock()
+		hash := r.hashOfLocked(id)
+		r.mu.Unlock()
+		if hash != "" {
+			return filepath.Join(r.o.IndexBase, "users", hash, "buckets", id)
+		}
+	}
 	return filepath.Join(r.o.IndexBase, "libraries", id)
 }
 
@@ -189,6 +205,11 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 				Index    *bool `json:"index"`
 				FullText any   `json:"fullText"`
 				Vectors  any   `json:"vectors"`
+				ExtVec   any   `json:"extVectors"`
+				ExtText  any   `json:"extText"`
+				Legacy   any   `json:"extLegacy"`
+				TextOnly any   `json:"extTextOnly"`
+				VecOnly  any   `json:"extVectorsOnly"`
 			} `json:"caps"`
 			ProbedAt any           `json:"probedAt"`
 			Stale    any           `json:"stale"`
@@ -199,7 +220,8 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 		if json.Unmarshal(raw.vals[root], &rec) != nil || rec.Caps == nil || rec.Caps.Index == nil {
 			continue
 		}
-		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors)},
+		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec),
+			ExtText: jsTruthy(rec.Caps.ExtText), ExtLegacy: jsTruthy(rec.Caps.Legacy), ExtTextOnly: jsTruthy(rec.Caps.TextOnly), ExtVectorsOnly: jsTruthy(rec.Caps.VecOnly)},
 			ProbedAt: jsString(rec.ProbedAt), Stale: jsTruthy(rec.Stale), Format: validFormat(rec.Format)}
 		if jsTruthy(rec.Error) {
 			k.Error = jsString(rec.Error)
@@ -308,7 +330,8 @@ func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 func (r *Registry) Lacks(l Library, what string) bool {
 	has := l.Caps.FullText
 	if what == "vectors" {
-		has = l.Caps.Vectors
+		// Vectors in its external databases (ext_vectors) are searched too.
+		has = l.Caps.Vectors || l.Caps.ExtVectors
 	}
 	if has {
 		return false
@@ -321,9 +344,25 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if what == "vectors" {
-		return !k.Caps.Vectors
+		return !k.Caps.Vectors && !k.Caps.ExtVectors
 	}
 	return !k.Caps.FullText
+}
+
+// LacksOwnVectors says whether a library is known to have none of the
+// Studio's own vectors (gvec), wherever else it may have some.
+func (r *Registry) LacksOwnVectors(l Library) bool {
+	if l.Caps.Vectors {
+		return false
+	}
+	if l.Remote() {
+		return !l.VectorsUnknown
+	}
+	k := r.Known(l.IndexRoot)
+	if k == nil || k.ExactAt == "" || k.Stale {
+		return false
+	}
+	return !k.Caps.Vectors
 }
 
 // capsOf is the capabilities a listing shows: a fresh probe, else the
@@ -419,18 +458,24 @@ func sampleDbs(root string, max int) []string {
 }
 
 var extTextRe = regexp.MustCompile(`\bext_bm25(_by_file)?\b`)
+var extLegacyRe = regexp.MustCompile(`\bext_bm25_by_file\b`)
+var extVecRe = regexp.MustCompile(`\bext_vectors\b`)
 
-// externalText says whether an external database beside db (a db.db), one
-// a search walk attaches (gufi.ExternalPattern), holds text a search reads:
-// GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file. The
-// first such file in the folder is looked at.
-func (r *Registry) externalText(ctx context.Context, db string) bool {
+// externalTables says whether an external database beside db (a db.db),
+// one a search walk attaches (gufi.ExternalPattern), holds text a search
+// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file,
+// legacy) and vectors (ext_vectors). The first such file in the folder is
+// looked at.
+func (r *Registry) externalTables(ctx context.Context, db string) (text, legacy, vectors bool) {
 	ext := externalBeside(filepath.Dir(db))
 	if ext == "" {
-		return false
+		return false, false, false
 	}
-	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file');\n")
-	return err == nil && extTextRe.MatchString(out)
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
+	if err != nil {
+		return false, false, false
+	}
+	return extTextRe.MatchString(out), extLegacyRe.MatchString(out), extVecRe.MatchString(out)
 }
 
 // externalBeside is the first file in dir, other than db.db, whose name
@@ -563,6 +608,8 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 	r.mu.Lock()
 	was, hadWas := r.knownLocked()[a]
 	r.mu.Unlock()
+	// words and gvec: a sampled folder has the Studio's own table.
+	words, gvec := false, false
 	if exists(filepath.Join(a, "db.db")) {
 		caps.Index = true
 		if r.gufiInstalled() {
@@ -577,20 +624,26 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					}
 					continue
 				}
-				if wordsRe.MatchString(out) {
-					caps.FullText = true
+				words = words || wordsRe.MatchString(out)
+				gvec = gvec || gvecRe.MatchString(out)
+				if !caps.ExtText || !caps.ExtVectors || !caps.ExtLegacy {
+					text, legacy, vecs := r.externalTables(ctx, db)
+					caps.ExtText = caps.ExtText || text
+					caps.ExtLegacy = caps.ExtLegacy || legacy
+					caps.ExtVectors = caps.ExtVectors || vecs
 				}
-				if !caps.FullText && r.externalText(ctx, db) {
-					caps.FullText = true
-				}
-				if gvecRe.MatchString(out) {
-					caps.Vectors = true
-				}
-				if caps.FullText && caps.Vectors {
+				caps.FullText = words || caps.ExtText
+				caps.Vectors = gvec
+				if words && gvec {
 					break
 				}
 			}
-			if caps.FullText && caps.Vectors {
+			// Exact from the sample alone only where it found the Studio's
+			// own tables both: text or vectors that were seen only in
+			// external databases are counted over the whole tree, which
+			// says whether any folder has words or gvec (ExtTextOnly,
+			// ExtVectorsOnly).
+			if words && gvec {
 				exactAt = nowISO()
 			} else if !(tried > 0 && failed == tried) {
 				recent := false
@@ -602,6 +655,11 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 				if recent {
 					caps.FullText = caps.FullText || was.Caps.FullText
 					caps.Vectors = caps.Vectors || was.Caps.Vectors
+					caps.ExtVectors = caps.ExtVectors || was.Caps.ExtVectors
+					caps.ExtText = caps.ExtText || was.Caps.ExtText
+					caps.ExtLegacy = caps.ExtLegacy || was.Caps.ExtLegacy
+					caps.ExtTextOnly = was.Caps.ExtTextOnly && !words && caps.ExtText
+					caps.ExtVectorsOnly = was.Caps.ExtVectorsOnly && !gvec && caps.ExtVectors
 					exactAt = was.ExactAt
 				} else {
 					count = true
@@ -675,6 +733,10 @@ func (r *Registry) countInBackgroundLocked(a string) {
 		}
 		cur.Caps.FullText = cur.Caps.FullText || w > 0
 		cur.Caps.Vectors = cur.Caps.Vectors || v > 0
+		// No folder has words (gvec) beside text (vectors) in external
+		// databases: they are read from there alone.
+		cur.Caps.ExtTextOnly = cur.Caps.ExtText && w == 0
+		cur.Caps.ExtVectorsOnly = cur.Caps.ExtVectors && v == 0
 		cur.ExactAt = nowISO()
 		r.setKnownLocked(a, cur)
 		r.saveKnownLocked()
@@ -783,7 +845,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		c = Caps{}
 	}
 	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
-		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a)}
+		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
+		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -800,6 +863,7 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	l := Library{ID: d.ID, Label: d.Label, IndexRoot: a, Build: d.Build, Pinned: pinned,
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
 		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
+	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -843,7 +907,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.IndexRoot == nil || *d.IndexRoot == "" || d.GufiBin == nil {
 			continue
 		}
-		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
+		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), DefaultLabel: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
 			Caps: Caps{Index: true, FullText: d.FullText != nil && *d.FullText, Vectors: d.Vectors != nil && *d.Vectors},
 			Site: d.Site, Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
 		if lbl := r.ReachedLabelOf(d); lbl != "" {
@@ -852,19 +916,37 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.Vectors == nil && d.Build == nil {
 			l.VectorsUnknown = true
 		}
+		if d.Ext.ExtText() {
+			l.ExtText, l.ExtVectorsOnly = true, d.Ext.ExtVectorsOnly()
+			l.Caps.ExtVectors = l.ExtVectorsOnly
+			l.Caps.ExtText, l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = true, true, l.ExtVectorsOnly
+		} else if f := d.ExtFound; f != nil {
+			// An index there in GUFI's format that the Studio did not write:
+			// what its connection test found.
+			l.Caps.ExtText, l.Caps.ExtVectors, l.Caps.ExtLegacy = f.Text, f.Vectors, f.Legacy
+			l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = f.TextOnly(), f.VectorsOnly()
+			l.Caps.FullText = l.Caps.FullText || f.Text
+			l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+		}
 		// A person's space is theirs to write in, and so are a folder shared
 		// with them for writing and a library they built on one of their
 		// systems; every write runs as them (UserDef.WritableBy).
 		if d.WritableBy(owner, u.AuthEnabled) {
 			l.Writable = true
 			if d.Mine() {
-				l.Mine = true
+				l.Mine, l.Own = true, d.Own != nil
 			} else {
 				l.Space = true
 			}
+		} else if d.ReadOnly != nil {
+			l.ReadOnlyWhy = *d.ReadOnly
 		}
 		if d.Shared != nil {
 			l.SharedFrom = d.Shared.From
+			// Shown by its owner's name for it, where they gave one.
+			if n := r.ownerLabelOfShared(d); n != "" {
+				l.Label = n
+			}
 		}
 		if d.Build != nil {
 			k := kb.StateKey(l.ID, l.IndexRoot)
@@ -936,13 +1018,24 @@ func (r *Registry) List(primaryLabel string, viewer Viewer) []Library {
 			out = append(out, r.fromDef(d, group.pinned))
 		}
 	}
-	for _, u := range r.userLibrariesOf(viewer) {
+	for _, u := range append(r.ownedLibrariesOf(viewer), r.userLibrariesOf(viewer)...) {
 		if !seen[u.ID] {
 			seen[u.ID] = true
 			out = append(out, u)
 		}
 	}
+	r.applyNames(out, viewer, r.mainDefault())
 	return out
+}
+
+// mainDefault is the main library's name with none saved.
+func (r *Registry) mainDefault() string {
+	if r.o.MainDefault != nil {
+		if n := r.o.MainDefault(); n != "" {
+			return n
+		}
+	}
+	return settings.MainLabelFor(r.o.AuthEnabled)
 }
 
 // ProbeAll is probeAll: each library's capabilities refreshed.
@@ -969,6 +1062,50 @@ func (r *Registry) Get(id, primaryLabel string, viewer Viewer) (Library, error) 
 		}
 	}
 	return Library{}, apierr.New(404, "no library named %s", want)
+}
+
+// Find is Get for a library a person or the model names: by its id, else
+// by a name it is known by (Library.Names), the one the person sees, the
+// one everyone else sees, or the one it had before it was renamed, so what
+// was written with either still finds it. A name two libraries share names
+// neither. Routes that act on a library by its id use Get.
+func (r *Registry) Find(name, primaryLabel string, viewer Viewer) (Library, error) {
+	l, err := r.Get(name, primaryLabel, viewer)
+	if err == nil || strings.TrimSpace(name) == "" {
+		return l, err
+	}
+	if strings.ToLower(strings.TrimSpace(name)) == "all" {
+		return l, err
+	}
+	if found, ok := byName(r.List(primaryLabel, viewer), strings.TrimSpace(name)); ok {
+		return found, nil
+	}
+	return l, err
+}
+
+// byName is the one library in libs known by name, its shown name first.
+func byName(libs []Library, name string) (Library, bool) {
+	for _, pick := range []func(Library) []string{
+		func(l Library) []string { return []string{l.Label} },
+		Library.Names,
+	} {
+		var found []Library
+		for _, l := range libs {
+			for _, n := range pick(l) {
+				if strings.EqualFold(strings.TrimSpace(n), name) {
+					found = append(found, l)
+					break
+				}
+			}
+		}
+		if len(found) == 1 {
+			return found[0], true
+		}
+		if len(found) > 1 {
+			return Library{}, false
+		}
+	}
+	return Library{}, false
 }
 
 // RequireWritable is requireWritable.
@@ -1003,7 +1140,7 @@ func (r *Registry) IDFor(label, indexRoot string) string {
 	if base == "" {
 		base = "library"
 	}
-	if strings.HasPrefix(base, "u-") {
+	if strings.HasPrefix(base, "u-") || ownedRe.MatchString(base) {
 		base = "lib-" + base
 		if len(base) > 34 {
 			base = base[:34]
@@ -1024,6 +1161,9 @@ func (r *Registry) IDFor(label, indexRoot string) string {
 func (r *Registry) CheckNewID(id string) error {
 	if !idRe.MatchString(id) {
 		return apierr.New(400, "a library needs an id (letters, digits, dash, underscore) and an index root")
+	}
+	if ownedRe.MatchString(id) {
+		return apierr.New(409, "ids like %s are the Studio's own for people's bucket libraries", id)
 	}
 	if id == "all" {
 		return apierr.New(409, "all is reserved: it names every library at once")
@@ -1119,6 +1259,9 @@ func (r *Registry) AddedDefs() []Def {
 func (r *Registry) ModifyAdded(id string, fn func(*Def)) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if ownedRe.MatchString(id) {
+		return r.modifyOwnedLocked(id, fn)
+	}
 	defs := append([]Def{}, r.loadAddedLocked()...)
 	for i := range defs {
 		if defs[i].ID == id {
@@ -1180,6 +1323,17 @@ func (r *Registry) SetBucketEvery(id string, every int) bool {
 		if d.Bucket != nil {
 			b := *d.Bucket
 			b.Every = every
+			d.Bucket = &b
+		}
+	})
+}
+
+// SetBucketEndpoint changes the address an ACTIVATE bucket is asked at.
+func (r *Registry) SetBucketEndpoint(id, endpoint string) bool {
+	return r.ModifyAdded(id, func(d *Def) {
+		if d.Bucket != nil {
+			b := *d.Bucket
+			b.Endpoint = endpoint
 			d.Bucket = &b
 		}
 	})
@@ -1289,6 +1443,9 @@ func (r *Registry) Remove(id string) error {
 	}
 	os.Remove(filepath.Join(dir, "labels.json"))
 	os.Remove(filepath.Join(dir, "labels.json.bak"))
+	// The copies previews were made from: whole files of a place elsewhere.
+	os.RemoveAll(filepath.Join(r.o.IndexBase, "remote-previews", id))
+	r.forgetName(r.deploymentNamesFile(), id, false)
 	for _, fn := range r.removedHooks {
 		fn(id)
 	}
@@ -1324,7 +1481,7 @@ func (r *Registry) SettingsView(l Library) SettingsLibrary {
 func (r *Registry) ResetForTests(keepKnown bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.added, r.known = nil, nil
+	r.added, r.known, r.owned, r.ownedHash = nil, nil, nil, nil
 	r.probeCache = map[string]probeEntry{}
 	if !keepKnown {
 		os.Remove(r.capsFile())

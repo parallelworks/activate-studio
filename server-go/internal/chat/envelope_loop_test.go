@@ -29,6 +29,8 @@ type emuTools struct {
 	// running at once.
 	pause        time.Duration
 	active, most int
+	// limits is the row limit each write_kb_file call was run with.
+	limits []int
 }
 
 func (e *emuTools) Answer(r *http.Request, in map[string]any, k *string) (*Answered, error) {
@@ -48,9 +50,12 @@ func (e *emuTools) Specs(*http.Request, []string, bool, bool, bool, []string) (*
 	return &Specs{Available: out, Selected: out}, nil
 }
 
-func (e *emuTools) Execute(_ *http.Request, name, args string, _ ToolCtx) (*Outcome, error) {
+func (e *emuTools) Execute(_ *http.Request, name, args string, tctx ToolCtx) (*Outcome, error) {
 	e.mu.Lock()
 	e.ran = append(e.ran, name+" "+args)
+	if name == "write_kb_file" {
+		e.limits = append(e.limits, tctx.rowLimit(writePath(args)))
+	}
 	result := e.result
 	if name == "write_kb_file" && len(e.results) > 0 {
 		result, e.results = e.results[0], e.results[1:]
@@ -68,6 +73,9 @@ func (e *emuTools) Execute(_ *http.Request, name, args string, _ ToolCtx) (*Outc
 	}
 	if result == "" {
 		result = "Wrote it."
+	}
+	if strings.HasPrefix(result, "FAIL ") {
+		return &Outcome{Result: result, Summary: "error", Failed: true}, nil
 	}
 	return &Outcome{Result: result, Summary: "wrote"}, nil
 }
@@ -635,7 +643,7 @@ func TestPartsInOneRoundLandInOrderAndTheTurnSaysWhatTheWorkbookHolds(t *testing
 		"Added to reports/items.xlsx (20 rows; the workbook now holds: Items, 60 rows after the header; 9000 bytes in all) and re-indexed in 1 ms.",
 	}
 	part := func(i int) string {
-		b, _ := json.Marshal(sheetRows(20))
+		b, _ := json.Marshal(strings.ReplaceAll(sheetRows(20), "Item xxx", "Item "+strconv.Itoa(i)))
 		a := ""
 		if i > 0 {
 			a = `"append":true,`
@@ -754,5 +762,82 @@ func TestTheSameCallIsAnsweredFromTheFirst(t *testing.T) {
 	}
 	if n != 1 || !strings.Contains(requestOf(gw, 2), "a file the user asked you to make does not exist until you write it") {
 		t.Fatalf("searches run %d: %q", n, e.runs())
+	}
+}
+
+// The count of rows a message asks a new workbook to hold goes with each
+// write of it, so the parts a model sends at once stop at the count; a
+// message asking for rows more is not a limit on the whole workbook.
+func TestWritesOfAWorkbookCarryTheRowsAsked(t *testing.T) {
+	for _, c := range []struct {
+		ask  string
+		want int
+	}{
+		{"Write a spreadsheet reports/items.xlsx to my library: 250 rows with columns Name and Description. Do not search first.", 250},
+		{"Write a spreadsheet other.xlsx with 250 rows. Do not search first.", 0},
+		{"Write 250 more rows to reports/items.xlsx. Do not search first.", 0},
+		{"Add 250 rows to reports/items.xlsx. Do not search first.", 0},
+	} {
+		e, base, gw := emuModule(t)
+		gw.load([]reply{
+			said(func(n string) string { return writeEnvelope(n, sheetRows(3)) }, "stop"),
+			said(func(string) string { return "Done. " + strings.Repeat("It is written. ", 12) }, "stop"),
+		})
+		askFor(t, base, c.ask)
+		e.mu.Lock()
+		got := e.limits
+		e.mu.Unlock()
+		if len(got) == 0 || got[0] != c.want {
+			t.Errorf("%q: limits %v, want %d", c.ask, got, c.want)
+		}
+	}
+}
+
+// A part a model sends twice in one round, as a replace and again as an
+// append, is written once: the append is answered with the first one's
+// result, and other parts run. A part whose first write failed is
+// written again.
+func TestAPartSentTwiceInOneRoundIsWrittenOnce(t *testing.T) {
+	rows := func(from, n int, header bool) string {
+		var r []string
+		if header {
+			r = append(r, `["Name","Count"]`)
+		}
+		for i := from; i < from+n; i++ {
+			r = append(r, `["item `+strconv.Itoa(i)+`",`+strconv.Itoa(i)+`]`)
+		}
+		return "[" + strings.Join(r, ",") + "]"
+	}
+	call := func(content string, add bool) string {
+		b, _ := json.Marshal(content)
+		mode := `"overwrite":true`
+		if add {
+			mode = `"append":true`
+		}
+		return `{"name":"write_kb_file","arguments":{"path":"reports/items.xlsx",` + mode + `,"content":` + string(b) + `}}`
+	}
+	for _, c := range []struct {
+		first  string
+		writes int
+	}{
+		{"Wrote reports/items.xlsx (an Excel workbook of 1 sheet (Items, 25 rows after the header), 900 bytes) and re-indexed in 1 ms.", 2},
+		{"FAIL Could not write reports/items.xlsx: making the workbook: bad JSON", 3},
+	} {
+		e, base, gw := emuModule(t)
+		e.results = []string{c.first}
+		gw.load([]reply{
+			said(func(n string) string {
+				return `{"protocol":"studio-tools-1","nonce":"` + n + `","calls":[` + call(rows(1, 25, true), false) + "," + call(rows(1, 25, true), true) + "," +
+					call(rows(1, 25, false), true) + "," + call(rows(26, 25, false), true) + `]}`
+			}, "stop"),
+			said(func(string) string { return "The workbook is written. " + strings.Repeat("Done. ", 30) }, "stop"),
+		})
+		askFor(t, base, "Make reports/items.xlsx with items. Do not search first.")
+		if got := countWrites(e); got != c.writes {
+			t.Errorf("first write %.20q: ran %d writes, want %d: %q", c.first, got, c.writes, e.runs())
+		}
+		if r := requestOf(gw, 1); c.writes == 2 && !strings.Contains(r, "these rows are the same as the rows of an earlier write") {
+			t.Errorf("no note on the repeated part: %.400s", r)
+		}
 	}
 }

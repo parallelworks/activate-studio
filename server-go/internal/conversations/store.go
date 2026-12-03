@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -65,8 +66,29 @@ type Steer struct {
 
 // New is the store of indexBase's conversations.json.
 func New(indexBase, kbRoot string, hooks Hooks) *Store {
-	return &Store{file: filepath.Join(indexBase, "conversations.json"), kbRoot: kbRoot, hooks: hooks, now: time.Now,
+	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kbRoot: kbRoot, hooks: hooks, now: time.Now,
 		answering: map[string]int{}, steers: map[string][]Steer{}}
+	s.close()
+	return s
+}
+
+// private is the mode of the file: chats are read through the Studio, not
+// by the other accounts of its host.
+const private = 0o600
+
+// close takes a file an earlier version left open to other accounts, and a
+// write of its own that was cut short, back to the Studio's account.
+func (s *Store) close() {
+	left, _ := filepath.Glob(s.file + ".*.tmp")
+	for _, f := range append(left, s.file) {
+		st, err := os.Lstat(f)
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&^private == 0 {
+			continue
+		}
+		if err := os.Chmod(f, private); err != nil && s.hooks.Log != nil {
+			s.hooks.Log("other accounts on this host may be able to read the chats: " + err.Error())
+		}
+	}
 }
 
 // Now is the store's clock as an ISO string.
@@ -117,7 +139,9 @@ func (s *Store) persist() {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tmp := fmt.Sprintf("%s.%d.tmp", s.file, os.Getpid())
-	if os.WriteFile(tmp, b, 0o644) != nil {
+	// Removed first: one left by a write cut short keeps its mode.
+	os.Remove(tmp)
+	if os.WriteFile(tmp, b, private) != nil {
 		return
 	}
 	// The stamp is the written file's, taken before the rename: one taken
@@ -211,6 +235,26 @@ func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, pa
 	s.persist()
 }
 
+// DropUserTurn takes back a turn of the person's whose message reached
+// nothing: the page keeps what they typed. One something follows stays.
+func (s *Store) DropUserTurn(conversationID, messageID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || messageID == "" {
+		return
+	}
+	at := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" })
+	if at < 0 || slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ParentID != nil && *m.ParentID == messageID }) {
+		return
+	}
+	if c.ActiveBranchID != nil && *c.ActiveBranchID == messageID {
+		c.ActiveBranchID = c.Messages[at].ParentID
+	}
+	c.Messages = slices.Delete(c.Messages, at, at+1)
+	s.persist()
+}
+
 // afterNotes is the message a new user turn follows: its parent, or the
 // last of the notes added under that parent since (a transfer or a run that
 // finished), which a page that has not reloaded does not know of. Without
@@ -248,6 +292,12 @@ func afterNotes(c *Conversation, parent *string) *string {
 
 // AppendNote is appendConversationNote.
 func (s *Store) AppendNote(conversationID, content string) bool {
+	return s.AppendNoteKind(conversationID, "", content)
+}
+
+// AppendNoteKind appends a note whose id names its kind ("note-engine-...",
+// say), so the chat can tell it from other notes.
+func (s *Store) AppendNoteKind(conversationID, kind, content string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.find(conversationID)
@@ -259,7 +309,11 @@ func (s *Store) AppendNote(conversationID, content string) bool {
 		parent = strp(c.Messages[n-1].ID)
 	}
 	now := s.now()
-	c.Messages = append(c.Messages, Message{ID: fmt.Sprintf("note-%s-%s", base36(now.UnixMilli()), randBase36(5)), Role: "assistant", Content: strp(content), ParentID: parent, Timestamp: iso(now)})
+	prefix := "note-"
+	if kind != "" {
+		prefix += kind + "-"
+	}
+	c.Messages = append(c.Messages, Message{ID: fmt.Sprintf("%s%s-%s", prefix, base36(now.UnixMilli()), randBase36(5)), Role: "assistant", Content: strp(content), ParentID: parent, Timestamp: iso(now)})
 	c.UpdatedAt = iso(s.now())
 	s.persist()
 	return true
@@ -400,6 +454,9 @@ func (s *Store) TakeSteers(conversationID string) []Steer {
 	return list
 }
 
+// Answering says a reply is being written in the conversation.
+func (s *Store) Answering(id string) bool { return s.isAnswering(id) }
+
 func (s *Store) isAnswering(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -468,7 +525,7 @@ func WithOwnCommands(c *Conversation, viewerID string, authEnabled bool) *Conver
 	ran := false
 	for _, m := range c.Messages {
 		for _, p := range m.Parts {
-			if p.Kind == "tool_call" && len(p.Gufi) > 0 {
+			if p.Kind == "tool_call" && (len(p.Gufi) > 0 || p.Listing != nil || p.Hits != nil) {
 				ran = true
 			}
 		}
@@ -480,12 +537,12 @@ func WithOwnCommands(c *Conversation, viewerID string, authEnabled bool) *Conver
 	for i := range d.Messages {
 		for j := range d.Messages[i].Parts {
 			p := &d.Messages[i].Parts[j]
-			if p.Kind != "tool_call" || len(p.Gufi) == 0 {
+			if p.Kind != "tool_call" || (len(p.Gufi) == 0 && p.Listing == nil && p.Hits == nil) {
 				continue
 			}
 			own := !authEnabled || (p.GufiViewer != "" && p.GufiViewer == viewerID)
 			if !own {
-				p.Gufi = nil
+				p.Gufi, p.Listing, p.Hits = nil, nil, nil
 			}
 			p.GufiViewer = ""
 		}
@@ -664,6 +721,111 @@ func (s *Store) Rename(id string, title *string) *Conversation {
 	return c.Clone()
 }
 
+// SessionNamed keeps what a chat's session is called, read from the
+// session: name is the one a person gave it, auto the one pw code gave it.
+// The chat's title follows a name that changed there since it was last
+// seen. A title a person chose here for a session no person has named
+// stays, and waits to be given to the session (SessionName.Rename). It
+// reports whether the title changed.
+func (s *Store) SessionNamed(id, session, name, auto string) bool {
+	seen := oneName(name)
+	given := seen != ""
+	if !given {
+		seen = oneName(auto)
+	}
+	if seen == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(id)
+	if c == nil || c.PWCode == nil || c.PWCode.Session != session {
+		return false
+	}
+	was := c.SessionName
+	same := was != nil && was.Session == session
+	if same {
+		switch {
+		case was.Seen == seen:
+			if was.Was != "" {
+				was.Was = ""
+				s.persist()
+			}
+			return false
+		case was.Given && (!given || seen == was.Was):
+			// Read from a listing made before the name given from here.
+			return false
+		case was.Seen == "" && was.Rename != "":
+			// The first look at it: the title waiting is the newer.
+			was.Seen = seen
+			s.persist()
+			return false
+		}
+	}
+	// The next one is a session of this chat's that has not been seen named
+	// yet: the title is the chat's own unless it stood for a name.
+	if !same && !given && !c.titleFollows() {
+		c.SessionName = &SessionName{Session: session, Seen: seen, Rename: *c.Title}
+		s.persist()
+		return false
+	}
+	changed := c.Title == nil || *c.Title != seen
+	c.Title = strp(seen)
+	c.SessionName = &SessionName{Session: session, Seen: seen}
+	s.persist()
+	return changed
+}
+
+// TitleGiven keeps how a title given here stands with the chat's session:
+// sent, the session took it; else it waits to be.
+func (s *Store) TitleGiven(id, session, title string, sent bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(id)
+	if c == nil || c.PWCode == nil || c.PWCode.Session != session {
+		return
+	}
+	n := SessionName{Session: session}
+	if was := c.SessionName; was != nil && was.Session == session {
+		n = *was
+	}
+	if sent {
+		if now := oneName(title); now != n.Seen {
+			n.Was, n.Seen = n.Seen, now
+		}
+		n.Rename, n.Given = "", true
+	} else {
+		n.Rename = title
+	}
+	c.SessionName = &n
+	s.persist()
+}
+
+// SetTitle sets a conversation's title, leaving its place in the list.
+func (s *Store) SetTitle(id, title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(id); c != nil && (c.Title == nil || *c.Title != title) {
+		c.Title = strp(title)
+		s.persist()
+	}
+}
+
+// Titles is every conversation's title, by id.
+func (s *Store) Titles() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for _, c := range s.load() {
+		if c.Title != nil {
+			out[c.ID] = *c.Title
+		} else {
+			out[c.ID] = ""
+		}
+	}
+	return out
+}
+
 // SetPWCode records (or, with nil, forgets) the pw code session a
 // conversation runs in; false when the conversation is gone.
 func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
@@ -675,6 +837,22 @@ func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	}
 	c.PWCode = link
 	s.persist()
+	return true
+}
+
+// SetEngine keeps what answers a conversation ("pwcode" or "studio");
+// false when the conversation is gone.
+func (s *Store) SetEngine(id, engine string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(id)
+	if c == nil {
+		return false
+	}
+	if c.Engine != engine {
+		c.Engine = engine
+		s.persist()
+	}
 	return true
 }
 

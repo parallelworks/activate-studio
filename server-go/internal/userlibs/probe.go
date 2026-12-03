@@ -26,12 +26,17 @@ type step struct {
 	OK     bool
 	Warn   bool // passed, with something the user should know
 	Detail string
+	// Short is a warning in a few words; Detail says the rest.
+	Short string
 }
 
 func (s step) json() *jsonv.Object {
 	o := jsonv.NewObject("name", s.Name, "ok", s.OK)
 	if s.Warn {
 		o.Set("warn", true)
+	}
+	if s.Short != "" {
+		o.Set("short", s.Short)
 	}
 	return o.Set("detail", s.Detail)
 }
@@ -47,6 +52,9 @@ type probe struct {
 	Shell       *bool
 	FullText    *bool
 	Vectors     *bool
+	// ExtFound: GUFI's common external databases there (nil: none found,
+	// or not looked for).
+	ExtFound    *libraries.ExtFound
 	IndexFormat *libraries.FormatRecord
 	OS          *string
 	IndexRoot   *string
@@ -58,6 +66,10 @@ type probe struct {
 	Create   []string
 	Model    *string
 	Platform *string
+	// What search by meaning needs there: about how many megabytes the
+	// first build sends, or why there is none.
+	EmbedMB  *float64
+	EmbedWhy *string
 }
 
 func stepsJSON(steps []step) []any {
@@ -78,7 +90,7 @@ func undef[T any](p *T) any {
 // testJSON is what the connection test routes answer.
 func (p *probe) testJSON() *jsonv.Object {
 	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"directories", undef(p.Directories), "shell", undef(p.Shell), "vectors", undef(p.Vectors))
+		"directories", undef(p.Directories), "files", undef(p.Files), "shell", undef(p.Shell), "vectors", undef(p.Vectors))
 }
 
 // buildJSON is publicBuildProbe.
@@ -196,11 +208,11 @@ func lastOrExit(stderr string, code int) string {
 // host. Nil when it failed, or when the login runs only gufi_query.
 func (m *Module) connectStep(h probeHost, run runFn, steps *[]step) *connected {
 	// A test finds out afresh whether the login runs a shell.
-	m.Pool.SetDirect(h.Site, false)
+	m.Pool.SetDirect(h.Site, h.Key, false)
 	r := run([]string{"sh", "-c", hello}, 45*time.Second)
 	if r.Code != 0 {
 		detail := onlyGufiQuery
-		if !m.Pool.IsDirect(h.Site) {
+		if !m.Pool.IsDirect(h.Site, h.Key) {
 			detail = h.Advice(exitText(r.Stderr, r.Code))
 		}
 		*steps = append(*steps, step{Name: "ssh", Detail: detail})
@@ -389,17 +401,53 @@ func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, in
 	return indexCount{Slow: didNotFinish.MatchString(c.Stderr), Error: lastOrExit(c.Stderr, c.Code)}
 }
 
+// extFound counts, over the whole index, the folders whose external
+// databases (those a search attaches, gufi.ExternalPattern) hold text and
+// vectors in GUFI's common schema, and the folders with the Studio's own
+// words and gvec tables: nil where no folder has such text or vectors, and
+// where gufi_query there cannot say (a GUFI before --external-copy).
+func (m *Module) extFound(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) *libraries.ExtFound {
+	pat := search.ExternalPattern()
+	if pat == nil {
+		return nil
+	}
+	has := func(db, names string) string {
+		return "(SELECT count(*) FROM " + db + ".sqlite_master WHERE name IN (" + names + "))"
+	}
+	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1",
+		"-I", "CREATE TABLE x (b INT64, l INT64, v INT64); CREATE TABLE t (b INT64, l INT64, v INT64, w INT64, g INT64);",
+		"-K", "CREATE TABLE agg (b INT64, l INT64, v INT64, w INT64, g INT64);",
+		"--external-copy", *pat, "INSERT INTO x SELECT " + has("extdb", "'ext_bm25', 'ext_bm25_by_file'") + ", " + has("extdb", "'ext_bm25_by_file'") + ", " + has("extdb", "'ext_vectors'") + ";",
+		"-E", "INSERT INTO t SELECT (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE l > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0, " +
+			has("tree", "'words'") + ", " + has("tree", "'gvec'") + "; DELETE FROM x;",
+		"-J", "INSERT INTO agg SELECT * FROM t;",
+		"-G", "SELECT sum(b), sum(l), sum(v), sum(w), sum(g) FROM agg;", indexRoot}, 60*time.Second)
+	vals := parseSums(r.Stdout)
+	b, l, v, w, g := at(vals, 0), at(vals, 1), at(vals, 2), at(vals, 3), at(vals, 4)
+	if !finite(b) || !finite(l) || !finite(v) || !finite(w) || !finite(g) || (b == 0 && v == 0) {
+		return nil
+	}
+	return &libraries.ExtFound{Text: b > 0, Legacy: l > 0, Vectors: v > 0, Words: int64(w), Gvec: int64(g)}
+}
+
 // indexDetail is what the connection test says of an index: its counts,
 // and what search covers there.
-func indexDetail(directories float64, files *float64, fullText, vectors *bool) string {
+func indexDetail(directories float64, files *float64, fullText, vectors *bool, ext *libraries.ExtFound) string {
 	counts := "A GUFI index of " + localeNumber(directories) + " directories"
 	if files != nil {
 		counts += " and " + localeNumber(*files) + " files"
 	}
 	ft := fullText != nil && *fullText
 	words := ""
-	if ft {
+	switch {
+	case ext.TextOnly():
+		words = ", with its text in GUFI's external databases, so search covers the words in its files"
+	case ft:
 		words = ", with full-text tables, so search covers the words in its files"
+	}
+	if ext != nil && ext.Vectors {
+		v := true
+		vectors = &v
 	}
 	meaning := ""
 	switch {
@@ -458,7 +506,7 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 	p := &probe{Shell: ptr(false)}
 	add := func(s step) { p.Steps = append(p.Steps, s) }
 	done := func() *probe { p.OK = allOK(p.Steps); return p }
-	add(step{Name: "ssh", OK: true, Warn: true, Detail: fmt.Sprintf("Connected to %s. %s", h.Reached, onlyGufiQuery)})
+	add(step{Name: "ssh", OK: true, Warn: true, Short: "Runs only gufi_query", Detail: fmt.Sprintf("Connected to %s. %s", h.Reached, onlyGufiQuery)})
 	if spec.GufiBin != nil && hasTilde(*spec.GufiBin) {
 		add(step{Name: "gufi", Detail: fmt.Sprintf("The login on %s runs no shell, so ~ cannot be resolved there: give the GUFI bin directory as an absolute path, or leave it empty for gufi_query on the login's PATH.", dest)})
 		return done()
@@ -494,10 +542,11 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 	n := m.countIndex(ctx, h, run, bin, indexRoot)
 	switch {
 	case n.Directories != nil:
-		ft := m.hasWords(ctx, h, run, bin, indexRoot)
+		p.ExtFound = m.extFound(ctx, h, run, bin, indexRoot)
+		ft := (p.ExtFound != nil && p.ExtFound.Text) || m.hasWords(ctx, h, run, bin, indexRoot)
 		p.FullText = &ft
 		p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
-		add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, n.Files, p.FullText, n.Vectors)})
+		add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, n.Files, p.FullText, n.Vectors, p.ExtFound)})
 	case n.Slow:
 		add(step{Name: "index", OK: true, Detail: fmt.Sprintf("gufi_query reads %s; counting its directories took over a minute, so the count is left out.", indexRoot)})
 	default:
@@ -515,7 +564,7 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 		add(step{Name: "index", Detail: detail})
 	}
 	if spec.SourceRoot != nil && *spec.SourceRoot != "" {
-		add(step{Name: "source", OK: true, Warn: true, Detail: fmt.Sprintf("The login on %s runs only gufi_query, so files cannot be opened from the Studio; browsing and search work from the index.", dest)})
+		add(step{Name: "source", OK: true, Warn: true, Short: "Files cannot be opened", Detail: fmt.Sprintf("The login on %s runs only gufi_query, so files cannot be opened from the Studio; browsing and search work from the index.", dest)})
 	}
 	p.Directories, p.Files, p.Vectors = n.Directories, n.Files, n.Vectors
 	p.IndexRoot = &indexRoot
@@ -541,9 +590,9 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 	// The session first, which needs a shell there. A login that refuses it
 	// is marked to run only gufi_query, not failed: the test goes on with
 	// gufi_query --version as its own call.
-	m.Pool.SetDirect(h.Site, false)
+	m.Pool.SetDirect(h.Site, h.Key, false)
 	hi := run([]string{"sh", "-c", hello}, 45*time.Second)
-	if hi.Code != 0 && m.Pool.IsDirect(h.Site) {
+	if hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key) {
 		given := ""
 		if spec.GufiBin != nil && strings.HasPrefix(*spec.GufiBin, "/") {
 			given = *spec.GufiBin
@@ -580,11 +629,12 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 			switch {
 			case n.Directories != nil:
 				p.Directories, p.Files = n.Directories, n.Files
-				ft := m.hasWords(ctx, h, run, bin, indexRoot)
+				p.ExtFound = m.extFound(ctx, h, run, bin, indexRoot)
+				ft := (p.ExtFound != nil && p.ExtFound.Text) || m.hasWords(ctx, h, run, bin, indexRoot)
 				p.FullText = &ft
 				p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
 				p.Vectors = n.Vectors
-				add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, p.Files, p.FullText, p.Vectors)})
+				add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, p.Files, p.FullText, p.Vectors, p.ExtFound)})
 			case n.Slow:
 				add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s has a db.db; counting its directories took over a minute, so the count is left out.", indexRoot)})
 			default:
@@ -672,6 +722,15 @@ func sshAdvice(message, dest string, port int) string {
 // pwAdvice is what a failed pw ssh session means.
 func pwAdvice(message, cluster string) string {
 	said := strings.Replace(message, cluster+": ", "", 1)
+	if why := homeNotShared(cluster, said); why != "" {
+		return why
+	}
+	owner, _, full := fullCluster(cluster)
+	cluster = remote.ShortName(cluster)
+	said = strings.Replace(said, cluster+": ", "", 1)
+	if full && regexp.MustCompile(`(?i)not found|no such (?:cluster|resource)|could not find`).MatchString(said) {
+		return fmt.Sprintf("%s belongs to %s on ACTIVATE, and it is not shared with your account or not running. Ask %s to share %s with you on ACTIVATE and start it, or choose another.", cluster, owner, owner, cluster)
+	}
 	switch {
 	case strings.Contains(said, "ENOENT"):
 		return "The pw CLI is not installed on the machine the Studio runs on."
@@ -722,7 +781,8 @@ func (m *Module) probeSSH(ctx context.Context, spec sshSpec, reuse bool) (*probe
 
 // probePw is the connection test over pw ssh, with the owner's key.
 func (m *Module) probePw(ctx context.Context, spec pwSpec, key string, reuse bool) *probe {
-	h := probeHost{Site: spec.Cluster, Key: key, Name: spec.Cluster, Reached: spec.Cluster,
-		Advice: func(msg string) string { return pwAdvice(msg, spec.Cluster) }}
+	name := remote.ShortName(spec.Cluster)
+	h := probeHost{Site: spec.Cluster, Key: key, Name: name, Reached: name,
+		Advice: m.pwAdviceFor(spec.Cluster, key)}
 	return m.probeIndex(ctx, h, indexSpec{spec.IndexRoot, spec.GufiBin, spec.SourceRoot}, reuse)
 }

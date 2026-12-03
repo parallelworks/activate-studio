@@ -32,6 +32,11 @@ describe('what is said about the index', () => {
     expect(jobPercent(job({ phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(75)
   })
 
+  it("the main library's write in GUFI's format, an index job with no phases", () => {
+    const s = status({ running: true, job: job({ kind: 'extdb', label: "Writing GUFI's format", phases: [] }) })
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: "Writing GUFI's format…", detail: "Writing GUFI's format" })
+  })
+
   it('done, stopped, failed, never built', () => {
     expect(indexSummary(status(), 1234)).toMatchObject({ tone: 'success', text: '1,234 files indexed', running: false })
     expect(indexSummary(status({ incomplete: true, lastBuild: job({ state: 'cancelled' }) })).text).toBe('Index incomplete')
@@ -106,7 +111,10 @@ describe('one status for every view', () => {
     expect(asked.filter(u => u.startsWith('/api/kb/stats')).length).toBeGreaterThan(statsBefore)
     expect(within(stats).getAllByText(/Built the index in 4 min 12 s/).length).toBeGreaterThan(0)
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-  })
+    // Its own waits allow 5 s each, after loading both views afresh: the
+    // test's limit is above them, not vitest's 5 s default, which a busy
+    // full run went past.
+  }, 20_000)
 })
 
 describe('the footer\'s index panel', () => {

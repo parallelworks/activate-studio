@@ -3,7 +3,8 @@ import {
   Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, Skeleton, StatusDot, type BadgeVariant,
 } from '@parallelworks/ui'
 import { api, IndexStatus } from '../api'
-import { currentLibrary, onLibraryChange } from '../api'
+import { currentLibrary, onLibraryChange, withLibrary } from '../api'
+import { readNow, useWatch } from '../live'
 import { elapsed, fmtDuration, indexSummary, kickIndexStatus, useIndexStatus } from '../indexActivity'
 import { IndexJobView, IndexLogButton, IndexLogHost, jobOutcome } from './IndexActivity'
 import type { LibraryStats } from '../api'
@@ -13,11 +14,13 @@ import { useAfterUpdate } from '../afterUpdate'
 import { ReopenApp } from './ReopenApp'
 import { changeCount, UpdateDetails } from './UpdateDetails'
 import { UpdateProgress } from './UpdatesSection'
-import { share, syncIndex, type AiHealth } from '../statusShare'
-import { aiOn, useAppConfig } from '../config'
+import { share, syncIndex, type AiHealth, type KbStats } from '../statusShare'
+import { aiOn, mainWritable, useAppConfig } from '../config'
+import { libraryLabel, LibraryLabel } from '../libraryLabel'
 import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
 import { plural } from '../plural'
 import { steadyCount } from '../steady'
+import { embedded, signInHref } from '../signIn'
 
 /** The sync row's words: when the background sync last finished. */
 export function syncedLine(iso: string | null): string {
@@ -56,17 +59,23 @@ function CloseButton() {
   return <PopoverClose render={<Button variant="secondary" size="sm" />}>Close</PopoverClose>
 }
 
-function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
+function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   trigger: ReactElement
   idx: IndexStatus | null
   gufi: boolean | null
   stats: { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; lib?: string } | null
   onSync: () => void
   syncing: boolean
+  /** The viewer may sync the main library, and stop its jobs. */
+  canSync: boolean
 }) {
   const gb = stats?.totalBytes ? `${(stats.totalBytes / 1e9).toFixed(2)} GB` : ''
   const job = idx?.job ?? null
-  const libs = useAppConfig().libraries ?? []
+  const { libraries: listed, signIn } = useAppConfig()
+  const libs = listed ?? []
+  // A library's name with its mark (libraryLabel.tsx); the stats' own
+  // record where the config does not list it.
+  const statLib = (l: LibraryStats) => libs.find(x => x.id === l.id) ?? { label: l.label, site: l.site }
   const summary = indexSummary(idx, stats?.files, countedIn(libs, stats?.lib))
   const [stopping, setStopping] = useState(false)
   const stop = async () => {
@@ -75,10 +84,11 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
   }
   const last = idx?.lastBuild?.kind === 'build' ? idx.lastBuild : null
   // A row marked in its last field is a library's, indented under the total.
-  const rows: [string, string, Dot | null, boolean?][] = [
+  const rows: [string, string, Dot | null, boolean?, ReactNode?][] = [
     ['GUFI engine', gufi === null ? 'checking…' : gufi ? 'available' : 'unavailable (search falls back to grep)', gufi === null ? 'off' : gufi ? 'ok' : 'warn'],
     ['Indexed', stats?.files ? `${plural(stats.files, 'file')} in ${plural(stats.dirs ?? 0, 'directory', 'directories')}, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : idx?.indexed === false ? 'not indexed yet' : 'loading…', null],
-    ...(stats?.libraries ?? []).map(l => [`${l.label}${l.site ? ` (on ${l.site})` : ''}`, l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true] as [string, string, Dot | null, boolean]),
+    ...(stats?.libraries ?? []).map(l => [libraryLabel(statLib(l), signIn), l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true,
+      <LibraryLabel library={statLib(l)} />] as [string, string, Dot | null, boolean, ReactNode]),
     ...(last ? [['Last build', `${jobOutcome(last)}${last.finishedAt ? ` ${ago(last.finishedAt)}` : ''}`, last.state === 'done' ? 'ok' : 'warn'] as [string, string, Dot | null]] : []),
     ['Sync loop', idx ? (idx.sweepIntervalSec > 0 ? `every ${idx.sweepIntervalSec}s, last ${ago(idx.lastSweepAt ?? null)}${idx.lastSweepMs != null ? ` (${fmtDuration(idx.lastSweepMs)})` : ''}` : 'paused') : 'loading…', null],
     ['Last result', summary.tone === 'warning' && summary.detail ? summary.detail : idx?.lastSweepAt || last ? 'clean' : 'no sync yet this server start', summary.tone === 'warning' ? 'warn' : idx?.lastSweepAt || last ? 'ok' : 'off'],
@@ -86,10 +96,10 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
   const busy = syncing || !!idx?.running
   return (
     <FooterPanel trigger={trigger} title="Index health">
-      {job && <IndexJobView job={job} onStop={() => void stop()} stopping={stopping} />}
+      {job && <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />}
       <DescriptionList variant="divided" className="identity-list">
-        {rows.map(([k, v, dot, sub]) => (
-          <DescriptionListItem key={k} label={k} className={sub ? 'identity-sub' : undefined}>
+        {rows.map(([k, v, dot, sub, label]) => (
+          <DescriptionListItem key={k} label={label ?? k} className={sub ? 'identity-sub' : undefined}>
             {dot && <StatusDot variant={DOT_TONE[dot]} size={7} className="identity-dot" />}{v}
           </DescriptionListItem>
         ))}
@@ -104,7 +114,7 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
         <span className="muted identity-src">GET /api/index/status</span>
         <span className="identity-actions">
           {!job && <IndexLogButton variant="secondary" />}
-          <Button variant="secondary" size="sm" onClick={onSync} loading={syncing} disabled={busy}>{busy ? (job ? 'indexing…' : 'syncing…') : 'Sync now'}</Button>
+          {canSync && <Button variant="secondary" size="sm" onClick={onSync} loading={syncing} disabled={busy}>{busy ? (job ? 'indexing…' : 'syncing…') : 'Sync now'}</Button>}
           <CloseButton />
         </span>
       </div>
@@ -144,13 +154,18 @@ export const AI_LABEL: Record<AiHealth['status'], string> = {
   unreachable: 'models unreachable',
   offline: 'models offline',
   unconfigured: 'models not configured',
-  'key-required': 'add your model key',
+  'key-required': 'sign in with ACTIVATE',
   off: 'AI features off',
 }
 
-function AiPanel({ trigger, ai, onRecheck }: { trigger: ReactElement; ai: AiHealth; onRecheck: () => void }) {
+/** The footer's words for the models' state; a kept ACTIVATE sign-in that
+ *  stopped working asks to sign in again. */
+export const aiLabel = (status: AiHealth['status'], stopped?: boolean) =>
+  status === 'key-required' && stopped ? 'sign in again' : AI_LABEL[status]
+
+function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; ai: AiHealth; stopped?: boolean; onRecheck: () => void }) {
   const rows: [string, string][] = [
-    ['Status', AI_LABEL[ai.status] + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
+    ['Status', aiLabel(ai.status, stopped) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
     ['Gateway', ai.gatewayHost],
     ['Checked', new Date(ai.checkedAt).toLocaleTimeString()],
   ]
@@ -310,16 +325,6 @@ interface WhoAmI {
   claims: Record<string, unknown> | null
 }
 
-/** Inside the platform's embedded session view a provider's sign-in does
- *  not complete, so there it opens in a tab of its own. */
-function embedded(): boolean {
-  try { return window.self !== window.top } catch { return true }
-}
-
-export function signInHref(loginUrl: string): string {
-  return `${loginUrl}?returnTo=${encodeURIComponent(location.pathname + location.search + location.hash)}`
-}
-
 function SignInLink({ loginUrl }: { loginUrl: string }) {
   return (
     <a className="identity-btn" href={signInHref(loginUrl)} {...(embedded() ? { target: '_blank', rel: 'noopener' } : {})}>
@@ -410,35 +415,42 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // whole and the footer appears once, complete; later refreshes update in
   // place, where a line changing is meaningful rather than noise.
   const [ready, setReady] = useState(false)
+  const settled = useRef(new Set<string>())
+  const done = (what: string) => {
+    settled.current.add(what)
+    if (settled.current.size === 4) setReady(true)
+  }
   // What it reads is shared with the status panel, which shows the same
   // health and counts without asking the server again.
-  const refresh = () => Promise.allSettled([
-    (lib => api.stats().then(s => {
-      // An answer for a library no longer selected is dropped.
-      if (lib !== currentLibrary()) return
-      setStats({ ...(s as object), lib } as typeof stats); share({ stats: s })
-    }))(currentLibrary()),
-    fetch('/api/whoami').then(r => r.json()).then((w: WhoAmI) => {
-      setWho(w); share({ authEnabled: !!w.authEnabled })
-      // A sign-in that ended while the page was open, on a Studio that
-      // requires one: go through sign-in again and come back here.
-      if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
-    }),
-    api.health().then(h => setGufi(h.gufi)).catch(() => setGufi(null)),
-    fetch('/api/ai/health').then(r => r.json()).then((h: AiHealth) => { h = steadyModels(h); setAi(h); share({ ai: h }) }).catch(() => { setAi(null); share({ ai: null }) }),
-  ])
+  const [lib, setLib] = useState(currentLibrary)
+  const statsPath = withLibrary('/api/kb/stats')
+  useWatch<KbStats>(statsPath, 60_000, true, s => {
+    // An answer for a library no longer selected is dropped.
+    if (lib === currentLibrary()) { setStats({ ...s, lib }); share({ stats: s }) }
+    done('stats')
+  }, () => done('stats'))
+  const takeWho = (w: WhoAmI) => {
+    setWho(w); share({ authEnabled: !!w.authEnabled })
+    // A sign-in that ended while the page was open, on a Studio that
+    // requires one: go through sign-in again and come back here.
+    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
+    done('whoami')
+  }
+  useWatch<WhoAmI>('/api/whoami', 60_000, true, takeWho, e => { if (e.body) takeWho(e.body as WhoAmI); else done('whoami') })
+  useWatch<{ gufi: boolean }>('/healthz', 60_000, true, h => { setGufi(h.gufi); done('health') }, () => { setGufi(null); done('health') })
+  useWatch<AiHealth>('/api/ai/health', 60_000, true, h => { h = steadyModels(h); setAi(h); share({ ai: h }); done('ai') }, () => { setAi(null); share({ ai: null }); done('ai') })
+  const reread = useRef(() => {})
+  reread.current = () => { for (const p of [statsPath, '/api/whoami', '/healthz', '/api/ai/health']) readNow(p).catch(() => {}) }
+  const refresh = () => reread.current()
   useEffect(() => {
-    void refresh().then(() => setReady(true))
-    const t = setInterval(() => { void refresh() }, 60_000)
     // The count follows the library selected and any change to the index.
-    const now = () => { void refresh() }
     // Another library selected: its count is not known until its stats come
     // back, so the last library's is not shown under the new name meanwhile.
-    const off = onLibraryChange(() => { setStats(null); void refresh() })
-    window.addEventListener('ade-kb-changed', now)
+    const off = onLibraryChange(() => { setStats(null); setLib(currentLibrary()) })
+    window.addEventListener('ade-kb-changed', refresh)
     // A change in Settings, Model access changes the model line.
-    window.addEventListener('ade:model-access-changed', now)
-    return () => { clearInterval(t); off(); window.removeEventListener('ade-kb-changed', now); window.removeEventListener('ade:model-access-changed', now) }
+    window.addEventListener('ade:model-access-changed', refresh)
+    return () => { off(); window.removeEventListener('ade-kb-changed', refresh); window.removeEventListener('ade:model-access-changed', refresh) }
   }, [])
   // Switching AI features on or off changes the model line at once: the
   // configuration is read again after the switch is saved, and a change of
@@ -448,7 +460,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   const seenAi = useRef<boolean | null>(null)
   useEffect(() => {
     if (aiFlag === null) return
-    if (seenAi.current !== null && seenAi.current !== aiFlag) void refresh()
+    if (seenAi.current !== null && seenAi.current !== aiFlag) refresh()
     seenAi.current = aiFlag
   }, [aiFlag]) // eslint-disable-line react-hooks/exhaustive-deps
   // Polled: a change means a new version was rolled out under this page.
@@ -459,18 +471,11 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // A newer build of the page waits on this device: the page opened from
   // the copy kept there (web/shell/sw.js) after the server moved on.
   const shellNewer = useShellUpdate()
-  useEffect(() => {
-    let first: string | null = null
-    const check = () => fetch('/api/version').then(r => r.json()).then((b: Build) => {
-      if (first === null) { first = b.commit; setBuild(b); return }
-      if (b.commit !== first) setUpdated(b)
-    }).catch(() => { if (first === null) setBuild(null) })
-    check()
-    const t = setInterval(check, 60_000)
-    const onVis = () => { if (document.visibilityState === 'visible') check() }
-    document.addEventListener('visibilitychange', onVis)
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis) }
-  }, [])
+  const first = useRef<string | null>(null)
+  useWatch<Build>('/api/version', 60_000, true, b => {
+    if (first.current === null) { first.current = b.commit; setBuild(b); return }
+    if (b.commit !== first.current) setUpdated(b)
+  }, () => { if (first.current === null) setBuild(null) })
 
   // A newer release the Studio can tell about. The version line says so,
   // and the Build panel it opens has Update now; with none known, the line
@@ -514,6 +519,9 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   }
 
   const busy = syncing || !!idx?.running
+  // Where people sign in the main library is synced on its schedule and by
+  // those who may change it; the server refuses the others.
+  const canSync = cfg.loaded && mainWritable(cfg)
   const summary = indexSummary(idx, stats?.files, countedIn(cfg.libraries ?? [], stats?.lib))
   // The row itself is short enough for the narrowest sidebar; which
   // libraries the count covers is in its tooltip.
@@ -569,11 +577,12 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
         <div className="status-line" title="Click for model availability details">
           <AiPanel
             ai={ai}
+            stopped={cfg.signInStopped}
             onRecheck={() => { fetch('/api/ai/health?fresh=1').then(r => r.json()).then((h: AiHealth) => { h = steadyModels(h, true); setAi(h); share({ ai: h }) }).catch(() => {}) }}
             trigger={
               <button className="identity-btn">
                 <StatusDot variant={ai.status === 'ok' ? 'success' : ai.status === 'unconfigured' ? 'muted' : 'warning'} size={7} />
-                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : AI_LABEL[ai.status])}</span>
+                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped))}</span>
               </button>
             }
           />
@@ -642,6 +651,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           stats={stats}
           onSync={() => { void sync() }}
           syncing={syncing}
+          canSync={canSync}
           trigger={
             <button className="identity-btn" title={summary.detail ?? summary.text}>
               <StatusDot variant={row.tone} pulse={row.pulse} size={7} />
@@ -654,9 +664,9 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
         {idx?.job
           ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>
           : <span className="identity-text">{syncedLine(idx?.lastSweepAt ?? null)}</span>}
-        <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
+        {canSync && <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
           {idx?.job ? 'Indexing…' : busy ? 'Syncing…' : 'Sync now'}
-        </Button>
+        </Button>}
       </div>
     </div>
   )

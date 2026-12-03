@@ -30,6 +30,19 @@ export interface AppConfig {
    *  person's own (My library); with it, the main library is the one they
    *  share, and My library is each person's folder on a system. */
   signIn?: boolean
+  /** The person here has not signed in, on a Studio with sign-in. */
+  signedOut?: boolean
+  /** The person's kept ACTIVATE sign-in stopped working: what needs it asks
+   *  them to sign in again. */
+  signInStopped?: boolean
+  /** The Studio's own sign-in page, where it has one. */
+  signInUrl?: string
+  /** Models answer a person only with an account of their own
+   *  (REQUIRE_PERSONAL_KEY), so signing in with ACTIVATE comes first. */
+  signInFirst?: boolean
+  /** The Studio's settings are its administrators' (a Studio with sign-in,
+   *  and this person is not one): preferences stay in this browser. */
+  settingsLocked?: boolean
   /** The Code page lists this computer's own pw code sessions (no platform). */
   localCode?: boolean
   /** The person can set up accounts of their own here (Settings, Accounts),
@@ -37,10 +50,13 @@ export interface AppConfig {
    *  they have; without it such a page is left out, as on a deployment that
    *  keeps no personal credentials. */
   accounts?: boolean
-  /** False when AI features are off: no Chat, no Agents, no model line. */
+  /** False when AI features are off: no Assistant, no Agents, no model line. */
   aiEnabled?: boolean
   /** How many workflows this Studio offers on its Workflows tab. */
   workflowCount?: number
+  /** The address links to items start with, where the Studio has a lasting
+   *  one; empty, and the page's own is used. */
+  linkBase?: string
   user: { id: string; username: string; name?: string }
   loaded: boolean
   /** True when the name and icon came from the previous visit, so the header
@@ -73,6 +89,13 @@ const DEFAULTS: AppConfig = {
 }
 
 let cached: AppConfig | null = null
+
+/** The deployment's default theme as the last visit saw it, so the frames
+ *  before the configuration arrives are drawn in it, as index.html's first
+ *  one is; the stock light default made a dark deployment flash light. */
+export function rememberedTheme(): 'light' | 'dark' {
+  try { return localStorage.getItem('ade-theme-default') === 'dark' ? 'dark' : 'light' } catch { return 'light' }
+}
 
 /** The branding half of the configuration, remembered between visits so the
  *  header paints the deployment's own name and icon on the first frame
@@ -108,26 +131,49 @@ export function applyRememberedFavicon(): void {
     const dark = stored === 'dark' || (stored !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
     const href = (dark ? brand.faviconUrlDark ?? brand.faviconUrl : brand.faviconUrl) ?? null
     if (!href) return
-    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-    if (!link) {
-      link = document.createElement('link')
-      link.rel = 'icon'
-      document.head.appendChild(link)
-    }
-    link.href = href
+    setTabIcon(href)
   } catch { /* storage unavailable */ }
 }
+
+/** Point the tab icon at href. The server's page may also name a dark
+ *  icon for a device set to dark (`media`); the app decides the theme from
+ *  here on, so that one goes. */
+export function setTabIcon(href: string): void {
+  for (const l of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"][media]')) l.remove()
+  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!link) {
+    link = document.createElement('link')
+    link.rel = 'icon'
+    document.head.appendChild(link)
+  }
+  if (link.getAttribute('href') !== href) link.href = href
+}
+
+/** Reads of the configuration under way. */
+let reading = 0
+/** Each read's number, in the order they were asked, and the newest whose
+ *  answer was kept: an answer to an older read that arrives after a newer
+ *  one (a read begun just before an ACTIVATE sign-in finished, answered
+ *  after the read the sign-in asked for) is not kept over it. */
+let asked = 0
+let kept = 0
 
 export function useAppConfig(): AppConfig {
   const [cfg, setCfg] = useState<AppConfig>(() => {
     if (cached) return cached
     const brand = rememberedBrand()
-    return { ...DEFAULTS, ...brand, brandRemembered: !!brand.appName }
+    return { ...DEFAULTS, theme: rememberedTheme(), ...brand, brandRemembered: !!brand.appName }
   })
   useEffect(() => {
-    const load = () => fetch('/api/config')
+    const load = () => { reading++; const n = ++asked; return fetch('/api/config')
       .then(r => r.json())
       .then((d: Partial<AppConfig>) => {
+        if (n < kept) {
+          // A newer answer is in: show it, not this one.
+          if (cached) setCfg(cached)
+          return
+        }
+        kept = n
         cached = {
           appName: d.appName || DEFAULTS.appName,
           iconUrl: d.iconUrl ?? null,
@@ -137,7 +183,7 @@ export function useAppConfig(): AppConfig {
           theme: d.theme === 'dark' ? 'dark' : 'light',
           accent: d.accent || 'none',
           surface: d.surface || 'warm',
-          navWidth: clampNavWidth(d.navWidth),
+          navWidth: clampNavWidth((d.settingsLocked && ownNavWidth()) || d.navWidth),
           kbLabel: d.kbLabel || DEFAULTS.kbLabel,
           suggestedPrompts: d.suggestedPrompts?.length ? d.suggestedPrompts : DEFAULTS.suggestedPrompts,
           bannerText: d.bannerText ?? '',
@@ -149,17 +195,26 @@ export function useAppConfig(): AppConfig {
           sections: Array.isArray(d.sections) && d.sections.length ? d.sections : undefined,
           platform: !!d.platform,
           signIn: !!d.signIn,
+          signedOut: !!d.signedOut,
+          signInStopped: !!d.signInStopped,
+          signInUrl: typeof d.signInUrl === 'string' ? d.signInUrl : '',
+          signInFirst: !!d.signInFirst,
+          settingsLocked: !!d.settingsLocked,
           localCode: !!d.localCode,
           accounts: !!d.accounts,
           aiEnabled: d.aiEnabled !== false,
           workflowCount: typeof d.workflowCount === 'number' ? d.workflowCount : 0,
+          linkBase: typeof d.linkBase === 'string' ? d.linkBase : '',
           loaded: true,
         }
         rememberBrand(cached)
         setCfg(cached)
       })
-      .catch(() => setCfg({ ...DEFAULTS, loaded: true }))
-    if (!cached) void load()
+      .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, theme: rememberedTheme(), loaded: true }))
+      .finally(() => { reading-- }) }
+    // A part that mounts while it is read again (the chat page does, as a
+    // sign-in changes) was not there for the event, and what is kept is old.
+    if (!cached || reading > 0) void load()
     // A change the server knows about (a library that finished building)
     // asks every view for the configuration again. So does a change of model
     // access: whether the Workflows page shows depends on a platform
@@ -173,6 +228,14 @@ export function useAppConfig(): AppConfig {
     }
   }, [])
   return cfg
+}
+
+/** Whether the viewer may change the main library, as the server's index
+ *  actions on it (Sync now, Stop) ask: where people sign in it may be read
+ *  only for them. */
+export function mainWritable(cfg: Pick<AppConfig, 'libraries'>): boolean {
+  const main = cfg.libraries?.find(l => l.primary)
+  return !main || (main.writable !== false && !main.readOnlyWhy)
 }
 
 /** The left navigation's widths: the Width choice's three, and the range a
@@ -201,11 +264,26 @@ export function applyRememberedNavWidth(): void {
   if (typeof w === 'number') applyNavWidth(w)
 }
 
-/** Save the navigation's width, applied at once. */
+/** Where a person who may not change the Studio's settings keeps their own
+ *  sidebar width: the saved navWidth is the Studio's, for everyone. */
+const OWN_NAV_WIDTH = 'ade-nav-width'
+
+/** This browser's own sidebar width, or 0. */
+export function ownNavWidth(): number {
+  try { return Number(localStorage.getItem(OWN_NAV_WIDTH)) || 0 } catch { return 0 }
+}
+
+/** Save the navigation's width, applied at once: for the Studio, or only in
+ *  this browser for a person whose Studio's settings are its administrators'. */
 export async function saveNavWidth(px: number): Promise<void> {
   const w = clampNavWidth(px)
   applyNavWidth(w)
   if (cached) cached = { ...cached, navWidth: w }
+  if (cached?.settingsLocked) {
+    try { localStorage.setItem(OWN_NAV_WIDTH, String(w)) } catch { /* storage unavailable */ }
+    reloadAppConfig()
+    return
+  }
   await saveSettings({ navWidth: w })
 }
 
@@ -218,7 +296,7 @@ export function reloadAppConfig(): void { window.dispatchEvent(new Event('ade:co
 
 /** Sidebar pages that can be switched off, in sidebar order. */
 export const SECTION_SWITCHES: { id: string; label: string }[] = [
-  { id: 'chat', label: 'Chat' },
+  { id: 'chat', label: 'Assistant' },
   { id: 'library', label: 'Library' },
   { id: 'transfers', label: 'Transfers' },
   { id: 'search', label: 'Search' },
@@ -241,22 +319,29 @@ export function aiOn(cfg: { aiEnabled?: boolean }): boolean { return cfg.aiEnabl
 /** Whether the AI pages may be mounted now: on as the configuration says,
  *  or, before it arrives, as the previous visit remembered it. A first
  *  visit waits for the configuration, so a Studio with AI features off
- *  never starts Chat or Agents and their requests. */
+ *  never starts Assistant or Agents and their requests. */
 export function aiPagesMounted(cfg: { aiEnabled?: boolean; loaded: boolean }): boolean {
   return cfg.loaded ? aiOn(cfg) : cfg.aiEnabled === true
 }
 
 type Gate = { sections?: string[]; platform?: boolean; localCode?: boolean; aiEnabled?: boolean; accounts?: boolean }
 
+/** Whether the person has ACTIVATE here: the platform answers them with a
+ *  credential of their own, or this computer's pw code has one. */
+export const hasActivate = (cfg: Gate): boolean => !!cfg.platform || !!cfg.localCode
+
 /** Whether a page shows: in the saved sections (none saved means all), or
- *  always shown. Workflows and Code list what is on the platform, so they
- *  need it, or Accounts to sign in from: without a credential they show
- *  "Sign in with ACTIVATE to use this". Chat and Agents need AI features on. */
+ *  always shown. Workflows needs the platform, or Accounts to sign in from:
+ *  without a credential it shows "Sign in with ACTIVATE to use this". Code is
+ *  for people who have ACTIVATE, so without it there is no Code at all.
+ *  Assistant and Agents need AI features on. */
 export function sectionAllowed(id: string, cfg: Gate): boolean {
+  // Notices is of whatever pages show, and is not a page to switch off.
+  if (id === 'notices') return true
   if (id === 'workflows' && !cfg.platform && !cfg.accounts) return false
   // Code lists the platform's sessions, or this computer's own where the
   // Studio offers it to pw code with no platform.
-  if (id === 'code' && !cfg.platform && !cfg.localCode && !cfg.accounts) return false
+  if (id === 'code' && !hasActivate(cfg)) return false
   if (AI_SECTIONS.includes(id) && cfg.aiEnabled === false) return false
   return !cfg.sections?.length || cfg.sections.includes(id) || ALWAYS_SHOWN.includes(id)
 }
@@ -291,7 +376,7 @@ export async function saveSections(sections: string[]): Promise<void> {
   await saveSettings({ sections })
 }
 
-/** Turn AI features on or off. Chat and Agents leave the sidebar's saved
+/** Turn AI features on or off. Assistant and Agents leave the sidebar's saved
  *  pages with it, and come back with it. */
 export async function saveAiEnabled(on: boolean, sections: string[] | undefined): Promise<string[]> {
   const shown = SECTION_SWITCHES.map(s => s.id).filter(id => !AI_SECTIONS.includes(id) && (!sections?.length || sections.includes(id)))

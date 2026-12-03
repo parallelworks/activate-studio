@@ -1,13 +1,15 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { shownInterval } from '../live'
 import {
-  ActionMenu, Button, Callout, Card, CopyButton, IconButton, Loader, type MenuEntry, Modal, ProgressBar, Select, StatusBadge, toast, useConfirm,
+  ActionMenu, Button, Callout, Card, CopyButton, IconButton, Input, Loader, type MenuEntry, Modal, ProgressBar, Select, StatusBadge, toast, useConfirm,
 } from '@parallelworks/ui'
 import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
-import { BUCKET_EVERY, COPY_EVERY, api, bucketWhere, copyWhere, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
+import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { reloadAppConfig, useAppConfig } from '../config'
+import { LibraryMark } from '../libraryLabel'
 import { reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { libraryAccess } from './LibraryScope'
+import { AccessText, libraryAccess } from './LibraryScope'
 import { AddLibrary } from './AddLibrary'
 import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
@@ -17,8 +19,11 @@ import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBui
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
 import { ReadThroughControl } from './ReadThroughControl'
+import { InlineLibraryName } from './RenameLibrary'
 import { bytesText } from '../transferApi'
 import { plural } from '../plural'
+import type { MachineRef } from '../machines'
+import { libraryMachine, MachineGlyph } from './MachineLabel'
 
 /** A user library as listed, with how it is reached. */
 type UserLib = UserLibrary
@@ -55,6 +60,7 @@ const DEPTH_TIME: Record<IndexDepth, string> = {
   ocr: 'Reading images and scanned pages adds to the time.',
   'meaning-documents': 'Search by meaning is the slowest part of indexing, so it takes much longer than a build without it.',
   'meaning-full': 'Search by meaning is the slowest part of indexing, and on all files it takes about three times as long as on documents.',
+  'meaning-whole': 'Search by meaning is the slowest part of indexing, and on whole files it takes longer the longer the files are: for papers, about five times as long as on all files.',
 }
 
 /**
@@ -112,6 +118,8 @@ interface Row {
   /** Its access as the Library switcher names it, for a library the app's
    *  list does not carry yet. */
   access: string
+  /** The machine it is on, for one the app's list does not carry yet. */
+  machine?: MachineRef | null
   /** Its state, with its counts and when it was last indexed (`facts`, on
    *  the state's line) and anything else to know (`notes`, under it). */
   state: { tone: Tone; text: string; pulse?: boolean; facts: ReactNode[]; notes: ReactNode[] }
@@ -210,6 +218,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const [loadError, setLoadError] = useState('')
   const [user, setUser] = useState<UserList>({ libraries: [], available: false, ssh: false, pw: false, pwOffered: false, workflow: false })
   const [canBuild, setCanBuild] = useState(false)
+  const [endpoints, setEndpoints] = useState<string[]>([])
+  // The viewer's ACTIVATE buckets can be added.
+  const [buckets, setBuckets] = useState(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   // Opened by its address with the form already showing
@@ -260,7 +271,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const readyHere = useRef<Set<string> | null>(null)
 
   const loadLibs = () => api.libraries().then(r => {
-    setLibs(r.libraries); setCanBuild(!!r.canBuild); setLoadError('')
+    setLibs(r.libraries); setCanBuild(!!r.canBuild); setBuckets(!!r.buckets); setEndpoints(r.bucketEndpoints ?? []); setLoadError('')
     // A library built here that just finished joins the switcher.
     const now = new Set(r.libraries.filter(l => l.build && !isBuilding(l.build.state) && l.caps.index).map(l => l.id))
     if (readyHere.current && [...now].some(id => !readyHere.current!.has(id))) reloadAppConfig()
@@ -333,11 +344,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   useEffect(() => {
     if (!followHere && !followRemote && !followRuns) return
     const fast = followHere || followRemote
-    const t = window.setInterval(() => {
+    return shownInterval(() => {
       if (followHere) void loadLibs()
       if (followRemote || followRuns) void loadUser()
     }, fast ? Math.max(pollMs * 2, 2000) : 15_000)
-    return () => window.clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followHere, followRemote, followRuns])
 
@@ -444,7 +454,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           { label: 'Folder', path: l.sourceRoot ?? undefined },
           { label: 'Index', path: l.indexRoot },
         ],
-        state, fullText: l.caps.fullText, meaning: l.caps.vectors,
+        state, fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? 'meaning-documents', reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -469,18 +479,21 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       const k = l.bucket
       const from = bucketWhere(k)
       const facts: ReactNode[] = [k.listedAt && `${k.objects.toLocaleString()} ${k.objects === 1 ? 'object' : 'objects'}, ${bytesText(k.bytes)}, listed ${when(k.listedAt)}`].filter(Boolean)
+      const pw = k.location.startsWith('pw://')
       const notes: ReactNode[] = [
         k.listedAt && listingCost(k),
-        k.skipped > 0 && `${k.skipped.toLocaleString()} ${k.skipped === 1 ? 'entry' : 'entries'} could not be indexed (a path longer than GUFI holds, or a name "." or "..")`,
-        k.error && `the last listing failed: ${k.error}`,
+        k.waits && `waits for you: it is listed when you open the Studio signed in to ACTIVATE, as the Studio keeps no sign-in of yours to list it with while you are away`,
+        pw && k.route === 'pw' && k.routeWhy && `read through the pw CLI, a run for each folder: ${k.routeWhy}`,
+        k.skipped > 0 && `${k.skipped.toLocaleString()} ${k.skipped === 1 ? 'entry' : 'entries'} could not be indexed (a path longer than GUFI holds, a name that is empty, "." or "..", or one with a control character other than a tab)`,
+        k.error && !k.waits && `the last listing failed: ${k.error}`,
         b.error && b.error !== k.error && b.error,
         ...textNotes(k.text, k.textPass),
       ].filter(Boolean)
       const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
-        key: l.id, name: l.label, kind: `Index of ${from}, from its listing`, access: libraryAccess(l),
+        key: l.id, name: l.label, kind: pw ? `Index of the ACTIVATE bucket ${from}, from its listing` : `Index of ${from}, from its listing`, access: libraryAccess(l),
         details: [
-          { label: 'Listed from', value: from, mono: true },
+          { label: 'Listed from', value: pw ? `${k.location}${k.path ? `/${k.path}` : ''}` : from, mono: true },
           { label: 'Index', path: l.indexRoot },
           { label: 'List again', value: (
             <Select<number> aria-label={`How often ${l.label} is listed again`} size="sm" items={BUCKET_EVERY} value={k.every}
@@ -494,15 +507,21 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                 ? askText(l.id, l.label)
                 : void act(l.id, async () => { await api.setBucketText(l.id, false); await loadLibs() }, `No more text is read from ${from}; what was read stays searchable.`)} />
           ) },
+          pw && (k.csp === 'aws' || k.csp === 'google') && (canBuild || k.endpoint || endpoints.length > 0) ? { label: 'Endpoint', value: (
+            <EndpointInput label={l.label} value={k.endpoint ?? ''} listed={canBuild ? undefined : endpoints} disabled={busy !== null}
+              onSave={v => act(l.id, async () => { try { await api.setBucketEndpoint(l.id, v) } finally { await loadLibs() } }, v ? `${l.label} is read at ${v} from now on.` : `${l.label} is read at the store's own address again.`)} />
+          ) } : null,
         ],
         state: b.state === 'building' ? { tone: 'info', text: 'Listing and indexing', pulse: true, facts, notes }
           : b.state === 'updating' ? { tone: 'info', text: 'Listing again', pulse: true, facts, notes }
           : k.reading ? { tone: 'info', text: 'Reading text', pulse: true, facts, notes }
+          : k.waits && !l.caps.index ? { tone: 'info', text: 'Waits for your sign-in', facts, notes }
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'List again makes it.'] }
+          : k.waits ? { tone: 'info', text: 'Ready; waits for your sign-in', facts, notes }
           : k.error ? { tone: 'warning', text: 'Ready; the last listing failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         actions: (
           <>
             {k.reading && (
@@ -552,7 +571,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -591,7 +610,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
@@ -611,13 +630,13 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       key: l.id, name: l.label, kind: `GUFI index on this machine, connected as it is${l.pinned ? ', set by the deployment' : ''}`, access: libraryAccess(l),
       details: [
         { label: 'Index', path: l.indexRoot },
-        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, l.caps.vectors) },
+        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, meaningIn(l.caps)) },
         throughRow(l.id, l.label, l.readThrough, user.ssh && !l.pinned, loadLibs),
       ],
       state: l.caps.index
         ? { tone: 'success', text: 'Ready', facts: [], notes: l.pinned ? [PINNED_NOTE] : [] }
         : { tone: 'error', text: 'Index not found', facts: [], notes: ['There is no db.db at the index directory.', ...(l.pinned ? [PINNED_NOTE] : [])] },
-      fullText: l.caps.fullText, meaning: l.caps.vectors,
+      fullText: l.caps.fullText, meaning: meaningIn(l.caps),
       actions: null,
       more: l.pinned ? [] : [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, in <code>{l.indexRoot}</code>.</>, false,
         () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() })))],
@@ -625,10 +644,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   }
   for (const l of user.libraries) {
     const caps = capsOf(l.id)
-    const where = l.transport === 'ssh' ? (l.reached ?? l.destination ?? l.site) : l.site
+    const where = userMachine(l)
     const remove = [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, on {where}.</>, false,
       () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() })))]
     const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
+    const machine = l.transport === 'ssh' ? { name: where, kind: 'ssh' } : { name: l.site }
     const contents = counts(l.directories, l.files)
     const sshDetails: Detail[] = [
       ...(l.port ? [{ label: 'Port', value: String(l.port), mono: true }] : []),
@@ -637,13 +657,14 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     if (l.built) {
       const host = where
       const facts: ReactNode[] = [contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error, depthNote(l), ...(l.gaps ?? [])].filter(Boolean)
+      const others = l.othersWrite && `${l.othersWrite} The Library writes in it as you, and a write cannot be sent outside it.`
+      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? [])].filter(Boolean)
       const choice = asked?.id === l.id && (
         <DepthRebuild l={l} host={host} from={asked.from} busy={busy === l.id} onClose={() => setAsked(null)}
           onRebuild={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)} />
       )
       rows.push({
-        key: l.id, name: l.label, access,
+        key: l.id, name: l.label, access, machine,
         // Its access and its system are beside its name; this says what it is and whose account reads it.
         kind: l.space ? `${cfg.signIn ? 'My library' : 'Your folder'}, as ${l.space.account}, read and written as you`
           : l.shared ? `Shared by ${l.shared.from}, ${l.shared.access === 'write' ? 'read and written' : 'read'} as you`
@@ -678,15 +699,15 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
       const notes: ReactNode[] = [l.error].filter(Boolean)
       rows.push({
-        key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access,
+        key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: dest, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        fullText: !!caps?.fullText, meaning: meaningIn(caps),
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
@@ -699,14 +720,14 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
       const notes: ReactNode[] = [l.error].filter(Boolean)
       rows.push({
-        key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access,
+        key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        fullText: !!caps?.fullText, meaning: meaningIn(caps),
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
@@ -719,7 +740,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     const facts: ReactNode[] = [building && l.run ? `run ${l.run.slug}` : null, contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
     const notes: ReactNode[] = [l.error].filter(Boolean)
     rows.push({
-      key: l.id, name: l.label, kind: 'Index built on a cluster by a workflow job, yours alone', access,
+      key: l.id, name: l.label, kind: 'Index built on a cluster by a workflow job, yours alone', access, machine,
       details: [
         l.indexRoot ? { label: 'Index', host: l.site, path: l.indexRoot } : { label: 'Index', value: <span className="muted">being built</span> },
         { label: 'Files', host: l.site, path: l.sourceRoot ?? l.sourceDir },
@@ -730,7 +751,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
         : l.error ? { tone: 'warning', text: 'Ready; the last update failed', facts, notes }
         : { tone: 'success', text: 'Ready', facts, notes },
-      fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+      fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
         <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
           onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
@@ -750,7 +771,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const primary = libs?.find(l => l.primary)
   const primaryPath = standalone?.primary?.path ?? primary?.sourceRoot ?? null
   // pw ssh is a choice wherever it is offered; the form says why when it cannot be used yet.
-  const options = addOptions(canBuild, user, !!cfg.platform)
+  const options = addOptions(canBuild, user, !!cfg.platform, buckets)
 
   return (
     <>
@@ -763,7 +784,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : <>{cfg.kbLabel}, your folder on this computer, is written here. The libraries you index on your remote
             computers are written as your account there, where it may write.</>}
         {' '}The others are read only: folders indexed on this computer, indexes connected as they
-        are, and kept copies.
+        are, buckets, and kept copies.
       </p>
       {!libs ? <Loader inline size={16} label="Loading…" /> : (
         <div className="lib-cards">
@@ -771,14 +792,19 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             // Its access, as the Library switcher names it.
             const listed = cfg.libraries?.find(x => x.id === r.key)
             const access = listed ? libraryAccess(listed) : r.access
+            const machine = r.machine ?? (listed ? libraryMachine(listed) : null)
             const details = r.details.filter((d): d is Detail => !!d)
+            // Its name as the person sees it, renamed in place by the pencil
+            // beside it.
+            const name = r.name
+            const more = r.more
             return (
               <Card key={r.key} size="fill" padding="none" interactive={false}
                 className={['lib-card', focused === r.key ? 'lib-focus' : ''].filter(Boolean).join(' ')}
-                render={<section aria-label={r.name} data-library={r.key} />}>
+                render={<section aria-label={name} data-library={r.key} />}>
                 <div className="lib-card-head">
                   <div className="lib-card-title">
-                    <h2 className="lib-name">{r.name}<span className="lib-access"> · {access}</span></h2>
+                    <h2 className="lib-name">{listed ? <InlineLibraryName library={{ ...listed, label: name }} signIn={!!cfg.signIn} onRenamed={() => { void loadLibs(); void loadUser() }} /> : r.name}{listed && <LibraryMark library={listed} machine={false} />}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
                     <div className="lib-kind">{r.kind}</div>
                     <div className="lib-state">
                       <StatusBadge variant={r.state.tone} dot={!r.state.pulse} pulse={r.state.pulse} size="sm">{r.state.text}</StatusBadge>
@@ -789,8 +815,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                   </div>
                   <div className="lib-card-actions">
                     {r.actions}
-                    {r.more.length > 0 && (
-                      <ActionMenu label={`More actions for ${r.name}`} align="end" items={r.more}>
+                    {more.length > 0 && (
+                      <ActionMenu label={`More actions for ${name}`} align="end" items={more}>
                         <MoreIcon />
                       </ActionMenu>
                     )}
@@ -804,7 +830,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                     <div key={d.label} className={d.path !== undefined ? 'lib-field lib-field-path' : 'lib-field'}>
                       <dt>{d.label}</dt>
                       <dd>{d.path !== undefined
-                        ? (d.path ? <PathLine host={d.host} path={d.path} what={d.what ?? `${d.label.toLowerCase()} path of ${r.name}`} /> : <span className="muted">none</span>)
+                        ? (d.path ? <PathLine host={d.host} machine={machine} path={d.path} what={d.what ?? `${d.label.toLowerCase()} path of ${r.name}`} /> : <span className="muted">none</span>)
                         : d.mono ? <code>{d.value}</code> : d.value}</dd>
                     </div>
                   ))}
@@ -871,7 +897,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             <IconButton icon={<CloseIcon />} label="Close" size="sm" onClick={() => setAdding(false)} />
           </div>
           <AddLibrary options={options} browse={!!standalone} onImported={imported}
-            onAdded={(lib, started, here) => added(addedMessage(lib, started, here))}
+            onAdded={(lib, started, here, count) => added(addedMessage(lib, started, here, count))}
             onStarted={() => added(CLUSTER_STARTED)} />
         </section>
       )}
@@ -897,6 +923,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
 }
 
 /** What an index with no files reachable from here can be searched by. */
+/** Whether search by meaning reads a library: the Studio's own vectors, or
+ *  those in GUFI's external databases. */
+function meaningIn(caps?: { vectors: boolean; extVectors?: boolean }): boolean {
+  return !!(caps?.vectors || caps?.extVectors)
+}
+
 function holds(fullText: boolean, vectors: boolean): string {
   return vectors ? 'Names, metadata, text and meaning' : fullText ? 'Names, metadata and text' : 'Names and metadata'
 }
@@ -904,9 +936,10 @@ function holds(fullText: boolean, vectors: boolean): string {
 /**
  * A path on one line: cut in the middle where it is too long, so its start
  * and its last folders both show, whole on hover and to a screen reader,
- * with Copy beside it. `host` prefixes host: for a path on another system.
+ * with Copy beside it. `host` prefixes host: for a path on another system, whose icon stands
+ * before it.
  */
-function PathLine({ host, path, what }: { host?: string; path: string; what: string }) {
+function PathLine({ host, machine, path, what }: { host?: string; machine?: MachineRef | null; path: string; what: string }) {
   const full = host ? `${host}:${path}` : path
   // The tail kept whole: the last two names where they are short, or the last one.
   const parts = full.split('/')
@@ -915,12 +948,32 @@ function PathLine({ host, path, what }: { host?: string; path: string; what: str
   const head = parts.length > 1 ? parts.slice(0, -keep).join('/') : full
   return (
     <span className="lib-path">
+      {host && machine && <MachineGlyph machine={machine} />}
       <code className="lib-path-text" title={full} aria-label={full}>
         <span className="lib-path-head" aria-hidden="true">{head}</span>
         <span className="lib-path-tail" aria-hidden="true">{tail}</span>
       </code>
       <CopyButton text={full} label={`the ${what}`} size="xs" quiet={false} />
     </span>
+  )
+}
+
+/** Another address an ACTIVATE bucket's store is asked at: typed, and saved
+ *  when left, or chosen from the administrator's list (listed). */
+function EndpointInput({ label, value, listed, disabled, onSave }: { label: string; value: string; listed?: string[]; disabled: boolean; onSave: (v: string) => Promise<unknown> }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  if (listed) {
+    return <Select<string> aria-label={`Endpoint of ${label}`} size="sm" items={endpointItems(listed, value)} value={value} disabled={disabled} onValueChange={v => { if ((v ?? '') !== value) void onSave(v ?? '') }} />
+  }
+  const save = () => {
+    const v = (typed ?? value).trim()
+    setTyped(null)
+    if (v !== value) void onSave(v)
+  }
+  return (
+    <Input size="sm" mono spellCheck={false} autoComplete="off" aria-label={`Endpoint of ${label}`} placeholder="the store's own" disabled={disabled}
+      value={typed ?? value} onChange={e => setTyped(e.target.value)} onBlur={save}
+      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setTyped(null) }} />
   )
 }
 

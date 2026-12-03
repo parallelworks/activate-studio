@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,10 +71,14 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 	if want(KindLibrary) && s.d.Libraries != nil {
 		for _, l := range s.d.Libraries(ctx, v) {
 			x := &loc{Location: Location{ID: KindLibrary + ":" + l.ID, Kind: KindLibrary, Label: l.Label,
-				Writable: l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
+				Writable: l.Writable && l.FS != nil, AddOnly: l.AddOnly && l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
 				fs: l.FS, libID: l.ID, refresh: l.Refresh, reindexed: l.Reindexed, space: l.Space}
 			if l.FS != nil {
-				x.Detail = l.FS.Where() + ", " + l.FS.Root()
+				where := l.FS.Where()
+				if r, ok := l.FS.(*RemoteFS); ok {
+					where = s.machineName(r.SiteID)
+				}
+				x.Detail = where + ", " + l.FS.Root()
 				if !x.Writable {
 					x.readOnly = l.ReadOnly
 					x.ReadOnly = l.ReadOnly
@@ -157,24 +162,67 @@ func signedInHint(v Viewer) string {
 	return "With sign-in on, saved locations are off. Your clusters, reached with your own key, can be written."
 }
 
+// libHost is one machine libraries' files are on: how it is reached, the
+// name it is shown by, and each site that reaches it.
+type libHost struct {
+	fs    *RemoteFS
+	name  string
+	sites []string
+}
+
 // libraryHosts is each host a library's files are reached on (its own
 // host, or the host its originals are read through), once each, with the
-// key that reaches it.
-func (s *Service) libraryHosts(ctx context.Context, v Viewer) []*RemoteFS {
+// key that reaches it. Sites that land on one account at one host (host,
+// user@host and an ssh config alias, as ssh -G resolves them) are one
+// host, named user@host as the library lists name it.
+func (s *Service) libraryHosts(ctx context.Context, v Viewer) []*libHost {
 	if s.d.Libraries == nil {
 		return nil
 	}
-	var out []*RemoteFS
-	seen := map[string]bool{}
+	var out []*libHost
+	byName := map[string]*libHost{}
 	for _, l := range s.d.Libraries(ctx, v) {
 		r, ok := l.FS.(*RemoteFS)
-		if !ok || seen[r.SiteID] {
+		if !ok {
 			continue
 		}
-		seen[r.SiteID] = true
-		out = append(out, r)
+		name := s.machineName(r.SiteID)
+		if h := byName[name]; h != nil {
+			if !slices.Contains(h.sites, r.SiteID) {
+				h.sites = append(h.sites, r.SiteID)
+			}
+			continue
+		}
+		h := &libHost{fs: r, name: name, sites: []string{r.SiteID}}
+		byName[name] = h
+		out = append(out, h)
 	}
 	return out
+}
+
+// machineName is the machine a site reaches, as the library lists name
+// it: the user@host ssh lands on, else the site's own name.
+func (s *Service) machineName(site string) string {
+	if s.d.Machine != nil {
+		if m := s.d.Machine(site); m != "" {
+			return m
+		}
+	}
+	return remote.SiteName(site)
+}
+
+// hidden is whether the settings hide a host, by its name or by the
+// name one of its sites had before sites were joined by machine.
+func (h *libHost) hidden(hidden map[string]bool) bool {
+	if hidden[h.name] {
+		return true
+	}
+	for _, site := range h.sites {
+		if hidden[remote.SiteName(site)] {
+			return true
+		}
+	}
+	return false
 }
 
 // hostLocs is the home folder of each library host, not hidden in the
@@ -186,14 +234,17 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 	}
 	var out []*loc
 	used := map[string]bool{}
-	for _, r := range s.libraryHosts(ctx, v) {
-		name := remote.SiteName(r.SiteID)
-		if hidden[name] {
+	for _, h := range s.libraryHosts(ctx, v) {
+		if h.hidden(hidden) {
 			continue
 		}
-		id := slugID(name)
+		r, name := h.fs, h.name
+		// Its id is from the first site's name, as it was before sites
+		// were joined by machine, so a saved or past transfer still finds it.
+		base := slugID(remote.SiteName(r.SiteID))
+		id := base
 		for n := 2; used[id]; n++ {
-			id = slugID(name) + "-" + itoa(n)
+			id = base + "-" + itoa(n)
 		}
 		used[id] = true
 		x := &loc{Location: Location{ID: KindHost + ":" + id, Kind: KindHost, Label: name + " home"}}

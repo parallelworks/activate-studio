@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import type { PublicLibrary } from '../api'
 import { useAppConfig } from '../config'
+import { labelOfId } from '../libraryLabel'
 import { getChatLibrary } from '../labelScope'
+import { hideNameTip, nameTip, showNameTip } from './NameTip'
 
 /**
  * Library files for the composer: type @ and the chat's library appears,
@@ -18,9 +21,36 @@ import { getChatLibrary } from '../labelScope'
  */
 export interface MentionItem { path: string; name: string; dir: boolean; lib: string; libLabel: string }
 
-/** The token a chosen file becomes in the message. */
-export function mentionToken(path: string, lib: string, primaryId: string): string {
-  return lib && lib !== primaryId ? `@[${lib}:${path}]` : `@[${path}]`
+/** A library as a mention names it. */
+export type MentionLibrary = Pick<PublicLibrary, 'id' | 'label'> & Partial<Pick<PublicLibrary, 'ownerLabel' | 'defaultLabel'>> & { primary?: boolean }
+
+/** The names a library is known by, the one shown first: a renamed library
+ *  is still known by the one everyone else sees and the one it had, so a
+ *  link written before the rename finds it. */
+export function libraryNamesOf(l: MentionLibrary): string[] {
+  const out: string[] = []
+  for (const n of [l.label, l.ownerLabel, l.defaultLabel]) {
+    const t = n?.trim()
+    if (t && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t)
+  }
+  return out
+}
+
+/** The library's name as a person sees it, where it reads back as this
+ *  library alone (MentionLinks.parseMention, and the server's mentionsIn):
+ *  else its id. */
+export function mentionName(lib: string, libraries: readonly MentionLibrary[]): string {
+  const name = libraries.find(l => l.id === lib)?.label.trim() ?? ''
+  const low = name.toLowerCase()
+  const shared = libraries.some(l => l.id !== lib && (l.label.trim().toLowerCase() === low || l.id.toLowerCase() === low))
+  return name && !/[[\]:\n]/.test(name) && !shared ? name : lib
+}
+
+/** The token a chosen file becomes in the message: the main library's
+ *  file by its path, another's with the library's name. */
+export function mentionToken(path: string, lib: string, libraries: readonly MentionLibrary[]): string {
+  const primaryId = (libraries.find(l => l.primary) ?? libraries[0])?.id ?? 'kb'
+  return lib && lib !== primaryId ? `@[${mentionName(lib, libraries)}:${path}]` : `@[${path}]`
 }
 
 /** The @ query the caret is in, if any: the text after an @ that starts a
@@ -44,6 +74,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const [loading, setLoading] = useState(false)
   const [index, setIndex] = useState(0)
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const keyed = useRef(false)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const startRef = useRef(0)
   const stateRef = useRef({ open: false, index: 0, items: [] as MentionItem[] })
@@ -56,7 +88,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const chosen = Array.isArray(chatLib) ? chatLib : chatLib && chatLib !== 'all' ? [chatLib] : []
   const libId = !chosen.length || chosen.includes(primaryId) ? primaryId : chosen[0]
   const chatLibKey = Array.isArray(chatLib) ? chatLib.join(',') : chatLib
-  const labelOf = (id: string) => libs.find(l => l.id === id)?.label ?? id
+  // A library's name with its mark (libraryLabel.tsx).
+  const labelOf = (id: string) => labelOfId(id, libs, cfg.signIn)
 
   useEffect(() => {
     if (!open) return
@@ -91,7 +124,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
             .slice(0, 40)
             .map(h => {
               const lib = h.library?.id ?? libId
-              return { path: h.path, name: h.name ?? h.path.split('/').pop() ?? h.path, dir: false, lib, libLabel: h.library?.label ?? labelOf(lib) }
+              return { path: h.path, name: h.name ?? h.path.split('/').pop() ?? h.path, dir: false, lib, libLabel: labelOf(lib) }
             })
           // No index, or nothing by that name in it: the folder's listing.
           if (!next.length) next = await listFolder(folderOf(query), base)
@@ -125,7 +158,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
       setQuery(`${item.path}/`)
       return
     }
-    write(ta, `${mentionToken(item.path, item.lib, primaryId)} `, false)
+    write(ta, `${mentionToken(item.path, item.lib, libs)} `, false)
   }
   const acceptRef = useRef(accept)
   acceptRef.current = accept
@@ -151,8 +184,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
       const onKey = (e: KeyboardEvent) => {
         const st = stateRef.current
         if (!st.open) return
-        if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); setIndex(i => Math.min(i + 1, st.items.length - 1)); return }
-        if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); setIndex(i => Math.max(i - 1, 0)); return }
+        if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); keyed.current = true; setIndex(i => Math.min(i + 1, st.items.length - 1)); return }
+        if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); keyed.current = true; setIndex(i => Math.max(i - 1, 0)); return }
         if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
           const item = st.items[st.index]
           // Enter with nothing listed still closes the list, never sends
@@ -180,22 +213,34 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
     return () => { obs.disconnect(); detach?.() }
   }, [canvas])
 
+  // The keys move the choice while the focus stays in the message, so a cut
+  // name they reach shows whole, and a choice far down comes into view.
+  useEffect(() => {
+    if (!keyed.current) return
+    keyed.current = false
+    const row = listRef.current?.querySelector<HTMLElement>('.mention-item.current') ?? null
+    row?.scrollIntoView?.({ block: 'nearest' })
+    showNameTip(row)
+  }, [index, items])
+  useEffect(() => { if (!open) hideNameTip() }, [open])
+
   if (!open || !pos) return null
   const cur = Math.min(index, Math.max(0, items.length - 1))
   const multi = libs.length > 1
   return (
-    <div className="slash-palette mention-palette" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="listbox" aria-label="Library files" data-testid="mention-palette">
+    <div ref={listRef} className="slash-palette mention-palette" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="listbox" aria-label="Library files" data-testid="mention-palette">
       <div className="mention-head muted">{query && !query.endsWith('/') ? `Files named “${query}”` : `${query ? query : 'Top folder'} in ${labelOf(libId)}`}</div>
       {items.map((it, i) => (
         <div
           key={`${it.lib}:${it.path}`}
           role="option"
           aria-selected={i === cur}
+          {...nameTip(it.name, it.path.includes('/') ? it.path.slice(0, it.path.lastIndexOf('/') + 1) : '')}
           className={`slash-item mention-item${i === cur ? ' current' : ''}`}
           onMouseDown={e => { e.preventDefault(); accept(it) }}
-          onMouseEnter={() => setIndex(i)}
+          onMouseEnter={() => { keyed.current = false; setIndex(i) }}
         >
-          <span className="mention-name">{it.dir ? `${it.name}/` : it.name}</span>
+          <span className="mention-name" data-tip-text="">{it.dir ? `${it.name}/` : it.name}</span>
           <span className="slash-desc">{it.path.includes('/') ? it.path.slice(0, it.path.lastIndexOf('/') + 1) : ''}{multi && it.lib !== primaryId ? ` · ${it.libLabel}` : ''}</span>
         </div>
       ))}

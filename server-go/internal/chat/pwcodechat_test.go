@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -26,10 +27,12 @@ type fakePW struct {
 	mu       sync.Mutex
 	created  []map[string]any
 	messages []string
-	answers  []string
-	events   []string
-	seq      int64
-	turn     int
+	// images are the images each message was sent with.
+	images  [][]map[string]any
+	answers []string
+	events  []string
+	seq     int64
+	turn    int
 	// script is the events of a turn (without seq and turnId).
 	script []map[string]any
 	// mcp is how the session's studio MCP server stands: "" (a daemon
@@ -71,6 +74,26 @@ func (f *fakePW) add(ev map[string]any) {
 	f.events = append(f.events, string(b))
 }
 
+// runTurn runs a turn for text; f.mu is held.
+func (f *fakePW) runTurn(text string) string {
+	f.turn++
+	tid := "tn" + strconv.Itoa(f.turn)
+	go func(script []map[string]any) {
+		time.Sleep(30 * time.Millisecond)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.add(map[string]any{"type": "user_message", "content": text, "turnId": tid})
+		for _, ev := range script {
+			e := map[string]any{"turnId": tid}
+			for k, v := range ev {
+				e[k] = v
+			}
+			f.add(e)
+		}
+	}(f.script)
+	return tid
+}
+
 func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send := func(v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -85,6 +108,11 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	if h != nil {
+		// Read first, as the daemon reads a request before it answers: the
+		// client keeps no connection, and one closed while it still sends
+		// the request is an EPIPE to it, not the answer.
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		h(w, r)
 		return
 	}
@@ -107,6 +135,9 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		f.created = append(f.created, req)
+		if p, _ := req["prompt"].(string); p != "" {
+			f.runTurn(p)
+		}
 		f.mu.Unlock()
 		send(map[string]any{"id": "s1", "status": "idle"})
 	case p == "/v1/sessions/s1/state":
@@ -132,25 +163,15 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/v1/sessions/s1/events":
 		websocket.Server{Handler: f.stream}.ServeHTTP(w, r)
 	case p == "/v1/sessions/s1/messages":
-		var req struct{ Text string }
+		var req struct {
+			Text   string
+			Images []map[string]any
+		}
 		json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		f.messages = append(f.messages, req.Text)
-		f.turn++
-		tid := "tn" + strconv.Itoa(f.turn)
-		go func(script []map[string]any) {
-			time.Sleep(30 * time.Millisecond)
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.add(map[string]any{"type": "user_message", "content": req.Text, "turnId": tid})
-			for _, ev := range script {
-				e := map[string]any{"turnId": tid}
-				for k, v := range ev {
-					e[k] = v
-				}
-				f.add(e)
-			}
-		}(f.script)
+		f.images = append(f.images, req.Images)
+		tid := f.runTurn(req.Text)
 		f.mu.Unlock()
 		send(map[string]any{"queued": false, "turnId": tid})
 	case strings.HasPrefix(p, "/v1/sessions/s1/approvals/"):
@@ -254,7 +275,17 @@ func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string
 	daemon := pwcode.New(m.pf)
 	was := pwSites
 	pwSites = func() *agentsites.Sites { return &agentsites.Sites{P: m.pf, Daemon: daemon} }
-	t.Cleanup(func() { pwSites = was })
+	t.Cleanup(func() {
+		pwSites = was
+		// What is still written to the test's folder, before it goes; a turn
+		// the test left open does not end.
+		done := make(chan struct{})
+		go func() { m.pw.bg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	})
 	return m, srv.URL, gw
 }
 
@@ -335,7 +366,7 @@ func TestPWCodeSessionHearsWhatItMissed(t *testing.T) {
 		{ID: "u3", Role: "user", Content: sp("third")},
 	}, PWCode: &conversations.PWCodeLink{LastMessage: "a1"}}
 	got := pwcodeContext(c, false, "u3")
-	if !strings.Contains(got, "The person: second question") || !strings.Contains(got, "The Studio assistant: the Studio assistant's answer") || strings.Contains(got, "first question") || strings.Contains(got, "third") {
+	if !strings.Contains(got, "The person: second question") || !strings.Contains(got, "The Studio: the Studio assistant's answer") || strings.Contains(got, "first question") || strings.Contains(got, "third") {
 		t.Errorf("%q", got)
 	}
 	if all := pwcodeContext(c, true, "u3"); !strings.Contains(all, "first question") {
@@ -409,7 +440,7 @@ func TestStudioAnswersWhenChosenOrWherePWCodeIsNot(t *testing.T) {
 		t.Errorf("engine: %v", out)
 	}
 	sse := post(t, base2, map[string]any{"engine": "pwcode", "messages": []any{map[string]any{"role": "user", "content": "hi"}}})
-	if !strings.Contains(sse, `"message":"pw code: pw code needs ACTIVATE`) {
+	if !strings.Contains(sse, `"message":"pw code needs ACTIVATE`) {
 		t.Errorf("%s", sse)
 	}
 }

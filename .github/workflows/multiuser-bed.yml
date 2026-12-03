@@ -1,0 +1,157 @@
+# The multi-user bed (testdata/multiuser-bed): several people signed in to
+# a Studio at once, each with pw on their own machine and on the Studio's,
+# in different sign-in states and behind different TLS. On a pull request
+# that changes how the Studio reaches pw code, its tools or its libraries,
+# or the web code that shows those states, it runs the fast scenarios and a
+# Chromium walk; every night it runs all of them on main, and the walk in
+# WebKit too. It is not a required check: a scenario main does not pass yet
+# is marked in scenarios.py, and its fix removes the mark.
+name: multiuser-bed
+on:
+  pull_request:
+    paths:
+      - server-go/internal/pwcode/**
+      - server-go/internal/chat/**
+      - server-go/internal/auth/**
+      - server-go/internal/platform/**
+      - server-go/internal/remote/**
+      - server-go/internal/libraries/**
+      - server-go/internal/userlibs/**
+      - server-go/internal/extdb/**
+      - server-go/internal/remotepass/**
+      - server-go/cmd/studio-remote/**
+      - server-go/internal/pwstand/**
+      - server-go/cmd/pw-stand/**
+      - testdata/multiuser-bed/**
+      - web/src/components/StatusPanel.tsx
+      - web/src/components/chat/**
+      - web/src/pwcode/**
+      - web/src/views/ChatView.tsx
+      - .github/workflows/multiuser-bed.yml
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      set:
+        description: fast or all
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiuser-bed-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SET: ${{ github.event_name == 'pull_request' && 'fast' || inputs.set || 'all' }}
+      ENGINES: ${{ github.event_name == 'pull_request' && 'chromium' || 'chromium,webkit' }}
+    steps:
+      # GitHub (the release's build, setup-go and setup-node), Go's and
+      # Node's download hosts, the module proxy, npm, Docker Hub (the bed's
+      # ubuntu:24.04 and rockylinux:8 images), the Ubuntu mirrors the image
+      # installs from, and Playwright's browser downloads.
+      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            nodejs.org:443
+            registry.npmjs.org:443
+            auth.docker.io:443
+            index.docker.io:443
+            registry-1.docker.io:443
+            production.cloudfront.docker.com:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            packages.microsoft.com:443
+            cdn.playwright.dev:443
+            playwright.download.prss.microsoft.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - name: the server and web app from this tree
+        run: |
+          (cd server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/studio-server" ./cmd/studio-server)
+          (cd server-go && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/remote/linux-amd64/" ./cmd/studio-remote ./cmd/studio-write)
+          pnpm install --frozen-lockfile --filter @activate-studio/web...
+          pnpm --filter @activate-studio/web build
+      # The walk's Playwright, from its own lockfile, installed outside the
+      # workspace, which does not depend on it.
+      - name: playwright
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp testdata/multiuser-bed/walk-deps/package.json testdata/multiuser-bed/walk-deps/pnpm-lock.yaml "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw"
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps ${ENGINES//,/ }
+      - name: the latest release's Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          echo "release $tag"
+          mkdir -p "$RUNNER_TEMP/dl" "$RUNNER_TEMP/payload"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
+          (cd "$RUNNER_TEMP/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          tar -xzf "$RUNNER_TEMP/dl/activate-studio-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/payload"
+      - name: the bed
+        env:
+          WALK: '1'
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          WALK_OUT: ${{ runner.temp }}/shots
+          RESULTS: ${{ runner.temp }}/results.json
+        run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist REMOTE="$RUNNER_TEMP/remote" testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
+      - name: summary
+        if: always()
+        env:
+          RESULTS: ${{ runner.temp }}/results.json
+        run: |
+          [ -f "$RESULTS" ] || exit 0
+          python3 - "$RESULTS" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          c = d["counts"]
+          print(f"### Multi-user bed: {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed, in {d['seconds']}s\n")
+          print("| Scenario | Check | Result |\n|---|---|---|")
+          for r in d["results"]:
+              if r["state"] != "PASS":
+                  print(f"| {r['scenario']} | {r['check']} | {r['state']} |")
+          PY
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: multiuser-bed
+          path: |
+            ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,14 +1,36 @@
-import type { ChatAdapter, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
+import { refreshNotices, setReplying } from './notices'
+import { SIGNIN_EVENT } from './pwcode/signIn'
+import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
+import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
+import { toast } from '@parallelworks/ui'
+import { SIGN_IN_TO_CHAT } from './signIn'
 import { forgetChat, readChat, takeReadAhead } from './chatRecord'
 import { setCacheViewer } from './viewerCache'
-import { getChatLibrary, getEffort, getEngine, getLabelScope, getPersona, hasEffort, setEffort } from './labelScope'
+import { getChatLibrary, getEffort, getLabelScope, getLastEngine, getPersona, hasEffort, knowEngine, setEffort } from './labelScope'
+import { GOES_TO, GOES_TO_SESSION } from './chatLinks'
 import { fetchModels } from './api'
 import { firstMessagePick } from './pwcode/newChatPick'
-import { rememberToolCommands } from './components/GufiCommands'
+import { handFirstMessage } from './pwcode/firstMessage'
+import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
+import { firstMessageStart } from './pwcode/newChatStart'
+import { askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
+
+// pw code stood in for the models last listed.
+let stoodIn = false
 
 async function listModels(): Promise<ModelsList> {
   // The shared request is typed loosely; the package's own types apply here.
-  const data = (await fetchModels()) as unknown as Partial<ModelsList>
+  const data = await fetchModels().catch(e => {
+    if (pwCodeStandsIn() || stoodIn || modelHeld()) return {}
+    throw e
+  }) as unknown as Partial<ModelsList>
+  stoodIn = !data.models?.length && pwCodeStandsIn()
+  // A new pw code chat with no model takes no message: the package keeps its
+  // box closed while none is listed. pw code's own picker lists them still.
+  if (holdModels((data.models ?? []) as ModelsList['models'])) return { models: [], unreachableSessions: [], providerIssues: [] }
+  if (stoodIn) return { models: [PWCODE_MODEL] as ModelsList['models'], unreachableSessions: [], providerIssues: [] }
   // The server marks models whose most recent call failed (an expired
   // provider key fails at call time while listing fine). The picker
   // component is upstream, so the signal rides the display name; it
@@ -20,6 +42,8 @@ async function listModels(): Promise<ModelsList> {
 
 /** Stream one completion from the server's tool-loop endpoint over SSE. */
 const CUT_OFF = 'The reply was cut off before it arrived, for example by a restart of the Studio. Retry sends the message again.'
+/** The connection dropped while the reply runs on in the Studio. */
+const RUNS_ON = 'The connection to the reply was lost, but the Studio is still writing it. Open this chat again to follow it.'
 
 /** The conversation's effort; a conversation without one yet (a new
  *  chat's first turn) takes the last one chosen and keeps it from then on. */
@@ -29,12 +53,13 @@ function effortFor(conversationId: string | undefined): string {
   return e
 }
 
-const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
+const readReply: StreamCompletion = async (req, handlers, signal) => {
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: req.model,
+      // pw code standing in for a model is none of the Studio's.
+      model: req.model === PWCODE_MODEL.id ? '' : req.model,
       messages: req.messages,
       conversationId: req.conversationId,
       userMessageId: req.userMessageId,
@@ -44,10 +69,18 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
       library: getChatLibrary(),
       agent: getPersona(),
       effort: effortFor(req.conversationId) || null,
-      engine: getEngine(req.conversationId) || null,
+      // What answers is the conversation's, which the server keeps; the
+      // last choice made here is for a chat nothing has answered yet.
+      newChatEngine: getLastEngine() || null,
+      // A chat started from the Library is pw code's, or says why not.
+      ...askedEngine(req.conversationId),
       // The model a new pw code chat was set to before its first message;
       // the server uses it only when this message makes the session.
       ...firstMessagePick(req.conversationId),
+      // Where it was set to start, the same way.
+      ...firstMessageStart(req.conversationId),
+      // The session's view runs the command a chat starts with.
+      opensSession: true,
       tools: req.tools,
       // The user's answer to a call held for approval; the server runs what
       // it held for that call, never what the request says to run.
@@ -71,6 +104,8 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
     }
   }
   signal?.addEventListener('abort', interruptPWCode, { once: true })
+  // A failed step a later call recovers is settled when that call ends.
+  const recovery = recoveryTracker()
 
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -98,6 +133,7 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
         // Tool activity streams as structured part deltas; the package
         // renders them as tool blocks (running → resolved) in the thread.
         if (payload.phase === 'call') {
+          recovery.start(payload.id ?? payload.name, payload.name, payload.args ?? '')
           handlers.onPart?.({
             type: 'tool_start',
             id: payload.id ?? payload.name,
@@ -108,15 +144,21 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
           // Held for the user's approval; an approval event follows.
           handlers.onPart?.({ type: 'tool_wait', id: payload.id })
         } else {
-          // The GUFI commands the call ran, which the package's part does
-          // not carry; the tool's block reads them by the call's id.
+          // The GUFI commands the call ran and the folder it listed, which
+          // the package's part does not carry; the tool's block reads them
+          // by the call's id.
           if (payload.id && Array.isArray(payload.gufi)) rememberToolCommands(payload.id, payload.gufi)
+          if (payload.id && Array.isArray(payload.listing?.entries)) rememberToolListing(payload.id, payload.listing)
+          if (payload.id && Array.isArray(payload.hits?.entries)) rememberToolHits(payload.id, payload.hits)
           handlers.onPart?.({
             type: 'tool_end',
             id: payload.id ?? payload.name,
             result: payload.summary ?? '',
             isError: !!payload.error,
           })
+          for (const r of recovery.end(payload.id ?? payload.name, payload.summary ?? '', !!payload.error)) {
+            handlers.onPart?.({ type: 'tool_end', id: r.id, result: r.result, isError: false })
+          }
         }
         break
       case 'approval':
@@ -127,7 +169,12 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
       case 'pwcode':
         // pw code answers: its session, and where PW Code on the web shows it.
         pwcodeSession = String(payload.session ?? '')
+        if (req.conversationId) pwcodeAnswers(req.conversationId)
         window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: req.conversationId, ...payload } }))
+        break
+      case 'pwcode_first':
+        // The session is there, and the message is its view's to run.
+        if (req.conversationId) handFirstMessage(req.conversationId, { text: String(payload.text ?? ''), refused: String(payload.refused ?? '') })
         break
       case 'pwcode_approval':
       case 'pwcode_approval_resolved':
@@ -135,9 +182,18 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
         window.dispatchEvent(new CustomEvent(event === 'pwcode_approval' ? 'ade-pwcode-approval' : 'ade-pwcode-approval-resolved', { detail: payload }))
         break
       case 'pwcode_fallback':
-        // pw code could not reach the Studio's tools, so the Studio assistant
+        // The Studio answered, and the chat goes on with it.
+        if (req.conversationId) knowEngine(req.conversationId, 'studio')
+        // pw code could not reach the Studio's tools, so the Studio
         // answers this message; the chat says why.
         window.dispatchEvent(new CustomEvent('ade-pwcode-fallback', { detail: payload }))
+        break
+      case 'engine_fallback':
+        // pw code is not for this person here: the Studio answers,
+        // and the chat is its own from this reply on. The server stores a
+        // note after the reply, which the chat reads once the reply ends.
+        if (req.conversationId) knowEngine(req.conversationId, 'studio')
+        window.dispatchEvent(new CustomEvent('ade:engine-fallback', { detail: { conversationId: req.conversationId, note: payload.note } }))
         break
       case 'steer':
         // The running reply took a message queued during it (SteerBridge).
@@ -145,11 +201,25 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
         break
       case 'done':
         finishReason = payload.finishReason ?? 'stop'
+        // A reply pw code did not give is the Studio's.
+        if (req.conversationId && !pwcodeSession && !errorMessage) knowEngine(req.conversationId, 'studio')
+        if (req.conversationId) window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: req.conversationId } }))
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
         break
+      case 'pwcode_signin':
+        // pw code there is not signed in to ACTIVATE: the chat says what to
+        // do, with Check again (PWCodeSignInNotice).
+        window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        break
       case 'error':
         errorMessage = payload.message ?? 'stream error'
+        if (payload.signIn) {
+          // Not sent: pw code there is not signed in. The steps are over
+          // the composer; the error says it in a line.
+          errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
+          window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
         }
@@ -162,6 +232,7 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
       // Stop aborts the read; anything else is the connection dropping.
       if (signal?.aborted) throw e
       if (content) break
+      if (req.conversationId && await replyRunning(req.conversationId).catch(() => null)) throw new Error(RUNS_ON)
       throw new Error(CUT_OFF)
     }
     const { done, value } = chunk
@@ -197,6 +268,18 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
   }
 }
 
+/** A reply, with its chat marked as being answered until it ends. */
+const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
+  const id = req.conversationId
+  if (id) setReplying(id, true)
+  try {
+    return await readReply(req, handlers, signal)
+  } finally {
+    if (id) setReplying(id, false)
+    refreshNotices()
+  }
+}
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.json()
@@ -204,11 +287,11 @@ async function json<T>(res: Response): Promise<T> {
 
 /** Chat-rail ownership filter. In a shared deployment every user sees the
  *  same server-side history; the rail can show all of it or only the
- *  viewer's own (legacy chats with no owner always show). Module state so
+ *  viewer's own (and one with no owner that is theirs to change). Module state so
  *  the adapter's list() can consult it without prop plumbing. */
-// Defaults to 'mine': the rail is personal working space, and unowned
-// (legacy, standalone) chats always show, so the default only hides other
-// users' conversations; the pill widens the view.
+// Defaults to 'mine': the rail is personal working space, so the default
+// hides the chats that are not the viewer's to change; the pill widens the
+// view.
 let chatFilter: 'all' | 'mine' = (localStorage.getItem('ade-chat-filter') as 'all' | 'mine') || 'mine'
 let viewerUsername = ''
 export function setChatListFilter(f: 'all' | 'mine'): void {
@@ -221,19 +304,21 @@ export function setViewerUsername(u: string): void {
   setCacheViewer(u)
 }
 
-interface OwnedSummary { id: string; title?: string; owner?: string | null }
+interface OwnedSummary { id: string; title?: string; owner?: string | null; isOwner?: boolean }
 function decorateConversations<T extends OwnedSummary>(rows: T[]): T[] {
   return rows
-    .filter(c => chatFilter === 'all' || !c.owner || !viewerUsername || c.owner === viewerUsername)
+    .filter(c => chatFilter === 'all' || isOwnConversation(c))
     .map(c => c.owner && viewerUsername && c.owner !== viewerUsername
       ? { ...c, title: `${c.title ?? 'Untitled'} (${c.owner})` }
       : c)
 }
 
-/** Whether the viewer may delete a conversation: their own, or one with
- *  no owner. The server applies the same rule. */
-export function isOwnConversation(c: { owner?: string | null }): boolean {
-  return !c.owner || !viewerUsername || c.owner === viewerUsername
+/** Whether the viewer may delete a conversation: their own, or one with no
+ *  owner that the server says is theirs to change (an administrator's, with
+ *  sign-in). The server applies the same rule. */
+export function isOwnConversation(c: { owner?: string | null; isOwner?: boolean }): boolean {
+  if (!c.owner) return c.isOwner !== false
+  return !viewerUsername || c.owner === viewerUsername
 }
 
 /** Deletes many conversations in one request; ids the viewer may not
@@ -246,7 +331,7 @@ export async function deleteConversations(ids: string[]): Promise<{ deleted: str
   }).then(r => json<{ deleted: string[]; skipped: string[] }>(r))
 }
 
-interface NoteMessage { id: string; content?: string | null }
+interface NoteMessage { id: string; content?: string | null; finishReason?: string; stopped?: boolean; parts?: { kind?: string; id?: string; name?: string; args?: string; status?: string; result?: string }[] }
 
 /** The note that opens a chat continued from a pw code session says where
  *  it came from; it is not a reply, so it has nothing to regenerate. The
@@ -255,13 +340,37 @@ interface NoteMessage { id: string; content?: string | null }
  *  styles.css hides Regenerate in the message holding that link. Notes
  *  saved before this are marked too. */
 export const CONTINUED_NOTE_MARK = 'note=continued'
-export function markNotes<T extends { messages?: NoteMessage[] }>(c: T): T {
+// It also settles the failed steps a later call recovered (recoveredSteps.ts),
+// and marks a reply ended by Stop as stopped.
+export function markNotes<T extends { id?: string; messages?: NoteMessage[] }>(c: T): T {
   for (const m of c.messages ?? []) {
+    if (Array.isArray(m.parts)) m.parts = foldRecovered(m.parts)
+    // A reply ended by Stop is stored so; the chat marks it Stopped.
+    if (m.finishReason === 'stopped') m.stopped = true
     if (m.id.startsWith('note-continued-') && m.content && !m.content.includes(CONTINUED_NOTE_MARK)) {
       m.content = m.content.replace('](#view=code?', `](#view=code?${CONTINUED_NOTE_MARK}&`)
     }
+    // Where its messages go follows what answers the chat (chatLinks.tsx).
+    if (m.id.startsWith('note-continued-') && c.id && m.content?.includes(` ${GOES_TO_SESSION}`) && !m.content.includes(GOES_TO)) {
+      m.content = m.content.replace(` ${GOES_TO_SESSION}`, ` [${GOES_TO_SESSION}](${GOES_TO}${c.id})`)
+    }
   }
   return c
+}
+
+/** The Studio's reply running in a conversation, as far as it
+ *  has got: a reply runs on when its page goes (a closed tab, a reload),
+ *  and the chat follows it from here until it ends. null when none runs. */
+export async function replyRunning(id: string): Promise<GeneratingReply | null> {
+  const res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/generating`)
+  if (res.status === 404) return null
+  return json<GeneratingReply | null>(res)
+}
+
+/** Stops the reply running in a conversation: the only way it ends early,
+ *  as closing the page leaves it running. */
+async function stopReply(id: string): Promise<void> {
+  await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' }).then(r => json(r))
 }
 
 export function createStudioAdapter(): ChatAdapter {
@@ -273,18 +382,35 @@ export function createStudioAdapter(): ChatAdapter {
       // One read with the chat page's other parts (chatRecord.ts), or the
       // one started when the pointer came to the chat in the list; the
       // thread gets its own copy, since it changes what it is given.
-      get: id => (takeReadAhead(id) ?? readChat(id)).then(c => markNotes(structuredClone(c) as { messages?: NoteMessage[] })) as ReturnType<ChatAdapter['conversations']['get']>,
+      // A reply still running in it comes with it, so the chat shows it
+      // being written and follows it to its end.
+      get: id => Promise.all([
+        (takeReadAhead(id) ?? readChat(id)).then(c => markNotes(structuredClone(c) as { messages?: NoteMessage[] })),
+        replyRunning(id).catch(() => null),
+      ]).then(([c, generating]) => (generating ? { ...c, generating } : c)) as ReturnType<ChatAdapter['conversations']['get']>,
+      generating: replyRunning,
+      stop: stopReply,
       create: title => fetch('/api/chat/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title }),
-      }).then(r => json(r)),
+      }).then(async r => {
+        // The chat page asks a visitor to sign in, with the way there.
+        if (r.status === 401) {
+          window.dispatchEvent(new Event(SIGN_IN_TO_CHAT))
+          throw new Error('Sign in to chat.')
+        }
+        return json<Awaited<ReturnType<ChatAdapter['conversations']['create']>>>(r)
+      }).then(c => {
+        if (c?.id) newConversation(c.id)
+        return c
+      }),
       rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title }),
-      }).then(r => json(r)) },
-      remove: async id => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, { method: 'DELETE' }).then(r => json(r)) },
+      }).then(r => json<{ sessionKeeps?: string }>(r)).then(a => { if (a.sessionKeeps) toast.warning(a.sessionKeeps) }) },
+      remove: async id => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, { method: 'DELETE' }).then(r => r.status === 404 ? undefined : json(r)) },
     },
     models: { list: listModels },
     // The composer's Tools menu: one switch per kind of tool the server
@@ -301,14 +427,11 @@ export function createStudioAdapter(): ChatAdapter {
     // onOpen is part of the package's adapter surface as of 0.1.0; it was
     // AttachmentsAdapter type, hence the cast. Attachments live in the KB
     // under uploads/chat/; the id is the base64url rel path, so a tile
-    // click opens the file in the Library via the #open deep link.
+    // click opens the file in the Library via the #open deep link. A pw
+    // code session's images, drawn in the same chat, have ids of their own
+    // and open in the image viewer (chatAttachments.tsx).
     attachments: {
-      onOpen: (att: { id: string }) => {
-        try {
-          const rel = atob(att.id.replace(/-/g, '+').replace(/_/g, '/'))
-          location.hash = `#open=file:${encodeURIComponent(rel).replace(/%2F/gi, '/')}`
-        } catch { /* malformed id: ignore */ }
-      },
+      onOpen: openAttachment,
       // ai-chat 0.5 pages by an opaque cursor and asks whether there is
       // more; the server pages by offset, so the cursor is the next offset.
       list: async ({ limit, cursor }: { limit: number; cursor?: string }) => {
@@ -338,7 +461,7 @@ export function createStudioAdapter(): ChatAdapter {
         const res = await fetch(`/api/chat/attachments/${id}`, { method: 'DELETE' })
         if (!res.ok) throw new Error(`remove: ${res.status}`)
       },
-      downloadUrl: (id: string) => `/api/chat/attachments/${id}/download`,
+      downloadUrl: attachmentDownloadUrl,
     } as ChatAdapter['attachments'],
   }
 }

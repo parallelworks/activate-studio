@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // A library's files on another system (userLibraries.ts): its folders
@@ -171,7 +172,7 @@ func treeEntries(sub, filesOut, dirsOut string) []kb.Entry {
 		if i := strings.IndexByte(name, '/'); i >= 0 {
 			name, deeper = name[:i], true
 		}
-		if name == "" {
+		if name == "" || staging.Name(name) {
 			continue
 		}
 		if j, ok := seen[name]; ok {
@@ -191,7 +192,7 @@ func treeEntries(sub, filesOut, dirsOut string) []kb.Entry {
 		if len(x) >= 5 && strings.TrimSpace(x[4]) == "0" {
 			continue // a file of a subfolder, in a rolled-up folder's database
 		}
-		if x[0] != "" && (len(x) < 2 || x[1] != "d") {
+		if x[0] != "" && !staging.Name(x[0]) && (len(x) < 2 || x[1] != "d") {
 			fs = append(fs, kb.Entry{Name: x[0], Path: at(x[0]), Type: "file", Size: num(x, 2), Mtime: num(x, 3), Kind: kb.Classify(x[0], false)})
 		}
 	}
@@ -231,8 +232,58 @@ func (e *Engine) RemoteFile(ctx context.Context, root, rel string) (*kb.Obj, err
 	dir, name := path.Split(sub)
 	if it := e.IndexedTextState(ctx, root, strings.TrimSuffix(dir, "/"), name); it.State == "text" {
 		o = o.Set("truncated", kb.UTF16Len(it.Text) > PreviewBytes).Set("content", kb.SliceUTF16(it.Text, PreviewBytes)).Set("format", "text").Set("source", "extracted")
+		if note := staleNote(t, root, o); note != nil {
+			o = o.Set("index", note)
+		}
+		return o, nil
+	}
+	if note := indexNote(t, root, o); note != nil {
+		o = o.Set("index", note)
 	}
 	return o, nil
+}
+
+// IndexQueued says whether a build of the library at indexRoot is waiting
+// to start (a space waits for its changes to settle). Set by the
+// libraries track; nil says none is.
+var IndexQueued func(indexRoot string) bool
+
+// indexNote is why a file of a library on another system has no text in
+// its index when that is the index and not the file: the library is
+// indexing now, or the file changed after its last pass. nil when the
+// file was indexed and has no text.
+func indexNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
+	if t.Def.State == "building" || t.Def.State == "updating" || (IndexQueued != nil && IndexQueued(root)) {
+		return kb.O("state", "indexing")
+	}
+	built, err := time.Parse(time.RFC3339, t.BuiltAt)
+	if err != nil {
+		return nil
+	}
+	mtime, _ := o.Get("mtime")
+	if m, ok := mtime.(int64); ok && m > built.Unix() {
+		return kb.O("state", "newer", "indexedAt", t.BuiltAt)
+	}
+	return nil
+}
+
+// staleNote is why the indexed text shown for a file of a library on
+// another system is not the file's: the file changed after the library's
+// last pass, so its text is from before; the library may be indexing now.
+// nil when the file is no newer than that pass, or its time is unknown.
+func staleNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
+	built, err := time.Parse(time.RFC3339, t.BuiltAt)
+	if err != nil {
+		return nil
+	}
+	mtime, _ := o.Get("mtime")
+	if m, ok := mtime.(int64); !ok || m <= built.Unix() {
+		return nil
+	}
+	if t.Def.State == "building" || t.Def.State == "updating" || (IndexQueued != nil && IndexQueued(root)) {
+		return kb.O("state", "indexing")
+	}
+	return kb.O("state", "newer", "indexedAt", t.BuiltAt)
 }
 
 // noSourceRoot is why a library on another system opens no file: it was
@@ -243,7 +294,7 @@ const noSourceRoot = "the library's folder on that host is not known: remove the
 // its size and time from the file itself, and its text when it is a text
 // file, in one round trip.
 func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (*kb.Obj, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -293,7 +344,7 @@ type RemoteStat struct{ Size, Mtime int64 }
 // StatRemoteFile is the size and time of one file under sourceRoot on a
 // host, in one round trip.
 func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (RemoteStat, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return RemoteStat{}, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -333,7 +384,7 @@ func (e *Engine) RemoteDownload(ctx context.Context, root, rel string) (string, 
 // DownloadRemoteFile is downloadRemoteFile: a file under sourceRoot on a
 // host, whole, up to DownloadMax.
 func (e *Engine) DownloadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string) (string, []byte, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return "", nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {

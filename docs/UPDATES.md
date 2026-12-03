@@ -100,6 +100,10 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 
 Promoting a Preview to Stable is a new release with a new version, signed without the channel or with `stable`. A published manifest cannot be edited, since the signature covers its bytes.
 
+Before a Preview becomes Stable, run the libraries bed on its Linux build: `testdata/libraries-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/libraries-bed/README.md](../testdata/libraries-bed/README.md)). It adds libraries through the HTTP API as ten people on one cluster, with bash, sh, zsh, csh and tcsh logins, a key the platform refuses, a login that runs only gufi_query, and a person the cluster is not shared with. Every check must pass. CI runs a smaller slice of it, in Go, on every pull request (`server-go/internal/userlibs/matrix_test.go`).
+
+Run the multi-user bed on it too: `testdata/multiuser-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/multiuser-bed/README.md](../testdata/multiuser-bed/README.md)). Several people are signed in at once, with pw on each machine signed in, not signed in, expired, or signed in after pw code's daemon started, and the Studio's address behind TLS that an old OpenSSL or a client-certificate proxy cannot open. They chat through pw code, add the Studio's tools, call one, and search and share libraries. No check may fail; one marked as pending may fail until the work it names merges. The workflow `multiuser-bed.yml` runs its fast scenarios on pull requests that touch those paths, and all of them every night.
+
 ## The Go version
 
 The Go version runs the Go server (`app/bin/studio-server`) with no Node and no Python, here or on the other systems it builds libraries on: there it sends its helper (`app/bin/remote`) and, for search by meaning, ONNX Runtime from the onnxruntime wheel pinned in `indexer/embed_deps.json`, which it downloads and checks in Go. It ships to Preview first, as an ordinary update, and every install can move between it and the Node versions.
@@ -133,6 +137,7 @@ What the Go build carries, by platform (`STUDIO_SERVER=go-only`, the default, in
 | --- | --- | --- |
 | `studio-server`, `semantic-map` | `app/bin/` | built without cgo; `studio-server` also runs `extract`, `embed`, `embed-query` and `routes` |
 | `studio-remote` for Linux x86_64 and aarch64 and macOS arm64 | `app/bin/remote/<platform>/` | built without cgo (`server-go/scripts/build_remote.sh`), about 25 MB each (33 MB for the three, compressed); sent to the systems libraries are built on; `app/indexer/embed_deps.json` pins what goes with it |
+| `studio-write` for Linux x86_64 and aarch64 | `app/bin/remote/<platform>/` | built without cgo, about 2 MB each; sent to the systems libraries are written on, which every write there runs through ([LIBRARIES.md](LIBRARIES.md)) |
 | ONNX Runtime 1.31.0 | `app/lib/` | The C library from Microsoft's onnxruntime wheel on PyPI, pinned by SHA-256 in `indexer/embed_deps.json`; found beside `app/bin` and named in `STUDIO_ORT_LIB` |
 | MiniLM model and tokenizer | `models/minilm-l6/` | `indexer/fetch_embed.py --model`, pinned; no GGUF model |
 | STEP preview modules | `app/occt/` | `server-go/scripts/occt/build.sh`; separate LGPL files, named in `STUDIO_OCCT_WASM` |

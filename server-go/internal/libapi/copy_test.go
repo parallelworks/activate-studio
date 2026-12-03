@@ -111,10 +111,18 @@ func TestCopyLibrary(t *testing.T) {
 	if code, b := f.call("PUT", "/api/libraries/"+id+"/copy", map[string]any{"every": 0}); code != 200 || b["library"].(map[string]any)["copyOf"].(map[string]any)["every"] != float64(0) {
 		t.Fatalf("every: %d %v", code, b)
 	}
-	// Its answer, and each read until the look ends, say a look is on.
+	// Its answer, and each read until the look ends, say a look is on. The
+	// look waits here: one at a folder this small can end before the answer.
+	begin := make(chan struct{})
+	copyLook = func(b *builds, ctx context.Context, id string) { <-begin; b.update(ctx, id) }
+	t.Cleanup(func() { copyLook = (*builds).update })
 	if code, b := f.call("POST", "/api/libraries/"+id+"/update", nil); code != 200 || b["started"] != true || b["library"].(map[string]any)["copyOf"].(map[string]any)["looking"] != true {
 		t.Fatalf("update now: %d %v", code, b)
 	}
+	if f.library(id)["copyOf"].(map[string]any)["looking"] != true {
+		t.Fatal("a read while the look is on does not say so")
+	}
+	close(begin)
 	for end := time.Now().Add(20 * time.Second); f.library(id)["copyOf"].(map[string]any)["looking"] == true; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the look never ended")
@@ -138,5 +146,34 @@ func TestCopyLibrary(t *testing.T) {
 	}
 	if _, err := os.Stat(copyDir); err == nil {
 		t.Fatal("the copy outlived its library")
+	}
+}
+
+// The index log in Settings named a library by its id.
+func TestTheIndexLogNamesALibraryByItsName(t *testing.T) {
+	f := newBuildFixture(t)
+	saved := copyKinds
+	copyKinds = append(slices.Clone(copyKinds), transfers.KindComputer)
+	t.Cleanup(func() { copyKinds = saved })
+	put(t, filepath.Join(f.dir, "Downloads", "share", "intro.md"), "# Introduction\n")
+	code, b := f.call("POST", "/api/libraries/copy", map[string]any{"location": "computer:Downloads", "path": "share", "label": "Field notes"})
+	if code != 200 {
+		t.Fatalf("add: %d %v", code, b)
+	}
+	id := b["library"].(map[string]any)["id"].(string)
+	f.waitReady(id)
+	put(t, filepath.Join(f.dir, "Downloads", "share", "more.md"), "# More\n")
+	if code, b = f.call("POST", "/api/libraries/"+id+"/update", nil); code >= 400 {
+		t.Fatalf("sync: %d %v", code, b)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for !strings.Contains(f.s.builds.ix().Log.Tail(50), "library Field notes: ") && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if log := f.s.builds.ix().Log.Tail(50); !strings.Contains(log, "library Field notes: ") || strings.Contains(log, "library "+id+":") {
+		t.Errorf("log:\n%s", log)
+	}
+	if got := f.s.builds.libName("no-such"); got != "no-such" {
+		t.Errorf("no name: %q", got)
 	}
 }

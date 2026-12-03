@@ -1,11 +1,14 @@
 import { ReactElement, useEffect, useState } from 'react'
-import { Disclosure } from '@parallelworks/ui'
+import { Button, Disclosure } from '@parallelworks/ui'
 import { Streamdown } from 'streamdown'
 import { api, IndexStatus, onAbout, onWhatsNew } from '../api'
 import { aiOn, useAppConfig } from '../config'
 import { transfersPresent } from '../transferApi'
 import { WhatsNew } from '../components/WhatsNew'
 import { About } from '../components/About'
+import { SectionStrip } from '../components/SectionStrip'
+import { checklistUser } from '../components/GettingStarted'
+import { fetchChecklist, setShownFor, type Checklist } from '../gettingStarted'
 
 const SECTION_ICONS: Record<string, ReactElement> = {
   chat: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M14 10.5a1.5 1.5 0 0 1-1.5 1.5H5l-3 3V3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v7z"/></svg>,
@@ -16,6 +19,7 @@ const SECTION_ICONS: Record<string, ReactElement> = {
   adding: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M8 10V2.5"/><path d="m5 5.5 3-3 3 3"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>,
   index: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>,
   label: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 2h5.2L14 8.8a1 1 0 0 1 0 1.4L10.2 14a1 1 0 0 1-1.4 0L2 7.2V2z"/><circle cx="5.2" cy="5.2" r="1" fill="currentColor" stroke="none"/></svg>,
+  history: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.4V8l2.6 1.6"/></svg>,
   stats: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 13.5h12"/><path d="M3.5 13.5V8"/><path d="M7 13.5V4.5"/><path d="M10.5 13.5V6.5"/><path d="M14 13.5V2.5"/></svg>,
   workflow: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="3.5" cy="4" r="1.8"/><circle cx="12.5" cy="4" r="1.8"/><circle cx="8" cy="12" r="1.8"/><path d="M5.3 4h5.4M4.5 5.6l2.6 4.8M11.5 5.6l-2.6 4.8"/></svg>,
   agent: <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="5" r="2.5"/><path d="M3 14c0-2.8 2.2-4.5 5-4.5s5 1.7 5 4.5"/></svg>,
@@ -51,7 +55,7 @@ export function parseHelp(md: string): { intro: string; sections: Section[] } {
   return { intro: intro.join('\n').trim(), sections }
 }
 
-/** The guide marks text about Chat and the assistant as
+/** The guide marks text about Assistant as
  *  `<!-- ai -->…<!-- /ai -->` (an HTML comment, so it reads as plain text on
  *  GitHub). With AI features on the marks go; with them off the marked text
  *  goes too, and a list item left empty by that goes with it. */
@@ -82,10 +86,15 @@ const ABOUT = 'About'
 const ABOUT_SLUG = 'about'
 const ABOUT_ICON = <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4"/><circle cx="8" cy="4.9" r="0.3" fill="currentColor"/></svg>
 
-const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+/** Assistant's page was Chat, and its address stays: notes in kept chats and
+ *  people's own links name it. */
+const ASSISTANT = 'Assistant'
+const ASSISTANT_SLUG = 'chat'
+
+const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
 /** The guide's pages about pages AI features off removes. */
-export const AI_HELP_PAGES = ['Chat', 'Agents']
+export const AI_HELP_PAGES = [ASSISTANT, 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
@@ -108,7 +117,7 @@ export function HelpView() {
     api.indexStatus().then(setIdx).catch(() => {})
   }, [])
 
-  // With AI features off, the guide's Chat and Agents pages describe pages
+  // With AI features off, the guide's Assistant and Agents pages describe pages
   // that are not there, so they leave the rail with them.
   const aiEnabled = aiOn(cfg)
   const parsed = parseHelp(aiGuideText(md, aiEnabled))
@@ -139,7 +148,7 @@ export function HelpView() {
     if (pendingSlug === ABOUT_SLUG) { setActive(ABOUT); setPendingSlug(null); return }
     if (!sections.length) return
     if (pendingSlug === 'overview') { setActive('Overview'); setPendingSlug(null); return }
-    const hit = sections.find(s => slugOf(s.title) === pendingSlug)
+    const hit = sections.find(s => slugOf(s.title) === (pendingSlug === 'assistant' ? ASSISTANT_SLUG : pendingSlug))
     if (hit) setActive(hit.title)
     setPendingSlug(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,7 +171,7 @@ export function HelpView() {
   return (
     <div className="help-view">
       <div className="help-docs card">
-        <nav className="help-nav">
+        <SectionStrip>
           <div className="help-nav-head">
             {cfg.iconUrl ? <img className="help-nav-icon" src={cfg.iconUrl} alt="" /> : null}
             <span>User guide</span>
@@ -184,7 +193,7 @@ export function HelpView() {
             )
           })}
           <button className={`help-nav-about${active === ABOUT ? ' active' : ''}`} onClick={() => goSection(ABOUT)}>{ABOUT_ICON} <span>{ABOUT}</span></button>
-        </nav>
+        </SectionStrip>
         <article className="help-content">
           {active === WHATS_NEW ? (
             <WhatsNew />
@@ -194,12 +203,13 @@ export function HelpView() {
             <>
               <h1>{cfg.appName}</h1>
               <div className="md-body"><Streamdown>{intro}</Streamdown></div>
-              <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The chat assistant reads this same guide, so asking it "how do I…" works too.'}</p>
+              <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The assistant reads this same guide, so asking it "how do I…" works too.'}</p>
             </>
           ) : (
             <>
               <h1>{current.title}</h1>
               <div className="md-body"><Streamdown>{current.body}</Streamdown></div>
+              {current.title === GETTING_STARTED_PAGE && <ShowChecklist />}
               {current.title.toLowerCase().includes('index') && (
                 <div className="help-stats">
                   <div><span className="stat-num">{stats?.files?.toLocaleString() ?? '…'}</span><span className="stat-label">files indexed</span></div>
@@ -213,5 +223,22 @@ export function HelpView() {
         </article>
       </div>
     </div>
+  )
+}
+
+/** The guide's page about the checklist, which brings the card back. */
+export const GETTING_STARTED_PAGE = 'Getting started'
+
+/** Shows the getting-started checklist again, open, or says that every
+ *  step is done, when it is. */
+function ShowChecklist() {
+  const cfg = useAppConfig()
+  const [list, setList] = useState<Checklist | null>(null)
+  useEffect(() => { fetchChecklist().then(setList, () => {}) }, [])
+  if (list?.finished) return <p className="muted getting-started-all-done">Every step that applies here is done.</p>
+  return (
+    <p>
+      <Button variant="secondary" onClick={() => setShownFor(checklistUser(cfg), 'open')}>Show the checklist</Button>
+    </p>
   )
 }

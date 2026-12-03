@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { accountsHref } from '../accounts'
 import { Button, Callout, Checkbox, ExternalLink, IconButton, Input, Loader, SearchInput, Table, toast } from '@parallelworks/ui'
 import { ArrowDownIcon, ArrowUpIcon } from '@parallelworks/ui/icons'
 import { useAppConfig } from '../config'
@@ -48,9 +49,11 @@ function WorkflowsSettings() {
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
+  // Why the person may not change the collection, which is the Studio's.
+  const [locked, setLocked] = useState<string | undefined>()
 
   useEffect(() => {
-    fetch('/api/settings').then(r => r.json()).then(d => setPicked(d.effective?.workflowCollection ?? [])).catch(() => {})
+    fetch('/api/settings').then(r => r.json()).then(d => { setPicked(d.effective?.workflowCollection ?? []); setLocked(d.locked || undefined) }).catch(() => {})
     fetch('/api/workflows/catalog').then(async r => {
       const d = await r.json()
       if (!r.ok) throw new Error(d.error ?? `${r.status}`)
@@ -113,7 +116,7 @@ function WorkflowsSettings() {
       <p className="muted view-sub">Workflows are YAML files, run one of two ways.</p>
       <p className="muted view-sub">
         <i>ACTIVATE workflows:</i> with your ACTIVATE account (under{' '}
-        <a href="#view=settings:accounts">Accounts</a>), the Workflows page offers the workflows picked below as tiles,
+        <a href={accountsHref('activate')}>Accounts</a>), the Workflows page offers the workflows picked below as tiles,
         each run from its own form under the viewer's account. Pick them from the account this Studio runs under, the
         marketplace, or a GitHub repository; a viewer who lacks an account workflow can add a copy from its tile.
       </p>
@@ -123,6 +126,8 @@ function WorkflowsSettings() {
         engine, on your own computers.
       </p>
 
+      {locked && <Callout tone="info">{locked} The collection shows here as they set it.</Callout>}
+      <fieldset disabled={!!locked} className="settings-locked">
       <div className="tool-group">Offered here ({picked.length})</div>
       {picked.length === 0 && <p className="muted">None yet. Tick workflows below.</p>}
       {picked.length > 0 && (
@@ -211,6 +216,7 @@ function WorkflowsSettings() {
           ))}
         </Table>
       )}
+      </fieldset>
     </>
   )
 }

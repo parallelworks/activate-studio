@@ -41,6 +41,10 @@ func TestTheRelayMapsOnlyTheRoutesThePlatformRelays(t *testing.T) {
 		"POST /v1/sessions/s1/subagents/a1/messages": "/api/code/machines/m%202/sessions/s1/subagents/a1/messages",
 		"POST /v1/sessions/s1/subagents/stop-all":    "/api/code/machines/m%202/sessions/s1/subagents/stop-all",
 		"GET /v1/sessions/s1/claude-code/accounts":   "/api/code/machines/m%202/sessions/s1/claude-code/accounts",
+		// The folders a new session could work in.
+		"GET /v1/directories?path=%2Fhome&filter=": "/api/code/machines/m%202/directories?path=%2Fhome&filter=",
+		"POST /v1/directories?path=%2Fhome":        "",
+		"GET /v1/directories":                      "",
 		// The platform relays these; the Studio does not send them.
 		"DELETE /v1/sessions/s1":              "",
 		"PATCH /v1/sessions/s1":               "",
@@ -48,7 +52,6 @@ func TestTheRelayMapsOnlyTheRoutesThePlatformRelays(t *testing.T) {
 		"GET /v1/sessions/s1/messages":        "",
 		"DELETE /v1/sessions/s1/queued/":      "",
 		"DELETE /v1/sessions/s1/queued/a/b":   "",
-		"POST /v1/sessions/s1/rename":         "",
 		"POST /v1/sessions/s1/pin":            "",
 		"PUT /v1/sessions/s1/group":           "",
 		"POST /v1/sessions/s1/worktree/leave": "",
@@ -60,6 +63,8 @@ func TestTheRelayMapsOnlyTheRoutesThePlatformRelays(t *testing.T) {
 		"POST /v1/sessions/s1/fork":           "",
 		"PUT /v1/sessions/s1/settings":        "",
 		"POST /v1/sessions/s1/archive":        "",
+		"POST /v1/sessions/s1/rename":         "/api/code/machines/m%202/sessions/s1/rename",
+		"GET /v1/sessions/s1/rename":          "",
 		"POST /v1/sessions/s1/approvals/":     "",
 		"POST /v1/sessions/s1/approvals/a/b":  "",
 		"POST /v1/sessions/s1/attach":         "",

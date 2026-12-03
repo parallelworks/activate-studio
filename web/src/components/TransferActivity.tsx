@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { shownTimeout } from '../live'
 import {
   Button, Callout, Drawer, EmptyState, Loader, ProgressBar, SearchInput, Select, StatusDot, StatusLabel, Tabs, type BadgeVariant,
 } from '@parallelworks/ui'
@@ -8,6 +9,7 @@ import {
   type Outcome, type Transfer, type TransferState,
 } from '../transferApi'
 import { ReadySummary, useTransfersReady } from './TransfersReady'
+import { TransferEnd } from './MachineLabel'
 
 /** Every 2 seconds while anything is under way, else every 15, as the
  *  contract asks. */
@@ -16,7 +18,7 @@ export const POLL_IDLE_MS = 15000
 
 const TONE: Record<TransferState, { variant?: BadgeVariant; off?: boolean; pulse?: boolean }> = {
   'awaiting-approval': { variant: 'warning' },
-  queued: { off: true },
+  queued: { variant: 'info' },
   running: { variant: 'info', pulse: true },
   verifying: { variant: 'info', pulse: true },
   succeeded: { variant: 'success' },
@@ -81,7 +83,7 @@ function Row({ t, highlight, onOpen }: { t: Transfer; highlight: boolean; onOpen
       </button>
       <div className="xfer-row-state"><StateLabel state={t.state} /></div>
       <div className="xfer-row-route xfer-mono" title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
-        {sourceLine(t.source)} <span aria-label="to">→</span> {destLine(t.destination)}
+        <TransferEnd location={t.source.location}>{sourceLine(t.source)}</TransferEnd> <span aria-label="to">→</span> <TransferEnd location={t.destination.location}>{destLine(t.destination)}</TransferEnd>
       </div>
       <div className="xfer-row-meta">
         <span>{ACTION_TEXT[t.action]}</span>
@@ -149,7 +151,7 @@ const Line = memo(function Line({ t, highlight, onOpen }: { t: Transfer; highlig
         <span className="xfer-line-title" title={transferTitle(t)}>{transferTitle(t)}</span>
       </button>
       <span className="xfer-line-route xfer-mono" title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
-        {sourceLine(t.source)} → {destLine(t.destination)}
+        <TransferEnd location={t.source.location}>{sourceLine(t.source)}</TransferEnd> → <TransferEnd location={t.destination.location}>{destLine(t.destination)}</TransferEnd>
       </span>
       <span className="xfer-line-mover">{t.mover}</span>
       <span className="xfer-line-who">{t.startedBy === 'assistant'
@@ -311,16 +313,16 @@ export function TransferActivity({
   const pollSoon = useRef<() => void>(() => {})
   useEffect(() => {
     let stop = false
-    let timer: ReturnType<typeof setTimeout>
+    let cancel = () => {}
     lastSince.current = Date.now()
     const tick = async () => {
-      clearTimeout(timer)
+      cancel()
       const busy = await loadActive()
-      if (!stop) { clearTimeout(timer); timer = setTimeout(tick, busy || activeIds.current.size ? POLL_ACTIVE_MS : POLL_IDLE_MS) }
+      if (!stop) { cancel(); cancel = shownTimeout(() => void tick(), busy || activeIds.current.size ? POLL_ACTIVE_MS : POLL_IDLE_MS) }
     }
-    pollSoon.current = () => { clearTimeout(timer); timer = setTimeout(tick, POLL_ACTIVE_MS) }
+    pollSoon.current = () => { cancel(); cancel = shownTimeout(() => void tick(), POLL_ACTIVE_MS) }
     void tick()
-    return () => { stop = true; clearTimeout(timer); pollSoon.current = () => {} }
+    return () => { stop = true; cancel(); pollSoon.current = () => {} }
   }, [loadActive])
 
   // The transfer just started shows at once, before the next read lists it.
@@ -493,11 +495,11 @@ export function TransferDetail({
         <dl className="xfer-plan-facts">
           <dt>Action</dt><dd>{ACTION_TEXT[t.action]}</dd>
           <dt>From</dt>
-          <dd className="xfer-mono">{t.source.paths.length <= 1 ? sourceLine(t.source) : t.source.label}{t.source.paths.length > 1 && (
+          <dd className="xfer-mono"><TransferEnd location={t.source.location}>{t.source.paths.length <= 1 ? sourceLine(t.source) : t.source.label}</TransferEnd>{t.source.paths.length > 1 && (
             <ul className="xfer-names">{t.source.paths.slice(0, 20).map(p => <li key={p}>{p || '/'}</li>)}
               {t.source.paths.length > 20 && <li className="muted">and {t.source.paths.length - 20} more</li>}</ul>
           )}</dd>
-          <dt>To</dt><dd className="xfer-mono">{destLine(t.destination)}</dd>
+          <dt>To</dt><dd className="xfer-mono"><TransferEnd location={t.destination.location}>{destLine(t.destination)}</TransferEnd></dd>
           <dt>Mover</dt><dd>{t.mover}</dd>
           <dt>Started by</dt><dd><StartedBy t={t} /></dd>
           <dt>Requested</dt><dd>{timeText(t.requestedAt)}</dd>

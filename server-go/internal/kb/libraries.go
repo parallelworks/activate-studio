@@ -50,6 +50,10 @@ type Library struct {
 	// that is the viewer and not the library: the main library for a
 	// signed-in person who does not administer the Studio.
 	ReadOnlyWhy string
+	// AddOnly: the person may add new files and folders here, though not
+	// change what is there (the main library, mainlib); ReadOnlyWhy then
+	// says why the rest is refused.
+	AddOnly bool
 }
 
 // Elsewhere: the library's files are not on this host, so they are
@@ -220,6 +224,21 @@ func (l *Libraries) ScopeAll() []Library {
 	}
 	return out
 }
+
+// RequireAddable is the guard of a request that only adds new files or
+// folders (upload, upload from a URL, new folder, copy): RequireWritable,
+// or a library that takes additions from this person (AddOnly), where
+// nothing is written over.
+func RequireAddable(lib Library) error {
+	if lib.AddOnly && lib.Primary && lib.Site == "" && !lib.Space && !lib.Mine {
+		return nil
+	}
+	return RequireWritable(lib)
+}
+
+// NoReplace is the refusal of an added file whose name is taken in the
+// main library, for a person who may only add there.
+const NoReplace = "%s is already in the main library, and only its administrators replace what is there. Give yours another name, or add it to another folder."
 
 // RequireWritable is the guard every mutation runs.
 func RequireWritable(lib Library) error {

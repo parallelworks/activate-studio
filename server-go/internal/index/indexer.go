@@ -83,6 +83,12 @@ type Hooks struct {
 	// the main folder's, or not writable (libraries.ts: getLibrary and
 	// requireWritable). The default allows the main folder only.
 	RequireWritable func(r *http.Request, library string) error
+	// RequireAddable is RequireWritable for indexing what was just added:
+	// it also lets through a person who may only add to the library (the
+	// main library where Settings lets everyone who signs in add to it),
+	// whose upload indexes the files it adds. Nil, RequireWritable is
+	// asked.
+	RequireAddable func(r *http.Request, library string) error
 	// ScheduleMapRebuild asks for the semantic map to be rebuilt after
 	// delay (semanticMap.ts). The default builds the main folder's map in
 	// this process.
@@ -95,6 +101,9 @@ type Hooks struct {
 	// InvalidateContext drops the assistant's cached view of the folder
 	// (chat/context.ts), when a first build's text is in.
 	InvalidateContext func()
+	// JobAllowed is whether a request may see the job over dir: a job of a
+	// person's own library is theirs alone. Nil allows every job.
+	JobAllowed func(r *http.Request, dir string) bool
 }
 
 // Indexer is the main folder's index jobs and sync.
@@ -120,6 +129,8 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// prunedAll is when a sync last pruned the whole caches.
+	prunedAll time.Time
 
 	changeMu sync.Mutex
 	onChange []func(rel string)
@@ -328,6 +339,8 @@ type jobCtx struct {
 	ctx      context.Context
 	threads  int
 	settings Settings
+	// visionKey: LibraryWorkOptions.VisionKey.
+	visionKey func() (key, why string, ok bool)
 }
 
 func (c *jobCtx) log(msg string) {
@@ -368,7 +381,7 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.seq++
 	phases := newPhases()
-	if kind == "delete" || kind == "move" {
+	if kind == "delete" || kind == "move" || kind == KindExtdb {
 		phases = []*Phase{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -634,6 +647,15 @@ func (ix *Indexer) Running() bool {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.current != nil || len(ix.queue) > 0
+}
+
+// Indexing says whether the folder's index is changing or about to: a job
+// runs or waits, a sync is reading the folder, or one asked for is
+// waiting to start.
+func (ix *Indexer) Indexing() bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
 }
 
 // Cancel is cancelIndexJob.

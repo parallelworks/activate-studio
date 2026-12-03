@@ -1,0 +1,319 @@
+import { type RefObject, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
+import createClient from 'openapi-fetch'
+import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/code'
+import { useChat } from '@parallelworks/ui/ai'
+import { useTranslations } from 'use-intl'
+import { type Machine, MachineChip, machineMenuEntries } from '../code/CodeStart'
+import { Loader, type MenuEntry, menuDivider } from '@parallelworks/ui'
+import { DirectoryPicker } from '../code/DirectoryPicker'
+import { asksTools, ToolsChoice, ToolsMarkButton, useMachineTools } from '../code/machineTools'
+import type { PageSession } from '../code/api'
+import { VIEWER_CACHES_CLEARED } from '../viewerCache'
+import { useAnsweredByPWCode } from './NewChatModel'
+import { HELD_SAY, useModelHeld } from './ownModel'
+import { clearModelPick } from './newChatPick'
+import { modeOf, onStart, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { PwCodeWords } from './PWCodeSession'
+import { MachineLabel } from '../components/MachineLabel'
+import { useLibraryShortcuts } from './libraryShortcuts'
+import { CheckAgain, DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, SignInMessage, useRowShowsSignIn } from './signIn'
+
+/** Lists a machine's folders as the Studio reads them for this chat: on its
+ *  own pw code machine as the person, on another through ACTIVATE. */
+export const startApi = createPwCodeApi(createClient<PwCodePaths>({
+  baseUrl: typeof location === 'undefined' ? '' : location.origin,
+  fetch: (request: Request) => {
+    const url = new URL(request.url)
+    url.pathname = url.pathname.replace(/^\/api\/code\//, '/api/chat/pwcode/start/')
+    return fetch(url, { method: request.method, headers: request.headers, signal: request.signal, credentials: 'same-origin' })
+  },
+}), { hidden: () => document.hidden })
+
+/** GET /api/chat/pwcode/start: where a new pw code chat may start. */
+interface StartListing {
+  available: boolean
+  machines: Machine[]
+  /** The folders sessions worked in lately. */
+  sessions: PageSession[]
+  /** Where it starts by default. */
+  machine?: string
+  folder?: string
+  /** The platform was asked for the person's other machines. */
+  remote?: boolean
+  /** Why the platform did not list them. */
+  remoteError?: string
+  /** The Studio's own machine alone (machines=own), before the others. */
+  partial?: boolean
+}
+
+const isOwn = (m: { id: string }) => m.id === STUDIO_MACHINE
+
+const REREAD_MS = 5_000
+
+/** The person's other machines, as the picker says them: still on their
+ *  way, not to be had (with why), or here, however many. */
+export type RemoteState = { state: 'loading' } | { state: 'failed'; why: string } | { state: 'done' }
+
+export interface StartRead {
+  listing: StartListing | null
+  remote: RemoteState
+  /** Asks for the whole listing again. */
+  retry: () => void
+}
+
+const startUrl = (persona: string | null, own: boolean) => {
+  const q = new URLSearchParams()
+  if (persona) q.set('persona', persona)
+  if (own) q.set('machines', 'own')
+  const s = q.toString()
+  return `/api/chat/pwcode/start${s ? `?${s}` : ''}`
+}
+
+/** The listing, in two reads at once: the Studio's own machine, which the
+ *  Studio answers without the platform, so it can be chosen at once, and
+ *  the whole listing, which waits on the platform and may be slow. */
+export function useStartListing(persona: string | null): StartRead {
+  const [listing, setListing] = useState<StartListing | null>(null)
+  const [remote, setRemote] = useState<RemoteState>({ state: 'loading' })
+  const [tries, setTries] = useState(0)
+  useEffect(() => {
+    let gone = false, at = 0, whole = false
+    const read = (first: boolean) => {
+      at = Date.now()
+      if (first) {
+        fetch(startUrl(persona, true))
+          .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
+          .then(d => { if (!gone && d && !whole) setListing(d) })
+          .catch(() => {})
+      }
+      fetch(startUrl(persona, false))
+        .then(async r => {
+          if (!r.ok) throw new Error(`The Studio answered ${r.status}.`)
+          return r.json() as Promise<StartListing>
+        })
+        .then(d => {
+          if (gone) return
+          whole = true
+          setListing(d)
+          setRemote(d.remoteError ? { state: 'failed', why: d.remoteError } : { state: 'done' })
+        })
+        .catch((e: Error) => {
+          if (gone || whole) return
+          setRemote({ state: 'failed', why: e.message.startsWith('The Studio') ? e.message : 'The Studio could not be reached.' })
+        })
+    }
+    read(true)
+    // A machine may have come on while the person was away from the tab.
+    const back = () => { if (!document.hidden && Date.now() - at > REREAD_MS) read(false) }
+    const changed = () => { whole = false; setListing(null); setRemote({ state: 'loading' }); read(true) }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener(VIEWER_CACHES_CLEARED, changed)
+    return () => {
+      gone = true
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener(VIEWER_CACHES_CLEARED, changed)
+    }
+  }, [persona, tries])
+  const retry = useCallback(() => { setRemote({ state: 'loading' }); setTries(n => n + 1) }, [])
+  return { listing, remote, retry }
+}
+
+/** What the machine menu says of the person's other machines, after the
+ *  Studio's own: that they are loading, that they could not be listed
+ *  (with Retry), or that there are none. Nothing where the platform is not
+ *  asked for them. */
+export function remoteEntries(read: StartRead): MenuEntry[] {
+  const { listing, remote, retry } = read
+  const none = () => {}
+  if (remote.state === 'loading') {
+    return [{ label: 'Loading clusters…', icon: <Loader inline decorative size={12} />, disabled: true, onClick: none }]
+  }
+  if (remote.state === 'failed') {
+    return [
+      { label: 'Could not list your clusters', description: remote.why, disabled: true, onClick: none },
+      { label: 'Retry', onClick: retry },
+    ]
+  }
+  if (listing?.remote && !listing.machines.some(m => m.id !== STUDIO_MACHINE)) {
+    return [{ label: 'No clusters', description: 'None of your clusters takes new sessions from ACTIVATE now.', disabled: true, onClick: none }]
+  }
+  return []
+}
+
+/** entries with the remote ones after the Studio's own machine, before what
+ *  can be done with the one chosen. */
+function withRemote(entries: MenuEntry[], extra: MenuEntry[]): MenuEntry[] {
+  if (!extra.length) return entries
+  const at = entries.indexOf(menuDivider)
+  return at < 0 ? [...entries, ...extra] : [...entries.slice(0, at), ...extra, ...entries.slice(at)]
+}
+
+/**
+ * Where a new pw code chat starts, over its composer until its first
+ * message: the machine and the folder, with the Code page's own controls.
+ * They start at what the Studio does by default, and the first message
+ * carries a choice (newChatStart.ts). The permission mode is picked beside
+ * the effort (NewChatModel.tsx), held to what the machine here takes, whose
+ * limits this keeps from the listing. From then on the session's own
+ * composer names them.
+ */
+export function NewChatTarget({ conversationId, persona }: { conversationId: string | null; persona: string | null }) {
+  const t = useTranslations('agents')
+  const { isStreaming } = useChat()
+  const read = useStartListing(persona)
+  const { listing, remote } = read
+  const start = useSyncExternalStore(onStart, () => startOf(conversationId))
+  // What Check again found since the listing was read, by machine id.
+  const [checked, setChecked] = useState<Record<string, SignIn>>({})
+  // A sign-in found elsewhere (a message not sent, Check again in the chat)
+  // is this row's too.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const s = (e as CustomEvent).detail?.signIn as SignIn | undefined
+      if (s?.machineId) setChecked(c => ({ ...c, [s.machineId as string]: s }))
+    }
+    window.addEventListener(SIGNIN_EVENT, on)
+    return () => window.removeEventListener(SIGNIN_EVENT, on)
+  }, [])
+  const machines = useMemo(() => (listing?.machines ?? []).map(m => (checked[m.id] ? { ...m, signIn: checked[m.id] } : m)), [listing, checked])
+  const sessions = useMemo(() => listing?.sessions ?? [], [listing])
+  const pickMachine = useCallback((id: string) => {
+    clearModelPick(conversationId)
+    const m = machines.find(x => x.id === id)
+    setStart(conversationId, m && id !== STUDIO_MACHINE ? { machine: { id, claudeCodeAllowed: m.claudeCodeAllowed, claudeInstalled: m.claudeInstalled } } : {})
+  }, [conversationId, machines])
+  const at = useStartLocation(machines, sessions, { saved: start.machine?.id ?? STUDIO_MACHINE, remember: () => {} })
+  const machine = at.machine
+  const other = !!machine && machine.id !== STUDIO_MACHINE
+  const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
+  useEffect(() => { setMachineLimits(machines) }, [machines])
+  const waits = useModelHeld()
+  const tools = useMachineTools(isOwn)
+  const toolsThere = tools.view(machine)
+  const asks = asksTools(toolsThere, machine)
+  const ticked = start.tools ?? true
+  // The person's libraries there, found beside the folder listing.
+  const shortcuts = useLibraryShortcuts(listing?.available && machine ? machine.id : '')
+  // The steps show here, so the chat's notice need not (signIn.tsx).
+  useRowShowsSignIn(!!listing?.available && signInBlocks(machine?.signIn))
+
+  // The machine chosen is no longer there to start on: back to the default,
+  // as the row shows it. Not before the whole listing has said so.
+  const listed = remote.state === 'done'
+  useEffect(() => {
+    if (listed && listing && start.machine && !start.library && machine?.id !== start.machine.id) setStart(conversationId, {})
+  }, [listed, listing, start.machine, start.library, machine?.id, conversationId])
+  // A machine of the person's chosen already, as from the Library, that the
+  // whole listing has yet to bring: the chip waits for it.
+  const waiting = !!start.machine && remote.state === 'loading' && machine?.id !== start.machine.id
+
+  // On another machine nothing is the default: the folder used there last,
+  // else the home folder where it lists its folders.
+  const recent = at.directories[0]?.path ?? ''
+  const [home, setHome] = useState<{ id: string; path: string } | null>(null)
+  const wantsHome = other && !start.folder && !recent && machine.directories === true ? machine.id : ''
+  useEffect(() => {
+    if (!wantsHome || home?.id === wantsHome) return
+    let gone = false
+    void startApi.listDirectories(wantsHome, '').then(({ data }) => {
+      const path = data?.home ?? data?.path
+      if (!gone && path) setHome({ id: wantsHome, path })
+    }).catch(() => {})
+    return () => { gone = true }
+  }, [wantsHome, home])
+  const folder = other
+    ? start.folder || recent || (home?.id === machine.id ? home.path : '')
+    : start.folder || listing?.folder || ''
+  // What the row shows on another machine is what the message carries.
+  useEffect(() => {
+    if (other && start.machine?.id === machine.id) setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
+  }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
+
+  if (!listing) {
+    // Until the Studio says where a chat may start, the chip says it is
+    // looking, so the row does not appear out of nothing.
+    return (
+      <fieldset className="pwcode-start" data-testid="pwcode-start" disabled aria-label="Where this chat starts" aria-busy="true">
+        <MachineChip finding machine={undefined} items={[]} t={t} />
+      </fieldset>
+    )
+  }
+  if (!listing.available) return null
+  const location = { ...at, pickMachine, directory: folder }
+  // The machine that holds the Library's folder is not there to start on:
+  // the chat says so, and takes the place of neither by itself.
+  const lost = !waiting && !!start.library && (start.machine ? machine?.id !== start.machine.id : other)
+  const pickFolder = (path: string) => {
+    if (other) setStart(conversationId, { ...start, library: undefined, folder: path })
+    else setStart(conversationId, path === listing.folder ? {} : { folder: path })
+  }
+  return (
+    <fieldset className="pwcode-start" data-testid="pwcode-start" disabled={isStreaming} aria-label="Where this chat starts">
+      {other && persona && (
+        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-persona">
+          The {persona} persona works only on this Studio's own pw code machine: a session on {machine.name} has no way to take it from the Studio. Choose Default under Persona, or the Studio's machine.
+        </p>
+      )}
+      {lost && (
+        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-lost">
+          {start.folder} is on {start.library?.machineName ? <MachineLabel machine={{ id: start.machine?.id, name: start.library.machineName }} /> : 'another machine'}, which takes no new sessions now. Start this chat again from the Library once it does, or choose another machine here.
+        </p>
+      )}
+      {machine && !lost && !waiting && signInBlocks(machine.signIn) && (
+        <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-signin">
+          {machine.signIn?.message
+            ? <SignInMessage text={machine.signIn.message} offer={<DeviceSignIn machine={machine.id} name={machine.signIn.machine || machine.name} />} />
+            : <><p>pw code on {machine.name} is not signed in to ACTIVATE.</p><DeviceSignIn machine={machine.id} name={machine.name} /></>}
+          <CheckAgain machine={machine.id} onChecked={() => {}} />
+        </div>
+      )}
+      {waits && conversationId && (
+        <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
+      )}
+      <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} />
+      {machine && !lost && !waiting && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
+      {machine && !lost && !waiting && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} shortcuts={shortcuts} onPick={pickFolder} />}
+      {asks && toolsThere?.tools && <ToolsChoice tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />}
+      {tools.dialog}
+    </fieldset>
+  )
+}
+
+/** The place over the open chat's composer, as a portal's host: the package
+ *  has no slot there. In the empty state it is the row the package keeps. */
+function useOverComposer(canvas: RefObject<HTMLElement | null>, on: boolean): HTMLElement {
+  const [host] = useState(() => {
+    const el = document.createElement('div')
+    el.className = 'pwcode-start-host'
+    return el
+  })
+  useEffect(() => {
+    const root = canvas.current
+    if (!on || !root) { host.remove(); return }
+    const place = () => {
+      const box = [...root.querySelectorAll('.chat-composer')].find(e => !e.closest('.pwcode-session'))?.parentElement
+      const row = box?.parentElement
+      if (!row || !box) { host.remove(); return }
+      const kept = row.querySelector(':scope > .min-h-7')
+      if (kept) { if (host.parentElement !== kept) kept.append(host) } else if (host.nextElementSibling !== box) row.insertBefore(host, box)
+    }
+    place()
+    const mo = new MutationObserver(place)
+    mo.observe(root, { childList: true, subtree: true })
+    return () => { mo.disconnect(); host.remove() }
+  }, [canvas, on, host])
+  return host
+}
+
+/** The row, where it belongs: a pw code chat with no session yet. */
+export function NewChatTargetSlot({ conversationId, hasSession, persona, canvas }: {
+  conversationId: string | null
+  hasSession: boolean
+  persona: string | null
+  canvas: RefObject<HTMLElement | null>
+}) {
+  const on = useAnsweredByPWCode() && !hasSession
+  const host = useOverComposer(canvas, on)
+  return on ? createPortal(<PwCodeWords><NewChatTarget key={conversationId ?? ''} conversationId={conversationId} persona={persona} /></PwCodeWords>, host) : null
+}

@@ -2,7 +2,7 @@
  "specs": [
   {
    "name": "search_kb",
-   "description": "Full-text and semantic search over the connected knowledge base. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
+   "description": "Find files in the Studio's libraries by name, by the words inside them and by meaning: full-text and semantic search over the connected knowledge base. Use this instead of find, grep or glob for library files: it answers from the index in under a second, searches the text of PDFs, Office files and images the index has read, which grep cannot, and reaches libraries on other hosts. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -44,7 +44,7 @@
   },
   {
    "name": "read_kb_file",
-   "description": "Read the text the knowledge base holds for files, by relative path (as returned by search_kb or list_kb_dir): the text in the index, which is what search matched. That is the extracted text of an office document or PDF, the OCR or description of an image, and a plain text file's contents. It works when the original file cannot be reached. Each result says its source. It says plainly when the index holds no text for a file; for a plain text file the index has none for, the original is read. The index can lag behind a file changed since the library was last indexed, and holds at most the first 500,000 characters of a file: read_original opens the file itself. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many. To show a file to the user, use show_in_viewer.",
+   "description": "Read the text the knowledge base holds for files, by relative path (as returned by search_kb or list_kb_dir): the text in the index, which is what search matched. Use this instead of cat or a file-reading tool for library files: it returns the words of PDFs, Office files and images, and reads libraries on other hosts. That is the extracted text of an office document or PDF, the OCR or description of an image, and a plain text file's contents. It works when the original file cannot be reached. Each result says its source. It says plainly when the index holds no text for a file; for a plain text file the index has none for, the original is read. The index can lag behind a file changed since the library was last indexed, and holds at most the first 500,000 characters of a file: read_original opens the file itself. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many. To show a file to the user, use show_in_viewer.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -118,7 +118,7 @@
   },
   {
    "name": "list_libraries",
-   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Search, read, list, and query tools take a library id; search and query also take \"all\".",
+   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Each is listed by its id and the name the user sees, and by any other name it is known by (a library renamed is still known by the name it had). Search, read, list, and query tools take a library id or one of its names; search and query also take \"all\".",
    "parameters": {
     "type": "object",
     "properties": {},
@@ -360,16 +360,27 @@
   },
   {
    "name": "agent_sites",
-   "description": "List where pw code agents can run: the user's active clusters, plus this Studio's host when it is offered. With probe, also check each named site's pw code daemon (starting it there if none runs) and report its version and host.",
+   "description": "List where pw code agents can run: the user's active clusters, plus this Studio's host when it is offered. Lists only.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "start_agent_daemon",
+   "description": "Start pw code on a site where it is not running, and say its version and how many sessions it has. The user approves the call. start_agent starts it by itself, so use this only when the user asks whether pw code works on a site, or to start it there.",
    "parameters": {
     "type": "object",
     "properties": {
-     "probe": {
+     "site": {
       "type": "string",
-      "description": "Comma-separated site names to check"
+      "description": "One of the user's clusters by name (from agent_sites), or local for this Studio's host when offered"
      }
     },
-    "required": []
+    "required": [
+     "site"
+    ]
    }
   },
   {
@@ -636,7 +647,7 @@
   },
   {
    "name": "query_corpus",
-   "description": "Structured statistics about the corpus from the file index: largest, newest, oldest, recent (last N days), by_extension totals, big_directories. Use for questions about corpus composition, sizes, and recent activity.",
+   "description": "Structured statistics about the corpus from the file index: largest, newest, oldest, recent (last N days), by_extension totals, big_directories. Use for questions about corpus composition, sizes, and recent activity, instead of find, du or ls: one call covers every file from the index, with its size and date, without walking the file tree, and reaches libraries on other hosts.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -743,10 +754,15 @@
   },
   {
    "name": "save_chat_to_library",
-   "description": "Save this conversation's transcript to a library as Markdown, for the user to keep. Use it only when the user asks to save, keep or remember this chat or conversation. It goes to chat-sessions/ in the user's own space when they have one (only they can read it), otherwise in the main library, named for the day the chat started; saving the chat again replaces that copy. The transcript holds the conversation up to the user's last message. Chats are not saved anywhere unless someone asks.",
+   "description": "Save this conversation's transcript to a library as Markdown, for the user to keep. Use it only when the user asks to save, keep or remember this chat or conversation. It goes to chat-sessions/ in a library, named for the day the chat started: by default the user's own library (only they can read it), or the library they name. On a Studio people sign in to, the main library is shared and everyone who uses the Studio can read it: never choose it yourself, and name it in library only when the user asked to save the chat there; the tool refuses it otherwise. Saving the chat again replaces that copy, except in a library where the user may only add files. The transcript holds the conversation up to the user's last message. Chats are not saved anywhere unless someone asks.",
    "parameters": {
     "type": "object",
-    "properties": {}
+    "properties": {
+     "library": {
+      "type": "string",
+      "description": "The library to save to, by its id or name, when the user named one. Leave it out to save to the user's own library."
+     }
+    }
    }
   },
   {
@@ -1107,7 +1123,7 @@
   },
   {
    "name": "studio_docs",
-   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and pw code sessions, \"multi-user\" several people on one deployment, \"macos\" running on macOS, \"extraction\" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array). Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
+   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and pw code sessions, \"multi-user\" several people on one deployment, \"access-control\" who can find what and who may change what, \"macos\" running on macOS, \"extraction\" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array), \"extdb-preview\" the GUFI common external database schema feature preview (what it writes, pointing GUFI's tools at it, its risks). A long document comes back as its opening and the names of its sections: pass find with the question's main words for the passages that have them, or section for one section whole. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1123,11 +1139,25 @@
        "workflows",
        "agents",
        "multi-user",
+       "access-control",
        "macos",
        "updates",
-       "extraction"
+       "extraction",
+       "extdb-preview"
       ],
       "description": "Which document to read"
+     },
+     "find": {
+      "type": "string",
+      "description": "The main words of the question, such as \"share folder\" or \"add bucket\": returns the passages that have them"
+     },
+     "section": {
+      "type": "string",
+      "description": "A section by its heading, such as \"Library\" or \"Share a folder\""
+     },
+     "part": {
+      "type": "integer",
+      "description": "Which part of a section too long for one answer, from 1"
      }
     },
     "required": [
@@ -1197,19 +1227,25 @@
      "cluster": {
       "type": "string",
       "description": "System name, for queues"
-     },
-     "launch": {
-      "type": "boolean",
-      "description": "Deploy a Status Monitor for this user via the configured workflow, when none is running. Only when the user asked for one."
-     },
-     "inputs": {
-      "type": "string",
-      "description": "JSON workflow inputs for the launch, when the workflow needs any"
      }
     },
     "required": [
      "view"
     ]
+   }
+  },
+  {
+   "name": "launch_status_monitor",
+   "description": "Launch a Status Monitor for this user via the configured workflow, when hpc_status finds none running. The user approves the call. Only when the user asked for one.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "inputs": {
+      "type": "string",
+      "description": "JSON workflow inputs for the launch, when the workflow needs any"
+     }
+    },
+    "required": []
    }
   },
   {
@@ -1288,7 +1324,7 @@
   },
   {
    "name": "cluster_command",
-   "description": "Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request.",
+   "description": "Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request. The command line is read by the person's login shell on the cluster, which may be csh or tcsh: for sh syntax ($(...), for loops, 2>&1, VAR=value before a command), send sh -c '<script>' with no newline or ! inside the quotes.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1455,7 +1491,7 @@
   "query_corpus": "canned gufi_query aggregations over the per-directory index databases",
   "get_labels": "reads the user.studio.tags xattr maps cached from the filesystem",
   "write_kb_file": "fs write into the knowledge base (path-checked, excluded dirs refused) followed by an incremental reindex of the touched subtree; a .pdf or .docx is rendered from Markdown (docwrite), embedding the library images it refers to; with also, the same Markdown is also rendered to the named formats beside it, and with source the content is read from a text file in the library; each document made that way is recorded with its source (made-documents.json beside the index)",
-  "save_chat_to_library": "writes the conversation's Markdown transcript to chat-sessions/ in the viewer's own space (SpaceFiles, as them), or in the main library with the chat-session and owner labels and a reindex of the folder",
+  "save_chat_to_library": "writes the conversation's Markdown transcript to chat-sessions/ in the library the viewer chose among those they may write in, by default their own space (SpaceFiles, as them), or in the main library with the chat-session and owner labels and a reindex of the folder; the shared main library only when the user asked for it",
   "edit_kb_file": "reads the text file in the main library, applies each find and replace (exact, then ignoring spacing) and the appended text, all or none, writes it back and re-indexes; then renders again the .pdf and .docx recorded as made from it whose bytes are still the ones written here",
   "suggest_labels": "reads the first ~1200 characters of each unlabelled file and asks the deployment model to propose labels from the existing vocabulary (proposals only, nothing applied)",
   "apply_labels": "setfattr user.studio.tags on the main library's paths plus an in-place upsert into the index databases; another library's labels are kept by the Studio",
@@ -1469,7 +1505,8 @@
   "watch_run": "pw workflows runs view <id>, polled until the run changes or exposes a session",
   "workflow_runs": "pw workflows runs ls",
   "list_sessions": "GET /api/sessions on the platform with the user's key",
-  "agent_sites": "pw clusters ls, and each site's pw code daemon status over pw ssh",
+  "agent_sites": "pw clusters ls",
+  "start_agent_daemon": "after the user approves the call in the chat: pw ssh to the site, or pw code daemon start on this host, then GET /v1/status on its pw code daemon",
   "agent_sessions": "GET /v1/sessions on the site's pw code daemon",
   "start_agent": "pw ssh to the site, then POST /v1/sessions, a message, and /goal on its pw code daemon",
   "agent_status": "GET /v1/sessions/<id> and its state on the site's pw code daemon",
@@ -1480,9 +1517,10 @@
   "workflow_run_detail": "pw workflows runs get <id>",
   "compose_workflow": "reads each source workflow with pw workflows get, then emits a workflow that runs them as `uses:` subworkflow steps",
   "validate_workflow": "parses the YAML (inline or a knowledge base file) and validates it against the platform's /workflow.schema.json",
-  "pw_help": "pw --help / pw <command> --help",
+  "pw_help": "pw help <command>, which runs no command",
   "list_clusters": "pw cluster ls -o json",
-  "hpc_status": "GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events); launch=true instead runs the deployment-configured monitor workflow via the pw CLI",
+  "hpc_status": "GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events)",
+  "launch_status_monitor": "pw workflows run <the configured monitor workflow>, with the user's key, after the user approves the call in the chat",
   "cluster_command": "pw ssh <resource> <command> (read-only scheduler guidance; state changes only on explicit request)",
   "show_in_viewer": "no external call; returns viewer deep-link or inline-embed markdown",
   "studio_docs": "reads one of the documents under docs/ in the app installation",
@@ -1527,6 +1565,7 @@
     "list_clusters",
     "list_storage",
     "hpc_status",
+    "launch_status_monitor",
     "cluster_command"
    ],
    "cue": "\\b(workflows?|runs?|running|launch|submit|jobs?|clusters?|hpc|slurm|pbs|partition|qos|queue|sessions?|explorer|endpoints?|serve|deploy|dry.?run|allocation|compute|nodes?|study|studies|sweep|doe|optimi[sz]|activate|account|apps?|applications?|catalog|marketplace|platform|gpus?|models? (server|endpoint)|storage|buckets?|disks?|file ?systems?|lustre|nfs)"
@@ -1546,6 +1585,7 @@
    "summary": "pw code agents on connected systems, and work delegated to pw code",
    "names": [
     "agent_sites",
+    "start_agent_daemon",
     "agent_sessions",
     "start_agent",
     "agent_status",

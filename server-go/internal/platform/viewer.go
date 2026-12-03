@@ -122,11 +122,14 @@ type Cred struct {
 	Endpoint json.RawMessage `json:"endpoint"`
 }
 
-// Viewer is who a request is and the personal credential it carries.
+// Viewer is who a request is and the personal credentials it carries.
+// Cred is the one earlier builds knew: the person's ACTIVATE key, else
+// their endpoint. Endpoint is their endpoint, also when Cred is their key.
 type Viewer struct {
 	AuthEnabled bool            `json:"authEnabled"`
 	User        *User           `json:"user"`
 	Cred        *Cred           `json:"cred"`
+	Endpoint    *Cred           `json:"endpoint,omitempty"`
 	KeyStatus   json.RawMessage `json:"keyStatus"`
 	SharedLast4 *string         `json:"sharedLast4"`
 	// SignIn is the access token of the person's own pw CLI sign-in made
@@ -161,6 +164,29 @@ func (v *Viewer) PlatformKey() string {
 		return ""
 	}
 	return v.Cred.Key
+}
+
+// EndpointCred is the person's own model endpoint, or nil. It covers
+// chat only and is never sent to the platform.
+func (v *Viewer) EndpointCred() *Cred {
+	if v == nil {
+		return nil
+	}
+	if v.Cred != nil && v.Cred.BaseURL != "" {
+		return v.Cred
+	}
+	if v.Endpoint != nil && v.Endpoint.BaseURL != "" {
+		return v.Endpoint
+	}
+	return nil
+}
+
+// KeyCred is the person's pasted ACTIVATE key, or nil.
+func (v *Viewer) KeyCred() *Cred {
+	if v == nil || v.Cred == nil || v.Cred.BaseURL != "" {
+		return nil
+	}
+	return v.Cred
 }
 
 type viewerKey struct{}
@@ -198,6 +224,28 @@ func (p *Platform) ViewerOf(r *http.Request) (*Viewer, error) {
 	} else {
 		v = p.nativeViewer(r)
 	}
+	// Where the Go server keeps the keys, its key store says what they
+	// are: the cookies hydrate it, and a key not kept in the browser is
+	// there too. Node, given the ACTIVATE key, does not know the endpoint
+	// beside it.
+	if p.OwnKeys != nil && p.Getenv("DISABLE_PERSONAL_KEYS") != "1" {
+		owner := v.UserID()
+		if owner == "" && !v.AuthEnabled {
+			owner = SingleOwner
+		}
+		if owner != "" {
+			key, ep := p.OwnKeys(r, owner)
+			if p.Node() == nil {
+				v.Cred = key
+				if key == nil {
+					v.Cred = ep
+				}
+			}
+			if v.Endpoint == nil {
+				v.Endpoint = ep
+			}
+		}
+	}
 	*r = *r.WithContext(context.WithValue(r.Context(), viewerKey{}, v))
 	return v, nil
 }
@@ -219,24 +267,42 @@ func (p *Platform) nativeViewer(r *http.Request) *Viewer {
 	switch {
 	case v.User == nil && !v.AuthEnabled:
 		if e, ok := p.vaultEntry(SingleOwner); ok && !expired(e.ExpiresAt) {
-			if key, err := sealer.Decrypt(e.Blob); err == nil {
-				v.Cred = &Cred{Key: string(key), BaseURL: deref(e.BaseURL)}
-				if e.Opts != "" && v.Cred.BaseURL != "" {
-					if o, err := sealer.Decrypt(e.Opts); err == nil {
-						v.Cred.Endpoint = o
-					}
-				}
+			v.Cred = credOf(sealer, e)
+			if e.Endpoint != nil && e.Endpoint.BaseURL != nil && !expired(e.Endpoint.ExpiresAt) && v.Cred != nil && v.Cred.BaseURL == "" {
+				v.Endpoint = credOf(sealer, *e.Endpoint)
+			} else if v.Cred != nil && v.Cred.BaseURL != "" {
+				v.Endpoint = v.Cred
 			}
 		}
 	case v.User != nil && v.User.ID != "":
-		if k, ok := sealer.FromCookies(v.User.ID, r.Header.Get("Cookie")); ok {
-			v.Cred = &Cred{Key: k.Key, BaseURL: deref(k.BaseURL), Endpoint: k.Options}
+		key, ep := sealer.Both(v.User.ID, r.Header.Get("Cookie"))
+		if ep != nil {
+			v.Endpoint = &Cred{Key: ep.Key, BaseURL: deref(ep.BaseURL), Endpoint: ep.Options}
+			v.Cred = v.Endpoint
+		}
+		if key != nil {
+			v.Cred = &Cred{Key: key.Key, BaseURL: deref(key.BaseURL), Endpoint: key.Options}
 		}
 		if v.AuthEnabled && p.SignInKey != nil {
 			v.SignIn = p.SignInKey(v.User.ID)
 		}
 	}
 	return v
+}
+
+// credOf opens a vault entry's key, or nil.
+func credOf(sealer *keycookie.Sealer, e vaultEntry) *Cred {
+	key, err := sealer.Decrypt(e.Blob)
+	if err != nil {
+		return nil
+	}
+	c := &Cred{Key: string(key), BaseURL: deref(e.BaseURL)}
+	if e.Opts != "" && c.BaseURL != "" {
+		if o, err := sealer.Decrypt(e.Opts); err == nil {
+			c.Endpoint = o
+		}
+	}
+	return c
 }
 
 func deref(s *string) string {
@@ -252,6 +318,8 @@ type vaultEntry struct {
 	ExpiresAt *string `json:"expiresAt"`
 	BaseURL   *string `json:"baseUrl"`
 	Opts      string  `json:"opts"`
+	// Endpoint is the one owner's endpoint beside the ACTIVATE key.
+	Endpoint *vaultEntry `json:"endpoint"`
 }
 
 func (p *Platform) vaultEntry(sub string) (vaultEntry, bool) {
@@ -313,15 +381,16 @@ func (p *Platform) GatewayKey() string {
 }
 
 // HasActivate says whether this computer gives the Studio an ACTIVATE
-// credential: PW_API_KEY, or a pw CLI context that holds a sign-in, a token
-// or a key (the one for the gateway's platform, else the CLI's current
-// one). False after Stop using the pw CLI. It reads no token and renews
-// nothing, so it is cheap to ask on every request.
+// credential: PW_API_KEY, OPENAI_API_KEY where the gateway is a platform's
+// (elsewhere it is some other endpoint's key), or a pw CLI context that
+// holds a sign-in, a token or a key (the one for the gateway's platform,
+// else the CLI's current one). False after Stop using the pw CLI. It reads
+// no token and renews nothing, so it is cheap to ask on every request.
 func (p *Platform) HasActivate() bool {
 	if p.Stopped() {
 		return false
 	}
-	if p.apiKey != "" {
+	if p.EnvKeyIsActivate() {
 		return true
 	}
 	s := p.ReadStore()
@@ -336,6 +405,21 @@ func (p *Platform) HasActivate() bool {
 		return true
 	}
 	return false
+}
+
+// EnvKeyIsActivate says whether the key in the Studio's environment is an
+// ACTIVATE credential: PW_API_KEY, or OPENAI_API_KEY where the gateway is
+// an ACTIVATE platform's. OPENAI_API_KEY beside any other endpoint is that
+// endpoint's model key. False with no key, and after Stop using the pw CLI.
+func (p *Platform) EnvKeyIsActivate() bool {
+	return !p.Stopped() && p.apiKey != "" && (p.Getenv("PW_API_KEY") != "" || p.PlatformGateway())
+}
+
+// EnvModelKey says whether the key in the Studio's environment is a model
+// endpoint's (OPENAI_API_KEY beside an endpoint that is not an ACTIVATE
+// platform's), and no ACTIVATE credential.
+func (p *Platform) EnvModelKey() bool {
+	return !p.Stopped() && p.apiKey != "" && !p.EnvKeyIsActivate()
 }
 
 // KeyFor is the platform key work for the viewer runs with: their own

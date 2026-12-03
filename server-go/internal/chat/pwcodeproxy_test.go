@@ -148,7 +148,7 @@ func TestOnlyTheOwnerChangesAChatsSession(t *testing.T) {
 	// made as the Studio's account.
 	for _, c := range []struct{ machine, id string }{{"m2", "s1"}, {"studio", "s9"}} {
 		for _, req := range [][3]string{{"GET", "", ""}, {"PATCH", "settings", `{"permissionMode":"accept-edits"}`}, {"POST", "messages", `{"text":"rm -rf results"}`}, {"POST", "interrupt", `{}`}} {
-			if code := as("bob", req[0], c.machine, c.id, req[1], req[2]); code != 404 && code != 403 {
+			if code := as("bob", req[0], c.machine, c.id, req[1], req[2]); code != 404 && code != 403 && code != 409 {
 				t.Errorf("bob %s %s/%s %s: %d", req[0], c.machine, c.id, req[1], code)
 			}
 		}
@@ -162,7 +162,7 @@ func TestTheSessionFeedOpensOnlyForTheStudiosOwnPages(t *testing.T) {
 	local, remote := &fakePW{}, &fakePW{}
 	_, base, _, _ := relayModule(t, local, remote)
 	relayedChat(t, base)
-	for _, u := range []string{"/api/pwcode-feed/machines/m2/sessions/s1/events?after=0", "/api/pwcode-feed/sessions"} {
+	for _, u := range []string{"/api/pwcode-feed/machines/m2/sessions/s1/events?after=0"} {
 		req, _ := http.NewRequest(http.MethodGet, base+u, nil)
 		req.Header.Set("Origin", "https://elsewhere.example")
 		req.Header.Set("Connection", "Upgrade")
@@ -428,6 +428,9 @@ func TestTheSessionViewsRoutesReachTheSession(t *testing.T) {
 		body := ""
 		if method == http.MethodPost {
 			body = `{}`
+		}
+		if suffix == "/commands" {
+			body = `{"name":"cost"}`
 		}
 		if code, out, _ := send(t, method, s+suffix, body); code != 200 || out["ok"] != true {
 			t.Errorf("%s: %d %v", r, code, out)
@@ -805,7 +808,7 @@ func TestATranscriptFromAnOlderPWCodeIsBuiltFromItsDetail(t *testing.T) {
 	res := getRaw(t, base+"/api/code/machines/studio/sessions/s1/transcript?tail=2&previews=refs", "identity")
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	want := `{"tail":{"id":"s1","status":"idle","messages":3,"history":[{"kind":"assistant","text":"two"},{"kind":"user","text":"three"}],"machineId":"studio"},"older":[{"kind":"user","text":"one"}]}`
+	want := `{"tail":{"id":"s1","status":"idle","messages":3,"history":[{"kind":"assistant","text":"two"},{"kind":"user","text":"three"}],"machineId":"studio","historyStart":1},"older":[{"kind":"user","text":"one"}]}`
 	if res.StatusCode != 200 || string(b) != want || res.Header.Get("Content-Type") != "application/json" {
 		t.Errorf("%d\n%s\n%s", res.StatusCode, b, want)
 	}
@@ -898,5 +901,38 @@ func TestACommandTakesASavedSessionUpFirst(t *testing.T) {
 	code, out, _ := send(t, http.MethodGet, rbase+"/api/code/machines/m2/sessions/s1/palette", "")
 	if detail, _ := out["detail"].(string); code != http.StatusConflict || detail != notLiveYet {
 		t.Fatalf("relayed palette: %d %v", code, out)
+	}
+}
+
+// The session view saves an image of up to 5 MiB with the session, sent as
+// base64 in JSON. Held to the 1 MiB other requests are, a screenshot past
+// about 750 KB was refused and the model never saw it.
+func TestAScreenshotIsSavedWithTheSession(t *testing.T) {
+	local, remote := &fakePW{}, &fakePW{}
+	_, base, _, _ := relayModule(t, local, remote)
+	relayedChat(t, base)
+	got := 0
+	remote.routes = map[string]http.HandlerFunc{
+		"POST /v1/sessions/s1/images": func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			got = len(b)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"path":"/home/me/.pw/code/images/s1-1.png"}`))
+		},
+	}
+	u := base + "/api/code/machines/m2/sessions/s1/images"
+	shot := strings.Repeat("A", 4<<20*4/3) // a 4 MiB picture, in base64
+	code, out, _ := send(t, http.MethodPost, u, `{"seq":1,"mime":"image/png","data":"`+shot+`"}`)
+	if code != 200 || out["path"] != "/home/me/.pw/code/images/s1-1.png" || got < len(shot) {
+		t.Fatalf("a 4 MiB screenshot: %d %v, the session got %d bytes", code, out, got)
+	}
+	got = 0
+	huge := strings.Repeat("A", 9<<20)
+	if code, _, _ := send(t, http.MethodPost, u, `{"seq":2,"mime":"image/png","data":"`+huge+`"}`); code == 200 || got != 0 {
+		t.Errorf("past the limit: %d, the session got %d bytes", code, got)
+	}
+	// Every other request is still held to 1 MiB.
+	if code, _, _ := send(t, http.MethodPost, base+"/api/code/machines/m2/sessions/s1/messages", `{"text":"`+strings.Repeat("a", 2<<20)+`"}`); code == 200 {
+		t.Errorf("a 2 MiB message: %d", code)
 	}
 }

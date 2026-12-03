@@ -41,6 +41,7 @@ type env struct {
 	home string
 	kb   string
 	ix   string
+	core *Core
 }
 
 func newEnv(t *testing.T, extra map[string]string) *env {
@@ -64,7 +65,7 @@ func newEnv(t *testing.T, extra map[string]string) *env {
 	}
 	e.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	e.mux = http.NewServeMux()
-	Register(e.mux, e.a)
+	e.core = register(e.mux, e.a)
 	return e
 }
 
@@ -276,6 +277,29 @@ func TestPersonalDefaultsAndComplete(t *testing.T) {
 	}
 }
 
+func TestEveryPageDuringSetup(t *testing.T) {
+	e := newEnv(t, nil)
+	eff := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	if got, _ := json.Marshal(eff["sections"]); !strings.Contains(string(got), `"chat"`) || strings.Contains(string(got), `"workflows"`) {
+		t.Fatalf("a new install's pages: %s", got)
+	}
+	// The sidebar switches send an empty list once every page is on.
+	r := e.do("PUT", "/api/settings", map[string]any{"sections": []string{}})
+	if got, _ := json.Marshal(r.body["saved"].(map[string]any)["sections"]); r.status != 200 || string(got) != `[]` {
+		t.Fatalf("saved: %s", r.raw)
+	}
+	if got, _ := json.Marshal(r.body["effective"].(map[string]any)["sections"]); string(got) != `[]` {
+		t.Fatalf("every page is an empty list: %s", got)
+	}
+	e.do("POST", "/api/setup/complete", nil)
+	var saved map[string]any
+	file, _ := os.ReadFile(filepath.Join(e.ix, "settings.json"))
+	json.Unmarshal(file, &saved)
+	if got, _ := json.Marshal(saved["sections"]); string(got) != `[]` {
+		t.Fatalf("after setup: %s", file)
+	}
+}
+
 func TestSettingsValidation(t *testing.T) {
 	e := newEnv(t, nil)
 	for _, c := range []struct {
@@ -343,7 +367,7 @@ func TestConfigAndManifest(t *testing.T) {
 	}
 	e.do("PUT", "/api/settings", map[string]any{"appName": "ACTIVATE Research Studio", "bannerText": "UNCLASSIFIED", "theme": "dark"})
 	m = e.do("GET", "/manifest.webmanifest", nil)
-	if m.body["short_name"] != "Studio" || m.body["theme_color"] != "#24612e" || m.body["background_color"] != "#0c1320" || m.body["display_override"] == nil {
+	if m.body["short_name"] != "Studio" || m.body["theme_color"] != "#24612e" || m.body["background_color"] != "#1f1f1e" || m.body["display_override"] == nil {
 		t.Fatalf("%s", m.raw)
 	}
 	// The splash takes the ground the person last saw, from the cookie the
@@ -353,7 +377,7 @@ func TestConfigAndManifest(t *testing.T) {
 		t.Fatalf("ground cookie: %s", m.raw)
 	}
 	for _, bad := range []string{"ade_ground=red", "ade_ground=%23f3f4f6", "ade_ground=f3f4f6aa", "other=f3f4f6"} {
-		if m = e.do("GET", "/manifest.webmanifest", nil, "Cookie", bad); m.body["background_color"] != "#0c1320" {
+		if m = e.do("GET", "/manifest.webmanifest", nil, "Cookie", bad); m.body["background_color"] != "#1f1f1e" {
 			t.Fatalf("cookie %q: %s", bad, m.raw)
 		}
 	}
@@ -627,5 +651,43 @@ func TestModelSTEPTooComplex(t *testing.T) {
 	c.step.fake = fakeStep{}
 	if w := get(); w.Code != 200 {
 		t.Fatalf("not tried again: %d", w.Code)
+	}
+}
+
+func TestClaudeCodeAccountsAreTheAdministratorsToChange(t *testing.T) {
+	// A Studio of one: its person decides, and auto is on.
+	e := newEnv(t, nil)
+	s := e.do("GET", "/api/settings", nil)
+	if s.body["effective"].(map[string]any)["claudeCodeAccounts"] != "auto" {
+		t.Fatalf("%s", s.raw)
+	}
+	if cc := s.body["claudeCode"].(map[string]any); cc["personal"] != true || cc["locked"] != nil {
+		t.Fatalf("%v", cc)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"claudeCodeAccounts": "sometimes"}); r.status != 400 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"claudeCodeAccounts": "off"}); r.status != 200 || r.body["effective"].(map[string]any)["claudeCodeAccounts"] != "off" {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+
+	// Where people sign in, someone who is not an administrator may send
+	// it back as it stands, but not change it.
+	e = newEnv(t, map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/keys", "STUDIO_CONFIG_FILE": filepath.Join(t.TempDir(), "studio.env")})
+	s = e.do("GET", "/api/settings", nil)
+	cc := s.body["claudeCode"].(map[string]any)
+	if cc["personal"] != false || !strings.Contains(fmt.Sprint(cc["locked"]), "administrators") {
+		t.Fatalf("%v", cc)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"claudeCodeAccounts": "on"}); r.status != 403 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"claudeCodeAccounts": "auto"}); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	// The deployment sets it as administrators do.
+	e = newEnv(t, map[string]string{"CLAUDE_CODE_ACCOUNTS": "on", "PW_PLATFORM_HOST": "platform.example.com"})
+	if s := e.do("GET", "/api/settings", nil); s.body["effective"].(map[string]any)["claudeCodeAccounts"] != "on" {
+		t.Fatalf("%s", s.raw)
 	}
 }

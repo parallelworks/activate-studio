@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
-import { type MachineTools, type SetupResult, runSetup, setupSaid, takeAutoSetup } from './studioTools'
+import { AllowsNote, RemoveTools } from './MachineToolsAllow'
+import { KEEPS_TOOLS, type MachineTools, type SetupResult, machineHasSaid, runSetup, setupSaid, takeAutoSetup } from './studioTools'
+import { MachineLabel } from './MachineLabel'
+import { ToolsReach } from './ToolsReach'
 
 /** GET /api/mcp/bridge: how this Studio's tools reach a pw code session of
  *  the viewer's on another machine. */
@@ -63,10 +66,12 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<SetupResult | null>(null)
   const [failed, setFailed] = useState('')
+  const [removed, setRemoved] = useState('')
   const auto = useRef(false)
   const read = useCallback(async () => { setReach(await readReach(conversationId)) }, [conversationId])
   useEffect(() => { void read() }, [read])
   const where = reach?.setup?.machine || machineName || 'the other machine'
+  const there = where === 'the other machine' ? where : <MachineLabel machine={{ name: where }} />
 
   const setUp = useCallback(async (opts: { replace?: boolean; check?: boolean } = {}) => {
     if (!conversationId) return
@@ -105,31 +110,50 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
       setCopied(text)
     } catch { setCopied('') }
   }
-  if (result?.done && result.worked) {
+  // On a machine the Studio set up: its next Check also allows the tools
+  // that only read there, and Remove takes both back.
+  const remove = conversationId ? <RemoveTools where={where} body={{ conversationId }} onRemoved={setRemoved} /> : null
+  const manage = conversationId && reach.setup?.state === 'set' && reach.setup.available
+    ? <>
+        <AllowsNote allows={reach.setup.allows} lead="Check it again" />
+        <p><button type="button" className="code-approval-more" disabled={running} onClick={() => void setUp({ check: true })}>{running ? 'Checking…' : 'Check it again'}</button>{' '}{remove}</p>
+      </>
+    : null
+  if (removed) {
     return (
-      <div data-testid="studio-tools-done"><Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
-        {setupSaid(result, where)}
+      <div data-testid="studio-tools-removed"><Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
+        {removed}
       </Callout></div>
     )
   }
-  if (reach.seen && !result && !failed) {
+  if (result?.done && result.worked) {
+    return (
+      <div data-testid="studio-tools-done"><Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
+        <p>{setupSaid(result, where)}</p>
+        {remove && <p>{remove}</p>}
+      </Callout></div>
+    )
+  }
+  // A session of theirs somewhere: not this machine's, where that is known.
+  if (reach.seen && !result && !failed && (checked || !reach.setup || reach.setup.state === 'set' || reach.setup.state === 'unavailable')) {
     return (
       <Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
-        pw code reaches this Studio's tools as you: a session of yours last did at {new Date(reach.seen.at).toLocaleTimeString()}.
+        <p>pw code reaches this Studio's tools as you: a session of yours last did at {new Date(reach.seen.at).toLocaleTimeString()}.</p>
+        {manage}
       </Callout>
     )
   }
   if (reach.setup?.state === 'set' && !result && !failed) {
     return (
       <Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
-        pw code on {where} has this Studio's tools, as you. Sessions started there since it was set up have them; one open from before keeps the tools it started with.{' '}
-        <button type="button" className="code-approval-more" onClick={() => void setUp({ check: true })}>Check it again</button>
+        <p>{machineHasSaid(where)}</p>
+        {manage}
       </Callout>
     )
   }
   const startThere = <>
     Start a pw code session there: every session started there from then on has the Studio's tools
-    ({reach.tools} of them), as you, with your own libraries. One already open keeps the tools it started with.
+    ({reach.tools} of them), as you, with your own libraries. One already open {KEEPS_TOOLS}.
     {!reach.platformTools && <> The platform's tools come once you sign in with ACTIVATE in this Studio (Settings, Model access).</>}
   </>
   const keySteps = (first: string, second: string) => <>
@@ -148,9 +172,11 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
     <Callout tone={failed || result ? 'warning' : 'info'} size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
       <p>
         {running
-          ? <>Adding this Studio's tools to pw code on {where}, as you…</>
-          : <>pw code on {where} does not have this Studio's tools (library search, queries, reading files and the rest) yet.</>}
+          ? <>Adding this Studio's tools to pw code on {there}, as you…</>
+          : <>pw code on {there} does not have this Studio's tools (library search, queries, reading files and the rest) yet.</>}
       </p>
+      {canRun && !running && !result?.ask && <AllowsNote allows={reach.setup?.allows} />}
+      {canRun && !running && reach.setup && <ToolsReach tools={reach.setup} />}
       {failed && <p data-testid="studio-tools-failed">{failed}</p>}
       {result?.ask && (
         <p>
@@ -173,7 +199,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
         : <>
             {reach.paste
               ? <>
-                  <p>1. In a terminal on {where}, paste this once. It adds the same entry the Studio would, which uses pw's own ACTIVATE sign-in there, so it needs no key (it needs curl):</p>
+                  <p>1. In a terminal on {where}, paste this once. It fetches the same entry the Studio would add from this Studio with pw's own ACTIVATE sign-in there, so it needs no key (it needs curl), and allows no tool without asking:</p>
                   <pre className="studio-tools-command" data-testid="studio-tools-paste">{reach.paste}</pre>
                   <p>
                     <Button variant="secondary" size="sm" onClick={() => void copy(reach.paste ?? '')}>{copied === reach.paste ? 'Copied' : 'Copy the command'}</Button>{' '}

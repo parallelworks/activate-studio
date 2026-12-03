@@ -28,6 +28,8 @@ func (m *Module) StudioSession(ctx context.Context, c pwcode.Client, owner *auth
 	if owner != nil {
 		r = auth.WithUser(r, owner)
 	}
+	// Whose session it is, for what it may run on (pwcode.ClaudeCode).
+	ctx = r.Context()
 	tools := m.chatTools(r, false)
 	want := specNames(tools)
 	token, err := m.issueChatToken(owner, grant)
@@ -50,7 +52,11 @@ func (m *Module) StudioSession(ctx context.Context, c pwcode.Client, owner *auth
 	if mode == "" {
 		mode = e.PWCodePermissionMode
 	}
-	prompt := m.pwcodePrompt(tools)
+	kind := folderUnknown
+	if _, ok := under(m.A.Cfg.KBRoot, workspace); ok {
+		kind = folderInLibrary
+	}
+	prompt := m.pwcodePrompt(tools, kind, true)
 	var tried []string
 	// c is this host's daemon: the Studio is reached as a daemon here reaches it.
 	for _, url := range m.mcpURLs(false) {

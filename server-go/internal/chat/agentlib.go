@@ -13,13 +13,14 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
 // localAgentTools reach a pw code daemon, which runs without the
 // platform: they are offered without it where this Studio offers its own
 // host as a site (sign-in off, unless AGENT_LOCAL_SITE=0).
 var localAgentTools = map[string]bool{"agent_sites": true, "agent_sessions": true, "start_agent": true, "agent_status": true,
-	"agent_steer": true, "agent_goal": true, "agent_approve": true, "agent_stop": true, "delegate": true}
+	"agent_steer": true, "agent_goal": true, "agent_approve": true, "agent_stop": true, "delegate": true, startDaemonTool: true}
 
 func (m *Module) localAgents() bool {
 	s := agentsites.Current()
@@ -211,7 +212,7 @@ func (m *Module) agentLibraryFiles(r *http.Request, st any) string {
 			}
 			return nil
 		}
-		if d.IsDir() {
+		if d.IsDir() || ownfile.At(p) {
 			return nil
 		}
 		info, err := d.Info()

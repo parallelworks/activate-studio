@@ -1,11 +1,19 @@
-import React, { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { PWCodeSignInNotice } from '../pwcode/signIn'
+import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
+import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
   Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl,
 } from '@parallelworks/ui'
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
-import { EffortPicker } from '../components/EffortPicker'
-import { NewChatModelSlot } from '../pwcode/NewChatModel'
+import { ComposerEngineSlot } from '../pwcode/NewChatModel'
+import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
+import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
+import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
+import { dropLibraryStart } from '../pwcode/newChatStart'
+import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
+import { setNewChatEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
@@ -13,16 +21,19 @@ import { NextUp } from '../components/NextUp'
 import { VoiceOverlay } from '../components/VoiceOverlay'
 import { rememberHash } from '../lastLocation'
 import {
-  ChatProvider, ChatLayout, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
+  ChatProvider, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
 } from '@parallelworks/ui/ai'
+import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
 import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, setChatListFilter, setViewerUsername } from '../adapter'
-import { useAppConfig } from '../config'
+import { ChatImageViewer } from '../chatAttachments'
+import { type AppConfig, useAppConfig } from '../config'
 import { api, fetchModels, forgetModels, type ModelsResponse } from '../api'
-import { setLabelScope, setPersona } from '../labelScope'
+import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
 import { LibraryTicks, scopeLabel } from '../components/LibraryScope'
 import { useChatScope } from '../chatScope'
+import type { Scope } from '../scope'
 import { useLabelVocabulary } from '../labelVocabulary'
 import { PersonaIcon } from '../components/PersonaIcon'
 import { ConversationScrubber } from '../components/ConversationScrubber'
@@ -36,15 +47,20 @@ import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
 import { SaveChatButton } from '../components/SaveChatButton'
-import { PWCodeApprovals, PWCodeEngine, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
+import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
+import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/code'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
+import { ChatMarkdownLink } from '../chatLinks'
+import { CitedPaths, citedMarkdown } from '../citedPaths'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { prefetchChat } from '../chatRecord'
+import { setFrontChat } from '../notices'
+import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
 
 const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
@@ -52,10 +68,13 @@ const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
 const MODEL_STORAGE_KEY = 'studio.chat.lastModel'
 
 /** Re-lists the conversation rail when the scope toggle changes, or a chat
- *  was made elsewhere (Continue in Studio on the Code page), without
+ *  was made elsewhere (Continue in Assistant on the Code page), without
  *  remounting the provider and tearing down an open stream. */
 function FilterReloader() {
   const { loadConversations } = useChat()
+  // A chat's title follows its pw code session's name, wherever that is
+  // changed.
+  useNames()
   useEffect(() => {
     const on = () => { void loadConversations() }
     window.addEventListener('ade:chat-filter-changed', on)
@@ -107,6 +126,30 @@ export function RetryWithModel() {
   return null
 }
 
+/**
+ * A pw code session draws itself, so the chat's provider is not told of the
+ * chat that shows one: it went on holding the chat open before it, and the
+ * parts that read it (the copied reply, the suggestions, the engine's state,
+ * a reply still being written) went on being that chat's. It lets go of
+ * that chat before the session is painted; the reply runs on, and its chat
+ * shows it when it is opened again. It lets go, too, of a chat whose first
+ * message is the session's to run: the provider has it as sent, with a
+ * reply of nothing.
+ */
+export function LeaveOtherChat({ conversationId, sessionShown }: { conversationId: string | null; sessionShown: boolean }) {
+  const { currentConversation, clearCurrentConversation, isStreaming } = useChat()
+  const other = sessionShown && !!currentConversation && currentConversation.id !== conversationId
+  useLayoutEffect(() => { if (other) clearCurrentConversation() }, [other, clearCurrentConversation])
+  const own = sessionShown && !isStreaming && !!currentConversation && currentConversation.id === conversationId ? conversationId : null
+  useEffect(() => {
+    if (!own) return
+    const leave = () => { if (takeHanded(own)) clearCurrentConversation() }
+    leave()
+    return onFirstMessage(leave)
+  }, [own, clearCurrentConversation])
+  return null
+}
+
 /** Tells the status panel which model the chat has selected, which is the
  *  package's default until the viewer picks one. */
 function ModelShare() {
@@ -144,7 +187,7 @@ interface KeptSession { conversationId: string; machine: string; sessionId: stri
 /**
  * The pw code chats to draw: the open one, when it shows its session, and
  * the ones opened just before it, which stay drawn but hidden (Activity),
- * so a return to one is immediate. A chat set to the Studio assistant
+ * so a return to one is immediate. A chat set to the Studio
  * leaves the list, and the list empties when the viewer's caches do
  * (viewerCache.ts).
  */
@@ -183,16 +226,90 @@ function usePhoneLayout(): boolean {
   return phone
 }
 
+/** Puts text at the end of what the composer holds, the cursor after it. */
+function insertInBox(text: string): void {
+  const put = (tries: number) => {
+    const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')
+    if (!box) { if (tries > 0) setTimeout(() => put(tries - 1), 100); return }
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    const next = box.value ? `${box.value.replace(/\s*$/, '')} ${text} ` : `${text} `
+    setter?.call(box, next)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    box.focus()
+    box.setSelectionRange(next.length, next.length)
+  }
+  put(20)
+}
+
+/** What a new chat says with no model listed. Where people sign in the
+ *  Studio runs on a server, so a model on "this computer" is not theirs. */
+function noModelsBody(cfg: AppConfig, noCredential: boolean): string {
+  if (cfg.signInStopped) return 'The platform no longer accepts your ACTIVATE sign-in. Sign in again under Settings, Accounts. Browsing and search work without it.'
+  if (!cfg.signIn) return 'Sign in with ACTIVATE, or add an OpenAI-compatible endpoint such as a model server on this computer, under Settings, Accounts. Browsing, search, and adding material work without one.'
+  if (!cfg.signInFirst) return 'Sign in with ACTIVATE, or add an OpenAI-compatible endpoint of your own, under Settings, Accounts. Browsing and search work without one.'
+  return noCredential
+    ? 'The models here need an account of your own. Sign in under Settings, Accounts. Browsing and search work without it.'
+    : 'No model is listed for your account. Settings, Model access says more. Browsing and search work without one.'
+}
+
+/** The notice over the thread. A new chat that lists no model for want of
+ *  an account says so itself (`saidBelow`), so the notice is not said twice. */
+function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string; row?: 'activate'; stopped?: boolean; saidBelow: boolean; onDismiss: () => void }) {
+  const { models } = useChat()
+  if (saidBelow && !models.length) return null
+  return (
+    <div className="cred-banner">
+      <Callout
+        variant="bar"
+        tone="warning"
+        live
+        action={/Model access/.test(note)
+          ? <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:access' }}>Open Model access</Button>
+          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(row) }}>{stopped ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
+        onDismiss={onDismiss}
+      >
+        {note}
+      </Callout>
+    </div>
+  )
+}
+
+/** What a visitor sees at the chat, and the way to sign in: a chat needs
+ *  the person it belongs to. saidBelow: a new chat with no models says it in
+ *  its own page, with the same button. */
+function SignInToChat({ place, saidBelow }: { place: string; saidBelow: boolean }) {
+  const { models } = useChat()
+  if (saidBelow && !models.length) return null
+  return (
+    <div className="cred-banner" data-testid="sign-in-to-chat">
+      <Callout
+        variant="bar"
+        tone="info"
+        live
+        action={place ? <Button variant="primary" size="sm" href={place} reloadDocument {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button> : undefined}
+      >
+        {place ? SIGN_IN_BODY : `${SIGN_IN_BODY} ${SIGN_IN_ELSEWHERE}`}
+      </Callout>
+    </div>
+  )
+}
+const SIGN_IN_BODY = 'Sign in to chat. Each chat belongs to the person who started it.'
+const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
+
 /** active: the chat is the view on screen. Find in the transcript listens
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
  *  the view that is showing. */
 export function ChatView({ active = true }: { active?: boolean } = {}) {
   // The open conversation lives in the URL, so a refresh (or a shared link)
   // returns to the same session instead of an empty chat.
-  const [activeId, setActiveIdState] = useState<string | null>(() => {
+  const [chosenId, setActiveIdState] = useState<string | null>(() => {
     const m = location.hash.match(/^#chat=([0-9a-f-]{8,})$/i)
     return m ? m[1] : null
   })
+  // A visitor who has not signed in opens no chat: a link to one keeps its
+  // address, for after the sign-in, and the page asks them to sign in.
+  const visitor = !!useAppConfig().signedOut
+  const activeId = visitor ? null : chosenId
   const setActiveId = useCallback((id: string | null) => {
     setActiveIdState(id)
     const next = id ? `#chat=${id}` : ''
@@ -207,9 +324,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const [showManage, setShowManage] = useState(false)
   // In a narrow window (a phone, or a desktop window under the phone
   // breakpoint) the conversations list is the package's drawer, opened by
-  // the package's own button above the thread, and by the bottom-bar Chat
+  // the package's own button above the thread, and by the bottom-bar Assistant
   // item; the package closes it on a pick, a tap outside or Escape.
   const phone = usePhoneLayout()
+  const touch = useMediaQuery(TOUCH_QUERY)
   const [railOpen, setRailOpen] = useState(false)
   useEffect(() => {
     const t = () => setRailOpen(o => !o)
@@ -217,9 +335,24 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     return () => window.removeEventListener('ade:toggle-chat-rail', t)
   }, [])
   useEffect(() => { setRailOpen(false) }, [activeId])
+  // The chat in front of the person: its notices are dealt with.
+  const front = active && !showAttachments && !showManage ? activeId : null
+  useEffect(() => {
+    setFrontChat(front)
+    return () => setFrontChat(null)
+  }, [front])
 
   const adapter = useMemo(() => createStudioAdapter(), [])
   const [credNote, setCredNote] = useState<string | null>(null)
+  // No model is listed since there is no account to list with (null until
+  // known): a new chat's own page says so, with the way there.
+  const [noCredential, setNoCredential] = useState<boolean | null>(null)
+  const [signInAsked, setSignInAsked] = useState(false)
+  useEffect(() => {
+    const on = () => setSignInAsked(true)
+    window.addEventListener(SIGN_IN_TO_CHAT, on)
+    return () => window.removeEventListener(SIGN_IN_TO_CHAT, on)
+  }, [])
   // The note on screen, readable from handlers defined before render.
   const credNoteRef = useRef<string | null>(null)
   credNoteRef.current = credNote
@@ -270,18 +403,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   useEffect(() => {
     const onInsert = (e: Event) => {
       const text = (e as CustomEvent<{ text: string }>).detail?.text
-      if (!text) return
-      const put = (tries: number) => {
-        const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')
-        if (!box) { if (tries > 0) setTimeout(() => put(tries - 1), 100); return }
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-        const next = box.value ? `${box.value.replace(/\s*$/, '')} ${text} ` : `${text} `
-        setter?.call(box, next)
-        box.dispatchEvent(new Event('input', { bubbles: true }))
-        box.focus()
-        box.setSelectionRange(next.length, next.length)
-      }
-      put(20)
+      if (text) insertInBox(text)
     }
     window.addEventListener('ade-chat-insert', onInsert)
     return () => window.removeEventListener('ade-chat-insert', onInsert)
@@ -307,6 +429,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     setCredNote(null)
   }
   const applyModels = (d: ModelsResponse) => {
+    setNoCredential(d.kind === 'credential')
     if (d.error && !(d.models ?? []).length) { setCredNote(String(d.error)); return }
     const impaired = (d.impaired ?? []) as { id: string; locked: boolean; reason?: string }[]
     const marks = impaired.map(m => `${m.id}:${m.locked ? 'L' : 'U'}`).sort().join(',')
@@ -409,7 +532,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // The package's default link is a real anchor (/chat/<id>) meant for a
   // routed host; without interception it full-page navigates and loses the
   // SPA state, which read as "sessions do not load".
-  const startNewChat = useCallback(() => {
+  const openNewChat = useCallback(() => {
     setActiveId(null); setShowAttachments(false); setShowManage(false)
     // Land the cursor in the composer so typing starts immediately.
     const focus = (tries: number) => {
@@ -418,7 +541,25 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       else if (tries > 0) setTimeout(() => focus(tries - 1), 100)
     }
     setTimeout(() => focus(5), 50)
-  }, [])
+  }, [setActiveId])
+  const startNewChat = useCallback(() => {
+    // A new chat asked for here is a plain one.
+    dropLibraryStart()
+    setNewChatEngine('')
+    openNewChat()
+  }, [openNewChat])
+  // New pw code chat here, in the Library (pwcode/chatHere.ts).
+  useEffect(() => {
+    const on = (e: Event) => {
+      const text = (e as CustomEvent<{ text: string }>).detail?.text
+      openNewChat()
+      // Once the new chat's own box is drawn in place of the open chat's.
+      if (text) setTimeout(() => insertInBox(text), 50)
+    }
+    window.addEventListener(CHAT_HERE_EVENT, on)
+    return () => window.removeEventListener(CHAT_HERE_EVENT, on)
+  }, [openNewChat])
+  const signInHere = useRef('')
   const LinkComponent = useCallback(function StudioChatLink({ target, className, title, onClick, children }: ChatLinkProps) {
     return (
       <a
@@ -435,7 +576,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           if (target.kind === 'conversation') { setActiveId(target.id); setShowAttachments(false); setShowManage(false) }
           else if (target.kind === 'newChat') startNewChat()
           else if (target.kind === 'attachments') { setShowAttachments(true); setShowManage(false) }
+          else if (target.kind === 'external' && target.href === CHOOSE_MODEL) openModelPicker(canvasRef.current)
           else if (target.kind === 'external' && target.href.startsWith('#')) location.hash = target.href
+          // The sign-in comes back to this place, so it takes this tab.
+          else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) location.assign(target.href)
           else if (target.kind === 'external') window.open(target.href, '_blank', 'noopener')
         }}
       >{breakable(children)}</a>
@@ -444,15 +588,19 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
   // A chat with a pw code session shows the session itself (pwcode/).
   const pw = useChatLink(activeId)
+  const held = useModelHeld()
+  // Signed in and only a model missing, with models to choose: the empty
+  // state's button opens the picker in the box, not Accounts.
+  const heldCount = useHeldModelCount()
+  const choose = held && heldCount !== 0
   const keptSessions = useKeptSessions(activeId, pw)
   // The libraries the chat searches are part of its scope, ticked in the
   // same menu as the labels: every library until the user narrows it. The
   // button names the choice when there is more than one library.
   const libraries = useMemo(() => cfg.libraries ?? [], [cfg.libraries])
   const hasLibraries = libraries.length > 1
-  const libraryIds = useMemo(() => libraries.map(l => l.id), [libraries])
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
-  const libLabel = scopeLabel(libraries, chatScope)
+  const libLabel = scopeLabel(libraries, chatScope, cfg.signIn)
 
   const canvasRef = useRef<HTMLDivElement>(null)
   // The Persona and Scope buttons float over the top right of the thread,
@@ -504,6 +652,21 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   if (!cfg.loaded) return <div className="chat-wrap"><div className="chat-canvas card" /></div>
 
   setViewerUsername(cfg.user?.username ?? '')
+  const signInFirst = !!cfg.signInFirst && noCredential !== false
+  // A kept ACTIVATE sign-in that stopped working: what needs it asks to sign in again.
+  const stopped = !!cfg.signInStopped && !held
+  // A visitor, or one whose sign-in ended while the page was open.
+  const signedOut = !!cfg.signedOut || signInAsked
+  const place = signedOut ? signInPlace(cfg) : ''
+  signInHere.current = place
+  // What a visitor wrote stays in the box, and through the sign-in: sending
+  // it goes to the button instead.
+  const keepUnsent = (e: React.SyntheticEvent) => {
+    if (!signedOut || activeId) return
+    e.preventDefault()
+    e.stopPropagation()
+    canvasRef.current?.querySelector<HTMLElement>('[data-testid="sign-in-to-chat"] a')?.focus()
+  }
 
   const changeChatFilter = (next: 'all' | 'mine') => {
     setChatListFilter(next)
@@ -530,18 +693,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         suggestedPrompts: cfg.suggestedPrompts,
         LinkComponent,
         // The model picker's Manage link and the no-model empty state's button.
-        extraLinks: { manageProviders: '#view=settings:access', addProvider: '#view=settings:accounts' },
+        extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
         // Same-origin /?embed= image sources render as live viewers (DAGs,
         // 3D models) instead of broken images; the server emits them in
         // chat replies. Formerly a dist patch, now the supported hook.
         markdownComponents: {
-          // Inline code (a path, most often) wraps after its separators,
-          // never mid word; the classes are Streamdown's own.
-          ...({
-            inlineCode: ({ node: _node, className, children, ...props }: React.ComponentProps<'code'> & { node?: unknown }) => (
-              <code className={['rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className].filter(Boolean).join(' ')} data-streamdown="inline-code" {...props}>{breakable(children)}</code>
-            ),
-          } as object),
+          // Inline code and text, with the library files they name as links.
+          ...citedMarkdown,
+          // A link to a place in the Studio opens in this tab, and says so.
+          a: ChatMarkdownLink,
           img: ({ node: _node, ...props }) =>
             typeof props.src === 'string' && props.src.startsWith('/?embed=') ? (
               <EmbedFrame src={props.src} title={String(props.alt ?? 'embedded viewer')} />
@@ -560,8 +720,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         // and fold with the other finished calls.
         // A pw code session's running Bash step offers moving it to the
         // background (Ctrl+B); the hint draws nothing in other chats.
-        slots: { composerUsage: <><NewChatModelSlot conversationId={activeId} hasSession={!!pw.link?.session} /><EffortPicker conversationId={activeId} /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
+        slots: { composerUsage: <ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} />, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
         strings: {
+          effort: EFFORT_WORDS,
           thinking: {
             thoughtFor: (duration: string) => `Worked for ${duration}`,
           },
@@ -574,46 +735,48 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
-            noProvidersTitle: 'A model is needed',
-            noProvidersBody: 'Sign in with ACTIVATE, or add an OpenAI-compatible endpoint such as a model server on this computer, under Settings, Accounts. Browsing, search, and adding material work without one.',
-            addProvider: 'Open Accounts',
+            noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held ? HELD_TITLE : 'A model is needed',
+            noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
+            addProvider: signedOut ? 'Sign in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
           },
           sidebar: {
             manageProviders: 'Model access',
+            sharedWithYou: 'Not your chat',
+          },
+          thread: {
+            viewOnly: 'You can read this chat but not add to it',
           },
           input: {
-            placeholderNoProviders: 'Add a model under Settings, Accounts to start chatting',
+            ...(signedOut ? { placeholder: 'Sign in to chat' } : {}),
+            placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
           },
         },
       }}
     >
       <div className="chat-wrap">
-        <div ref={canvasRef} className={`chat-canvas card${railOpen ? ' rail-open' : ''}`}>
-          {credNote && (
-            <div className="cred-banner">
-              <Callout
-                variant="bar"
-                tone="warning"
-                live
-                action={/Model access/.test(credNote)
-                  ? <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:access' }}>Open Model access</Button>
-                  : <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:accounts' }}>Open Accounts</Button>}
-                onDismiss={dismissNote}
-              >
-                {credNote}
-              </Callout>
-            </div>
+        <div ref={canvasRef} className={`chat-canvas card${railOpen ? ' rail-open' : ''}`}
+          onKeyDownCapture={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.target instanceof HTMLTextAreaElement) keepUnsent(e) }}
+          onClickCapture={e => { if ((e.target as Element).closest?.('button')?.getAttribute('aria-label')?.startsWith('Send message')) keepUnsent(e) }}>
+          {signedOut && !showAttachments && !showManage && <SignInToChat place={place} saidBelow={!activeId} />}
+          {credNote && !signedOut && (
+            <CredBanner note={credNote} onDismiss={dismissNote} row={signInFirst || stopped ? 'activate' : undefined} stopped={stopped}
+              saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
           )}
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
+          {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
+          {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />
+          <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}
+          <LeaveOtherChat conversationId={activeId} sessionShown={pw.shown} />
+          <PwCodeOwnModel conversationId={activeId} fresh={pw.known && !pw.link?.session} />
           <RetryWithModel />
           <ModelShare />
-          <ChatLayout
-            sidebarMode={phone ? 'drawer' : 'inline'}
+          <StudioChatLayout
+            sidebarMode={chatListPlacement(phone, touch)}
             sidebarTop={({ collapsed }) => (
               <>
                 <ManageChatsRailItem
@@ -654,21 +817,21 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                     notes={<PWCodeToolsNote conversationId={k.conversationId} link={k.link} />} />
                 </Activity>
               ))}
-              {!(pw.shown && pw.link?.session) && <ChatThread conversationId={activeId} find={active} />}
+              {!(pw.shown && pw.link?.session) && <StudioCited conversationId={activeId} scope={chatScope}><ChatThread conversationId={activeId} find={active} /></StudioCited>}
             </>) : (
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
                 <ChatEmptyState />
               </EmptyChatBrand>
             )}
-          </ChatLayout>
+          </StudioChatLayout>
           {activeId && !showAttachments && !showManage && <ConversationScrubber />}
           <SteerBridge />
           {/* A pw code session's composer has its own command menu, which
               this one would answer Enter for. */}
-          {!showAttachments && !showManage && !pw.shown && <SlashPalette canvas={canvasRef} />}
+          {!showAttachments && !showManage && !pw.shown && <SlashPalette canvas={canvasRef} conversationId={activeId} persona={persona} machine={pw.machine} session={pw.link?.session} />}
           {!showAttachments && !showManage && <MentionPalette canvas={canvasRef} />}
-          <MentionLinks canvas={canvasRef} libraryIds={libraryIds} />
+          <MentionLinks canvas={canvasRef} libraries={libraries} />
           {!showAttachments && !showManage && <NextUp canvas={canvasRef} />}
           {voiceOpen && cfg.features?.voice?.url && <VoiceOverlay url={cfg.features.voice.url} onClose={() => setVoiceOpen(false)} />}
           <div className="chat-controls" hidden={showManage}>
@@ -785,16 +948,40 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
               </div>
             </Popover>
             )}
-            {!showAttachments && <PWCodeEngine conversationId={activeId} />}
-            {activeId && !showAttachments && <SaveChatButton conversationId={activeId} />}
+            {!showAttachments && <OwnChat conversationId={activeId}><PWCodeEngine conversationId={activeId} /></OwnChat>}
+            <EngineMarks />
+            {activeId && !showAttachments && <OwnChat conversationId={activeId}><SaveChatButton conversationId={activeId} /></OwnChat>}
             <PanelToggle className="chat-panel-toggle" />
           </div>
           {/* Managing chats hides the controls above; the panel toggle stays. */}
           {showManage && <div className="chat-controls"><PanelToggle className="chat-panel-toggle" /></div>}
         </div>
         <SideViewHost />
+        <ChatImageViewer />
       </div>
     </ChatProvider>
+  )
+}
+
+/** What changes the open chat, for the one who may: another person's is
+ *  read, where chats are shared, and nothing else. */
+export function OwnChat({ conversationId, children }: { conversationId: string | null; children: React.ReactNode }) {
+  const { currentConversation, conversations } = useChat()
+  const c = currentConversation?.id === conversationId ? currentConversation : conversations.find(x => x.id === conversationId)
+  return c?.isOwner === false ? null : <>{children}</>
+}
+
+/** The library files the replies of a chat the Studio answers name, as links: in
+ *  the libraries it searches first. */
+function StudioCited({ conversationId, scope, children }: { conversationId: string; scope: Scope; children: React.ReactNode }) {
+  const { currentConversation, isStreaming } = useChat()
+  const open = currentConversation?.id === conversationId
+  return (
+    <CitedPaths key={conversationId} where={open ? { libraries: scope === 'all' ? [] : scope } : null} busy={isStreaming} messages={open ? currentConversation?.messages : undefined}>
+      {/* Until this chat is read, the thread holds the one open before it,
+          which is not drawn here (styles.css). */}
+      <div className="chat-own" data-opening={currentConversation && !open ? '' : undefined}>{children}</div>
+    </CitedPaths>
   )
 }
 

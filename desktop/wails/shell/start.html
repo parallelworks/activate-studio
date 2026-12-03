@@ -2,15 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <title>ACTIVATE Studio</title>
 <style>
   html, body { height: 100%; margin: 0; }
   body {
     display: flex; align-items: center; justify-content: center;
     font: 13px system-ui, -apple-system, "Segoe UI", sans-serif;
-    background: #f3f4f6; color: #4b5563;
+    background: #f8f8f6; color: #4b5563;
   }
-  @media (prefers-color-scheme: dark) { body { background: #111827; color: #9ca3af; } }
+  /* The Studio's grounds (web/index.html), so opening it changes no color.
+     This page is on the shell's origin and cannot read the theme chosen in
+     the Studio; it follows the device, as the Studio does until one is. */
+  @media (prefers-color-scheme: dark) { body { background: #1f1f1e; color: #a8a8a4; } }
   main { max-width: 520px; text-align: center; }
   .spin {
     width: 22px; height: 22px; margin: 0 auto 12px; border-radius: 50%;

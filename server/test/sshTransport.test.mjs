@@ -42,7 +42,7 @@ esac
 `)
 exe(path.join(macBin, 'env'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${envLog}\nexec ${realEnv} "$@"\n`)
 // A GUFI tool under a prefix, which prints the library path it was given.
-exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_LIBRARY_PATH"\n')
+exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_FALLBACK_LIBRARY_PATH"\n')
 process.env.PATH = `${path.join(dir, 'bin')}:${process.env.PATH}`
 
 const R = await import('../dist/remoteExec.js')
@@ -112,7 +112,7 @@ test('the loop starts through the login shell and runs argv as given', async () 
   const n = share('me@linux-box', 2222).length
   assert.deepEqual(argv.slice(0, 11 + n), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes', ...share('me@linux-box', 2222), '-p', '2222'])
   assert.equal(argv[11 + n], 'me@linux-box')
-  assert.match(argv[12 + n], /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.match(argv[12 + n], /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
   // A large output comes back whole: base64 wraps lines on Linux.
   const big = await R.remoteRun(site, '', ['head', '-c', '100000', '/dev/zero'])
   assert.equal(big.raw.length, 100000)
@@ -121,7 +121,7 @@ test('the loop starts through the login shell and runs argv as given', async () 
 })
 
 test('a cluster keeps its pw ssh bootstrap', () => {
-  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
 })
 
 test('on a macOS host the loop decodes with -D and starts GUFI tools with their library path', async () => {
@@ -129,8 +129,8 @@ test('on a macOS host the loop decodes with -D and starts GUFI tools with their 
   const tool = path.join(dir, 'gufi', 'bin', 'gufi_query')
   const r = await R.remoteRun(site, '', [tool, '-E', 'SELECT 1;'])
   assert.equal(r.code, 0, r.stderr)
-  assert.equal(r.stdout, path.join(dir, 'gufi', 'lib'))
-  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')} ${tool} -E SELECT 1;`)
+  assert.equal(r.stdout, `${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib`)
+  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_FALLBACK_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib ${tool} -E SELECT 1;`)
   // Other commands run as they are.
   const plain = await R.remoteRun(site, '', ['printf', 'x'])
   assert.equal(plain.stdout, 'x')

@@ -344,8 +344,17 @@ func TestMain_(t *testing.T) {
 // TestGUFIRoundTrip lists a folder's index with gufi_query, extracts the
 // list, loads the artifact into a spread tree and from there into the
 // index's permission shards, where an --external-copy walk finds the file
-// by its text.
+// by its text: in the Studio's own format and in GUFI's.
 func TestGUFIRoundTrip(t *testing.T) {
+	for _, c := range []struct{ prefix, extra, shard, pattern string }{
+		{extdb.LegacyPrefix, "", "studio_OR_%d_%d.db", `\.db$`},
+		{extdb.Prefix, "local", "ext_ur.db", "ext"},
+	} {
+		t.Run(c.prefix, func(t *testing.T) { gufiRoundTrip(t, c.prefix, c.extra, c.shard, c.pattern) })
+	}
+}
+
+func gufiRoundTrip(t *testing.T, prefix, extra, shardName, pattern string) {
 	bin := os.Getenv("STUDIO_GUFI_BIN")
 	if bin == "" {
 		bin = "/opt/gufi/bin"
@@ -369,26 +378,31 @@ func TestGUFIRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	art := filepath.Join(base, "art.db")
-	s, err := Run(context.Background(), newX(t), Options{List: bytes.NewReader(list), Total: -1, Delim: DefaultDelim, Source: Local{Root: src, Strip: top}, Strip: top, Out: art, Jobs: 2})
+	s, err := Run(context.Background(), newX(t), Options{List: bytes.NewReader(list), Total: -1, Delim: DefaultDelim, Source: Local{Root: src, Strip: top}, Strip: top, Out: art, Jobs: 2, ExtraInfo: extra, Prefix: prefix})
 	if err != nil || s.States["text"] != 2 {
 		t.Fatalf("%+v %v", s, err)
 	}
 	// Into a spread tree, and from it into the index's permission shards.
 	spread := filepath.Join(base, "spread")
 	var out, errb bytes.Buffer
-	if rc := Main([]string{"spread", "--spread", spread, "--fsid", "local", art}, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), `"files":2`) {
+	if rc := Main([]string{"spread", "--prefix", prefix, "--spread", spread, "--fsid", "local", art}, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), `"files":2`) {
 		t.Fatalf("spread %d: %s %s", rc, out.String(), errb.String())
 	}
 	out.Reset()
-	if rc := Main([]string{"shards", "--spread", spread, "--fsid", "local", "--index", top}, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), `"files":2`) {
+	if rc := Main([]string{"shards", "--prefix", prefix, "--spread", spread, "--fsid", "local", "--index", top}, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), `"files":2`) {
 		t.Fatalf("shards %d: %s %s", rc, out.String(), errb.String())
 	}
-	shard := filepath.Join(top, extdb.ShardName(extdb.Prefix, extdb.ReadOther, int64(os.Getuid()), int64(os.Getgid())))
+	// The files are the folder owner's, readable by others: the Studio's
+	// own format names that studio_OR_<uid>_<gid>.db, and GUFI's ext_ur.db.
+	if strings.Contains(shardName, "%d") {
+		shardName = fmt.Sprintf(shardName, os.Getuid(), os.Getgid())
+	}
+	shard := filepath.Join(top, shardName)
 	if _, err := os.Stat(shard); err != nil {
 		t.Fatalf("no shard %s: %v", shard, err)
 	}
 	got, err := exec.Command(filepath.Join(bin, "gufi_query"), "-I", "CREATE TABLE c (n TEXT);",
-		"--external-copy", `\.db$`, "INSERT INTO c SELECT e.name FROM extdb.ext_bm25 b JOIN vrpentries e ON CAST(b.inode AS INT64) = e.inode AND CAST(b.mtime AS INT64) = e.mtime WHERE ext_bm25 MATCH 'zanzibar';",
+		"--external-copy", pattern, "INSERT INTO c SELECT e.name FROM extdb.ext_bm25 b JOIN vrpentries e ON CAST(b.inode AS INT64) = e.inode AND CAST(b.mtime AS INT64) = e.mtime WHERE ext_bm25 MATCH 'zanzibar';",
 		"-E", "SELECT n FROM c;", top).Output()
 	if err != nil || strings.TrimSpace(string(got)) != "a.md" {
 		t.Fatalf("walk found %q %v", got, err)

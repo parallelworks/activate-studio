@@ -1,4 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type AccountRowId, accountsHref } from '../accounts'
+import { announceChange } from '../components/accessShared'
 import {
   type BadgeVariant, Button, Callout, EmptyState, ExternalLink, Field, Input, Loader, SegmentedControl, Select, StatusDot, Switch,
 } from '@parallelworks/ui'
@@ -10,6 +12,7 @@ import { KINDS } from '../components/LibrariesSection'
 import { LibraryImport } from '../components/LibraryImport'
 import { LocalLibraryForm } from '../components/LocalLibraryForm'
 import { MainFolderDepth } from '../components/IndexDepth'
+import { type EndpointSummary, isAnthropicUrl, withProtocol } from '../components/accessShared'
 import { FolderPicker, IndexBuildProgress, json, post, errText, useIndexBuild, type IndexJob, type SetupStatus } from '../components/PrimaryFolder'
 import { SshLibraryForm } from '../components/SshLibraryForm'
 import { useTransfersReady } from '../components/TransfersReady'
@@ -38,9 +41,11 @@ const STEPS = ['Welcome', 'Your Studio', 'Appearance', 'AI features', 'Sidebar',
 const STEP = { welcome: 0, studio: 1, appearance: 2, ai: 3, sidebar: 4, folder: 5, libraries: 6, done: 7 }
 
 /** Switches for the sidebar's pages, saved as the sections setting. With
- *  AI features off, Chat and Agents are not offered: they cannot show. */
-export function SidebarSwitches({ value, platform, aiEnabled = true, onChange }: {
+ *  AI features off, Assistant and Agents are not offered: they cannot show. */
+export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, disabled }: {
   value: string[] | undefined
+  /** Read only: the person may not change the Studio's pages. */
+  disabled?: boolean
   platform: boolean
   aiEnabled?: boolean
   onChange: (sections: string[]) => void
@@ -59,7 +64,7 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange }:
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px 16px' }}>
       {SECTION_SWITCHES.filter(s => aiEnabled || !AI_SECTIONS.includes(s.id)).map(s => (
         <label key={s.id} className="key-persist" style={{ margin: 0, color: 'var(--pw-text)' }}>
-          <Switch checked={shown.includes(s.id)} onCheckedChange={v => toggle(s.id, v)} aria-label={s.label} />
+          <Switch checked={shown.includes(s.id)} disabled={disabled} onCheckedChange={v => toggle(s.id, v)} aria-label={s.label} />
           <span>
             {s.label}
             {(s.id === 'workflows' || s.id === 'code') && !platform && <span className="muted"> (needs ACTIVATE)</span>}
@@ -71,7 +76,7 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange }:
 }
 
 /** The model key as /api/me/model-key reports it. */
-interface KeyStatus { mode: 'stored' | 'session' | 'none'; last4?: string; baseUrl?: string | null; single?: boolean }
+interface KeyStatus { mode: 'stored' | 'session' | 'none'; last4?: string; baseUrl?: string | null; single?: boolean; endpoint?: EndpointSummary | null }
 interface KeyTest {
   ok: boolean; status: string; models: number; gatewayHost?: string; message?: string | null; ids?: string[]
   /** The URL that answered 404; the message then says what to do. */
@@ -132,12 +137,20 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
   const [busy, setBusy] = useState<'switch' | 'test' | 'save' | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+  // Anthropic's Messages API or OpenAI's chat completions: as stored for the
+  // stored endpoint, else Anthropic for Anthropic's own API, until chosen.
+  const [anthropicChosen, setAnthropicChosen] = useState<boolean | null>(null)
 
   // An empty key field keeps the stored key for the same endpoint, and
   // otherwise means the endpoint takes none.
-  const keep = !key.trim() && !!me && me.mode !== 'none' && sameUrl(me.baseUrl, baseUrl)
+  const storedHere = !!me && me.mode !== 'none' && sameUrl(me.baseUrl, baseUrl)
+  const keep = !key.trim() && storedHere
   const sent = key.trim() || (keep ? '' : NO_KEY)
-  const fields = JSON.stringify([baseUrl.trim(), sent])
+  const storedAnthropic = storedHere && me?.endpoint?.protocol === 'anthropic'
+  const anthropic = anthropicChosen ?? (storedHere ? storedAnthropic : isAnthropicUrl(baseUrl))
+  // Left out, the stored endpoint keeps its options; a new one has none.
+  const endpoint = anthropic === storedAnthropic ? undefined : withProtocol(storedHere ? me?.endpoint : null, anthropic ? 'anthropic' : 'openai')
+  const fields = JSON.stringify([baseUrl.trim(), sent, anthropic])
   const result = test?.fields === fields ? test.result : null
   const problem = result ? keyTestProblem(result, baseUrl) : null
   const ids = result && !problem ? result.ids ?? [] : []
@@ -150,7 +163,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
     setBusy('test'); setError(''); setSaved('')
     try {
       // Tool calling is checked with the model chosen here, once there is one.
-      const r = await post<KeyTest>('/api/me/model-key/test', { key: sent, baseUrl: baseUrl.trim(), ...(model ? { model } : {}) })
+      const r = await post<KeyTest>('/api/me/model-key/test', { key: sent, baseUrl: baseUrl.trim(), ...(endpoint ? { endpoint } : {}), ...(model ? { model } : {}) })
       setTest({ fields, result: r })
       setModel(m => (r.ids?.includes(m) ? m : r.ids?.[0] ?? ''))
     } catch (e) { setError(errText(e)) } finally { setBusy(null) }
@@ -158,12 +171,12 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
   const save = async () => {
     setBusy('save'); setError('')
     try {
-      const status = keep ? me! : await post<KeyStatus>('/api/me/model-key', { key: sent, baseUrl: baseUrl.trim(), persist: true })
+      const status = keep && !endpoint ? me! : await post<KeyStatus>('/api/me/model-key', { key: sent, baseUrl: baseUrl.trim(), persist: true, ...(endpoint ? { endpoint } : {}) })
       // The default for label suggestions and the grounded model, and the
       // chat's own remembered pick.
       await saveSettings({ ragDefaultModel: model })
       try { localStorage.setItem('aiChat.model', JSON.stringify(model)) } catch { /* the chat picks the first model */ }
-      window.dispatchEvent(new CustomEvent('ade:model-access-changed'))
+      announceChange()
       const host = hostOf(baseUrl.trim())
       setKey(''); setTest(null)
       setSaved(`Saved. The Studio uses ${model} through ${host}.`)
@@ -181,11 +194,11 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
       </p>
       <label className="key-persist" style={{ margin: 0, color: 'var(--pw-text)' }}>
         <Switch checked={enabled} disabled={busy === 'switch'} onCheckedChange={v => void toggle(v)} aria-label="AI features" onLabel="On" offLabel="Off" />
-        <span>Chat, Agents, and other features that call a model</span>
+        <span>Assistant, Agents, and other features that call a model</span>
       </label>
       {!enabled && (
         <p className="muted" style={{ margin: 0 }}>
-          Off: Chat and Agents leave the sidebar and nothing is sent to a model. Search, the library, query and statistics work as before.
+          Off: Assistant and Agents leave the sidebar and nothing is sent to a model. Search, the library, query and statistics work as before.
           AI features can be turned back on at any time in Settings, General, AI features.
         </p>
       )}
@@ -193,7 +206,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
         <>
           <p className="muted" style={{ margin: 0 }}>
             An OpenAI-compatible endpoint: a site AI portal, a provider, a gateway, or a model server such as vLLM or Ollama.
-            The key is stored on this computer, encrypted. A portal that wants other headers, or does not list its models, is
+            For Anthropic, use <code>https://api.anthropic.com/v1</code>. The key is stored on this computer, encrypted. A portal that wants other headers, or does not list its models, is
             set up under OpenAI-compatible endpoint, Advanced, in {access}.
           </p>
           <p className="muted" style={{ margin: 0 }}>
@@ -202,7 +215,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
           </p>
           {connected && !saved && (
             <Callout tone="success">
-              {`Connected: ${connectedText(connected)}. Chat can use them now; set up an endpoint below only to use it instead.`}
+              {`Connected: ${connectedText(connected)}. Assistant can use them now; set up an endpoint below only to use it instead.`}
             </Callout>
           )}
           {me && me.mode !== 'none' && me.baseUrl && !saved && (
@@ -218,6 +231,10 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
             <Input label="API key" type="password" autoComplete="off" placeholder={keep ? 'the saved key' : 'empty if the endpoint needs none'} value={key}
               onChange={e => { setKey(e.target.value); setSaved('') }} />
           </div>
+          <label className="key-persist" style={{ margin: 0 }}>
+            <Switch checked={anthropic} aria-label="Anthropic Messages API" onCheckedChange={v => { setAnthropicChosen(v); setSaved('') }} />
+            <span>Anthropic Messages API, for Anthropic or a proxy that speaks its API: prompts are cached and the model's thinking is kept</span>
+          </label>
           <div style={row}>
             <Button variant="secondary" loading={busy === 'test'} disabled={!baseUrl.trim() || busy !== null} onClick={() => void runTest()}>Test</Button>
           </div>
@@ -405,9 +422,9 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
     window.dispatchEvent(new Event('ade:setup-closed'))
     onClose(folderChanged)
   }
-  const openAccess = async () => {
+  const openAccess = async (row?: AccountRowId) => {
     await finish()
-    location.hash = '#view=settings:accounts'
+    location.hash = accountsHref(row)
   }
   const openTransfers = async () => {
     await finish()
@@ -528,8 +545,8 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
             <p className="muted" style={{ margin: 0 }}>Pages to show in the sidebar. Settings and Help always show.</p>
             <SidebarSwitches value={cfg.sections} platform={!!cfg.platform} aiEnabled={aiOn} onChange={changeSections} />
             <p className="muted" style={{ margin: 0 }}>
-              Workflows and Code need ACTIVATE: until you sign in under <a href="#view=settings:accounts" onClick={e => { e.preventDefault(); void openAccess() }}>Settings, Accounts</a>,
-              they say so and point there. For workflow
+              Workflows and Code need ACTIVATE. Until you sign in under <a href={accountsHref('activate')} onClick={e => { e.preventDefault(); void openAccess('activate') }}>Settings, Accounts</a>,
+              Code is not shown, and Workflows says so and points there. For workflow
               YAML files of your own, without ACTIVATE, use <ExternalLink href={MERIDIAN_URL}>Meridian</ExternalLink>, the
               open-source workflow engine.
             </p>
@@ -605,7 +622,7 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
                 <p className="muted" style={{ margin: 0 }}>{KINDS[kind].description}</p>
                 {kind === 'local' && <LocalLibraryForm browse compact onAdded={lib => libraryAdded({ id: lib.id, label: lib.label })} />}
                 {kind === 'ssh' && <SshLibraryForm compact onAdded={libraryAdded} />}
-                {kind === 'pw' && <SshLibraryForm compact transport="pw" onAdded={libraryAdded} onOpenAccess={() => void openAccess()} />}
+                {kind === 'pw' && <SshLibraryForm compact transport="pw" onAdded={libraryAdded} onOpenAccess={() => void openAccess('activate')} />}
               </>
             )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -645,7 +662,7 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
             </ul>
             {aiOn && !endpoint && !connected && (
               <p className="muted" style={{ margin: 0 }}>
-                Chat needs a model: sign in with ACTIVATE, or add an OpenAI-compatible endpoint, in <a href="#view=settings:accounts" onClick={e => { e.preventDefault(); void openAccess() }}>Settings, Accounts</a>.
+                Assistant needs a model: sign in with ACTIVATE, or add an OpenAI-compatible endpoint, in <a href="#view=settings:accounts" onClick={e => { e.preventDefault(); void openAccess() }}>Settings, Accounts</a>.
               </p>
             )}
           </>

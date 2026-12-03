@@ -71,12 +71,13 @@ func (m *Module) buildRequest(w who, transport string, b *jsonv.Object) (*buildR
 			return nil, err
 		}
 		r.owner = owner
-		cluster := str(field(b, "cluster"))
-		if !clusterRe.MatchString(cluster) {
+		cluster, ok := clusterSite(str(field(b, "cluster")))
+		if !ok {
 			return nil, apierr.New(400, "system: the name of one of your running clusters")
 		}
-		r.host = probeHost{Site: cluster, Key: key, Name: cluster, Reached: cluster,
-			Advice: func(msg string) string { return pwAdvice(msg, cluster) }}
+		name := remote.ShortName(cluster)
+		r.host = probeHost{Site: cluster, Key: key, Name: name, Reached: name,
+			Advice: m.pwAdviceFor(cluster, key)}
 		r.conn = buildConn{SSHOptions: []string{}, Site: cluster}
 	}
 	src, err := remotePath(field(b, "sourceRoot"), "source folder")
@@ -121,10 +122,8 @@ func defaultIndexDir(home, source string) string {
 
 // probeBuild is the check before a build, step by step.
 func (m *Module) probeBuild(ctx context.Context, h probeHost, spec buildSpec) *probe {
-	dest := h.Name
 	p := &probe{}
 	run := m.runner(ctx, h)
-	add := func(s step) { p.Steps = append(p.Steps, s) }
 	done := func() *probe { p.OK = allOK(p.Steps); return p }
 	c := m.connectStep(h, run, &p.Steps)
 	if c == nil {
@@ -135,6 +134,26 @@ func (m *Module) probeBuild(ctx context.Context, h probeHost, spec buildSpec) *p
 		p.OS = &c.OS
 		return done()
 	}
+	m.probeFoldersInto(p, h, run, c, spec, g)
+	return done()
+}
+
+// probeFolders is the rest of the check before a build, where the session
+// and GUFI are known: the folder, where its index goes and what reads its
+// files there.
+func (m *Module) probeFolders(ctx context.Context, h probeHost, spec buildSpec, g gufiFound) *probe {
+	p := &probe{}
+	run := m.runner(ctx, h)
+	if c := m.connectStep(h, run, &p.Steps); c != nil {
+		m.probeFoldersInto(p, h, run, c, spec, g)
+	}
+	p.OK = allOK(p.Steps)
+	return p
+}
+
+func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected, spec buildSpec, g gufiFound) {
+	dest := h.Name
+	add := func(s step) { p.Steps = append(p.Steps, s) }
 	source := *c.expand(&spec.SourceRoot)
 	indexDir := ""
 	if e := c.expand(spec.IndexRoot); e != nil {
@@ -145,7 +164,7 @@ func (m *Module) probeBuild(ctx context.Context, h probeHost, spec buildSpec) *p
 	if !strings.HasPrefix(source, "/") || !strings.HasPrefix(indexDir, "/") {
 		add(step{Name: "source", Detail: fmt.Sprintf("The home folder of the login on %s could not be read, so ~ cannot be resolved; give absolute paths.", dest)})
 		p.OS = &c.OS
-		return done()
+		return
 	}
 	kv := keyValues(run([]string{"sh", "-c", buildCheck, "_", source, indexDir}, 0).Stdout)
 	create := []string{}
@@ -241,11 +260,17 @@ func (m *Module) probeBuild(ctx context.Context, h probeHost, spec buildSpec) *p
 		}
 		add(step{Name: "extract", OK: true, Detail: fmt.Sprintf("Text is extracted there by the Studio's own reader, %s, so search covers what the files say. %s",
 			how, m.meaningThere(plat, kv["embeds"], model))})
+		switch v := m.embedVersion(plat); {
+		case v == "":
+			p.EmbedWhy = ptr(m.meaningThere(plat, kv["embeds"], model))
+		case !fieldsHave(kv["embeds"], v):
+			p.EmbedMB = ptr(m.embedMegabytes(plat))
+		}
 	} else if plat != "" {
-		add(step{Name: "extract", OK: true, Warn: true, Detail: fmt.Sprintf("This installation of the Studio has no helper for %s (%s, which server-go/scripts/build_remote.sh builds), so the index has names and metadata only.",
+		add(step{Name: "extract", OK: true, Warn: true, Short: "Names only: no reader for that system", Detail: fmt.Sprintf("This installation of the Studio has no helper for %s (%s, which server-go/scripts/build_remote.sh builds), so the index has names and metadata only.",
 			dest, plat)})
 	} else {
-		add(step{Name: "extract", OK: true, Warn: true, Detail: fmt.Sprintf("The Studio has no reader for %s (%s; it has them for Linux x86_64 and aarch64, and macOS arm64), so the index has names and metadata only.",
+		add(step{Name: "extract", OK: true, Warn: true, Short: "Names only: no reader for that system", Detail: fmt.Sprintf("The Studio has no reader for %s (%s; it has them for Linux x86_64 and aarch64, and macOS arm64), so the index has names and metadata only.",
 			dest, or(strings.TrimSpace(kv["platform"]), "an unknown system"))})
 	}
 	p.OS = &c.OS
@@ -255,7 +280,6 @@ func (m *Module) probeBuild(ctx context.Context, h probeHost, spec buildSpec) *p
 	}
 	p.SourceRoot, p.IndexDir, p.Create = &source, &indexDir, create
 	p.Model, p.Platform = model, platform
-	return done()
 }
 
 func fieldsHave(list, v string) bool {
@@ -293,7 +317,7 @@ var absAny = regexp.MustCompile(`^/[^\x00-\x1f\x7f]*$`)
 // startRemote writes the build to the remote system and starts it there,
 // at its depth; what the embedding needs and the system does not have is
 // sent while the build runs.
-func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries.RemoteBuild, create bool) error {
+func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries.RemoteBuild, create bool, ext extRequest) error {
 	depth := b.Depth
 	level := libraries.MeaningArgs(libraries.MeaningOfDepth(depth), m.Settings.MeaningSpeed("kb"))
 	text := libraries.TextArgs(depth)
@@ -303,21 +327,23 @@ func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries
 	// sent since, or by an earlier version, is taken as it is.
 	platform, tools, version := "", "", ""
 	sendTools, send := false, false
-	if reads {
-		r, err := m.Pool.Run(ctx, site, key, []string{"sh", "-c", embedProbe}, 60*time.Second)
-		out := ""
-		if err == nil {
-			out = r.Stdout
+	out := ""
+	if probe, err := m.Pool.Run(ctx, site, key, []string{"sh", "-c", embedProbe}, 60*time.Second); err == nil {
+		out = probe.Stdout
+	}
+	kv := keyValues(out)
+	platform = helperPlatform(kv["platform"])
+	if tools = m.toolsVersion(platform); tools != "" {
+		sendTools = !fieldsHave(kv["tools"], tools)
+		if !reads && sendTools {
+			// A build with no text pass uses a helper that is there (to
+			// leave out the Studio's own files), and none is sent for it.
+			tools, sendTools = "", false
 		}
-		kv := keyValues(out)
-		platform = helperPlatform(kv["platform"])
-		if tools = m.toolsVersion(platform); tools != "" {
-			sendTools = !fieldsHave(kv["tools"], tools)
-			if embeds {
-				if v := m.embedVersion(platform); v != "" {
-					version = v
-					send = !fieldsHave(kv["embeds"], v)
-				}
+		if embeds {
+			if v := m.embedVersion(platform); v != "" {
+				version = v
+				send = !fieldsHave(kv["embeds"], v)
 			}
 		}
 	}
@@ -337,7 +363,7 @@ func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries
 	threads := strconv.Itoa(m.Pool.Threads(ctx, site, key))
 	r, err := m.Pool.Run(ctx, site, key, []string{"bash", "-c", buildStart, "_", b.ID, buildRun, when(sendTools, tools), when(onnx && send, version),
 		b.GufiBin, b.SourceRoot, b.IndexDir, threads, tools, deref(b.Model), createArg, strings.Join(level, " "),
-		strings.Join(text, " "), version, flag(reads), flag(embedding), depth}, 60*time.Second)
+		strings.Join(text, " "), version, flag(reads), flag(embedding), depth, ext.args()[0], ext.args()[1], ext.args()[2]}, 60*time.Second)
 	if err != nil {
 		return err
 	}
@@ -396,6 +422,9 @@ type addOpts struct {
 	IDBase, Label string
 	Space         *libraries.SpaceInfo
 	Shared        *libraries.SharedInfo
+	// found is what the check of the folder found; nil for a build asked
+	// for without it, whose folder is checked once it is there.
+	found *spaceFound
 }
 
 // addBuildFor is addBuild for a host already chosen.
@@ -412,7 +441,7 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	}
 	defs := m.load(r.owner)
 	for _, d := range defs {
-		if d.Build != nil && d.Transport == transport && d.Site == r.conn.Site && intOf(d.Port) == r.conn.Port && d.Build.IndexDir == *p.IndexDir {
+		if d.Build != nil && d.Transport == transport && sameSite(d.Site, r.conn.Site) && intOf(d.Port) == r.conn.Port && d.Build.IndexDir == *p.IndexDir {
 			return nil, 0, apierr.New(409, "This index folder is already used by %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}
@@ -454,7 +483,7 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 			creating = true
 		}
 	}
-	if err := m.startRemote(ctx, r.host.Site, r.host.Key, build, creating); err != nil {
+	if err := m.startRemote(ctx, r.host.Site, r.host.Key, build, creating, m.extFor(nil)); err != nil {
 		return nil, 0, err
 	}
 	resource := r.conn.Site
@@ -464,6 +493,13 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	d := libraries.UserDef{ID: id, Label: label(field(b, "label"), fallback), Transport: transport, Existing: ptr(false), Site: r.conn.Site,
 		Destination: r.conn.Destination, OS: nonEmpty(p.OS), GufiVersion: p.GufiVersion, Resource: resource, SourceDir: build.SourceRoot,
 		State: "building", Build: build, Space: o.Space, Shared: o.Shared}
+	if o.Shared == nil {
+		f := o.found
+		if f == nil {
+			f = m.foundAt(ctx, r.host, build.SourceRoot, nil)
+		}
+		f.keep(&d)
+	}
 	if r.conn.Port != 0 {
 		d.Port = ptr(r.conn.Port)
 	}
@@ -499,9 +535,16 @@ func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libr
 			build.Model = &md
 		}
 	}
-	build.ID, build.StartedAt, build.Depth, build.Progress = newBuildID(d.ID), isoNow(), m.Settings.Depth(settingsKey(owner, d.ID)), preparing()
-	if err := m.startRemote(ctx, site, key, &build, false); err != nil {
+	build.ID, build.StartedAt, build.Depth, build.Progress, build.Convert = newBuildID(d.ID), isoNow(), m.Settings.Depth(settingsKey(owner, d.ID)), preparing(), false
+	if err := m.startRemote(ctx, site, key, &build, false, m.extFor(d)); err != nil {
 		return nil, err
+	}
+	// Who can write in the folder is read again: a chmod there turns the
+	// Library's writes on or off.
+	var found *spaceFound
+	if d.Shared == nil {
+		found = m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, spaceRoot(d), m.writeShares(owner, d.ID))
+		m.lookAgain(owner, d.ID)
 	}
 	state := "building"
 	if deref(d.IndexRoot) != "" {
@@ -509,6 +552,9 @@ func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libr
 	}
 	next := m.update(owner, d.ID, func(x *libraries.UserDef) {
 		x.State, x.Error, x.Build = state, nil, &build
+		if found != nil {
+			found.keep(x)
+		}
 	})
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
@@ -527,6 +573,9 @@ func madeDepth(depth string, m *jsonv.Object) bool {
 func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus) bool {
 	b := *d.Build
 	b.Progress = nil
+	// A conversion (Write now) ends as the build it followed.
+	convert := b.Convert
+	b.Convert = false
 	mf := st.Manifest
 	index, isIndex := isStr(get(mf, "index"))
 	if !(st.State == "finished" && st.Exit != nil && *st.Exit == 0 && mf != nil && isIndex && absAny.MatchString(index)) {
@@ -542,6 +591,16 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 			msg = "the build wrote no index summary"
 		}
 		m.update(owner, d.ID, func(x *libraries.UserDef) {
+			if convert {
+				// The index there is as it was: the library stays ready in
+				// its format, and Feature previews says why.
+				x.State, x.Build = "ready", &b
+				if x.Ext == nil {
+					x.Ext = &libraries.RemoteExt{Format: "studio"}
+				}
+				x.Ext.Why = msg
+				return
+			}
 			x.State = "failed"
 			if deref(x.IndexRoot) != "" {
 				x.State = "ready"
@@ -568,6 +627,7 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		x.BuiltAt, x.Directories, x.Files = &builtAt, &dirs, &files
 		x.FullText, x.Vectors = ptr(get(mf, "fullText") == true), ptr(vectorsMade(mf))
 		x.Gaps = buildGaps(mf)
+		x.Ext = extOf(mf, x.Ext, b.IndexDir)
 		x.Build = &b
 		if b.Depth != "" && madeDepth(b.Depth, mf) {
 			x.BuiltDepth = ptr(b.Depth)

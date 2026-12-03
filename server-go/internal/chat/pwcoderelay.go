@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -18,6 +19,10 @@ import (
 
 // relayClient is the relay to the viewer's sessions on machine, as them.
 func (m *Module) relayClient(r *http.Request, machine string) (*pwcode.RelayClient, error) {
+	// The listing is this computer's then, and nothing relays to it.
+	if f := m.A.Providers.LocalCode; f != nil && f(r) {
+		return nil, pwErr(409, "The Studio is not connected to an ACTIVATE platform.")
+	}
 	if m.pf == nil || m.pf.Origin() == "" {
 		return nil, pwErr(409, "This Studio is not connected to an ACTIVATE platform, which carries messages to sessions on other machines.")
 	}
@@ -47,13 +52,19 @@ func (m *Module) relayTarget(r *http.Request, link *conversations.PWCodeLink) (*
 }
 
 // relayConfirm is what the person is asked before a chat drives a session
-// on another machine: where it runs, and that it stays there.
-func relayConfirm(machine, workspace, status, liveHost string, signIn bool) string {
+// on another machine: where it runs, that it stays there, and its tools
+// (studio: pw code there has this Studio's).
+func relayConfirm(machine, workspace, status, liveHost string, signIn, studio bool) string {
 	where := machine
 	if workspace != "" {
 		where += ", in " + shortWorkspace(workspace)
 	}
-	s := "This session runs on " + where + ", and stays there: this chat sends your messages, answers and Stop to it through ACTIVATE, as you, and its commands run on " + machine + ". It keeps its own tools, not the Studio's library tools."
+	s := "This session runs on " + where + ", and stays there: this chat sends your messages, answers and Stop to it through ACTIVATE, as you, and its commands run on " + machine + ". "
+	if studio {
+		s += "pw code there has this Studio's tools; a session that opened before they were added may lack them."
+	} else {
+		s += "It keeps its own tools, not the Studio's library tools."
+	}
 	switch status {
 	case "running":
 		s += " It is working on a reply now; the chat follows from your next message."
@@ -73,9 +84,14 @@ func relayConfirm(machine, workspace, status, liveHost string, signIn bool) stri
 	return s
 }
 
-// relayNote is what a relayed chat's opening note adds.
-func relayNote(machine string) string {
-	return " It keeps running on " + machine + ", where its commands run: this chat reaches it through ACTIVATE, and it has its own tools, not the Studio's library tools."
+// relayNote is what a relayed chat's opening note adds; studio is as for
+// relayConfirm.
+func relayNote(machine string, studio bool) string {
+	s := " It keeps running on " + machine + ", where its commands run: this chat reaches it through ACTIVATE, and "
+	if studio {
+		return s + "pw code there has this Studio's tools."
+	}
+	return s + "it has its own tools, not the Studio's library tools."
 }
 
 // relayMachine is a relayed link's machine as the person knows it, or nil
@@ -88,24 +104,27 @@ func relayMachine(l *conversations.PWCodeLink) any {
 }
 
 // askAnswer answers one of a question's parts, as pw code takes it
-// (serverapi.AskQuestionAnswer): the options picked by label, and what the
-// person typed.
+// (serverapi.AskQuestionAnswer): the options picked by label, what the
+// person typed, and their notes on a pick.
 type askAnswer struct {
 	Question string   `json:"question"`
 	Picked   []string `json:"picked"`
 	Text     string   `json:"text"`
+	Notes    string   `json:"notes"`
 }
 
 // askAnswerBody is the approval answer to an ask: the answers, in the
-// question's order, or chat to talk the questions through instead.
+// question's order, or chat to talk the questions through instead. Of
+// several questions some may be left blank, as pw code takes them.
 func askAnswerBody(in []askAnswer, chat bool) (*jsonv.Object, error) {
 	if chat {
 		return jsonv.NewObject("chat", true), nil
 	}
 	if len(in) == 0 || len(in) > 20 {
-		return nil, pwErr(400, "Answer each question, or choose to talk them through.")
+		return nil, pwErr(400, "Answer a question, or choose to talk them through.")
 	}
 	out := []any{}
+	answered := false
 	for _, a := range in {
 		picked := []any{}
 		for _, p := range a.Picked {
@@ -114,14 +133,58 @@ func askAnswerBody(in []askAnswer, chat bool) (*jsonv.Object, error) {
 			}
 		}
 		text := sliceRunes(strings.TrimSpace(a.Text), 4000)
-		if len(picked) == 0 && text == "" {
-			return nil, pwErr(400, "Answer each question, or choose to talk them through.")
-		}
+		answered = answered || len(picked) > 0 || text != ""
 		o := jsonv.NewObject("question", sliceRunes(a.Question, 2000), "picked", picked)
 		if text != "" {
 			o.Set("text", text)
 		}
+		// Notes go with a pick only.
+		if notes := sliceRunes(strings.TrimSpace(a.Notes), 4000); notes != "" && len(picked) > 0 {
+			o.Set("notes", notes)
+		}
 		out = append(out, o)
 	}
+	if !answered {
+		return nil, pwErr(400, "Answer a question, or choose to talk them through.")
+	}
 	return jsonv.NewObject("answers", out), nil
+}
+
+type relayStart struct {
+	link *conversations.PWCodeLink
+	err  error
+}
+
+// newRelaySession starts a session on old's machine and folder, in the mode
+// and on the model the old one had, and is the chat's link to it. The new
+// session has seen none of the chat (LastMessage is empty), so its first
+// message brings the conversation so far, and the Studio's instructions
+// where pw code there has the Studio's tools (has).
+func (m *Module) newRelaySession(ctx context.Context, t *pwTarget, old *conversations.PWCodeLink, has bool) relayStart {
+	mode := ""
+	if d, err := pwcode.GetSession(ctx, t.client, old.Session); err == nil {
+		mode = jsonv.String(jsonv.Path(d, "permissionMode"))
+	}
+	if mode == "" {
+		mode = "read-only"
+	}
+	req := jsonv.NewObject("workspace", old.Workspace, "permissionMode", mode)
+	if old.Model != "" {
+		req.Set("model", old.Model)
+	}
+	s, err := pwcode.CreateSession(ctx, t.client, req)
+	if err != nil {
+		return relayStart{err: pwErr(502, "ACTIVATE did not start a session on "+firstNonEmpty(old.MachineName, old.Machine)+": "+apiMessage(err))}
+	}
+	id := firstNonEmpty(jsonv.String(jsonv.Path(s, "id")), jsonv.String(jsonv.Path(s, "session", "id")))
+	if id == "" {
+		return relayStart{err: pwErr(502, "ACTIVATE started a session but did not say which.")}
+	}
+	link := *old
+	link.Session, link.LastMessage, link.CreatedAt = id, "", m.Conv.Now()
+	link.URL = firstNonEmpty(jsonv.String(jsonv.Path(s, "url")), jsonv.String(jsonv.Path(s, "remoteUrl")))
+	link.Model = firstNonEmpty(jsonv.String(jsonv.Path(s, "model")), old.Model)
+	link.ModelNote, link.ModelFrom, link.ToolsError = "", "", ""
+	link.HasTools, link.Untold = has, has
+	return relayStart{link: &link}
 }

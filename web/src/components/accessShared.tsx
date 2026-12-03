@@ -1,3 +1,4 @@
+import { accessChannel } from '../viewerCache'
 import { Button, Callout, type CalloutTone, CopyButton, ExternalLink, Loader, type SelectItem } from '@parallelworks/ui'
 
 /**
@@ -13,7 +14,7 @@ import { Button, Callout, type CalloutTone, CopyButton, ExternalLink, Loader, ty
  * says where models come from.
  */
 
-export type Source = 'endpoint' | 'key' | 'signin' | 'shared' | 'env' | 'cli' | 'sidecar' | 'admin-endpoint' | 'none'
+export type Source = 'endpoint' | 'key' | 'signin' | 'shared' | 'env' | 'cli' | 'sidecar' | 'admin-endpoint' | 'env-endpoint' | 'none'
 export type CliSource = 'env' | 'chosen' | 'path' | 'common' | 'none'
 export interface SourceInfo { source: Source; host: string | null; context: string | null; baseUrl?: string | null; last4?: string | null; kind?: string | null }
 export interface CliContext { name: string; server: string; organization: string | null; kind: 'sign-in' | 'api-key' | 'token' | null; expiresAt: string | null; expired: boolean; current: boolean; renewError: string | null }
@@ -32,11 +33,15 @@ export interface AccessStatus {
   /** Each person can sign in with ACTIVATE (a Studio several people use,
    *  keeping personal credentials). */
   signInOffered?: boolean
+  /** Why the person's kept ACTIVATE sign-in stopped working, or null. */
+  signInStopped?: string | null
   cli: {
     available: boolean; version: string | null
     /** Where the Studio found the CLI, and how. */
     path: string | null; source: CliSource; chosenPath: string | null; commonDirs: string[]
     contexts: CliContext[]; chosen: string | null; active: string | null; used: string | null; gatewayFromEnv: boolean; envKey: boolean
+    /** OPENAI_API_KEY in the environment is a model endpoint's key, not ACTIVATE's. */
+    envModelKey?: boolean
     /** Stop using the pw CLI: the Studio reads none of the computer's ACTIVATE credentials. */
     stopped?: boolean
   } | null
@@ -44,15 +49,22 @@ export interface AccessStatus {
 }
 /** The header an endpoint takes its key in. */
 export type EndpointAuth = 'bearer' | 'api-key' | 'x-api-key' | 'none'
+/** The API an endpoint speaks: OpenAI's chat completions, or Anthropic's
+ *  Messages API, which caches prompts and returns thinking. */
+export type EndpointProtocol = 'openai' | 'anthropic'
 /** A stored endpoint's options as the server reports them: header names,
- *  never their values. */
-export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string }
+ *  never their values. protocol is absent from a server that predates it. */
+export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string; protocol?: EndpointProtocol }
 export interface KeyStatus {
   authEnabled?: boolean; single?: boolean; verified: boolean; mode: 'stored' | 'session' | 'none'
   last4?: string; addedAt?: string; sessionExpiresAt?: string; kind?: string; credExpiresAt?: string | null; credExpired?: boolean
   baseUrl?: string | null; gatewayHost?: string; endpoint?: EndpointSummary | null
   shared?: { active: boolean; last4?: string; sharedBy?: string; sharedAt?: string; credExpired?: boolean; mine?: boolean }
   sharingAllowed?: boolean
+  /** The person's ACTIVATE key alone, kept apart from their endpoint (the
+   *  fields above describe the key chat uses: the endpoint, else this key).
+   *  Absent where Node keeps the keys, which hold one or the other. */
+  activate?: Omit<KeyStatus, 'activate' | 'verified' | 'shared' | 'sharingAllowed'> & { verified?: boolean }
 }
 export interface Health { status: string; models: number; gatewayHost?: string; message?: string | null; platformAccess?: boolean | null; unlockUrl?: string | null }
 /** Whether chat can use tools with the model a test used. */
@@ -75,12 +87,33 @@ export const PRESETS: { value: string; label: string; url: string }[] = [
   { value: 'lmstudio', label: 'LM Studio on this computer', url: 'http://127.0.0.1:1234/v1' },
   { value: 'vllm', label: 'vLLM on this computer', url: 'http://127.0.0.1:8000/v1' },
   { value: 'openai', label: 'OpenAI API (API key)', url: 'https://api.openai.com/v1' },
+  { value: 'anthropic', label: 'Anthropic API (API key)', url: 'https://api.anthropic.com/v1' },
   { value: 'github', label: 'GitHub Models (token with models:read)', url: 'https://models.github.ai/inference' },
   { value: 'other', label: 'Other, such as a site AI portal', url: '' },
 ]
 /** A server on this computer takes no key; anything else needs one. */
 export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
 export const presetOf = (url: string | null | undefined) => PRESETS.find(p => p.url && p.url === String(url ?? '').replace(/\/+$/, ''))?.value ?? 'other'
+/** Anthropic's own API, which a new endpoint's protocol follows until it is
+ *  chosen. */
+export const isAnthropicUrl = (url: string | null | undefined) => {
+  try { return /(^|\.)anthropic\.com$/i.test(new URL(String(url ?? '').trim()).hostname) } catch { return false }
+}
+/** The key header that goes with a change of protocol: Anthropic takes the
+ *  key in x-api-key. A header chosen for a portal stays. */
+export const authFor = (auth: EndpointAuth, protocol: EndpointProtocol): EndpointAuth =>
+  protocol === 'anthropic' && auth === 'bearer' ? 'x-api-key' : protocol === 'openai' && auth === 'x-api-key' ? 'bearer' : auth
+/** An endpoint's options with its protocol changed and the rest as stored:
+ *  a stored header sent by name alone keeps its value. */
+export function withProtocol(stored: EndpointSummary | null | undefined, protocol: EndpointProtocol) {
+  return {
+    auth: authFor(stored?.auth ?? 'bearer', protocol),
+    headers: (stored?.headers ?? []).map(name => ({ name })),
+    models: stored?.models ?? [],
+    query: stored?.query ?? '',
+    ...(protocol === 'anthropic' ? { protocol } : {}),
+  }
+}
 
 export const AUTH_ITEMS: SelectItem<EndpointAuth>[] = [
   { value: 'bearer', label: 'Authorization: Bearer <key>' },
@@ -155,6 +188,8 @@ export const errText = (e: unknown) => String((e as Error)?.message ?? e)
  *  app's configuration (whether the Workflows page shows) is read again. */
 export function announceChange(): void {
   window.dispatchEvent(new CustomEvent('ade:model-access-changed'))
+  // Other tabs of the Studio hear of it too (viewerCache.ts).
+  try { accessChannel()?.postMessage('changed') } catch { /* no channel: this tab only */ }
 }
 
 /** One source in words, for the banner. */
@@ -168,6 +203,7 @@ export function describeSource(s: SourceInfo, single: boolean): string {
     case 'shared': return `the key${s.last4 ? ` ending ${s.last4}` : ''} shared with everyone here${at}`
     case 'env': return `${single ? 'PW_API_KEY in the Studio\'s environment' : 'the deployment credential'}${at}`
     case 'sidecar': return 'the model served beside this Studio'
+    case 'env-endpoint': return `the model endpoint in the Studio's environment${s.baseUrl ? ` (${s.baseUrl})` : at}`
     case 'admin-endpoint': return `the endpoint the administrator set${s.baseUrl ? ` (${s.baseUrl})` : at}`
     default: return 'none'
   }

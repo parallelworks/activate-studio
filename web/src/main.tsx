@@ -7,9 +7,11 @@ import { useRunFile } from './runFile'
 import App from './App'
 import { rememberHashChanges, restoreLastHash } from './lastLocation'
 import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
-import { keepShellInPlace, settleAfterKeyboard } from './shellScroll'
+import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
 import { installClipboardFallback } from './clipboard'
 import { installDownloadNotices } from './downloadNotice'
+import { guardApiLinks } from './libraryDownload'
+import { guardDrops } from './dropGuard'
 import { registerShellWorker } from './shellWorker'
 // Geist Sans and Geist Mono, the platform's typefaces, from the shared package.
 import '@parallelworks/ui/fonts.css'
@@ -23,9 +25,13 @@ import './styles.css'
 
 keepShellInPlace()
 settleAfterKeyboard()
+// The app keeps to what is visible above an on-screen keyboard.
+fitToVisualViewport()
 installClipboardFallback()
 // A notice for each file the page saves (an exported conversation, a CSV).
 installDownloadNotices()
+// A link to the Studio's API never takes the app's window to it.
+guardApiLinks()
 // The app shell on the device, so the next open starts without waiting on
 // the network (web/shell/sw.js).
 registerShellWorker()
@@ -41,9 +47,7 @@ applyRememberedNavWidth()
 const loadWorkflowEngine = () =>
   import('@parallelworks/workflow-parser').then(m => m.createWorkflowEngine())
 
-// A file dropped where no drop zone took it would otherwise replace the page:
-// a browser, or the desktop window, opens what it is given.
-for (const type of ['dragover', 'drop']) window.addEventListener(type, e => e.preventDefault())
+guardDrops()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
