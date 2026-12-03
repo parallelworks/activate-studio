@@ -88,7 +88,7 @@ const removeOthers = "On a Studio with sign-in, the deployment's libraries are r
 // libraries on a Studio with sign-in, "" for an administrator (the
 // registry refuses the main library and those STUDIO_LIBRARIES names).
 func (s *Service) removeWhy(r *http.Request) string {
-	if ok, _ := mainlib.Request(s.a, r); !ok {
+	if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
 		return removeOthers
 	}
 	return ""
