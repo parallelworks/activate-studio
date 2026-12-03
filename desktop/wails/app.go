@@ -48,6 +48,10 @@ type Config struct {
 	TestDir    string
 	TestFolder string // chooseFolder's answer
 	TestSearch string // "words:file name": a search the page runs and must find
+	// TestVCRuntime: the DLLs the Windows Visual C++ check looks for in the
+	// self test, "default" for its own list; empty, it does not run
+	// (vcruntime_windows.go).
+	TestVCRuntime string
 	// FocusGuard: hold the window's focus handling while a dialog is open
 	// (Windows; see focusguard_windows.go).
 	FocusGuard bool

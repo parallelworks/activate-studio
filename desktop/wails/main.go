@@ -193,7 +193,9 @@ func loadConfig() (Config, error) {
 		TestDir:    os.Getenv("STUDIO_SHELL_TEST_DIR"),
 		TestFolder: os.Getenv("STUDIO_SHELL_TEST_FOLDER"),
 		TestSearch: os.Getenv("STUDIO_SHELL_TEST_SEARCH"),
-		FocusGuard: true,
+		// Windows: deploy/windows/test_install.ps1.
+		TestVCRuntime: os.Getenv("STUDIO_SHELL_TEST_VCRUNTIME"),
+		FocusGuard:    true,
 	}
 	// Wails' asset origin: WebKitGTK uses a wails:// scheme, WebView2
 	// intercepts http://wails.localhost.
