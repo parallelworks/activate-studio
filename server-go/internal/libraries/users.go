@@ -112,14 +112,23 @@ type ExtFound struct {
 	Vectors bool  `json:"vectors"`
 	Words   int64 `json:"words"`
 	Gvec    int64 `json:"gvec"`
+	// Partial: a walk of the whole index ran past the connection test's
+	// limit, so these are from its top levels alone, and the whole index is
+	// being counted in the background. Until that count replaces them, the
+	// index is read both ways (Library.ExtCounting) and is never taken to
+	// have no text or vectors.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // TextOnly: its text is in the external databases alone; no folder has a
-// words table.
-func (f *ExtFound) TextOnly() bool { return f != nil && f.Text && f.Words == 0 }
+// words table. Never so from a sample.
+func (f *ExtFound) TextOnly() bool { return f != nil && !f.Partial && f.Text && f.Words == 0 }
 
 // VectorsOnly: its vectors likewise, with no gvec in any folder.
-func (f *ExtFound) VectorsOnly() bool { return f != nil && f.Vectors && f.Gvec == 0 }
+func (f *ExtFound) VectorsOnly() bool { return f != nil && !f.Partial && f.Vectors && f.Gvec == 0 }
+
+// Counting: the whole index is still being counted (Partial).
+func (f *ExtFound) Counting() bool { return f != nil && f.Partial }
 
 // RemoteExt is a library built on another system in GUFI's common external
 // database schema: its shards beside each db.db of its index there, and its

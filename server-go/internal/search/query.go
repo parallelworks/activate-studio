@@ -75,6 +75,12 @@ func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) 
 		case l.Caps.ExtText && l.Caps.FullText:
 			// Text in its shards and the Studio's words in some folders.
 			p.ExtMixed, p.External = true, *ext
+		case l.ExtCounting && !l.Caps.FullText:
+			// Still being counted, with no text in its top levels: read as
+			// mixed, the shards in every folder and the words where a
+			// folder has them. (With words alone at the top, it is read as
+			// the Studio's until the count says otherwise.)
+			p.ExtMixed, p.External = true, *ext
 		}
 	}
 	if l.Remote() {

@@ -127,6 +127,8 @@ interface Row {
   /** What the index has: its full-text tables, and vectors for search by meaning. */
   fullText: boolean
   meaning: boolean
+  /** It is still being counted, so what it has is not known yet. */
+  counting?: boolean
   /** For a library the Studio builds: its depth, which can be changed here,
    *  and when a change applies: at the sync, in the background, for one
    *  built here; at the next Rebuild for one built on a remote system. */
@@ -194,6 +196,10 @@ const transferHash = (id: string) => `#view=transfers?transfer=${encodeURICompon
 /** Why a library the deployment set has no Remove, and where it is removed. */
 const PINNED_NOTE = 'Named in the server\'s STUDIO_LIBRARIES setting; remove it there and restart the Studio.'
 const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`
+/** An index connected as it is that is still being counted (its connection
+ *  test ran past its minute): searched both ways until the count is in. */
+const COUNTING = 'counting the whole index'
+const HOLDS_COUNTING = 'Being counted; searched by words and meaning meanwhile'
 const counts = (dirs: number | null, files: number | null) =>
   dirs != null ? `${many(dirs, 'folder', 'folders')}, ${many(files ?? 0, 'file', 'files')}` : null
 
@@ -696,18 +702,18 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     }
     if (l.transport === 'ssh') {
       const dest = where
-      const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
       const notes: ReactNode[] = [l.error].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: dest, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
+          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: meaningIn(caps),
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
@@ -717,17 +723,17 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       continue
     }
     if (l.existing) {
-      const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
       const notes: ReactNode[] = [l.error].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
+          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: meaningIn(caps),
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
@@ -852,7 +858,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                               }, d.applies === 'sync' ? `${r.name}: ${depthLabel(v)}. It is applied in the background now.`
                                 : same ? `${r.name}: ${depthLabel(v)}, the depth its index has.` : undefined)
                             }} />
-                        : <AsBuilt fullText={r.fullText} meaning={r.meaning} />}
+                        : <AsBuilt fullText={r.fullText} meaning={r.meaning} counting={r.counting} />}
                     </dd>
                   </div>
                 </dl>
@@ -978,6 +984,7 @@ function EndpointInput({ label, value, listed, disabled, onSave }: { label: stri
 }
 
 /** What an index connected as it is has, in the depth's words. */
-function AsBuilt({ fullText, meaning }: { fullText: boolean; meaning: boolean }) {
+function AsBuilt({ fullText, meaning, counting }: { fullText: boolean; meaning: boolean; counting?: boolean }) {
+  if (counting) return <span>Being counted</span>
   return <span>{meaning ? 'Text and meaning' : fullText ? 'Text' : 'Names'} <span className="muted">as built</span></span>
 }
