@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,6 +98,16 @@ type PassOptions struct {
 	// there. false ends the pass, having read and written nothing
 	// (ErrCalledOff).
 	Wait func() bool
+	// PreviousVectors: a sync's folders may hold the previous index's
+	// gchunks, gvec and gvecmodel (WordsOptions.KeepVectors). A file whose
+	// kept passages all have their hash, which the text phase clears where
+	// it replaces the words they were cut from (ForgetPassages), takes
+	// them rather than be read and cut again. Where the kept tables are
+	// what a pass wrote, and a pass for the passages there are now would
+	// define and fill gvec alike (passages.update), the changed passages
+	// and vectors are updated in place; elsewhere they are written whole,
+	// and a folder with no passages loses them, as a fresh write has none.
+	PreviousVectors bool
 }
 
 // ErrCalledOff is a pass that Wait ended before it began.
@@ -110,6 +121,8 @@ type PassResult struct {
 	First   string `json:"firstError"`
 	Pending int    `json:"-"`
 	Tables  int    `json:"-"`
+	// Updated counts the folders updated in place.
+	Updated int `json:"-"`
 }
 
 func prefixOK(name string, suffixes []string) bool {
@@ -607,9 +620,8 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	// Each directory's words are read and cut into passages, several at a
 	// time, while the backend is chosen; then their gchunks are written.
 	type chunked struct {
-		hasVec bool
-		hs     []string // each written gchunks row's hash; cid is its index + 1
-		err    error
+		written
+		err error
 	}
 	results := make([]chunked, len(dbs))
 	// model is set, or stop, before ready is closed.
@@ -630,7 +642,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 				p, err := readPassages(f, o)
 				<-ready
 				if err == nil && !stop {
-					results[i].hasVec, results[i].hs, err = p.write(model)
+					results[i].written, err = p.write(model, o.PreviousVectors)
 				}
 				p.close()
 				results[i].err = err
@@ -680,14 +692,35 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	if err != nil {
 		return PassResult{}, err
 	}
-	nChunks := 0
+	nChunks, updated, updatedVectors := 0, 0, 0
 	var withChunks []string
 	vectors := map[string]int{}
+	// updates holds the vector lines of each folder updated in place whose
+	// vectors changed; one whose vectors did not is not written at all.
+	updates := map[string][]string{}
 	var pending []pend
 	queued := map[string]bool{}
 	for i, r := range results {
 		nChunks += len(r.hs)
-		if len(r.hs) > 0 || r.hasVec {
+		switch {
+		case r.inPlace:
+			updated++
+			// A passage embedded in this pass gets the vector a fresh
+			// write would read from the cache, the same text or not.
+			redo := slices.Clone(r.redo)
+			for j, h := range r.hs {
+				if !known[h] && !slices.Contains(r.redo, int64(j+1)) {
+					redo = append(redo, int64(j+1))
+				}
+			}
+			slices.Sort(redo)
+			if len(redo) > 0 || r.old > len(r.hs) {
+				withChunks = append(withChunks, dbs[i])
+				vectors[dbs[i]] = len(r.hs)
+				updates[dbs[i]] = vectorUpdates(redo, r.hs, r.old)
+				updatedVectors += len(redo) + max(0, r.old-len(r.hs))
+			}
+		case len(r.hs) > 0 || r.hasVec:
 			withChunks = append(withChunks, dbs[i])
 			vectors[dbs[i]] = len(r.hs)
 		}
@@ -941,20 +974,31 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	// Each directory's vector table from the cache, 25 directories per
 	// gufi_sqlite3 process.
 	cacheDB := sqlStr(cachePath)
-	dirLines := func(dbfile string) []string {
-		return []string{
-			fmt.Sprintf("ATTACH %s AS d;", sqlStr(dbfile)),
-			"PRAGMA d.synchronous=OFF;",
-			"BEGIN;",
+	wrap := func(dbfile string, body ...string) []string {
+		return append(append([]string{fmt.Sprintf("ATTACH %s AS d;", sqlStr(dbfile)), "PRAGMA d.synchronous=OFF;", "BEGIN;"}, body...), "COMMIT;", "DETACH d;")
+	}
+	wholeLines := func(dbfile string) []string {
+		lines := wrap(dbfile,
 			"DROP TABLE IF EXISTS d.gvec;",
-			fmt.Sprintf("CREATE VIRTUAL TABLE d.gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384], chunk_size=%d);", vec0ChunkSize(vectors[dbfile])),
+			"CREATE VIRTUAL TABLE d.gvec USING "+gvecUsing(vectors[dbfile])+";",
 			"INSERT INTO d.gvec(cid, fp384) SELECT g.cid, e.v FROM d.gchunks g JOIN c.emb e ON e.h = g.h;",
 			"DROP TABLE IF EXISTS d.gvecmodel;",
 			"CREATE TABLE d.gvecmodel (model TEXT);",
 			fmt.Sprintf("INSERT INTO d.gvecmodel VALUES (%s);", sqlStr(bc.model)),
-			"COMMIT;",
-			"DETACH d;",
+		)
+		if !o.PreviousVectors {
+			return lines
 		}
+		// A sync's own tree drops the vectors it kept in a transaction of
+		// their own: SQLite journals a page freed and reused within one
+		// transaction, and the new vectors take the old ones' pages.
+		return slices.Insert(lines, 2, "DROP TABLE IF EXISTS d.gvec;", "DROP TABLE IF EXISTS d.gvecmodel;")
+	}
+	dirLines := func(dbfile string) []string {
+		if u := updates[dbfile]; u != nil {
+			return wrap(dbfile, u...)
+		}
+		return wholeLines(dbfile)
 	}
 	var groups [][]string
 	for i := 0; i < len(withChunks); i += 25 {
@@ -978,8 +1022,19 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			if ok, _ := sqlite3(strings.Join(lines, "\n")); !ok && ctx.Err() == nil {
 				for _, f := range g {
 					one := append([]string{lines[0]}, dirLines(f)...)
-					if ok1, err1 := sqlite3(strings.Join(one, "\n")); !ok1 {
+					ok1, err1 := sqlite3(strings.Join(one, "\n"))
+					if !ok1 && updates[f] != nil && ctx.Err() == nil {
+						ok1, err1 = sqlite3(strings.Join(append([]string{lines[0]}, wholeLines(f)...), "\n"))
+					}
+					if !ok1 {
 						addErr(fmt.Sprintf("%s: %s", f, err1))
+						// Its passages were written, and its old vectors
+						// may still be there: kept by a sync, or the live
+						// index's, where a change of the meaning depth
+						// writes. None of them may stay.
+						if err := dropVectorsOf(f); err != nil {
+							addErr(fmt.Sprintf("%s: %v", f, err))
+						}
 					}
 				}
 			}
@@ -1011,7 +1066,10 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		fmt.Fprintln(o.Err, "embed error:", e)
 	}
 	fmt.Fprintf(o.Out, "embedded: %d new chunks with %s, %d directory tables written, %d errors\n", nPending, bc.model, len(withChunks), len(errs))
-	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks)}
+	if o.PreviousVectors {
+		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
+	}
+	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated}
 	if len(errs) > 0 {
 		res.First = headRunes(errs[0], 300)
 	}
@@ -1127,7 +1185,8 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, hs []string, err e
 	if err != nil {
 		return false, nil, err
 	}
-	return p.write(model)
+	w, err := p.write(model, false)
+	return w.hasVec, w.hs, err
 }
 
 // passages is one directory's passages, read from its words before the
@@ -1136,6 +1195,8 @@ type passages struct {
 	db     *sql.DB
 	hasVec bool
 	rows   []chunkRow // h unset
+	// prev is the gchunks rows a sync's folder kept.
+	prev []prevRow
 }
 
 func (p passages) close() {
@@ -1157,23 +1218,24 @@ func readPassages(file string, o PassOptions) (passages, error) {
 	}
 	var one int
 	p.hasVec = db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gvec'").Scan(&one) == nil
-	rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
-	if qerr == nil {
-		for rows.Next() {
-			var tinode, fname, wordf sql.NullString
-			if err := rows.Scan(&tinode, &fname, &wordf); err != nil {
-				continue
-			}
-			if !EmbedsFile(fname.String, o.DocumentsOnly) {
-				continue
-			}
-			for seq, c := range Chunk(indexText(wordf.String), o.MaxChunks) {
-				if pytext.Strip(c) != "" {
-					p.rows = append(p.rows, chunkRow{tinode: tinode.String, fname: fname.String, seq: seq, text: c})
+	if o.PreviousVectors {
+		p.prev = readPrevious(db)
+	}
+	if !p.cutKept(o) {
+		rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
+		if qerr == nil {
+			for rows.Next() {
+				var tinode, fname, wordf sql.NullString
+				if err := rows.Scan(&tinode, &fname, &wordf); err != nil {
+					continue
 				}
+				if !EmbedsFile(fname.String, o.DocumentsOnly) {
+					continue
+				}
+				p.cut(tinode.String, fname.String, wordf.String, o.MaxChunks)
 			}
+			rows.Close()
 		}
-		rows.Close()
 	}
 	// Passages are numbered in file-name order, the order a full write
 	// inserts words rows in, so a sync that kept some rows (and so put the
@@ -1182,29 +1244,134 @@ func readPassages(file string, o PassOptions) (passages, error) {
 	return p, nil
 }
 
-// write keys the passages by model and writes them as gchunks.
-func (p passages) write(model string) (hasVec bool, hs []string, err error) {
+func (p *passages) cut(tinode, fname, text string, limit int) {
+	for seq, c := range Chunk(indexText(text), limit) {
+		if pytext.Strip(c) != "" {
+			p.rows = append(p.rows, chunkRow{tinode: tinode, fname: fname, seq: seq, text: c})
+		}
+	}
+}
+
+// cutKept reads the words of a folder that kept passages (p.prev) as
+// readPassages does, but a file takes its kept passages, those past
+// MaxChunks left out, where they all have their hash and its words row's
+// inode, and reach MaxChunks: Chunk cut them from its text then, and the
+// first MaxChunks of a longer cut are a cut of MaxChunks. Only the other
+// files are read and cut; their text is most of the folder's bytes.
+// false: p is unchanged, and its words are to be read whole.
+func (p *passages) cutKept(o PassOptions) bool {
+	type kept struct {
+		tinode  string
+		rows    []chunkRow
+		ok      bool
+		reached bool
+	}
+	byName := map[string]*kept{}
+	for _, r := range p.prev {
+		k := byName[r.fname.String]
+		if k == nil {
+			k = &kept{tinode: r.tinode.String, ok: true}
+			byName[r.fname.String] = k
+		}
+		if !r.tinode.Valid || !r.fname.Valid || !r.seq.Valid || !r.ctext.Valid || !r.h.Valid || r.tinode.String != k.tinode {
+			k.ok = false
+		}
+		seq := int(r.seq.Int64)
+		if seq < o.MaxChunks {
+			k.rows = append(k.rows, chunkRow{tinode: r.tinode.String, fname: r.fname.String, seq: seq, text: r.ctext.String})
+		}
+		k.reached = k.reached || seq >= o.MaxChunks-1
+	}
+	if len(byName) == 0 {
+		return false
+	}
+	// words_content is the words fts5 table's own: a scan of words reads
+	// every column.
+	q, err := p.db.Query("SELECT id, c0, c1 FROM words_content")
+	if err != nil {
+		return false
+	}
+	type row struct {
+		id            int64
+		tinode, fname string
+	}
+	var rows []row
+	for q.Next() {
+		var r row
+		var tinode, fname sql.NullString
+		if q.Scan(&r.id, &tinode, &fname) != nil {
+			q.Close()
+			return false
+		}
+		if EmbedsFile(fname.String, o.DocumentsOnly) {
+			r.tinode, r.fname = tinode.String, fname.String
+			rows = append(rows, r)
+		}
+	}
+	q.Close()
+	if q.Err() != nil {
+		return false
+	}
+	for _, r := range rows {
+		if k := byName[r.fname]; k != nil && k.ok && k.reached && k.tinode == r.tinode {
+			p.rows = append(p.rows, k.rows...)
+			continue
+		}
+		var text sql.NullString
+		if p.db.QueryRow("SELECT c2 FROM words_content WHERE id = ?", r.id).Scan(&text) != nil {
+			p.rows = nil
+			return false
+		}
+		p.cut(r.tinode, r.fname, text.String, o.MaxChunks)
+	}
+	return true
+}
+
+// written is what write did to a folder: hs is each gchunks row's hash
+// (cid is its index + 1); inPlace, its rows were updated where they stand,
+// redo the cids whose hash changed or that are new, old how many it had.
+type written struct {
+	hasVec  bool
+	hs      []string
+	inPlace bool
+	redo    []int64
+	old     int
+}
+
+// write keys the passages by model and writes them as gchunks; with
+// previous, in place where update can (PassOptions.PreviousVectors).
+func (p passages) write(model string, previous bool) (written, error) {
 	db := p.db
+	if previous && len(p.rows) == 0 {
+		return written{}, dropAll(db)
+	}
+	if previous && p.hasVec {
+		hs, redo, old, ok, err := p.update(model)
+		if err != nil || ok {
+			return written{hasVec: true, hs: hs, inPlace: ok, redo: redo, old: old}, err
+		}
+	}
+	var hs []string
 	if _, err := db.Exec("DROP TABLE IF EXISTS gchunks"); err != nil {
-		return false, nil, err
+		return written{}, err
 	}
 	// The vector table is rebuilt from gchunks, so a folder that has one
 	// keeps the table even with no passages left.
 	if len(p.rows) == 0 && !p.hasVec {
-		return false, nil, nil
+		return written{}, nil
 	}
-	if _, err := db.Exec("CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)"); err != nil {
-		return false, nil, err
+	if _, err := db.Exec(gchunksTable); err != nil {
+		return written{}, err
 	}
 	if len(p.rows) > 0 {
 		tx, err := db.Begin()
 		if err != nil {
-			return false, nil, err
+			return written{}, err
 		}
 		st, err := tx.Prepare("INSERT INTO gchunks (cid, tinode, fname, seq, ctext, h) VALUES (?, ?, ?, ?, ?, ?)")
 		if err != nil {
 			tx.Rollback()
-			return false, nil, err
+			return written{}, err
 		}
 		for j, c := range p.rows {
 			h := ChunkHash(model, c.text)
@@ -1212,15 +1379,31 @@ func (p passages) write(model string) (hasVec bool, hs []string, err error) {
 			if _, err := st.Exec(j+1, c.tinode, c.fname, c.seq, c.text, h); err != nil {
 				st.Close()
 				tx.Rollback()
-				return false, nil, err
+				return written{}, err
 			}
 		}
 		st.Close()
 		if err := tx.Commit(); err != nil {
-			return false, nil, err
+			return written{}, err
 		}
 	}
-	return p.hasVec, hs, nil
+	return written{hasVec: p.hasVec, hs: hs}, nil
+}
+
+// dropVectorsOf removes file's vector tables.
+func dropVectorsOf(file string) error {
+	db, err := openDB(file, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return DropVectors(ctx, c)
 }
 
 // MarshalReport is the --report file's contents.

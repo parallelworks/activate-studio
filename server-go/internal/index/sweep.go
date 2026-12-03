@@ -21,8 +21,25 @@ import (
 
 // ---- the background sync ----
 
+// pruneStarted, where a test sets it, runs as a sweep's prune of the
+// whole caches starts.
+var pruneStarted func()
+
+// pruneAllEvery is how often a sync prunes the whole caches and not just
+// its folders': for temporary files an hour old, and previews of files no
+// sync covers (a folder left out of the index).
+const pruneAllEvery = time.Hour
+
+// pruneCaches prunes the extract, preview and model caches of the folder
+// rel, and of every folder below it where deep.
+func (ix *Indexer) pruneCaches(rel string, deep bool) {
+	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep)
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+}
+
 // pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind string) {
+func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
 		entries, err := os.ReadDir(dir)
@@ -36,7 +53,9 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 				childRel = rel + "/" + e.Name()
 			}
 			if e.IsDir() {
-				walk(abs, childRel)
+				if deep {
+					walk(abs, childRel)
+				}
 				continue
 			}
 			keep := false
@@ -65,7 +84,7 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 			}
 		}
 	}
-	walk(cacheRoot, "")
+	walk(filepath.Join(cacheRoot, rel), rel)
 }
 
 // scanKbDirs is each folder's latest change, and the folders denied.
@@ -351,6 +370,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	sort.Strings(changed)
+	synced := slices.Clone(changed)
 	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) }), scan)
 	changed = changed[:0]
 	for _, st := range steps {
@@ -377,13 +397,46 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	} else if depth != nil {
 		label = "Applying the new index depth: " + depth.Label
 	}
-	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) error {
+	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
 		}
-		ix.pruneCache(ix.P.ExtractCache, ".txt")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json")
+		// A file removed changes its folder, so the caches of the folders
+		// changed and gone hold every entry of a file gone. The whole
+		// caches are pruned hourly beside the folders, which never write
+		// what a prune removes: entries whose file is gone, and temporary
+		// files an hour old. The job ends once they are pruned.
+		if rootChanged {
+			ix.pruneCaches("", false)
+		}
+		for _, rel := range append(synced, removed...) {
+			ix.pruneCaches(rel, false)
+		}
+		pruned := make(chan error, 1)
+		ix.mu.Lock()
+		all := time.Since(ix.prunedAll) >= pruneAllEvery
+		if all {
+			ix.prunedAll = time.Now()
+		}
+		ix.mu.Unlock()
+		if !all {
+			pruned <- nil
+		} else {
+			go func() {
+				pruned <- safeErr(func() error {
+					if pruneStarted != nil {
+						pruneStarted()
+					}
+					ix.pruneCaches("", true)
+					return nil
+				})
+			}()
+		}
+		defer func() {
+			if perr := <-pruned; err == nil {
+				err = perr
+			}
+		}()
 		var todo []string
 		if rootChanged {
 			todo = append(todo, "")

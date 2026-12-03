@@ -129,6 +129,8 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// prunedAll is when a sync last pruned the whole caches.
+	prunedAll time.Time
 
 	changeMu sync.Mutex
 	onChange []func(rel string)

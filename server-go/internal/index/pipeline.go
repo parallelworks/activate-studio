@@ -791,6 +791,11 @@ type textScope struct {
 	noRecurse            bool
 	// previous is the live index a sync's tree replaces (WordsOptions).
 	previous string
+	// keepVectors: the meaning phase updates the vectors kept from
+	// previous in place (WordsOptions.KeepVectors).
+	keepVectors bool
+	// ahead are previous's clones started after names (startClones).
+	ahead *clonesAhead
 }
 
 // text writes the words tables (enrich.py's write step) over an index
@@ -826,7 +831,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, Jobs: c.threads,
+		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
@@ -842,6 +847,16 @@ func (c *jobCtx) text(o textScope) error {
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// startClones starts the text phase's clones of previous, the live index
+// that index replaces, while the documents pass runs; nil where that phase
+// writes no words.
+func (c *jobCtx) startClones(index, previous string, noRecurse bool) *clonesAhead {
+	if c.settings.Depth == DepthNames {
+		return nil
+	}
+	return startClonesAhead(index, previous, noRecurse, c.threads)
 }
 
 // holdForTests holds a job at the start of its text phase while the file
@@ -879,6 +894,15 @@ type meaningScope struct {
 	index     string
 	noRecurse bool
 	prune     bool
+	// previous: the text phase kept the previous index's vector tables
+	// (textScope.keepVectors), which the embedder updates in place.
+	previous bool
+}
+
+// meaningRuns reports whether o's meaning phase will run.
+func (c *jobCtx) meaningRuns(o meaningScope) bool {
+	_, skip, err := c.meaningTool(o)
+	return skip == "" && err == nil
 }
 
 // meaningTool is the embedder, `studio-server embed`, over o's index tree
@@ -908,6 +932,9 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	}
 	if o.prune {
 		args = append(args, "--prune")
+	}
+	if o.previous {
+		args = append(args, "--previous-vectors")
 	}
 	return tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)}, "", nil
 }
@@ -967,6 +994,13 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 	ph := c.phase("meaning")
 	t, skip, err := c.meaningTool(o)
 	if skip != "" {
+		// The text phase kept vectors for a phase that now does not run:
+		// none of them may stay beside the new passages' words.
+		if o.previous {
+			if err := dropVectorTables(o.index, o.noRecurse); err != nil {
+				return err
+			}
+		}
 		ph.skip(skip)
 		return nil
 	}
@@ -1055,13 +1089,17 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err != nil {
 		return err
 	}
+	previous := filepath.Join(ix.P.GufiIndex, cleaned)
+	clones := c.startClones(built, previous, false)
+	defer clones.discard()
 	ms := meaningScope{index: built}
+	ms.previous = c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
 	defer early.release()
 	if err := c.documents(scope{subdir: cleaned}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned)}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
 	if err := c.meaning(ms, early); err != nil {
@@ -1101,13 +1139,17 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err != nil {
 		return err
 	}
+	previous := filepath.Join(ix.P.GufiIndex, rel)
+	clones := c.startClones(built, previous, true)
+	defer clones.discard()
 	ms := meaningScope{index: built, noRecurse: true}
+	ms.previous = c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
 	defer early.release()
 	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel)}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: previous, keepVectors: ms.previous, ahead: clones}); err != nil {
 		return err
 	}
 	if err := c.meaning(ms, early); err != nil {

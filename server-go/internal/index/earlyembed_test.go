@@ -45,14 +45,6 @@ func embedderFixture(t *testing.T) (f *fixture, started func() []int) {
 	}
 }
 
-func phaseStates(j IndexJob) string {
-	var s []string
-	for _, p := range j.Phases {
-		s = append(s, p.ID+":"+p.State)
-	}
-	return strings.Join(s, " ")
-}
-
 const allDone = "names:done documents:done text:done meaning:done"
 
 var passagesNote = regexp.MustCompile(`^[0-9,]+ passages, [0-9,]+ new$`)

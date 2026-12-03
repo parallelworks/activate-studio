@@ -613,3 +613,12 @@ func TestAnAdderStartsTheIndexJobForWhatTheyAdded(t *testing.T) {
 		t.Fatalf("a reader's index job: %d %v", code, body)
 	}
 }
+
+// phaseStates is a job's phases as id:state, in order.
+func phaseStates(j IndexJob) string {
+	var s []string
+	for _, p := range j.Phases {
+		s = append(s, p.ID+":"+p.State)
+	}
+	return strings.Join(s, " ")
+}
