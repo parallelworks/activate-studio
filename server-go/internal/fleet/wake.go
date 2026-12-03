@@ -37,11 +37,11 @@ func instructions(a *Agent) string {
 
 // folder is where the agent works: its library folder when the main
 // library can be written here and the person it acts for may change it
-// (on a Studio with sign-in, an administrator), else a folder of its own
+// (mainlib.MayChange), else a folder of its own
 // under the index, which is no library.
 func (f *Fleet) folder(a *Agent) (agentsmd.Folder, string, bool) {
 	root := f.A.Cfg.KBRoot
-	mayWrite, _ := mainlib.MayWrite(mainlib.User(f.A.Cfg.AuthEnabled(), actsAs(a)))
+	mayWrite, _ := mainlib.MayChange(mainlib.User(f.A.Cfg.AuthEnabled(), actsAs(a)), mainlib.RuleOf(f.A))
 	if kb.Default != nil && mayWrite {
 		if main, ok, err := kb.Default.Libs.Get(""); err == nil && ok && kb.RequireWritable(main) == nil {
 			ctx := context.Background()

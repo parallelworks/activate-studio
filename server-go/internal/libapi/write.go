@@ -114,7 +114,7 @@ func (s *Service) builtLibrary(r *http.Request) (string, string, error) {
 		// The deployment's libraries (the main one, pinned and added) are
 		// indexed as its administrators set them; a person sets their own.
 		if l.Primary || l.Pinned || s.Reg.AddedDef(id) != nil {
-			if ok, _ := mainlib.Request(s.a, r); !ok {
+			if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
 				return "", "", apierr.New(403, "%s", mainlib.Settings)
 			}
 		}

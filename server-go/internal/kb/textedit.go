@@ -200,6 +200,13 @@ func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if lib.Primary {
+		action := "edit"
+		if base == NoBase {
+			action = "new file"
+		}
+		m.changed(r, action, rel)
+	}
 	// Indexed as an upload is: the main library's by the pass the client
 	// asks for next, a person's own library by itself once changes settle.
 	out := O("path", rel, "version", TextVersion(b), "size", len(b), "indexed", false, "deferred", true)
