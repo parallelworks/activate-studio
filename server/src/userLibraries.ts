@@ -322,7 +322,7 @@ export async function remoteTree(root: string, rel: string): Promise<KbEntry[]> 
   // The folder's files and its subfolders: two gufi_query calls, side by
   // side, and nothing but gufi_query, so a host whose login runs only
   // gufi_query lists too. The SQL is fixed text and the path an argument.
-  // (The session loop sets DYLD_LIBRARY_PATH for a macOS host's tools.)
+  // (The session loop sets the library path for a macOS host's tools.)
   const q = gufiTool(t.gufiBin)
   const [filesRun, dirsRun] = await Promise.all([
     remoteGufi(t.site, t.key, [q, '-d', '\x1e', '-n', '1', '--min-level', '0', '--max-level', '0', '-E', 'SELECT name, type, size, mtime FROM vrpentries;', target], { source: 'library' }),

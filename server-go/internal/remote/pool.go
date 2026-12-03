@@ -56,7 +56,7 @@ var loop = strings.Join([]string{
 	"while IFS= read -r line; do",
 	`  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done`,
 	`  if [ "$os" = Darwin ]; then`,
-	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac`,
+	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac`,
 	"  fi",
 	`  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"`,
 	"  printf '%s o%s e%s\\n' \"$rc\" \"$(base64 <\"$t/o\" | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " \"$t/e\" | base64 | tr -d '\\n')\"",

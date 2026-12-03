@@ -64,6 +64,18 @@ func FormatNote(r *FormatRecord) *string {
 	return &s
 }
 
+// ReadsEntries is readsEntries: whether every library's index is known to
+// have GUFI 0.8.0's summary columns, so a walk may read its entries and
+// summary tables itself (gufi.WalkLimits.DirectEntries).
+func ReadsEntries(ls []Library) bool {
+	for _, l := range ls {
+		if l.Format == nil || (l.Format.Format != FormatCurrent && l.Format.Format != FormatEarlier) {
+			return false
+		}
+	}
+	return len(ls) > 0
+}
+
 var (
 	noDev    = regexp.MustCompile(`(?i)no such column:\s*dev\b`)
 	noRollup = regexp.MustCompile(`(?i)no such column:\s*(canrollup|isrolledup)\b`)

@@ -289,13 +289,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// commonOnly: its external databases are in GUFI's common schema
 	// alone, so the walk sends nothing for the Studio's earlier one.
 	commonOnly := func(l libraries.Library) bool { return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy }
-	limitsFor := func(words, vec, guarded, common bool) gufi.WalkLimits {
+	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
 			v = vecLimit
 		}
 		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, Guard: guarded && (words || vec), CommonOnly: common}
+			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -383,7 +383,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0])), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0]), members), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.

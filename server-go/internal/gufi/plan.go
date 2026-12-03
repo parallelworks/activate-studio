@@ -132,6 +132,9 @@ type Planner struct {
 	External string
 	// matches are the text conditions of the plan being made, for ExtText.
 	matches []string
+	// Direct: the index has summary.isrolledup (GUFI 0.8.0), so plans read
+	// a folder's files from walk_files, not vrpentries (see walkEntries).
+	Direct bool
 }
 
 func (p *Planner) now() int64 {
@@ -189,6 +192,19 @@ func aggPlan(schema, perDir, final string, columns []string, subtree string) Pla
 	}
 }
 
+// filesPlan is aggPlan for a plan whose -E reads files FROM vrpentries.
+func (p *Planner) filesPlan(schema, perDir, final string, columns []string, subtree string) Plan {
+	if !p.Direct {
+		return aggPlan(schema, perDir, final, columns, subtree)
+	}
+	plan := aggPlan(schema, strings.Replace(perDir, "FROM vrpentries", "FROM "+walkFiles+" vrpentries", 1), final, columns, subtree)
+	plan.Stages.I += " CREATE TEMP VIEW " + walkFiles + " AS " + planEntries + " LIMIT -1;"
+	return plan
+}
+
+// planEntries is walkEntries with every column a file plan reads.
+var planEntries = entriesView("name", "inode", "size", "mtime", "uid")
+
 const pathExpr = `rpath(sname, sroll)||'/'||vrpentries.name`
 
 // num formats a number as JavaScript's template literals do.
@@ -223,22 +239,22 @@ func (p *Planner) Canned(id string, c CannedParams) (Plan, error) {
 	files := []string{"path", "bytes", "modified"}
 	switch id {
 	case "largest":
-		return aggPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY size DESC LIMIT %s;", pathExpr, n),
+		return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY size DESC LIMIT %s;", pathExpr, n),
 			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY size DESC LIMIT %s;", n), files, c.Subtree), nil
 	case "newest":
-		return aggPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT %s;", pathExpr, n),
+		return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT %s;", pathExpr, n),
 			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT %s;", n), files, c.Subtree), nil
 	case "oldest":
-		return aggPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT %s;", pathExpr, n),
+		return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT %s;", pathExpr, n),
 			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime ASC LIMIT %s;", n), files, c.Subtree), nil
 	case "recent":
 		// The cutoff is computed here: GUFI's own strftime(format, seconds)
 		// takes the place of SQLite's.
 		cut := float64(p.now()) - c.Days*86400
-		return aggPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries WHERE mtime > %s ORDER BY mtime DESC LIMIT %s;", pathExpr, num(cut), n),
+		return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries WHERE mtime > %s ORDER BY mtime DESC LIMIT %s;", pathExpr, num(cut), n),
 			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT %s;", n), files, c.Subtree), nil
 	case "by_extension":
-		return aggPlan("(ext TEXT, cnt INT64, bytes INT64)",
+		return p.filesPlan("(ext TEXT, cnt INT64, bytes INT64)",
 			"INSERT INTO t SELECT lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END), count(*), sum(size) FROM vrpentries GROUP BY 1;",
 			fmt.Sprintf("SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT %s;", n), []string{"extension", "files", "bytes"}, c.Subtree), nil
 	case "big_directories":
@@ -689,7 +705,7 @@ func (p *Planner) builder(b BuilderPayload) (Plan, error) {
 		if b.Sort == "files" {
 			sort = "sum(cnt)"
 		}
-		return aggPlan("(k TEXT, cnt INT64, bytes INT64)", fmt.Sprintf("INSERT INTO t SELECT %s, count(*), sum(size) %s %s GROUP BY 1;", key, from, where),
+		return p.filesPlan("(k TEXT, cnt INT64, bytes INT64)", fmt.Sprintf("INSERT INTO t SELECT %s, count(*), sum(size) %s %s GROUP BY 1;", key, from, where),
 			fmt.Sprintf("SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY %s %s LIMIT %s;", sort, dir, limit), []string{col, "files", "bytes"}, b.Subtree), nil
 	}
 	if b.GroupBy == "directory" {
@@ -697,7 +713,7 @@ func (p *Planner) builder(b BuilderPayload) (Plan, error) {
 		if b.Sort == "files" {
 			sort = "cnt"
 		}
-		return aggPlan("(path TEXT, cnt INT64, bytes INT64)", fmt.Sprintf("INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) %s %s GROUP BY 1;", from, where),
+		return p.filesPlan("(path TEXT, cnt INT64, bytes INT64)", fmt.Sprintf("INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) %s %s GROUP BY 1;", from, where),
 			fmt.Sprintf("SELECT path, cnt, bytes FROM agg ORDER BY %s %s LIMIT %s;", sort, dir, limit), []string{"directory", "files", "bytes"}, b.Subtree), nil
 	}
 	sortCol := "size"
@@ -711,7 +727,7 @@ func (p *Planner) builder(b BuilderPayload) (Plan, error) {
 	if sortCol == "path" {
 		perDirSort = "1"
 	}
-	return aggPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime %s %s ORDER BY %s %s LIMIT %s;", pathExpr, from, where, perDirSort, dir, limit),
+	return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime %s %s ORDER BY %s %s LIMIT %s;", pathExpr, from, where, perDirSort, dir, limit),
 		fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY %s %s LIMIT %s;", sortCol, dir, limit), []string{"path", "bytes", "modified"}, b.Subtree), nil
 }
 

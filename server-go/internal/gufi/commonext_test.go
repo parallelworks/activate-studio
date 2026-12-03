@@ -129,7 +129,7 @@ func TestCommonExternalWalk(t *testing.T) {
 	vecs := []QueryVector{{Pattern: "%all-MiniLM-L6-v2", Hex: floatsHex(384)}}
 	stages := OnePassStages("zanzibar", lim, []string{root}, vecs, nil)
 	runner := NewRunner(local, nil, RunnerOptions{Concurrency: 2, Threads: 2})
-	out, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: append(append([]string{"-n", "2", "-d", Delim, "-a", "1", "--no-print-sql-on-err"}, stages...), root)})
+	out, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: append(append([]string{"-n", "2", "-d", Delim, "--no-print-sql-on-err"}, stages...), root)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +147,11 @@ func TestCommonExternalWalk(t *testing.T) {
 	}
 	if len(meaning) != 1 || meaning[0].Name != file[2] || meaning[0].R > 1e-6 {
 		t.Errorf("by meaning want %s alone at distance 0, got %+v", file[2], meaning)
+	}
+	lim.DirectEntries = true
+	direct, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: append(append([]string{"-n", "2", "-d", Delim}, OnePassStages("zanzibar", lim, []string{root}, vecs, nil)...), root)})
+	if err != nil || withoutGateLines(string(direct.Stdout)) != string(out.Stdout) {
+		t.Errorf("reading the entries itself: %v %s\nwant\n%s\ngot\n%s", err, direct.Stderr, out.Stdout, direct.Stdout)
 	}
 }
 

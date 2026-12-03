@@ -11,14 +11,22 @@ import (
 // LibDir is gufiLibDir: GUFI's lib directory beside its bin directory.
 func LibDir(bin string) string { return filepath.Join(filepath.Dir(bin), "lib") }
 
-// LibraryPathVar is the variable the platform's dynamic loader searches
-// first.
+// LibraryPathVar is the variable that puts GUFI's lib directory on the
+// platform's loader path. On macOS it is the fallback path: with
+// DYLD_LIBRARY_PATH set, every GUFI process took about 40 ms longer to
+// start (a third of a search), and the fallback path finds the same
+// libraries for a package that needs them. The app's own copy needs none
+// (deploy/mac/check_gufi.sh).
 func LibraryPathVar(goos string) string {
 	if goos == "darwin" {
-		return "DYLD_LIBRARY_PATH"
+		return "DYLD_FALLBACK_LIBRARY_PATH"
 	}
 	return "LD_LIBRARY_PATH"
 }
+
+// darwinFallback is dyld's fallback path when DYLD_FALLBACK_LIBRARY_PATH
+// is unset, kept after GUFI's lib directory when it is set.
+const darwinFallback = "/usr/local/lib:/usr/lib"
 
 // EnvOptions are gufiEnvFor's options.
 type EnvOptions struct {
@@ -57,6 +65,9 @@ func EnvFor(bin string, base []string, extra map[string]string, o EnvOptions) []
 	}
 	v := LibraryPathVar(goos)
 	baseLib := orig(v)
+	if goos == "darwin" && baseLib == "" {
+		baseLib = darwinFallback
+	}
 	for k, x := range extra {
 		env[k] = x
 	}

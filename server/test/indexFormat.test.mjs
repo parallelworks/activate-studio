@@ -42,6 +42,15 @@ test('the summary table\'s columns say which GUFI wrote the index', () => {
   assert.equal(F.formatOfColumns('name,totfiles,isroot'), null, 'neither rolled-up column')
 })
 
+test('a walk reads the entries itself only when every library\'s format has isrolledup', () => {
+  const lib = format => (format ? { format: { format } } : {})
+  assert.equal(F.readsEntries([lib('current')]), true)
+  assert.equal(F.readsEntries([lib('current'), lib('earlier')]), true)
+  assert.equal(F.readsEntries([lib('current'), lib('older')]), false)
+  assert.equal(F.readsEntries([lib('current'), lib(null)]), false, 'not probed yet')
+  assert.equal(F.readsEntries([]), false)
+})
+
 test('only an index GUFI 0.8.0 reads wrongly is named, in search, Query and Settings', () => {
   const rolled = { format: 'older', rolledUp: true }
   for (const f of [null, undefined, { format: 'current' }, { format: 'earlier' }, { format: 'older' }, { format: 'older', rolledUp: false }]) {

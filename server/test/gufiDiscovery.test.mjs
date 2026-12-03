@@ -59,18 +59,21 @@ test('lib directory and gufi_vt module follow the prefix and the platform', () =
   assert.equal(C.gufiLibDir('/usr/local/bin'), '/usr/local/lib')
   assert.equal(C.gufiVtModule('/usr/local/lib', 'darwin'), '/usr/local/lib/gufi_vt.dylib')
   assert.equal(C.gufiVtModule('/opt/gufi/lib', 'linux'), '/opt/gufi/lib/gufi_vt.so')
-  assert.equal(C.libraryPathVar('darwin'), 'DYLD_LIBRARY_PATH')
+  assert.equal(C.libraryPathVar('darwin'), 'DYLD_FALLBACK_LIBRARY_PATH')
   assert.equal(C.libraryPathVar('linux'), 'LD_LIBRARY_PATH')
 })
 
 test('a GUFI tool runs with GUFI first on PATH and its lib first on the loader path', () => {
   const bin = path.join(bundled, 'bin')
   const lib = path.join(bundled, 'lib')
-  const base = { PATH: '/usr/bin:/bin', DYLD_LIBRARY_PATH: '/elsewhere', HOME: '/home/x' }
+  const base = { PATH: '/usr/bin:/bin', DYLD_FALLBACK_LIBRARY_PATH: '/elsewhere', HOME: '/home/x' }
   const mac = C.gufiEnvFor(bin, base, { STUDIO_GUFI_VT_URL: 'u' }, { platform: 'darwin' })
   assert.equal(mac.GUFI_BIN, bin)
   assert.equal(mac.PATH, `${bin}:/usr/bin:/bin`)
-  assert.equal(mac.DYLD_LIBRARY_PATH, `${lib}:/elsewhere`)
+  assert.equal(mac.DYLD_FALLBACK_LIBRARY_PATH, `${lib}:/elsewhere`)
+  assert.equal(mac.DYLD_LIBRARY_PATH, undefined)
+  const macDefault = C.gufiEnvFor(bin, { PATH: '/usr/bin' }, {}, { platform: 'darwin' })
+  assert.equal(macDefault.DYLD_FALLBACK_LIBRARY_PATH, `${lib}:/usr/local/lib:/usr/lib`)
   assert.equal(mac.STUDIO_GUFI_VT_URL, 'u')
   assert.equal(mac.HOME, '/home/x')
   const linux = C.gufiEnvFor(bin, { PATH: '/usr/bin' }, {}, { platform: 'linux' })
