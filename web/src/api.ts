@@ -294,6 +294,10 @@ export interface UserLibrary {
   /** Whether the index carries the Studio's text and vector tables. */
   fullText?: boolean
   vectors?: boolean
+  /** An index connected as it is whose connection test ran past its minute:
+   *  its whole index is still being counted, and until then it is searched
+   *  both ways and never taken to have no text. */
+  counting?: boolean
   /** Its level of search by meaning, for one the Studio builds; null otherwise. */
   meaning?: MeaningLevel | null
   /** How deep it is indexed, for one the Studio builds; null otherwise. */

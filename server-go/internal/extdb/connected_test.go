@@ -3,6 +3,7 @@ package extdb
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
@@ -359,4 +361,107 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// An index on another system whose whole-tree count ran long at its
+// connection test (ExtFound.Partial), here with nothing found in its top
+// levels: it is read both ways until counted, so words and meaning in its
+// shards are found at once, and the Query page's text condition reads the
+// shards too.
+func TestConnectedIndexStillCountingOverSSH(t *testing.T) {
+	bin := convertBin(t)
+	t.Setenv("STUDIO_EXTERNAL_DB_PATTERN", `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`)
+	tree := extOnlyTree(t, bin)
+	no := false
+	e, libs := remoteEngineFor(t, bin, tree, func(d *libraries.UserDef) {
+		d.FullText, d.Vectors, d.Ext = &no, nil, nil
+		d.ExtFound = &libraries.ExtFound{Partial: true}
+	}, 7)
+	l := libs[0]
+	if !l.ExtCounting || l.ExtText || l.ExtVectorsOnly || e.Reg.Lacks(l, "fullText") || e.Reg.Lacks(l, "vectors") || !e.Reg.WordsSearched(l) || !e.Reg.MeaningSearched(l) {
+		t.Fatalf("still counting, never lacking: %+v", l)
+	}
+	ctx := context.Background()
+	words := hitsOf(e.SearchScope(ctx, libs, "kestrel", 10, search.ScopeOpts{DeadlineMs: -1}))
+	if strings.Join(words, "|") != "kestrel.txt fts,name" {
+		t.Errorf("words: %v", words)
+	}
+	meaning := hitsOf(e.SearchScope(ctx, libs, "observatory", 10, search.ScopeOpts{Semantic: true, DeadlineMs: -1}))
+	if len(meaning) == 0 || meaning[0] != "budget.txt fts,vector" {
+		t.Errorf("meaning: %v", meaning)
+	}
+	// On a GUFI without --internal-copy, the Query page is asked again
+	// without it there, and reads the shards.
+	r, err := e.QueryScope(ctx, []byte(`{"library":"`+l.ID+`","builder":{"source":"files","filters":[{"field":"text","op":"match","value":"river"}],"groupBy":"none","sort":"name","dir":"asc","limit":10}}`), libraries.ViewerOf(""), "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, row := range r.Rows {
+		got = append(got, filepath.Base(row[0]))
+	}
+	sort.Strings(got)
+	if strings.Join(got, " ") != "budget.txt heron.txt" {
+		t.Errorf("query page: %v", got)
+	}
+	if it := e.IndexedTextState(ctx, libraries.RemoteRootOf("single", l.ID), "sub", "budget.txt"); it.State != "text" || !strings.Contains(it.Text, "observatory") {
+		t.Errorf("indexed text: %+v", it)
+	}
+}
+
+// An index here in GUFI's format alone whose count of the whole tree runs
+// long: until it is counted it is read both ways and never taken to have no
+// text, also where the folders sampled hold none; once counted, text kept
+// below them is found, and the tree is read from its shards alone.
+func TestLocalIndexCountedLongIsNeverTextless(t *testing.T) {
+	bin := convertBin(t)
+	t.Setenv("STUDIO_EXTERNAL_DB_PATTERN", `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`)
+	words := func(e *search.Engine, l libraries.Library, q string) string {
+		return strings.Join(hitsOf(e.SearchScope(context.Background(), []libraries.Library{l}, q, 10, search.ScopeOpts{DeadlineMs: -1})), "|")
+	}
+
+	// Text in the folders sampled, count too long.
+	tree := extOnlyTree(t, bin)
+	restore := libraries.SetCountForTests(time.Millisecond)
+	e, reg := localEngine(t, bin, libraries.Def{ID: "papers", Label: "Papers", IndexRoot: tree})
+	l := probed(t, reg, "papers", tree)
+	if l.ExtText || !l.Caps.FullText || !l.Caps.ExtText || reg.Lacks(l, "fullText") || reg.Lacks(l, "vectors") {
+		t.Errorf("not counted: read both ways, %+v", l)
+	}
+	if got := words(e, l, "kestrel"); got != "kestrel.txt fts,name" {
+		t.Errorf("words while not counted: %v", got)
+	}
+
+	// No text in the twelve folders sampled: the top folder's shard is
+	// gone, and twelve folders of names come before the one with text.
+	deep := extOnlyTree(t, bin)
+	shards, _ := filepath.Glob(filepath.Join(deep, "ext_*.db"))
+	for _, s := range shards {
+		os.Remove(s)
+	}
+	top, _ := os.ReadFile(filepath.Join(deep, "db.db"))
+	for i := 0; i < 12; i++ {
+		d := filepath.Join(deep, fmt.Sprintf("a%02d", i))
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "db.db"), top, 0o644)
+	}
+	e, reg = localEngine(t, bin, libraries.Def{ID: "deep", Label: "Deep", IndexRoot: deep})
+	l = probed(t, reg, "deep", deep)
+	if l.Caps.ExtText || reg.Lacks(l, "fullText") || !reg.WordsSearched(l) {
+		t.Errorf("nothing sampled, not counted: never textless, %+v", l)
+	}
+	if got := words(e, l, "observatory"); got != "budget.txt fts" {
+		t.Errorf("words below the sample while not counted: %v", got)
+	}
+	restore()
+
+	// Counted: the text below the sample is found, in the shards alone.
+	e, reg = localEngine(t, bin, libraries.Def{ID: "deep", Label: "Deep", IndexRoot: deep})
+	l = probed(t, reg, "deep", deep)
+	if !l.ExtText || !l.Caps.FullText || reg.Lacks(l, "fullText") {
+		t.Errorf("counted: text in the shards alone, %+v", l)
+	}
+	if got := words(e, l, "observatory"); got != "budget.txt fts" {
+		t.Errorf("words once counted: %v", got)
+	}
 }

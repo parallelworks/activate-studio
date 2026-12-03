@@ -233,7 +233,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// The gufi_vt setting reads the Studio's own tables alone: a library
 	// with text or vectors in GUFI's external databases is searched by the
 	// walk, which reads them.
-	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool { return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors })
+	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
+		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
+	})
 	if refine == nil && len(libs) > 1 && !extOnly && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
@@ -271,9 +273,10 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	// guard: a tree with external databases that is not known to have its
 	// text (or vectors) there alone may mix both formats from folder to
 	// folder: the walk reads the Studio's tables only in the folders that
-	// have them (WalkLimits.Guard).
+	// have them (WalkLimits.Guard). So may a tree on another system still
+	// being counted (ExtCounting), whatever its top levels showed.
 	guard := func(l libraries.Library) bool {
-		return (l.Caps.ExtText && !l.ExtText) || (l.Caps.ExtVectors && !l.ExtVectorsOnly)
+		return (l.Caps.ExtText && !l.ExtText) || (l.Caps.ExtVectors && !l.ExtVectorsOnly) || l.ExtCounting
 	}
 	external := ExternalPattern()
 	var vectors []gufi.QueryVector
@@ -287,8 +290,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 	}
 	// commonOnly: its external databases are in GUFI's common schema
-	// alone, so the walk sends nothing for the Studio's earlier one.
-	commonOnly := func(l libraries.Library) bool { return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy }
+	// alone, so the walk sends nothing for the Studio's earlier one; not
+	// known of a tree still being counted.
+	commonOnly := func(l libraries.Library) bool {
+		return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy && !l.ExtCounting
+	}
 	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {

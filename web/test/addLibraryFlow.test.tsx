@@ -274,6 +274,24 @@ describe('Connect an existing index', () => {
     expect(await screen.findByTestId('add-library-folder')).toHaveTextContent('Choose a folder')
   })
 
+  it('a large index still being counted passes, with what its top levels hold and that the count goes on', async () => {
+    const detail = '/idx has a db.db. In its top three levels, its text is in GUFI\'s external databases, with vectors, so search covers the words in its files now. Counting its directories took over a minute, so it goes on in the background once the library is added. Until it is done, search reads GUFI\'s external databases in every folder and the Studio\'s own tables wherever a folder has them.'
+    const steps = [...STEPS.filter(s => s.name !== 'index'), { name: 'index', ok: true, warn: true, short: 'Still counting', detail }]
+    stub((m, u) => (m === 'POST' && u === '/api/user-libraries/ssh' ? json({ id: 'u-i', label: 'idx' })
+      : u === '/api/user-libraries/ssh/test' ? json({ ok: true, steps }) : undefined))
+    const { onAdded } = await show(ONE)
+    await chooseComputer('lab-2')
+    fireEvent.click(button('Connect an existing index'))
+    await chooseFolder('/idx')
+    await checked()
+    const warnings = screen.getByRole('list', { name: 'Warnings' })
+    expect(within(warnings).getByText('Still counting')).toBeInTheDocument()
+    expect(within(warnings).getByText(detail)).toBeInTheDocument()
+    expect(button('Connect')).toBeEnabled()
+    fireEvent.click(button('Connect'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'u-i' }), false))
+  })
+
   it('is checked on this computer too', async () => {
     const calls = stub((m, u) => (m === 'POST' && u === '/api/libraries' ? json({ library: { id: 'idx', label: 'idx' } }) : undefined))
     const { onAdded } = await show(ONE)

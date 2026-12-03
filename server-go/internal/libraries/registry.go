@@ -337,6 +337,10 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if l.Remote() {
+		// Not counted yet: what it holds is not known.
+		if l.ExtCounting {
+			return false
+		}
 		return !(what == "vectors" && l.VectorsUnknown)
 	}
 	k := r.Known(l.IndexRoot)
@@ -356,7 +360,7 @@ func (r *Registry) LacksOwnVectors(l Library) bool {
 		return false
 	}
 	if l.Remote() {
-		return !l.VectorsUnknown
+		return !l.VectorsUnknown && !l.ExtCounting
 	}
 	k := r.Known(l.IndexRoot)
 	if k == nil || k.ExactAt == "" || k.Stale {
@@ -515,16 +519,59 @@ func (r *Registry) aggregate(ctx context.Context, a string, args []string) strin
 	}
 	args = append(args, a)
 	t0 := time.Now()
-	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: 10 * time.Minute})
+	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: countFor})
 	note(ctx, append([]string{filepath.Join(r.o.GufiBin, "gufi_query")}, args...), gufitrace.Run{Start: t0, Hide: true, Source: "libraries"}, res, err)
 	return string(res.Stdout)
 }
 
-// countTables is countTables: directories with words and with vectors.
-func (r *Registry) countTables(ctx context.Context, a string) (words, vectors int64, ok bool) {
-	has := func(name string) string {
+// countFor is how long a walk of a whole tree here may run.
+var countFor = 10 * time.Minute
+
+// SetCountForTests makes the walks of a whole tree here run long; it
+// returns what puts them back.
+func SetCountForTests(d time.Duration) func() {
+	was := countFor
+	countFor = d
+	return func() { countFor = was }
+}
+
+// tableCount is a whole tree's count: the directories with words and with
+// gvec, and, where gufi_query reads external databases (Ext), those whose
+// external databases hold text (ext_bm25, ext_bm25_by_file) and vectors
+// (ext_vectors).
+type tableCount struct {
+	Words, Vectors      int64
+	Ext                 bool
+	ExtText, ExtVectors int64
+}
+
+var fourNums = regexp.MustCompile(`(?m)^(\d+)\|(\d+)\|(\d+)\|(\d+)\s*$`)
+
+// countTables is countTables: directories with words and with vectors, and
+// with text and vectors in external databases, so a tree whose sample
+// missed text kept deeper in its shards is not taken to have none.
+func (r *Registry) countTables(ctx context.Context, a string) (tableCount, bool) {
+	tree := func(name string) string {
 		return "(SELECT count(*) FROM tree.sqlite_master WHERE name = '" + name + "')"
 	}
+	if p := gufi.ExternalPattern(); p != nil {
+		ext := func(names string) string {
+			return "(SELECT count(*) FROM extdb.sqlite_master WHERE name IN (" + names + "))"
+		}
+		out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
+			"-I", "CREATE TABLE x (b INT64, v INT64); CREATE TABLE t (w INT64, v INT64, b INT64, e INT64);",
+			"-K", "CREATE TABLE agg (w INT64, v INT64, b INT64, e INT64);",
+			"--external-copy", *p, "INSERT INTO x SELECT " + ext("'ext_bm25', 'ext_bm25_by_file'") + ", " + ext("'ext_vectors'") + ";",
+			"-E", "INSERT INTO t SELECT " + tree("words") + ", " + tree("gvec") + ", (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0; DELETE FROM x;",
+			"-J", "INSERT INTO agg SELECT sum(w), sum(v), sum(b), sum(e) FROM t;",
+			"-G", "SELECT sum(w), sum(v), sum(b), sum(e) FROM agg;"})
+		if m := fourNums.FindStringSubmatch(out); m != nil {
+			n := func(s string) int64 { v, _ := strconv.ParseInt(s, 10, 64); return v }
+			return tableCount{Words: n(m[1]), Vectors: n(m[2]), Ext: true, ExtText: n(m[3]), ExtVectors: n(m[4])}, true
+		}
+	}
+	// A GUFI before --external-copy: the Studio's own tables alone.
+	has := tree
 	out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
 		"-I", "CREATE TABLE t (w INT64, v INT64);",
 		"-K", "CREATE TABLE agg (w INT64, v INT64);",
@@ -533,11 +580,11 @@ func (r *Registry) countTables(ctx context.Context, a string) (words, vectors in
 		"-G", "SELECT sum(w), sum(v) FROM agg;"})
 	m := twoNums.FindStringSubmatch(out)
 	if m == nil {
-		return 0, 0, false
+		return tableCount{}, false
 	}
 	w, _ := strconv.ParseInt(m[1], 10, 64)
 	v, _ := strconv.ParseInt(m[2], 10, 64)
-	return w, v, true
+	return tableCount{Words: w, Vectors: v}, true
 }
 
 func (r *Registry) countRolledUp(ctx context.Context, a string) *bool {
@@ -719,7 +766,8 @@ func (r *Registry) countInBackgroundLocked(a string) {
 	r.counting[a] = true
 	gen := r.generation[a]
 	go func() {
-		w, v, ok := r.countTables(context.Background(), a)
+		c, ok := r.countTables(context.Background(), a)
+		w, v := c.Words, c.Vectors
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.counting, a)
@@ -731,7 +779,11 @@ func (r *Registry) countInBackgroundLocked(a string) {
 		if !ok || !has || cur.Stale {
 			return
 		}
-		cur.Caps.FullText = cur.Caps.FullText || w > 0
+		// Text and vectors in external databases below the folders the
+		// sample read.
+		cur.Caps.ExtText = cur.Caps.ExtText || c.ExtText > 0
+		cur.Caps.ExtVectors = cur.Caps.ExtVectors || c.ExtVectors > 0
+		cur.Caps.FullText = cur.Caps.FullText || w > 0 || cur.Caps.ExtText
 		cur.Caps.Vectors = cur.Caps.Vectors || v > 0
 		// No folder has words (gvec) beside text (vectors) in external
 		// databases: they are read from there alone.
@@ -927,6 +979,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 			l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = f.TextOnly(), f.VectorsOnly()
 			l.Caps.FullText = l.Caps.FullText || f.Text
 			l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+			l.ExtCounting = f.Counting()
 		}
 		// A person's space is theirs to write in, and so are a folder shared
 		// with them for writing and a library they built on one of their

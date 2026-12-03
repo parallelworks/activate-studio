@@ -84,6 +84,7 @@ type Module struct {
 	followers map[string]*follower
 	sent      int
 	pinned    pinsFile
+	counts    bgCounts
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
@@ -753,6 +754,15 @@ func (m *Module) listDefs(ctx context.Context, w who) []libraries.UserDef {
 		if d.Build != nil && (d.State == "building" || d.State == "updating") {
 			m.follow(w, owner, d.ID)
 		}
+		// An index whose count was going on when the Studio stopped is
+		// counted again.
+		if d.ExtFound.Counting() {
+			key := ""
+			if !d.IsSSH() {
+				key = m.keyOf(w, owner)
+			}
+			m.countLater(owner, &d, key, false)
+		}
 	}
 	defs := m.load(owner)
 	// Where each ssh library lands (ssh -G, read from the local ssh config
@@ -873,6 +883,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	writable := d.WritableBy(owner, m.Users.AuthEnabled)
 	if d.Mine() && writable {
 		o.Set("mine", true)
+	}
+	// Its whole index is still being counted (countLater).
+	if d.ExtFound.Counting() {
+		o.Set("counting", true)
 	}
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {
@@ -1112,6 +1126,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, key, true)
 	return &d, nil
 }
 
@@ -1156,6 +1171,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, "", true)
 	return &d, nil
 }
 
@@ -1164,6 +1180,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // to date.
 func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
 	var p *probe
+	key := ""
 	if d.IsSSH() {
 		if !w.sshAllowed() {
 			return nil, errSSHSingle()
@@ -1184,10 +1201,11 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		if err != nil {
 			return nil, err
 		}
-		_, key, err := m.pwKey(w)
+		_, k, err := m.pwKey(w)
 		if err != nil {
 			return nil, err
 		}
+		key = k
 		p = m.probePw(ctx, spec, key, false)
 	}
 	failed := p.firstFailed()
@@ -1235,6 +1253,8 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	// Its walk ran long again: the rest is counted in the background.
+	m.countLater(owner, next, key, true)
 	// The index there was made again since the last test.
 	if failed == nil && p.BuiltAt != nil && *p.BuiltAt != deref(d.BuiltAt) {
 		m.tellBuilt(owner, d.ID)

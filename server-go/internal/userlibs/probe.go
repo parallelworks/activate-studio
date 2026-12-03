@@ -363,10 +363,21 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 var didNotFinish = regexp.MustCompile(`did not finish`)
 
+// countFor and extFor are how long the connection test waits for each walk
+// of the whole index. A walk that runs longer leaves a sample of the top
+// sampleLevels levels, taken within sampleFor, and the whole index is
+// counted in the background (countLater), each walk for up to bgCountFor.
+var (
+	countFor, extFor = 60 * time.Second, 60 * time.Second
+	sampleLevels     = 2
+	sampleFor        = 10 * time.Second
+	bgCountFor       = 12 * time.Hour
+)
+
 // countIndex is the index's directories and files in one aggregate
 // gufi_query, and the directories with the Studio's vector table; a GUFI
 // that cannot answer that is asked for the counts alone.
-func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) indexCount {
+func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, wait time.Duration) indexCount {
 	threads := strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key))
 	walk := func(vectors bool) remote.Result {
 		v, sel, sum := "", "", ""
@@ -377,7 +388,7 @@ func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, in
 			"-I", "CREATE TABLE t (d INT64, f INT64" + v + ");", "-K", "CREATE TABLE agg (d INT64, f INT64" + v + ");",
 			"-E", "INSERT INTO t SELECT count(*), sum(totfiles)" + sel + " FROM vrsummary;",
 			"-J", "INSERT INTO agg SELECT * FROM t;",
-			"-G", "SELECT sum(d), sum(f)" + sum + " FROM agg;", indexRoot}, 60*time.Second)
+			"-G", "SELECT sum(d), sum(f)" + sum + " FROM agg;", indexRoot}, wait)
 	}
 	c := walk(true)
 	vals := parseSums(c.Stdout)
@@ -401,33 +412,112 @@ func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, in
 	return indexCount{Slow: didNotFinish.MatchString(c.Stderr), Error: lastOrExit(c.Stderr, c.Code)}
 }
 
-// extFound counts, over the whole index, the folders whose external
-// databases (those a search attaches, gufi.ExternalPattern) hold text and
-// vectors in GUFI's common schema, and the folders with the Studio's own
-// words and gvec tables: nil where no folder has such text or vectors, and
-// where gufi_query there cannot say (a GUFI before --external-copy).
-func (m *Module) extFound(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) *libraries.ExtFound {
+// extCount is one walk's count of the folders whose external databases
+// (those a search attaches, gufi.ExternalPattern) hold text and vectors in
+// GUFI's common schema, and of the folders with the Studio's own words and
+// gvec tables. OK is false where the walk gave no answer: Slow when it ran
+// past its limit, else where gufi_query there cannot say (a GUFI before
+// --external-copy).
+type extCount struct {
+	F        libraries.ExtFound
+	OK, Slow bool
+}
+
+// found is the count as a library keeps it: nil where no folder has text
+// or vectors in external databases.
+func (c extCount) found() *libraries.ExtFound {
+	if !c.OK || (!c.F.Text && !c.F.Vectors) {
+		return nil
+	}
+	f := c.F
+	return &f
+}
+
+// extWalk is that count over the whole index (maxLevel < 0), or over its
+// top levels.
+func (m *Module) extWalk(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, maxLevel int, wait time.Duration) extCount {
 	pat := search.ExternalPattern()
 	if pat == nil {
-		return nil
+		return extCount{}
 	}
 	has := func(db, names string) string {
 		return "(SELECT count(*) FROM " + db + ".sqlite_master WHERE name IN (" + names + "))"
 	}
-	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1",
+	args := []string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1"}
+	if maxLevel >= 0 {
+		args = append(args, "--max-level", strconv.Itoa(maxLevel))
+	}
+	r := run(append(args,
 		"-I", "CREATE TABLE x (b INT64, l INT64, v INT64); CREATE TABLE t (b INT64, l INT64, v INT64, w INT64, g INT64);",
 		"-K", "CREATE TABLE agg (b INT64, l INT64, v INT64, w INT64, g INT64);",
-		"--external-copy", *pat, "INSERT INTO x SELECT " + has("extdb", "'ext_bm25', 'ext_bm25_by_file'") + ", " + has("extdb", "'ext_bm25_by_file'") + ", " + has("extdb", "'ext_vectors'") + ";",
-		"-E", "INSERT INTO t SELECT (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE l > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0, " +
-			has("tree", "'words'") + ", " + has("tree", "'gvec'") + "; DELETE FROM x;",
+		"--external-copy", *pat, "INSERT INTO x SELECT "+has("extdb", "'ext_bm25', 'ext_bm25_by_file'")+", "+has("extdb", "'ext_bm25_by_file'")+", "+has("extdb", "'ext_vectors'")+";",
+		"-E", "INSERT INTO t SELECT (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE l > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0, "+
+			has("tree", "'words'")+", "+has("tree", "'gvec'")+"; DELETE FROM x;",
 		"-J", "INSERT INTO agg SELECT * FROM t;",
-		"-G", "SELECT sum(b), sum(l), sum(v), sum(w), sum(g) FROM agg;", indexRoot}, 60*time.Second)
+		"-G", "SELECT sum(b), sum(l), sum(v), sum(w), sum(g) FROM agg;", indexRoot), wait)
 	vals := parseSums(r.Stdout)
 	b, l, v, w, g := at(vals, 0), at(vals, 1), at(vals, 2), at(vals, 3), at(vals, 4)
-	if !finite(b) || !finite(l) || !finite(v) || !finite(w) || !finite(g) || (b == 0 && v == 0) {
-		return nil
+	if !finite(b) || !finite(l) || !finite(v) || !finite(w) || !finite(g) {
+		return extCount{Slow: didNotFinish.MatchString(r.Stderr)}
 	}
-	return &libraries.ExtFound{Text: b > 0, Legacy: l > 0, Vectors: v > 0, Words: int64(w), Gvec: int64(g)}
+	return extCount{OK: true, F: libraries.ExtFound{Text: b > 0, Legacy: l > 0, Vectors: v > 0, Words: int64(w), Gvec: int64(g)}}
+}
+
+// contents is what an index holds, as the connection test finds it.
+type contents struct {
+	indexCount
+	Ext      *libraries.ExtFound
+	FullText *bool
+	Format   *libraries.FormatRecord
+	// Pending: a walk of the whole index ran past its limit, so Ext is from
+	// its top levels (Partial, never nil) and the rest is counted in the
+	// background (countLater).
+	Pending bool
+}
+
+// readIndex counts an index there and finds what it holds, each walk of the
+// whole index given up to count and ext. One that runs longer leaves what
+// the top levels show, marked Partial, so text found in external
+// databases is searched at once, and the index is never taken to have no
+// text while the rest is counted.
+func (m *Module) readIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, count, ext time.Duration) contents {
+	c := contents{indexCount: m.countIndex(ctx, h, run, bin, indexRoot, count)}
+	switch {
+	case c.Directories != nil:
+		e := m.extWalk(ctx, h, run, bin, indexRoot, -1, ext)
+		switch {
+		case e.OK:
+			c.Ext = e.found()
+			ft := e.F.Text || e.F.Words > 0
+			c.FullText = &ft
+		case e.Slow:
+			c.Pending = true
+		default:
+			ft := m.hasWords(ctx, h, run, bin, indexRoot, 30*time.Second)
+			c.FullText = &ft
+		}
+	case c.Slow:
+		c.Pending = true
+	default:
+		return c
+	}
+	if c.Pending {
+		f := libraries.ExtFound{Partial: true}
+		if s := m.extWalk(ctx, h, run, bin, indexRoot, sampleLevels, sampleFor); s.OK {
+			f = s.F
+			f.Partial = true
+		} else if m.hasWords(ctx, h, run, bin, indexRoot, sampleFor) {
+			f.Words = 1
+		}
+		c.Ext = &f
+		ft := f.Text || f.Words > 0
+		c.FullText = &ft
+		if c.Vectors == nil && f.Gvec > 0 {
+			c.Vectors = ptr(true)
+		}
+	}
+	c.Format = m.remoteFormat(ctx, h, run, bin, indexRoot, !c.Pending)
+	return c
 }
 
 // indexDetail is what the connection test says of an index: its counts,
@@ -461,22 +551,72 @@ func indexDetail(directories float64, files *float64, fullText, vectors *bool, e
 	return counts + words + meaning + "."
 }
 
-// hasWords is whether an index carries the Studio's full-text tables.
-func (m *Module) hasWords(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) bool {
-	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "--max-level", "2",
-		"-E", "SELECT 1 FROM words LIMIT 1;", indexRoot}, 30*time.Second)
+// pendingDetail is what the connection test says of an index whose walk
+// ran long: its counts where they are in, else head; what its top levels
+// hold; and that the count goes on.
+func pendingDetail(head string, c contents) string {
+	f := c.Ext
+	out := head
+	if c.Directories != nil {
+		out = strings.TrimSuffix(indexDetail(*c.Directories, c.Files, nil, nil, nil), ".") + "."
+	}
+	top := "In its top " + levelsWord() + " levels, "
+	vectors := f.Vectors || f.Gvec > 0 || (c.Vectors != nil && *c.Vectors)
+	with := ""
+	if vectors {
+		with = ", with vectors"
+	}
+	switch {
+	case f.Text && f.Words > 0:
+		out += " " + top + "its text is in GUFI's external databases and in full-text tables" + with + ", so search covers the words in its files now."
+	case f.Text:
+		out += " " + top + "its text is in GUFI's external databases" + with + ", so search covers the words in its files now."
+	case f.Words > 0:
+		out += " " + top + "it has full-text tables" + with + ", so search covers the words in its files now."
+	case vectors:
+		out += " " + top + "it has vectors and no text."
+	default:
+		out += " Its top " + levelsWord() + " levels hold no text or vectors."
+	}
+	what := "Counting its directories"
+	if c.Directories != nil {
+		what = "Looking through the whole index for text"
+	}
+	return out + " " + what + " took over a minute, so it goes on in the background once the library is added. Until it is done, search reads GUFI's external databases in every folder and the Studio's own tables wherever a folder has them."
+}
+
+// levelsWord is how many levels a sample reads: the index folder and
+// sampleLevels below it.
+func levelsWord() string {
+	words := []string{"one", "two", "three", "four", "five"}
+	if n := sampleLevels + 1; n >= 1 && n <= len(words) {
+		return words[n-1]
+	}
+	return strconv.Itoa(sampleLevels + 1)
+}
+
+// stillCounting is the warning an index step carries while the count goes
+// on.
+const stillCounting = "Still counting"
+
+// hasWords is whether an index carries the Studio's full-text tables in its
+// top levels.
+func (m *Module) hasWords(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, wait time.Duration) bool {
+	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "--max-level", strconv.Itoa(sampleLevels),
+		"-E", "SELECT 1 FROM words LIMIT 1;", indexRoot}, wait)
 	return jsTrim(r.Stdout) != ""
 }
 
 // remoteFormat is which GUFI wrote an index there; nil where gufi_query
-// could not say.
-func (m *Module) remoteFormat(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) *libraries.FormatRecord {
+// could not say. Whether an index in an older format is rolled up takes a
+// walk of the whole index, left out unless whole.
+func (m *Module) remoteFormat(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, whole bool) *libraries.FormatRecord {
 	r := run([]string{libraries.GufiTool(bin, ""), "-n", "1", "-d", "|", "--min-level", "0", "--max-level", "0", "-E", libraries.SummaryColumnsSQL, indexRoot}, 30*time.Second)
 	format := libraries.FormatOfColumns(lastLine(r.Stdout))
 	if format == "" {
 		return nil
 	}
-	if format != "older" {
+	if format != "older" || !whole {
 		return &libraries.FormatRecord{Format: format}
 	}
 	c := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1",
@@ -539,16 +679,14 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 		return done()
 	}
 	indexRoot := spec.IndexRoot
-	n := m.countIndex(ctx, h, run, bin, indexRoot)
+	n := m.readIndex(ctx, h, run, bin, indexRoot, countFor, extFor)
 	switch {
+	case n.Pending:
+		p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
+		add(step{Name: "index", OK: true, Warn: true, Short: stillCounting, Detail: pendingDetail(fmt.Sprintf("gufi_query reads %s.", indexRoot), n)})
 	case n.Directories != nil:
-		p.ExtFound = m.extFound(ctx, h, run, bin, indexRoot)
-		ft := (p.ExtFound != nil && p.ExtFound.Text) || m.hasWords(ctx, h, run, bin, indexRoot)
-		p.FullText = &ft
-		p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
+		p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
 		add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, n.Files, p.FullText, n.Vectors, p.ExtFound)})
-	case n.Slow:
-		add(step{Name: "index", OK: true, Detail: fmt.Sprintf("gufi_query reads %s; counting its directories took over a minute, so the count is left out.", indexRoot)})
 	default:
 		var detail string
 		switch {
@@ -625,18 +763,14 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 		if version == "" {
 			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s has a db.db; its directories are counted once gufi_query runs.", indexRoot)})
 		} else {
-			n := m.countIndex(ctx, h, run, bin, indexRoot)
+			n := m.readIndex(ctx, h, run, bin, indexRoot, countFor, extFor)
+			p.Directories, p.Files, p.Vectors = n.Directories, n.Files, n.Vectors
+			p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
 			switch {
+			case n.Pending:
+				add(step{Name: "index", OK: true, Warn: true, Short: stillCounting, Detail: pendingDetail(fmt.Sprintf("%s has a db.db.", indexRoot), n)})
 			case n.Directories != nil:
-				p.Directories, p.Files = n.Directories, n.Files
-				p.ExtFound = m.extFound(ctx, h, run, bin, indexRoot)
-				ft := (p.ExtFound != nil && p.ExtFound.Text) || m.hasWords(ctx, h, run, bin, indexRoot)
-				p.FullText = &ft
-				p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
-				p.Vectors = n.Vectors
 				add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, p.Files, p.FullText, p.Vectors, p.ExtFound)})
-			case n.Slow:
-				add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s has a db.db; counting its directories took over a minute, so the count is left out.", indexRoot)})
 			default:
 				add(step{Name: "index", Detail: fmt.Sprintf("gufi_query could not read the index in %s: %s.", indexRoot, n.Error)})
 			}

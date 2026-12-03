@@ -906,6 +906,28 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(rowOf('Site index')).getByText('Names, metadata and text')).toBeInTheDocument()
   })
 
+  it('an index connected over ssh or pw ssh that is still being counted says so, and not that it has no text', async () => {
+    const COUNTING_SSH = { ...SSH, directories: null, files: null, counting: true }
+    const COUNTING_PW = { ...CLUSTER, id: 'u-c1-big', label: 'big on c1', existing: true, state: 'ready', run: null, indexRoot: '/scratch/big-index', counting: true }
+    const s = server({ platform: true, libs: [PRIMARY, SITE], user: [COUNTING_SSH, COUNTING_PW] })
+    await renderPage(s)
+    for (const name of ['index on box', 'big on c1']) {
+      const row = await waitFor(() => rowOf(name))
+      expect(within(row).getByText(/counting the whole index/)).toBeInTheDocument()
+      expect(within(row).getByText('Being counted; searched by words and meaning meanwhile')).toBeInTheDocument()
+      expect(within(row).getByText('Being counted')).toBeInTheDocument()
+      expect(within(row).queryByText('Names and metadata')).toBeNull()
+      expect(within(row).queryByText('as built')).toBeNull()
+    }
+    // Once counted, it says what it holds again.
+    s.user = [{ ...SSH }]
+    cleanup()
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('index on box'))
+    expect(within(row).queryByText(/counting the whole index/)).toBeNull()
+    expect(within(row).getByText('Names and metadata')).toBeInTheDocument()
+  })
+
   describe('a new depth on a library built on a remote system', () => {
     const OVER_SSH = {
       ...BUILT_REMOTE, indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', state: 'ready', directories: 6, files: 40, builtAt: '2026-10-20T00:00:00Z', progress: null,

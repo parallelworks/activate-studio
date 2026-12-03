@@ -314,6 +314,13 @@ type Library struct {
 	// index from what its probe found (Caps.ExtTextOnly, ExtVectorsOnly, or
 	// UserDef.ExtFound for one on another system).
 	ExtText, ExtVectorsOnly bool
+	// ExtCounting: an index on another system whose whole-tree count ran
+	// long at its connection test and goes on in the background
+	// (ExtFound.Partial). What it holds is known from its top levels alone,
+	// so it is read both ways, the external databases in every folder and
+	// the Studio's tables where a folder has them, and never taken to lack
+	// text or vectors.
+	ExtCounting bool
 	// Site is the system a user's own library lives on.
 	Site        string
 	Format      *FormatRecord

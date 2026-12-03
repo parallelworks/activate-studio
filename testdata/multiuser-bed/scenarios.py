@@ -985,6 +985,85 @@ def extdb_connected():
         root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/bob/gufi-src /home/bob/gufi-idx")
 
 
+# A stand-in for a large index: gufi_query there, given as the GUFI bin
+# directory, that takes 70 s over a count of the whole index (its
+# vrsummary sum of totfiles) while ~/.gufi-slow exists, and runs as GUFI's
+# own otherwise.
+SLOW_GUFI = """#!/bin/sh
+case "$*" in
+  *"sum(totfiles)"*) [ -e "$HOME/.gufi-slow" ] && sleep 70 ;;
+esac
+exec /opt/studio/gufi/bin/gufi_query "$@"
+"""
+
+
+def listed(u, lid):
+    """u's own library lid as GET /api/user-libraries lists it."""
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), {}) if isinstance(j, dict) else {}
+
+
+@scenario("extdb-connected-large", "a large index in GUFI's common external database format alone, connected over pw ssh, whose count of the whole index takes over a minute: the connection test says what its top levels hold and that the count goes on, it is searched by words and on the Query page at once, and the count in the background stores the whole index, bash and tcsh")
+def extdb_connected_large():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            slow = f"/home/{u}/slow-gufi/bin"
+            code, out, err = root("teamcluster", f"su - {u} -s /bin/bash -c " + shlex.quote(
+                f"mkdir -p {slow} && printf '%s' {shlex.quote(SLOW_GUFI)} > {slow}/gufi_query && chmod 755 {slow}/gufi_query && touch ~/.gufi-slow"))
+            check(f"{u}: a gufi_query whose count of the whole index takes over a minute", code == 0, out + err)
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": slow, "label": f"Large GUFI index of {u}"}
+            t0 = time.time()
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec, timeout=240)
+            took = time.time() - t0
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            ix = steps.get("index", {})
+            detail = ix.get("detail", "")
+            check(f"{u} ({shell}): the connection test passes after its minute", st == 200 and j.get("ok") and 55 < took < 120, (took, b[:300]))
+            check(f"{u} ({shell}): its index step says the top levels keep their text in GUFI's external databases",
+                  "In its top three levels, its text is in GUFI's external databases" in detail and "search covers the words in its files now" in detail, detail)
+            check(f"{u} ({shell}): and that the count goes on in the background, as a warning",
+                  "goes on in the background once the library is added" in detail and ix.get("warn") and ix.get("short") == "Still counting", ix)
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec, timeout=240)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            # The count in the background has started, and takes its 70 s.
+            root("teamcluster", f"rm -f /home/{u}/.gufi-slow")
+            x = listed(u, lid)
+            check(f"{u} ({shell}): listed as being counted, its text known", x.get("counting") is True and x.get("fullText") is True, x)
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): while counted, found by '{word}', once", hits == [name], hits)
+                gone = [o for o in (j or {}).get("omitted", []) if o.get("id") == lid] if isinstance(j, dict) else []
+                check(f"{u} ({shell}): and not left out as having no text", not gone, gone)
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): while counted, the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            end = time.time() + 180
+            while time.time() < end and listed(u, lid).get("counting"):
+                time.sleep(3)
+            x = listed(u, lid)
+            check(f"{u} ({shell}): the count in the background is stored with the library", not x.get("counting") and x.get("directories") == 2 and x.get("files") == 2, x)
+            st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": "heron", "library": lid}))
+            hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): once counted, found by 'heron' once, from the shards alone", hits == ["heron.txt"] and not studio_statements(j), (hits, studio_statements(j)[:2]))
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo and "slow-gufi" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/ada/slow-gufi /home/ada/.gufi-slow /home/bob/gufi-src /home/bob/gufi-idx /home/bob/slow-gufi /home/bob/.gufi-slow")
+
+
 def ext_row(lid):
     """The library's row in Feature previews (olivia's view)."""
     _, j, _ = call("olivia", "GET", "/api/extdb")
