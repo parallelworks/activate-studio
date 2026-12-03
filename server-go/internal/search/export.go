@@ -153,8 +153,10 @@ const stagingDir = ".studio-staging"
 
 // makeStaging makes an export's staging folder, in dir's stagingDir, after
 // removing the ones there a server that stopped mid-export left: older than
-// a day, when no export can still be running. Only what is in stagingDir is
-// ever removed, and stagingDir must be a folder of its own, not a link.
+// a day, when no export can still be running. One holding an old export's
+// files (replacedDir) is left for a person: they may be its only copy.
+// Only what is in stagingDir is ever removed, and stagingDir must be a
+// folder of its own, not a link.
 func makeStaging(dir string) (string, error) {
 	root := filepath.Join(dir, stagingDir)
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -165,8 +167,12 @@ func makeStaging(dir string) (string, error) {
 	}
 	if ents, err := os.ReadDir(root); err == nil {
 		for _, ent := range ents {
+			p := filepath.Join(root, ent.Name())
+			if old, err := os.ReadDir(filepath.Join(p, replacedDir)); err == nil && len(old) > 0 {
+				continue
+			}
 			if st, err := ent.Info(); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
-				os.RemoveAll(filepath.Join(root, ent.Name()))
+				os.RemoveAll(p)
 			}
 		}
 	}
@@ -179,14 +185,19 @@ func exportExists(name, dir string) error {
 
 var rename = os.Rename
 
+// replacedDir holds, in an export's staging folder, the files of the export
+// it replaces until the new files have their names.
+const replacedDir = ".replaced"
+
 // publish gives an export's files, written in staging, their names beside
 // file. Without overwrite each takes its name by a hard link, which a file
 // of that name (on a volume that ignores case, of any spelling) refuses,
 // so nothing is ever replaced; a volume without hard links is refused
 // rather than risked. With overwrite, the files of the export it replaces
 // move into staging first and come back if a file fails to take its name;
-// a folder in the way is refused before anything moves.
-func publish(written []string, staging, file string, pieces, overwrite bool) ([]string, error) {
+// a folder in the way is refused before anything moves. keep says staging
+// holds old files that could not be put back, so it must stay.
+func publish(written []string, staging, file string, pieces, overwrite bool) (files []string, keep bool, err error) {
 	dir, name := filepath.Dir(file), filepath.Base(file)
 	out := make([]string, len(written))
 	for i, w := range written {
@@ -197,64 +208,63 @@ func publish(written []string, staging, file string, pieces, overwrite bool) ([]
 			if err := os.Link(w, out[i]); err != nil {
 				removeAll(out[:i])
 				if errors.Is(err, fs.ErrExist) {
-					return nil, exportExists(name, dir)
+					return nil, false, exportExists(name, dir)
 				}
-				return nil, apierr.New(500, "the export folder takes no hard links (%v), so an export there cannot be kept without the risk of replacing a file of its name: export with overwrite: true", err)
+				return nil, false, apierr.New(500, "the export folder takes no hard links (%v), so an export there cannot be kept without the risk of replacing a file of its name: export with overwrite: true", err)
 			}
 		}
-		return out, nil
+		return out, false, nil
 	}
 	for _, f := range out {
 		if st, err := os.Lstat(f); err == nil && st.IsDir() {
-			return nil, apierr.New(409, "a folder named %s is in %s, where the export goes", filepath.Base(f), dir)
+			return nil, false, apierr.New(409, "a folder named %s is in %s, where the export goes", filepath.Base(f), dir)
 		}
 	}
-	aside := filepath.Join(staging, ".replaced")
+	aside := filepath.Join(staging, replacedDir)
 	if err := os.Mkdir(aside, 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var moved []string
-	restore := func() {
+	// undo puts the moved files back, or says where those it could not are.
+	undo := func(why string, cause error) ([]string, bool, error) {
+		var stuck error
 		for _, f := range moved {
-			rename(filepath.Join(aside, filepath.Base(f)), f)
+			if err := rename(filepath.Join(aside, filepath.Base(f)), f); err != nil && stuck == nil {
+				stuck = err
+			}
 		}
+		if stuck != nil {
+			return nil, true, apierr.New(500, "the export %s in %s could not be replaced (%v), and its old files could not all be put back (%v): those left are in %s", name, dir, cause, stuck, aside)
+		}
+		return nil, false, apierr.New(500, "%s, so the export %s in %s stays as it was: %v", why, name, dir, cause)
 	}
 	for _, f := range ExportFiles(file, pieces) {
 		if err := rename(f, filepath.Join(aside, filepath.Base(f))); err != nil {
-			restore()
-			return nil, apierr.New(500, "the export %s in %s could not be set aside to be replaced: %v", name, dir, err)
+			return undo("the old files could not be set aside", err)
 		}
 		moved = append(moved, f)
 	}
 	for i, w := range written {
 		if err := rename(w, out[i]); err != nil {
 			removeAll(out[:i])
-			restore()
-			return nil, apierr.New(500, "the export could not take its name in %s, so the one it was to replace stays: %v", dir, err)
+			return undo("the new files could not take their names", err)
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 var freeBytes = kb.FreeBytes
 
-// diskFullRe is SQLite's word, through gufi_query, for a write the volume
-// or a quota refused.
-var diskFullRe = regexp.MustCompile(`(?i)database or disk is full|disk quota exceeded|no space left on device`)
-
-// cutShort refuses an export a full volume or a quota cut short, as far as
-// it can tell: gufi_query does not check its writes to text files, so what
-// tells there is no space left after it, or a file whose last line lacks
-// its newline; SQLite says so on stderr.
-func cutShort(dir string, files []string, format, stderr string) error {
-	full := apierr.New(507, "the volume the export folder is on, or a quota on it, ran out of space as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
+// cutShort refuses an export a full volume cut short, as far as it can
+// tell: gufi_query does not check its writes to text files, so what tells
+// is no space left after it, or a text file whose last line lacks its
+// newline. SQLite's own errors come back as the export's warning.
+func cutShort(dir string, files []string, format string) error {
+	full := apierr.New(507, "the volume the export folder is on ran out of space as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
 	if free, ok := freeBytes(dir); ok && free <= 0 {
 		return full
 	}
 	if format != gufi.ExportText {
-		if diskFullRe.MatchString(stderr) {
-			return full
-		}
 		return nil
 	}
 	for _, f := range files {
@@ -391,7 +401,12 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err != nil {
 		return nil, apierr.New(500, "the export folder cannot be written: %v", err)
 	}
-	defer os.RemoveAll(staging)
+	keep := false
+	defer func() {
+		if !keep {
+			os.RemoveAll(staging)
+		}
+	}()
 	t0 := time.Now()
 	run, err := e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
@@ -399,7 +414,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
 	if err == nil {
-		err = cutShort(staging, written, o.Format, run.Stderr)
+		err = cutShort(staging, written, o.Format)
 	}
 	if err == nil {
 		err = res.count(written, o.Format)
@@ -408,7 +423,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		err = gufi.RawError("", run.Stderr)
 	}
 	if err == nil {
-		res.Files, err = publish(written, staging, file, pieces, o.Overwrite)
+		res.Files, keep, err = publish(written, staging, file, pieces, o.Overwrite)
 	}
 	if err != nil {
 		if errors.Is(err, gufi.ErrTimeout) {

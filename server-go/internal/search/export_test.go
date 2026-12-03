@@ -80,7 +80,7 @@ func TestExportPublishNeverReplacesWhatItMayNot(t *testing.T) {
 	os.WriteFile(staged, []byte("new\n"), 0o644)
 	final := filepath.Join(dir, "a.tsv")
 	os.WriteFile(final, []byte("old\n"), 0o644)
-	if _, err := publish([]string{staged}, staging, final, false, false); status(err) != 409 {
+	if _, _, err := publish([]string{staged}, staging, final, false, false); status(err) != 409 {
 		t.Fatalf("a name taken in the meantime: %v", err)
 	}
 	if b, _ := os.ReadFile(final); string(b) != "old\n" {
@@ -101,22 +101,48 @@ func TestExportPublishNeverReplacesWhatItMayNot(t *testing.T) {
 		}
 		return saved(from, to)
 	}
-	if _, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true); status(err) != 500 {
-		t.Fatalf("a piece that cannot take its name: %v", err)
+	if _, keep, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true); status(err) != 500 || keep {
+		t.Fatalf("a piece that cannot take its name: keep %v, %v", keep, err)
 	}
 	for i := range 3 {
 		if b, _ := os.ReadFile(filepath.Join(dir, fmt.Sprintf("r.tsv.%d", i))); string(b) != fmt.Sprintf("old %d\n", i) {
 			t.Fatalf("r.tsv.%d after a failed replacement: %q", i, b)
 		}
 	}
+
+	// When an old file cannot be put back either, it stays in staging, and
+	// publish says so, so staging is kept.
+	aside := filepath.Join(staging, replacedDir)
+	os.RemoveAll(aside)
+	os.WriteFile(pieces[0], []byte("new 0\n"), 0o644)
+	rename = func(from, to string) error {
+		if from == pieces[1] || from == filepath.Join(aside, "r.tsv.0") {
+			return errors.New("injected")
+		}
+		return saved(from, to)
+	}
+	_, keep, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true)
+	if status(err) != 500 || !keep || !strings.Contains(err.Error(), aside) {
+		t.Fatalf("an old file that cannot be put back: keep %v, %v", keep, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(aside, "r.tsv.0")); string(b) != "old 0\n" {
+		t.Fatalf("the old file that could not be put back: %q", b)
+	}
+	for i := 1; i < 3; i++ {
+		if b, _ := os.ReadFile(filepath.Join(dir, fmt.Sprintf("r.tsv.%d", i))); string(b) != fmt.Sprintf("old %d\n", i) {
+			t.Fatalf("r.tsv.%d: %q", i, b)
+		}
+	}
+	saved(filepath.Join(aside, "r.tsv.0"), filepath.Join(dir, "r.tsv.0"))
+
 	rename = saved
-	os.RemoveAll(filepath.Join(staging, ".replaced"))
+	os.RemoveAll(aside)
 	for i, f := range pieces {
 		os.WriteFile(f, []byte(fmt.Sprintf("new %d\n", i)), 0o644)
 	}
-	got, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true)
-	if err != nil || len(got) != 2 {
-		t.Fatalf("%q %v", got, err)
+	got, keep, err := publish(pieces, staging, filepath.Join(dir, "r.tsv"), true, true)
+	if err != nil || keep || len(got) != 2 {
+		t.Fatalf("%q %v %v", got, keep, err)
 	}
 	if left := ExportFiles(filepath.Join(dir, "r.tsv"), true); !reflect.DeepEqual(left, got) {
 		t.Fatalf("the replaced export's third piece stayed: %q", left)
@@ -334,12 +360,16 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	before, _ := os.ReadFile(first.Path)
 
 	stale, fresh := filepath.Join(exports, stagingDir, "export-stale"), filepath.Join(exports, stagingDir, "export-fresh")
+	backup := filepath.Join(exports, stagingDir, "export-backup")
 	archive := filepath.Join(exports, ".export-archive")
 	os.Mkdir(stale, 0o700)
 	os.Mkdir(fresh, 0o700)
+	os.MkdirAll(filepath.Join(backup, replacedDir), 0o700)
+	os.WriteFile(filepath.Join(backup, replacedDir, "y.tsv"), []byte("/ix/y\t1\n"), 0o644)
 	os.MkdirAll(filepath.Join(archive, "2025"), 0o755)
 	old := time.Now().Add(-48 * time.Hour)
 	os.Chtimes(stale, old, old)
+	os.Chtimes(backup, old, old)
 	os.Chtimes(archive, old, old)
 
 	saved := freeBytes
@@ -360,9 +390,12 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(archive, "2025")); err != nil {
 		t.Fatal("a folder of someone else's was swept")
 	}
+	if _, err := os.Stat(filepath.Join(backup, replacedDir, "y.tsv")); err != nil {
+		t.Fatal("an old export's files that were never put back were swept")
+	}
 	ents, _ := os.ReadDir(filepath.Join(exports, stagingDir))
-	if len(ents) != 1 {
-		t.Fatalf("staging holds %d entries, not the fresh one alone", len(ents))
+	if len(ents) != 2 {
+		t.Fatalf("staging holds %d entries, not the fresh one and the backup", len(ents))
 	}
 }
 
@@ -372,17 +405,14 @@ func TestExportCutShortTextLacksItsLastNewline(t *testing.T) {
 	os.WriteFile(whole, []byte("/ix/a\t1\n/ix/b\t2\n"), 0o644)
 	os.WriteFile(cut, []byte("/ix/a\t1\n/ix/b"), 0o644)
 	os.WriteFile(empty, nil, 0o644)
-	if err := cutShort(dir, []string{whole, empty}, gufi.ExportText, ""); err != nil {
+	if err := cutShort(dir, []string{whole, empty}, gufi.ExportText); err != nil {
 		t.Fatal(err)
 	}
-	if err := cutShort(dir, []string{whole, cut}, gufi.ExportText, ""); status(err) != 507 {
+	if err := cutShort(dir, []string{whole, cut}, gufi.ExportText); status(err) != 507 {
 		t.Fatalf("a line cut off: %v", err)
 	}
-	if err := cutShort(dir, []string{whole}, gufi.ExportSQLite, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := cutShort(dir, []string{whole}, gufi.ExportSQLite, "Error: database or disk is full\n"); status(err) != 507 {
-		t.Fatalf("SQLite out of space: %v", err)
+	if err := cutShort(dir, []string{cut}, gufi.ExportSQLite); err != nil {
+		t.Fatalf("an SQLite file is not lines: %v", err)
 	}
 }
 
