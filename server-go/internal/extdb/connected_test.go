@@ -324,6 +324,34 @@ func TestMixedTreeReadsBothQuietly(t *testing.T) {
 	if strings.Join(got, "|") != "budget.txt fts,vector" && !strings.HasPrefix(strings.Join(got, "|"), "budget.txt fts,vector|") {
 		t.Errorf("meaning from gvec in the subfolder: %v", got)
 	}
+
+	// The Query page's text condition reads the shards in every folder and
+	// the words where a folder has them: on 0.8.1 through --internal-copy;
+	// an older GUFI is asked again without it, the shards' text alone.
+	ctx, cmds := gufitrace.Start(context.Background(), "search")
+	body := `{"library":"papers","builder":{"source":"files","filters":[{"field":"text","op":"match","value":"river"}],"groupBy":"none","sort":"name","dir":"asc","limit":10}}`
+	r, err := e.QueryScope(ctx, []byte(body), libraries.ViewerOf(""), "kb")
+	if err != nil {
+		t.Fatalf("query page: %v", err)
+	}
+	var rows []string
+	for _, row := range r.Rows {
+		rows = append(rows, filepath.Base(row[0]))
+	}
+	sort.Strings(rows)
+	want := "budget.txt|heron.txt"
+	if !guarded {
+		// budget.txt is in the subfolder, in the Studio's words alone.
+		want = "heron.txt"
+	}
+	if strings.Join(rows, "|") != want {
+		t.Errorf("query page on a mixed tree: %v, want %s", rows, want)
+	}
+	for _, c := range cmds() {
+		if guarded && (c.Expected > 0 || (c.Stderr != nil && noSuchTable.MatchString(*c.Stderr))) {
+			t.Errorf("query page: a statement met a missing table: %s", c.ExpectedExample)
+		}
+	}
 }
 
 func deref(s *string) string {
