@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // ownAgents is an AGENTS.md the Studio keeps, after what a person wrote.
@@ -25,7 +27,7 @@ func gufiDir(t *testing.T, dir string, files map[string][2]int64) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "db.db"))
+	db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, "db.db"), ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func gufiDir(t *testing.T, dir string, files map[string][2]int64) {
 
 func totalsOf(t *testing.T, dir string) string {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "db.db"))
+	db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, "db.db"), ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +85,25 @@ func TestTheStudiosOwnAgentsFileIsLeftOutOfTheIndex(t *testing.T) {
 	} {
 		if got := totalsOf(t, filepath.Join(built, dir)); got != want {
 			t.Errorf("%q: %s, want %s", dir, got, want)
+		}
+	}
+}
+
+// So it is under an index path with a character a file: URI gives a
+// meaning. what? cannot exist on Windows, and 100%20 starts a valid
+// escape, which the bug decodes.
+func TestTheStudiosOwnAgentsFileIsLeftOutUnderAnyIndexPath(t *testing.T) {
+	names := []string{"C#", "100%", "100%20"}
+	if runtime.GOOS != "windows" {
+		names = append(names, "what?")
+	}
+	for _, name := range names {
+		src, built := t.TempDir(), filepath.Join(t.TempDir(), name, "kb")
+		write(t, filepath.Join(src, "AGENTS.md"), ownAgents(""))
+		gufiDir(t, built, map[string][2]int64{"AGENTS.md": {2330, 900}, "a.md": {10, 100}})
+		LeaveOutOwn(built, src, func(s string) { t.Errorf("%s: %s", name, s) })
+		if got, want := totalsOf(t, built), "a.md 1 10 10 10 100 100"; got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 	}
 }
