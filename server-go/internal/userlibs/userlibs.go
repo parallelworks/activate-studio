@@ -535,6 +535,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Users.OnRemoved(m.linksRemoved)
 	search.IndexQueued = m.spaceQueued
 	a.Providers.SpaceFolder = m.SpaceFolder
+	a.Providers.CloudWhere = m.CloudWhere
 	a.Providers.SpaceChanged = m.SpaceTransferred
 	a.Providers.SpaceAccount = m.SpaceAccount
 	a.Providers.WriteShares = func(root string) []string {
@@ -719,6 +720,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		return jsonv.NewObject("hosts", float64(m.warm(w))), nil
 	}))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
+	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
 	// ?index=1 deletes the index the Studio built first, as the person.
 	mux.HandleFunc("DELETE "+base+"/{id}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		index := ""

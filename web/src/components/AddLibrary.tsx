@@ -25,7 +25,7 @@ import { SystemChip } from './SystemChip'
 import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName, type AddOptions, type PwBuckets, type Target } from './addLibraryTarget'
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
-import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHome } from '../cloudHome'
+import { attachedStorage, cloudHomeFate, lastingWhy, underCloudHome, useCloudHome } from '../cloudHome'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -535,6 +535,11 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
             ? <> {onStorage} is on storage attached to the cluster.{' '}
               <Button size="sm" variant="outline" onClick={() => choose(onStorage)}>Use {onStorage}</Button></>
             : ` ${attachedStorage(cloud) || 'To keep files past that, attach storage to the cluster on the platform.'}`}
+        </Callout>
+      )}
+      {cloud && mine && onStorage && folder === onStorage && (
+        <Callout tone="info" size="sm" title="On attached storage">
+          {lastingWhy(cloud)} A folder under home, such as <code>~/studio</code>, can still be chosen.
         </Callout>
       )}
       {refused && status?.signInOffered && <PlatformSignInPanel onChanged={() => { check.again(); signedIn() }} />}

@@ -374,8 +374,14 @@ export interface CloudHome {
   storage?: { path: string; fs: string; kind: string; folder: string | null }[]
   /** A folder for My library on that storage. */
   suggested?: string | null
+  /** Where pw code works for the viewer there by default, on that
+   *  storage: chats (with no My library there) and agents. */
+  pwcode?: { chat: string; agents: string } | null
   error?: string
 }
+
+/** A library of the viewer's whose folder or index is gone from its system. */
+export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -1130,6 +1136,7 @@ export const api = {
   /** Whether a cluster (the Studio's own where none is named) is a cloud
    *  cluster, where home is deleted with it, and the storage that outlives it. */
   cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
+  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */

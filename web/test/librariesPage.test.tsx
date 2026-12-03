@@ -91,6 +91,8 @@ interface Server {
   deleted?: boolean
   /** What /api/user-libraries/cloud-home says of each cluster. */
   cloud?: Record<string, Record<string, unknown>>
+  /** What /api/user-libraries/there says is gone. */
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
@@ -238,6 +240,7 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
       return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
@@ -1207,6 +1210,18 @@ describe('Settings, Indexing, Libraries', () => {
     expect(await within(detailOf('Notes')).findByRole('button', { name: 'View log' })).toBeInTheDocument()
     expect(within(main).queryByRole('button', { name: /Delete index|More actions/ })).toBeNull()
     expect(s.calls.some(c => c.url.startsWith('/api/setup/browse'))).toBe(false)
+  })
+})
+
+describe('a library whose folder or index is gone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  it('says so on its card, in the line the server has for it', async () => {
+    const lib = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null, sourceRoot: '/home/me/data' }
+    const line = 'Its index /home/me/.activate-studio/indexes/data-1a2b3c4d/data on box is gone. Rebuild makes it again from the folder.'
+    const s = server({ user: [lib], gone: [{ id: lib.id, folderGone: false, indexGone: true, line }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
+    expect(rowOf('data on box').textContent).toContain('Index gone')
   })
 })
 
