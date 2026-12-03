@@ -119,6 +119,11 @@ function stubServer(s: Server) {
       return reply({ id: depth[1], depth: (body as { depth: string }).depth })
     }
     if (path === '/api/libraries' && method === 'GET') return reply({ canBuild: !!s.canBuild, bucketEndpoints: s.endpoints, libraries: s.libs.map(l => (l.primary ? { ...l, sourceRoot: s.primary, label: s.primary.split('/').pop() } : l)) })
+    const download = /^\/api\/libraries\/([^/]+)\/download$/.exec(path)
+    if (download && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === download[1] && l.build ? { ...l, build: { ...l.build, download: (body as { download: boolean }).download } } : l))
+      return reply({ library: s.libs.find(l => l.id === download[1]), job: null })
+    }
     const through = /^\/api\/libraries\/([^/]+)\/read-through(\/test)?$/.exec(path)
     if (through) {
       const b = body as { destination: string; root?: string; sshOptions?: string }
@@ -869,6 +874,30 @@ describe('Settings, Indexing, Libraries', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('a library added elsewhere, such as the Library page\'s dialog, joins the list at once with its progress', async () => {
+    const s = server({ libs: [PRIMARY] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    expect(screen.queryByText('Papers', { selector: '.lib-name' })).toBeNull()
+    s.libs = [...s.libs, BUILT_HERE]
+    const { libraryAdded } = await import('../src/libraryWatch')
+    libraryAdded()
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Building')).toBeInTheDocument()
+    expect(row.textContent).toContain('120 folders')
+  })
+
+  it('says what the last pass left unread, and downloads a cloud folder\'s online only files when asked', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 3, onlineOnly: 1250 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents could not be read; the index log names them.')
+    expect(row.textContent).toContain('1,250 files are online only: indexed by name, not downloaded.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
   })
 
   it('a built library rebuilds from its row', async () => {
