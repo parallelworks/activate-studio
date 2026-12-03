@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window now (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script. The window is built and its logic tested on Linux, and it has not yet been run on Windows. What a release still needs is listed under [Still to do](#still-to-do-for-a-release); the point of this work is that Windows no longer goes through WSL.
+*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window now (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script. The window is built and its logic tested on Linux, and the windows-app workflow installs it on a Windows runner and uses it there as a person would ([Testing it on Windows](#testing-it-on-windows)). What a release still needs is listed under [Still to do](#still-to-do-for-a-release); the point of this work is that Windows no longer goes through WSL.
 
 ## What it runs
 
@@ -81,6 +81,24 @@ This copies the folder to `%LOCALAPPDATA%\Programs\ACTIVATE Studio` without admi
 
 The server alone still runs without the window from a folder laid out by hand, with [`deploy/windows/run.ps1`](../deploy/windows/run.ps1).
 
+## Testing it on Windows
+
+The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it builds GUFI and tesseract in Cygwin and runs the window's Go tests; on Linux it builds the app with `build_app.sh`; then a Windows runner installs and uses the zip with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
+
+- the zip, marked as downloaded, unpacked into a folder with a space, and `install.ps1` run as above: the install's folder, shortcut, Settings entry and version, the mark of the web cleared, nothing outside the user;
+- the launch `install.ps1` makes runs the window's self test (`desktop/wails/selftest.go`, which the Linux test drives too): the Studio draws in WebView2, the folder chooser's bridge answers, an index build and a search, a relaunch, a port changed in Settings and followed;
+- opened from the Start menu and held open: the server a child of the window, in its Job Object, listening on 127.0.0.1 only; through the page, search by meaning, OCR, a library added and searched, a Query across both; the menu bar's items, View's zoom (the page lays out at 125%) and the zoom kept for the next launch; a second launch bringing the minimized window back; `install.ps1` and `uninstall.ps1` refusing while it runs; closing the window and killing it each ending the server and freeing its port;
+- the Visual C++ check: what it finds on the runner (which has the runtime), and its offer, declined and remembered, when told to look for a DLL no Windows has (`STUDIO_SHELL_TEST_VCRUNTIME`, read only in the self test);
+- uninstall as Settings runs it: the app, shortcut and entry gone, the index, settings, logs and documents kept.
+
+The screenshots of the window are in the run's `windows-window-shots` artifact, and the log and the window's reports in `windows-install-log`. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip, as the user who would install the app:
+
+```
+powershell -ExecutionPolicy Bypass -File test_install.ps1 -Zip activate-studio-windows-x64.zip
+```
+
+It refuses to run where the app is installed for that user or is running, or where the data folder it would use exists (`-DataDir` names a new one), and removes what it made when it ends (`-Keep` leaves it). [`deploy/windows/lint.ps1`](../deploy/windows/lint.ps1) parses the PowerShell scripts, checks that they are ASCII (Windows PowerShell reads a script without a byte order mark in the computer's code page) and runs PSScriptAnalyzer.
+
 ## What Windows changes
 
 These hold for every change to the server:
@@ -94,8 +112,8 @@ These hold for every change to the server:
 
 ## Still to do for a release
 
-- Run the window on Windows: it has been compiled for Windows and its logic tested on Linux, but not yet opened on Windows.
-- An installer program (MSI or similar) and the updater, with a release workflow that builds GUFI and tesseract on a Windows runner and signs the programs. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
+- A green windows-app run, and `test_install.ps1` by hand on a Windows 10 and a Windows 11 PC (a laptop's scaled display, a Documents folder in OneDrive, SmartScreen on the first launch of a downloaded copy).
+- An installer program (MSI or similar) and the updater, with a release job in windows-app that signs the programs and publishes the zip. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
 - Tesseract built from the pinned sources as on the other platforms, and the Cygwin DLLs' license texts in full.
 - The window's size and place, the title bar in the page's color, and the system proxy, as the Mac app has them.
 - The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.
