@@ -17,7 +17,7 @@ import {
 } from './libraries.js'
 import { runPreExtract } from './preextract.js'
 import { effectiveSettings } from './settings.js'
-import { scanLatestDetail } from './dirScan.js'
+import { Ctimes, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -317,10 +317,10 @@ function countDbs(root: string, cap = 200_000): number {
  *  sweep records them; the folders that could not be listed for want of
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
-async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; deniedRel: string[]; locked: Locked[] }> {
+async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
   const r = await scanLatestDetail(root, EXCLUDE_DIRS, SKIP_ALSO)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
-  return { latest: Object.fromEntries(r.latest), deniedRel: r.denied, locked: r.locked }
+  return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }
 
 /** Records what this build or sync could not read, and starts the next
@@ -467,7 +467,7 @@ async function fullBuild(id: string, job: IndexJob): Promise<{ ms: number }> {
   try {
     if (!isDir(src)) throw new Error(`${src} is not a folder any more`)
     // Taken first, so a change made during the build is still new to the sync.
-    const { latest: snapshot, locked } = await scanDirsDetail(src, id)
+    const { latest: snapshot, ctime, deniedRel, locked } = await scanDirsDetail(src, id)
     progress('Indexing folders')
     await fsp.mkdir(b.indexDir, { recursive: true })
     await fsp.mkdir(b.cacheRoot, { recursive: true })
@@ -497,6 +497,7 @@ async function fullBuild(id: string, job: IndexJob): Promise<{ ms: number }> {
     const counts = await settle(def)
     settleDenied(id)
     await saveState(id, snapshot)
+    await new Ctimes(stateFile(id)).save(ctime, deniedRel)
     await writeDepthRecord(depthFile(id), depthRecordOf(s))
     updateBuild(id, { state: 'ready', error: null, ...counts })
     remapAfterMeaning(id, s, 5_000)
@@ -529,20 +530,23 @@ async function indexSubtree(def: LibraryDef, rel: string, locked: Locked[]): Pro
   await enrich(def, { subdir: rel }, () => {})
 }
 
-/** The top folder's own files: its db.db alone. */
-async function indexTop(def: LibraryDef, locked: Locked[]): Promise<void> {
+/** One folder's own files, '' for the top folder: its db.db alone; the
+ *  folders in it keep their indexes. */
+async function indexAlone(def: LibraryDef, rel: string, locked: Locked[]): Promise<void> {
   const b = def.build!
-  const stage = path.join(b.indexDir, `.inc-top-${Date.now()}`)
+  const stage = path.join(b.indexDir, `.inc-alone-${Date.now()}-${Math.floor(Math.random() * 1e6)}`)
   await fsp.mkdir(stage, { recursive: true })
   try {
-    // The top alone: nothing inside it is indexed, so only it is opened.
-    const top = locked.filter(l => l.rel === '').map(l => ({ ...l, dirs: [] }))
-    const built = await dir2index(def.id, def.sourceRoot!, stage, top, ['--max-level', '0'], Math.min(4, threadsFor()))
-    await fsp.rename(path.join(built, 'db.db'), path.join(def.indexRoot, 'db.db'))
+    // The folder alone: nothing inside it is indexed, so only it is opened.
+    const own = lockedUnder(locked, rel).filter(l => l.rel === '').map(l => ({ ...l, dirs: [] }))
+    const built = await dir2index(def.id, path.join(def.sourceRoot!, rel), stage, own, ['--max-level', '0'], Math.min(4, threadsFor()))
+    const dest = path.join(def.indexRoot, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
   } finally {
     await rmTree(stage)
   }
-  await enrich(def, { noRecurse: true }, () => {})
+  await enrich(def, { ...(rel ? { subdir: rel } : {}), noRecurse: true }, () => {})
 }
 
 /**
@@ -562,18 +566,21 @@ export async function syncLibrary(id: string): Promise<string[]> {
     const depth = await pendingDepthChange(id, s)
     // An index from before enrich.py dropped the provenance line: cleaned in place once.
     const tidy = textCleanNeeded(def.indexRoot)
-    const { latest: scan, deniedRel, locked } = await scanDirsDetail(def.sourceRoot, id)
+    const { latest: scan, ctime, files, deniedRel, locked } = await scanDirsDetail(def.sourceRoot, id)
     // An index an earlier version built of a read-only folder has index
     // folders this process may not write in: opened, so a sync, the text
     // pass and a change of depth can write there (indexModes.ts).
     openIndex(def.indexRoot, locked)
-    const before = loadState(id) ?? scan
+    const saved = loadState(id)
+    const before = saved ?? scan
+    const ct = new Ctimes(stateFile(id))
+    const moved = (rel: string) => saved !== null && ct.moved(rel, ctime.get(rel) ?? 0)
     // A folder the Studio may not read now (macOS privacy settings, say) is
     // kept as it was last indexed: not taken for removed, and not indexed again.
     for (const rel of deniedRel) for (const k of Object.keys(before)) if (k === rel || !rel || k.startsWith(`${rel}/`)) scan[k] = before[k]
-    if (!loadState(id)) await saveState(id, scan)
-    const top = (before[''] ?? 0) < (scan[''] ?? 0)
-    let changed = Object.keys(scan).filter(rel => rel && (before[rel] ?? 0) < scan[rel])
+    if (!saved) await saveState(id, scan)
+    const top = (before[''] ?? 0) < (scan[''] ?? 0) || moved('')
+    let changed = Object.keys(scan).filter(rel => rel && ((before[rel] ?? 0) < scan[rel] || moved(rel)))
     // Folders inside a read-only one that such a build left out: indexed now.
     for (const l of locked) {
       for (const d of l.dirs) {
@@ -582,23 +589,30 @@ export async function syncLibrary(id: string): Promise<string[]> {
       }
     }
     changed = [...new Set(changed)].sort()
-    changed = changed.filter(rel => !changed.some(o => o !== rel && rel.startsWith(`${o}/`)))
-    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !Object.keys(scan).some(s => rel.startsWith(`${s}/`) && changed.includes(s)))
-    if (!top && !changed.length && !removed.length && !depth && !tidy) { settleDenied(id); return [] }
+    const steps = syncSteps(changed, rel => fs.existsSync(path.join(def.indexRoot, rel, 'db.db')))
+    // A folder indexed whole again drops what is gone below it.
+    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !steps.some(st => !st.alone && rel.startsWith(`${st.rel}/`)))
+    if (!top && !steps.length && !removed.length && !depth && !tidy) {
+      if (!ct.recorded) await ct.save(ctime, deniedRel)
+      settleDenied(id)
+      return []
+    }
     const done: string[] = []
     const failed: string[] = []
     const next = { ...scan }
+    const kept = new Set<string>()
     for (const rel of removed) { await rmTree(path.join(def.indexRoot, rel)).catch(() => {}); done.push(`${rel} (removed)`) }
-    for (const rel of changed) {
-      try { await indexSubtree(def, rel, locked); done.push(rel) } catch (e) {
+    for (const { rel, alone, covers } of mergeSyncSteps(steps, files, deniedRel)) {
+      try { await (alone ? indexAlone(def, rel, locked) : indexSubtree(def, rel, locked)); done.push(...(covers ?? [rel])) } catch (e) {
         failed.push(`${rel}: ${(e as Error).message}`)
-        for (const k of Object.keys(next)) if (k === rel || k.startsWith(`${rel}/`)) { if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
+        for (const k of Object.keys(next)) if (k === rel || (!alone && k.startsWith(`${rel}/`))) { kept.add(k); if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
       }
     }
     if (top) {
-      try { await indexTop(def, locked); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
+      try { await indexAlone(def, '', locked); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); kept.add(''); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
     }
     await saveState(id, next)
+    await ct.save(ctime, deniedRel, rel => kept.has(rel))
     if (depth) {
       // Shown as updating while it runs; a failure keeps the old record, so
       // the next sync tries again.

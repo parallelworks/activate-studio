@@ -343,6 +343,7 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 		p.Progress(0, total)
 	}
 	results := make([]FileResult, total)
+	order := handOutOrder(p.KBRoot, files, x.jobs)
 	work := make(chan int)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -364,7 +365,7 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 		}()
 	}
 feed:
-	for i := range files {
+	for _, i := range order {
 		select {
 		case work <- i:
 		case <-ctx.Done():
@@ -411,6 +412,28 @@ feed:
 	}
 	s.Ms = time.Since(t0).Milliseconds()
 	return s, ctx.Err()
+}
+
+// handOutOrder is the order the workers take files in: the biggest first,
+// so a big document met late does not leave the pass waiting on one worker
+// while the others sit idle. A file's size is a fair guess at its work.
+// With no more files than workers, every file starts at once anyway.
+func handOutOrder(root string, files []string, jobs int) []int {
+	order := make([]int, len(files))
+	for i := range order {
+		order[i] = i
+	}
+	if jobs < 2 || len(files) <= jobs {
+		return order
+	}
+	size := make([]int64, len(files))
+	for i, rel := range files {
+		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			size[i] = st.Size()
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool { return size[order[a]] > size[order[b]] })
+	return order
 }
 
 // Plan lists the files in scope that the cache holds text for, as

@@ -803,19 +803,31 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	return nil
 }
 
-func (c *jobCtx) indexRootFiles() error {
+func (c *jobCtx) indexRootFiles() error { return c.indexAlone("") }
+
+// indexAlone indexes a folder's own files again, "" for the top: its db.db
+// alone, swapped in when built; the folders in it keep their indexes.
+func (c *jobCtx) indexAlone(rel string) error {
 	ix := c.ix
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-root-%d", c.rec.pub.ID))
-	c.setCurrent("(files at the top)")
+	src := filepath.Join(ix.P.KBRoot, rel)
+	if rel == "" {
+		c.setCurrent("(files at the top)")
+	} else {
+		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+			return fmt.Errorf("not a directory: %s", rel)
+		}
+		c.setCurrent(rel)
+	}
+	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
-	built, err := c.names(ix.P.KBRoot, staging, true)
+	built, err := c.names(src, staging, true)
 	if err != nil {
 		return err
 	}
-	if err := c.documents(scope{noRecurse: true}); err != nil {
+	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: built, cache: ix.P.ExtractCache, noRecurse: true}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {
@@ -824,14 +836,15 @@ func (c *jobCtx) indexRootFiles() error {
 	if c.aborted() {
 		return ErrCancelled
 	}
-	if err := os.MkdirAll(ix.P.GufiIndex, 0o755); err != nil {
+	dest := filepath.Join(ix.P.GufiIndex, rel)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(ix.P.GufiIndex, "db.db")); err != nil {
+	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
 		return err
 	}
 	c.searchable()
-	ix.afterChange("")
+	ix.afterChange(rel)
 	return nil
 }
 
@@ -1055,6 +1068,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{p.ExtractCache, filepath.Join(to, "extract")},
 			{p.EmbedCache, filepath.Join(to, "embed-cache.db")},
 			{p.SweepState, filepath.Join(to, "sweep-state.json")},
+			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1104,6 +1118,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "extract"), p.ExtractCache},
 			{filepath.Join(mine, "embed-cache.db"), p.EmbedCache},
 			{filepath.Join(mine, "sweep-state.json"), p.SweepState},
+			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -1168,7 +1183,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
-	snapshot := ix.sweepSnapshot()
+	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(ix.P.GufiIndex, "db.db"))
 	c.with(func(j *IndexJob) {
 		if live {
@@ -1220,7 +1235,7 @@ func (c *jobCtx) buildWholeFolder() error {
 		c.searchable()
 	}
 	ix.afterChange("")
-	if err := ix.saveSweepState(snapshot); err != nil {
+	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
 	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
@@ -1266,7 +1281,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, p.DepthState, p.RootMark, p.SemanticMapDir,
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
 			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
 			if err := rmTree(d); err != nil {
 				return err

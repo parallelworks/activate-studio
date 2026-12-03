@@ -58,3 +58,45 @@ func TestOpenCacheMovesWithoutRowidCache(t *testing.T) {
 	}
 	again.Close()
 }
+
+// A sync looks its hashes up; a pass that needs much of the cache reads it
+// through. Both must find the same ones.
+func TestCachedHashes(t *testing.T) {
+	db, err := OpenCache(filepath.Join(t.TempDir(), "embed-cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var rows [][2]any
+	for i := range 3000 {
+		rows = append(rows, [2]any{ChunkHash("m", strings.Repeat("y", i+1)), bytes.Repeat([]byte{1}, 16)})
+	}
+	if err := insertRows(db, rows); err != nil {
+		t.Fatal(err)
+	}
+	need, want := map[string]bool{}, map[string]bool{}
+	for i := 0; i < 3000; i += 2 {
+		h := ChunkHash("m", strings.Repeat("y", i+1))
+		need[h], want[h] = true, true
+	}
+	for i := range 300 {
+		need[ChunkHash("other", strings.Repeat("y", i+1))] = true
+	}
+	for _, size := range []int64{0, 1 << 40} {
+		got, err := cachedHashes(db, need, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("cache of %d bytes: %d found, want %d", size, len(got), len(want))
+		}
+		for h := range want {
+			if !got[h] {
+				t.Fatalf("cache of %d bytes: %s not found", size, h)
+			}
+		}
+	}
+	if got, err := cachedHashes(db, map[string]bool{}, 1<<40); err != nil || len(got) != 0 {
+		t.Fatalf("nothing needed: %v, %v", got, err)
+	}
+}
