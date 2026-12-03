@@ -116,18 +116,19 @@ const (
 
 func accessValues(work string) map[string]string {
 	return map[string]string{
-		"inputs.app_settings.workdir":                work,
-		"inputs.app_settings.rundir":                 filepath.Join(work, "run"),
-		"inputs.app_settings.self_url":               exSelf,
-		"inputs.kb_settings.kb_root":                 filepath.Join(work, "kb"),
-		"inputs.model_settings.posture":              "multi-strict",
-		"inputs.model_settings.platform_host":        "platform.example.com",
-		"inputs.access_settings.admins":              exAdmins,
-		"inputs.access_settings.bucket_endpoints":    exEndpoints,
-		"inputs.access_settings.shared_chat_history": "true",
-		"inputs.access_settings.custom_tools":        "false",
-		"inputs.access_settings.oidc_client_id":      "tide-studio",
-		"inputs.access_settings.oidc_client_secret":  exSecret,
+		"inputs.app_settings.workdir":                     work,
+		"inputs.app_settings.rundir":                      filepath.Join(work, "run"),
+		"inputs.app_settings.self_url":                    exSelf,
+		"inputs.kb_settings.kb_root":                      filepath.Join(work, "kb"),
+		"inputs.model_settings.posture":                   "multi-strict",
+		"inputs.model_settings.platform_host":             "platform.example.com",
+		"inputs.access_settings.admins":                   exAdmins,
+		"inputs.access_settings.bucket_endpoints":         exEndpoints,
+		"inputs.access_settings.shared_chat_history":      "true",
+		"inputs.access_settings.custom_tools":             "false",
+		"inputs.access_settings.oidc_client_id":           "tide-studio",
+		"inputs.access_settings.oidc_client_secret":       exSecret,
+		"inputs.resource_and_execution.resource.provider": "aws",
 	}
 }
 
@@ -225,6 +226,11 @@ func TestDeployFormReachesTheLoginNodeServer(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, env[k], want)
 		}
 	}
+	// The resource's provider, for the note on an index under home on a
+	// cloud cluster.
+	if env["STUDIO_CLUSTER_PROVIDER"] != "aws" {
+		t.Errorf("STUDIO_CLUSTER_PROVIDER = %q", env["STUDIO_CLUSTER_PROVIDER"])
+	}
 }
 
 // runtimeArgs is the stand-in container runtime: it records its --env
@@ -255,6 +261,9 @@ func TestDeployFormReachesTheLoginNodeContainer(t *testing.T) {
 		if env[k] != want {
 			t.Errorf("--env %s = %q, want %q", k, env[k], want)
 		}
+	}
+	if env["STUDIO_CLUSTER_PROVIDER"] != "aws" {
+		t.Errorf("--env STUDIO_CLUSTER_PROVIDER = %q", env["STUDIO_CLUSTER_PROVIDER"])
 	}
 }
 
@@ -304,6 +313,29 @@ PORT=8123 exec "$@"
 	for _, k := range []string{"STUDIO_ADMINS", "STUDIO_BUCKET_ENDPOINTS", "CHAT_SHARED_HISTORY", "STUDIO_CUSTOM_TOOLS", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI", "OIDC_SCOPES"} {
 		if _, ok := env[k]; ok {
 			t.Errorf("--env %s given for an empty field", k)
+		}
+	}
+}
+
+// On a cloud cluster with no Index Directory, the run log says the
+// Studio's data is under home there, which destroying the cluster deletes.
+func TestDeployFormNotesHomeOnACloudCluster(t *testing.T) {
+	needBash(t)
+	doc := deployDoc(t)
+	for _, c := range []struct {
+		provider, indexBase string
+		note                bool
+	}{{"aws", "", true}, {"google", "", true}, {"existing", "", false}, {"aws", "/shared/studio", false}} {
+		work := t.TempDir()
+		v := accessValues(work)
+		v["inputs.resource_and_execution.resource.provider"] = c.provider
+		v["inputs.kb_settings.index_base"] = c.indexBase
+		if c.indexBase != "" {
+			v["inputs.kb_settings.index_base"] = filepath.Join(work, "shared")
+		}
+		log := bash(t, work, step(t, doc, "setup", "Create directories", v), "HOME="+t.TempDir())
+		if got := strings.Contains(log, "deleted when it is destroyed"); got != c.note {
+			t.Errorf("%s, index base %q: note %v, want %v:\n%s", c.provider, c.indexBase, got, c.note, log)
 		}
 	}
 }

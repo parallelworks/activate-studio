@@ -1,3 +1,4 @@
+import { PwCodeHomeNote } from '../components/PwCodeHomeNote'
 import { LibrariesSection } from '../components/LibrariesSection'
 import { ModelAccessSection } from '../components/ModelAccessSection'
 import { AccountsSection } from '../components/AccountsSection'
@@ -1085,6 +1086,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 tools and models, and is what answers without ACTIVATE. People with ACTIVATE can switch either way in
                 the chat bar.
               </p>
+              {cfg.platform && <PwCodeHomeNote />}
               <div className="settings-grid">
                 <Field label="Engine">
                   <Select items={CHAT_ENGINES} value={form.chatEngine ?? 'auto'} onValueChange={v => v && setForm({ ...form, chatEngine: v })} />

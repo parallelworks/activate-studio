@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react'
+import { api, type CloudHome } from './api'
+
+// Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
+// on cloud clusters): home there is on the controller's disks, kept when
+// the cluster stops and deleted when it is destroyed. What the server found
+// of each cluster is asked once a page load.
+
+const asked = new Map<string, Promise<CloudHome | null>>()
+
+/** What is known of a cluster ('' for the Studio's own), asked once. */
+export function cloudHomeOf(cluster: string): Promise<CloudHome | null> {
+  let p = asked.get(cluster)
+  if (!p) {
+    p = api.cloudHome(cluster || undefined).then(c => {
+      // A cluster that could not be reached is asked again next time.
+      if (c.error) asked.delete(cluster)
+      return c
+    }, () => { asked.delete(cluster); return null })
+    asked.set(cluster, p)
+  }
+  return p
+}
+
+/** Each of these clusters as far as it is known, by name. */
+export function useCloudHomes(clusters: string[]): Record<string, CloudHome> {
+  const [found, setFound] = useState<Record<string, CloudHome>>({})
+  const key = [...new Set(clusters)].sort().join('\n')
+  useEffect(() => {
+    let live = true
+    for (const c of key ? key.split('\n') : []) {
+      void cloudHomeOf(c).then(h => { if (live && h) setFound(f => ({ ...f, [c]: h })) })
+    }
+    return () => { live = false }
+  }, [key])
+  return found
+}
+
+/** One cluster, or none while `cluster` is null. */
+export function useCloudHome(cluster: string | null): CloudHome | null {
+  const all = useCloudHomes(cluster === null ? [] : [cluster])
+  return cluster === null ? null : all[cluster] ?? null
+}
+
+/** Whether a path there, as written (~/x or absolute), is under home on a
+ *  cloud cluster whose home is not itself on shared storage. */
+export function underCloudHome(c: CloudHome | null | undefined, path: string | null | undefined): boolean {
+  if (!c?.cloud || c.homeShared || !path) return false
+  const p = path.trim()
+  if (p === '~' || p.startsWith('~/') || p === '$HOME' || p.startsWith('$HOME/')) return true
+  const home = (c.home ?? '').replace(/\/+$/, '')
+  return !!home && (p === home || p.startsWith(`${home}/`))
+}
+
+/** What happens to home on a cloud cluster, in one sentence. */
+export const cloudHomeFate = (cluster: string) =>
+  `${cluster} is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.`
+
+/** The storage that outlives the cluster, to suggest; '' where there is none. */
+export function attachedStorage(c: CloudHome | null | undefined): string {
+  const s = c?.storage ?? []
+  if (!s.length) return ''
+  const first = s.find(x => x.folder) ?? s[0]
+  return `${first.kind === 'bucket' ? 'A bucket' : first.kind} is mounted at ${first.path}${first.folder ? `, where ${first.folder} is yours` : ''}.`
+}
