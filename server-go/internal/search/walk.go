@@ -92,6 +92,35 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if stages == nil {
 		return nil, nil
 	}
+	// A GUFI before 0.8.1 has no --internal-copy: a guarded walk reads the
+	// Studio's tables in -E there, where a folder without them fails that
+	// statement alone (gufitrace counts it as expected).
+	if lim.Guard {
+		out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true)
+		var uo *errUnknownOption
+		if !errors.As(err, &uo) {
+			if err != nil {
+				return nil, err
+			}
+			return gufi.WalkRows(out, printed, roots), nil
+		}
+		lim.Guard = false
+		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
+	}
+	out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true)
+	var uo *errUnknownOption
+	if errors.As(err, &uo) {
+		out, err = e.walkOnce(ctx, stages, roots, printed, isRemote, false)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gufi.WalkRows(out, printed, roots), nil
+}
+
+// walkOnce runs a walk's stages; current false is for a GUFI before
+// --external-copy and --no-print-sql-on-err.
+func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, isRemote, current bool) (string, error) {
 	exec := func(current bool) (string, error) {
 		s := stages
 		if !current {
@@ -109,15 +138,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		}
 		return e.runLocal(ctx, append(args, printed...), 60*time.Second)
 	}
-	out, err := exec(true)
-	var uo *errUnknownOption
-	if errors.As(err, &uo) {
-		out, err = exec(false)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return exec(current)
 }
 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of

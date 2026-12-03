@@ -895,6 +895,17 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getByText(/Depth is how far an index goes/)).toBeInTheDocument()
   })
 
+  it('an index it only reads with vectors in GUFI\'s external databases alone says it is searched by meaning', async () => {
+    const GUFI_FORMAT = { ...SITE, id: 'gufi-format', label: 'GUFI format', indexRoot: '/data/gufi-format', caps: { index: true, fullText: true, vectors: false, extVectors: true } }
+    const s = server({ libs: [PRIMARY, SITE, GUFI_FORMAT] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('GUFI format'))
+    expect(within(row).getByText('Names, metadata, text and meaning')).toBeInTheDocument()
+    expect(within(row).getByText('Text and meaning')).toBeInTheDocument()
+    // One with no vectors anywhere still says text alone.
+    expect(within(rowOf('Site index')).getByText('Names, metadata and text')).toBeInTheDocument()
+  })
+
   describe('a new depth on a library built on a remote system', () => {
     const OVER_SSH = {
       ...BUILT_REMOTE, indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', state: 'ready', directories: 6, files: 40, builtAt: '2026-10-20T00:00:00Z', progress: null,

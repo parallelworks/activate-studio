@@ -33,7 +33,9 @@ export interface PublicLibrary {
   addOnly?: boolean
   pinned: boolean
   source: boolean
-  caps: { index: boolean; fullText: boolean; vectors: boolean }
+  /** vectors is the Studio's own (gvec); extVectors, vectors in GUFI's
+   *  external databases (ext_vectors), which search by meaning reads too. */
+  caps: { index: boolean; fullText: boolean; vectors: boolean; extVectors?: boolean }
   /** The cluster a user's own library lives on. */
   site?: string | null
   /** The cluster a library in a folder on the Studio's own server is on,
