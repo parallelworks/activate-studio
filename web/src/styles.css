@@ -2532,18 +2532,18 @@ a.identity-btn { text-decoration: none; }
 .ix-found { margin-top: 4px; }
 .ix-meaning { margin-top: 10px; }
 .meaning-level { max-width: var(--settings-measure); }
-/* Index depth: the scale is inset by a tenth on each side, so each stop
-   sits over the middle of its name, which wraps within its fifth of the
+/* Index depth: the scale is inset by a twelfth on each side, so each stop
+   sits over the middle of its name, which wraps within its sixth of the
    width rather than being shortened. */
 .depth-control { max-width: var(--settings-measure); }
 .depth-note { display: block; margin-top: 4px; }
 .depth-scale { position: relative; display: flex; flex-direction: column; gap: 2px; }
-.depth-slider { box-sizing: border-box; padding-inline: 10%; }
+.depth-slider { box-sizing: border-box; padding-inline: calc(100% / 12); }
 /* Notches on the track (8px down, 4px tall, as the slider draws it) at the
    stops between its ends, but for the chosen one, where the thumb is. */
-.depth-notches { position: absolute; left: 10%; right: 10%; top: 8px; height: 4px; pointer-events: none; }
+.depth-notches { position: absolute; left: calc(100% / 12); right: calc(100% / 12); top: 8px; height: 4px; pointer-events: none; }
 .depth-notch { position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 50%; background: var(--theme-panel-bg, #fff); transform: translate(-50%, -50%); }
-.depth-stops { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start; }
+.depth-stops { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; }
 .depth-stop { appearance: none; background: none; border: 0; border-radius: 4px; padding: 2px; font: inherit; font-size: 12px; line-height: 1.3;
   color: var(--pw-muted); text-align: center; cursor: pointer; }
 @media (max-width: 520px) { .depth-stop { font-size: 11px; } }

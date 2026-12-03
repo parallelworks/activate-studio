@@ -74,11 +74,12 @@ export interface PublicLibrary {
   nameBase?: string
 }
 /** How much of a library search by meaning covers; follows the depth. */
-export type MeaningLevel = 'off' | 'documents' | 'full'
+export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
 /** How deep a library is indexed, each stop adding to the one before:
  *  names; the words inside files; text in images and scans (OCR); search by
- *  meaning over documents; and over every file with text. */
-export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full'
+ *  meaning over documents; over every file with text; and over every
+ *  passage of every file with text. */
+export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full' | 'meaning-whole'
 /** Settings' listing adds where each library points. */
 export interface SettingsLibrary extends PublicLibrary {
   indexRoot: string

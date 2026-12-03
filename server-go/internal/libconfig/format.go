@@ -334,7 +334,7 @@ func depthOf(m map[string]any) (string, error) {
 			return s, nil
 		}
 	}
-	return "", errors.New("depth: names, text, ocr, meaning-documents or meaning-full")
+	return "", errors.New("depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 }
 
 // sshOf is a host over ssh as an entry gives it: user@host or host (or an

@@ -467,10 +467,10 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if body.Has("meaning") && !index.IsMeaningLevel(body.Get("meaning")) {
-		return apierr.New(400, "meaning: off, documents or full")
+		return apierr.New(400, "meaning: off, documents, full or whole")
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
-		return apierr.New(400, "depth: names, text, ocr, meaning-documents or meaning-full")
+		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
 	for _, d := range c.Create {
 		if err := os.MkdirAll(d, 0o755); err != nil {

@@ -349,7 +349,7 @@ fields of the Add a library form for it:
 
 `label` is optional for every kind (the last part of the path otherwise),
 `mode` defaults to `connect`, and `depth` is one of the index depths
-(`names` to `meaning-full`). Paths are absolute or under `~`, which is
+(`names` to `meaning-whole`). Paths are absolute or under `~`, which is
 the importing person's home here, or their home on the remote system.
 `readThrough` is the host the files are read through (see "Reading
 originals through another host"): `destination`, `port`, `sshOptions`,

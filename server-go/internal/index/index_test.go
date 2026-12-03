@@ -359,6 +359,9 @@ func TestDepthChange(t *testing.T) {
 		{r("ocr", true, "standard"), r("meaning-documents", true, "standard"), "false true search by meaning"},
 		{r("meaning-full", true, "standard"), r("text", false, "standard"), "false false "},
 		{r("meaning-documents", true, "standard"), r("meaning-documents", true, "faster"), "false true search by meaning"},
+		{r("meaning-documents", true, "standard"), r("meaning-full", true, "standard"), "false true search by meaning"},
+		{r("meaning-full", true, "standard"), r("meaning-whole", true, "standard"), "false true search by meaning"},
+		{r("meaning-whole", true, "standard"), r("meaning-full", true, "standard"), "false false "},
 	}
 	for _, c := range cases {
 		ch := DepthChangeOf(c.was, c.now)
@@ -368,6 +371,26 @@ func TestDepthChange(t *testing.T) {
 	}
 	if DepthChangeOf(r("text", false, "standard"), r("text", false, "standard")) != nil {
 		t.Error("same record")
+	}
+}
+
+func TestMeaningArgs(t *testing.T) {
+	cases := map[MeaningLevel]string{
+		"off":       "[]",
+		"documents": "[--max-chunks 4 --documents-only]",
+		"full":      "[]",
+		"whole":     "[--max-chunks 1000]",
+	}
+	for level, want := range cases {
+		if got := fmt.Sprint(MeaningArgs(level, "standard")); got != want {
+			t.Errorf("%s: %s, want %s", level, got, want)
+		}
+	}
+	if got := fmt.Sprint(MeaningArgs("whole", "faster")); got != "[--max-chunks 1000 --max-tokens 128]" {
+		t.Errorf("whole, faster: %s", got)
+	}
+	if _, _, m := DepthParts(DepthMeaningWhole); m != "whole" {
+		t.Errorf("meaning-whole: meaning %s", m)
 	}
 }
 

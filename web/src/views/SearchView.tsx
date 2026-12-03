@@ -366,8 +366,8 @@ export function SearchHelp({ libraries }: { libraries: PublicLibrary[] }) {
             crack" finds a report on fatigue failure that never uses those words. It runs for a few plain words; quotes,
             operators, one short word, or a code such as ABC-12 match words only. Each library&apos;s depth sets it, under{' '}
             <a href="#view=settings:libraries">Settings, Indexing, Libraries</a>: Meaning on documents covers documents and images,
-            Meaning on all files every file with text, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
-              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
+            Meaning on all files up to twelve passages of every file with text, Meaning on whole files every passage, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
+              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'whole' ? 'whole files' : l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
             ))}.
           </p>
           <p>
