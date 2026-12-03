@@ -154,9 +154,9 @@ const stagingDir = ".studio-staging"
 // makeStaging makes an export's staging folder, in dir's stagingDir, after
 // removing the ones there a server that stopped mid-export left: older than
 // a day, when no export can still be running. One holding an old export's
-// files (replacedDir) is left for a person: they may be its only copy.
-// Only what is in stagingDir is ever removed, and stagingDir must be a
-// folder of its own, not a link.
+// files (replacedDir), or whose replacedDir cannot be listed, is left for a
+// person: they may be its only copy. Only what is in stagingDir is ever
+// removed, and stagingDir must be a folder of its own, not a link.
 func makeStaging(dir string) (string, error) {
 	root := filepath.Join(dir, stagingDir)
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -165,11 +165,14 @@ func makeStaging(dir string) (string, error) {
 	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", root)
 	}
-	if ents, err := os.ReadDir(root); err == nil {
+	if ents, err := readDir(root); err == nil {
 		for _, ent := range ents {
 			p := filepath.Join(root, ent.Name())
-			if old, err := os.ReadDir(filepath.Join(p, replacedDir)); err == nil && len(old) > 0 {
-				continue
+			if ent.IsDir() {
+				old, err := readDir(filepath.Join(p, replacedDir))
+				if len(old) > 0 || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
+					continue
+				}
 			}
 			if st, err := ent.Info(); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
 				os.RemoveAll(p)
@@ -183,7 +186,10 @@ func exportExists(name, dir string) error {
 	return apierr.New(409, "an export named %s is in %s already: give another name, or overwrite it with overwrite: true", name, dir)
 }
 
-var rename = os.Rename
+var (
+	rename  = os.Rename
+	readDir = os.ReadDir
+)
 
 // replacedDir holds, in an export's staging folder, the files of the export
 // it replaces until the new files have their names.

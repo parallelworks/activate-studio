@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -194,18 +196,10 @@ func exportEngine(t *testing.T, n int) (*Engine, string) {
 	getenv := func(k string) string { return env[k] }
 	gufiIndex := filepath.Join(ix, "gufi", "kb")
 	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 4})
+	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: gufiIndex, GufiBin: bin, Getenv: getenv, Runner: local})
 	// The registry counts a probed tree's tables in the background, which can
 	// outlive the test and race TempDir's removal of the index.
-	t.Cleanup(func() {
-		for quiet, end := 0, time.Now().Add(10*time.Second); quiet < 5 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if s := local.Stats(); s.Running+s.Queued == 0 {
-				quiet++
-			} else {
-				quiet = 0
-			}
-		}
-	})
-	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: gufiIndex, GufiBin: bin, Getenv: getenv, Runner: local})
+	t.Cleanup(reg.CountedForTests)
 	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: gufiIndex, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}, exports
 }
 
@@ -378,14 +372,23 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	os.MkdirAll(filepath.Join(backup, replacedDir), 0o700)
 	os.WriteFile(filepath.Join(backup, replacedDir, "y.tsv"), []byte("/ix/y\t1\n"), 0o644)
 	os.MkdirAll(filepath.Join(archive, "2025"), 0o755)
+	unlisted := filepath.Join(exports, stagingDir, "export-unlisted")
+	os.MkdirAll(filepath.Join(unlisted, replacedDir), 0o700)
+	os.WriteFile(filepath.Join(unlisted, replacedDir, "z.tsv"), []byte("/ix/z\t1\n"), 0o644)
 	old := time.Now().Add(-48 * time.Hour)
-	os.Chtimes(stale, old, old)
-	os.Chtimes(backup, old, old)
-	os.Chtimes(archive, old, old)
+	for _, p := range []string{stale, backup, archive, unlisted} {
+		os.Chtimes(p, old, old)
+	}
 
-	saved := freeBytes
-	t.Cleanup(func() { freeBytes = saved })
+	saved, savedRead := freeBytes, readDir
+	t.Cleanup(func() { freeBytes, readDir = saved, savedRead })
 	freeBytes = func(string) (int64, bool) { return 0, true }
+	readDir = func(p string) ([]os.DirEntry, error) {
+		if p == filepath.Join(unlisted, replacedDir) {
+			return nil, &fs.PathError{Op: "readdirent", Path: p, Err: syscall.EIO}
+		}
+		return os.ReadDir(p)
+	}
 	if _, err := e.Export(ctx, []byte(body), single, "kb"); status(err) != 507 {
 		t.Fatalf("on a full volume: %v", err)
 	}
@@ -404,9 +407,12 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(backup, replacedDir, "y.tsv")); err != nil {
 		t.Fatal("an old export's files that were never put back were swept")
 	}
+	if _, err := os.Stat(filepath.Join(unlisted, replacedDir, "z.tsv")); err != nil {
+		t.Fatal("old files that could not be listed were swept")
+	}
 	ents, _ := os.ReadDir(filepath.Join(exports, stagingDir))
-	if len(ents) != 2 {
-		t.Fatalf("staging holds %d entries, not the fresh one and the backup", len(ents))
+	if len(ents) != 3 {
+		t.Fatalf("staging holds %d entries, not the fresh one and the two backups", len(ents))
 	}
 }
 
