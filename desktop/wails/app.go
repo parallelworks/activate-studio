@@ -104,6 +104,7 @@ func NewApp(cfg Config) *App {
 	}
 	a.sup = &Supervisor{
 		RunScript:   cfg.RunScript,
+		Tree:        cfg.Tree,
 		Node:        cfg.Node,
 		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
 		GoServer:    cfg.GoServer,
@@ -140,6 +141,7 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	go a.sup.Run()
+	a.platformStarted()
 }
 
 // show brings the window forward (a second launch asked for it).

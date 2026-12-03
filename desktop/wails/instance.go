@@ -50,46 +50,58 @@ func acquireInstance(dataDir string, show func()) (inst *instance, other bool, e
 	}
 	path := socketPath(dataDir)
 	if lockFile(f) {
-		_ = os.Remove(path)
-		l, err := net.Listen("unix", path)
-		if err != nil {
-			f.Close()
-			return nil, false, fmt.Errorf("the shell could not listen on %s: %w", path, err)
-		}
-		_ = os.Chmod(path, 0o600)
-		i := &instance{lock: f, sock: l, sockDir: path, pidFile: filepath.Join(runDir, "shell.pid")}
-		_ = os.WriteFile(i.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
-		go func() {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go func() {
-					defer c.Close()
-					line, _ := bufio.NewReader(c).ReadString('\n')
-					if strings.TrimSpace(line) == "show" {
-						show()
-					}
-				}()
-			}
-		}()
-		return i, false, nil
+		return firstInstance(f, path, runDir, show)
 	}
-	f.Close()
-	// The first one may still be starting and not listening yet.
+	// The first one may still be starting and not listening yet, or it may
+	// have ended: Windows can take a moment after a process ends to drop
+	// the lock it held, and leaves its socket file behind. Whichever comes
+	// first, an answer or the lock, decides.
 	var last error
 	for i := 0; i < 100; i++ {
 		c, err := net.DialTimeout("unix", path, time.Second)
 		if err == nil {
+			f.Close()
 			_, _ = c.Write([]byte("show\n"))
 			c.Close()
 			return nil, true, nil
 		}
 		last = err
+		if lockFile(f) {
+			return firstInstance(f, path, runDir, show)
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	f.Close()
 	return nil, false, errors.New("another ACTIVATE Studio window is using this data folder but did not answer: " + last.Error())
+}
+
+// firstInstance listens on the socket for later launches, holding the lock f.
+func firstInstance(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		f.Close()
+		return nil, false, fmt.Errorf("the shell could not listen on %s: %w", path, err)
+	}
+	_ = os.Chmod(path, 0o600)
+	i := &instance{lock: f, sock: l, sockDir: path, pidFile: filepath.Join(runDir, "shell.pid")}
+	_ = os.WriteFile(i.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				line, _ := bufio.NewReader(c).ReadString('\n')
+				if strings.TrimSpace(line) == "show" {
+					show()
+				}
+			}()
+		}
+	}()
+	return i, false, nil
 }
 
 // Release drops the lock, the socket and the pid file.

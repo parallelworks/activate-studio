@@ -24,10 +24,14 @@
 //	                       folder above the one this executable is in, when it has
 //	                       studio-run.sh. The launcher sets it to the logical path of
 //	                       the install's "current" link, which survives an update.
+//	                       On Windows the tree has no run script: it is the folder
+//	                       this executable is in, when it has app\bin\studio-server.exe
+//	                       (payload.go).
 //	STUDIO_DATA_DIR        per-user data (studio.env, index, logs, run/); default
-//	                       ~/.local/share/activate-studio-data
+//	                       ~/.local/share/activate-studio-data, on Windows
+//	                       %LOCALAPPDATA%\ACTIVATE Studio
 //	STUDIO_DEFAULT_KB      the documents folder when studio.env names none;
-//	                       default ~/Documents/ACTIVATE Studio
+//	                       default ACTIVATE Studio in the Documents folder
 //	STUDIO_APP_DIR         without a tree: the Studio checkout (server/dist/main.js, web/dist)
 //	STUDIO_NODE            without a tree: the node binary; default: node on PATH
 //	STUDIO_SHELL_TEST=1    the install check (selftest.go)
@@ -41,6 +45,9 @@
 //
 // Build (Linux): go build -tags desktop,production,webkit2_41 for WebKitGTK
 // 4.1, without webkit2_41 for 4.0 (see desktop/linux/build_shell.sh).
+// Build (Windows, from any system): GOOS=windows CGO_ENABLED=0 go build
+// -tags desktop,production -ldflags -H=windowsgui, with the icon and manifest
+// resources deploy/windows/build_app.sh makes.
 package main
 
 import (
@@ -85,16 +92,14 @@ func main() {
 	}
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		startupFailed(2, err.Error())
 	}
 	app := NewApp(cfg)
 
 	// One shell per data folder: a second one shows the first's window.
 	inst, other, err := acquireInstance(cfg.DataDir, app.show)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		startupFailed(1, err.Error())
 	}
 	if other {
 		fmt.Fprintln(os.Stderr, "ACTIVATE Studio is already running; its window was brought forward.")
@@ -109,8 +114,7 @@ func main() {
 
 	// Before Run: the window's allowed origins name this port.
 	if err := app.listenLocal(); err != nil {
-		fmt.Fprintln(os.Stderr, "The shell could not listen on 127.0.0.1:", err)
-		os.Exit(1)
+		startupFailed(1, fmt.Sprint("The shell could not listen on 127.0.0.1: ", err))
 	}
 
 	useOwnTitleBar(windowTitle)
@@ -149,24 +153,36 @@ func main() {
 			ProgramName:      "activate-studio",
 			WebviewGpuPolicy: linux.WebviewGpuPolicyOnDemand,
 		},
-		// macOS: the Swift window's menus and About panel (launcher_darwin.go).
+		// macOS: the Swift window's menus and About panel (launcher_darwin.go);
+		// Windows: its menu bar (menu.go).
 		Menu: appMenu(app),
 		Mac:  macOptions(app.compactTitle),
 		Windows: &windows.Options{
 			// The web view's own data (local storage, cache) with the
 			// Studio's, not beside the executable.
 			WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),
+			// The zoom the last launch ended with (zoom.go). Ctrl and the
+			// wheel do not zoom on their own: the shell holds the level.
+			ZoomFactor: app.launchZoom(),
 		},
 	})
 	// The window is gone; its page's helper processes end before the shell
 	// does (webkitreap_linux.go).
 	reapWebKit(5 * time.Second)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
 		app.sup.Stop()
 		inst.Release()
-		os.Exit(1)
+		startupFailed(1, fmt.Sprint("Error: ", err))
 	}
+}
+
+// startupFailed reports why the shell cannot open its window and exits with
+// code: on stderr, and on Windows, where a program with a window has no
+// console to print to, in a message box too (startup_windows.go).
+func startupFailed(code int, msg string) {
+	fmt.Fprintln(os.Stderr, msg)
+	showStartupError(windowTitle, msg)
+	os.Exit(code)
 }
 
 func loadConfig() (Config, error) {
@@ -188,17 +204,20 @@ func loadConfig() (Config, error) {
 	if cfg.Test && cfg.TestDir == "" {
 		cfg.TestDir = filepath.Join(cfg.DataDir, "selftest")
 	}
-	home, _ := os.UserHomeDir()
-	cfg.KBRoot = envOr("STUDIO_DEFAULT_KB", filepath.Join(home, "Documents", "ACTIVATE Studio"))
+	cfg.KBRoot = envOr("STUDIO_DEFAULT_KB", filepath.Join(documentsDir(), "ACTIVATE Studio"))
 
 	platformConfig(&cfg)
 	if cfg.Launcher != "" {
 		// macOS: the launcher runs the server (launcher_darwin.go).
 	} else if tree := findTree(); tree != "" {
 		cfg.Tree = tree
-		cfg.RunScript = filepath.Join(tree, "studio-run.sh")
 		cfg.AppDir = filepath.Join(tree, "app")
-		cfg.Node = filepath.Join(tree, "node", "bin", "node")
+		// A Windows tree has no run script and no Node: the supervisor
+		// starts its Go server itself (payload.go).
+		if runtime.GOOS != "windows" {
+			cfg.RunScript = filepath.Join(tree, "studio-run.sh")
+			cfg.Node = filepath.Join(tree, "node", "bin", "node")
+		}
 	} else {
 		cfg.AppDir = os.Getenv("STUDIO_APP_DIR")
 		if cfg.AppDir == "" {
@@ -211,6 +230,15 @@ func loadConfig() (Config, error) {
 		if p, err := exec.LookPath(cfg.Node); err == nil {
 			cfg.Node = p
 		}
+	}
+	if cfg.Tree != "" && cfg.RunScript == "" {
+		if cfg.GoServer, cfg.SemanticMap = payloadServer(runtime.GOOS, os.Getenv, cfg.Tree); cfg.GoServer == "" {
+			return cfg, fmt.Errorf("%s has no Go server (%s)", cfg.Tree, filepath.Join("app", "bin", "studio-server.exe"))
+		}
+		if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+			return cfg, err
+		}
+		return cfg, nil
 	}
 	cfg.GoServer, cfg.SemanticMap = goServerPaths(os.Getenv, cfg.Tree, cfg.AppDir)
 	if os.Getenv("STUDIO_GO_SERVER") == "1" && cfg.GoServer == "" {
@@ -227,27 +255,45 @@ func loadConfig() (Config, error) {
 	return cfg, nil
 }
 
-// findTree is the payload tree: STUDIO_TREE, else the folder above the one
-// this executable is in (<tree>/bin/activate-studio-wk41), when it holds
-// studio-run.sh. The path is used as given, not resolved: an install's
-// "current" link points at a different folder after an update, and the next
-// start of the server must read the new one.
+// findTree is the payload tree: STUDIO_TREE, else the tree this executable
+// is in. The path is used as given, not resolved: an install's "current"
+// link points at a different folder after an update, and the next start of
+// the server must read the new one.
 func findTree() string {
-	if t := os.Getenv("STUDIO_TREE"); t != "" {
-		if _, err := os.Stat(filepath.Join(t, "studio-run.sh")); err == nil {
-			return t
+	exe, _ := os.Executable()
+	return treeFor(runtime.GOOS, os.Getenv("STUDIO_TREE"), exe)
+}
+
+// treeFor: env (STUDIO_TREE) when it is a tree, else the tree of the shell
+// at exe: on Linux the folder above its own (<tree>/bin/activate-studio-wk41),
+// on Windows its own (<tree>\ACTIVATE Studio.exe).
+func treeFor(goos, env, exe string) string {
+	if env != "" {
+		if isTree(goos, env) {
+			return env
 		}
 		return ""
 	}
-	exe, err := os.Executable()
-	if err != nil {
+	if exe == "" {
 		return ""
 	}
-	t := filepath.Dir(filepath.Dir(exe))
-	if _, err := os.Stat(filepath.Join(t, "studio-run.sh")); err == nil && !strings.Contains(exe, "(deleted)") {
+	t := filepath.Dir(exe)
+	if goos != "windows" {
+		t = filepath.Dir(t)
+	}
+	if isTree(goos, t) && !strings.Contains(exe, "(deleted)") {
 		return t
 	}
 	return ""
+}
+
+// isTree: dir is a payload tree, one with studio-run.sh, or on Windows,
+// where nothing runs that script, one with its Go server.
+func isTree(goos, dir string) bool {
+	if goos == "windows" {
+		return isFile(filepath.Join(dir, "app", "bin", "studio-server.exe"))
+	}
+	return isFile(filepath.Join(dir, "studio-run.sh"))
 }
 
 // findAppDir looks for server/dist/main.js beside and above the

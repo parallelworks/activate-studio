@@ -246,8 +246,9 @@
 
   // The window's zoom (zoom.go). The shell says the level when it changes
   // (setZoom); a page that has just loaded asks, which on Linux also applies
-  // the level saved by the last launch. Where the window has no menu
-  // (cfg.zoomKeys, Linux) Ctrl+=, Ctrl+- and Ctrl+0 change it, as in a
+  // the level saved by the last launch. Where no menu takes them
+  // (cfg.zoomKeys: Linux, which has no menu, and Windows, whose menu cannot
+  // hold = or - as a shortcut) Ctrl+=, Ctrl+- and Ctrl+0 change it, as in a
   // browser.
   function setZoom(z) {
     z = Number(z);

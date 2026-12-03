@@ -11,8 +11,9 @@ package main
 // tree's own run script, studio-run.sh --once, which sets up the payload's
 // Node, Python, GUFI and tesseract, the login shell's PATH and the models
 // exactly as the run loop does without a window; the shell does the
-// restarting itself. Without a tree (a checkout, and Windows) it starts
-// node directly.
+// restarting itself. A Windows tree has no run script (no bash): the
+// supervisor sets up what the script would and starts the tree's Go server
+// itself (payload.go). Without a tree (a checkout) it starts node directly.
 //
 // With GoServer set (STUDIO_GO_SERVER=1, see goServerPaths) the server is
 // the Go front server (server-go/cmd/studio-server, docs/GO-PORT.md), which
@@ -34,6 +35,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +56,11 @@ type ServerEvent struct {
 }
 
 type Supervisor struct {
-	RunScript   string // the payload's studio-run.sh; when set the server starts through it
+	RunScript string // the payload's studio-run.sh; when set the server starts through it
+	// Tree, without a RunScript: a payload tree with no run script to start
+	// it (Windows), whose Go server the supervisor starts as studio-run.sh
+	// would (payload.go).
+	Tree        string
 	Node        string // the node binary (no RunScript)
 	Script      string // server/dist/main.js (no RunScript)
 	GoServer    string // studio-server, the Go front server; empty: Node alone
@@ -266,6 +272,10 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	if err := os.MkdirAll(filepath.Join(s.DataDir, "logs"), 0o755); err != nil {
 		return -1, err
 	}
+	if s.payload() {
+		// The run script keeps one previous log; here the shell does.
+		rotateLog(s.logFile(), 10<<20)
+	}
 	log, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return -1, err
@@ -344,6 +354,9 @@ func (s *Supervisor) command(port int, settings map[string]string) *exec.Cmd {
 		}
 		return cmd
 	}
+	if s.payload() {
+		return s.payloadCommand(port, settings)
+	}
 	if s.GoServer != "" {
 		cmd := exec.Command(s.GoServer)
 		cmd.Dir = s.AppDir
@@ -383,6 +396,10 @@ next:
 // A tree without a Node (node/PLACEHOLDER) runs Go whatever the switch says.
 // Empty when it is off or studio-server is not there, which leaves Node alone.
 func goServerPaths(getenv func(string) string, tree, appDir string) (server, semanticMap string) {
+	return goServerPathsFor(runtime.GOOS, getenv, tree, appDir)
+}
+
+func goServerPathsFor(goos string, getenv func(string) string, tree, appDir string) (server, semanticMap string) {
 	on := getenv("STUDIO_GO_SERVER") == "1"
 	if tree != "" && !on {
 		goRelease, noNode := treeServer(tree)
@@ -395,21 +412,41 @@ func goServerPaths(getenv func(string) string, tree, appDir string) (server, sem
 	if tree != "" {
 		dir = filepath.Join(tree, "app", "bin")
 	}
+	return serverPrograms(goos, getenv, dir)
+}
+
+// serverPrograms: studio-server and semantic-map in dir, or the files
+// STUDIO_GO_SERVER_BIN and STUDIO_SEMANTIC_MAP_BIN name, each as a program
+// file on goos (programFile). server is empty when it is not there, and
+// semanticMap likewise.
+func serverPrograms(goos string, getenv func(string) string, dir string) (server, semanticMap string) {
 	server = getenv("STUDIO_GO_SERVER_BIN")
 	if server == "" {
 		server = filepath.Join(dir, "studio-server")
 	}
-	if st, err := os.Stat(server); err != nil || st.IsDir() {
+	if server = programFile(goos, server); server == "" {
 		return "", ""
 	}
 	semanticMap = getenv("STUDIO_SEMANTIC_MAP_BIN")
 	if semanticMap == "" {
 		semanticMap = filepath.Join(dir, "semantic-map")
 	}
-	if _, err := os.Stat(semanticMap); err != nil {
-		semanticMap = ""
+	return server, programFile(goos, semanticMap)
+}
+
+// programFile is the program at path, or "" when there is none: the file
+// itself, or on Windows, where os.Stat does not add the .exe that running a
+// program does, path.exe.
+func programFile(goos, path string) string {
+	if st, err := os.Stat(path); err == nil && !st.IsDir() {
+		return path
 	}
-	return server, semanticMap
+	if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		if st, err := os.Stat(path + ".exe"); err == nil && !st.IsDir() {
+			return path + ".exe"
+		}
+	}
+	return ""
 }
 
 // treeServer reads what a payload tree says about its server: a Go release

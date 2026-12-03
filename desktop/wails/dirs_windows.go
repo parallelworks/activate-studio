@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -14,6 +15,16 @@ func defaultDataDir() string {
 		return filepath.Join(d, "ACTIVATE Studio")
 	}
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "ACTIVATE Studio")
+}
+
+// documentsDir: the Documents known folder, which is not in the home folder
+// when OneDrive backs it up or a person has moved it.
+func documentsDir() string {
+	if d, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0); err == nil {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Documents")
 }
 
 // downloadsDir: the Downloads known folder (which a person can move).
@@ -32,5 +43,13 @@ func openFolder(dir string) {
 	}
 }
 
-// revealDownload: nothing here; the Studio says where the file went.
-func revealDownload(string) {}
+// revealDownload shows a downloaded file selected in Explorer, as the macOS
+// window shows it in the Finder. Explorer reads its own command line, which
+// Go's quoting of an argument does not suit (explorerSelect).
+func revealDownload(path string) {
+	cmd := exec.Command("explorer.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: explorerSelect(path)}
+	if cmd.Start() == nil {
+		go func() { _ = cmd.Wait() }()
+	}
+}
