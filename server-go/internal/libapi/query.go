@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +18,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -45,15 +49,7 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 		cmds = []gufitrace.Command{}
 	}
 	if err != nil {
-		var kb *apierr.Error
-		if errors.As(err, &kb) {
-			apierr.JSON(w, kb.Status, struct {
-				Error string              `json:"error"`
-				Gufi  []gufitrace.Command `json:"gufi"`
-			}{kb.Message, cmds})
-			return nil
-		}
-		return err
+		return gufiError(w, err, cmds)
 	}
 	b, err := jsonobj.Marshal(res)
 	if err != nil {
@@ -62,6 +58,129 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	g, _ := jsonobj.Marshal(cmds)
 	out := append(append(append(b[:len(b)-1:len(b)-1], []byte(`,"gufi":`)...), g...), '}')
 	writeRaw(w, 200, out)
+	return nil
+}
+
+// gufiError answers an error the client may see with the GUFI commands that
+// ran before it; any other error is the handler's.
+func gufiError(w http.ResponseWriter, err error, cmds []gufitrace.Command) error {
+	var kb *apierr.Error
+	if errors.As(err, &kb) {
+		apierr.JSON(w, kb.Status, struct {
+			Error string              `json:"error"`
+			Gufi  []gufitrace.Command `json:"gufi"`
+		}{kb.Message, cmds})
+		return nil
+	}
+	return err
+}
+
+// exportRefused: an export is written on the Studio's computer as its
+// account, so where people sign in only its administrators export.
+const exportRefused = "On a Studio with sign-in, only its administrators export query results: the files are written on the Studio's computer."
+
+// queryExport is POST /api/query/export: the body POST /api/query takes,
+// or saved naming a saved query (the body's other fields over its payload),
+// with name, format and overwrite; every row the query matches is written
+// by gufi_query to a file in the export folder (search.Engine.Export).
+func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
+	if ok, _ := mainlib.Request(s.a, r); !ok {
+		return apierr.New(403, exportRefused)
+	}
+	body, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	if body, err = s.withSaved(body); err != nil {
+		return err
+	}
+	viewer, err := s.viewer(r)
+	if err != nil {
+		return err
+	}
+	ctx, commands := gufitrace.Start(r.Context(), "query")
+	res, err := s.Engine.Export(ctx, body, viewer, s.kbLabel())
+	cmds := commands()
+	if cmds == nil {
+		cmds = []gufitrace.Command{}
+	}
+	if err != nil {
+		return gufiError(w, err, cmds)
+	}
+	download := make([]string, len(res.Files))
+	for i, f := range res.Files {
+		download[i] = "/api/query/exports/" + url.PathEscape(filepath.Base(f))
+	}
+	apierr.JSON(w, 200, struct {
+		*search.ExportResult
+		Download []string            `json:"download"`
+		Gufi     []gufitrace.Command `json:"gufi"`
+	}{res, download, cmds})
+	return nil
+}
+
+// withSaved is body with the payload of the saved query its saved names
+// under its own fields; a body without saved is as it is.
+func (s *Service) withSaved(body []byte) ([]byte, error) {
+	var b map[string]json.RawMessage
+	if json.Unmarshal(body, &b) != nil || b == nil {
+		return nil, &apierr.Validation{Message: "body must be an object"}
+	}
+	raw, ok := b["saved"]
+	if !ok {
+		return body, nil
+	}
+	var id string
+	if json.Unmarshal(raw, &id) != nil || id == "" {
+		return nil, apierr.New(400, "saved is the id of a saved query")
+	}
+	for _, e := range s.loadSaved() {
+		var q struct {
+			ID      any                        `json:"id"`
+			Payload map[string]json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(e, &q) != nil || q.ID != id {
+			continue
+		}
+		if q.Payload == nil {
+			q.Payload = map[string]json.RawMessage{}
+		}
+		for k, v := range b {
+			if k != "saved" {
+				q.Payload[k] = v
+			}
+		}
+		return json.Marshal(q.Payload)
+	}
+	return nil, apierr.New(404, "no saved query %s", id)
+}
+
+// exportFile is GET /api/query/exports/{name}: an export's file, for whoever
+// may export.
+func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
+	if ok, _ := mainlib.Request(s.a, r); !ok {
+		return apierr.New(403, exportRefused)
+	}
+	name := r.PathValue("name")
+	p, err := search.ExportPath(s.Engine.ExportDir(), name)
+	if err != nil {
+		return err
+	}
+	// A link put in the folder is not followed: only what an export wrote.
+	if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() {
+		return apierr.New(404, "no export named %s", name)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, st.ModTime(), f)
 	return nil
 }
 

@@ -59,7 +59,7 @@ func TestJSNumberAndTruth(t *testing.T) {
 }
 
 func TestShellQuote(t *testing.T) {
-	for in, want := range map[string]string{"-n": "-n", "/a/b.c": "/a/b.c", "a b": "'a b'", "it's": `'it'\''s'`, Delim: `$'\x1e'`, "": "''"} {
+	for in, want := range map[string]string{"-n": "-n", "/a/b.c": "/a/b.c", "a b": "'a b'", "it's": `'it'\''s'`, Delim: `$'\x1e'`, "\t": `$'\t'`, "": "''"} {
 		if got := ShellQuote(in); got != want {
 			t.Errorf("%q: %s", in, got)
 		}

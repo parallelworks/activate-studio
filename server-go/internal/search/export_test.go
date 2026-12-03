@@ -1,0 +1,202 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+)
+
+func TestExportPathStaysInTheExportFolder(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"big-files.tsv", "q1.db", "Q_2026.12.03", "a..b"} {
+		p, err := ExportPath(dir, name)
+		if err != nil || p != filepath.Join(dir, name) {
+			t.Fatalf("%q: %q %v", name, p, err)
+		}
+	}
+	for _, name := range []string{"", ".", "..", "../x", "a/b", "/etc/passwd", ".hidden", "-rf", "a b", "a\x00b", `a\b`, "é.tsv", strings.Repeat("x", 129)} {
+		if p, err := ExportPath(dir, name); err == nil {
+			t.Fatalf("%q passed as %q", name, p)
+		} else if e := (*apierr.Error)(nil); !errors.As(err, &e) || e.Status != 400 {
+			t.Fatalf("%q: %v", name, err)
+		}
+	}
+}
+
+func TestExportFilesAreTheFileOrItsThreadsFiles(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "q.tsv")
+	if got := ExportFiles(p, false); got != nil {
+		t.Fatalf("nothing written: %q", got)
+	}
+	for _, f := range []string{"q.tsv", "q.tsv.10", "q.tsv.2", "q.tsv.0", "q.tsv.01", "q.tsv.bak", "q.tsv.-1", "other.tsv.1"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
+	}
+	if got := ExportFiles(p, false); !reflect.DeepEqual(got, []string{p}) {
+		t.Fatalf("%q", got)
+	}
+	if got := ExportFiles(p, true); !reflect.DeepEqual(got, []string{p + ".0", p + ".2", p + ".10"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestExportDir(t *testing.T) {
+	env := map[string]string{}
+	e := &Engine{IndexBase: "/srv/index", Getenv: func(k string) string { return env[k] }}
+	if got := e.ExportDir(); got != "/srv/index/exports" {
+		t.Fatal(got)
+	}
+	env["STUDIO_DATA_DIR"] = "/data"
+	if got := e.ExportDir(); got != "/data/exports" {
+		t.Fatal(got)
+	}
+	env["STUDIO_EXPORT_DIR"] = "/mnt/hdfs/studio"
+	if got := e.ExportDir(); got != "/mnt/hdfs/studio" {
+		t.Fatal(got)
+	}
+}
+
+// exportEngine is an engine over a main library of n files in ten folders,
+// file i holding i+1 bytes, indexed by the GUFI in STUDIO_GUFI_BIN (default
+// /opt/gufi/bin), with exports going to the folder it returns.
+func exportEngine(t *testing.T, n int) (*Engine, string) {
+	t.Helper()
+	bin := os.Getenv("STUDIO_GUFI_BIN")
+	if bin == "" {
+		bin = realGufi
+	}
+	if _, err := os.Stat(filepath.Join(bin, "gufi_dir2index")); err != nil {
+		t.Skip("GUFI not installed")
+	}
+	dir := t.TempDir()
+	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
+	for i := range n {
+		write(t, filepath.Join(kb, fmt.Sprintf("d%d", i%10), fmt.Sprintf("f%05d.txt", i)), i+1)
+	}
+	os.MkdirAll(filepath.Join(ix, "gufi"), 0o755)
+	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), "-x", kb, filepath.Join(ix, "gufi")).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	exports := filepath.Join(dir, "exports")
+	env := map[string]string{"STUDIO_EXPORT_DIR": exports}
+	getenv := func(k string) string { return env[k] }
+	gufiIndex := filepath.Join(ix, "gufi", "kb")
+	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 4})
+	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: gufiIndex, GufiBin: bin, Getenv: getenv, Runner: local})
+	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: gufiIndex, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}, exports
+}
+
+// A query answers gufi.MaxRows rows; its export writes every row, as text
+// or SQLite, with its count, into the export folder alone.
+func TestExportWritesEveryRow(t *testing.T) {
+	const n = gufi.MaxRows + 150
+	e, exports := exportEngine(t, n)
+	single := libraries.ViewerOf("")
+	ctx := context.Background()
+	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
+
+	q, err := e.QueryScope(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries"}`), single, "kb")
+	if err != nil || len(q.Rows) != gufi.MaxRows || !q.Truncated {
+		t.Fatalf("the query: %d rows, truncated %v, %v", len(q.Rows), q.Truncated, err)
+	}
+
+	traced, commands := gufitrace.Start(ctx, "query")
+	tsv, err := e.Export(traced, []byte(`{`+all+`,"name":"all.tsv"}`), single, "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(exports, "all.tsv")
+	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\t' -a 1`) || !strings.HasSuffix(cmds[0].Command, " -o "+file+" "+e.GufiIndex) {
+		t.Fatalf("the trace: %+v", cmds)
+	}
+	if tsv.Path != file || !reflect.DeepEqual(tsv.Files, []string{file}) || tsv.Rows != n || tsv.Format != "tsv" || tsv.Library != "kb" ||
+		!reflect.DeepEqual(tsv.Columns, []string{"path", "bytes", "modified"}) || tsv.Warning != "" {
+		t.Fatalf("%+v", tsv)
+	}
+	b, _ := os.ReadFile(file)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if int64(len(b)) != tsv.Bytes || len(lines) != n {
+		t.Fatalf("%d bytes (%d said), %d lines", len(b), tsv.Bytes, len(lines))
+	}
+	first := strings.Split(lines[0], "\t")
+	last := strings.Split(lines[n-1], "\t")
+	if len(first) != 3 || !strings.HasSuffix(first[0], fmt.Sprintf("/kb/d%d/f%05d.txt", (n-1)%10, n-1)) || first[1] != fmt.Sprint(n) || last[1] != "1" {
+		t.Fatalf("the largest first: %q ... %q", first, last)
+	}
+
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv"}`), single, "kb"); status(err) != 409 {
+		t.Fatalf("a second export of that name: %v", err)
+	}
+	if again, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv","overwrite":true}`), single, "kb"); err != nil || again.Rows != n {
+		t.Fatalf("overwritten: %+v %v", again, err)
+	}
+
+	db, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.db","format":"sqlite"}`), single, "kb")
+	if err != nil || db.Rows != n || db.Table != "results" || db.Path != filepath.Join(exports, "all.db") {
+		t.Fatalf("%+v %v", db, err)
+	}
+
+	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.tsv"}`), single, "kb")
+	if err != nil || raw.Rows != n || len(raw.Files) != 4 || raw.Files[0] != filepath.Join(exports, "raw.tsv.0") || !reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
+		t.Fatalf("%+v %v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(exports, "raw.tsv")); err == nil {
+		t.Fatal("raw SQL wrote one file as well as one a thread")
+	}
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","format":"sqlite"}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("raw SQL as SQLite: %v", err)
+	}
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"bad.tsv"}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("SQL that fails: %v", err)
+	}
+	if left := ExportFiles(filepath.Join(exports, "bad.tsv"), true); len(left) != 0 {
+		t.Fatalf("a failed export left %q", left)
+	}
+
+	grouped, err := e.Export(ctx, []byte(`{"builder":{"source":"files","groupBy":"directory","sort":"files"},"name":"dirs.db","format":"sqlite"}`), single, "kb")
+	if err != nil || grouped.Rows != 10 || !reflect.DeepEqual(grouped.Columns, []string{"directory", "files", "bytes"}) {
+		t.Fatalf("totals by folder: %+v %v", grouped, err)
+	}
+
+	for _, body := range []string{`{"name":"../escape.tsv",` + all + `}`, `{"name":"a/b",` + all + `}`, `{` + all + `,"format":"csv"}`, `{` + all + `,"library":"nope"}`, `{"name":5,` + all + `}`} {
+		if _, err := e.Export(ctx, []byte(body), single, "kb"); err == nil || status(err) == 200 {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+	ents, _ := os.ReadDir(exports)
+	var names []string
+	for _, x := range ents {
+		names = append(names, x.Name())
+	}
+	if !reflect.DeepEqual(names, []string{"all.db", "all.tsv", "dirs.db", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
+		t.Fatalf("the export folder holds %q", names)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
+		t.Fatal("a name climbed out of the export folder")
+	}
+}
+
+func status(err error) int {
+	var e *apierr.Error
+	var v *apierr.Validation
+	switch {
+	case err == nil:
+		return 200
+	case errors.As(err, &e):
+		return e.Status
+	case errors.As(err, &v):
+		return 400
+	}
+	return 500
+}

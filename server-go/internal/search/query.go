@@ -249,21 +249,8 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	if err != nil {
 		return "", "", err
 	}
-	argv := append(append([]string{}, args...), scope)
-	t0 := time.Now()
-	res, rerr := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: argv, Timeout: 60 * time.Second})
-	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
-	if res.Signal != "" {
-		o.Signal = res.Signal
-	} else if rerr != nil && res.Elapsed == 0 {
-		o.Error = rerr.Error()
-	} else {
-		c := res.ExitCode
-		o.Code = &c
-	}
+	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), scope), 60*time.Second)
 	se := res.Stderr
-	o.Stderr, o.Cut = &se, res.StderrCut
-	gufitrace.Note(ctx, append([]string{filepath.Join(e.GufiBin, "gufi_query")}, argv...), o)
 	so := string(res.Stdout)
 	failed := rerr != nil || res.ExitCode != 0 || res.Signal != ""
 	if failed && so == "" {
@@ -281,6 +268,25 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 		return "", se, errors.New(msg)
 	}
 	return so, se, nil
+}
+
+// runTraced runs gufi_query here with argv, noted in the request's trace.
+func (e *Engine) runTraced(ctx context.Context, argv []string, timeout time.Duration) (gufi.Result, error) {
+	t0 := time.Now()
+	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: argv, Timeout: timeout})
+	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
+	if res.Signal != "" {
+		o.Signal = res.Signal
+	} else if err != nil && res.Elapsed == 0 {
+		o.Error = err.Error()
+	} else {
+		c := res.ExitCode
+		o.Code = &c
+	}
+	se := res.Stderr
+	o.Stderr, o.Cut = &se, res.StderrCut
+	gufitrace.Note(ctx, append([]string{filepath.Join(e.GufiBin, "gufi_query")}, argv...), o)
+	return res, err
 }
 
 // RunPlan is runPlan.

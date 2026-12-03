@@ -112,6 +112,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("POST /internal/gufi-vt", s.Engine.ServeGufiVt)
 	mux.HandleFunc("POST /api/query", h(s.query))
 	mux.HandleFunc("POST /api/query/sql", h(s.querySQL))
+	mux.HandleFunc("POST /api/query/export", h(s.queryExport))
+	mux.HandleFunc("GET /api/query/exports/{name}", h(s.exportFile))
 	mux.HandleFunc("GET /api/query/saved", h(s.savedList))
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))

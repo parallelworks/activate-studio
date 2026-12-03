@@ -1,0 +1,119 @@
+package libapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+)
+
+// An export is written on the Studio's computer as its account: on a
+// Studio with sign-in, only its administrators export and download exports.
+func TestQueryExportIsTheAdministrators(t *testing.T) {
+	for _, signIn := range []bool{true, false} {
+		dir := t.TempDir()
+		os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
+		exports := filepath.Join(dir, "exports")
+		t.Setenv("STUDIO_EXPORT_DIR", exports)
+		os.MkdirAll(exports, 0o755)
+		os.WriteFile(filepath.Join(exports, "done.tsv"), []byte("/ix/a.txt\t5\t2026-01-01 00:00:00\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "secret"), []byte("not an export"), 0o644)
+		os.Symlink(filepath.Join(dir, "secret"), filepath.Join(exports, "link.tsv"))
+		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+			"PW_USER": "owner"}
+		if signIn {
+			env["AUTH_JWKS_URL"] = "http://127.0.0.1:1/jwks"
+		}
+		defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+		mainlib.Getenv = func(k string) string { return env[k] }
+		cfg, err := config.Load(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+		mux := http.NewServeMux()
+		Register(mux, a)
+		for name, u := range map[string]*auth.User{"eve": {ID: "e1", Username: "eve"}, "owner": {ID: "o1", Username: "owner"}, "nobody": nil} {
+			may := !signIn || name == "owner"
+			do := func(r *http.Request) *httptest.ResponseRecorder {
+				if u != nil {
+					r = auth.WithUser(r, u)
+				}
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, r)
+				return w
+			}
+			post := func(body string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(body))
+				r.Header.Set("Content-Type", "application/json")
+				return do(r)
+			}
+			// Refused before anything runs, or refused for its name.
+			w := post(`{"canned":"largest","name":"../out.tsv"}`)
+			if want := map[bool]int{true: 400, false: 403}[may]; w.Code != want || (may && !strings.Contains(w.Body.String(), "file name")) {
+				t.Errorf("sign-in %v, %s: export %d %s", signIn, name, w.Code, w.Body.String())
+			}
+			w = post(`{"saved":"no-such-query"}`)
+			if want := map[bool]int{true: 404, false: 403}[may]; w.Code != want {
+				t.Errorf("sign-in %v, %s: unknown saved query %d %s", signIn, name, w.Code, w.Body.String())
+			}
+			w = do(httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil))
+			if !may {
+				if w.Code != 403 {
+					t.Errorf("sign-in %v, %s: download %d", signIn, name, w.Code)
+				}
+				continue
+			}
+			if w.Code != 200 || w.Body.String() != "/ix/a.txt\t5\t2026-01-01 00:00:00\n" || !strings.Contains(w.Header().Get("Content-Disposition"), `attachment; filename=done.tsv`) {
+				t.Errorf("sign-in %v, %s: download %d %q %v", signIn, name, w.Code, w.Body.String(), w.Header())
+			}
+			for _, p := range []string{"link.tsv", "missing.tsv", "..%2Fsecret"} {
+				if w := do(httptest.NewRequest("GET", "/api/query/exports/"+p, nil)); w.Code == 200 || strings.Contains(w.Body.String(), "not an export") {
+					t.Errorf("sign-in %v, %s: %s %d %s", signIn, name, p, w.Code, w.Body.String())
+				}
+			}
+		}
+	}
+}
+
+// saved names a saved query; the body's own fields go over its payload.
+func TestWithSavedQuery(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{"INDEX_BASE": dir, "STUDIO_NODE": "off", "KB_ROOT": filepath.Join(dir, "kb")}
+	cfg, _ := config.Load(func(k string) string { return env[k] })
+	s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)}
+	got, err := s.withSaved([]byte(`{"saved":"starter-large","name":"large.tsv","library":"kb"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b map[string]any
+	json.Unmarshal(got, &b)
+	builder, _ := b["builder"].(map[string]any)
+	if b["name"] != "large.tsv" || b["library"] != "kb" || b["saved"] != nil || builder["sort"] != "size" || builder["limit"] != float64(200) {
+		t.Fatalf("%s", got)
+	}
+	if got, err := s.withSaved([]byte(`{"saved":"starter-large","builder":{"source":"directories"}}`)); err != nil || !strings.Contains(string(got), `"builder":{"source":"directories"}`) {
+		t.Fatalf("the body's builder over the saved one: %s %v", got, err)
+	}
+	plain := []byte(`{"canned":"largest"}`)
+	if got, err := s.withSaved(plain); err != nil || !reflect.DeepEqual(got, plain) {
+		t.Fatalf("%s %v", got, err)
+	}
+	for _, body := range []string{`{"saved":"nope"}`, `{"saved":7}`, `{"saved":""}`, `[]`} {
+		if _, err := s.withSaved([]byte(body)); err == nil {
+			t.Fatalf("%s passed", body)
+		}
+	}
+}
