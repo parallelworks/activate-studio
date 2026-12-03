@@ -453,17 +453,24 @@ func (t *Tags) folderMaps(ctx context.Context, m *tagMaps) bool {
 // past dirCacheMax folders, when one cannot be listed, and when sub is not a
 // plain folder (a symlink one, which gufi_query follows).
 func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok bool) {
+	rels, stamps, _, ok = listFolders(root, sub, nil)
+	return rels, stamps, ok
+}
+
+// listFolders is folderStamps, with ext the folders holding a file other
+// than db.db whose name external matches (nil matches none).
+func listFolders(root, sub string, external func(string) bool) (rels []string, stamps map[string]string, ext map[string]bool, ok bool) {
 	top, err := filepath.Rel(root, filepath.Join(root, sub))
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if st, err := os.Lstat(filepath.Join(root, top)); err != nil || !st.IsDir() {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if top == "." {
 		top = ""
 	}
-	stamps = map[string]string{}
+	stamps, ext = map[string]string{}, map[string]bool{}
 	var (
 		mu     sync.Mutex
 		wg     sync.WaitGroup
@@ -482,7 +489,7 @@ func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok
 		dir := filepath.Join(root, rel)
 		es, err := os.ReadDir(dir)
 		var subs []string
-		var db, wal bool
+		var db, wal, x bool
 		for _, e := range es {
 			switch n := e.Name(); {
 			case e.IsDir():
@@ -490,8 +497,9 @@ func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok
 				db = db || n == "db.db"
 			case n == "db.db":
 				db = true
-			case n == "db.db-wal":
-				wal = true
+			default:
+				wal = wal || n == "db.db-wal"
+				x = x || (external != nil && external(n))
 			}
 		}
 		var s string
@@ -508,6 +516,9 @@ func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok
 		if db {
 			stamps[rel] = s
 		}
+		if x {
+			ext[rel] = true
+		}
 		mu.Unlock()
 		for _, d := range subs {
 			wg.Add(1)
@@ -518,10 +529,10 @@ func folderStamps(root, sub string) (rels []string, stamps map[string]string, ok
 	list(filepath.ToSlash(top))
 	wg.Wait()
 	if failed.Load() || len(rels) == 0 {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	slices.SortFunc(rels, walkOrder)
-	return rels, stamps, true
+	return rels, stamps, ext, true
 }
 
 // SubtreeStamp changes whenever a folder of the index at root from sub down
@@ -606,9 +617,12 @@ func (t *Tags) FolderTotals(ctx context.Context, root, sub string) (map[string][
 // finds rows: absolute paths in walk order. fill is true when a folder's
 // counts are not cached under its db.db's stamp (FolderTotals reads them).
 // ok is false then, and when the tree cannot be listed or is not plain, or
-// a folder's name holds a line break, which a list of paths can't carry.
-func (t *Tags) FoldersWithEntries(root string) (dirs []string, fill, ok bool) {
-	rels, stamps, ok := folderStamps(root, "")
+// a folder's name holds a line break, which a list of paths can't carry,
+// or a folder with entries holds a file external matches: gufi_query
+// attaches a folder's external databases only while it lists the folder's
+// subfolders, which a walk over a list of folders never does.
+func (t *Tags) FoldersWithEntries(root string, external func(string) bool) (dirs []string, fill, ok bool) {
+	rels, stamps, ext, ok := listFolders(root, "", external)
 	if !ok {
 		return nil, false, false
 	}
@@ -631,6 +645,9 @@ func (t *Tags) FoldersWithEntries(root string) (dirs []string, fill, ok bool) {
 		}
 		// A folder's rows by type come before summaryRows' three.
 		if len(d.counts) > 3 {
+			if ext[r] {
+				return nil, false, false
+			}
 			dirs = append(dirs, filepath.Join(root, r))
 		}
 	}

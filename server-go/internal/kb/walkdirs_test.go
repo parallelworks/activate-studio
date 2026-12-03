@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -292,6 +293,33 @@ func TestFolderStampsAreWalkDirsAndStamps(t *testing.T) {
 	}
 	if _, _, ok := folderStamps(root, "missing"); ok {
 		t.Error("a missing subtree listed")
+	}
+}
+
+// listFolders marks the folders holding a file or symlink the external
+// pattern matches; db.db, its -wal and a folder so named don't count.
+func TestListFoldersMarksExternalDatabases(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"db.db", "a/db.db", "a/shard.db", "b/db.db", "b/db.db-wal", "c/db.db", "c/x.db/db.db", "d/db.db"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "a", "shard.db"), filepath.Join(root, "d", "linked.db")); err != nil {
+		t.Fatal(err)
+	}
+	rels, _, got, ok := listFolders(root, "", regexp.MustCompile(`\.db$`).MatchString)
+	if want := map[string]bool{"a": true, "d": true}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("folders with external databases %v (ok %v), want %v", got, ok, want)
+	}
+	if want := []string{"", "a", "b", "c", "c/x.db", "d"}; !reflect.DeepEqual(rels, want) {
+		t.Errorf("folders %q, want %q", rels, want)
+	}
+	if _, _, got, ok := listFolders(root, "", nil); !ok || len(got) != 0 {
+		t.Errorf("with no pattern: %v (ok %v)", got, ok)
 	}
 }
 

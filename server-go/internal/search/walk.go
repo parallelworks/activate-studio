@@ -95,7 +95,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	var dirs []string
 	listed := false
 	if !isRemote && len(printed) == 1 {
-		dirs, listed = e.walkList(printed[0])
+		dirs, listed = e.walkList(printed[0], stages)
 	}
 	exec := func(current, list bool) (string, error) {
 		s := stages
