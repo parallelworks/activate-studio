@@ -161,6 +161,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		a.OnIndexWork("libraries: sync", s.builds.startSync)
 		a.OnIndexWork("libraries: copies", s.builds.startCopies)
 		a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
+		a.OnIndexWork("libraries: GUFI's format, for those an earlier Studio converted", s.builds.extConvertEarlier)
 		a.OnStop("libraries: stop builds", s.builds.stop)
 	}
 	logLibraryStates(a, s)

@@ -23,6 +23,7 @@ package libapi
 // pass writes the common schema itself (buckettext.go).
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -292,6 +293,60 @@ func (b *builds) extRun(id string) {
 	if err != nil && !b.stopping.Load() {
 		b.extFailed(id, err)
 	}
+}
+
+// extEarlierDelay is how long after the Studio starts it looks for
+// libraries an earlier Studio converted.
+var extEarlierDelay = 30 * time.Second
+
+// extConvertEarlier writes again, at start, each folder library (the main
+// library included) that a Studio before v1.219 converted: its record
+// names GUFI's format with no extOnly, and its db.db files still hold the
+// Studio's words, gchunks, gvec and gvecmodel, so search reads its text
+// twice. Each is scheduled as Write now schedules it, with the preview on
+// or off, once the indexer is under way: the main library's write runs as
+// one of its index jobs, in turn with them, and another library's holds
+// its build lock. The write reads its shards back with gufi_query before
+// it drops anything, and where that fails keeps both formats and records
+// why. A library never converted, a bucket library (no tables to drop),
+// one being built (its build's write does it) and one on another system
+// (whose conversion there drops them, since v1.218) are left alone.
+func (b *builds) extConvertEarlier(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(extEarlierDelay):
+	}
+	for _, l := range b.extLibraries() {
+		if b.stopping.Load() || ctx.Err() != nil {
+			return
+		}
+		if l.Kind != "folder" || l.Building {
+			continue
+		}
+		if rec := b.extRecordOf(l.ID); rec.Format != extdb.Prefix || rec.ExtOnly || !hasOwnTables(l.Index) {
+			continue
+		}
+		b.log(fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		b.extSchedule(l.ID, 0)
+	}
+}
+
+// hasOwnTables says whether any db.db of an index holds the Studio's own
+// text or vector tables.
+func hasOwnTables(tree string) bool {
+	found := false
+	filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if t, err := extdb.StudioTables(filepath.Join(dir, "db.db")); err == nil && len(t) > 0 {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // fsidFolder is a file system id as a spread tree folder name.
