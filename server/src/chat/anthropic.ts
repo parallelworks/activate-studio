@@ -300,10 +300,26 @@ export async function modelFetch(url: string, init: RequestInit, endpoint?: Endp
   if (method === 'GET' && path.endsWith('/models')) {
     // The listing pages at 20 by default.
     const has = query.split('&').some(kv => kv === 'limit' || kv.startsWith('limit='))
-    return fetch(has ? url : `${url}${query ? '&' : '?'}limit=1000`, init)
+    return fetchOnOrigin(has ? url : `${url}${query ? '&' : '?'}limit=1000`, init)
   }
   if (method === 'POST' && path.endsWith('/chat/completions')) return anthropicChat(url, init)
   return fetch(url, init)
+}
+
+/** fetch following redirects on url's own origin only: the endpoint's key
+ *  and headers go to no other host. */
+async function fetchOnOrigin(url: string, init: RequestInit): Promise<Response> {
+  const origin = new URL(url).origin
+  for (let hops = 0; ; hops++) {
+    const res = await fetch(url, { ...init, redirect: 'manual' })
+    const to = res.headers.get('location')
+    if (res.status < 300 || res.status > 399 || to === null) return res
+    await res.body?.cancel()
+    const next = new URL(to, url)
+    if (next.origin !== origin) throw new TypeError(`fetch failed: not following a redirect from ${origin} to ${next.origin}`)
+    if (hops >= 10) throw new TypeError('fetch failed: stopped after 10 redirects')
+    url = next.href
+  }
 }
 
 async function anthropicChat(url: string, init: RequestInit): Promise<Response> {

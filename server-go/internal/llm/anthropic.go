@@ -22,6 +22,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -56,6 +57,9 @@ func IsAnthropic(ep *modelkeys.Endpoint) bool { return ep != nil && ep.Protocol 
 // Do sends a request to a model endpoint, converting it for an endpoint
 // that speaks Anthropic's format. ep is nil for the platform gateway.
 func (c *Client) Do(req *http.Request, ep *modelkeys.Endpoint) (*http.Response, error) {
+	if ep != nil && len(ep.Headers) > 0 {
+		req = req.WithContext(context.WithValue(req.Context(), endpointKey{}, ep))
+	}
 	if !IsAnthropic(ep) {
 		return c.HTTP.Do(req)
 	}
