@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -31,7 +32,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const gufiBin = "/opt/gufi/bin"
+// gufiBin is GUFI's tools: STUDIO_GUFI_BIN, as the search tests read, or
+// where a Linux install puts them.
+var gufiBin = cmp.Or(os.Getenv("STUDIO_GUFI_BIN"), "/opt/gufi/bin")
 
 func haveGufi() bool {
 	_, err := os.Stat(filepath.Join(gufiBin, "gufi_dir2index"))

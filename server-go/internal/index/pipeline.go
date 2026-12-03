@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"io"
 	"io/fs"
 	"os"
@@ -23,6 +22,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -546,12 +547,21 @@ func (c *jobCtx) documents(s scope) error {
 			args = append(args, "--soffice", so)
 		}
 	}
+	extractors := ""
 	if exists(ix.extractorsFile()) {
-		args = append(args, "--extractors", ix.extractorsFile())
+		extractors = ix.extractorsFile()
+		args = append(args, "--extractors", extractors)
 	}
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
+	if reused, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR); ok {
+		if c.aborted() {
+			return ErrCancelled
+		}
+		ph.finish(convertedNote(0, reused, 0))
+		return nil
+	}
 	out, err := c.runTool(ph, tool{name: "extract", cmd: cmd, args: args, env: env})
 	if err != nil {
 		return err
@@ -564,18 +574,84 @@ func (c *jobCtx) documents(s scope) error {
 			Failed    int `json:"failed"`
 		}
 		if json.Unmarshal([]byte(out[len(out)-1]), &s) == nil {
-			parts := []string{fmt.Sprintf("%d converted", s.Converted)}
-			if s.Reused > 0 {
-				parts = append(parts, fmt.Sprintf("%d unchanged", s.Reused))
-			}
-			if s.Failed > 0 {
-				parts = append(parts, fmt.Sprintf("%d could not be read", s.Failed))
-			}
-			note = strings.Join(parts, ", ")
+			note = convertedNote(s.Converted, s.Reused, s.Failed)
 		}
 	}
 	ph.finish(note)
 	return nil
+}
+
+// convertedNote is the documents phase's note from the extraction pass's
+// counts.
+func convertedNote(converted, reused, failed int) string {
+	parts := []string{fmt.Sprintf("%d converted", converted)}
+	if reused > 0 {
+		parts = append(parts, fmt.Sprintf("%d unchanged", reused))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d could not be read", failed))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// extractionUnchanged reports whether the extraction child would read
+// nothing: every file in scope it reads has an entry it would keep as it
+// is (or there is none), so it need not start. reused is the count it
+// would report. What this can't settle (the contributed extractors not
+// read, a folder not listed, a root build, whose pass also makes the
+// cache private) is left to the child, which reports it as before. ocr is
+// the OCR setting: where tesseract can't run, a thin PDF entry still
+// starts the child, which then keeps it.
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr bool) (reused int, ok bool) {
+	if posixaccess.FileLevel() {
+		return 0, false
+	}
+	getenv := envLookup(env)
+	var ext []extract.External
+	if path, required := cli.ExtractorsFile(extractors, getenv); path != "" {
+		var err error
+		if ext, err = extract.LoadExternal(path); err != nil {
+			if required || !errors.Is(err, os.ErrNotExist) {
+				return 0, false
+			}
+			ext = nil
+		}
+	}
+	logged := false
+	x, err := extract.ForPlan(extract.Options{
+		OCR:      ocr,
+		Vision:   extract.Vision{Model: getenv("ADE_VISION_MODEL")},
+		External: ext,
+		// A thin PDF's page count, as the child counts it.
+		Tools: &extract.Tools{Pdfinfo: extract.LookPathIn("pdfinfo", getenv("PATH"))},
+		Log:   func(string) { logged = true },
+	})
+	if err != nil {
+		return 0, false
+	}
+	reused, ok, err = x.Unchanged(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
+	if err != nil || !ok || logged {
+		return 0, false
+	}
+	// The child makes the cache its builder's alone on every pass
+	// (extract.Run); a pass that does not start it must too.
+	if err := posixaccess.PrivateDir(cacheRoot); err != nil && posixaccess.FileLevel() {
+		return 0, false
+	}
+	return reused, true
+}
+
+// envLookup is os.Getenv for a child's environment: the last value of a
+// key, as exec.Cmd passes it.
+func envLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if v, ok := strings.CutPrefix(env[i], key+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
 }
 
 func without(env []string, key string) []string {
@@ -592,6 +668,8 @@ type textScope struct {
 	kbRoot, index, cache string
 	subdir               string
 	noRecurse            bool
+	// previous is the live index a sync's tree replaces (WordsOptions).
+	previous string
 }
 
 // text writes the words tables (enrich.py's write step) over an index
@@ -627,7 +705,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Jobs: c.threads,
+		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, Jobs: c.threads,
 		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
@@ -786,7 +864,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err := c.documents(scope{subdir: cleaned}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned)}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, cleaned), previous: filepath.Join(ix.P.GufiIndex, cleaned)}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built}); err != nil {
@@ -827,7 +905,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err := c.documents(scope{subdir: rel, noRecurse: true}); err != nil {
 		return err
 	}
-	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true}); err != nil {
+	if err := c.text(textScope{kbRoot: src, index: built, cache: filepath.Join(ix.P.ExtractCache, rel), noRecurse: true, previous: filepath.Join(ix.P.GufiIndex, rel)}); err != nil {
 		return err
 	}
 	if err := c.meaning(meaningScope{index: built, noRecurse: true}); err != nil {

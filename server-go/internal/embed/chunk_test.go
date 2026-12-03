@@ -1,0 +1,117 @@
+package embed
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestChunkWindows(t *testing.T) {
+	a, b, e := strings.Repeat("a", 1000), strings.Repeat("b", 999), strings.Repeat("é", 1000)
+	digits, words := strings.Repeat("1", 1760), strings.Repeat("word ", 400)
+	for _, c := range []struct {
+		name, text string
+		limit      int
+		want       []string
+	}{
+		{"empty", "", 12, nil},
+		{"short", "a few words", 12, []string{"a few words"}},
+		{"stride and tail", strings.Repeat("a", 2500), 12, []string{a, a, strings.Repeat("a", 740)}},
+		{"limit", strings.Repeat("a", 2500), 2, []string{a, a}},
+		{"invalid UTF-8 is one character a byte", "\xff" + strings.Repeat("b", 1200), 12, []string{"�" + b, strings.Repeat("b", 321)}},
+		{"characters, not bytes", strings.Repeat("é", 1500), 12, []string{e, strings.Repeat("é", 620)}},
+		{"windows that aren't prose are passed by", digits + words, 1, []string{words[:1000]}},
+		{"to the end when too few are prose", digits + strings.Repeat("x y ", 100), 12, []string{strings.Repeat("x y ", 100)}},
+	} {
+		if got := Chunk(c.text, c.limit); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %d passages %q, want %d", c.name, len(got), got, len(c.want))
+		}
+	}
+}
+
+// The backend is chosen while a pass reads the folders, but nothing is
+// written or printed before it is: a pass whose backend can't be had
+// leaves gchunks as they were, and one that runs reports its model first.
+func TestPassChoosesTheBackendBeforeWriting(t *testing.T) {
+	setup := func(t *testing.T) string {
+		idx := t.TempDir()
+		db, err := sql.Open("sqlite", filepath.Join(idx, "db.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, q := range []string{
+			"CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)",
+			"INSERT INTO words VALUES ('2', 'b.txt', 'a short note on the wombat and its burrow')",
+			"INSERT INTO words VALUES ('1', 'a.txt', '" + strings.Repeat("the quokka keeps field notes on the numbat. ", 30) + "')",
+			"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)",
+			"INSERT INTO gchunks VALUES (1, '9', 'old.txt', 0, 'an old passage', 'old')",
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(q, err)
+			}
+		}
+		return idx
+	}
+	gchunks := func(t *testing.T, idx string) string {
+		db, err := sql.Open("sqlite", filepath.Join(idx, "db.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		rows, err := db.Query("SELECT cid, tinode, fname, seq, ctext, h FROM gchunks ORDER BY cid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			var cid, seq int
+			var tinode, fname, ctext, h string
+			rows.Scan(&cid, &tinode, &fname, &seq, &ctext, &h)
+			fmt.Fprintf(&b, "%d %s %s %d %s %q\n", cid, tinode, fname, seq, h, ctext)
+		}
+		return b.String()
+	}
+	for _, c := range []struct {
+		name string
+		o    PassOptions
+		err  string
+	}{
+		{"no ONNX model", PassOptions{Backend: "onnx", ONNX: "/nonexistent"}, "the ONNX backend cannot run"},
+		{"no model at all", PassOptions{Backend: "lembed"}, "no embedding model"},
+	} {
+		idx := setup(t)
+		before := gchunks(t, idx)
+		var out strings.Builder
+		c.o.Index, c.o.NoRecurse, c.o.Out, c.o.Cache, c.o.Scratch = idx, true, &out, filepath.Join(t.TempDir(), "cache.db"), t.TempDir()
+		if _, err := Pass(t.Context(), c.o); err == nil || !strings.Contains(err.Error(), c.err) {
+			t.Fatalf("%s: %v, want %q", c.name, err, c.err)
+		}
+		if got := gchunks(t, idx); got != before || out.Len() != 0 {
+			t.Fatalf("%s: gchunks\n%s\nprinted %q", c.name, got, out.String())
+		}
+	}
+
+	idx := setup(t)
+	want := setup(t)
+	if _, _, err := chunkDB(filepath.Join(want, "db.db"), LembedModel, PassOptions{MaxChunks: 12}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	res, err := Pass(t.Context(), PassOptions{Index: idx, NoRecurse: true, Backend: "lembed", Model: "/nonexistent.gguf",
+		GufiSqlite3: "/nonexistent", Cache: filepath.Join(t.TempDir(), "cache.db"), Scratch: t.TempDir(), Out: &out, Jobs: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out.String(), "\n")
+	if res.Chunks == 0 || len(lines) < 2 || lines[0] != "model: "+LembedModel+" (lembed)" || !strings.HasPrefix(lines[1], fmt.Sprintf("chunked: %d chunks across 1 dbs", res.Chunks)) {
+		t.Fatalf("printed %q, %+v", out.String(), res)
+	}
+	if got, w := gchunks(t, idx), gchunks(t, want); got != w || !strings.HasPrefix(got, "1 1 a.txt 0 ") {
+		t.Fatalf("gchunks\n%s\nwant\n%s", got, w)
+	}
+}
