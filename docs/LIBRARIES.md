@@ -806,8 +806,9 @@ answers from the new listing while the text is read.
 
 A pass writes a file list of the readable objects of the index that no
 pass has a record of at that modification time, and runs `index-extract
-files --rclone <remote>:<path> --max-size 104857600 --no-ocr --jobs 8`
-(docs/EXTRACTION.md), the program beside studio-server
+files --prefix studio --rclone <remote>:<path> --max-size 104857600
+--no-ocr --jobs 8` (docs/EXTRACTION.md; for a library converted to
+GUFI's format, `--prefix ext --extra-info <fsid>`), the program beside studio-server
 (`STUDIO_INDEX_EXTRACT_BIN` to name another), one `rclone cat` request for
 each object. Its artifact, `INDEX_BASE/libraries/<id>/text.db`, keeps every
 object version's outcome, so an object is read once until it changes,

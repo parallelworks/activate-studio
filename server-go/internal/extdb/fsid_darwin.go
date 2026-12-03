@@ -15,7 +15,7 @@ func systemMountOf(abs string) (Mount, bool) {
 	if err := statfs(abs, &st); err != nil {
 		return Mount{}, false
 	}
-	return Mount{Point: cString(st.Mntonname[:]), Source: cString(st.Mntfromname[:])}, true
+	return Mount{Point: cString(st.Mntonname[:]), Source: cString(st.Mntfromname[:]), Type: cString(st.Fstypename[:])}, true
 }
 
 // cString is the text of a NUL-ended byte array.
