@@ -412,6 +412,61 @@ type chunkRow struct {
 	text, h       string
 }
 
+// pend is a passage to embed: its hash and where chunkDB wrote it. A pass
+// holds only these, and reads texts back a task at a time, since every
+// passage's text at once grows with the library.
+type pend struct {
+	h   string
+	db  int // index into the pass's dbs
+	cid int64
+}
+
+// pendingTexts reads part's passages back from their gchunks, as embedded
+// (the first embedCap runes), with the entries they belong to. A folder with
+// a passage that can't be read, or whose hash isn't the one it was queued
+// under (the folder was indexed again meanwhile), is left out of this part and
+// reported, as a folder whose vectors can't be written is.
+func pendingTexts(dbs []string, model string, part []pend) (texts []string, got []pend, errs []string) {
+	for lo := 0; lo < len(part); {
+		hi := lo + 1
+		for hi < len(part) && part[hi].db == part[lo].db {
+			hi++
+		}
+		file := dbs[part[lo].db]
+		var ts []string
+		if err := func() error {
+			db, err := openDB(file, true)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			st, err := db.Prepare("SELECT ctext FROM gchunks WHERE cid = ?")
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			for _, x := range part[lo:hi] {
+				var t string
+				if err := st.QueryRow(x.cid).Scan(&t); err != nil {
+					return fmt.Errorf("passage %d: %w", x.cid, err)
+				}
+				if ChunkHash(model, t) != x.h {
+					return fmt.Errorf("passage %d changed during the pass", x.cid)
+				}
+				ts = append(ts, headRunes(t, embedCap))
+			}
+			return nil
+		}(); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", file, err))
+		} else {
+			texts = append(texts, ts...)
+			got = append(got, part[lo:hi]...)
+		}
+		lo = hi
+	}
+	return texts, got, errs
+}
+
 // Pass is embed.py's main(): it returns an error where embed.py exits
 // non-zero; errors embedding single passages are counted, not returned.
 func Pass(ctx context.Context, o PassOptions) (PassResult, error) {
@@ -487,7 +542,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	// Chunk each directory's words into gchunks, several at a time.
 	type chunked struct {
 		hasVec bool
-		ins    []chunkRow
+		hs     []string // each written gchunks row's hash; cid is its index + 1
 		err    error
 	}
 	results := make([]chunked, len(dbs))
@@ -500,7 +555,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			results[i].hasVec, results[i].ins, results[i].err = chunkDB(f, bc.model, o)
+			results[i].hasVec, results[i].hs, results[i].err = chunkDB(f, bc.model, o)
 		}()
 	}
 	wg.Wait()
@@ -512,8 +567,8 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 		if r.err != nil {
 			return PassResult{}, fmt.Errorf("%s: %w", dbs[i], r.err)
 		}
-		for _, c := range r.ins {
-			used[c.h] = true
+		for _, h := range r.hs {
+			used[h] = true
 		}
 	}
 	var cacheBytes int64
@@ -528,19 +583,18 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 	nChunks := 0
 	var withChunks []string
 	vectors := map[string]int{}
-	type pend struct{ h, t string }
 	var pending []pend
 	queued := map[string]bool{}
 	for i, r := range results {
-		nChunks += len(r.ins)
-		if len(r.ins) > 0 || r.hasVec {
+		nChunks += len(r.hs)
+		if len(r.hs) > 0 || r.hasVec {
 			withChunks = append(withChunks, dbs[i])
-			vectors[dbs[i]] = len(r.ins)
+			vectors[dbs[i]] = len(r.hs)
 		}
-		for _, c := range r.ins {
-			if !known[c.h] && !queued[c.h] {
-				queued[c.h] = true
-				pending = append(pending, pend{c.h, headRunes(c.text, embedCap)})
+		for j, h := range r.hs {
+			if !known[h] && !queued[h] {
+				queued[h] = true
+				pending = append(pending, pend{h, i, int64(j + 1)})
 			}
 		}
 	}
@@ -597,7 +651,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			lw.Add(1)
 			go func() {
 				defer lw.Done()
-				embedders[i], loadErrs[i] = New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library})
+				embedders[i], loadErrs[i] = New(bc.onnxDir, Options{Threads: threads, MaxTokens: o.MaxTokens, Library: o.Library, SideBySide: sessions > 1})
 			}()
 		}
 		lw.Wait()
@@ -617,6 +671,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			return PassResult{}, err
 		}
 		type done struct {
+			n    int
 			rows [][2]any
 			err  error
 		}
@@ -628,16 +683,18 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			go func() {
 				defer ewg.Done()
 				for t := range tasks {
-					part := pending[t[0]:t[1]]
-					texts := make([]string, len(part))
-					for i, p := range part {
-						texts[i] = p.t
+					texts, got, rerrs := pendingTexts(dbs, bc.model, pending[t[0]:t[1]])
+					for _, m := range rerrs {
+						addErr(m)
 					}
-					blobs, err := e.Embed(texts)
-					d := done{err: err}
-					if err == nil {
-						for i, p := range part {
-							d.rows = append(d.rows, [2]any{p.h, blobs[i]})
+					d := done{n: t[1] - t[0]}
+					if len(texts) > 0 {
+						var blobs [][]byte
+						blobs, d.err = e.Embed(texts)
+						if d.err == nil {
+							for i, p := range got {
+								d.rows = append(d.rows, [2]any{p.h, blobs[i]})
+							}
 						}
 					}
 					out <- d
@@ -668,7 +725,7 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 			if err := insertRows(cache, d.rows); err != nil && firstErr == nil {
 				firstErr = err
 			}
-			prog.add(len(d.rows))
+			prog.add(d.n)
 		}
 		cache.Close()
 		for _, e := range embedders {
@@ -695,8 +752,14 @@ func run(ctx context.Context, o PassOptions, bc backendChoice, dbs []string, scr
 		}
 		tx, _ := p.Begin()
 		st, _ := tx.Prepare("INSERT OR IGNORE INTO pending (h, t) VALUES (?, ?)")
-		for _, x := range pending {
-			st.Exec(x.h, x.t)
+		for lo := 0; lo < nPending; lo += onnxTask {
+			texts, got, rerrs := pendingTexts(dbs, bc.model, pending[lo:min(lo+onnxTask, nPending)])
+			for _, m := range rerrs {
+				addErr(m)
+			}
+			for i, x := range got {
+				st.Exec(x.h, texts[i])
+			}
 		}
 		st.Close()
 		tx.Commit()
@@ -958,21 +1021,19 @@ func pruneCache(cache *sql.DB, used map[string]bool) (int64, error) {
 }
 
 // chunkDB writes one directory's gchunks table.
-func chunkDB(file, model string, o PassOptions) (hasVec bool, ins []chunkRow, err error) {
+func chunkDB(file, model string, o PassOptions) (hasVec bool, hs []string, err error) {
 	db, err := openDB(file, false)
 	if err != nil {
 		return false, nil, err
 	}
 	defer db.Close()
+	var ins []chunkRow
 	if _, err := db.Exec("PRAGMA synchronous=OFF"); err != nil {
 		return false, nil, err
 	}
 	var one int
 	hasVec = db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gvec'").Scan(&one) == nil
 	if _, err := db.Exec("DROP TABLE IF EXISTS gchunks"); err != nil {
-		return false, nil, err
-	}
-	if _, err := db.Exec("CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)"); err != nil {
 		return false, nil, err
 	}
 	rows, qerr := db.Query("SELECT tinode, fname, wordf FROM words")
@@ -993,18 +1054,27 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, ins []chunkRow, er
 		}
 		rows.Close()
 	}
+	// The vector table is rebuilt from gchunks, so a folder that has one
+	// keeps the table even with no passages left.
+	if len(ins) == 0 && !hasVec {
+		return false, nil, nil
+	}
+	if _, err := db.Exec("CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)"); err != nil {
+		return false, nil, err
+	}
 	if len(ins) > 0 {
 		tx, err := db.Begin()
 		if err != nil {
 			return false, nil, err
 		}
-		st, err := tx.Prepare("INSERT INTO gchunks (tinode, fname, seq, ctext, h) VALUES (?, ?, ?, ?, ?)")
+		st, err := tx.Prepare("INSERT INTO gchunks (cid, tinode, fname, seq, ctext, h) VALUES (?, ?, ?, ?, ?, ?)")
 		if err != nil {
 			tx.Rollback()
 			return false, nil, err
 		}
-		for _, c := range ins {
-			if _, err := st.Exec(c.tinode, c.fname, c.seq, c.text, c.h); err != nil {
+		for j, c := range ins {
+			hs = append(hs, c.h)
+			if _, err := st.Exec(j+1, c.tinode, c.fname, c.seq, c.text, c.h); err != nil {
 				st.Close()
 				tx.Rollback()
 				return false, nil, err
@@ -1015,7 +1085,7 @@ func chunkDB(file, model string, o PassOptions) (hasVec bool, ins []chunkRow, er
 			return false, nil, err
 		}
 	}
-	return hasVec, ins, nil
+	return hasVec, hs, nil
 }
 
 // MarshalReport is the --report file's contents.
