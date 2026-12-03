@@ -1,0 +1,832 @@
+# Install ACTIVATE Studio from its zip the way a person does, use it, and
+# uninstall it, on Windows 10 or 11 (or Windows Server 2022 or 2025), as this
+# user and with no administrator rights. The Windows counterpart of
+# desktop/linux/test_install.sh (Linux, in a container) and
+# deploy/mac/check_app.sh --launch (macOS). The windows-app workflow runs it on
+# a runner; by hand it runs the same way, from the zip a build made:
+#
+#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
+#
+#   -Zip      activate-studio-windows-x64.zip (default: the one beside this
+#             script, else in Downloads); the .sha256 beside it is checked
+#   -Out      where test.log, the screenshots and the window's reports go
+#             (default: activate-studio-test in the current folder)
+#   -DataDir  a new folder for the app's data, on a computer where
+#             %LOCALAPPDATA%\ACTIVATE Studio already holds someone's
+#   -Keep     leave the data and documents the test made
+#
+# Each step is reported as ok, FAIL or note, as on the other systems:
+#   - the zip, marked as downloaded from the internet, is unpacked into a
+#     folder with a space in its name and its programs marked as Explorer's
+#     Extract All marks them;
+#   - install.ps1 runs as the install note says; the app it opens runs its
+#     self test (desktop/wails/selftest.go): the Studio draws in WebView2, the
+#     folder chooser's bridge answers, an index build finds a word and a
+#     search returns it, a relaunch restarts the server, a port changed in
+#     Settings moves the server and the window follows; the window closes;
+#   - opened from its Start menu shortcut and held open: the server is the
+#     window's child, in its job object, on 127.0.0.1 only; through the
+#     window's page, search by meaning (the ONNX runtime), text read by OCR,
+#     a library added and searched, a Query across both; the View menu's
+#     zoom (WebView2's zoom factor); a second launch brings the minimized
+#     window back; closing the window ends the server and frees its port; the
+#     next launch opens at the zoom it closed with; killed outright, the
+#     window takes the server with it;
+#   - the Visual C++ runtime check: what it finds here, and its offer when a
+#     DLL it looks for is missing, declined and remembered;
+#   - uninstall as Settings, Apps runs it: the app, its shortcut and its entry
+#     go; the index, settings, logs and documents stay.
+#
+# It refuses to run where ACTIVATE Studio is installed for this user or is
+# running, and where the data folder it would use already exists.
+param(
+  [string]$Zip = '',
+  [string]$Out = '',
+  [string]$DataDir = '',
+  [switch]$Keep
+)
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$Name = 'ACTIVATE Studio'
+$Utf8 = New-Object Text.UTF8Encoding $false
+
+if (-not $Out) { $Out = Join-Path (Get-Location).ProviderPath 'activate-studio-test' }
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$Log = Join-Path $Out 'test.log'
+[IO.File]::WriteAllText($Log, '', $Utf8)
+
+$script:failures = 0
+function Say([string]$Line) { Write-Host $Line; [IO.File]::AppendAllText($Log, $Line + "`r`n", $Utf8) }
+function Ok([string]$What) { Say "  ok    $What" }
+function Bad([string]$What) { Say "  FAIL  $What"; $script:failures++ }
+function Note([string]$What) { Say "  note  $What" }
+function Section([string]$Title) { Say ''; Say $Title }
+function Indent($Lines) { foreach ($l in @($Lines)) { if ($null -ne $l) { Say "        $l" } } }
+# Check WHAT { TEST }: ok when TEST gives $true, FAIL otherwise (or if it
+# throws). TEST runs in this function's scope, so its own variables have names
+# no test uses.
+function Check([string]$What, [scriptblock]$Test) {
+  $checkPassed = $false
+  try { $checkPassed = [bool](& $Test) } catch { $checkPassed = $false }
+  if ($checkPassed) { Ok $What } else { Bad $What }
+}
+function Wait-Until([double]$Seconds, [scriptblock]$Condition) {
+  $waitClock = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    $waitMet = $false
+    try { $waitMet = [bool](& $Condition) } catch { $waitMet = $false }
+    if ($waitMet) { return $true }
+    Start-Sleep -Milliseconds 250
+  } while ($waitClock.Elapsed.TotalSeconds -lt $Seconds)
+  return $false
+}
+
+if (-not [Environment]::Is64BitProcess) {
+  Say 'Not run: this is 32-bit PowerShell. Run the 64-bit one (powershell.exe from System32).'
+  exit 2
+}
+
+# Windows' own calls: windows, menus, messages, screenshots, job objects.
+Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class StudioWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr m, int pos);
+  [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr m, int pos);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+
+  public static string Text(IntPtr h) { var s = new StringBuilder(2048); GetWindowText(h, s, s.Capacity); return s.ToString(); }
+  public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, s.Capacity); return s.ToString(); }
+  // The shown top-level windows of a process.
+  public static IntPtr[] Windows(uint pid) {
+    var list = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr h, IntPtr l) {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid && IsWindowVisible(h)) list.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return list.ToArray();
+  }
+  // "class: text" of each window inside a window (a dialog's message and buttons).
+  public static string[] Children(IntPtr parent) {
+    var list = new List<string>();
+    EnumChildWindows(parent, delegate (IntPtr h, IntPtr l) { list.Add(Class(h) + ": " + Text(h)); return true; }, IntPtr.Zero);
+    return list.ToArray();
+  }
+  // "Menu|Item|command id" for each item of a window's menu bar.
+  public static string[] MenuItems(IntPtr window) {
+    var list = new List<string>();
+    IntPtr bar = GetMenu(window);
+    if (bar == IntPtr.Zero) return list.ToArray();
+    for (int i = 0; i < GetMenuItemCount(bar); i++) {
+      var top = new StringBuilder(256); GetMenuString(bar, (uint)i, top, top.Capacity, 0x400);
+      IntPtr sub = GetSubMenu(bar, i);
+      if (sub == IntPtr.Zero) { list.Add(top + "||0"); continue; }
+      for (int j = 0; j < GetMenuItemCount(sub); j++) {
+        var item = new StringBuilder(256); GetMenuString(sub, (uint)j, item, item.Capacity, 0x400);
+        list.Add(top + "|" + item.ToString().Split('\t')[0] + "|" + GetMenuItemID(sub, j));
+      }
+    }
+    return list.ToArray();
+  }
+}
+'@
+# Window sizes in the screen's own pixels, on a display scaled past 100% too.
+[void][StudioWin]::SetProcessDPIAware()
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, System.IO.Compression.FileSystem
+
+# --- where things are --------------------------------------------------------
+if (-not $Zip) {
+  foreach ($c in @((Join-Path $PSScriptRoot 'activate-studio-windows-x64.zip'),
+      (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\activate-studio-windows-x64.zip'))) {
+    if (Test-Path -LiteralPath $c) { $Zip = $c; break }
+  }
+}
+if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) { Say 'No zip: give -Zip path\to\activate-studio-windows-x64.zip'; exit 2 }
+$Zip = (Resolve-Path -LiteralPath $Zip).ProviderPath
+$Dest = Join-Path $env:LOCALAPPDATA "Programs\$Name"
+$Exe = Join-Path $Dest "$Name.exe"
+$Server = Join-Path $Dest 'app\bin\studio-server.exe'
+$Lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$Name.lnk"
+$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio'
+if ($DataDir) {
+  $Data = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir)
+  # Every launch below, install.ps1's too, uses it.
+  $env:STUDIO_DATA_DIR = $Data
+} else {
+  $Data = Join-Path $env:LOCALAPPDATA $Name
+}
+$DefaultDocs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) $Name
+$DocsBefore = Test-Path -LiteralPath $DefaultDocs
+
+$refuse = @()
+if (Test-Path -LiteralPath $Dest) { $refuse += "$Name is installed for this user in $Dest" }
+if (Test-Path -Path $UninstallKey) { $refuse += "Settings, Apps lists $Name for this user" }
+if (Test-Path -LiteralPath $Lnk) { $refuse += "the Start menu has a $Name shortcut" }
+if (Get-Process -Name $Name -ErrorAction SilentlyContinue) { $refuse += "$Name is running" }
+if (Test-Path -LiteralPath $Data) { $refuse += "the data folder $Data exists (give -DataDir with a new folder)" }
+if ($refuse.Count -gt 0) {
+  Say "Not run: $($refuse -join '; '). Uninstall it first (Settings, Apps), or run this in another Windows account."
+  exit 2
+}
+
+function WebView2Version {
+  $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+  foreach ($k in @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id", "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$id",
+      "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$id")) {
+    $v = (Get-ItemProperty -Path $k -Name pv -ErrorAction SilentlyContinue).pv
+    if ($v -and $v -ne '0.0.0.0') { return $v }
+  }
+  return 'not installed'
+}
+$os = Get-CimInstance Win32_OperatingSystem
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+Say "Windows: $($os.Caption) $($cv.DisplayVersion) (build $($cv.CurrentBuild).$($cv.UBR)), WebView2 $(WebView2Version), PowerShell $($PSVersionTable.PSVersion), screen $($screen.Width)x$($screen.Height)"
+$VCDlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+$NoVC = @($VCDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $_)) })
+
+# The test's own folder: the download, the documents, a second library.
+$T = Join-Path ([IO.Path]::GetTempPath()) ('studio-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$Corpus = Join-Path $T 'My documents'
+$Second = Join-Path $T 'Second library'
+$Picked = Join-Path $T 'picked'
+foreach ($d in @($Corpus, (Join-Path $Corpus 'notes'), (Join-Path $Corpus 'papers'), $Second, $Picked, $Data)) {
+  New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+[IO.File]::WriteAllText((Join-Path $Corpus 'cake.txt'), "a recipe for lemon cake`r`n", $Utf8)
+[IO.File]::WriteAllText((Join-Path $Corpus 'notes\design.md'), "# Design`n`nThe index is a tree of per-directory databases.`n", $Utf8)
+[IO.File]::WriteAllText((Join-Path $Corpus 'papers\drag.txt'), "Drag measurements of a cylinder in a wind tunnel.`r`n", $Utf8)
+[IO.File]::WriteAllText((Join-Path $Second 'orchid notes.txt'), "Quillwort grows at the edge of shallow ponds.`r`n", $Utf8)
+# A picture holding a word, for OCR.
+$bmp = New-Object Drawing.Bitmap 1400, 360
+$g = [Drawing.Graphics]::FromImage($bmp)
+$g.Clear([Drawing.Color]::White)
+$g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+$font = New-Object Drawing.Font 'Arial', 96
+$g.DrawString('heliotrope', $font, [Drawing.Brushes]::Black, 40, 90)
+$g.Dispose(); $font.Dispose()
+$bmp.Save((Join-Path $Corpus 'ocr-sample.png'), [Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+# The documents folder, in studio.env as a person's choice in Setup leaves it.
+[IO.File]::WriteAllText((Join-Path $Data 'studio.env'), "KB_ROOT='$Corpus'`n", $Utf8)
+
+# --- helpers for the app --------------------------------------------------------
+function Mark([string]$File) {
+  Set-Content -LiteralPath $File -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://github.com/"
+}
+function Marked([string]$File) { $null -ne (Get-Item -LiteralPath $File -Stream Zone.Identifier -ErrorAction SilentlyContinue) }
+# powershell.exe -File SCRIPT ARGS, as a person runs install.ps1: its exit status, its output in OUT\LOGNAME.
+function Invoke-Script([string]$Script, [string]$Arguments, [string]$LogName, [hashtable]$Vars = @{}) {
+  foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, $Vars[$k], 'Process') }
+  try {
+    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$Script`" $Arguments" `
+      -WorkingDirectory $T -PassThru -RedirectStandardOutput (Join-Path $Out "$LogName.log") -RedirectStandardError (Join-Path $Out "$LogName-err.log")
+  } finally {
+    foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
+  }
+  $null = $p.Handle
+  if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; return -1 }
+  return $p.ExitCode
+}
+function LogOf([string]$LogName) {
+  ((Get-Content -Raw -LiteralPath (Join-Path $Out "$LogName.log") -ErrorAction SilentlyContinue) + "`n" +
+    (Get-Content -Raw -LiteralPath (Join-Path $Out "$LogName-err.log") -ErrorAction SilentlyContinue))
+}
+function TestVars([string]$Dir, [string]$Plan, [hashtable]$More) {
+  $v = @{ STUDIO_SHELL_TEST = '1'; STUDIO_SHELL_TEST_PLAN = $Plan; STUDIO_SHELL_TEST_DIR = $Dir; STUDIO_SHELL_TEST_FOLDER = $Picked }
+  foreach ($k in $More.Keys) { $v[$k] = $More[$k] }
+  return $v
+}
+# Open-Studio NAME: the installed app with its self test's hold plan (or
+# -Plan), from the Start menu shortcut (-FromShortcut) or the program itself,
+# whose output goes to OUT\NAME-stderr.log. -Plain: no self test, as a person
+# opens it.
+function Open-Studio([string]$Launch, [string]$Plan = 'hold', [hashtable]$More = @{}, [switch]$FromShortcut, [switch]$Plain) {
+  $dir = Join-Path $T $Launch
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $vars = @{}
+  if (-not $Plain) { $vars = TestVars $dir $Plan $More }
+  foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k], 'Process') }
+  $p = $null
+  try {
+    if ($FromShortcut) {
+      $before = @(Get-Process -Name $Name -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+      Start-Process -FilePath $Lnk
+      $script:started = $null
+      [void](Wait-Until 30 {
+          $script:started = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe -and $before -notcontains $_.Id } | Select-Object -First 1
+          $null -ne $script:started
+        })
+      $p = $script:started
+    } else {
+      $p = Start-Process -FilePath $Exe -WorkingDirectory $Dest -PassThru `
+        -RedirectStandardError (Join-Path $Out "$Launch-stderr.log") -RedirectStandardOutput (Join-Path $Out "$Launch-stdout.log")
+    }
+  } finally {
+    foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
+  }
+  if ($p) { $null = $p.Handle }
+  return [pscustomobject]@{ Name = $Launch; Dir = $dir; Process = $p }
+}
+# The self test's "ready": the Studio drew and the window waits.
+function Wait-Ready($S, [int]$Seconds = 300) {
+  if (-not $S.Process) { return $false }
+  [void](Wait-Until $Seconds { (Test-Path -LiteralPath (Join-Path $S.Dir 'ready')) -or $S.Process.HasExited })
+  return (Test-Path -LiteralPath (Join-Path $S.Dir 'ready'))
+}
+function Results($S) {
+  $f = Join-Path $S.Dir 'results.json'
+  for ($i = 0; $i -lt 20; $i++) {
+    try { return (Get-Content -Raw -LiteralPath $f -ErrorAction Stop | ConvertFrom-Json) } catch { Start-Sleep -Milliseconds 250 }
+  }
+  return $null
+}
+function MainWindow($P) {
+  if (-not $P -or $P.HasExited) { return [IntPtr]::Zero }
+  foreach ($h in [StudioWin]::Windows([uint32]$P.Id)) {
+    if ([StudioWin]::GetWindow($h, 4) -eq [IntPtr]::Zero -and [StudioWin]::Text($h) -eq $Name) { return $h }
+  }
+  return [IntPtr]::Zero
+}
+# A message box the process shows (the Visual C++ offer), or zero.
+function Wait-Dialog($P, [double]$Seconds) {
+  $script:dialog = [IntPtr]::Zero
+  [void](Wait-Until $Seconds {
+      foreach ($h in [StudioWin]::Windows([uint32]$P.Id)) { if ([StudioWin]::Class($h) -eq '#32770') { $script:dialog = $h } }
+      $script:dialog -ne [IntPtr]::Zero
+    })
+  return $script:dialog
+}
+# Closes the window as its X button does (WM_CLOSE); true once the process ended.
+function Close-Studio($S, [int]$Seconds = 30) {
+  $h = MainWindow $S.Process
+  if ($h -ne [IntPtr]::Zero) { [void][StudioWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+  return $S.Process.WaitForExit($Seconds * 1000)
+}
+function ServerProcesses { @(Get-CimInstance Win32_Process -Filter "Name='studio-server.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $Server }) }
+function Listening([int]$Port) { $null -ne (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) }
+# Anything of the Studio's still running: the window, the server and the
+# programs it starts (all from the app's folder), and WebView2's processes for
+# the window's data.
+function Leftovers {
+  $webview = Join-Path $Data 'webview'
+  @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+      ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($webview, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    })
+}
+function Wait-Gone { Wait-Until 20 { @(Leftovers).Count -eq 0 } }
+function Show-Remaining { Indent (@(Leftovers) | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }) }
+
+# --- the window's page, through the self test's hold plan ---------------------------
+# Hands a script to the page (eval.js in the test folder) and waits until the
+# window has run it.
+function Page($S, [string]$Js) {
+  $ev = Join-Path $S.Dir 'evaluated'
+  Remove-Item -LiteralPath $ev -ErrorAction SilentlyContinue
+  $tmp = Join-Path $S.Dir 'eval.tmp'
+  [IO.File]::WriteAllText($tmp, $Js, $Utf8)
+  Move-Item -LiteralPath $tmp -Destination (Join-Path $S.Dir 'eval.js') -Force
+  return (Wait-Until 10 { Test-Path -LiteralPath $ev })
+}
+# The page's answer to ID, from the self test's log.
+function Said($S, [string]$Id) {
+  $f = Join-Path $S.Dir 'selftest.log'
+  $text = ''
+  try {
+    $fs = [IO.File]::Open($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+  } catch { return $null }
+  $m = [regex]::Matches($text, "page: $Id (.*?)\r?$", [Text.RegularExpressions.RegexOptions]::Multiline)
+  if ($m.Count -gt 0) { return $m[$m.Count - 1].Groups[1].Value }
+  return $null
+}
+# Ask S EXPRESSION: the string the expression (or the promise it gives) comes
+# to in the page, or '' when the page did not answer in time.
+$script:asked = 0
+function Ask($S, [string]$Expr, [int]$Seconds = 30) {
+  $script:asked++
+  $id = "q$($script:asked)"
+  $js = "Promise.resolve().then(()=>$Expr).then(v=>window.__studioShell.call('TestLog',['$id '+v]),e=>window.__studioShell.call('TestLog',['$id error '+e]))"
+  if (-not (Page $S $js)) { return '' }
+  $script:said = $null
+  [void](Wait-Until $Seconds { $script:said = Said $S $id; $null -ne $script:said })
+  if ($null -eq $script:said) { return '' }
+  return $script:said
+}
+function Drawn($S) { Wait-Until 60 { (Ask $S "String(!document.getElementById('boot')&&!!document.querySelector('#root > *'))" 5) -eq 'true' } }
+# The page in a theme and view, as window_shots.sh sets them on a Mac.
+function Show-View($S, [string]$Theme, [string]$View) {
+  [void](Page $S "localStorage.setItem('ade-theme','$Theme');localStorage.setItem('ade-nav-collapsed','0');location.hash='#view=$View';location.reload()")
+  Start-Sleep -Seconds 1
+  [void](Drawn $S)
+  Start-Sleep -Seconds 2
+}
+function Search($S, [string]$Query, [string]$Library = '') {
+  $url = "'/api/search?q='+encodeURIComponent($(ConvertTo-Json $Query))"
+  if ($Library) { $url += "+'&library=$Library'" }
+  Ask $S "fetch($url).then(r=>r.json()).then(d=>JSON.stringify((d.results||d.hits||[]).map(x=>[x.name,x.mode])))" 30
+}
+function Zoom($S) {
+  $v = Ask $S "new Promise(r=>setTimeout(r,800)).then(()=>JSON.stringify({zoom:window.__studioShell.zoom(),width:innerWidth,dpr:devicePixelRatio}))"
+  try { return ($v | ConvertFrom-Json) } catch { return $null }
+}
+function Invoke-MenuItem([IntPtr]$Window, [string]$Path) {
+  foreach ($line in [StudioWin]::MenuItems($Window)) {
+    $f = $line.Split('|')
+    if ("$($f[0])|$($f[1])" -eq $Path) { [void][StudioWin]::PostMessage($Window, 0x0111, [IntPtr][int64]$f[2], [IntPtr]::Zero); return $true }
+  }
+  return $false
+}
+function Front([IntPtr]$Window) {
+  if ([StudioWin]::GetForegroundWindow() -ne $Window) {
+    # A key press lets this process hand the foreground to another window.
+    [StudioWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [StudioWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [void][StudioWin]::SetForegroundWindow($Window)
+    Start-Sleep -Milliseconds 400
+  }
+  return ([StudioWin]::GetForegroundWindow() -eq $Window)
+}
+function Keys([byte[]]$Keys) {
+  foreach ($k in $Keys) { [StudioWin]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
+  [array]::Reverse($Keys)
+  foreach ($k in $Keys) { [StudioWin]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+  Start-Sleep -Milliseconds 600
+}
+# The window maximized when it is larger than the screen (a runner's is 1024x768).
+function Resize-Window([IntPtr]$Window) {
+  $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $r = New-Object StudioWin+RECT
+  [void][StudioWin]::GetWindowRect($Window, [ref]$r)
+  if (($r.Right - $r.Left) -gt $wa.Width -or ($r.Bottom - $r.Top) -gt $wa.Height) {
+    [void][StudioWin]::ShowWindow($Window, 3)
+    Start-Sleep -Seconds 2
+    Note "the window is larger than the screen's $($wa.Width)x$($wa.Height) work area, so it is maximized for the screenshots"
+  }
+}
+function Blank([Drawing.Bitmap]$Bmp) {
+  $first = $Bmp.GetPixel(0, 0).ToArgb()
+  for ($x = 1; $x -lt 10; $x++) {
+    for ($y = 1; $y -lt 10; $y++) {
+      if ($Bmp.GetPixel([int]($Bmp.Width * $x / 10), [int]($Bmp.Height * $y / 10)).ToArgb() -ne $first) { return $false }
+    }
+  }
+  return $true
+}
+# A screenshot of a window, OUT\NAME.png: as Windows draws it (PrintWindow,
+# which takes WebView2's content too), else from the screen.
+function Shot([IntPtr]$Window, [string]$ShotName) {
+  try {
+    $r = New-Object StudioWin+RECT
+    [void][StudioWin]::GetWindowRect($Window, [ref]$r)
+    $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+    if ($w -le 0 -or $h -le 0) { Note "no screenshot $ShotName (the window has no size)"; return }
+    $bmp = New-Object Drawing.Bitmap $w, $h
+    $gr = [Drawing.Graphics]::FromImage($bmp)
+    $hdc = $gr.GetHdc()
+    $printed = [StudioWin]::PrintWindow($Window, $hdc, 2)
+    $gr.ReleaseHdc($hdc)
+    $how = 'PrintWindow'
+    if (-not $printed -or (Blank $bmp)) {
+      [void](Front $Window)
+      $gr.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+      $how = 'the screen'
+    }
+    $gr.Dispose()
+    $bmp.Save((Join-Path $Out "$ShotName.png"), [Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Note "screenshot $ShotName.png, ${w}x$h, from $how"
+  } catch { Note "no screenshot $ShotName`: $_" }
+}
+function Save-Evidence($S) {
+  foreach ($f in @('results.json', 'selftest.log')) {
+    $src = Join-Path $S.Dir $f
+    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $Out "$($S.Name)-$f") -Force }
+  }
+}
+function Same([double]$A, [double]$B, [double]$Within) { [math]::Abs($A - $B) -le $Within }
+
+# --- install -------------------------------------------------------------------
+Section 'Install from the zip, as this user'
+$Downloads = Join-Path $T 'Downloads\Studio test'
+New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
+$ZipCopy = Join-Path $Downloads (Split-Path -Leaf $Zip)
+Copy-Item -LiteralPath $Zip -Destination $ZipCopy
+if (Test-Path -LiteralPath "$Zip.sha256") {
+  $want = ((Get-Content -Raw -LiteralPath "$Zip.sha256").Trim() -split '\s+')[0]
+  Check 'the zip matches its .sha256' { (Get-FileHash -LiteralPath $ZipCopy -Algorithm SHA256).Hash -eq $want }
+} else {
+  Note "no $(Split-Path -Leaf $Zip).sha256 beside the zip, so its hash is not checked"
+}
+# As a browser leaves a download, and Extract All the files it unpacks from
+# it (here the programs and scripts, which are what Windows asks about).
+Mark $ZipCopy
+[IO.Compression.ZipFile]::ExtractToDirectory($ZipCopy, $Downloads)
+$Unpacked = Join-Path $Downloads $Name
+$marked = 0
+foreach ($f in @(Get-ChildItem -LiteralPath $Unpacked -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' })) { Mark $f.FullName; $marked++ }
+Check "unpacked into a folder with a space in its name; $marked programs and scripts carry the mark of the web" { (Test-Path -LiteralPath (Join-Path $Unpacked "$Name.exe")) -and (Marked (Join-Path $Unpacked "$Name.exe")) }
+$pe = $null
+try {
+  $fs = [IO.File]::OpenRead((Join-Path $Unpacked "$Name.exe"))
+  $head = New-Object byte[] 4096
+  [void]$fs.Read($head, 0, $head.Length)
+  $fs.Dispose()
+  $at = [BitConverter]::ToInt32($head, 0x3C)
+  $pe = @{ Machine = [BitConverter]::ToUInt16($head, $at + 4); Subsystem = [BitConverter]::ToUInt16($head, $at + 24 + 68) }
+} catch { $pe = $null }
+Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
+
+# install.ps1 opens the app when it is done; that launch runs the self test's
+# install plan and closes itself.
+$Run1 = [pscustomobject]@{ Name = 'run1'; Dir = (Join-Path $T 'run1'); Process = $null }
+New-Item -ItemType Directory -Force -Path $Run1.Dir | Out-Null
+$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '' 'install' (TestVars $Run1.Dir 'install' @{ STUDIO_SHELL_TEST_SEARCH = 'lemon:cake.txt' })
+Check 'install.ps1 finished (powershell -ExecutionPolicy Bypass -File install.ps1)' { $code -eq 0 }
+Indent ((LogOf 'install') -split "`r?`n" | Where-Object { $_.Trim() })
+$script:app = $null
+[void](Wait-Until 30 {
+    $script:app = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Select-Object -First 1
+    $null -ne $script:app
+  })
+$Run1.Process = $script:app
+if ($Run1.Process) { $null = $Run1.Process.Handle }
+Check "and opened $Name from where it put it" { $null -ne $Run1.Process }
+Check "the app is in $Dest, a folder of its own" { (Test-Path -LiteralPath $Exe) -and -not ((Get-Item -LiteralPath $Dest).Attributes -band [IO.FileAttributes]::ReparsePoint) }
+$manifest = $null
+try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $manifest = $null }
+Check 'manifest.json names the app, windows-x64 and the Go server' { $manifest.name -eq $Name -and $manifest.platform -eq 'windows-x64' -and $manifest.server -eq 'go' }
+if ($manifest) {
+  $tess = 'none'
+  if ($manifest.components.tesseract) { $tess = $manifest.components.tesseract.from }
+  Note "version $($manifest.version) ($($manifest.commit)), built $($manifest.builtAt); GUFI from $($manifest.components.gufi.from), tesseract from $tess"
+}
+Check "its version resource names $Name" { (Get-Item -LiteralPath $Exe).VersionInfo.ProductName -eq $Name }
+Note "signature: $((Get-AuthenticodeSignature -LiteralPath $Exe).Status)"
+Check 'install.ps1 took the mark of the web off the programs and scripts' {
+  @(Get-ChildItem -LiteralPath $Dest -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' -and (Marked $_.FullName) }).Count -eq 0
+}
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
+Check "the Start menu shortcut opens $Name.exe in its folder" { (Test-Path -LiteralPath $Lnk) -and $sc.TargetPath -eq $Exe -and $sc.WorkingDirectory -eq $Dest }
+$entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
+Check 'Settings, Apps lists it with its version, folder and uninstall commands' {
+  $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
+  $entry.UninstallString.Contains("$Dest\uninstall.ps1") -and $entry.QuietUninstallString.EndsWith(' -Quiet')
+}
+Check 'nothing was written outside this user (Program Files, HKLM)' {
+  -not (Test-Path -LiteralPath (Join-Path $env:ProgramFiles $Name)) -and -not (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio')
+}
+
+Section 'The window: the Studio draws in WebView2, the bridge answers, a search finds a word, relaunch, port move'
+$exited = $false
+if ($Run1.Process) { $exited = $Run1.Process.WaitForExit(450000) }
+if ($Run1.Process -and -not $exited) { Stop-Process -Id $Run1.Process.Id -Force -ErrorAction SilentlyContinue }
+Save-Evidence $Run1
+$r = Results $Run1
+$code = $null
+if ($exited) { $code = $Run1.Process.ExitCode }
+Say "        exit status $code; selftest summary:"
+if ($r) { Indent ($r.summary | ConvertTo-Json -Compress) }
+$ua = ''
+if ($r) { $ua = $r.results.checks.userAgent }
+Note "shell: $($r.shell.version), page: $ua"
+Check 'the window closed by itself with exit status 0' { $exited -and $code -eq 0 }
+$Sum = $null
+if ($r) { $Sum = $r.summary }
+Check 'the Studio drew (its app replaced the loading placeholder), in WebView2' { $Sum.appMounted -eq $true -and $ua -match 'Edg/' }
+Check 'the folder chooser bridge answered, and an unknown request is refused' { $Sum.bridge -eq $true }
+Check "/api/version answered through the window's proxy" { $Sum.version -eq $true }
+Check 'an index build ran and a search for a word found the document' { $Sum.search -eq $true }
+Check 'relaunch: the server restarted and the page drew again' { $Sum.relaunch -eq $true }
+Check 'the server moved to another port and the window followed it' { $Sum.moved -eq $true }
+Check 'the check did not run out of time' { $Sum.timeout -eq $false }
+if (Wait-Gone) { Ok 'after the window closed nothing of the Studio''s was left running' } else { Bad 'left running after the window closed:'; Show-Remaining }
+Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
+$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
+Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
+Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
+
+# --- held open --------------------------------------------------------------
+Section 'Opened from the Start menu: the server, the window, its menus, the page'
+$Port = 0
+$W0 = 0
+$h1 = Open-Studio 'hold1' -FromShortcut
+if (Wait-Ready $h1) {
+  Ok 'the window opened from the Start menu shortcut and the Studio drew'
+  $shellPid = $h1.Process.Id
+  $r = Results $h1
+  $Port = [int]$r.results.checks.serverPort
+  $srv = @(ServerProcesses)
+  Check 'one studio-server.exe runs, from the app''s folder, started by the window' { $srv.Count -eq 1 -and $srv[0].ParentProcessId -eq $shellPid }
+  if ($srv.Count -ge 1) {
+    $sp = Get-Process -Id $srv[0].ProcessId
+    Check 'the server is in a job object, which ends it with the window' { $inJob = $false; [void][StudioWin]::IsProcessInJob($sp.Handle, [IntPtr]::Zero, [ref]$inJob); $inJob }
+    $listen = @(Get-NetTCPConnection -State Listen -OwningProcess $srv[0].ProcessId -ErrorAction SilentlyContinue)
+    Check "the server listens on 127.0.0.1:$Port and nowhere else, which Windows Firewall does not ask about" {
+      $listen.Count -ge 1 -and @($listen | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -eq 0 -and @($listen | Where-Object { $_.LocalPort -eq $Port }).Count -ge 1
+    }
+  }
+  $own = @(Get-NetTCPConnection -State Listen -OwningProcess $shellPid -ErrorAction SilentlyContinue)
+  Check 'the window''s own proxy listens on 127.0.0.1 only' { $own.Count -ge 1 -and @($own | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -eq 0 }
+
+  $hw = MainWindow $h1.Process
+  Check "its window is titled $Name" { $hw -ne [IntPtr]::Zero }
+  $items = @([StudioWin]::MenuItems($hw))
+  Indent ('menus: ' + (($items | ForEach-Object { $f = $_.Split('|'); "$($f[0]) > $($f[1])" }) -join '; '))
+  $tops = @($items | ForEach-Object { $_.Split('|')[0] } | Select-Object -Unique)
+  Check 'it has the menu bar File, View, Help' { ($tops -join ',') -eq 'File,View,Help' }
+  Check 'with Run Setup and Exit; Reload, Actual Size, Zoom In, Zoom Out and Full Screen; Check for Updates and About' {
+    $want = @('File|Run Setup*', 'File|Exit', 'View|Reload', 'View|Actual Size', 'View|Zoom In', 'View|Zoom Out', 'View|Full Screen', 'Help|Check for Updates*', 'Help|About*')
+    @($want | Where-Object { $w = $_; -not ($items | Where-Object { ($_.Split('|')[0..1] -join '|') -like $w }) }).Count -eq 0
+  }
+  Resize-Window $hw
+  Shot $hw 'window'
+
+  # The setup wizard done, as a person finishes it, then the Studio's pages.
+  [void](Ask $h1 "fetch('/api/setup/complete',{method:'POST'}).then(r=>String(r.status))")
+  Show-View $h1 'light' 'library'
+  Shot $hw 'library-light'
+  Show-View $h1 'light' 'search?q=lemon'
+  Shot $hw 'search-light'
+  Show-View $h1 'light' 'settings'
+  Shot $hw 'settings-light'
+  Show-View $h1 'dark' 'library'
+  Shot $hw 'library-dark'
+  Show-View $h1 'light' 'library'
+
+  # Through the window's page, as the Studio's own requests go.
+  $script:hits = ''
+  $ok = Wait-Until 90 { $script:hits = Search $h1 'which dessert uses citrus fruit'; $script:hits -match '\["cake\.txt","vector"\]' }
+  if ($ok) { Ok 'search by meaning finds the document (ONNX Runtime and its Visual C++ runtime loaded)' } else { Bad "search by meaning did not find it: $($script:hits)" }
+  if (Test-Path -LiteralPath (Join-Path $Dest 'ocr\bin\tesseract.exe')) {
+    $ex = Ask $h1 "fetch('/api/index/extractors').then(r=>r.json()).then(d=>JSON.stringify((d.extractors||[]).filter(e=>e.name==='tesseract')))"
+    Check 'the server finds the app''s tesseract' { $ex -match '"available":\s*true' }
+    $ok = Wait-Until 120 { $script:hits = Search $h1 'heliotrope'; $script:hits -match 'ocr-sample\.png' }
+    if ($ok) { Ok 'search finds a picture by the text OCR read in it' } else { Bad "search did not find the picture by its text: $($script:hits) ($ex)" }
+  } else {
+    Note 'this build has no OCR (no ocr\bin\tesseract.exe): text in pictures is not read'
+  }
+  $src = ConvertTo-Json $Second
+  $built = Ask $h1 ("fetch('/api/libraries/build/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceRoot:$src,label:'Second library'})})" +
+    ".then(r=>r.json()).then(c=>fetch('/api/libraries/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceRoot:$src,label:'Second library',create:!!(c.create&&c.create.length)})}))" +
+    ".then(r=>r.text().then(t=>r.status+' '+t.slice(0,200)))") 60
+  Note "Library, Add a library ($Second): $built"
+  $ok = Wait-Until 120 { $script:hits = Search $h1 'quillwort' 'all'; $script:hits -match 'orchid notes\.txt' }
+  if ($ok) { Ok 'a library added from a folder with a space in its name is built and searched' } else { Bad "the added library's file was not found: $($script:hits)" }
+  $q = Ask $h1 "fetch('/api/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({library:'all',canned:'largest',n:20})}).then(r=>r.json()).then(d=>JSON.stringify({engine:d.engine,libraries:[...new Set(d.rowLibraries||[])],rows:(d.rows||[]).length,failed:d.failed||null}))" 60
+  $qj = $null
+  try { $qj = $q | ConvertFrom-Json } catch { $qj = $null }
+  Check "a Query across both libraries runs ($q)" { $qj -and $qj.rows -gt 0 -and -not $qj.failed -and @($qj.libraries).Count -ge 2 }
+  $upd = Ask $h1 "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason,command:d.command}))"
+  Note "Settings, Updates: $upd"
+
+  # View, Zoom In twice: WebView2's own zoom, so the page lays out at 125%.
+  $z = Zoom $h1
+  $W0 = 0
+  if ($z) { $W0 = [double]$z.width }
+  $sent = Invoke-MenuItem $hw 'View|Zoom In'
+  Start-Sleep -Milliseconds 700
+  $sent = (Invoke-MenuItem $hw 'View|Zoom In') -and $sent
+  $z = Zoom $h1
+  Check "View, Zoom In twice: the page lays out at 125% ($($z.width) px wide, was $W0)" { $sent -and $z -and (Same $z.zoom 1.25 0.001) -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
+  Check 'the level is kept for the next launch (run\window-zoom)' { (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-zoom')).Trim() -eq '1.25' }
+  Shot $hw 'zoom-125-library'
+  # The page's own keys, as a person presses them in the window.
+  if (Front $hw) {
+    Keys @(0x11, 0xBD)
+    $zm = Zoom $h1
+    Keys @(0x11, 0xBB)
+    $zp = Zoom $h1
+    Note "keys in the window: Ctrl+- went to $($zm.zoom), Ctrl+= back to $($zp.zoom) (want 1.1 and 1.25)"
+  } else {
+    Note 'the window could not be brought to the front, so Ctrl+= and Ctrl+- were not pressed'
+  }
+
+  # A second launch while it runs, minimized.
+  [void][StudioWin]::ShowWindow($hw, 6)
+  $wasMin = Wait-Until 5 { [StudioWin]::IsIconic($hw) }
+  $second = Open-Studio 'second' -Plain
+  $exited2 = $second.Process.WaitForExit(30000)
+  $errLog = Join-Path $Out 'second-stderr.log'
+  [void](Wait-Until 5 { (Get-Content -Raw -LiteralPath $errLog -ErrorAction SilentlyContinue) -match 'already running' })
+  $err = Get-Content -Raw -LiteralPath $errLog -ErrorAction SilentlyContinue
+  Check 'a second launch exits at once and says the first was brought forward' { $exited2 -and $second.Process.ExitCode -eq 0 -and $err -match 'already running' }
+  Check 'the first window, minimized, is shown again' { $wasMin -and (Wait-Until 10 { -not [StudioWin]::IsIconic($hw) }) }
+  Check 'the first is still running, the one window and the one server' { -not $h1.Process.HasExited -and @(Get-Process -Name $Name).Count -eq 1 -and (ServerProcesses).Count -eq 1 }
+  $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-running'
+  Check 'install.ps1 refuses to replace the app while it runs' { $code -ne 0 -and (LogOf 'install-running') -match 'is running' }
+  $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-running'
+  Check 'uninstall.ps1 refuses while it runs' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+
+  $closed = Close-Studio $h1
+  Check 'closing the window (WM_CLOSE, as its X button sends) ends it with exit status 0' { $closed -and $h1.Process.ExitCode -eq 0 }
+  Check 'the server ended with it' { Wait-Until 15 { (ServerProcesses).Count -eq 0 } }
+  Check "port $Port is free" { Wait-Until 10 { -not (Listening $Port) } }
+  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running, WebView2''s processes included' } else { Bad 'left running after the window closed:'; Show-Remaining }
+  Check 'the window removed its run\shell.pid' { -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
+} else {
+  Bad 'the window opened from the Start menu did not come up, or the Studio did not draw'
+  Indent (Get-Content -LiteralPath (Join-Path $h1.Dir 'selftest.log') -Tail 20 -ErrorAction SilentlyContinue)
+  if ($h1.Process -and -not $h1.Process.HasExited) { Stop-Process -Id $h1.Process.Id -Force }
+}
+Save-Evidence $h1
+
+Section 'The next launch: the zoom it closed with; then killed outright'
+$h2 = Open-Studio 'hold2'
+if (Wait-Ready $h2) {
+  $hw = MainWindow $h2.Process
+  Resize-Window $hw
+  $z = Zoom $h2
+  Check "the window opened at 125%, as it was closed ($($z.width) px wide)" { $z -and (Same $z.zoom 1.25 0.001) -and $W0 -gt 0 -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
+  [void](Invoke-MenuItem $hw 'View|Actual Size')
+  $z = Zoom $h2
+  Check 'View, Actual Size: back to 100%' { $z -and (Same $z.zoom 1 0.001) -and (Same $z.width $W0 ($W0 * 0.03)) }
+  $r = Results $h2
+  $port2 = [int]$r.results.checks.serverPort
+  Stop-Process -Id $h2.Process.Id -Force
+  Check 'the window killed outright (no chance to clean up): Windows ended the server with it' { Wait-Until 10 { (ServerProcesses).Count -eq 0 } }
+  Check "and port $port2 is free" { Wait-Until 10 { -not (Listening $port2) } }
+  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after the window was killed:'; Show-Remaining }
+} else {
+  Bad 'the window did not come up again'
+  if ($h2.Process -and -not $h2.Process.HasExited) { Stop-Process -Id $h2.Process.Id -Force }
+}
+Save-Evidence $h2
+
+# --- the Visual C++ runtime -------------------------------------------------------
+Section 'The Visual C++ runtime check (search by meaning loads ONNX Runtime, which needs it)'
+$declined = Join-Path $Data 'run\vcruntime-declined'
+if ($NoVC.Count -eq 0) { Note 'System32 has msvcp140, msvcp140_1, vcruntime140 and vcruntime140_1' } else { Note "System32 lacks $($NoVC -join ', ')" }
+$v1 = Open-Studio 'vc1' -More @{ STUDIO_SHELL_TEST_VCRUNTIME = 'default' }
+if (Wait-Ready $v1) {
+  $dlg = Wait-Dialog $v1.Process 8
+  if ($NoVC.Count -eq 0) {
+    Check 'the window''s check finds the runtime too and offers nothing' { $dlg -eq [IntPtr]::Zero }
+  } else {
+    Check 'this computer lacks it, and the window offers Microsoft''s installer' { $dlg -ne [IntPtr]::Zero }
+    if ($dlg -ne [IntPtr]::Zero) {
+      Shot $dlg 'vcruntime-offer-here'
+      [void][StudioWin]::PostMessage($dlg, 0x0111, [IntPtr]7, [IntPtr]::Zero)
+      Start-Sleep -Seconds 1
+    }
+  }
+  [void](Close-Studio $v1)
+  $r = Results $v1
+  $missing = @()
+  if ($r -and $r.notes.vcruntime) { $missing = @($r.notes.vcruntime[0].missing) }
+  Check "it found missing what System32 lacks ($(if ($NoVC.Count) { $NoVC -join ', ' } else { 'nothing' }))" { $r -and $r.notes.vcruntime -and (($missing -join ',') -eq ($NoVC -join ',')) }
+} else {
+  Bad 'the window did not come up for the Visual C++ check'
+  if ($v1.Process -and -not $v1.Process.HasExited) { Stop-Process -Id $v1.Process.Id -Force }
+}
+Save-Evidence $v1
+Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
+
+# A DLL no Windows has, in the list the check looks for: a computer without the runtime.
+$absent = 'studio-test-absent.dll'
+$v2 = Open-Studio 'vc2' -More @{ STUDIO_SHELL_TEST_VCRUNTIME = "vcruntime140.dll,$absent" }
+if (Wait-Ready $v2) {
+  $dlg = Wait-Dialog $v2.Process 15
+  Check "with $absent missing, the window offers Microsoft's installer in a dialog over it" { $dlg -ne [IntPtr]::Zero }
+  if ($dlg -ne [IntPtr]::Zero) {
+    $text = ([StudioWin]::Children($dlg) -join ' / ')
+    Indent $text
+    Check 'the offer names the missing DLL and asks to download the installer, Yes or No' {
+      $text.Contains($absent) -and $text -match 'Download' -and [StudioWin]::GetDlgItem($dlg, 6) -ne [IntPtr]::Zero -and [StudioWin]::GetDlgItem($dlg, 7) -ne [IntPtr]::Zero
+    }
+    Shot $dlg 'vcruntime-offer'
+    # The No button, as a click sends it.
+    [void][StudioWin]::PostMessage($dlg, 0x0111, [IntPtr]7, [IntPtr]::Zero)
+    Check 'No closes it' { Wait-Until 5 { -not [StudioWin]::IsWindow($dlg) } }
+    Check 'and is remembered (run\vcruntime-declined)' { Wait-Until 5 { (Get-Content -Raw -LiteralPath $declined -ErrorAction SilentlyContinue) -match [regex]::Escape($absent) } }
+    Check 'the window is still open' { -not $v2.Process.HasExited }
+  }
+  [void](Close-Studio $v2)
+  $r = Results $v2
+  Check 'the window recorded the answer No' { $r -and @($r.notes.vcruntimeAnswer) -contains 'No' }
+} else {
+  Bad 'the window did not come up for the Visual C++ offer'
+  if ($v2.Process -and -not $v2.Process.HasExited) { Stop-Process -Id $v2.Process.Id -Force }
+}
+Save-Evidence $v2
+$v3 = Open-Studio 'vc3' -More @{ STUDIO_SHELL_TEST_VCRUNTIME = "vcruntime140.dll,$absent" }
+if (Wait-Ready $v3) {
+  $dlg = Wait-Dialog $v3.Process 8
+  Check 'the next launch does not ask again' { $dlg -eq [IntPtr]::Zero }
+  [void](Close-Studio $v3)
+  $r = Results $v3
+  Check 'because it found the No it remembered' { $r -and $r.notes.vcruntime -and $r.notes.vcruntime[0].declinedBefore -eq $true }
+} else {
+  Bad 'the window did not come up after the offer was declined'
+  if ($v3.Process -and -not $v3.Process.HasExited) { Stop-Process -Id $v3.Process.Id -Force }
+}
+Save-Evidence $v3
+Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
+[void](Wait-Gone)
+
+# --- uninstall --------------------------------------------------------------------
+Section 'Uninstall, as Settings, Apps runs it'
+$entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
+if ($entry) {
+  Note "Settings runs: $($entry.UninstallString)"
+  $p = Start-Process -FilePath 'cmd.exe' -ArgumentList "/d /c $($entry.QuietUninstallString)" -WorkingDirectory ([IO.Path]::GetTempPath()) -PassThru `
+    -RedirectStandardOutput (Join-Path $Out 'uninstall.log') -RedirectStandardError (Join-Path $Out 'uninstall-err.log')
+  $null = $p.Handle
+  $done = $p.WaitForExit(120000)
+  Check 'its quiet uninstall command finished' { $done -and $p.ExitCode -eq 0 }
+  Indent ((LogOf 'uninstall') -split "`r?`n" | Where-Object { $_.Trim() })
+} else {
+  Bad 'Settings, Apps has no entry to uninstall from'
+}
+Check 'the app''s folder is gone' { -not (Test-Path -LiteralPath $Dest) }
+Check 'the Start menu shortcut is gone' { -not (Test-Path -LiteralPath $Lnk) }
+Check 'the Settings, Apps entry is gone' { -not (Test-Path -Path $UninstallKey) }
+Check 'the index, settings and logs are kept' {
+  (Test-Path -LiteralPath (Join-Path $Data 'index')) -and (Test-Path -LiteralPath (Join-Path $Data 'studio.env')) -and (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log'))
+}
+Check 'the documents are kept' { (Test-Path -LiteralPath (Join-Path $Corpus 'cake.txt')) -and (Test-Path -LiteralPath (Join-Path $Second 'orchid notes.txt')) }
+Check 'no socket or lock of the window''s is left in the temporary folder' { @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'activate-studio-*.sock' -ErrorAction SilentlyContinue).Count -eq 0 }
+if (Wait-Gone) { Ok 'nothing of the Studio''s is running' } else { Bad 'still running:'; Show-Remaining }
+Note "in the data folder: $((Get-ChildItem -LiteralPath $Data -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ' ')"
+if (-not $DocsBefore -and (Test-Path -LiteralPath $DefaultDocs)) { Bad "the app made $DefaultDocs though studio.env names the documents folder" }
+
+# --- leave it as it was -------------------------------------------------------------
+Copy-Item -LiteralPath (Join-Path $Data 'logs\studio.log') -Destination (Join-Path $Out 'studio.log') -ErrorAction SilentlyContinue
+if (-not $Keep) {
+  Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $Data -Recurse -Force -ErrorAction SilentlyContinue
+  if (-not $DocsBefore) { Remove-Item -LiteralPath $DefaultDocs -Recurse -Force -ErrorAction SilentlyContinue }
+} else {
+  Note "kept: $T and $Data"
+}
+Say ''
+Say "Result: $($script:failures) failure(s)"
+if ($script:failures -gt 0) { exit 1 }
+exit 0
