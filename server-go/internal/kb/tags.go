@@ -286,7 +286,7 @@ func effectiveOf(rel string, file, dir func(string) ([]string, bool)) *Obj {
 	ownSet := setOf(own)
 	inherited := []string{}
 	seen := map[string]bool{}
-	for _, a := range ancestors(rel) {
+	for _, a := range withAncestors(rel) {
 		v, _ := dir(a)
 		for _, x := range v {
 			if !seen[x] {
@@ -327,7 +327,7 @@ func labelsOf(paths []string, file, dir func(string) ([]string, bool)) [][]strin
 		}
 		v, _ := file(p)
 		add(v)
-		for _, a := range ancestors(p) {
+		for _, a := range withAncestors(p) {
 			v, _ := dir(a)
 			add(v)
 		}
