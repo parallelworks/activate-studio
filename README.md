@@ -29,14 +29,14 @@ The user guide, [`docs/HELP.md`](docs/HELP.md), covers each part and is also the
 ## How it works
 
 ```mermaid
-flowchart LR
-  U["Mac or Linux app,<br/>or a browser"] --> S["Studio server<br/>(one Go program)"]
-  S --> L1[("Library on this computer<br/>GUFI index")]
-  S -- "ssh or pw ssh" --> L2[("Library on a cluster or host<br/>GUFI index beside the files")]
-  S -- "rclone" --> L3[("Bucket library<br/>indexed from its listing")]
-  S --> M["Models<br/>OpenAI-compatible, Anthropic,<br/>or a site's own"]
-  S -- "ACTIVATE" --> P["Workflows, sessions and<br/>pw code agents on HPC and cloud"]
+flowchart TB
+  U["Mac or Linux app, or a browser"] --> S["Studio server, one Go program"]
   T["Other tools"] -- "MCP or /v1" --> S
+  S --> L1[("Library on this computer")]
+  S -- "ssh or pw ssh" --> L2[("Library on a cluster or host,<br/>indexed beside its files")]
+  S -- "rclone" --> L3[("Bucket library,<br/>indexed from its listing")]
+  S --> M["Models: OpenAI-compatible,<br/>Anthropic, or a site's own"]
+  S -- "ACTIVATE" --> P["Workflows, sessions and<br/>pw code agents on HPC and cloud"]
 ```
 
 The server is one Go program. The apps carry it with GUFI, tesseract for OCR and the embedding model, so they need no Node or Python installed. The interface is React, built on the [@parallelworks/ui](https://www.npmjs.com/package/@parallelworks/ui) components.
