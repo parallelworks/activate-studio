@@ -671,6 +671,8 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 
 	// Snapshots are the main library's history: only its administrators
 	// take, prune or delete one.
+	// Each change to the main library is kept for History, with who made it.
+	mainlib.Record = ix.History.RecordChange
 	ix.History.register(mux, wrap, func(r *http.Request) error {
 		if err := ix.Hooks.RequireWritable(r, "kb"); err != nil {
 			return err

@@ -81,7 +81,10 @@ var textLocks sync.Map
 
 // textTarget is the library and path a text request names, refused where
 // the Library's other edits are.
-func (m *Module) textTarget(r *http.Request) (Library, string, error) {
+//
+// creating: the request makes a new file, which a person who may only add
+// to the main library (AddOnly) may do; nothing there is written over.
+func (m *Module) textTarget(r *http.Request, creating bool) (Library, string, error) {
 	var lib Library
 	var err error
 	rel := qs(r, "path")
@@ -92,6 +95,9 @@ func (m *Module) textTarget(r *http.Request) (Library, string, error) {
 	}
 	if err != nil {
 		return lib, "", err
+	}
+	if creating && lib.AddOnly && lib.Primary && !lib.AsViewer() && !lib.Elsewhere() && lib.SourceRoot != "" {
+		return lib, rel, nil
 	}
 	switch {
 	case lib.ReadOnlyWhy != "":
@@ -128,7 +134,7 @@ func checkText(name string, b []byte) error {
 // openText is GET /api/kb/text: a file's whole text, to edit, with its
 // version. Only where the viewer may save it.
 func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, err := m.textTarget(r)
+	lib, rel, err := m.textTarget(r, false)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
@@ -155,7 +161,7 @@ func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
 // bytes. base is the version it was opened at, or "none" to make a new
 // file. Always a PUT of bytes, which a page of another site cannot send.
 func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, err := m.textTarget(r)
+	lib, rel, err := m.textTarget(r, qs(r, "base") == NoBase)
 	if err != nil {
 		return m.handled(w, r, err)
 	}

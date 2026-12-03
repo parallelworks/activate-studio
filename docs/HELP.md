@@ -332,7 +332,7 @@ Two maps each show one library, picked beside the map or in its full screen:
 
 ## History
 
-Snapshots of the main library's file list, with sizes and dates, taken after each index pass, each with what it added, removed and changed. Pick one to see the folders and files as they were; opening a file shows it as it is today, since contents are not kept. **Capture now** takes one at once. Deleting a snapshot removes only the record.
+Snapshots of the main library's file list, with sizes and dates, taken after each index pass, each with what it added, removed and changed, and **Who changed what** in the Studio since the snapshot before: the account, what they did and the path. Pick one to see the folders and files as they were; opening a file shows it as it is today, since contents are not kept. **Capture now** takes one at once. Deleting a snapshot removes only the record.
 
 # Run work
 

@@ -114,6 +114,27 @@ func TestSignedInPeopleChangeTheMainLibraryAndEachChangeIsLogged(t *testing.T) {
 	if w := do(eve, "POST", "/api/kb/mkdir", `{"path":"eve-new"}`); w.Code != 200 {
 		t.Fatalf("eve's new folder, adding only: %d %s", w.Code, w.Body.String())
 	}
+	// A new text file is an addition too; a save over one there is not,
+	// and a name that is taken is not made again.
+	put := func(path, base, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("PUT", "/api/kb/text?path="+path+"&base="+base, strings.NewReader(body))
+		r.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, auth.WithUser(r, eve))
+		return w
+	}
+	if w := put("notes/eve.md", kb.NoBase, "# Eve\n"); w.Code != 200 {
+		t.Fatalf("eve's new text file, adding only: %d %s", w.Code, w.Body.String())
+	}
+	if w := put("notes/eve.md", kb.NoBase, "# Again\n"); w.Code != 409 {
+		t.Fatalf("a taken name made again, adding only: %d %s", w.Code, w.Body.String())
+	}
+	if w := put("notes/eve.md", kb.TextVersion([]byte("# Eve\n")), "# Edited\n"); w.Code != 403 || !strings.Contains(w.Body.String(), "only its administrators") {
+		t.Fatalf("eve's edit, adding only: %d %s", w.Code, w.Body.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "notes", "eve.md")); string(b) != "# Eve\n" {
+		t.Fatalf("eve.md: %q", b)
+	}
 	owner := &auth.User{ID: "o1", Username: "owner"}
 	if w := do(owner, "DELETE", "/api/kb/file?path=notes/todo.md", ""); w.Code != 200 || !gone("notes/todo.md") {
 		t.Fatalf("the owner's delete: %d %s", w.Code, w.Body.String())

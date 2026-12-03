@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
@@ -292,21 +293,32 @@ func Changed(log *slog.Logger, r *http.Request, action string, paths ...string) 
 
 // ChangedAs is Changed for an account already known.
 func ChangedAs(log *slog.Logger, account, action string, paths ...string) {
-	if log == nil {
-		return
-	}
 	for _, p := range paths {
 		if p = strings.Trim(p, "/"); p != "" {
-			log.Info("main library: "+action, "account", account, "action", action, "path", p)
+			if log != nil {
+				log.Info("main library: "+action, "account", account, "action", action, "path", p)
+			}
+			record(account, action, p, "")
 		}
+	}
+}
+
+// Record, when set, keeps each change Changed records as well, for the
+// History page (the index's change record beside its snapshots).
+var Record func(at time.Time, account, action, path, to string)
+
+func record(account, action, path, to string) {
+	if Record != nil {
+		Record(time.Now(), account, action, path, to)
 	}
 }
 
 // ChangedTo records an item moved, renamed or copied from one path to
 // another: Changed's line with the new path as to.
 func ChangedTo(log *slog.Logger, account, action, from, to string) {
-	if log == nil {
-		return
+	from, to = strings.Trim(from, "/"), strings.Trim(to, "/")
+	if log != nil {
+		log.Info("main library: "+action, "account", account, "action", action, "path", from, "to", to)
 	}
-	log.Info("main library: "+action, "account", account, "action", action, "path", strings.Trim(from, "/"), "to", strings.Trim(to, "/"))
+	record(account, action, from, to)
 }
