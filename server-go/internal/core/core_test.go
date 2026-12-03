@@ -277,6 +277,29 @@ func TestPersonalDefaultsAndComplete(t *testing.T) {
 	}
 }
 
+func TestEveryPageDuringSetup(t *testing.T) {
+	e := newEnv(t, nil)
+	eff := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	if got, _ := json.Marshal(eff["sections"]); !strings.Contains(string(got), `"chat"`) || strings.Contains(string(got), `"workflows"`) {
+		t.Fatalf("a new install's pages: %s", got)
+	}
+	// The sidebar switches send an empty list once every page is on.
+	r := e.do("PUT", "/api/settings", map[string]any{"sections": []string{}})
+	if got, _ := json.Marshal(r.body["saved"].(map[string]any)["sections"]); r.status != 200 || string(got) != `[]` {
+		t.Fatalf("saved: %s", r.raw)
+	}
+	if got, _ := json.Marshal(r.body["effective"].(map[string]any)["sections"]); string(got) != `[]` {
+		t.Fatalf("every page is an empty list: %s", got)
+	}
+	e.do("POST", "/api/setup/complete", nil)
+	var saved map[string]any
+	file, _ := os.ReadFile(filepath.Join(e.ix, "settings.json"))
+	json.Unmarshal(file, &saved)
+	if got, _ := json.Marshal(saved["sections"]); string(got) != `[]` {
+		t.Fatalf("after setup: %s", file)
+	}
+}
+
 func TestSettingsValidation(t *testing.T) {
 	e := newEnv(t, nil)
 	for _, c := range []struct {

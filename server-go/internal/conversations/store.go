@@ -525,7 +525,7 @@ func WithOwnCommands(c *Conversation, viewerID string, authEnabled bool) *Conver
 	ran := false
 	for _, m := range c.Messages {
 		for _, p := range m.Parts {
-			if p.Kind == "tool_call" && len(p.Gufi) > 0 {
+			if p.Kind == "tool_call" && (len(p.Gufi) > 0 || p.Listing != nil || p.Hits != nil) {
 				ran = true
 			}
 		}
@@ -537,12 +537,12 @@ func WithOwnCommands(c *Conversation, viewerID string, authEnabled bool) *Conver
 	for i := range d.Messages {
 		for j := range d.Messages[i].Parts {
 			p := &d.Messages[i].Parts[j]
-			if p.Kind != "tool_call" || len(p.Gufi) == 0 {
+			if p.Kind != "tool_call" || (len(p.Gufi) == 0 && p.Listing == nil && p.Hits == nil) {
 				continue
 			}
 			own := !authEnabled || (p.GufiViewer != "" && p.GufiViewer == viewerID)
 			if !own {
-				p.Gufi = nil
+				p.Gufi, p.Listing, p.Hits = nil, nil, nil
 			}
 			p.GufiViewer = ""
 		}

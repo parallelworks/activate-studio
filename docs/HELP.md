@@ -140,7 +140,7 @@ pw code there uses that sign-in from then on: a session it starts afterwards has
 ### While a reply is written
 
 - A message sent while it runs steers it: the reply takes it in at its next step and shows "You added". One sent while the final answer is written goes out after it. Escape stops the reply while the chat is on screen.
-- Thinking and tool calls stay folded to one line each; click one to open it. Finished calls fold into a row such as "Ran 3 searches, read 2 files". A search's row also has **GUFI command**, the commands it ran, as Search does. Only you see them.
+- Thinking and tool calls stay folded to one line each; click one to open it. Finished calls fold into a row such as "Ran 3 searches, read 2 files". A folder listing's row lists its folders and files, up to 200 and then "and N more", and a search's row lists the files it found, each opening in the viewer (with the searched words in the find bar when the file was found by its words). A search's row also has **GUFI command**, the commands it ran, as Search does. Only you see the commands, the listing and the files found.
 - A reply with no answer says why and offers **Retry with** links to the other models. Nothing goes to another model until you click one. A provider that rate limits is retried twice. A message whose reply was cut off offers **Retry**.
 - Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through the matches, and Escape closes the bar.
 - Where the chat is too narrow, the buttons at the top right show only their icons; hover one for its name.
@@ -283,7 +283,7 @@ One box searches four ways, and each result says how it was found: **name** (any
 - Results found more than one way come first, then the best of each kind. Label chips under the box narrow them.
 - Tick results to label them together, or press **Transfer…** to copy or move them.
 - **Export CSV** saves the results listed (with **Load more** for up to 1,000), and **Copy** puts them on the clipboard for a spreadsheet. The address carries the search, so it can be bookmarked.
-- **GUFI commands**, under the results, shows the commands that found them, ready to copy and run, with their time, exit status and **Error output**. Lines saying "no such table" for the text or vector tables are expected, from folders without text or vectors.
+- **GUFI commands**, under the results, shows the commands that found them, ready to copy and run, with their time, exit status and **Error output**. Error output leaves out the expected "no such table" lines for the text or vector tables, from folders without text or vectors.
 
 When a search leaves a library out, or searches it only in part, a line above the results names it and says why, such as that its text is not read yet, it did not answer within the time limit, or it could not be reached over ssh. Its name opens the library's card in Settings. Each library's search has a time limit, 20 seconds by default; **Settings**, **Indexing**, **Sync and search** sets 10 seconds to an hour, or **No limit**. **Stop**, beside **Search**, ends one that is running.
 
