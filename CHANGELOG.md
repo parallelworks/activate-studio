@@ -2,6 +2,36 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.219 (2026-12-03)
+
+### Indexes in GUFI's format alone are read from their external databases alone (#1085)
+
+A connected index, or a library on another system, whose text or vectors are only in GUFI's external databases is now read from those alone. When the Studio checks an index (on connecting, the connection test and Refresh) it counts the folders that hold its own `words` and `gvec` tables, and it sends no statements for tables an index does not have, so a tree built with GUFI's own tools needs no empty tables. On a tree that mixes both, GUFI 0.8.1 runs the statements for the Studio's tables through `--internal-copy`, which skips folders without them. The Query page's text condition reads the external databases too.
+
+### A library converted on this computer keeps its text and vectors in GUFI's external databases alone (#1086)
+
+With the GUFI common external database schema feature preview on, converting a library on this computer (Write now, its next index update, or a new library's first build) drops `words` from each `db.db` once the shards are written and read back, and `gchunks`, `gvec` and `gvecmodel` where the vectors moved, so search reads each file's text once. If the read-back falls short nothing is dropped and Feature previews says why. A converted library stays converted with the preview off.
+
+### Anthropic API endpoints (#1065)
+
+Settings, Accounts and the setup wizard have an Anthropic Messages API switch, on for Anthropic's own base URL and its new preset. Requests go to `/messages` with the key in `x-api-key`, with prompt cache breakpoints, and thinking blocks are kept through tool loops. An option a model refuses is retried without it and remembered for that endpoint and key.
+
+### Meaning on whole files, and smaller vector tables and embed cache (#1071)
+
+A sixth index depth, Meaning on whole files, embeds every passage of every file with text. Vector tables are sized to their folders and the embed cache moves to a smaller layout once, when opened. An existing library gets its space back when a folder is embedded again or the library is rebuilt.
+
+### Faster syncs, embedding and search (#1072, #1073, #1074, #1075, #1076, #1079, #1080)
+
+A sync indexes changed folders alone, scans folders in parallel, catches overwrites that keep their mtime, rewrites only the words of the files that changed, clones its previous index, overlaps its phases and updates vectors in place. Embedding takes less CPU and memory, and folders without text keep no empty tables. A search walks GUFI's index with less work per folder, GUFI starts sooner on macOS, and labels are read only from the folders a search or a file needs.
+
+### Fixes (#1064, #1066, #1070, #1084)
+
+Turning every sidebar page on during setup no longer turns Workflows and Code off, and a chat's folder listings and searches show the folders and files they found, to the person who asked. A short name term matches inside words, and a word with an apostrophe finds text matches. Indexing works in folders named with # or ?, a PDF that crashed the build is read, and `semantic-map --index` takes a relative path. The Mac app opened from its disk image offers to install itself.
+
+### Other (#1067, #1068, #1083)
+
+`indexer/reindex.sh` runs the Go server's text and embedding steps. Flaky tests are fixed.
+
 ## v1.218 (2026-12-02)
 
 ### GUFI preview writes libraries built on another system (#1063)
