@@ -41,7 +41,12 @@ func TestOnePersonsQueryOnlyLoginLeavesOthersShells(t *testing.T) {
 	check := map[string]any{"cluster": "team-cluster", "sourceRoot": "~/work"}
 
 	h.user = &auth.User{ID: "quinn", Username: "quinn"}
-	match(t, h.post("/api/user-libraries/space/test", check).Body["error"], `runs only gufi_query`, "quinn")
+	// quinn's check reads the folder as an index to connect, with no error.
+	q := h.post("/api/user-libraries/space/test", check)
+	if q.Body["queryOnly"] != true || q.Body["error"] != nil {
+		t.Fatalf("quinn: %v", q.Body)
+	}
+	match(t, stepDetail(q, "ssh"), `runs only gufi_query`, "quinn")
 
 	h.user = &auth.User{ID: "dot", Username: "dot"}
 	// dot's session runs a shell: the steps past it ran (GUFI there or not).

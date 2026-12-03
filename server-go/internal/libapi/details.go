@@ -65,8 +65,8 @@ func (s *Service) details(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// asMayWrite says in d what the person in r may do: the main library is
-// read only for one who does not administer the Studio.
+// asMayWrite says in d what the person in r may do in the main library
+// (mainlib.Request).
 func (s *Service) asMayWrite(r *http.Request, lib libraries.Library, d *search.Details) {
 	if !lib.Primary || !d.Library.Writable {
 		return

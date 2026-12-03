@@ -67,6 +67,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
+	kb.MainAdmin = func(r *http.Request) (bool, string) { return mainlib.AdminRequest(a, r) }
 	kb.MainAdder = func(r *http.Request) (bool, string) {
 		_, add, why := mainlib.Access(a, r)
 		return add, why
@@ -135,6 +136,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
 		mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
+		mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
 		mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
 		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
 		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
@@ -344,8 +346,15 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 		s.Reg.NamesFor(libs, viewer)
 	}
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
+	auth := s.authEnabled(r)
 	for _, l := range libs {
-		out = append(out, s.Reg.SettingsView(s.forRequest(r, l)))
+		v := s.Reg.SettingsView(s.forRequest(r, l))
+		// Where people sign in, the deployment's libraries are removed by
+		// its administrators.
+		if auth && !l.Primary && !l.Pinned {
+			v.RemoveWhy = s.removeWhy(r)
+		}
+		out = append(out, v)
 	}
 	// A person's own bucket libraries, where people sign in; those that
 	// waited for them are listed now.
@@ -371,17 +380,16 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// forRequest is l as the person in r may use it: the main library is read
-// only for a signed-in person who does not administer the Studio, and
-// takes new files and folders from them (AddOnly) where Settings lets
-// everyone who signs in add to it.
+// forRequest is l as the person in r may use it: the main library is
+// written by everyone signed in unless Settings narrows that, to adding
+// new files and folders (AddOnly) or to its administrators (mainlib).
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
 	if r == nil {
 		return l
 	}
 	// A name an administrator gives the Studio's own library is everyone's.
 	if l.NameSeenBy != "" && !l.Remote() && l.Owner == "" && s.authEnabled(r) {
-		if ok, _ := mainlib.Request(s.a, r); ok {
+		if ok, _ := mainlib.AdminRequest(s.a, r); ok {
 			l.NameSeenBy, l.NameBase = libraries.NameSeenByEveryone, l.DefaultLabel
 		}
 	}

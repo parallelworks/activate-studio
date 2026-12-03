@@ -1510,7 +1510,7 @@ func (r *Registry) Remove(id string) error {
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID)}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes}
 	}
 	if c := l.CopyOf; c != nil {
 		looking, running := r.copyRunning(l.ID)

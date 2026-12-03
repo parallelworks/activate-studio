@@ -108,7 +108,7 @@ func (m *Module) reindexAttachments(r *http.Request) {
 // library: on a Studio with sign-in, only its administrators write there,
 // and an attachment there would be readable by everyone who signs in.
 func (m *Module) mayAttach(r *http.Request) error {
-	if ok, _ := mainlib.Request(m.A, r); !ok {
+	if ok, _ := mainlib.AdminRequest(m.A, r); !ok {
 		return apierr.New(403, "%s", mainlib.Attach)
 	}
 	return nil

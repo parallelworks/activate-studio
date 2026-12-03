@@ -315,7 +315,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Endpoint {
 	// sign-in, its administrators' to do.
 	admin := func(f func() Status) http.HandlerFunc {
 		return platform.Handler(a.Log, func(_ http.ResponseWriter, r *http.Request) (any, error) {
-			if ok, _ := mainlib.Request(a, r); !ok {
+			if ok, _ := mainlib.AdminRequest(a, r); !ok {
 				return nil, apierr.New(403, "%s", AdminOnly)
 			}
 			return f().json(), nil

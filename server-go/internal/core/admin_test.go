@@ -46,6 +46,7 @@ var deploymentChanges = map[string]any{
 	"ragEndpointName":      "lab-model",
 	"chatEngine":           "studio",
 	"mainLibraryAdders":    "admins",
+	"mainLibraryEditors":   "admins",
 	"bannerText":           "NOTICE",
 	"theme":                "dark",
 	"navWidth":             300,
@@ -392,6 +393,31 @@ func TestWhoAddsToTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
 		t.Fatalf("admins: %d %s %v", r.status, r.raw, eff())
 	}
 	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "everyone"}); r.status != 200 || eff() != "everyone" {
+		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
+	}
+}
+
+// Who changes what is in the main library is everyone signed in until an
+// administrator leaves it to adding only; only administrators set it, to
+// one of its two values (or MAIN_LIBRARY_EDITORS in the environment).
+func TestWhoChangesTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
+	e := signedIn(t)
+	eff := func() any {
+		return e.doAs("boss", "GET", "/api/settings", nil).body["effective"].(map[string]any)["mainLibraryEditors"]
+	}
+	if got := eff(); got != "everyone" {
+		t.Fatalf("default: %v", got)
+	}
+	if r := e.doAs("sam", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "admins"}); r.status != 403 {
+		t.Fatalf("sam: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "anyone"}); r.status != 400 {
+		t.Fatalf("an unknown value: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "admins"}); r.status != 200 || eff() != "admins" {
+		t.Fatalf("admins: %d %s %v", r.status, r.raw, eff())
+	}
+	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "everyone"}); r.status != 200 || eff() != "everyone" {
 		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
 	}
 }

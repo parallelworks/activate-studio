@@ -298,7 +298,13 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	if q.folderOnly {
 		route = "1"
 	}
+	if m.Pool.IsDirect(h.Site, h.Key) {
+		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
+	}
 	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", spaceCheckSh, "_", q.folder, v, flag, grantsLine(q.grants), route}, 90*time.Second)
+	if err != nil && m.Pool.IsDirect(h.Site, h.Key) {
+		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
+	}
 	if err != nil && remote.IsSSH(h.Site) && ctx.Err() == nil {
 		return nil, apierr.New(502, "%s", h.Advice(err.Error()))
 	}
@@ -755,7 +761,13 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 	if err != nil {
 		return nil, err
 	}
+	if m.Pool.IsDirect(t.site, t.key) {
+		return m.testAsIndex(ctx, t, q), nil
+	}
 	f, err := m.checkSpace(ctx, t.host, q)
+	if err != nil && m.Pool.IsDirect(t.site, t.key) {
+		return m.testAsIndex(ctx, t, q), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -783,6 +795,25 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 	}
 	why := f.shareWhy(t)
 	return o.Set("system", t.name).Set("canShare", f.OK && why == "").Set("shareWhy", orNil(why)).Set("myLibraryWhy", orNil(myLibraryWhy(f, idx))), nil
+}
+
+// testAsIndex is the check of a folder on a host whose login runs only
+// gufi_query: nothing can be indexed there, so the folder is tested as an
+// existing GUFI index to connect, read only (queryOnly), with gufi_query
+// alone. Its ssh step says what the host allows and what happens next.
+func (m *Module) testAsIndex(ctx context.Context, t *spaceTarget, q spaceAsk) *jsonv.Object {
+	var p *probe
+	if t.transport == "ssh" {
+		p = m.probeIndex(ctx, t.host, indexSpec{IndexRoot: q.folder, GufiBin: q.gufi}, false)
+	} else {
+		p = m.probePw(ctx, pwSpec{Cluster: t.site, IndexRoot: q.folder, GufiBin: q.gufi}, t.key, false)
+	}
+	for i, s := range p.Steps {
+		if s.Name == "ssh" && s.OK {
+			p.Steps[i].Detail = fmt.Sprintf("Connected to %s. Its login runs only gufi_query, so a folder cannot be indexed there. The folder is checked as an existing GUFI index instead, to connect read only.", t.host.Reached)
+		}
+	}
+	return p.testJSON().Set("queryOnly", true).Set("indexRoot", q.folder).Set("system", t.name)
 }
 
 // wantsMyLibrary is whether a folder becomes a space. On a Studio people
