@@ -17,6 +17,7 @@ import { effectiveSettings } from './settings.js'
 import { type GufiCommand, commandsOf, execRun, noteGufi, shellQuote, traced } from './gufiTrace.js'
 import { shellFor, siteName } from './remoteExec.js'
 import { type Plan, type VtOrder, gufiVtAvailable, runAcross, vtEligible, vtLocatable } from './gufiVt.js'
+import { ftsWord } from './gufi.js'
 
 const DELIM = '\x1e'
 const MAX_ROWS = 2000
@@ -350,7 +351,7 @@ function filterSql(f: BuilderFilter, labels: LabelMaps = {}, fields = FILE_FIELD
     return `(${[own, ...prefixes, ...files].join(' OR ')})`
   }
   if (f.field === 'text') {
-    const terms = v.split(/\s+/).map(t => t.replace(/["'*]/g, '')).filter(Boolean).slice(0, 8)
+    const terms = v.split(/\s+/).map(ftsWord).filter(Boolean).slice(0, 8)
     if (!terms.length) throw new KbError(400, 'empty text match')
     // A subquery, not a join, so a text condition can stand beside others
     // joined by OR, and a file with several rows of text appears once.

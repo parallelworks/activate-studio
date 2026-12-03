@@ -578,7 +578,7 @@ func (m *Module) passThrough(w http.ResponseWriter, r *http.Request, body *jsono
 	}
 	done := m.A.Stream()
 	defer done()
-	up, err := m.LLM.HTTP.Do(req)
+	up, err := m.LLM.Do(req, a.Endpoint)
 	if err != nil {
 		return fmt.Errorf("fetch failed: %w", err)
 	}
@@ -729,7 +729,7 @@ func (m *Module) agentic(ctx context.Context, r *http.Request, underlying string
 			if turn.Content != "" {
 				content = llm.Str(turn.Content)
 			}
-			messages = append(messages, llm.Message{Role: "assistant", Content: content, ToolCalls: turn.ToolCalls})
+			messages = append(messages, llm.Message{Role: "assistant", Content: content, ToolCalls: turn.ToolCalls, Thinking: turn.Thinking})
 			for _, tc := range turn.ToolCalls {
 				ck := tc.Function.Name + ":" + tc.Function.Arguments
 				result, ok := cache[ck]

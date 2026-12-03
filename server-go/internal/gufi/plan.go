@@ -511,7 +511,7 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 	case "text":
 		var terms []string
 		for _, t := range wsSplit.Split(v, -1) {
-			if t = quoteChars.ReplaceAllString(t, ""); t != "" {
+			if t = ftsWord(t); t != "" {
 				terms = append(terms, t)
 			}
 		}
