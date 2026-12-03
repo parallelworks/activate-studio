@@ -118,7 +118,7 @@ describe('what the search box and the page say a search can match', () => {
 
 describe('how a result was found', () => {
   it('names every way, the most exact first, and a folder match has its own label', async () => {
-    const { foundBy } = await import('../src/views/SearchView')
+    const { foundBy } = await import('../src/foundBy')
     expect(foundBy({ mode: 'fts', kinds: ['fts', 'name', 'vector'] })).toBe('Found by its words, its name and its meaning')
     expect(foundBy({ mode: 'path', kinds: ['path'] })).toBe('Found by a folder it is in')
     expect(foundBy({ mode: 'vector' })).toBe('Found by its meaning')

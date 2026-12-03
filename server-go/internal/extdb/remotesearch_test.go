@@ -30,6 +30,12 @@ func (o oneVector) Embed(context.Context, []string) ([][]byte, error) {
 // session), with def's ext as the Studio keeps it.
 func remoteEngine(t *testing.T, bin, tree string, ext *libraries.RemoteExt, query int) (*search.Engine, []libraries.Library) {
 	t.Helper()
+	return remoteEngineFor(t, bin, tree, func(d *libraries.UserDef) { d.Ext = ext }, query)
+}
+
+// remoteEngineFor is remoteEngine with the definition as edit leaves it.
+func remoteEngineFor(t *testing.T, bin, tree string, edit func(*libraries.UserDef), query int) (*search.Engine, []libraries.Library) {
+	t.Helper()
 	dir := t.TempDir()
 	ix, kb := filepath.Join(dir, "ix"), filepath.Join(dir, "kb")
 	h := sha256.Sum256([]byte("single"))
@@ -39,7 +45,8 @@ func remoteEngine(t *testing.T, bin, tree string, ext *libraries.RemoteExt, quer
 	os.WriteFile(filepath.Join(ud, "owner"), []byte("single"), 0o644)
 	yes := true
 	def := libraries.UserDef{ID: "u-papers", Label: "Papers", Site: "cluster-a", SourceDir: "~", IndexRoot: &tree, GufiBin: &bin, State: "ready",
-		FullText: &yes, Vectors: &yes, Ext: ext}
+		FullText: &yes, Vectors: &yes}
+	edit(&def)
 	b, _ := json.Marshal([]libraries.UserDef{def})
 	os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644)
 	getenv := func(k string) string {

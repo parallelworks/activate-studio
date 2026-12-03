@@ -1051,6 +1051,7 @@ func fromProbe(d *libraries.UserDef, p *probe) {
 		d.FullText = ptr(true)
 	}
 	d.Vectors = p.Vectors
+	d.ExtFound = p.ExtFound
 	d.IndexFormat = p.IndexFormat
 	d.State = "ready"
 	if p.BuiltAt != nil {
@@ -1220,6 +1221,9 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		}
 		if p.FullText != nil {
 			x.FullText = p.FullText
+			// Counted again with the index: what it found of GUFI's
+			// external databases, or none.
+			x.ExtFound = p.ExtFound
 		}
 		if p.Vectors != nil {
 			x.Vectors = p.Vectors
