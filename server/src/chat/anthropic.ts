@@ -346,9 +346,11 @@ interface Chunk { id: string; object: string; created: number; model: string; ch
 
 function finishReason(stop: string): string {
   switch (stop) {
-    case 'end_turn': case 'stop_sequence': case 'pause_turn': case '': return 'stop'
+    case 'end_turn': case 'stop_sequence': case '': return 'stop'
     case 'tool_use': return 'tool_calls'
-    case 'max_tokens': case 'model_context_window_exceeded': return 'length'
+    // pause_turn: the API stopped mid-turn, to be sent back and continued,
+    // so the answer so far is not all of it.
+    case 'max_tokens': case 'model_context_window_exceeded': case 'pause_turn': return 'length'
     case 'refusal': return 'content_filter'
   }
   return stop

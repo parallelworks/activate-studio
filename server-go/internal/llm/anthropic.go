@@ -837,11 +837,13 @@ func (s *anthropicAnswer) usageOut() *oaiUsage {
 
 func finishReason(stop string) string {
 	switch stop {
-	case "end_turn", "stop_sequence", "pause_turn", "":
+	case "end_turn", "stop_sequence", "":
 		return "stop"
 	case "tool_use":
 		return "tool_calls"
-	case "max_tokens", "model_context_window_exceeded":
+	// pause_turn: the API stopped mid-turn, to be sent back and continued,
+	// so the answer so far is not all of it.
+	case "max_tokens", "model_context_window_exceeded", "pause_turn":
 		return "length"
 	case "refusal":
 		return "content_filter"
