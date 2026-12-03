@@ -2,6 +2,24 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.220 (2026-12-03)
+
+### Libraries converted before v1.219 are written in GUFI's format alone at start (#1090)
+
+A folder library or the main library converted under v1.217 or v1.218 kept the Studio's own tables in its `db.db` files beside its shards, so search read its text twice until its next changing update or Write now. About 30 seconds after the Studio starts, each such library is written once more, as Write now writes it, with the feature preview on or off. The shards are read back with `gufi_query` before anything is dropped; if that falls short, both formats stay, the record says why, and it is tried again at the next start.
+
+### A large index on another system keeps its text while it is counted (#1091)
+
+A large index connected over ssh or pw ssh whose count took over a minute was searched by names only. When a whole walk runs past its minute, a ten-second walk of the top levels finds where the text and vectors are, and the index is searched by words and meaning at once. The full count goes on in the background after the library is added and after each Refresh, with no minute's limit, and resumes after a restart. Settings, Libraries shows "Being counted" until it finishes.
+
+### index-extract writes GUFI's common external database format by default (#1092)
+
+`files`, `spread` and `shards` default to `--prefix ext`, so a site administrator running the release's extractor on a GUFI index gets GUFI's format; `--prefix studio` still writes the older format and any other prefix is refused. Bucket libraries pass their format explicitly, so an unconverted one is unchanged. Without `--extra-info`, the file system id on a shared file system (NFS, Lustre, GPFS, BeeGFS, CephFS, SMB) is what is mounted, the same on every node of a job array. docs/EXTRACTION.md shows runs on one machine, in a shell loop, and as Slurm, PBS, LSF or Flux arrays.
+
+### Other (#660, #1056, #1088, #1089)
+
+docs/EXTRACTION.md says vectors are written through `gufi_sqlite3` and its examples use GUFI's format. excelize 2.11.1 and echo 4.16.3.
+
 ## v1.219 (2026-12-03)
 
 ### Indexes in GUFI's format alone are read from their external databases alone (#1085)
