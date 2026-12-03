@@ -65,6 +65,7 @@ Work under way and planned:
 - Indexing and incremental refresh for trees of millions of files.
 - A terminal into clusters and hosts, from a terminal component shared with the ACTIVATE web app.
 - Work on HPC from the chat: choosing where a run starts soonest, parameter sweeps that rerun what fails, and studies that plan each round from the results of the last.
+- Readers for HPC and AI data (HDF5, NetCDF, Zarr, Parquet, safetensors, GGUF, notebooks and more) that index each file's variables, shapes, units, schema or model details from its header, for search and Query.
 - Studio editions for a domain, such as digital engineering (meshes, simulation cases, rendering next to the data), electronic design automation, and science.
 - Open-weight models built, checked and served at the site, and an install and update that work with no network.
 
