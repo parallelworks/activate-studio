@@ -751,6 +751,11 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				}
 				parts[i].Listing = o.Listing
 				parts[i].Hits = o.Hits
+				// The listing and the hits, like the commands, are the asker's
+				// to see (conversations.WithOwnCommands).
+				if (o.Listing != nil || o.Hits != nil) && st.viewer != nil {
+					parts[i].GufiViewer = st.viewer.ID
+				}
 				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)

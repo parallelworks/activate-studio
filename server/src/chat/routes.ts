@@ -1661,6 +1661,8 @@ ${ctx}` : ctx
             }
             if (listing) iterParts[i].listing = listing
             if (hits) iterParts[i].hits = hits
+            // The listing and the hits, like the commands, are the asker's to see (withOwnCommands).
+            if (listing || hits) iterParts[i].gufiViewer = viewer?.id
             sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}), ...(listing ? { listing } : {}), ...(hits ? { hits } : {}) })
             messages.push({ role: 'tool', tool_call_id: tc.id ?? `${tc.function.name}-${iter}`, content: result })
           })

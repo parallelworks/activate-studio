@@ -357,13 +357,15 @@ export function withHolders(c: StoredConversation, viewerId: string | null): Sto
  * off there is one viewer. Computed on read, never stored.
  */
 export function withOwnCommands(c: StoredConversation, viewerId: string | null): StoredConversation {
-  const ran = (m: StoredMessage) => !!m.parts?.some(p => p.kind === 'tool_call' && p.gufi)
+  const kept = (p: StoredPart): p is StoredToolCallPart => p.kind === 'tool_call' && !!(p.gufi || p.listing || p.hits)
+  const ran = (m: StoredMessage) => !!m.parts?.some(kept)
   if (!c.messages.some(ran)) return c
   const own = (p: StoredToolCallPart) => !authEnabled() || (!!p.gufiViewer && p.gufiViewer === viewerId)
   return {
     ...c,
     messages: c.messages.map(m => !ran(m) ? m : {
-      ...m, parts: m.parts!.map(p => p.kind !== 'tool_call' || !p.gufi ? p : { ...p, gufi: own(p) ? p.gufi : undefined, gufiViewer: undefined }),
+      ...m, parts: m.parts!.map(p => !kept(p) ? p : own(p) ? { ...p, gufiViewer: undefined }
+        : { ...p, gufi: undefined, listing: undefined, hits: undefined, gufiViewer: undefined }),
     }),
   }
 }
