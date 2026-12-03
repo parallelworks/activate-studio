@@ -353,7 +353,7 @@ A build checks what it wrote before it swaps it in: one aggregate `gufi_query` m
 
 Not done, noted for later: 0.8.0's `gufi_query --global-db` would let the search walk hold the query embeddings once per run in one database instead of in the `-I` stage of every thread, and gufi_vt's new `gufi_query=` argument names the program for a `gufi_vt` location whose host does not have `gufi_query` on its PATH.
 
-`indexer/reindex.sh` runs the same phases from the command line, before the server starts: `INDEX_THREADS` sets the threads, `SKIP_EMBED=1` skips embeddings.
+`indexer/reindex.sh` runs the same phases from the command line, before the server starts: `INDEX_THREADS` sets the threads, `SKIP_EMBED=1` skips embeddings. Its text and meaning passes are the Go server's (`studio-server text` and `studio-server embed`) wherever the Go server is: `STUDIO_SERVER_BIN`, `bin/studio-server` in a Studio payload, or built from `server-go/` when Go is installed. Only without one does it run the Python steps (`enrich.py`, `embed.py`).
 
 ## Updates
 

@@ -142,7 +142,7 @@ The corpus and the index live on shared storage; everything derived (the app, an
 
 ## 12. Runbook
 
-- Full rebuild: Settings, Indexing, Libraries, Update index, or `POST /api/index/build` (the server's job, with phases, stop and a log; see [REFERENCE.md](REFERENCE.md#indexing)); before the server starts, `indexer/reindex.sh` runs the same phases (`INDEX_THREADS` for the threads, `SKIP_EMBED=1` to skip vectors).
+- Full rebuild: Settings, Indexing, Libraries, Update index, or `POST /api/index/build` (the server's job, with phases, stop and a log; see [REFERENCE.md](REFERENCE.md#indexing)); before the server starts, `indexer/reindex.sh` runs the same phases with the Go server's passes, or the Python steps where there is no Go server (`INDEX_THREADS` for the threads, `SKIP_EMBED=1` to skip vectors).
 - Extraction is covered end to end by `pnpm test`, which runs the real pipeline over `testdata/corpus` and asserts on the text that reaches the fts5 tables; see `testdata/README.md`.
 - GUFI toolchain: `indexer/setup_gufi.sh` builds from source and fetches the embedding models and the ONNX packages (`indexer/fetch_embed.py`).
 - Serve as a platform session: `deploy/run_endpoint.sh` wraps `pw endpoints run`.
@@ -195,7 +195,7 @@ web/src/
   adapter.ts       ChatAdapter over the server SSE endpoint
 indexer/
   setup_gufi.sh    toolchain build
-  reindex.sh       full rebuild
+  reindex.sh       full rebuild (studio-server text and embed; the Python steps without a Go server)
   enrich.py        text extraction into fts5 words tables (--subdir for incremental)
   embed.py         chunking and vec0 embeddings (--subdir for incremental)
 deploy/
