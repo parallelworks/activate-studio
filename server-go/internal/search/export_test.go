@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -154,6 +155,13 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(exports, "raw.tsv")); err == nil {
 		t.Fatal("raw SQL wrote one file as well as one a thread")
 	}
+	piece, _ := os.Stat(raw.Files[1])
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","overwrite":true}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("a name a thread's file has: %v", err)
+	}
+	if after, err := os.Stat(raw.Files[1]); err != nil || after.Size() != piece.Size() || !after.ModTime().Equal(piece.ModTime()) {
+		t.Fatalf("the refused name's file changed: %v", err)
+	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","format":"sqlite"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("raw SQL as SQLite: %v", err)
 	}
@@ -185,6 +193,24 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
 		t.Fatal("a name climbed out of the export folder")
 	}
+}
+
+// A folder gufi_query cannot read leaves its rows out of an export, which
+// says so, and the other folders' rows are written.
+func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
+	const n = 200
+	e, _ := exportEngine(t, n)
+	if err := os.WriteFile(filepath.Join(e.GufiIndex, "d3", "db.db"), bytes.Repeat([]byte("x"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"most.tsv"}`), libraries.ViewerOf(""), "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Rows != n-n/10 || !strings.HasPrefix(res.Warning, "gufi_query ") || len(res.Warning) <= len("gufi_query ") {
+		t.Fatalf("%d of %d rows, warning %q", res.Rows, n, res.Warning)
+	}
+	t.Logf("warning: %s", res.Warning)
 }
 
 func status(err error) int {

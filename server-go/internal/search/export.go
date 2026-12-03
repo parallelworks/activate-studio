@@ -69,6 +69,8 @@ func (e *Engine) ExportDir() string {
 
 var exportName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
+var threadSuffix = regexp.MustCompile(`\.[0-9]+$`)
+
 // ExportPath is the path of the export named name in dir. A name is a file
 // name, never a path, so nothing is written outside dir.
 func ExportPath(dir, name string) (string, error) {
@@ -158,6 +160,11 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err != nil {
 		return nil, err
 	}
+	// Raw SQL's files a thread are name.0, name.1 and on: a name shaped so
+	// would be taken for one of another export's.
+	if threadSuffix.MatchString(o.Name) {
+		return nil, apierr.New(400, `name ends in "." and a number, as the files a thread of an export of SQL of your own do: "%s"`, o.Name)
+	}
 	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
 	if err != nil {
 		return nil, err
@@ -235,7 +242,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
-	if run.ExitCode != 0 || run.Signal != "" {
+	// gufi_query exits 0 after a folder it could not read, with only its
+	// error line to say the export lacks that folder's rows.
+	if run.ExitCode != 0 || run.Signal != "" || strings.TrimSpace(run.Stderr) != "" {
 		res.Warning = "gufi_query " + orExit(run)
 	}
 	return res, nil

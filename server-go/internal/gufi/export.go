@@ -21,9 +21,10 @@ const ExportTable = "results"
 // Planner.Export. Text holds what -G would print, tab-separated: one file,
 // as -K/-J/-G aggregate the threads' rows into one result, except for raw
 // SQL, which has no aggregation and so writes a file a thread (file.0,
-// file.1 and on). SQLite keeps the aggregation table in memory (TEMP) and
-// has -G fill ExportTable in file with the rows it would print; -G may not
-// print there, since gufi_query has no output buffer for it with -O.
+// file.1 and on). SQLite makes the aggregation table TEMP, so it stays out
+// of file, and has -G fill ExportTable in file with the rows it would
+// print; -G may not print there, since gufi_query has no output buffer for
+// it with -O.
 func (p Plan) ExportArgs(format, file string) ([]string, error) {
 	switch format {
 	case ExportText:
