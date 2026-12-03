@@ -454,7 +454,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           { label: 'Folder', path: l.sourceRoot ?? undefined },
           { label: 'Index', path: l.indexRoot },
         ],
-        state, fullText: l.caps.fullText, meaning: l.caps.vectors,
+        state, fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? 'meaning-documents', reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -521,7 +521,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : k.waits ? { tone: 'info', text: 'Ready; waits for your sign-in', facts, notes }
           : k.error ? { tone: 'warning', text: 'Ready; the last listing failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         actions: (
           <>
             {k.reading && (
@@ -571,7 +571,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -610,7 +610,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
@@ -630,13 +630,13 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       key: l.id, name: l.label, kind: `GUFI index on this machine, connected as it is${l.pinned ? ', set by the deployment' : ''}`, access: libraryAccess(l),
       details: [
         { label: 'Index', path: l.indexRoot },
-        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, l.caps.vectors) },
+        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, meaningIn(l.caps)) },
         throughRow(l.id, l.label, l.readThrough, user.ssh && !l.pinned, loadLibs),
       ],
       state: l.caps.index
         ? { tone: 'success', text: 'Ready', facts: [], notes: l.pinned ? [PINNED_NOTE] : [] }
         : { tone: 'error', text: 'Index not found', facts: [], notes: ['There is no db.db at the index directory.', ...(l.pinned ? [PINNED_NOTE] : [])] },
-      fullText: l.caps.fullText, meaning: l.caps.vectors,
+      fullText: l.caps.fullText, meaning: meaningIn(l.caps),
       actions: null,
       more: l.pinned ? [] : [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, in <code>{l.indexRoot}</code>.</>, false,
         () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() })))],
@@ -702,12 +702,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: dest, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        fullText: !!caps?.fullText, meaning: meaningIn(caps),
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
@@ -723,11 +723,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
         state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        fullText: !!caps?.fullText, meaning: meaningIn(caps),
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
@@ -751,7 +751,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
         : l.error ? { tone: 'warning', text: 'Ready; the last update failed', facts, notes }
         : { tone: 'success', text: 'Ready', facts, notes },
-      fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+      fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
         <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
           onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
@@ -923,6 +923,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
 }
 
 /** What an index with no files reachable from here can be searched by. */
+/** Whether search by meaning reads a library: the Studio's own vectors, or
+ *  those in GUFI's external databases. */
+function meaningIn(caps?: { vectors: boolean; extVectors?: boolean }): boolean {
+  return !!(caps?.vectors || caps?.extVectors)
+}
+
 function holds(fullText: boolean, vectors: boolean): string {
   return vectors ? 'Names, metadata, text and meaning' : fullText ? 'Names, metadata and text' : 'Names and metadata'
 }
