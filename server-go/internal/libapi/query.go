@@ -84,7 +84,7 @@ const exportRefused = "On a Studio with sign-in, only its administrators export 
 // with name, format and overwrite; every row the query matches is written
 // by gufi_query to a file in the export folder (search.Engine.Export).
 func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
-	if ok, _ := mainlib.Request(s.a, r); !ok {
+	if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
 		return apierr.New(403, exportRefused)
 	}
 	body, err := readBody(r)
@@ -158,7 +158,7 @@ func (s *Service) withSaved(body []byte) ([]byte, error) {
 // exportFile is GET /api/query/exports/{name}: an export's file, for whoever
 // may export.
 func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
-	if ok, _ := mainlib.Request(s.a, r); !ok {
+	if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
 		return apierr.New(403, exportRefused)
 	}
 	name := r.PathValue("name")

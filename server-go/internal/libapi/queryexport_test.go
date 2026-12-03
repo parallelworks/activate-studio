@@ -88,6 +88,52 @@ func TestQueryExportIsTheAdministrators(t *testing.T) {
 	}
 }
 
+// A signed-in person who may change the main library, as everyone who signs
+// in may by default, still neither exports nor downloads an export: that is
+// the Studio's administrators' alone.
+func TestQueryExportRefusesWhoMayChangeTheMainLibraryButIsNoAdministrator(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
+	exports := filepath.Join(dir, "exports")
+	t.Setenv("STUDIO_EXPORT_DIR", exports)
+	os.MkdirAll(exports, 0o755)
+	os.WriteFile(filepath.Join(exports, "theirs.tsv"), []byte("/ix/payroll.xlsx\t5\t2026-01-01 00:00:00\n"), 0o644)
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
+	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+	mainlib.Getenv = func(k string) string { return env[k] }
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	mux := http.NewServeMux()
+	Register(mux, a)
+	eve := &auth.User{ID: "e1", Username: "eve"}
+
+	as := func(r *http.Request) *http.Request { return auth.WithUser(r, eve) }
+	if ok, why := mainlib.Request(a, as(httptest.NewRequest("POST", "/api/query/export", nil))); !ok {
+		t.Fatalf("eve should be able to change the main library, as everyone who signs in may by default: %s", why)
+	}
+	for _, r := range []*http.Request{
+		httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"canned":"largest","name":"mine.tsv"}`)),
+		httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"canned":"largest","name":"theirs.tsv","overwrite":true}`)),
+		httptest.NewRequest("GET", "/api/query/exports/theirs.tsv", nil),
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, as(r))
+		if w.Code != 403 || strings.Contains(w.Body.String(), "payroll") {
+			t.Errorf("%s %s as eve: %d %s", r.Method, r.URL.Path, w.Code, w.Body.String())
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(exports, "theirs.tsv")); !strings.Contains(string(b), "payroll") {
+		t.Fatalf("another's export changed: %q", b)
+	}
+	if ents, _ := os.ReadDir(exports); len(ents) != 1 {
+		t.Fatalf("the export folder holds %d entries after eve's refused requests", len(ents))
+	}
+}
+
 // saved names a saved query; the body's own fields go over its payload.
 func TestWithSavedQuery(t *testing.T) {
 	dir := t.TempDir()
