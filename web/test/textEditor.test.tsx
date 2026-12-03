@@ -7,6 +7,7 @@ import { LibraryView } from '../src/views/LibraryView'
 import { api, setLibrary } from '../src/api'
 import { reloadAppConfig } from '../src/config'
 import { resetTransfersProbe } from '../src/transferApi'
+import { textIndexingForTests } from '../src/transfers'
 import { leaveUnsaved, unsavedPath } from '../src/unsaved'
 
 // The pages that are not under test are stand-ins.
@@ -110,7 +111,12 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {}
   setLibrary('kb')
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb') })
+afterEach(async () => {
+  // A save's index row polls for half a second; one still going when the
+  // file ends tells a page that has already gone.
+  await waitFor(() => expect(textIndexingForTests()).toBe(false), { timeout: 3000 })
+  cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb')
+})
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 25)) })
 const configLoaded = async () => { await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 25)) }) }

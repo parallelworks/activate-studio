@@ -771,6 +771,13 @@ textarea.field { line-height: 1.5; }
 .gufi-tool { min-width: 0; font-size: 13px; white-space: normal; }
 .gufi-tool-summary { display: block; line-height: 24px; color: var(--theme-muted-text-color, var(--pw-muted)); }
 .gufi-tool .gufi-cmds { margin-top: 0; }
+.gufi-listing { list-style: none; margin: 2px 0 6px; padding: 0; max-height: 240px; overflow-y: auto; line-height: 20px; }
+.gufi-listing li { overflow-wrap: anywhere; }
+.gufi-listing-dir { color: var(--theme-muted-text-color, var(--pw-muted)); }
+.gufi-hits { margin: 2px 0 6px; padding-left: 1.6em; max-height: 320px; overflow-y: auto; line-height: 20px; }
+.gufi-hits li { overflow-wrap: anywhere; margin-bottom: 4px; }
+.gufi-hit-where { font-size: 0.76rem; }
+.gufi-hit-snippet { font-size: 0.8rem; line-height: 1.35; }
 .gufi-cmds-note { margin: 6px 0 0; font-size: 0.76rem; }
 .saved-chip {
   display: inline-flex; align-items: center; border: 1px solid var(--pw-border-strong);
