@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -106,5 +108,134 @@ func libraryScopeNote(scope []string) string {
 	if len(scope) < 2 {
 		return ""
 	}
-	return "\n\nThe user has scoped this conversation to these libraries: " + strings.Join(scope, ", ") + ". search_kb and query_corpus search them by default. read_kb_file, read_original and list_kb_dir work in one library at a time: pass the library a search result names."
+	return "\n\nThe user has scoped this conversation to these libraries: " + strings.Join(scope, ", ") + ". search_kb and query_corpus search them, and only them: \"all\" means all of these, and a library outside them is not searched. read_kb_file, read_original and list_kb_dir work in one library at a time: pass the library a search result names."
+}
+
+// The libraries the person chose for a chat are a limit on every tool in
+// it, wherever the call comes from (the Studio's loop, a pw code chat's
+// session through /api/mcp, a later turn): a tool asked for a library
+// outside them searches and reads nothing there and says so in one line,
+// and "all" means all of the chosen ones. A chat that searches every
+// library, or one whose request named none, has no limit.
+
+// scopeChosen is whether the person chose some of the libraries.
+func scopeChosen(scope []string) bool {
+	return len(scope) > 0 && !scopeAll(scope)
+}
+
+// scopeSearchTools take several libraries; scopeOneTools read, list or
+// label in one.
+var (
+	scopeSearchTools = map[string]bool{"search_kb": true, "query_corpus": true}
+	scopeOneTools    = map[string]bool{"read_kb_file": true, "read_original": true, "list_kb_dir": true, "show_in_viewer": true, "apply_labels": true}
+)
+
+// outsideScope is the one line a tool answers for the libraries it was
+// asked for that the chat does not search.
+func outsideScope(names, scope []string) string {
+	return "Not searched: " + strings.Join(names, ", ") + " is outside this chat's scope. The person chose " + strings.Join(scope, ", ") + " in the chat's Scope menu; only they can change it."
+}
+
+// scopeID is the id of the library a tool names, as the person sees it or
+// by id, "" when it names none this viewer has.
+func (m *Module) scopeID(name string, ctx ToolCtx) string {
+	for _, id := range ctx.Library {
+		if strings.EqualFold(id, name) {
+			return id
+		}
+	}
+	if m.Corpus == nil || m.Corpus.Reg == nil {
+		return ""
+	}
+	if l, err := m.namedLibrary(name, ctx); err == nil {
+		return l.ID
+	}
+	return ""
+}
+
+// inScope is whether the chat searches the library with this id.
+func inScope(id string, scope []string) bool {
+	if !scopeChosen(scope) {
+		return true
+	}
+	for _, s := range scope {
+		if strings.EqualFold(s, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// withinScope runs a tool within the chat's libraries (above).
+func (m *Module) withinScope(fn func(*Module, *http.Request, map[string]any, ToolCtx) (*Outcome, error), r *http.Request, name string, args map[string]any, ctx ToolCtx) (*Outcome, error) {
+	if !scopeChosen(ctx.Library) || (!scopeSearchTools[name] && !scopeOneTools[name]) {
+		return fn(m, r, args, ctx)
+	}
+	if scopeOneTools[name] {
+		// The library may be named at the front of a path.
+		named := jsTrim(jsString(m.libraryFromPath(r, args)["library"]))
+		if named == "" || strings.EqualFold(named, libraries.All) {
+			return fn(m, r, args, ctx)
+		}
+		if id := m.scopeID(named, ctx); id != "" && !inScope(id, ctx.Library) {
+			return &Outcome{Result: outsideScope([]string{named}, ctx.Library), Summary: "outside this chat's scope", Failed: true}, nil
+		}
+		return fn(m, r, args, ctx)
+	}
+	all, asked := libraries.ScopeIDs(libraryArg(args["library"]))
+	if all || len(asked) == 0 {
+		// "all", or none named: the chat's libraries.
+		args = withArg(args, "library", nil)
+		return fn(m, r, args, ctx)
+	}
+	var kept, out []string
+	for _, a := range asked {
+		id := m.scopeID(a, ctx)
+		switch {
+		case id != "" && inScope(id, ctx.Library):
+			if !slices.Contains(kept, id) {
+				kept = append(kept, id)
+			}
+		case id != "":
+			out = append(out, a)
+		default:
+			// A name no library has: the search says so itself.
+			kept = append(kept, a)
+		}
+	}
+	if len(kept) == 0 {
+		summary := "0 hits: outside this chat's scope"
+		if name == "query_corpus" {
+			summary = "0 rows: outside this chat's scope"
+		}
+		return &Outcome{Result: outsideScope(out, ctx.Library), Summary: summary}, nil
+	}
+	o, err := fn(m, r, withArg(args, "library", strings.Join(kept, ",")), ctx)
+	if err == nil && o != nil && len(out) > 0 {
+		o.Result += "\n" + outsideScope(out, ctx.Library)
+	}
+	return o, err
+}
+
+// withArg is args with k set to v, or left out for nil; args is not changed.
+func withArg(args map[string]any, k string, v any) map[string]any {
+	out := make(map[string]any, len(args)+1)
+	for key, val := range args {
+		out[key] = val
+	}
+	if v == nil {
+		delete(out, k)
+	} else {
+		out[k] = v
+	}
+	return out
+}
+
+// libraryArg is a call's library argument as strings: a list's strings, or
+// the value as text.
+func libraryArg(v any) []string {
+	if l, ok := v.([]any); ok {
+		return libraryValues(l)
+	}
+	return []string{jsString(v)}
 }
