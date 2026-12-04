@@ -197,8 +197,10 @@ func exportEngine(t *testing.T, n int) (*Engine, string) {
 	gufiIndex := filepath.Join(ix, "gufi", "kb")
 	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 4})
 	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: gufiIndex, GufiBin: bin, Getenv: getenv, Runner: local})
-	// The registry counts a probed tree's tables in the background, which can
-	// outlive the test and race TempDir's removal of the index.
+	// A library listing probes a tree it has not probed in the background, and
+	// a probe counts the tree's tables in the background: either can outlive
+	// the test, and gufi_query then makes a db.db in a folder TempDir removes.
+	reg.Probe(context.Background(), gufiIndex)
 	t.Cleanup(reg.CountedForTests)
 	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: gufiIndex, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}, exports
 }
