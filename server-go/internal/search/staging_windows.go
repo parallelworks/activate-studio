@@ -7,3 +7,7 @@ import "io/fs"
 // stagingOwnerOnly: Windows keeps access in ACLs, not unix modes, and the
 // Studio runs as one account there, so the folder is taken as it is.
 func stagingOwnerOnly(fs.FileInfo) bool { return true }
+
+// exportDirOwned: Windows keeps access in ACLs, not unix modes, and the
+// Studio runs as one account there, so the folder is taken as it is.
+func exportDirOwned(fs.FileInfo) bool { return true }

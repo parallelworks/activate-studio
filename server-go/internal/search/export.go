@@ -158,6 +158,11 @@ const stagingDir = ".studio-staging"
 // person: they may be its only copy. Only what is in stagingDir is ever
 // removed, and stagingDir must be a folder of its own, not a link.
 func makeStaging(dir string) (string, error) {
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", dir)
+	} else if !exportDirOwned(st) {
+		return "", fmt.Errorf("%s is not a folder no other account can write in, so an export there cannot be kept", dir)
+	}
 	root := filepath.Join(dir, stagingDir)
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err

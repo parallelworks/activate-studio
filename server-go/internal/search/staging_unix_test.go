@@ -46,4 +46,33 @@ func TestStagingOwnerOnly(t *testing.T) {
 	if stagingOwnerOnly(st) {
 		t.Fatal("a folder other accounts can enter was used")
 	}
+	// The export folder itself may be readable, but no other account may write it.
+	if !exportDirOwned(st) {
+		t.Fatal("an export folder no other account can write was refused")
+	}
+	if exportDirOwned(otherOwner{st, uint32(os.Geteuid() + 1)}) {
+		t.Fatal("an export folder another account owns was used")
+	}
+	os.Chmod(wide, 0o777)
+	if st, err = os.Lstat(wide); err != nil || exportDirOwned(st) {
+		t.Fatalf("an export folder other accounts can write was used: %v", err)
+	}
+}
+
+// A writable export folder is refused even before .studio-staging is made:
+// another account could rename the staging folder away over the run.
+func TestMakeStagingRefusesAWritableExportFolder(t *testing.T) {
+	dir, err := os.MkdirTemp("", "exports-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	os.Chmod(dir, 0o777)
+	if _, err := makeStaging(dir); err == nil {
+		t.Fatal("a writable export folder was used")
+	}
+	os.Chmod(dir, 0o755)
+	if _, err := makeStaging(dir); err != nil {
+		t.Fatalf("a folder no other account can write was refused: %v", err)
+	}
 }

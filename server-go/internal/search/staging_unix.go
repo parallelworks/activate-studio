@@ -16,3 +16,12 @@ func stagingOwnerOnly(st fs.FileInfo) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)
 	return ok && sys.Uid == uint32(os.Geteuid()) && st.Mode().Perm()&0o077 == 0
 }
+
+// exportDirOwned says st is a folder no other account can write in: it is
+// this account's, and only this account has the write bit. The export folder
+// itself may be readable, but another account able to write it could rename
+// the staging folder away mid-export.
+func exportDirOwned(st fs.FileInfo) bool {
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	return ok && sys.Uid == uint32(os.Geteuid()) && st.Mode().Perm()&0o022 == 0
+}
