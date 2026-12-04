@@ -615,6 +615,9 @@ textarea.field { line-height: 1.5; }
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* The viewer's Reload while it reads the file again. */
+.viewer-reloading svg { animation: spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .viewer-reloading svg { animation: none; } }
 
 /* ---- pills ---- */
 /* A semantic match's badge: the badge tones have no purple. */
@@ -722,6 +725,7 @@ textarea.field { line-height: 1.5; }
 .text-editor-area:focus-visible { outline: 2px solid color-mix(in srgb, var(--pw-link) 45%, transparent); outline-offset: -2px; }
 .text-editor-choices { display: flex; flex: 1; justify-content: flex-end; gap: 8px; }
 .text-editor-error { margin: 10px 20px; flex-shrink: 0; }
+.text-editor-elsewhere { margin: 8px 20px 0; padding: 2px 10px; flex-shrink: 0; font-size: 13px; border-left: 3px solid var(--pw-amber); }
 .text-editor-ask { margin: 0; font-size: 14px; }
 .text-editor-ask + * { margin-top: 10px; }
 .text-note { margin: 0; padding: 6px 20px; font-size: 12px; color: var(--pw-muted); border-bottom: 1px solid var(--pw-border); flex-shrink: 0; }

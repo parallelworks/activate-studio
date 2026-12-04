@@ -31,8 +31,12 @@ export const loadCodeEditor = () => import('../codeEditor')
  * version the file was opened at, so one made on top of somebody else's
  * change is refused and the person says which is kept.
  */
-export function TextEditor({ open, onClose, onSaved, onCopied }: {
+export function TextEditor({ open, onClose, onSaved, onCopied, outside = 0 }: {
   open: OpenText
+  /** Counts the changes seen to the file while it is open here (the
+   *  viewer follows it): each one is looked at, and one that is not this
+   *  editor's own save is said in a line, the text typed kept. */
+  outside?: number
   /** The editor is done: the file's view comes back. */
   onClose: () => void
   /** The file has these bytes now. */
@@ -56,6 +60,18 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
   const working = useRef(false)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState<{ then: () => void } | null>(null)
+  // The file changed, or went, after it was opened here: said until a
+  // save settles it.
+  const [elsewhere, setElsewhere] = useState<'changed' | 'missing' | null>(null)
+  useEffect(() => {
+    if (!outside) return
+    let live = true
+    api.textFile(open.path).then(
+      t => { if (live) setElsewhere(t.version === base.current.version ? null : 'changed') },
+      e => { if (live && (e as { status?: number })?.status === 404) setElsewhere('missing') },
+    )
+    return () => { live = false }
+  }, [outside, open.path])
   const [conflict, setConflict] = useState<{ state: 'changed' | 'missing'; version?: string; stay: boolean; then?: () => void } | null>(null)
 
   const text = () => ed.current?.text() ?? area.current?.value ?? base.current.text
@@ -139,6 +155,7 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
       return
     }
     base.current = { version: r.version, text: now }
+    setElsewhere(null)
     setConflict(null)
     setLeaving(null)
     const more = text() !== now
@@ -205,6 +222,12 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
       </div>
       <TextNote path={open.path} />
       {error && !conflict && !leaving && <Callout tone="error" size="sm" className="text-editor-error">{error}</Callout>}
+      {elsewhere && (
+        <p role="status" className="text-editor-elsewhere">
+          {elsewhere === 'missing' ? 'This file was moved or deleted after you opened it.' : 'This file was changed elsewhere after you opened it.'}
+          {' '}{dirty ? 'Your text is kept; Save asks which to keep.' : 'Close shows it as it is now.'}
+        </p>
+      )}
       {plain
         ? (
           <textarea

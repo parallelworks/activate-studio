@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,9 @@ var paths = map[string]bool{
 	"/api/delegated":            true,
 	"/api/fleet":                true,
 	"/api/index/status":         true,
+	"/api/kb/stat":              true,
 	"/api/kb/stats":             true,
+	"/api/kb/tree":              true,
 	"/api/libraries":            true,
 	"/api/me/platform-sign-in":  true,
 	"/api/notices":              true,
@@ -98,6 +101,33 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/live/read", s.Read)
 	mux.HandleFunc("GET /api/pwcode-feed/sessions", s.listing("/api/code/sessions"))
 	mux.HandleFunc("GET /api/code-page/feed", s.listing("/api/code-page/sessions"))
+}
+
+// Poke reads again at once, on every socket, what may show a library's
+// files (a file's size and time, a folder's listing): one may have
+// changed (mainlib.Touch). A path read within the last second is read
+// when the second is over, so a burst of writes is a read or two.
+func (s *Service) Poke() {
+	s.mu.Lock()
+	var all []*conn
+	for _, cs := range s.conns {
+		for c := range cs {
+			all = append(all, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range all {
+		c.fmu.Lock()
+		for p, f := range c.follow {
+			if strings.HasPrefix(p, "/api/kb/") {
+				select {
+				case f.poke <- struct{}{}:
+				default:
+				}
+			}
+		}
+		c.fmu.Unlock()
+	}
 }
 
 // Drop closes a person's sockets: their cookies changed (a sign-in, a key),
@@ -281,6 +311,8 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	user   string
+	// fmu guards follow, which Poke reads.
+	fmu    sync.Mutex
 	follow map[string]*followed
 
 	wmu sync.Mutex
@@ -429,6 +461,9 @@ type followed struct {
 	stop  context.CancelFunc
 	pace  chan time.Duration
 	now   chan int64
+	// poke asks for a read now, without a number: what it shows may
+	// have changed.
+	poke chan struct{}
 }
 
 // message is what the page sends: every path it shows, with how often in
@@ -464,7 +499,10 @@ func (s *Service) Socket(w http.ResponseWriter, r *http.Request) {
 			if m.Want != nil {
 				c.want(m.Want)
 			}
-			if f := c.follow[m.Read]; f != nil {
+			c.fmu.Lock()
+			f := c.follow[m.Read]
+			c.fmu.Unlock()
+			if f != nil {
 				select {
 				case f.now <- m.N:
 				default:
@@ -476,6 +514,8 @@ func (s *Service) Socket(w http.ResponseWriter, r *http.Request) {
 
 // want follows what the page shows now, and no longer what it does not.
 func (c *conn) want(m map[string][2]int64) {
+	c.fmu.Lock()
+	defer c.fmu.Unlock()
 	for p, f := range c.follow {
 		if _, ok := m[p]; !ok {
 			f.stop()
@@ -500,7 +540,7 @@ func (c *conn) want(m map[string][2]int64) {
 			continue
 		}
 		ctx, stop := context.WithCancel(c.ctx)
-		f := &followed{path: p, every: every, stop: stop, pace: make(chan time.Duration, 1), now: make(chan int64, 16)}
+		f := &followed{path: p, every: every, stop: stop, pace: make(chan time.Duration, 1), now: make(chan int64, 16), poke: make(chan struct{}, 1)}
 		c.follow[p] = f
 		go c.run(ctx, f, path, every, first)
 	}
@@ -529,6 +569,11 @@ func (c *conn) run(ctx context.Context, f *followed, path string, every, first t
 			continue
 		case v := <-f.now:
 			n = append(n, v)
+		case <-f.poke:
+			if wait := time.Until(at.Add(minEvery)); wait > 0 {
+				t.Reset(wait)
+				continue
+			}
 		case <-t.C:
 		}
 		// Those asked for until now get the read that starts now.
