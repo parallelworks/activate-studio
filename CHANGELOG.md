@@ -2,6 +2,20 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.225 (2026-12-04)
+
+### A scoped chat stays inside the libraries chosen (#1117)
+
+A chat scoped to some libraries now holds every tool to them, enforced on the server for the Studio's own loop, later turns and pw code chats through /api/mcp. "All" or no library means the chosen libraries, a library outside the scope is not searched or read and the tool result says so in one line, and list_libraries lists only the chosen ones. Before, the model could pass "all" or name another library and search every library.
+
+### New libraries join every list when built, and read documents missing from the index are named (#1118)
+
+A library added with Index a folder, Connect or the setup step shows in the left Library list, the pickers, Settings and the chat scope as soon as its first build finishes, without a restart. After the text pass, any document that was read but whose text is not in the index is named in the index log with why, and the card says so in one line. Each phase's note is logged as it ends, and a file the account cannot open reads "no permission to open it".
+
+### Indexing time for Meaning on whole files (#1115)
+
+The index depth help, the rebuild prompt and the user guide no longer quote a fixed multiplier for Meaning on whole files, and recommend Meaning on all files for libraries with many long files.
+
 ## v1.224 (2026-12-04)
 
 ### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)
