@@ -9,7 +9,7 @@
     "start": "node scripts/start.mjs",
     "start:node": "node server/dist/main.js",
     "test": "pnpm test:server && pnpm test:web",
-    "test:server": "pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/*.test.mjs testdata/extraction.test.mjs testdata/server.test.mjs",
+    "test:server": "pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test --test-timeout=120000 server/test/*.test.mjs testdata/extraction.test.mjs testdata/server.test.mjs",
     "test:web": "pnpm --filter @activate-studio/web test"
   },
   "packageManager": "pnpm@11.22.0",

@@ -75,7 +75,9 @@ async function stage(name) {
   const cache = path.join(root, 'extract')
   await fsp.cp(CORPUS, kb, { recursive: true })
   await fsp.mkdir(cache, { recursive: true })
-  if (PYTHON) await execFileAsync(PYTHON, [HELPER, 'init', index, kb])
+  // A helper that never answers must fail here by name, not hold the run:
+  // under node --test one stuck file keeps every other file's output back.
+  if (PYTHON) await execFileAsync(PYTHON, [HELPER, 'init', index, kb], { timeout: 120_000 })
   return { root, kb, index, cache }
 }
 
@@ -96,7 +98,7 @@ async function preextractScoped({ kb, cache }, subdir) {
 async function enrich({ kb, index, cache }) {
   await execFileAsync(PYTHON, [ENRICH, '--kb-root', kb, '--index', index, '--extract-cache', cache],
     { maxBuffer: 32 * 1024 * 1024, timeout: 10 * 60_000 })
-  const { stdout } = await execFileAsync(PYTHON, [HELPER, 'dump', index], { maxBuffer: 64 * 1024 * 1024 })
+  const { stdout } = await execFileAsync(PYTHON, [HELPER, 'dump', index], { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 })
   return JSON.parse(stdout)
 }
 
