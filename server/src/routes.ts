@@ -1008,7 +1008,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     return { library: settingsLibrary(lib) }
   })
   // How deep a library is indexed (names, text, ocr, meaning-documents,
-  // meaning-full), for one the Studio builds. The main folder and a library
+  // meaning-full, meaning-whole), for one the Studio builds. The main folder and a library
   // built of a folder here apply it at their next sync, which a change asks
   // for soon; a library built on a remote system, at its next Rebuild. An
   // index the Studio only reads stays as it was built. The meaning route is
@@ -1026,7 +1026,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   const depthChanged = (id: string) => { if (id === 'kb') requestSweep(); else requestLibrarySync(id) }
   app.put('/api/libraries/:id/depth', async req => {
     const depth = ((req.body ?? {}) as { depth?: unknown }).depth
-    if (!isIndexDepth(depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents or meaning-full')
+    if (!isIndexDepth(depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole')
     const id = builtLibrary(req)
     await saveIndexSettings(id, { depth })
     depthChanged(id)
@@ -1035,7 +1035,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   })
   app.put('/api/libraries/:id/meaning', async req => {
     const level = ((req.body ?? {}) as { level?: unknown }).level
-    if (!isMeaningLevel(level)) throw new KbError(400, 'level: off, documents or full')
+    if (!isMeaningLevel(level)) throw new KbError(400, 'level: off, documents, full or whole')
     const id = builtLibrary(req)
     await saveIndexSettings(id, { meaning: level })
     depthChanged(id)

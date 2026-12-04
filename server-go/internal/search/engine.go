@@ -249,10 +249,15 @@ func (e *Engine) RemoteQuery(ctx context.Context, root string, args []string, su
 	if err != nil {
 		return "", err
 	}
-	if r.Code != 0 && r.Stdout == "" {
+	// A GUFI that does not know an option prints its usage on stdout:
+	// that is no answer, so its caller can ask again without it.
+	if r.Code != 0 && (r.Stdout == "" || unknownOptionRe.MatchString(r.Stderr)) {
 		why := lastLine(r.Stderr)
 		if why == "" {
 			why = strconv.Itoa(r.Code)
+		}
+		if unknownOptionRe.MatchString(r.Stderr) {
+			return "", &errUnknownOption{fmt.Sprintf("gufi_query on %s failed: %s", remote.SiteName(t.Site), why)}
 		}
 		return "", apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
 	}

@@ -22,6 +22,7 @@ import { gatewayKey } from './gateway.js'
 import { type GufiCommand, traced } from '../gufiTrace.js'
 import { ASKS_FIRST_TOOLS, asksFirst, platformToolSpecs, prepareArgs, runPlatformTool } from './platformTools.js'
 import type { CitedFile } from './citations.js'
+import { HIT_SNIPPET_MAX, LISTED_MAX, type FolderListing, type SearchHits } from '../conversations.js'
 
 export interface ToolSpec {
   type: 'function'
@@ -1403,7 +1404,21 @@ export interface ToolOutcome {
   /** The files the result names, each with its library (null for the main
    *  folder): what a citation in the reply may link to (citations.ts). */
   files?: CitedFile[]
+  listing?: FolderListing
+  hits?: SearchHits
 }
+
+/** A hit as the call's row shows it: its snippet on one line, cut to
+ *  HIT_SNIPPET_MAX characters. */
+function rowHit(h: { path: string; snippet?: string; mode?: string; kinds?: string[] }, library: string): SearchHits['entries'][number] {
+  const one = (h.snippet ?? '').split(/\s+/).filter(Boolean).join(' ')
+  const chars = [...one]
+  const snippet = chars.length > HIT_SNIPPET_MAX ? chars.slice(0, HIT_SNIPPET_MAX).join('') + '…' : one
+  const kinds = h.kinds?.length ? h.kinds : h.mode ? [h.mode] : []
+  return { path: h.path, ...(library !== 'kb' ? { library } : {}), ...(kinds.length ? { kinds } : {}), ...(snippet ? { snippet } : {}) }
+}
+
+const rowHits = (entries: SearchHits['entries']): { hits?: SearchHits } => (entries.length ? { hits: { entries } } : {})
 
 /** A tool's files for citations: library ids as links take them, the main
  *  folder as null, and a bounded number. */
@@ -1636,7 +1651,7 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
             const result = (hits.length
               ? hits.map(h => `[library ${h.library.id}] ${h.path}\n  ${h.snippet || '(filename match)'}`).join('\n') + '\nRead a hit with read_kb_file and its library id.'
               : 'No matches.') + lateNote
-            return { result, summary: `${hits.length} hits in ${libs.length} librar${libs.length === 1 ? 'y' : 'ies'}`, files: citedFiles(hits.map(h => ({ path: h.path, library: h.library.id }))) }
+            return { result, summary: `${hits.length} hits in ${libs.length} librar${libs.length === 1 ? 'y' : 'ies'}`, files: citedFiles(hits.map(h => ({ path: h.path, library: h.library.id }))), ...rowHits(hits.map(h => rowHit(h, h.library.id))) }
           }
           // A conversation-level label scope is enforced here regardless of
           // what the model asked for; model-requested tags narrow further
@@ -1653,10 +1668,10 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
           const result = (hits.length
             ? hits.map(h => `${h.path}${h.tags?.length ? ` [labels: ${h.tags.join(', ')}]` : ''}\n  ${h.snippet || '(filename match)'}`).join('\n')
             : 'No matches.') + lateNote
-          return { result, summary: `${hits.length} hits`, files: citedFiles(hits.map(h => ({ path: h.path, library: libs[0].id }))) }
+          return { result, summary: `${hits.length} hits`, files: citedFiles(hits.map(h => ({ path: h.path, library: libs[0].id }))), ...rowHits(hits.map(h => rowHit(h, libs[0].id))) }
         }
         const rels = await grepFallback(refine ? (refine.text || refine.name) : query, limit)
-        return { result: rels.length ? rels.join('\n') : 'No matches.', summary: `${rels.length} hits (grep fallback)`, files: citedFiles(rels.map(r => ({ path: r }))) }
+        return { result: rels.length ? rels.join('\n') : 'No matches.', summary: `${rels.length} hits (grep fallback)`, files: citedFiles(rels.map(r => ({ path: r }))), ...rowHits(rels.map(r => ({ path: r }))) }
       }
       case 'read_kb_file': return await readTool(args, indexTextForTool, false)
       case 'read_original': return await readTool(args, originalTextForTool, true)
@@ -1665,7 +1680,15 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
         if (!lib.site && !lib.sourceRoot) throw new Error(`${lib.label} has no files on this host; it can be searched but not listed`)
         const entries = lib.site ? await (await import('../userLibraries.js')).remoteTree(lib.indexRoot, String(args.path ?? '')) : await listDir(String(args.path ?? ''), lib.sourceRoot!)
         const result = entries.map(e => `${e.type === 'dir' ? 'd' : '-'} ${e.path}${e.type === 'dir' ? '/' : ` (${e.size}b)`}`).join('\n')
-        return { result: result || '(empty)', summary: `${entries.length} entries`, files: citedFiles(entries.filter(e => e.type === 'file').map(e => ({ path: e.path, library: lib.id }))) }
+        const listing: FolderListing = {
+          ...(lib.id !== 'kb' ? { library: lib.id } : {}),
+          total: entries.length,
+          entries: entries.slice(0, LISTED_MAX).map(e => (e.type === 'dir' ? { path: e.path, dir: true as const } : { path: e.path, size: e.size })),
+        }
+        return {
+          result: result || '(empty)', summary: `${entries.length} entries`, files: citedFiles(entries.filter(e => e.type === 'file').map(e => ({ path: e.path, library: lib.id }))),
+          ...(entries.length ? { listing } : {}),
+        }
       }
       case 'compose_workflow': {
         const list = (args.workflows ?? []) as { uses: string; name?: string; id?: string; needs?: string[] }[]

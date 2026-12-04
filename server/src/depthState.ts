@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { INDEX_DEPTHS, depthParts, isIndexDepth, type IndexDepth, type IndexSettings, type MeaningSpeed } from './indexSettings.js'
+import { INDEX_DEPTHS, MEANING_LEVELS, depthParts, isIndexDepth, type IndexDepth, type IndexSettings, type MeaningSpeed } from './indexSettings.js'
 import { tesseractAvailable } from './preextract.js'
 
 /**
@@ -62,7 +62,7 @@ export function depthChange(was: DepthRecord, now: DepthRecord): DepthChange | n
   const newOcr = now.ocr && !was.ocr
   const text = newText || newOcr
   const m0 = depthParts(was.depth).meaning, m1 = depthParts(now.depth).meaning
-  const meaning = m1 !== 'off' && (m0 === 'off' || (m0 === 'documents' && m1 === 'full') || was.meaningSpeed !== now.meaningSpeed || text)
+  const meaning = m1 !== 'off' && (MEANING_LEVELS.indexOf(m1) > MEANING_LEVELS.indexOf(m0) || was.meaningSpeed !== now.meaningSpeed || text)
   const parts = [
     text ? (newText ? (newOcr ? 'text and OCR' : 'text') : 'OCR') : '',
     meaning ? 'search by meaning' : '',

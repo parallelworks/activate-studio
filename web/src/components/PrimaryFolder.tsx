@@ -4,7 +4,7 @@ import type { IndexJob as ApiIndexJob, PublicLibrary } from '../api'
 import { chooseFolderNatively, hasNativeFolderChooser } from '../nativeShell'
 import { kickIndexStatus } from '../indexActivity'
 import { IndexJobView, jobOutcome } from './IndexActivity'
-import { plural } from '../plural'
+import { UnreadFiles } from './BuildNotes'
 
 /**
  * The primary folder on a single-user install, shared by the setup wizard
@@ -301,6 +301,10 @@ export function useIndexBuild({ pollMs = 1000, onDone }: { pollMs?: number; onDo
   return { job, error, building, start, follow, reset }
 }
 
+/** The files a job could not read: those its passes named, or, from an
+ *  older server, its warnings. */
+const unreadOf = (job: IndexJob) => job.unreadCount ?? job.warningCount ?? 0
+
 /** A build's progress while it runs, phase by phase, then how it ended. A
  *  job without phases (from an older server) shows its one count. */
 export function IndexBuildProgress({ job, error }: { job: IndexJob | null; error: string }) {
@@ -320,10 +324,10 @@ export function IndexBuildProgress({ job, error }: { job: IndexJob | null; error
       {job?.state === 'done' && (
         <Callout tone="success">{phased ? jobOutcome(job) : `Index built${job.ms !== null ? ` in ${Math.max(1, Math.round(job.ms / 1000))} s` : ''}.`}</Callout>
       )}
-      {job?.state === 'done' && (failed.length > 0 || (job.warningCount ?? 0) > 0) && (
+      {job?.state === 'done' && (failed.length > 0 || unreadOf(job) > 0) && (
         <Callout tone="warning" title={failed.length ? 'Some folders could not be indexed' : 'Some files could not be read'}>
           {failed.map(f => <div key={f}>{f}</div>)}
-          {(job.warningCount ?? 0) > 0 && <div>{plural(job.warningCount!, 'file')} could not be read; the index log names them.</div>}
+          {unreadOf(job) > 0 && <UnreadFiles count={unreadOf(job)} files={job.unread ?? []} noun="file" />}
         </Callout>
       )}
       {job?.state === 'cancelled' && <Callout tone="info">{jobOutcome(job)}</Callout>}

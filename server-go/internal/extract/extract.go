@@ -111,6 +111,21 @@ func FindTools() Tools {
 	return t
 }
 
+// LookPathIn is exec.LookPath against the folder list pathList instead of
+// this process's PATH: the program a child given that PATH finds.
+func LookPathIn(name, pathList string) string {
+	for _, dir := range filepath.SplitList(pathList) {
+		// exec.LookPath refuses a match in a relative folder (exec.ErrDot).
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 // Options configure an Extractor.
 type Options struct {
 	// OCR reads scanned PDF pages and images with tesseract, where
@@ -139,6 +154,14 @@ type Options struct {
 	Tools *Tools
 	// Log receives one line per problem worth reporting.
 	Log func(string)
+	// Download reads files that are online only (a cloud storage
+	// provider's placeholders, package dataless), which downloads them.
+	// Off, they are passed by and counted (Summary.OnlineOnly).
+	Download bool
+	// Stage copies each document to read to a temporary file of this
+	// computer first, by one sequential read, and reads the copy: for a
+	// folder on a network share (stage.go).
+	Stage bool
 }
 
 // Extractor reads documents. It is safe for concurrent use.
@@ -174,22 +197,9 @@ func New(opt Options) (*Extractor, error) {
 	if opt.PDFReader == "" {
 		x.opt.PDFReader = "auto"
 	}
-	x.external = map[string]*External{}
-	for i := range opt.External {
-		e := &opt.External[i]
-		if err := e.check(); err != nil {
-			return nil, err
-		}
-		for _, s := range e.Suffixes {
-			s = normSuffix(s)
-			if TextSuffixes[s] {
-				return nil, fmt.Errorf("extract: extractor %s: %s is read as text and cannot be given an extractor", e.label(), s)
-			}
-			if _, dup := x.external[s]; dup {
-				return nil, fmt.Errorf("extract: two extractors for %s", s)
-			}
-			x.external[s] = e
-		}
+	var err error
+	if x.external, err = externalBySuffix(opt.External); err != nil {
+		return nil, err
 	}
 	if opt.Soffice != "" {
 		if _, err := os.Stat(opt.Soffice); err != nil {
@@ -201,6 +211,42 @@ func New(opt Options) (*Extractor, error) {
 		x.profiles <- filepath.Join(os.TempDir(), fmt.Sprintf("studio-soffice-%d-%d", os.Getpid(), i))
 	}
 	return x, nil
+}
+
+// ForPlan returns an Extractor that only plans a pass (Plan, Unchanged
+// and KindOf): it starts no converter and has no tools but opt.Tools. It
+// takes opt.OCR as given, without checking that tesseract runs.
+func ForPlan(opt Options) (*Extractor, error) {
+	x := &Extractor{opt: opt, ocr: opt.OCR, version: DownmarkVersion()}
+	if opt.Tools != nil {
+		x.tools = *opt.Tools
+	}
+	var err error
+	if x.external, err = externalBySuffix(opt.External); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+func externalBySuffix(ext []External) (map[string]*External, error) {
+	m := map[string]*External{}
+	for i := range ext {
+		e := &ext[i]
+		if err := e.check(); err != nil {
+			return nil, err
+		}
+		for _, s := range e.Suffixes {
+			s = normSuffix(s)
+			if TextSuffixes[s] {
+				return nil, fmt.Errorf("extract: extractor %s: %s is read as text and cannot be given an extractor", e.label(), s)
+			}
+			if _, dup := m[s]; dup {
+				return nil, fmt.Errorf("extract: two extractors for %s", s)
+			}
+			m[s] = e
+		}
+	}
+	return m, nil
 }
 
 // OCR reports whether this extractor reads scanned pages and images.

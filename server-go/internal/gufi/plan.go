@@ -36,6 +36,9 @@ type Stages struct {
 	// X are --external-copy statements, each run in every directory on
 	// the external databases there before -E (Plan.External).
 	X []string `json:"X,omitempty"`
+	// C are --internal-copy pairs, after X: a test, and a statement run
+	// in a directory only where the test returns a row there (GUFI 0.8.1).
+	C [][2]string `json:"C,omitempty"`
 }
 
 // Plan is one query's plan for an index.
@@ -80,6 +83,9 @@ func (p Plan) List() []Stage {
 	for _, x := range s.X {
 		all = append(all, Stage{"--external-copy", x})
 	}
+	for _, c := range s.C {
+		all = append(all, Stage{"--internal-copy", c[1]})
+	}
 	for _, x := range append(all, Stage{"-E", s.E}, Stage{"-J", s.J}, Stage{"-G", s.G}) {
 		if x.SQL != "" {
 			out = append(out, x)
@@ -97,6 +103,9 @@ func (p Plan) Args() []string {
 	out := []string{"-n", "8", "-d", Delim, "-a", "1", "-I", s.I, "-K", s.K}
 	for _, x := range s.X {
 		out = append(out, "--external-copy", p.External, x)
+	}
+	for _, c := range s.C {
+		out = append(out, "--internal-copy", c[0], c[1])
 	}
 	return append(out, "-E", s.E, "-J", s.J, "-G", s.G)
 }
@@ -130,6 +139,10 @@ type Planner struct {
 	// databases alone (ext_bm25), with no words table, so a text
 	// condition reads them, through External (ExternalPattern).
 	ExtText  bool
+	// ExtMixed: the index has text in its external databases and the
+	// Studio's words in some folders, so a text condition reads both: the
+	// shards in every folder, words where a folder has it.
+	ExtMixed bool
 	External string
 	// matches are the text conditions of the plan being made, for ExtText.
 	matches []string
@@ -568,12 +581,13 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 		for i, t := range terms {
 			qs[i] = `"` + t + `"`
 		}
-		if p.ExtText {
+		if p.ExtText || p.ExtMixed {
 			// The files whose chunks match, copied from the folder's shards
-			// into a table of their own before -E reads it.
+			// (and, on a mixed tree, its words) into a table of their own
+			// before -E reads it.
 			t := fmt.Sprintf("xt%d", len(p.matches))
 			p.matches = append(p.matches, esc(strings.Join(qs, " AND ")))
-			return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s.i = CAST(vrpentries.inode AS INT64) AND %s.m = vrpentries.mtime)", t, t, t), nil
+			return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s.i = CAST(vrpentries.inode AS INT64) AND (%s.m IS NULL OR %s.m = vrpentries.mtime))", t, t, t, t), nil
 		}
 		return fmt.Sprintf("vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '%s')", esc(strings.Join(qs, " AND "))), nil
 	case "size":
@@ -648,7 +662,8 @@ func (p *Planner) whereSQL(filters []BuilderFilter, match string, labels LabelMa
 
 // Builder is builderPlan: the structured builder's form as a plan. For an
 // index with ExtText, each text condition reads ext_bm25 in the folder's
-// external databases into a table of its own, emptied after each folder.
+// external databases into a table of its own, emptied after each folder;
+// with ExtMixed, the folder's words too, where it has them.
 func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
 	p.matches = nil
 	plan, err := p.builder(b)
@@ -659,6 +674,10 @@ func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
 		t := fmt.Sprintf("xt%d", i)
 		plan.Stages.I += fmt.Sprintf(" CREATE TABLE %s (i INT64, m INT64);", t)
 		plan.Stages.X = append(plan.Stages.X, fmt.Sprintf("INSERT INTO %s SELECT DISTINCT CAST(inode AS INT64), CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH '%s';", t, m))
+		if p.ExtMixed {
+			plan.Stages.C = append(plan.Stages.C, [2]string{HasWordsSQL,
+				fmt.Sprintf("INSERT INTO %s SELECT DISTINCT CAST(tinode AS INT64), NULL FROM tree.words WHERE wordf MATCH '%s';", t, m)})
+		}
 		plan.Stages.E += fmt.Sprintf(" DELETE FROM %s;", t)
 	}
 	plan.External = p.External

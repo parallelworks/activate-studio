@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
@@ -206,6 +207,10 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 				FullText any   `json:"fullText"`
 				Vectors  any   `json:"vectors"`
 				ExtVec   any   `json:"extVectors"`
+				ExtText  any   `json:"extText"`
+				Legacy   any   `json:"extLegacy"`
+				TextOnly any   `json:"extTextOnly"`
+				VecOnly  any   `json:"extVectorsOnly"`
 			} `json:"caps"`
 			ProbedAt any           `json:"probedAt"`
 			Stale    any           `json:"stale"`
@@ -216,7 +221,8 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 		if json.Unmarshal(raw.vals[root], &rec) != nil || rec.Caps == nil || rec.Caps.Index == nil {
 			continue
 		}
-		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec)},
+		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec),
+			ExtText: jsTruthy(rec.Caps.ExtText), ExtLegacy: jsTruthy(rec.Caps.Legacy), ExtTextOnly: jsTruthy(rec.Caps.TextOnly), ExtVectorsOnly: jsTruthy(rec.Caps.VecOnly)},
 			ProbedAt: jsString(rec.ProbedAt), Stale: jsTruthy(rec.Stale), Format: validFormat(rec.Format)}
 		if jsTruthy(rec.Error) {
 			k.Error = jsString(rec.Error)
@@ -325,12 +331,17 @@ func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 func (r *Registry) Lacks(l Library, what string) bool {
 	has := l.Caps.FullText
 	if what == "vectors" {
-		has = l.Caps.Vectors
+		// Vectors in its external databases (ext_vectors) are searched too.
+		has = l.Caps.Vectors || l.Caps.ExtVectors
 	}
 	if has {
 		return false
 	}
 	if l.Remote() {
+		// Not counted yet: what it holds is not known.
+		if l.ExtCounting {
+			return false
+		}
 		return !(what == "vectors" && l.VectorsUnknown)
 	}
 	k := r.Known(l.IndexRoot)
@@ -338,9 +349,25 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if what == "vectors" {
-		return !k.Caps.Vectors
+		return !k.Caps.Vectors && !k.Caps.ExtVectors
 	}
 	return !k.Caps.FullText
+}
+
+// LacksOwnVectors says whether a library is known to have none of the
+// Studio's own vectors (gvec), wherever else it may have some.
+func (r *Registry) LacksOwnVectors(l Library) bool {
+	if l.Caps.Vectors {
+		return false
+	}
+	if l.Remote() {
+		return !l.VectorsUnknown && !l.ExtCounting
+	}
+	k := r.Known(l.IndexRoot)
+	if k == nil || k.ExactAt == "" || k.Stale {
+		return false
+	}
+	return !k.Caps.Vectors
 }
 
 // capsOf is the capabilities a listing shows: a fresh probe, else the
@@ -436,23 +463,24 @@ func sampleDbs(root string, max int) []string {
 }
 
 var extTextRe = regexp.MustCompile(`\bext_bm25(_by_file)?\b`)
+var extLegacyRe = regexp.MustCompile(`\bext_bm25_by_file\b`)
 var extVecRe = regexp.MustCompile(`\bext_vectors\b`)
 
 // externalTables says whether an external database beside db (a db.db),
 // one a search walk attaches (gufi.ExternalPattern), holds text a search
-// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file)
-// and vectors (ext_vectors). The first such file in the folder is looked
-// at.
-func (r *Registry) externalTables(ctx context.Context, db string) (text, vectors bool) {
+// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file,
+// legacy) and vectors (ext_vectors). The first such file in the folder is
+// looked at.
+func (r *Registry) externalTables(ctx context.Context, db string) (text, legacy, vectors bool) {
 	ext := externalBeside(filepath.Dir(db))
 	if ext == "" {
-		return false, false
+		return false, false, false
 	}
 	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
-	return extTextRe.MatchString(out), extVecRe.MatchString(out)
+	return extTextRe.MatchString(out), extLegacyRe.MatchString(out), extVecRe.MatchString(out)
 }
 
 // externalBeside is the first file in dir, other than db.db, whose name
@@ -492,16 +520,59 @@ func (r *Registry) aggregate(ctx context.Context, a string, args []string) strin
 	}
 	args = append(args, a)
 	t0 := time.Now()
-	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: 10 * time.Minute})
+	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: countFor})
 	note(ctx, append([]string{filepath.Join(r.o.GufiBin, "gufi_query")}, args...), gufitrace.Run{Start: t0, Hide: true, Source: "libraries"}, res, err)
 	return string(res.Stdout)
 }
 
-// countTables is countTables: directories with words and with vectors.
-func (r *Registry) countTables(ctx context.Context, a string) (words, vectors int64, ok bool) {
-	has := func(name string) string {
+// countFor is how long a walk of a whole tree here may run.
+var countFor = 10 * time.Minute
+
+// SetCountForTests makes the walks of a whole tree here run long; it
+// returns what puts them back.
+func SetCountForTests(d time.Duration) func() {
+	was := countFor
+	countFor = d
+	return func() { countFor = was }
+}
+
+// tableCount is a whole tree's count: the directories with words and with
+// gvec, and, where gufi_query reads external databases (Ext), those whose
+// external databases hold text (ext_bm25, ext_bm25_by_file) and vectors
+// (ext_vectors).
+type tableCount struct {
+	Words, Vectors      int64
+	Ext                 bool
+	ExtText, ExtVectors int64
+}
+
+var fourNums = regexp.MustCompile(`(?m)^(\d+)\|(\d+)\|(\d+)\|(\d+)\s*$`)
+
+// countTables is countTables: directories with words and with vectors, and
+// with text and vectors in external databases, so a tree whose sample
+// missed text kept deeper in its shards is not taken to have none.
+func (r *Registry) countTables(ctx context.Context, a string) (tableCount, bool) {
+	tree := func(name string) string {
 		return "(SELECT count(*) FROM tree.sqlite_master WHERE name = '" + name + "')"
 	}
+	if p := gufi.ExternalPattern(); p != nil {
+		ext := func(names string) string {
+			return "(SELECT count(*) FROM extdb.sqlite_master WHERE name IN (" + names + "))"
+		}
+		out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
+			"-I", "CREATE TABLE x (b INT64, v INT64); CREATE TABLE t (w INT64, v INT64, b INT64, e INT64);",
+			"-K", "CREATE TABLE agg (w INT64, v INT64, b INT64, e INT64);",
+			"--external-copy", *p, "INSERT INTO x SELECT " + ext("'ext_bm25', 'ext_bm25_by_file'") + ", " + ext("'ext_vectors'") + ";",
+			"-E", "INSERT INTO t SELECT " + tree("words") + ", " + tree("gvec") + ", (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0; DELETE FROM x;",
+			"-J", "INSERT INTO agg SELECT sum(w), sum(v), sum(b), sum(e) FROM t;",
+			"-G", "SELECT sum(w), sum(v), sum(b), sum(e) FROM agg;"})
+		if m := fourNums.FindStringSubmatch(out); m != nil {
+			n := func(s string) int64 { v, _ := strconv.ParseInt(s, 10, 64); return v }
+			return tableCount{Words: n(m[1]), Vectors: n(m[2]), Ext: true, ExtText: n(m[3]), ExtVectors: n(m[4])}, true
+		}
+	}
+	// A GUFI before --external-copy: the Studio's own tables alone.
+	has := tree
 	out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
 		"-I", "CREATE TABLE t (w INT64, v INT64);",
 		"-K", "CREATE TABLE agg (w INT64, v INT64);",
@@ -510,11 +581,11 @@ func (r *Registry) countTables(ctx context.Context, a string) (words, vectors in
 		"-G", "SELECT sum(w), sum(v) FROM agg;"})
 	m := twoNums.FindStringSubmatch(out)
 	if m == nil {
-		return 0, 0, false
+		return tableCount{}, false
 	}
 	w, _ := strconv.ParseInt(m[1], 10, 64)
 	v, _ := strconv.ParseInt(m[2], 10, 64)
-	return w, v, true
+	return tableCount{Words: w, Vectors: v}, true
 }
 
 func (r *Registry) countRolledUp(ctx context.Context, a string) *bool {
@@ -585,6 +656,8 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 	r.mu.Lock()
 	was, hadWas := r.knownLocked()[a]
 	r.mu.Unlock()
+	// words and gvec: a sampled folder has the Studio's own table.
+	words, gvec := false, false
 	if exists(filepath.Join(a, "db.db")) {
 		caps.Index = true
 		if r.gufiInstalled() {
@@ -599,22 +672,26 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					}
 					continue
 				}
-				if wordsRe.MatchString(out) {
-					caps.FullText = true
-				}
-				if !caps.FullText || !caps.ExtVectors {
-					text, vecs := r.externalTables(ctx, db)
-					caps.FullText = caps.FullText || text
+				words = words || wordsRe.MatchString(out)
+				gvec = gvec || gvecRe.MatchString(out)
+				if !caps.ExtText || !caps.ExtVectors || !caps.ExtLegacy {
+					text, legacy, vecs := r.externalTables(ctx, db)
+					caps.ExtText = caps.ExtText || text
+					caps.ExtLegacy = caps.ExtLegacy || legacy
 					caps.ExtVectors = caps.ExtVectors || vecs
 				}
-				if gvecRe.MatchString(out) {
-					caps.Vectors = true
-				}
-				if caps.FullText && caps.Vectors {
+				caps.FullText = words || caps.ExtText
+				caps.Vectors = gvec
+				if words && gvec {
 					break
 				}
 			}
-			if caps.FullText && caps.Vectors {
+			// Exact from the sample alone only where it found the Studio's
+			// own tables both: text or vectors that were seen only in
+			// external databases are counted over the whole tree, which
+			// says whether any folder has words or gvec (ExtTextOnly,
+			// ExtVectorsOnly).
+			if words && gvec {
 				exactAt = nowISO()
 			} else if !(tried > 0 && failed == tried) {
 				recent := false
@@ -627,6 +704,10 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					caps.FullText = caps.FullText || was.Caps.FullText
 					caps.Vectors = caps.Vectors || was.Caps.Vectors
 					caps.ExtVectors = caps.ExtVectors || was.Caps.ExtVectors
+					caps.ExtText = caps.ExtText || was.Caps.ExtText
+					caps.ExtLegacy = caps.ExtLegacy || was.Caps.ExtLegacy
+					caps.ExtTextOnly = was.Caps.ExtTextOnly && !words && caps.ExtText
+					caps.ExtVectorsOnly = was.Caps.ExtVectorsOnly && !gvec && caps.ExtVectors
 					exactAt = was.ExactAt
 				} else {
 					count = true
@@ -686,7 +767,8 @@ func (r *Registry) countInBackgroundLocked(a string) {
 	r.counting[a] = true
 	gen := r.generation[a]
 	go func() {
-		w, v, ok := r.countTables(context.Background(), a)
+		c, ok := r.countTables(context.Background(), a)
+		w, v := c.Words, c.Vectors
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.counting, a)
@@ -698,8 +780,16 @@ func (r *Registry) countInBackgroundLocked(a string) {
 		if !ok || !has || cur.Stale {
 			return
 		}
-		cur.Caps.FullText = cur.Caps.FullText || w > 0
+		// Text and vectors in external databases below the folders the
+		// sample read.
+		cur.Caps.ExtText = cur.Caps.ExtText || c.ExtText > 0
+		cur.Caps.ExtVectors = cur.Caps.ExtVectors || c.ExtVectors > 0
+		cur.Caps.FullText = cur.Caps.FullText || w > 0 || cur.Caps.ExtText
 		cur.Caps.Vectors = cur.Caps.Vectors || v > 0
+		// No folder has words (gvec) beside text (vectors) in external
+		// databases: they are read from there alone.
+		cur.Caps.ExtTextOnly = cur.Caps.ExtText && w == 0
+		cur.Caps.ExtVectorsOnly = cur.Caps.ExtVectors && v == 0
 		cur.ExactAt = nowISO()
 		r.setKnownLocked(a, cur)
 		r.saveKnownLocked()
@@ -808,7 +898,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		c = Caps{}
 	}
 	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
-		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a)}
+		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
+		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -825,6 +916,7 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	l := Library{ID: d.ID, Label: d.Label, IndexRoot: a, Build: d.Build, Pinned: pinned,
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
 		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
+	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -880,6 +972,15 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.Ext.ExtText() {
 			l.ExtText, l.ExtVectorsOnly = true, d.Ext.ExtVectorsOnly()
 			l.Caps.ExtVectors = l.ExtVectorsOnly
+			l.Caps.ExtText, l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = true, true, l.ExtVectorsOnly
+		} else if f := d.ExtFound; f != nil {
+			// An index there in GUFI's format that the Studio did not write:
+			// what its connection test found.
+			l.Caps.ExtText, l.Caps.ExtVectors, l.Caps.ExtLegacy = f.Text, f.Vectors, f.Legacy
+			l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = f.TextOnly(), f.VectorsOnly()
+			l.Caps.FullText = l.Caps.FullText || f.Text
+			l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+			l.ExtCounting = f.Counting()
 		}
 		// A person's space is theirs to write in, and so are a folder shared
 		// with them for writing and a library they built on one of their
@@ -1410,7 +1511,7 @@ func (r *Registry) Remove(id string) error {
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID)}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
 	}
 	if c := l.CopyOf; c != nil {
 		looking, running := r.copyRunning(l.ID)

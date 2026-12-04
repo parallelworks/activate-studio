@@ -52,6 +52,9 @@ type probe struct {
 	Shell       *bool
 	FullText    *bool
 	Vectors     *bool
+	// ExtFound: GUFI's common external databases there (nil: none found,
+	// or not looked for).
+	ExtFound    *libraries.ExtFound
 	IndexFormat *libraries.FormatRecord
 	OS          *string
 	IndexRoot   *string
@@ -61,6 +64,10 @@ type probe struct {
 	// The check before a build.
 	IndexDir *string
 	Create   []string
+	// Sudo are the folders in Create made with sudo (makefolder.go), and
+	// Choices those offered in place of one typed.
+	Sudo     []string
+	Choices  []choice
 	Model    *string
 	Platform *string
 	// What search by meaning needs there: about how many megabytes the
@@ -85,9 +92,19 @@ func undef[T any](p *T) any {
 }
 
 // testJSON is what the connection test routes answer.
+// What search covers counts GUFI's external databases too: text there
+// is full text, and vectors there are searched by meaning.
 func (p *probe) testJSON() *jsonv.Object {
-	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"directories", undef(p.Directories), "files", undef(p.Files), "shell", undef(p.Shell), "vectors", undef(p.Vectors))
+	vectors := p.Vectors
+	if p.ExtFound != nil && p.ExtFound.Vectors {
+		vectors = ptr(true)
+	}
+	o := jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
+		"directories", undef(p.Directories), "files", undef(p.Files), "shell", undef(p.Shell), "vectors", undef(vectors))
+	if p.FullText != nil {
+		o.Set("fullText", *p.FullText)
+	}
+	return o
 }
 
 // buildJSON is publicBuildProbe.
@@ -97,7 +114,7 @@ func (p *probe) buildJSON() *jsonv.Object {
 		create = append(create, c)
 	}
 	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create)
+		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create, "sudo", strsJSON(p.Sudo), "choices", choicesJSON(p.Choices))
 }
 
 func (p *probe) firstFailed() *step {
@@ -148,6 +165,23 @@ func (m *Module) runner(ctx context.Context, h probeHost) runFn {
 // onlyGufiQuery is what the ssh step says on a host whose login runs only
 // gufi_query.
 const onlyGufiQuery = "This host runs only gufi_query: connect existing indexes read only; building an index there is not available."
+
+// queryOnlyHere is what a request that needs a shell says on a host whose
+// login runs only gufi_query.
+func queryOnlyHere(dest string) string {
+	return fmt.Sprintf("%s runs only gufi_query for your login, so the Studio connects existing GUFI indexes there, read only.", dest)
+}
+
+// noTildeThere is why ~ cannot be used on a host whose login runs only
+// gufi_query: no shell resolves it.
+func noTildeThere(dest string) string {
+	return fmt.Sprintf("%s runs only gufi_query, so ~ cannot be read there. Type the absolute path of the index.", dest)
+}
+
+// notAnIndexThere is a folder there that is not the top of a GUFI index.
+func notAnIndexThere(folder, dest string) string {
+	return fmt.Sprintf("%s is not the top of a GUFI index. %s runs only gufi_query, so it can only connect an existing GUFI index: give the top folder of the index tree, the one that holds db.db.", folder, dest)
+}
 
 var tildeRe = regexp.MustCompile(`^~(/|$)`)
 
@@ -204,8 +238,11 @@ func lastOrExit(stderr string, code int) string {
 // connectStep is the first step of a build check: the session reaches the
 // host. Nil when it failed, or when the login runs only gufi_query.
 func (m *Module) connectStep(h probeHost, run runFn, steps *[]step) *connected {
-	// A test finds out afresh whether the login runs a shell.
-	m.Pool.SetDirect(h.Site, h.Key, false)
+	// A login found to run only gufi_query is not asked for a shell again.
+	if m.Pool.IsDirect(h.Site, h.Key) {
+		*steps = append(*steps, step{Name: "ssh", Detail: onlyGufiQuery})
+		return nil
+	}
 	r := run([]string{"sh", "-c", hello}, 45*time.Second)
 	if r.Code != 0 {
 		detail := onlyGufiQuery
@@ -360,10 +397,21 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 var didNotFinish = regexp.MustCompile(`did not finish`)
 
+// countFor and extFor are how long the connection test waits for each walk
+// of the whole index. A walk that runs longer leaves a sample of the top
+// sampleLevels levels, taken within sampleFor, and the whole index is
+// counted in the background (countLater), each walk for up to bgCountFor.
+var (
+	countFor, extFor = 60 * time.Second, 60 * time.Second
+	sampleLevels     = 2
+	sampleFor        = 10 * time.Second
+	bgCountFor       = 12 * time.Hour
+)
+
 // countIndex is the index's directories and files in one aggregate
 // gufi_query, and the directories with the Studio's vector table; a GUFI
 // that cannot answer that is asked for the counts alone.
-func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) indexCount {
+func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, wait time.Duration) indexCount {
 	threads := strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key))
 	walk := func(vectors bool) remote.Result {
 		v, sel, sum := "", "", ""
@@ -374,7 +422,7 @@ func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, in
 			"-I", "CREATE TABLE t (d INT64, f INT64" + v + ");", "-K", "CREATE TABLE agg (d INT64, f INT64" + v + ");",
 			"-E", "INSERT INTO t SELECT count(*), sum(totfiles)" + sel + " FROM vrsummary;",
 			"-J", "INSERT INTO agg SELECT * FROM t;",
-			"-G", "SELECT sum(d), sum(f)" + sum + " FROM agg;", indexRoot}, 60*time.Second)
+			"-G", "SELECT sum(d), sum(f)" + sum + " FROM agg;", indexRoot}, wait)
 	}
 	c := walk(true)
 	vals := parseSums(c.Stdout)
@@ -398,17 +446,132 @@ func (m *Module) countIndex(ctx context.Context, h probeHost, run runFn, bin, in
 	return indexCount{Slow: didNotFinish.MatchString(c.Stderr), Error: lastOrExit(c.Stderr, c.Code)}
 }
 
+// extCount is one walk's count of the folders whose external databases
+// (those a search attaches, gufi.ExternalPattern) hold text and vectors in
+// GUFI's common schema, and of the folders with the Studio's own words and
+// gvec tables. OK is false where the walk gave no answer: Slow when it ran
+// past its limit, else where gufi_query there cannot say (a GUFI before
+// --external-copy).
+type extCount struct {
+	F        libraries.ExtFound
+	OK, Slow bool
+}
+
+// found is the count as a library keeps it: nil where no folder has text
+// or vectors in external databases.
+func (c extCount) found() *libraries.ExtFound {
+	if !c.OK || (!c.F.Text && !c.F.Vectors) {
+		return nil
+	}
+	f := c.F
+	return &f
+}
+
+// extWalk is that count over the whole index (maxLevel < 0), or over its
+// top levels.
+func (m *Module) extWalk(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, maxLevel int, wait time.Duration) extCount {
+	pat := search.ExternalPattern()
+	if pat == nil {
+		return extCount{}
+	}
+	has := func(db, names string) string {
+		return "(SELECT count(*) FROM " + db + ".sqlite_master WHERE name IN (" + names + "))"
+	}
+	args := []string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1"}
+	if maxLevel >= 0 {
+		args = append(args, "--max-level", strconv.Itoa(maxLevel))
+	}
+	r := run(append(args,
+		"-I", "CREATE TABLE x (b INT64, l INT64, v INT64); CREATE TABLE t (b INT64, l INT64, v INT64, w INT64, g INT64);",
+		"-K", "CREATE TABLE agg (b INT64, l INT64, v INT64, w INT64, g INT64);",
+		"--external-copy", *pat, "INSERT INTO x SELECT "+has("extdb", "'ext_bm25', 'ext_bm25_by_file'")+", "+has("extdb", "'ext_bm25_by_file'")+", "+has("extdb", "'ext_vectors'")+";",
+		"-E", "INSERT INTO t SELECT (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE l > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0, "+
+			has("tree", "'words'")+", "+has("tree", "'gvec'")+"; DELETE FROM x;",
+		"-J", "INSERT INTO agg SELECT * FROM t;",
+		"-G", "SELECT sum(b), sum(l), sum(v), sum(w), sum(g) FROM agg;", indexRoot), wait)
+	vals := parseSums(r.Stdout)
+	b, l, v, w, g := at(vals, 0), at(vals, 1), at(vals, 2), at(vals, 3), at(vals, 4)
+	if !finite(b) || !finite(l) || !finite(v) || !finite(w) || !finite(g) {
+		return extCount{Slow: didNotFinish.MatchString(r.Stderr)}
+	}
+	return extCount{OK: true, F: libraries.ExtFound{Text: b > 0, Legacy: l > 0, Vectors: v > 0, Words: int64(w), Gvec: int64(g)}}
+}
+
+// contents is what an index holds, as the connection test finds it.
+type contents struct {
+	indexCount
+	Ext      *libraries.ExtFound
+	FullText *bool
+	Format   *libraries.FormatRecord
+	// Pending: a walk of the whole index ran past its limit, so Ext is from
+	// its top levels (Partial, never nil) and the rest is counted in the
+	// background (countLater).
+	Pending bool
+}
+
+// readIndex counts an index there and finds what it holds, each walk of the
+// whole index given up to count and ext. One that runs longer leaves what
+// the top levels show, marked Partial, so text found in external
+// databases is searched at once, and the index is never taken to have no
+// text while the rest is counted.
+func (m *Module) readIndex(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, count, ext time.Duration) contents {
+	c := contents{indexCount: m.countIndex(ctx, h, run, bin, indexRoot, count)}
+	switch {
+	case c.Directories != nil:
+		e := m.extWalk(ctx, h, run, bin, indexRoot, -1, ext)
+		switch {
+		case e.OK:
+			c.Ext = e.found()
+			ft := e.F.Text || e.F.Words > 0
+			c.FullText = &ft
+		case e.Slow:
+			c.Pending = true
+		default:
+			ft := m.hasWords(ctx, h, run, bin, indexRoot, 30*time.Second)
+			c.FullText = &ft
+		}
+	case c.Slow:
+		c.Pending = true
+	default:
+		return c
+	}
+	if c.Pending {
+		f := libraries.ExtFound{Partial: true}
+		if s := m.extWalk(ctx, h, run, bin, indexRoot, sampleLevels, sampleFor); s.OK {
+			f = s.F
+			f.Partial = true
+		} else if m.hasWords(ctx, h, run, bin, indexRoot, sampleFor) {
+			f.Words = 1
+		}
+		c.Ext = &f
+		ft := f.Text || f.Words > 0
+		c.FullText = &ft
+		if c.Vectors == nil && f.Gvec > 0 {
+			c.Vectors = ptr(true)
+		}
+	}
+	c.Format = m.remoteFormat(ctx, h, run, bin, indexRoot, !c.Pending)
+	return c
+}
+
 // indexDetail is what the connection test says of an index: its counts,
 // and what search covers there.
-func indexDetail(directories float64, files *float64, fullText, vectors *bool) string {
+func indexDetail(directories float64, files *float64, fullText, vectors *bool, ext *libraries.ExtFound) string {
 	counts := "A GUFI index of " + localeNumber(directories) + " directories"
 	if files != nil {
 		counts += " and " + localeNumber(*files) + " files"
 	}
 	ft := fullText != nil && *fullText
 	words := ""
-	if ft {
+	switch {
+	case ext.TextOnly():
+		words = ", with its text in GUFI's external databases, so search covers the words in its files"
+	case ft:
 		words = ", with full-text tables, so search covers the words in its files"
+	}
+	if ext != nil && ext.Vectors {
+		v := true
+		vectors = &v
 	}
 	meaning := ""
 	switch {
@@ -422,22 +585,72 @@ func indexDetail(directories float64, files *float64, fullText, vectors *bool) s
 	return counts + words + meaning + "."
 }
 
-// hasWords is whether an index carries the Studio's full-text tables.
-func (m *Module) hasWords(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) bool {
-	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "--max-level", "2",
-		"-E", "SELECT 1 FROM words LIMIT 1;", indexRoot}, 30*time.Second)
+// pendingDetail is what the connection test says of an index whose walk
+// ran long: its counts where they are in, else head; what its top levels
+// hold; and that the count goes on.
+func pendingDetail(head string, c contents) string {
+	f := c.Ext
+	out := head
+	if c.Directories != nil {
+		out = strings.TrimSuffix(indexDetail(*c.Directories, c.Files, nil, nil, nil), ".") + "."
+	}
+	top := "In its top " + levelsWord() + " levels, "
+	vectors := f.Vectors || f.Gvec > 0 || (c.Vectors != nil && *c.Vectors)
+	with := ""
+	if vectors {
+		with = ", with vectors"
+	}
+	switch {
+	case f.Text && f.Words > 0:
+		out += " " + top + "its text is in GUFI's external databases and in full-text tables" + with + ", so search covers the words in its files now."
+	case f.Text:
+		out += " " + top + "its text is in GUFI's external databases" + with + ", so search covers the words in its files now."
+	case f.Words > 0:
+		out += " " + top + "it has full-text tables" + with + ", so search covers the words in its files now."
+	case vectors:
+		out += " " + top + "it has vectors and no text."
+	default:
+		out += " Its top " + levelsWord() + " levels hold no text or vectors."
+	}
+	what := "Counting its directories"
+	if c.Directories != nil {
+		what = "Looking through the whole index for text"
+	}
+	return out + " " + what + " took over a minute, so it goes on in the background once the library is added. Until it is done, search reads GUFI's external databases in every folder and the Studio's own tables wherever a folder has them."
+}
+
+// levelsWord is how many levels a sample reads: the index folder and
+// sampleLevels below it.
+func levelsWord() string {
+	words := []string{"one", "two", "three", "four", "five"}
+	if n := sampleLevels + 1; n >= 1 && n <= len(words) {
+		return words[n-1]
+	}
+	return strconv.Itoa(sampleLevels + 1)
+}
+
+// stillCounting is the warning an index step carries while the count goes
+// on.
+const stillCounting = "Still counting"
+
+// hasWords is whether an index carries the Studio's full-text tables in its
+// top levels.
+func (m *Module) hasWords(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, wait time.Duration) bool {
+	r := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "--max-level", strconv.Itoa(sampleLevels),
+		"-E", "SELECT 1 FROM words LIMIT 1;", indexRoot}, wait)
 	return jsTrim(r.Stdout) != ""
 }
 
 // remoteFormat is which GUFI wrote an index there; nil where gufi_query
-// could not say.
-func (m *Module) remoteFormat(ctx context.Context, h probeHost, run runFn, bin, indexRoot string) *libraries.FormatRecord {
+// could not say. Whether an index in an older format is rolled up takes a
+// walk of the whole index, left out unless whole.
+func (m *Module) remoteFormat(ctx context.Context, h probeHost, run runFn, bin, indexRoot string, whole bool) *libraries.FormatRecord {
 	r := run([]string{libraries.GufiTool(bin, ""), "-n", "1", "-d", "|", "--min-level", "0", "--max-level", "0", "-E", libraries.SummaryColumnsSQL, indexRoot}, 30*time.Second)
 	format := libraries.FormatOfColumns(lastLine(r.Stdout))
 	if format == "" {
 		return nil
 	}
-	if format != "older" {
+	if format != "older" || !whole {
 		return &libraries.FormatRecord{Format: format}
 	}
 	c := run([]string{libraries.GufiTool(bin, ""), "-n", strconv.Itoa(m.Pool.Threads(ctx, h.Site, h.Key)), "-d", "|", "-a", "1",
@@ -496,28 +709,27 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 		p.GufiVersion = &version
 	}
 	if hasTilde(spec.IndexRoot) {
-		add(step{Name: "index", Detail: fmt.Sprintf("The login on %s runs no shell, so ~ cannot be resolved there: give the index directory as an absolute path.", dest)})
+		add(step{Name: "index", Detail: noTildeThere(dest)})
 		return done()
 	}
 	indexRoot := spec.IndexRoot
-	n := m.countIndex(ctx, h, run, bin, indexRoot)
+	n := m.readIndex(ctx, h, run, bin, indexRoot, countFor, extFor)
 	switch {
+	case n.Pending:
+		p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
+		add(step{Name: "index", OK: true, Warn: true, Short: stillCounting, Detail: pendingDetail(fmt.Sprintf("gufi_query reads %s.", indexRoot), n)})
 	case n.Directories != nil:
-		ft := m.hasWords(ctx, h, run, bin, indexRoot)
-		p.FullText = &ft
-		p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
-		add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, n.Files, p.FullText, n.Vectors)})
-	case n.Slow:
-		add(step{Name: "index", OK: true, Detail: fmt.Sprintf("gufi_query reads %s; counting its directories took over a minute, so the count is left out.", indexRoot)})
+		p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
+		add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, n.Files, p.FullText, n.Vectors, p.ExtFound)})
 	default:
 		var detail string
 		switch {
-		case notDirRe.MatchString(n.Error):
-			detail = fmt.Sprintf("%s is not a directory on %s.", indexRoot, dest)
 		case deniedRe.MatchString(n.Error):
 			detail = fmt.Sprintf("The login on %s cannot read %s.", dest, indexRoot)
-		case noDatabaseRe.MatchString(n.Error):
-			detail = fmt.Sprintf("%s has no db.db the login can read, so it is not the top of a GUFI index. Give the directory gufi_dir2index created, the one holding db.db.", indexRoot)
+		case notDirRe.MatchString(n.Error), noDatabaseRe.MatchString(n.Error), n.Error == "exit 0":
+			// gufi_query reads nothing, and says nothing, in a folder
+			// without a db.db.
+			detail = notAnIndexThere(indexRoot, dest)
 		default:
 			detail = fmt.Sprintf("gufi_query could not read the index in %s: %s.", indexRoot, n.Error)
 		}
@@ -549,10 +761,15 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 
 	// The session first, which needs a shell there. A login that refuses it
 	// is marked to run only gufi_query, not failed: the test goes on with
-	// gufi_query --version as its own call.
-	m.Pool.SetDirect(h.Site, h.Key, false)
-	hi := run([]string{"sh", "-c", hello}, 45*time.Second)
-	if hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key) {
+	// gufi_query --version as its own call. A login marked so already (the
+	// mark is kept, Pool.SetDirect) is sent nothing but gufi_query.
+	var hi remote.Result
+	direct := m.Pool.IsDirect(h.Site, h.Key)
+	if !direct {
+		hi = run([]string{"sh", "-c", hello}, 45*time.Second)
+		direct = hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key)
+	}
+	if direct {
 		given := ""
 		if spec.GufiBin != nil && strings.HasPrefix(*spec.GufiBin, "/") {
 			given = *spec.GufiBin
@@ -585,17 +802,14 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 		if version == "" {
 			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s has a db.db; its directories are counted once gufi_query runs.", indexRoot)})
 		} else {
-			n := m.countIndex(ctx, h, run, bin, indexRoot)
+			n := m.readIndex(ctx, h, run, bin, indexRoot, countFor, extFor)
+			p.Directories, p.Files, p.Vectors = n.Directories, n.Files, n.Vectors
+			p.ExtFound, p.FullText, p.IndexFormat = n.Ext, n.FullText, n.Format
 			switch {
+			case n.Pending:
+				add(step{Name: "index", OK: true, Warn: true, Short: stillCounting, Detail: pendingDetail(fmt.Sprintf("%s has a db.db.", indexRoot), n)})
 			case n.Directories != nil:
-				p.Directories, p.Files = n.Directories, n.Files
-				ft := m.hasWords(ctx, h, run, bin, indexRoot)
-				p.FullText = &ft
-				p.IndexFormat = m.remoteFormat(ctx, h, run, bin, indexRoot)
-				p.Vectors = n.Vectors
-				add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, p.Files, p.FullText, p.Vectors)})
-			case n.Slow:
-				add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s has a db.db; counting its directories took over a minute, so the count is left out.", indexRoot)})
+				add(step{Name: "index", OK: true, Detail: indexDetail(*n.Directories, p.Files, p.FullText, p.Vectors, p.ExtFound)})
 			default:
 				add(step{Name: "index", Detail: fmt.Sprintf("gufi_query could not read the index in %s: %s.", indexRoot, n.Error)})
 			}
@@ -674,6 +888,9 @@ func sshAdvice(message, dest string, port int) string {
 		return fmt.Sprintf("%s did not answer. Check the address, and that this machine can reach it (a VPN, for example).", dest)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", dest)
+	case strings.Contains(said, "runs only gufi_query"):
+		// The session worked; the login allows nothing else.
+		return queryOnlyHere(dest)
 	}
 	return "The ssh connection failed: " + said
 }
@@ -701,6 +918,8 @@ func pwAdvice(message, cluster string) string {
 		return fmt.Sprintf("%s did not answer. Check that it is running.", cluster)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", cluster)
+	case strings.Contains(said, "runs only gufi_query"):
+		return queryOnlyHere(cluster)
 	}
 	return fmt.Sprintf("pw ssh to %s failed: %s", cluster, said)
 }

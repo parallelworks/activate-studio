@@ -97,6 +97,44 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if !isRemote && len(printed) == 1 {
 		dirs, listed = e.walkList(printed[0], stages)
 	}
+	// A GUFI before 0.8.1 has no --internal-copy: a guarded walk reads the
+	// Studio's tables in -E there, where a folder without them fails that
+	// statement alone (gufitrace counts it as expected).
+	if lim.Guard {
+		out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+		var uo *errUnknownOption
+		if !errors.As(err, &uo) {
+			if err != nil {
+				return nil, err
+			}
+			return gufi.WalkRows(out, printed, roots), nil
+		}
+		lim.Guard = false
+		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
+		dirs, listed = nil, false
+		if !isRemote && len(printed) == 1 {
+			dirs, listed = e.walkList(printed[0], stages)
+		}
+	}
+	out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+	var uo *errUnknownOption
+	if errors.As(err, &uo) {
+		out, err = e.walkOnce(ctx, stages, roots, printed, isRemote, false, dirs, listed)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gufi.WalkRows(out, printed, roots), nil
+}
+
+// walkOnce runs a walk's stages; current false is for a GUFI before
+// --external-copy and --no-print-sql-on-err. A listed walk visits only the
+// folders in dirs, read from stdin (walkList).
+func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, isRemote, current bool, dirs []string, list bool) (string, error) {
+	threads := localThreads()
+	if !isRemote && !list {
+		threads = walkThreads(printed)
+	}
 	exec := func(current, list bool) (string, error) {
 		s := stages
 		if !current {
@@ -104,20 +142,17 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 				s = append(append([]string{}, s[:i]...), s[i+3:]...)
 			}
 		}
-		threads := localThreads()
+		t := threads
 		var stdin []byte
 		args := []string{"-d", Delim}
-		switch {
-		case list:
+		if list {
 			s = gufi.Ungated(s)
-			threads = listThreads(len(dirs))
+			t = listThreads(len(dirs))
 			var la []string
 			la, stdin = listArgs(dirs)
 			args = append(args, la...)
-		case !isRemote:
-			threads = walkThreads(printed)
 		}
-		args = append([]string{"-n", strconv.Itoa(threads)}, args...)
+		args = append([]string{"-n", strconv.Itoa(t)}, args...)
 		if current {
 			args = append(args, "--no-print-sql-on-err")
 		}
@@ -127,18 +162,12 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		}
 		return e.runLocalIn(ctx, append(args, printed...), stdin, 60*time.Second)
 	}
-	out, err := exec(true, listed)
+	out, err := exec(current, list)
 	var uo *errUnknownOption
-	if listed && errors.As(err, &uo) {
-		out, err = exec(true, false)
+	if list && errors.As(err, &uo) {
+		out, err = exec(current, false)
 	}
-	if errors.As(err, &uo) {
-		out, err = exec(false, false)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return out, err
 }
 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of

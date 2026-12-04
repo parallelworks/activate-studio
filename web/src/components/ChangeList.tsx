@@ -14,8 +14,10 @@ export function dayText(d: string | null): string {
   return formatDateTime(m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : d, 'date')
 }
 
-/** One change: its title, which opens its description. */
+/** One change: its title, which opens its description and links its pull
+ *  requests. */
 function Entry({ entry }: { entry: ChangeEntry }) {
+  const prs = entry.prs?.length ? entry.prs : entry.pr != null ? [entry.pr] : []
   return (
     <li>
       <Disclosure className="changes-entry" summaryClassName="changes-entry-title" panelClassName="changes-entry-body"
@@ -23,9 +25,15 @@ function Entry({ entry }: { entry: ChangeEntry }) {
         {entry.body
           ? <div className="md-body changes-md"><Streamdown>{entry.body}</Streamdown></div>
           : <p className="muted">No description.</p>}
-        {entry.pr != null && (
+        {prs.length > 0 && (
           <p className="changes-pr">
-            <a href={`${REPO_URL}/pull/${entry.pr}`} target="_blank" rel="noopener noreferrer">Pull request #{entry.pr}</a>
+            {prs.length === 1 ? 'Pull request ' : 'Pull requests '}
+            {prs.map((n, i) => (
+              <span key={n}>
+                {i > 0 && ', '}
+                <a href={`${REPO_URL}/pull/${n}`} aria-label={`Pull request #${n}`} target="_blank" rel="noopener noreferrer">#{n}</a>
+              </span>
+            ))}
           </p>
         )}
       </Disclosure>

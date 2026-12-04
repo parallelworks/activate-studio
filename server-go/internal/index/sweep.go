@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,8 +21,25 @@ import (
 
 // ---- the background sync ----
 
+// pruneStarted, where a test sets it, runs as a sweep's prune of the
+// whole caches starts.
+var pruneStarted func()
+
+// pruneAllEvery is how often a sync prunes the whole caches and not just
+// its folders': for temporary files an hour old, and previews of files no
+// sync covers (a folder left out of the index).
+const pruneAllEvery = time.Hour
+
+// pruneCaches prunes the extract, preview and model caches of the folder
+// rel, and of every folder below it where deep.
+func (ix *Indexer) pruneCaches(rel string, deep bool) {
+	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep)
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+}
+
 // pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind string) {
+func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
 		entries, err := os.ReadDir(dir)
@@ -35,7 +53,9 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 				childRel = rel + "/" + e.Name()
 			}
 			if e.IsDir() {
-				walk(abs, childRel)
+				if deep {
+					walk(abs, childRel)
+				}
 				continue
 			}
 			keep := false
@@ -64,12 +84,12 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 			}
 		}
 	}
-	walk(cacheRoot, "")
+	walk(filepath.Join(cacheRoot, rel), rel)
 }
 
 // scanKbDirs is each folder's latest change, and the folders denied.
 func (ix *Indexer) scanKbDirs() Scan {
-	s := ScanLatest(ix.P.KBRoot, ExcludeDirs, nil)
+	s := ScanLatest(ix.P.KBRoot, ix.SkipDirs())
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -167,8 +187,9 @@ func (ix *Indexer) loadSweepState() sweepState {
 	return s
 }
 
-// sweepSnapshot is each folder's latest change, keyed as the sync records them.
-func (ix *Indexer) sweepSnapshot() sweepState {
+// sweepSnapshot is each folder's latest change, keyed as the sync records
+// them, and the scan it came from.
+func (ix *Indexer) sweepSnapshot() (sweepState, Scan) {
 	scan := ix.scanKbDirs()
 	s := sweepState{m: map[string]float64{}}
 	for _, rel := range scan.Order {
@@ -178,15 +199,18 @@ func (ix *Indexer) sweepSnapshot() sweepState {
 		}
 		s.set(k, float64(scan.Latest[rel]))
 	}
-	return s
+	return s, scan
 }
 
-func (ix *Indexer) saveSweepState(s sweepState) error {
+func (ix *Indexer) saveSweepState(s sweepState, scan Scan) error {
 	if err := os.MkdirAll(ix.P.IndexBase, 0o755); err != nil {
 		return err
 	}
 	b, _ := s.MarshalJSON()
-	return os.WriteFile(ix.P.SweepState, b, 0o644)
+	if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+		return err
+	}
+	return LoadCtimes(ix.P.SweepState).Save(scan, nil)
 }
 
 // pendingDepthChange is the depth change the next sync applies; nil when
@@ -225,7 +249,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 	c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
 	c.phase("names").skip("unchanged")
 	if ch.Text {
-		if err := c.documents(scope{}); err != nil {
+		if err := c.documents(scope{}, nil); err != nil {
 			return nil, err
 		}
 		if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: ix.P.GufiIndex, cache: ix.P.ExtractCache}); err != nil {
@@ -236,7 +260,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		c.phase("text").skip("unchanged")
 	}
 	if ch.Meaning {
-		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}); err != nil {
+		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}, nil); err != nil {
 			return nil, err
 		}
 	} else {
@@ -319,6 +343,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}()
 	state := ix.loadSweepState()
+	ctimes := LoadCtimes(ix.P.SweepState)
 	scan := ix.scanKbDirs()
 	rootChanged := false
 	var changed []string
@@ -327,7 +352,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if k == "" {
 			k = "."
 		}
-		if state.m[k] < float64(scan.Latest[rel]) {
+		if state.m[k] < float64(scan.Latest[rel]) || ctimes.Moved(scan, rel) {
 			if rel == "" {
 				rootChanged = true
 			} else {
@@ -345,24 +370,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	sort.Strings(changed)
-	var roots []string
-	for _, rel := range changed {
-		covered := false
-		for _, o := range changed {
-			if o != rel && strings.HasPrefix(rel, o+"/") {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			roots = append(roots, rel)
-		}
+	synced := slices.Clone(changed)
+	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) }), scan)
+	changed = changed[:0]
+	for _, st := range steps {
+		changed = append(changed, st.Covers...)
 	}
-	changed = roots
 	depth := ix.pendingDepthChange(ix.Settings.Get("kb"))
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
+		if !ctimes.Recorded() {
+			ctimes.Save(scan, nil)
+		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
 		ix.mu.Unlock()
@@ -377,18 +397,57 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	} else if depth != nil {
 		label = "Applying the new index depth: " + depth.Label
 	}
-	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) error {
+	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
 		}
-		ix.pruneCache(ix.P.ExtractCache, ".txt")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json")
+		// A file removed changes its folder, so the caches of the folders
+		// changed and gone hold every entry of a file gone. The whole
+		// caches are pruned hourly beside the folders, which never write
+		// what a prune removes: entries whose file is gone, and temporary
+		// files an hour old. The job ends once they are pruned.
+		if rootChanged {
+			ix.pruneCaches("", false)
+		}
+		for _, rel := range append(synced, removed...) {
+			ix.pruneCaches(rel, false)
+		}
+		pruned := make(chan error, 1)
+		ix.mu.Lock()
+		all := time.Since(ix.prunedAll) >= pruneAllEvery
+		if all {
+			ix.prunedAll = time.Now()
+		}
+		ix.mu.Unlock()
+		if !all {
+			pruned <- nil
+		} else {
+			go func() {
+				pruned <- safeErr(func() error {
+					if pruneStarted != nil {
+						pruneStarted()
+					}
+					ix.pruneCaches("", true)
+					return nil
+				})
+			}()
+		}
+		defer func() {
+			if perr := <-pruned; err == nil {
+				err = perr
+			}
+		}()
 		var todo []string
 		if rootChanged {
 			todo = append(todo, "")
 		}
-		todo = append(todo, changed...)
+		alone := map[string]bool{}
+		covers := map[string][]string{}
+		for _, st := range steps {
+			todo = append(todo, st.Rel)
+			alone[st.Rel] = st.Alone
+			covers[st.Rel] = st.Covers
+		}
 		c.with(func(j *IndexJob) {
 			if j.Progress != nil {
 				j.Progress.Total = len(todo)
@@ -412,12 +471,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 				log("sweep: re-indexing " + rel)
 			}
 			var err error
-			if rel != "" {
-				if err = c.indexSubtree(rel); err == nil {
-					indexed = append(indexed, rel)
+			switch {
+			case rel == "":
+				if err = c.indexRootFiles(); err == nil {
+					rootIndexed = true
 				}
-			} else if err = c.indexRootFiles(); err == nil {
-				rootIndexed = true
+			case alone[rel]:
+				if err = c.indexAlone(rel); err == nil {
+					indexed = append(indexed, covers[rel]...)
+				}
+			default:
+				if err = c.indexSubtree(rel); err == nil {
+					indexed = append(indexed, covers[rel]...)
+				}
 			}
 			if err != nil {
 				if errors.Is(err, ErrCancelled) || c.aborted() {
@@ -452,17 +518,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					failed[rel] = true
 				}
 			}
+			keepOld := func(rel string) bool {
+				if rel == "" {
+					return rootChanged && !rootIndexed
+				}
+				return failed[rel]
+			}
 			next := sweepState{m: map[string]float64{}}
 			for _, rel := range scan.Order {
 				key := rel
 				if key == "" {
 					key = "."
 				}
-				keepOld := failed[rel]
-				if key == "." {
-					keepOld = rootChanged && !rootIndexed
-				}
-				if keepOld {
+				if keepOld(rel) {
 					if v, ok := state.m[key]; ok {
 						next.set(key, v)
 					}
@@ -472,6 +540,9 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			}
 			b, _ := next.MarshalJSON()
 			if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+				return err
+			}
+			if err := ctimes.Save(scan, keepOld); err != nil {
 				return err
 			}
 		}
@@ -531,6 +602,149 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		indexed = []string{}
 	}
 	return indexed
+}
+
+// SyncStep is one folder a sync indexes again: Alone, its own files only;
+// otherwise it and every folder in it. Covers are the changed folders it
+// brings up to date (MergeSyncSteps); nil means Rel alone.
+type SyncStep struct {
+	Rel    string
+	Alone  bool
+	Covers []string
+}
+
+// What a sync's jobs cost, in thousandths of a one-folder job's fixed cost
+// (its child processes, staging tree and swap, ~0.2 s): a job over a
+// subtree pays it once, and each folder and file in it a little. A file is
+// costed as a long PDF (~8 ms here), so a job takes in unchanged folders
+// only where that clearly pays. Whole numbers, so Go and dirScan.ts agree.
+const (
+	syncJobCost    = 1000
+	syncFolderCost = 50
+	syncFileCost   = 40
+)
+
+// MergeSyncSteps makes one job of a subtree whose steps one by one cost
+// more than a job over all of it, as when an untar or a checkout changed
+// every folder in it; a lone change stays a step of its own. The costs are
+// rough, so a merge must save more than a job. Either way the same folders
+// end up indexed from the same files. Never at the top, nor over a folder
+// the scan could not read, which a job over it would drop.
+func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
+	out := make([]SyncStep, 0, len(steps))
+	if len(steps) < 2 {
+		for _, st := range steps {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+		}
+		return out
+	}
+	n := len(scan.Order)
+	at := make(map[string]int, n)
+	parent := make([]int, n)
+	for i, rel := range scan.Order {
+		at[rel] = i
+		parent[i] = -1
+		if rel != "" {
+			p := ""
+			if j := strings.LastIndexByte(rel, '/'); j >= 0 {
+				p = rel[:j]
+			}
+			if pi, ok := at[p]; ok {
+				parent[i] = pi
+			}
+		}
+	}
+	stepAt := make(map[int]int, len(steps))
+	for k, st := range steps {
+		if i, ok := at[st.Rel]; ok {
+			stepAt[i] = k
+		}
+	}
+	keep := make([]bool, n)
+	for _, d := range scan.Denied {
+		for p := d; p != ""; {
+			j := strings.LastIndexByte(p, '/')
+			if j < 0 {
+				p = ""
+			} else {
+				p = p[:j]
+			}
+			if i, ok := at[p]; ok {
+				keep[i] = true
+			}
+		}
+	}
+	whole := make([]int64, n) // a job over the subtree, less its fixed cost
+	split := make([]int64, n) // the cheapest jobs for the steps in it
+	has := make([]bool, n)
+	merge := make([]bool, n)
+	for i := n - 1; i >= 0; i-- {
+		own := syncFolderCost + syncFileCost*int64(scan.Files[scan.Order[i]])
+		whole[i] += own
+		if k, ok := stepAt[i]; ok {
+			has[i] = true
+			if steps[k].Alone {
+				split[i] += syncJobCost + own
+			} else {
+				split[i] = syncJobCost + whole[i]
+			}
+		}
+		if has[i] && scan.Order[i] != "" && !keep[i] && 2*syncJobCost+whole[i] < split[i] {
+			merge[i], split[i] = true, syncJobCost+whole[i]
+		}
+		if p := parent[i]; p >= 0 {
+			whole[p] += whole[i]
+			split[p] += split[i]
+			has[p] = has[p] || has[i]
+		}
+	}
+	top := make([]int, n) // the outermost merged folder over each, or -1
+	for i := range n {
+		top[i] = -1
+		if p := parent[i]; p >= 0 && top[p] >= 0 {
+			top[i] = top[p]
+		} else if merge[i] {
+			top[i] = i
+		}
+	}
+	job := map[int]int{}
+	for _, st := range steps {
+		i, ok := at[st.Rel]
+		if !ok || top[i] < 0 {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+			continue
+		}
+		m, seen := job[top[i]]
+		if !seen {
+			m = len(out)
+			job[top[i]] = m
+			out = append(out, SyncStep{Rel: scan.Order[top[i]]})
+		}
+		out[m].Covers = append(out[m].Covers, st.Rel)
+	}
+	return out
+}
+
+// SyncSteps is what a sync indexes again, from the folders whose own files
+// changed, sorted. A folder that has an index is indexed alone, since the
+// folders in it keep theirs and are listed themselves when they changed; a
+// folder with no index yet is indexed with everything in it.
+func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
+	var steps []SyncStep
+	var whole []string
+	for _, rel := range changed {
+		if slices.ContainsFunc(whole, func(w string) bool { return strings.HasPrefix(rel, w+"/") }) {
+			continue
+		}
+		alone := hasIndex(rel)
+		if !alone {
+			whole = append(whole, rel)
+		}
+		steps = append(steps, SyncStep{Rel: rel, Alone: alone})
+	}
+	return steps
 }
 
 // Start is startSweepTimer, run where this process holds the index lock:

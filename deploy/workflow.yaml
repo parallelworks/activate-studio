@@ -315,7 +315,7 @@ permissions:
             type: string
             default: ''
             optional: true
-            tooltip: Where the search index, settings, and credential store live. Empty keeps them in <workdir>/data/index; set an absolute path (e.g. a /shared location) to survive work-directory rebuilds.
+            tooltip: Where the search index, settings, and credential store live. Empty keeps them in <workdir>/data/index; set an absolute path (e.g. a /shared location) to survive work-directory rebuilds. On a cloud cluster home is deleted when the cluster is destroyed, so set a folder on storage attached to the cluster to keep them.
           starter_dirs:
             label: Starter Directories
             type: string
@@ -539,6 +539,15 @@ jobs:
           if [ -n "${{ inputs.kb_settings.index_base }}" ]; then
             mkdir -p "${{ inputs.kb_settings.index_base }}"
           fi
+          # Home on a cloud cluster is on the controller's disks: kept when
+          # the cluster is stopped, deleted when it is destroyed.
+          case "${{ inputs.resource_and_execution.resource.provider }}" in
+            aws*|google*|gcp*|azure*|oci*|openstack*)
+              if [ -z "${{ inputs.kb_settings.index_base }}" ]; then
+                echo "NOTE: The Studio keeps its settings, chats and libraries in ${{ inputs.app_settings.workdir }}/data/index, under home on this cloud cluster."
+                echo "NOTE: Home on a cloud cluster is kept when the cluster is stopped and deleted when it is destroyed. To keep them, set Index Directory to a folder on storage attached to the cluster."
+              fi ;;
+          esac
   get_ports:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     outputs:
@@ -874,6 +883,9 @@ jobs:
           else
             echo "export INDEX_BASE=${WORKDIR}/data/index" >> ${SCRIPT}
           fi
+          # The resource's provider ("existing", or a cloud such as aws), so
+          # Settings can say when the index is under home on a cloud cluster.
+          echo "export STUDIO_CLUSTER_PROVIDER='${{ inputs.resource_and_execution.resource.provider }}'" >> ${SCRIPT}
           echo "export APP_NAME='${{ inputs.app_settings.app_name }}'" >> ${SCRIPT}
           if [ -n "${{ inputs.app_settings.banner_text }}" ]; then
             echo "export BANNER_TEXT='${{ inputs.app_settings.banner_text }}'" >> ${SCRIPT}
@@ -1037,6 +1049,7 @@ jobs:
             --env PORT="${PORT}" --env KB_ROOT="${KB_ROOT}" --env DATA_DIR="${INDEX_BASE}" \
             --env INDEX_BASE="${INDEX_BASE}" --env KB_LABEL="${KB_LABEL}" \
             --env APP_NAME="${APP_NAME}" --env INDEX_ON_START="${INDEX_ON_START}" \
+            ${STUDIO_CLUSTER_PROVIDER:+--env STUDIO_CLUSTER_PROVIDER="${STUDIO_CLUSTER_PROVIDER}"} \
             ${KB_STARTER_DIRS:+--env KB_STARTER_DIRS="${KB_STARTER_DIRS}"} \
             ${STUDIO_LIBRARIES:+--env STUDIO_LIBRARIES="${STUDIO_LIBRARIES}"} \
             ${STUDIO_SECTIONS:+--env STUDIO_SECTIONS="${STUDIO_SECTIONS}"} \
@@ -1304,6 +1317,13 @@ jobs:
           KB="$(eval echo '${{ inputs.kb_settings.kb_root }}')"
           IDX="$(eval echo '${{ inputs.kb_settings.index_base }}')"
           [ -n "$IDX" ] || IDX="$WORKDIR/studio-index"
+          case "${{ inputs.resource_and_execution.resource.provider }}" in
+            aws*|google*|gcp*|azure*|oci*|openstack*)
+              if [ -z "${{ inputs.kb_settings.index_base }}" ]; then
+                echo "NOTE: The Studio keeps its settings, chats and libraries in $IDX, under home on this cloud cluster."
+                echo "NOTE: Home on a cloud cluster is kept when the cluster is stopped and deleted when it is destroyed. To keep them, set Index Directory to a folder on storage attached to the cluster."
+              fi ;;
+          esac
           mkdir -p "$RUNDIR" "$KB" "$IDX" "$WORKDIR/containers"
           PW_BIN="$(command -v pw || echo ~/pw/pw)"
           # An empty knowledge base seeds itself from the starter bundle, so

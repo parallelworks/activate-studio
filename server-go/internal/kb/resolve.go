@@ -89,9 +89,14 @@ func (m *Module) allLibs(r *http.Request) ([]Library, error) {
 }
 
 // MainWriter says whether the person in a request may change the main
-// library, and why not (mainlib.Request); nil lets everyone, as on a
+// library's files, and why not (mainlib.Request); nil lets everyone, as on a
 // Studio without sign-in.
 var MainWriter func(r *http.Request) (bool, string)
+
+// MainAdmin says whether the person in a request administers the Studio
+// (mainlib.AdminRequest): how the main library is indexed is theirs to
+// set. nil lets everyone, as on a Studio without sign-in.
+var MainAdmin func(r *http.Request) (bool, string)
 
 // MainAdder says whether the person in a request may add new files and
 // folders to the main library though they may not change it, and why the

@@ -261,16 +261,25 @@ export async function preExtract(opts: PreExtractOptions): Promise<PreExtractSum
   // The native binary is a process per document, so several run at once;
   // the wasm blocks this thread for each, so one at a time.
   const lanes = native ? Math.max(1, Math.min(opts.jobs ?? defaultJobs(), found.length || 1)) : 1
+  const queue = lanes > 1 && found.length > lanes ? await largestFirst(found) : found
   let next = 0
   await Promise.all(Array.from({ length: lanes }, async () => {
-    while (next < found.length) {
-      const item = found[next++]
+    while (next < queue.length) {
+      const item = queue[next++]
       await one(item)
       opts.onProgress?.(++done, found.length)
     }
   }))
   summary.ms = Date.now() - t0
   return summary
+}
+
+/** The biggest first, so a big document met late does not leave the pass
+ *  waiting on one lane while the others sit idle (extract/pass.go's
+ *  handOutOrder). A file's size is a fair guess at its work. */
+async function largestFirst<T extends { abs: string }>(found: T[]): Promise<T[]> {
+  const sizes = await Promise.all(found.map(f => fsp.stat(f.abs).then(s => s.size, () => 0)))
+  return found.map((f, i) => ({ f, size: sizes[i] })).sort((a, b) => b.size - a.size).map(x => x.f)
 }
 
 function defaultJobs(): number {

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -58,6 +59,21 @@ type Sites struct {
 	// viewer of r (app.Providers.SessionsOf); with sign-in on, the only
 	// ones of this host they reach.
 	Owned func(r *http.Request) map[string]bool
+	// CloudWhere is what is known of a cluster for key's owner
+	// (app.Providers.CloudWhere): on a cloud cluster with storage that
+	// outlives it, agents work there by default rather than under home.
+	CloudWhere func(ctx context.Context, site, key string) *cloudhome.Where
+}
+
+// agentsHome is where new agent folders go by default on site: on storage
+// that outlives a cloud cluster where there is any, else ~/studio-agents.
+func (s *Sites) agentsHome(ctx context.Context, site, key string) string {
+	if site != Local && s.CloudWhere != nil {
+		if d := s.CloudWhere(ctx, site, key).Lasting("studio-agents"); d != "" && workspaceRe.MatchString(d) {
+			return d
+		}
+	}
+	return "~/studio-agents"
 }
 
 func (s *Sites) authOn(r *http.Request) bool {
@@ -321,7 +337,8 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 	if h := s.platformHost(); h != "" {
 		args = append(args, "--platform-host", h)
 	}
-	args = append(args, site, remote.Sh("mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
+	// Made closed to other accounts, as home is.
+	args = append(args, site, remote.Sh("umask 077 && mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
 	out, err := s.pwWithKey(ctx, args, key)
 	if err != nil {
 		return "", err
@@ -332,6 +349,38 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 		return "", kb(502, "could not make the workspace on "+site)
 	}
 	return abs, nil
+}
+
+// FolderThere says whether folder (absolute, or under ~ or $HOME) is a
+// folder on site, as the key's owner there sees it.
+func (s *Sites) FolderThere(ctx context.Context, site, key, folder string) (bool, error) {
+	if !workspaceRe.MatchString(folder) {
+		return false, kb(400, "folder: an absolute path, or one under ~ or $HOME, in plain path characters")
+	}
+	if site == Local {
+		abs := folder
+		if !strings.HasPrefix(folder, "/") {
+			abs = filepath.Join(s.P.IndexBase(), "agents", homePrefix.ReplaceAllString(folder, ""))
+		}
+		st, err := os.Stat(abs)
+		return err == nil && st.IsDir(), nil
+	}
+	args := []string{"ssh"}
+	if h := s.platformHost(); h != "" {
+		args = append(args, "--platform-host", h)
+	}
+	args = append(args, site, remote.Sh("if [ -d "+folder+" ]; then echo studio-there; else echo studio-gone; fi"))
+	out, err := s.pwWithKey(ctx, args, key)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case strings.Contains(out, "studio-there"):
+		return true, nil
+	case strings.Contains(out, "studio-gone"):
+		return false, nil
+	}
+	return false, kb(502, "could not look for "+folder+" on "+site)
 }
 
 // BoundedGoal is boundedGoal: the condition with the turn bound written
@@ -426,7 +475,7 @@ func (s *Sites) Start(ctx context.Context, o StartAgent, authEnabled bool) (*jso
 	if workspace == "" {
 		ws := o.Workspace
 		if ws == "" {
-			ws = s.defaultWorkspace(objective)
+			ws = s.agentsHome(ctx, c.Site(), o.Key) + "/" + strings.TrimPrefix(s.defaultWorkspace(objective), "~/studio-agents/")
 		}
 		if workspace, err = s.makeWorkspace(ctx, c.Site(), o.Key, trimJS(ws)); err != nil {
 			return nil, err

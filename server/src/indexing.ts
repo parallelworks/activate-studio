@@ -17,7 +17,7 @@ import { indexLog } from './indexLog.js'
 import { indexSettings, meaningArgs, textArgs, threadsFor, type IndexSettings } from './indexSettings.js'
 import { sofficeFound } from './extractors.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
-import { scanLatestDetail } from './dirScan.js'
+import { Ctimes, ctimePath, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
 import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, swapLeftovers, unmadeIndexDirs, type Locked } from './indexModes.js'
 import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
@@ -683,21 +683,30 @@ async function indexSubtree(ctx: JobCtx, cleaned: string): Promise<void> {
   }
 }
 
-async function indexRootFiles(ctx: JobCtx): Promise<void> {
-  const staging = path.join(INDEX_DIR, `inc-root-${ctx.job.id}`)
-  if (ctx.job.progress) ctx.job.progress.current = '(files at the top)'
+function indexRootFiles(ctx: JobCtx): Promise<void> {
+  return indexAlone(ctx, '')
+}
+
+/** A folder's own files indexed again, '' for the top: its db.db alone,
+ *  swapped in when built; the folders in it keep their indexes. */
+async function indexAlone(ctx: JobCtx, rel: string): Promise<void> {
+  const src = path.join(KB_ROOT, rel)
+  if (rel && (!fs.existsSync(src) || !fs.statSync(src).isDirectory())) throw new Error(`not a directory: ${rel}`)
+  if (ctx.job.progress) ctx.job.progress.current = rel || '(files at the top)'
+  const staging = path.join(INDEX_DIR, `inc-alone-${ctx.job.id}-${Math.floor(Math.random() * 1e6)}`)
   try {
-    const built = await namesPhase(ctx, KB_ROOT, staging, true)
-    await documentsPhase(ctx, { noRecurse: true })
-    await textPhase(ctx, { kbRoot: KB_ROOT, index: built, cache: EXTRACT_CACHE, noRecurse: true })
+    const built = await namesPhase(ctx, src, staging, true)
+    await documentsPhase(ctx, { ...(rel ? { subdir: rel } : {}), noRecurse: true })
+    await textPhase(ctx, { kbRoot: src, index: built, cache: path.join(EXTRACT_CACHE, rel), noRecurse: true })
     await meaningPhase(ctx, { index: built, noRecurse: true })
     if (ctx.signal.aborted) throw new IndexCancelled()
-    await fsp.mkdir(GUFI_INDEX, { recursive: true })
-    await fsp.rename(path.join(built, 'db.db'), path.join(GUFI_INDEX, 'db.db'))
+    const dest = path.join(GUFI_INDEX, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
     ctx.job.searchableAt = new Date().toISOString()
-    // The rebuilt root db lost any overlay-stored labels on root-level
-    // entries; a full re-apply is idempotent and cheap.
-    await afterChange('')
+    // The rebuilt db lost any overlay-stored labels on its entries; a full
+    // re-apply is idempotent and cheap.
+    await afterChange(rel)
   } finally {
     await rmTree(staging)
   }
@@ -839,6 +848,7 @@ async function reconcileOnce(log: (m: string) => void): Promise<void> {
       await move(EXTRACT_CACHE, path.join(to, 'extract')),
       await move(EMBED_CACHE, path.join(to, 'embed-cache.db')),
       await move(SWEEP_STATE, path.join(to, 'sweep-state.json')),
+      await move(ctimePath(SWEEP_STATE), path.join(to, 'sweep-state-ctime.json')),
       await move(DEPTH_STATE, path.join(to, 'index-depth.json')),
     ]
     await fsp.writeFile(path.join(to, 'root'), `${was}\n`)
@@ -859,6 +869,7 @@ async function reconcileOnce(log: (m: string) => void): Promise<void> {
     await move(path.join(mine, 'extract'), EXTRACT_CACHE)
     await move(path.join(mine, 'embed-cache.db'), EMBED_CACHE)
     await move(path.join(mine, 'sweep-state.json'), SWEEP_STATE)
+    await move(path.join(mine, 'sweep-state-ctime.json'), ctimePath(SWEEP_STATE))
     await move(path.join(mine, 'index-depth.json'), DEPTH_STATE)
     await rmTree(mine)
     log(`folder: brought back the earlier index of ${KB_ROOT}; the next build updates it`)
@@ -939,7 +950,7 @@ export function currentBuild(): IndexJob | null {
 export function startDelete(): IndexJob {
   cancelAllIndexJobs()
   return enqueue('delete', '', 'Deleting the index', async ctx => {
-    for (const p of [GUFI_INDEX, EXTRACT_CACHE, EMBED_CACHE, SWEEP_STATE, DEPTH_STATE, ROOT_MARK, SEMANTIC_MAP_DIR,
+    for (const p of [GUFI_INDEX, EXTRACT_CACHE, EMBED_CACHE, SWEEP_STATE, ctimePath(SWEEP_STATE), DEPTH_STATE, ROOT_MARK, SEMANTIC_MAP_DIR,
       path.join(INDEX_BASE, 'pdf-preview'), path.join(INDEX_BASE, 'pdf-pages'), path.join(INDEX_BASE, 'model-cache')]) {
       await rmTree(p)
     }
@@ -991,13 +1002,13 @@ async function pruneCache(cacheRoot: string, kind: '.txt' | '.pdf' | '.json'): P
   await walk(cacheRoot, '')
 }
 
-interface DirScan { latest: number }
+interface DirScan { latest: number; ctime: number; files: number }
 
-/** Latest mtime a directory presents: itself plus its direct files. */
+/** Latest mtime and ctime a directory presents: itself plus its direct files. */
 async function scanKbDirs(): Promise<Map<string, DirScan>> {
   const out = new Map<string, DirScan>()
   const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS)
-  for (const [rel, latest] of r.latest) out.set(rel, { latest })
+  for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
   // search and Query (omissions.ts), and kept as last indexed by the sweep.
   kbDenied = r.denied
@@ -1008,6 +1019,7 @@ async function scanKbDirs(): Promise<Map<string, DirScan>> {
 /** The main folder's folders the last scan could not list, below KB_ROOT. */
 let kbDenied: string[] = []
 const underDenied = (rel: string) => kbDenied.some(d => !d || rel === d || rel.startsWith(`${d}/`))
+const ctimesOf = (scan: Map<string, DirScan>) => new Map([...scan].map(([rel, s]) => [rel, s.ctime]))
 
 function loadSweepState(): Record<string, number> {
   try { return JSON.parse(fs.readFileSync(SWEEP_STATE, 'utf8')) } catch { return {} }
@@ -1115,27 +1127,36 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
   const t0 = Date.now()
   try {
     const state = loadSweepState()
+    const ctimes = new Ctimes(SWEEP_STATE)
     const scan = await scanKbDirs()
+    const denied = kbDenied
 
     let rootChanged = false
     let changed: string[] = []
     for (const [rel, s] of scan) {
-      if ((state[rel === '' ? '.' : rel] ?? 0) < s.latest) {
+      if ((state[rel === '' ? '.' : rel] ?? 0) < s.latest || ctimes.moved(rel, s.ctime)) {
         if (rel === '') rootChanged = true
         else changed.push(rel)
       }
     }
     // A folder the Studio may not read now is not taken for removed.
     const removed = Object.keys(state).filter(rel => rel && rel !== '.' && !scan.has(rel) && !underDenied(rel))
-    // A parent re-index covers its whole subtree; keep only subtree roots.
     changed.sort()
-    changed = changed.filter(rel => !changed.some(other => other !== rel && rel.startsWith(other + '/')))
+    const steps = mergeSyncSteps(
+      syncSteps(changed, rel => fs.existsSync(path.join(GUFI_INDEX, rel, 'db.db'))),
+      new Map([...scan].map(([rel, s]) => [rel, s.files])),
+      denied,
+    )
+    changed = steps.flatMap(st => st.covers ?? [st.rel])
+    const alone = new Set(steps.filter(st => st.alone).map(st => st.rel))
+    const covers = new Map(steps.map(st => [st.rel, st.covers ?? [st.rel]]))
     const depth = await pendingDepthChange(indexSettings())
     const filesChanged = rootChanged || changed.length > 0 || removed.length > 0
     // An index from before enrich.py dropped the provenance line: cleaned
     // in place once (textCleanup.ts).
     const tidy = textCleanNeeded(GUFI_INDEX)
     if (!filesChanged && !depth && !tidy) {
+      if (!ctimes.recorded) await ctimes.save(ctimesOf(scan), denied)
       status.lastChanges = []
       return []
     }
@@ -1154,7 +1175,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
       await pruneCache(EXTRACT_CACHE, '.txt')
       await pruneCache(path.join(INDEX_BASE, 'pdf-preview'), '.pdf')
       await pruneCache(path.join(INDEX_BASE, 'model-cache'), '.json')
-      const todo = [...(rootChanged ? [''] : []), ...changed]
+      const todo = [...(rootChanged ? [''] : []), ...steps.map(st => st.rel)]
       if (ctx.job.progress) ctx.job.progress.total = todo.length
       // One directory failing (a bad file, a full disk) must not poison the
       // whole sweep: index each in isolation, keep the failed ones' old state
@@ -1165,7 +1186,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
         ctx.job.label = `Syncing changes (${i + 1} of ${todo.length}): ${rel || 'files at the top'}`
         log(`sweep: re-indexing ${rel || 'root files'}`)
         try {
-          if (rel) { await indexSubtree(ctx, rel); indexed.push(rel) } else { await indexRootFiles(ctx); rootIndexed = true }
+          if (!rel) { await indexRootFiles(ctx); rootIndexed = true } else { await (alone.has(rel) ? indexAlone(ctx, rel) : indexSubtree(ctx, rel)); indexed.push(...(covers.get(rel) ?? [rel])) }
         } catch (err) {
           if (err instanceof IndexCancelled || ctx.signal.aborted) throw err
           const msg = String((err as Error)?.message ?? err)
@@ -1177,18 +1198,20 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
       }
       if (rootIndexed || indexed.length || removed.length) {
         const failedSet = new Set(changed.filter(rel => !indexed.includes(rel)))
+        // A failed dir keeps its old timestamp (or stays absent) so the next
+        // sweep still sees it as changed; likewise the root when it failed.
+        const keepOld = (rel: string) => (rel === '' ? rootChanged && !rootIndexed : failedSet.has(rel))
         const next: Record<string, number> = {}
         for (const [rel, s] of scan) {
           const key = rel === '' ? '.' : rel
-          // A failed dir keeps its old timestamp (or stays absent) so the next
-          // sweep still sees it as changed; likewise the root when it failed.
-          if (key === '.' ? (rootChanged && !rootIndexed) : failedSet.has(rel)) {
+          if (keepOld(rel)) {
             if (state[key] !== undefined) next[key] = state[key]
           } else {
             next[key] = s.latest
           }
         }
         await fsp.writeFile(SWEEP_STATE, JSON.stringify(next))
+        await ctimes.save(ctimesOf(scan), denied, keepOld)
       }
       // After the folders that changed, so their state is kept even if this fails.
       if (await applyDepthChange(ctx)) depthApplied = ctx.settings.depth
@@ -1229,18 +1252,21 @@ async function primeSweepState(): Promise<void> {
   await saveSweepState(await sweepSnapshot())
 }
 
-/** Each directory's latest change, keyed as the sweep records them. */
-export async function sweepSnapshot(): Promise<Record<string, number>> {
+interface SweepSnapshot { state: Record<string, number>; ctime: Map<string, number>; denied: string[] }
+
+/** Each directory's latest change, keyed as the sweep records them, with its ctimes. */
+export async function sweepSnapshot(): Promise<SweepSnapshot> {
   const scan = await scanKbDirs()
-  const next: Record<string, number> = {}
-  for (const [rel, s] of scan) next[rel === '' ? '.' : rel] = s.latest
-  return next
+  const state: Record<string, number> = {}
+  for (const [rel, s] of scan) state[rel === '' ? '.' : rel] = s.latest
+  return { state, ctime: ctimesOf(scan), denied: kbDenied }
 }
 
 /** Record a snapshot as indexed, so the next sweep looks only for later changes. */
-export async function saveSweepState(state: Record<string, number>): Promise<void> {
+export async function saveSweepState(snap: SweepSnapshot): Promise<void> {
   await fsp.mkdir(INDEX_BASE, { recursive: true })
-  await fsp.writeFile(SWEEP_STATE, JSON.stringify(state))
+  await fsp.writeFile(SWEEP_STATE, JSON.stringify(snap.state))
+  await new Ctimes(SWEEP_STATE).save(snap.ctime, snap.denied)
 }
 
 export function startSweepTimer(log: (msg: string) => void): void {

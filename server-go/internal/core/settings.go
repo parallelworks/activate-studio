@@ -62,7 +62,7 @@ const SettingsAdminOnly = "On a Studio with sign-in, only its administrators cha
 // administrators change them: the deployment's owner and STUDIO_ADMINS,
 // as for the main library.
 func (c *Core) SettingsLocked(r *http.Request) string {
-	if ok, _ := mainlib.Request(c.a, r); ok {
+	if ok, _ := mainlib.AdminRequest(c.a, r); ok {
 		return ""
 	}
 	return SettingsAdminOnly
@@ -162,7 +162,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		set("kbLabel", orNil(jsval.Slice(str("kbLabel"), 60)))
 	}
 	if v, ok := in("sections"); ok {
-		if a, isArr := jsval.Array(v); isArr && len(a) > 0 {
+		// An empty list is the page's "every page", saved as such: unset falls
+		// back to a default list, which leaves pages out on a new install.
+		if a, isArr := jsval.Array(v); isArr {
 			out := []string{}
 			for i, e := range a {
 				if i == 20 {
@@ -487,6 +489,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 			return bad("mainLibraryAdders must be everyone or admins")
 		}
 		set("mainLibraryAdders", v)
+	}
+	if _, ok := in("mainLibraryEditors"); ok {
+		v := jsval.Trim(str("mainLibraryEditors"))
+		if !slices.Contains(settings.MainLibraryEditorModes, v) {
+			return bad("mainLibraryEditors must be everyone or admins")
+		}
+		set("mainLibraryEditors", v)
 	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))

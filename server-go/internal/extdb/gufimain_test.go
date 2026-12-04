@@ -17,8 +17,13 @@ func TestFsid(t *testing.T) {
 	}
 	t.Setenv(FsidEnv, "")
 	host, _ := os.Hostname()
-	got := Fsid(t.TempDir())
-	if !strings.HasPrefix(got, host+":/") {
+	dir := t.TempDir()
+	got := Fsid(dir)
+	if want := sharedFsid(mountAt(dir)); want != "" {
+		if got != want {
+			t.Errorf("a shared file system's source: %s, want %s", got, want)
+		}
+	} else if !strings.HasPrefix(got, host+":/") {
 		t.Errorf("host and mount point: %s", got)
 	}
 	if _, err := os.Stat("/proc/self/mountinfo"); err == nil {

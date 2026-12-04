@@ -1,0 +1,125 @@
+package index
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
+)
+
+// The scan reads folders side by side; what it answers must not depend on
+// which finished first.
+func TestScanLatest(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return base.Add(time.Duration(minutes) * time.Minute) }
+	type item struct {
+		rel     string
+		dir     bool
+		minutes int
+	}
+	items := []item{
+		{"top.md", false, 5},
+		{"a", true, 1},
+		{"a/x.md", false, 7},
+		{"a/b", true, 2},
+		{"a/b/c", true, 30},
+		{"a/b/c/deep.md", false, 3},
+		{"many", true, 1},
+		{".hidden", true, 1},
+		{".hidden/new.md", false, 900},
+		{"node_modules", true, 1},
+		{"node_modules/new.md", false, 900},
+		{"ro", true, 1},
+		{"ro/inner", true, 4},
+	}
+	// More files than one goroutine stats, the newest in the middle part.
+	for i := range 2*scanFilesPerPart + 88 {
+		m := 10
+		if i == scanFilesPerPart+17 {
+			m = 600
+		}
+		items = append(items, item{fmt.Sprintf("many/f%04d.txt", i), false, m})
+	}
+	items = append(items, item{"many/.newer", false, 950})
+	// Enough folders that several are read at once.
+	for i := range 40 {
+		items = append(items, item{fmt.Sprintf("w/%02d", i), true, 20 + i}, item{fmt.Sprintf("w/%02d/n.md", i), false, 100 - i})
+	}
+	items = append(items, item{"w", true, 1})
+	for _, it := range items {
+		p := filepath.Join(root, filepath.FromSlash(it.rel))
+		if it.dir {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(it.rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Modes keep a folder out only where lockingUser (Unix, not root).
+	posix := lockingUser()
+	if posix {
+		if err := os.Mkdir(filepath.Join(root, "shut"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, it := range items {
+		if err := os.Chtimes(filepath.Join(root, filepath.FromSlash(it.rel)), at(it.minutes), at(it.minutes)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(root, at(0), at(0)); err != nil {
+		t.Fatal(err)
+	}
+	if posix {
+		for name, mode := range map[string]os.FileMode{"ro": 0o555, "shut": 0} {
+			if err := os.Chmod(filepath.Join(root, name), mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(filepath.Join(root, name), 0o755) })
+		}
+	}
+
+	ms := func(minutes int) int64 { return at(minutes).UnixMilli() }
+	want := map[string]int64{
+		"": ms(5), "a": ms(7), "a/b": ms(2), "a/b/c": ms(30), "many": ms(600), "ro": ms(1), "ro/inner": ms(4), "w": ms(1),
+	}
+	wantOrder := []string{"", "a", "a/b", "a/b/c", "many", "ro", "ro/inner", "w"}
+	for i := range 40 {
+		rel := fmt.Sprintf("w/%02d", i)
+		want[rel] = ms(100 - i)
+		wantOrder = append(wantOrder, rel)
+	}
+	wantDenied, wantLocked := []string{}, "[]"
+	if posix {
+		wantDenied, wantLocked = []string{"shut"}, "[{ro [inner]}]"
+	}
+	for range 3 {
+		s := ScanLatest(root, skipfile.Default)
+		if fmt.Sprint(s.Latest) != fmt.Sprint(want) {
+			t.Fatalf("Latest:\n got %v\nwant %v", s.Latest, want)
+		}
+		if !slices.Equal(s.Order, wantOrder) {
+			t.Fatalf("Order:\n got %v\nwant %v", s.Order, wantOrder)
+		}
+		if len(s.Ctime) != len(s.Order) {
+			t.Fatalf("Ctime has %d folders, Order %d", len(s.Ctime), len(s.Order))
+		}
+		if !slices.Equal(s.Denied, wantDenied) {
+			t.Fatalf("Denied = %v, want %v", s.Denied, wantDenied)
+		}
+		if got := fmt.Sprint(s.Locked); got != wantLocked {
+			t.Fatalf("Locked = %s, want %s", got, wantLocked)
+		}
+	}
+}

@@ -33,7 +33,7 @@ func (s *Service) setName(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	admin, _ := mainlib.Request(s.a, r)
+	admin, _ := mainlib.AdminRequest(s.a, r)
 	t, err := s.Reg.NameTargetOf(r.PathValue("id"), s.kbLabel(), viewer, admin)
 	if err != nil {
 		return err
