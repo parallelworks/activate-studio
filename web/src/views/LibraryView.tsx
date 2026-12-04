@@ -9,6 +9,7 @@ import {
 import type { Display } from '../App'
 import { api } from '../api'
 import { onLibrariesChanged } from '../libraryWatch'
+import { NoAnswer, statusOf } from '../requestErrors'
 import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
@@ -26,7 +27,7 @@ import { askPlace, CHAT_HERE, chatHere, knownPlace, stalePlace } from '../pwcode
 import { collectChosen, collectDropped, collectListed, type UploadItem } from '../upload'
 import { chooseUpload, onShellDrop, shellListsFolders } from '../nativeShell'
 import { downloadItems, downloadPath } from '../libraryDownload'
-import { indexText, startPathJob, startUpload } from '../transfers'
+import { indexText, startPathJob, startUpload, watchDeleted } from '../transfers'
 import { NO_BASE, TextConflict } from '../textFiles'
 import { columnNames, headerLine } from '../csvDoc'
 import { leaveUnsaved } from '../unsaved'
@@ -142,15 +143,25 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     }
     setDeleteTarget({ ...t, error: '' })
     const lib = libraryOf(t.path)
-    try {
-      await api.deleteFile(t.path)
+    const gone = () => {
       if (display?.kind === 'file' && typeof display.target === 'string' && (display.target === t.path || display.target.startsWith(t.path + '/'))) onDisplay(null)
       // The Details card describes the library again, not the file deleted.
       forgetSelectionUnder(t.path)
       setRefreshKey(k => k + 1)
       libraryWritten(lib)
       setDeleteTarget(null)
+    }
+    try {
+      // The answer comes once the file is gone; its index catches up after,
+      // in a row below the tree.
+      const r = await api.deleteFile(t.path)
+      gone()
+      if (r.job && typeof r.job.id === 'number') void watchDeleted(t.path, r.job)
     } catch (e) {
+      // Gone already: an earlier Delete, answered too late for, took it.
+      if (statusOf(e) === 404) { gone(); return }
+      // A proxy gave up waiting; the folder shows whether it went.
+      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setDeleteTarget({ ...t, error: String((e as Error).message ?? e) })
     }
   }
@@ -196,6 +207,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const error = e instanceof TextConflict && e.state === 'exists'
         ? `There is already something named ${d.value.trim()} in this folder. Choose another name.`
         : String((e as Error).message ?? e)
+      // A proxy gave up waiting; the folder shows whether it was done.
+      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setNameDialog(cur => cur && { ...cur, busy: false, error })
     }
   }

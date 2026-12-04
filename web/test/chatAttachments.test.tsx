@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { attachmentDownloadUrl, attachmentPath, ChatImageViewer, openAttachment } from '../src/chatAttachments'
+import { attachmentAt, attachmentDownloadUrl, attachmentPath, ChatImageViewer, openAttachment } from '../src/chatAttachments'
 
 /** The Studio's id for an attachment: the base64url of its path. */
 const studioId = (rel: string) =>
@@ -28,6 +28,24 @@ describe('chat attachment ids', () => {
     expect(attachmentDownloadUrl(id)).toBe(`/api/chat/attachments/${id}/download`)
     expect(attachmentDownloadUrl(sessionImage)).toBe(sessionImage)
     expect(attachmentDownloadUrl(preview)).toBe('')
+  })
+})
+
+// On a Studio with sign-in a person's attachments are in their My library:
+// the id names that library, and the Library opens the file there.
+describe('an attachment in My library', () => {
+  const mine = studioId('@u-space-ada/uploads/chat/plan.txt')
+  it('names the library and the path', () => {
+    expect(attachmentAt(mine)).toEqual({ path: 'uploads/chat/plan.txt', lib: 'u-space-ada' })
+    expect(attachmentPath(mine)).toBe('uploads/chat/plan.txt')
+    expect(attachmentDownloadUrl(mine)).toBe(`/api/chat/attachments/${mine}/download`)
+    for (const id of [studioId('@u-space-ada/notes/plan.txt'), studioId('@Bad Lib/uploads/chat/a'), studioId('@u-space-ada/uploads/chat/../x')]) {
+      expect(attachmentAt(id)).toBeNull()
+    }
+  })
+  it('opens in that library', () => {
+    openAttachment({ id: mine, filename: 'plan.txt' })
+    expect(location.hash).toBe('#open=file:uploads/chat/plan.txt&lib=u-space-ada')
   })
 })
 
