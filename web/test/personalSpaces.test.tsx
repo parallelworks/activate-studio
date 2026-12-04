@@ -533,6 +533,9 @@ describe('My library on a cloud cluster', () => {
     await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
     expect(calls.some(c => c.url === '/api/user-libraries/cloud-home?cluster=cluster-a')).toBe(true)
     expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+    // Which folder is used, and why.
+    const why = (await screen.findByText('On attached storage')).closest('[role]') ?? document.body
+    expect(why.textContent).toMatch(/NFS at \/shared outlives cluster-a, and home there is deleted when the cluster is destroyed\. A folder under home, such as ~\/studio, can still be chosen\./)
     // Home stays allowed, with what becomes of it, and the way back.
     await chooseFolder('~/studio')
     const note = (await screen.findByText('Under home on a cloud cluster')).closest('[role]') ?? document.body
@@ -540,5 +543,6 @@ describe('My library on a cloud cluster', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use /shared/ada/studio' }))
     await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
     expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+    expect(screen.getByText('On attached storage')).toBeInTheDocument()
   })
 })

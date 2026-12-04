@@ -25,7 +25,7 @@ import { bytesText } from '../transferApi'
 import { plural } from '../plural'
 import type { MachineRef } from '../machines'
 import { libraryMachine, MachineGlyph } from './MachineLabel'
-import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHomes } from '../cloudHome'
+import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHomes, useLibrariesGone } from '../cloudHome'
 
 /** A user library as listed, with how it is reached. */
 type UserLib = UserLibrary
@@ -404,6 +404,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   // The clusters of the viewer's libraries reached over pw ssh: a cloud
   // cluster's home is deleted with it, which their cards say.
   const clouds = useCloudHomes(user.libraries.filter(l => l.transport !== 'ssh' && l.site).map(l => l.site))
+  // The viewer's libraries whose folder or index is gone from their system
+  // (a cloud cluster destroyed and started again, say), asked again when
+  // the list changes.
+  const gone = useLibrariesGone(user.libraries.map(l => `${l.id}:${l.builtAt ?? ''}`).join(','))
   // Another host that has a library's files, where its originals are also
   // read (the assistant's read_original, and the viewer). Shown where it is
   // set, and where it can be set: the ssh keys it uses are this account's,
@@ -690,7 +694,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     const cloud = l.transport === 'ssh' ? undefined : clouds[l.site]
     const homeFolder = !!l.space && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
-    const cloudNote = (homeFolder || homeIndex) && cloud
+    const lost = gone[l.id]
+    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : 'Index gone' } : null
+    const cloudNote = lost ? lost.line : (homeFolder || homeIndex) && cloud
       ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
       : null
     const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
@@ -723,6 +729,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         ],
         state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
           : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : goneState ? { ...goneState, facts, notes }
           : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : l.error ? { tone: 'warning', text: 'Ready; the last build failed', facts, notes }
           : l.gaps?.length ? { tone: 'warning', text: 'Ready; some files were not read', facts, notes }
@@ -743,7 +750,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     if (l.transport === 'ssh') {
       const dest = where
       const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error].filter(Boolean)
+      const notes: ReactNode[] = [l.error, lost?.line].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
@@ -752,7 +759,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
-        state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
@@ -772,7 +779,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
-        state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
@@ -794,6 +801,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       ],
       state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
         : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+        : goneState ? { ...goneState, facts, notes }
         : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
         : l.error ? { tone: 'warning', text: 'Ready; the last update failed', facts, notes }
         : { tone: 'success', text: 'Ready', facts, notes },

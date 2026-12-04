@@ -481,6 +481,10 @@ type PWCodeLink struct {
 	// so a later session of the chat works there too, and instructions go
 	// into its session rather than into the folder.
 	Picked bool `json:"picked,omitempty"`
+	// Gone: what the chat's view was told when pw code no longer had its
+	// session (a cloud cluster destroyed, say). The chat shows its own
+	// thread until its next message starts a session, with a new link.
+	Gone string `json:"gone,omitempty"`
 	// HasTools: a session on another machine that started with this
 	// Studio's tools in pw code there. Untold: it has not been given the
 	// Studio's instructions yet, which its first message brings.

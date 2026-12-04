@@ -631,16 +631,19 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
-def space(user):
+def space(user, wait=120, depth=None):
     st, j, b = call(user, "GET", "/api/user-libraries")
     for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
         if l.get("kind") == "space" or l.get("space"):
             return l["id"]
-    st, j, b = call(user, "POST", "/api/user-libraries/space", {"sourceRoot": "~/studio", "create": True, "label": "My library"})
+    body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+    if depth:
+        body["depth"] = depth
+    st, j, b = call(user, "POST", "/api/user-libraries/space", body)
     if st != 200:
         return None
     lid = j["id"]
-    end = time.time() + 120
+    end = time.time() + wait
     while time.time() < end:
         _, j2, _ = call(user, "GET", "/api/user-libraries")
         l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
@@ -820,6 +823,83 @@ def ext_checks(who, user, lid, l, want):
     check(f"{who}: found by a word, once", hits == ["heron.txt"], hits)
     hits = by_words(user, lid, "kestrel")
     check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
+
+
+@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
+def cluster_gone():
+    cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
+    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    u = "dan"
+
+    def gone_of(t):
+        return next((d.get("gone") for n, d in t.events if n == "pwcode" and isinstance(d, dict)), "") or ""
+
+    # By file names: a build by meaning waits for an embedding model, which
+    # a runner may not have.
+    lib = space(u, depth="names")
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
+    a, b = new_chat(u), new_chat(u)
+    ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
+    check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
+    st, j, _ = call(u, "GET", f"/api/chat/conversations/{a}")
+    ws = ((j or {}).get("pwcode") or {}).get("workspace", "") if isinstance(j, dict) else ""
+    ws = ws or "/home/dan/studio-chat"
+    # What destroying the cluster takes: pw code's sessions and the folders
+    # under home. The daemon is stopped, as the cluster's would be.
+    daemon(u, "teamcluster", "stop")
+    root("teamcluster", f"rm -rf /home/{u}/.local/state/pw/code-sessions /home/{u}/studio-chat /home/{u}/studio-agents /home/{u}/studio /home/{u}/.activate-studio/indexes")
+
+    # My library's card: its folder and its index are gone.
+    st, j, b_ = call(u, "GET", "/api/user-libraries/there?fresh=1")
+    g = next((x for x in ((j or {}).get("gone") or []) if x.get("id") == lib), {}) if isinstance(j, dict) else {}
+    want = f"/home/{u}/studio on teamcluster is gone, and so is its index." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: My library's card says its folder and its index are gone", (g.get("line") or "").startswith(want), b_[:400])
+
+    # The Code page's listing, then what it found missing.
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    check(f"{u}: the Code page lists the cluster", st == 200, b_[:200])
+    found = []
+    for _ in range(20):
+        time.sleep(1)
+        st, j, b_ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        if found:
+            break
+    # Earlier scenarios' chats of dan's on teamcluster are gone too.
+    line = found[0].get("line", "") if found else ""
+    convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+    n = len(convs)
+    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
+    mach = found[0].get("machineId", "") if found else ""
+
+    # The folder picker: the chats' folder is gone; one never made does not exist.
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path={urllib.parse.quote(ws)}")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    want = f"{ws} on teamcluster is gone." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: the folder picker says the chats' folder is gone", st == 409 and said == want, f"{st} {said}")
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path=%2Fhome%2Fdan%2Fnever-made")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    check(f"{u}: and that a folder never made does not exist", st == 409 and said.startswith("/home/dan/never-made on teamcluster does not exist."), f"{st} {said}")
+
+    # The chat goes on in a new session, and says why.
+    t = send(u, a, "second, in chat a")
+    g = gone_of(t)
+    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
+    check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    for _ in range(20):
+        time.sleep(1)
+        st, j, _ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        now = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+        if a not in now:
+            break
+    line = found[0].get("line", "") if found else ""
+    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
 @scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)

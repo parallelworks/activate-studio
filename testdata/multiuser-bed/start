@@ -97,5 +97,7 @@ STUDIO_UPDATE_URL=http://127.0.0.1:9/none
 EOV
 # A web build of its own (run.sh WEB=DIR).
 [ -n "${STUDIO_WEB_DIST:-}" ] && echo "STUDIO_WEB_DIST=$STUDIO_WEB_DIST" >> /srv/studio/env
+# The provider of the cluster the Studio runs beside (run.sh CLUSTER_PROVIDER).
+[ -n "${STUDIO_CLUSTER_PROVIDER:-}" ] && echo "STUDIO_CLUSTER_PROVIDER=$STUDIO_CLUSTER_PROVIDER" >> /srv/studio/env
 cd /srv/studio
 exec setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) /opt/studio/app/bin/studio-server >> /srv/studio/server.log 2>&1
