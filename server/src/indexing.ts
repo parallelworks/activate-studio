@@ -1007,7 +1007,11 @@ interface DirScan { latest: number; ctime: number; files: number }
 /** Latest mtime and ctime a directory presents: itself plus its direct files. */
 async function scanKbDirs(): Promise<Map<string, DirScan>> {
   const out = new Map<string, DirScan>()
-  const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS)
+  // The same names gufi_dir2index passes over, the skip file's as written;
+  // a dot folder the build skips (.claude, .github) must not move its
+  // folder's time here, or the sweep re-indexes a folder nothing changed in.
+  const skip = fs.readFileSync(ensureSkipFile(), 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS, skip)
   for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
   // search and Query (omissions.ts), and kept as last indexed by the sweep.

@@ -128,7 +128,7 @@ test('a socket left by a master that died is cleared by the next ssh, which conn
 })
 
 test('the sweep finds each folder\'s latest change, dot names too, passing over excluded folders', async () => {
-  const { scanLatest } = await import(dist('dirScan.js'))
+  const { scanLatest, scanLatestDetail } = await import(dist('dirScan.js'))
   const root = path.join(dir, 'tree')
   const at = s => new Date(Date.UTC(2026, 0, 1, 0, 0, s))
   const file = (rel, s) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, rel); fs.utimesSync(f, at(s), at(s)) }
@@ -144,6 +144,10 @@ test('the sweep finds each folder\'s latest change, dot names too, passing over 
   const got = await scanLatest(root, ['node_modules'])
   const want = { '': at(10), '.hidden': at(90), a: at(95), 'a/b': at(20), empty: at(30) }
   assert.deepEqual(Object.fromEntries([...got].sort()), Object.fromEntries(Object.entries(want).map(([k, d]) => [k, d.getTime()]).sort()))
+  // The build's skip file names the dot folders it does not index; the scan
+  // passes them over too, so their writes do not move a folder's time.
+  const skipped = await scanLatestDetail(root, ['node_modules'], ['.hidden'])
+  assert.equal(skipped.latest.has('.hidden'), false)
   assert.deepEqual([...(await scanLatest(path.join(dir, 'missing'), []))], [])
 })
 
