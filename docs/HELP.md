@@ -321,6 +321,17 @@ Labels organize files without moving them. Label a folder and everything in it c
 - In the main library on this computer, labels are saved on the files; elsewhere, including read-only folders, Studio keeps them itself and never changes the files. They are removed with the library. The Labels panel says which.
 - <!-- ai -->**Suggest labels…**, on a folder's right-click menu, asks the model to propose labels for the files under it that have none. Nothing is saved until you accept.<!-- /ai -->
 
+## Tables and task lists
+
+Where you may edit a file, CSV and TSV files are edited as tables and Markdown task boxes are ticked in place. Excel workbooks are read only.
+
+- **Edit** on a CSV or TSV file's **Table** tab edits it in the grid. Type to replace the selected cell's value; double-click it, or press Enter or F2, to change it in place. Enter keeps the change and moves down, Tab moves right (Shift goes back), Escape drops it, and Alt+Enter puts a line break in a value. On a phone or tablet, tap a cell twice, or tap the bar above the grid.
+- **Delete** clears the selected cells, and a block copied from a spreadsheet pastes over them, adding rows past the last. **Rows** and **Columns**, or a right-click, insert rows above or below and columns left or right and delete them; **Rename column** changes a name in the first row. **Ctrl+Z** (Cmd+Z) undoes and **Ctrl+Shift+Z** (Cmd+Shift+Z) redoes.
+- It saves as the text editor does: **Ctrl+S** (Cmd+S) saves and keeps editing, leaving with unsaved changes asks first, and a save never writes over a change made since you opened the file. Rows you did not change are written back exactly as they were; a changed value is quoted only where it holds the separator, a quote or a line break, and the file keeps its separator, line endings, byte order mark and final newline.
+- **Edit as text** opens the same file in the text editor, and **Edit as table** comes back; **Edit** on the **Source** tab opens the text editor too. A file of more than 10,000 rows, 256 columns or 300,000 values is edited as text, and its table says so.
+- **New file…** with **Table (CSV)** makes a CSV file whose first row is the column names you type, separated by commas (such as `Date, Issue, Reported by, Status, Fixed in`). It opens in the table editor, ready for rows.
+- **Markdown task lists** (`- [ ]` and `- [x]`) can be ticked and unticked on the **Rendered** tab. A click changes that one line and saves it; if the file changed after it was shown, nothing is saved and it is shown as it is now. Where you may not edit the file, the boxes are shown as they are.
+
 ## Query
 
 Structured questions about the files themselves (largest, oldest, totals by type or owner), answered in milliseconds in the libraries ticked under **Querying**.

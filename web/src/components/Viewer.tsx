@@ -2,7 +2,7 @@ import { ReactElement, Suspense, lazy, useCallback, useEffect, useMemo, useRef, 
 import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel, Tabs } from '@parallelworks/ui'
 import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
-import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline } from '../api'
+import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
 import { useWatch } from '../live'
 import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
@@ -12,7 +12,11 @@ import { DataTree } from './DataTree'
 import { DagViewer } from './DagViewer'
 import { PdfJsPages } from './PdfJsPages'
 import { pageWidth, stepZoom, useSettled, ZOOM_MAX, ZOOM_MIN, ZoomView, type ZoomControl, type Zooming } from './ZoomView'
-import { CsvTable, DELIMITED_SUFFIXES } from './CsvTable'
+import { CsvTable, DELIMITED_SUFFIXES, detectDelimiter } from './CsvTable'
+import { TableEditor, type OpenTable } from './TableEditor'
+import { TaskMarkdown, type TaskAt } from './TaskMarkdown'
+import { readCsv, tooLargeForTable } from '../csvDoc'
+import { toggleTask } from '../markdownTasks'
 import { GRID_SUFFIXES, SheetWorkbook } from './SheetWorkbook'
 import { LockedButton } from './LockedButton'
 import { mainWritable, useAppConfig } from '../config'
@@ -20,7 +24,7 @@ import { copyItemLink, copyLinkLabel } from '../itemLinks'
 import { loadCodeEditor, TextEditor, type OpenText } from './TextEditor'
 import { TextNote } from './TextNote'
 import { indexText } from '../transfers'
-import { TEXT_MAX, TEXT_TOO_LARGE, toEdit } from '../textFiles'
+import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
@@ -592,19 +596,27 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     return () => window.removeEventListener('ade-tags-changed', load)
   }, [path])
 
-  // The file's text in the editor, and why it could not be opened there.
-  const [editing, setEditing] = useState<OpenText | null>(null)
+  // The file in an editor: its text, or a CSV or TSV file as a table;
+  // and why it could not be opened there.
+  const [editing, setEditing] = useState<({ kind: 'text' } & OpenText) | ({ kind: 'table' } & OpenTable) | null>(null)
   const [opening, setOpening] = useState(false)
   const [editError, setEditError] = useState('')
-  const edit = useCallback(async (p: string) => {
-    void loadCodeEditor().catch(() => {})
+  const edit = useCallback(async (p: string, as: 'text' | 'table' = 'text') => {
+    if (as === 'text') void loadCodeEditor().catch(() => {})
     setOpening(true)
     setEditError('')
     try {
       const t = await api.textFile(p)
       if (open.current.path !== p) return
-      const as = toEdit(t.content)
-      if (as) setEditing({ path: p, version: t.version, ...as })
+      if (as === 'table') {
+        // One too large for the grid to edit is edited as text (the
+        // table says so).
+        const doc = readCsv(t.content, detectDelimiter(t.content, suffixOf(p)))
+        if (!tooLargeForTable(doc)) { setEditing({ kind: 'table', path: p, version: t.version, content: t.content, doc }); return }
+        void loadCodeEditor().catch(() => {})
+      }
+      const text = toEdit(t.content)
+      if (text) setEditing({ kind: 'text', path: p, version: t.version, ...text })
       else setEditError('The lines of this file end in more than one way (CRLF and LF), which the editor could not keep. Download it to change it.')
     } catch (e) {
       if (open.current.path === p) setEditError(String((e as Error).message ?? e))
@@ -613,16 +625,21 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     }
   }, [])
   const started = useRef<{ path: string } | null>(null)
+  // A task list box being saved, and why one could not be.
+  const ticking = useRef(false)
+  const [tickBusy, setTickBusy] = useState(false)
+  const [tickError, setTickError] = useState('')
   useEffect(() => {
     if (!startEditing || started.current === startEditing || startEditing.path !== path || file?.path !== path) return
     started.current = startEditing
-    if (file.kind === 'text' && file.source === 'raw') void edit(path)
+    if (file.kind === 'text' && file.source === 'raw') void edit(path, DELIMITED_SUFFIXES.includes(suffixOf(path)) ? 'table' : 'text')
   }, [startEditing, path, file, edit])
 
   useEffect(() => {
     setEditing(null)
     setOpening(false)
     setEditError('')
+    setTickError('')
     setFile(null)
     setError(null)
     setConfirming(false)
@@ -738,19 +755,24 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     )
   }
   if (editing && editing.path === path) {
+    const done = {
+      onClose: () => { inEditor.current = false; setEditing(null); void recheck(true) },
+      onSaved: async (r: TextSaved) => {
+        void indexText(path, { reindexing: r.reindexing })
+        // The view the editor gives way to is of the file as saved.
+        const f = await api.file(path).catch(() => null)
+        if (f && open.current.path === path) setFile(f)
+      },
+      onCopied: (r: TextSaved) => { void indexText(r.path, { created: true, reindexing: r.reindexing }); onOpen?.(r.path) },
+    }
+    if (editing.kind === 'table') return <TableEditor key={`${path}:table`} open={editing} outside={outside} {...done} onAsText={() => void edit(path, 'text')} />
     return (
       <TextEditor
-        key={path}
+        key={`${path}:text`}
         open={editing}
         outside={outside}
-        onClose={() => { inEditor.current = false; setEditing(null); void recheck(true) }}
-        onSaved={async r => {
-          void indexText(path, { reindexing: r.reindexing })
-          // The view the editor gives way to is of the file as saved.
-          const f = await api.file(path).catch(() => null)
-          if (f && open.current.path === path) setFile(f)
-        }}
-        onCopied={r => { void indexText(r.path, { created: true, reindexing: r.reindexing }); onOpen?.(r.path) }}
+        {...done}
+        other={DELIMITED_SUFFIXES.includes(suffixOf(path)) ? { label: 'Edit as table', title: 'Edit this file as a table', open: () => void edit(path, 'table') } : undefined}
       />
     )
   }
@@ -816,6 +838,46 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   // The version the previews' addresses carry (see fresh).
   const version = fresh?.mtime === file.mtime ? fresh.at : file.mtime
   const editLocked = readOnly ?? (file.size > TEXT_MAX ? `${TEXT_TOO_LARGE} Download it to change it.` : null)
+  const canEdit = !!onOpen && isText && file.source === 'raw'
+  // A Markdown file's task list boxes are ticked where it may be edited.
+  const canTick = canEdit && !editLocked
+
+  /** A task list box ticked or unticked: that one line of the file changes,
+   *  saved as an edit is, over the version shown. */
+  const tickTask = async (at: TaskAt, done: boolean): Promise<boolean> => {
+    if (ticking.current) return false
+    ticking.current = true
+    setTickBusy(true)
+    setTickError('')
+    const changed = 'This file changed after it was shown, so nothing was saved. It is shown as it is now.'
+    const bare = (t: string) => t.startsWith('\ufeff') ? t.slice(1) : t
+    try {
+      const t = await api.textFile(path)
+      const was = bare(file.content ?? '')
+      const now = bare(t.content)
+      if (file.truncated ? !now.startsWith(was) : now !== was) {
+        await recheck(true)
+        setTickError(changed)
+        return false
+      }
+      const next = toggleTask(t.content, at.line, at.column, done)
+      if (next === null) { setTickError('That box is not in the file as it was shown, so nothing was saved.'); return false }
+      const r = await api.saveText(path, next, t.version)
+      void indexText(path, { reindexing: r.reindexing })
+      const f = await api.file(path).catch(() => null)
+      if (f && open.current.path === path) setFile(f)
+      return true
+    } catch (e) {
+      if (e instanceof TextConflict) {
+        await recheck(true)
+        setTickError(changed)
+      } else setTickError(String((e as Error).message ?? e))
+      return false
+    } finally {
+      ticking.current = false
+      setTickBusy(false)
+    }
+  }
 
   // A failed delete replaces the view with the error, as a failed open does.
   const doDelete = async () => {
@@ -854,7 +916,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const treeView = <DataTree text={file.content ?? ''} format={isYaml ? 'yaml' : 'json'} />
 
   const previewView = isStructured ? treeView : isDelimited ? (
-    <CsvTable text={file.content ?? ''} suffix={suffix} truncated={file.truncated} />
+    <CsvTable text={file.content ?? ''} suffix={suffix} truncated={file.truncated} editable={canEdit && !editLocked} />
   ) : isHtml ? (
     // Keyed by the file's version, so a page rewritten in place is read again.
     <iframe
@@ -912,8 +974,11 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   ) : isText ? (
     <div className="viewer-body">
       {/* Streamdown keeps a heading whose place in the text is as it was, whatever it says now. */}
+      {isMarkdown && tickError && <Callout tone="error" size="sm" className="md-task-error" onDismiss={() => setTickError('')}>{tickError}</Callout>}
       {isMarkdown
-        ? <div className="md-body"><Streamdown key={file.content}>{file.content ?? ''}</Streamdown></div>
+        ? <div className="md-body">{canTick
+          ? <TaskMarkdown key={file.content} text={file.content ?? ''} busy={tickBusy} onTick={tickTask} />
+          : <Streamdown key={file.content}>{file.content ?? ''}</Streamdown>}</div>
         : <pre className="text-body">{file.content ?? ''}</pre>}
       {file.truncated && <p className="muted">Preview truncated; use Download for the full file.</p>}
     </div>
@@ -937,6 +1002,8 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     views.push({ key: 'indexed', label: 'Indexed text', node: indexedView })
   }
   const active = views.some(v => v.key === tab) ? tab : (views[0]?.key ?? 'preview')
+  // A CSV or TSV file is edited as a table from its Table tab, as text from Source.
+  const asTable = isDelimited && active === 'preview'
 
   return (
     <div className="viewer">
@@ -960,9 +1027,11 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
               <IconButton variant="secondary" size="sm" icon={<ZoomInIcon />} label="Zoom in" disabled={zoom >= ZOOM_MAX - 0.001} onClick={() => zoomControl.current?.zoomTo(stepZoom(zoom, 1))} />
             </span>
           )}
-          {onOpen && isText && file.source === 'raw' && (editLocked
+          {canEdit && (editLocked
             ? <LockedButton reason={editLocked}>Edit</LockedButton>
-            : <Button variant="secondary" size="sm" loading={opening} onClick={() => void edit(path)} title="Edit this file's text">Edit</Button>)}
+            : asTable
+              ? <Button variant="secondary" size="sm" loading={opening} onClick={() => void edit(path, 'table')} title="Edit this table. Edit as text is in the editor.">Edit</Button>
+              : <Button variant="secondary" size="sm" loading={opening} onClick={() => void edit(path)} title="Edit this file's text">Edit</Button>)}
           <Button variant="secondary" size="sm" onClick={() => setFindOpen(o => !o)} title="Find text in this file">Find</Button>
           <Button variant="secondary" size="sm" title={`${copyLinkLabel(linkBase)}. It opens only for people who can open the file.`} onClick={() => void copyItemLink(itemOf(file.path), linkBase)}>Copy link</Button>
           {labelsLocked

@@ -3,8 +3,8 @@ import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts, type Publi
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
-  Button, Callout, Checkbox, ConfirmModal, EmptyState, IconButton, Input, Modal, ProgressBar, RefreshButton,
-  toast, useContextMenu, type MenuEntry,
+  Button, Callout, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, ProgressBar, RefreshButton,
+  SegmentedControl, toast, useContextMenu, type MenuEntry,
 } from '@parallelworks/ui'
 import type { Display } from '../App'
 import { api } from '../api'
@@ -28,6 +28,7 @@ import { chooseUpload, onShellDrop, shellListsFolders } from '../nativeShell'
 import { downloadItems, downloadPath } from '../libraryDownload'
 import { indexText, startPathJob, startUpload } from '../transfers'
 import { NO_BASE, TextConflict } from '../textFiles'
+import { columnNames, headerLine } from '../csvDoc'
 import { leaveUnsaved } from '../unsaved'
 import { TransferPanel } from '../components/TransferPanel'
 import { forgetSelectionUnder, renameSelection, selectLibraryEntry } from '../components/LibraryDetails'
@@ -51,6 +52,16 @@ const SHARED_DELETE = 'This is the shared main library: it goes for everyone who
 /** A folder a link leads to, as the tree reads its path: shown open, in
  *  view and selected. Each link is one of these, the same folder or not. */
 export interface Reveal { path: string }
+
+/** The New file dialog turned to a table (a CSV file) or back to text:
+ *  the name's kind follows. */
+function newFileKind<D extends { value: string; table?: boolean }>(d: D, table: boolean): D {
+  const dot = d.value.lastIndexOf('.')
+  const stem = dot > 0 ? d.value.slice(0, dot) : d.value
+  const ext = dot > 0 ? d.value.slice(dot).toLowerCase() : ''
+  const value = table ? (ext === '.csv' || ext === '.tsv' ? d.value : `${stem}.csv`) : (ext === '.csv' || ext === '.tsv' ? `${stem}.md` : d.value)
+  return { ...d, table, value }
+}
 
 export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRead }: {
   display: Display | null
@@ -93,6 +104,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     value: string
     busy: boolean
     error: string
+    /** A new file that is a table, and the names of its columns as typed. */
+    table?: boolean
+    columns?: string
   } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ path: string; isDir: boolean; error: string } | null>(null)
   /** A folder of the viewer's space being shared: the space and the folder in it. */
@@ -161,8 +175,11 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         if (r.renamed) renameSelection(r.renamed.from, r.renamed.to)
         libraryWritten(lib)
       } else if (d.mode === 'newfile') {
-        const name = d.value.trim().replace(/^\/+|\/+$/g, '')
-        const r = await api.saveText(d.path ? `${d.path}/${name}` : name, '', NO_BASE)
+        let name = d.value.trim().replace(/^\/+|\/+$/g, '')
+        // A table is a CSV file (or TSV, named so), its header the names typed.
+        if (d.table && !/\.(csv|tsv)$/i.test(name)) name += '.csv'
+        const text = d.table ? headerLine(columnNames(d.columns ?? ''), /\.tsv$/i.test(name) ? '\t' : ',') : ''
+        const r = await api.saveText(d.path ? `${d.path}/${name}` : name, text, NO_BASE)
         void indexText(r.path, { created: true, reindexing: r.reindexing })
         setRefreshKey(k => k + 1)
         setStartEditing({ path: r.path })
@@ -990,6 +1007,21 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
             } : undefined}
             onKeyDown={e => { if (e.key === 'Enter') void submitName() }}
           />
+          {nameDialog.mode === 'newfile' && (
+            <div className="name-dialog-kind">
+              <SegmentedControl label="Kind of file" size="sm"
+                options={[{ value: 'text', label: 'Text' }, { value: 'table', label: 'Table (CSV)' }]}
+                value={nameDialog.table ? 'table' : 'text'}
+                onValueChange={v => setNameDialog(d => d && newFileKind(d, v === 'table'))} />
+              {nameDialog.table && (
+                <Field label="Columns" help="Their names, separated by commas: the table's first row.">
+                  <Input value={nameDialog.columns ?? ''} placeholder="Date, Issue, Reported by, Status, Fixed in"
+                    onChange={e => { const columns = e.target.value; setNameDialog(d => d && { ...d, columns }) }}
+                    onKeyDown={e => { if (e.key === 'Enter') void submitName() }} />
+                </Field>
+              )}
+            </div>
+          )}
           {nameDialog.error && <Callout tone="error" size="sm" className="name-dialog-error">{nameDialog.error}</Callout>}
         </Modal>
       )}
