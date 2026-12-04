@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,6 +165,8 @@ func makeStaging(dir string) (string, error) {
 	}
 	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", root)
+	} else if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%s lets other accounts in, so a folder of its own there cannot be kept to this account", root)
 	}
 	if ents, err := readDir(root); err == nil {
 		for _, ent := range ents {
@@ -244,7 +247,11 @@ func publish(written []string, staging, file string, pieces, overwrite bool) (fi
 		}
 		return nil, false, apierr.New(500, "%s, so the export %s in %s stays as it was: %v", why, name, dir, cause)
 	}
-	for _, f := range ExportFiles(file, pieces) {
+	// An export is replaced in both the forms a name can take: the file itself,
+	// and the files a thread of SQL of your own (name.0, name.1 and on), so
+	// overwriting one never leaves the other under the same name.
+	old := append(ExportFiles(file, pieces), ExportFiles(file, !pieces)...)
+	for _, f := range old {
 		if err := rename(f, filepath.Join(aside, filepath.Base(f))); err != nil {
 			return undo("the old files could not be set aside", err)
 		}
@@ -394,7 +401,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	}
 	defer exporting.Delete(lock)
 	pieces := plan.Raw && o.Format == gufi.ExportText
-	if !o.Overwrite && len(ExportFiles(file, pieces)) > 0 {
+	// A name is taken when either form is there: the file itself, or the files
+	// a thread of SQL of your own.
+	if !o.Overwrite && len(ExportFiles(file, pieces))+len(ExportFiles(file, !pieces)) > 0 {
 		return nil, exportExists(o.Name, dir)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -402,7 +411,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	}
 	// gufi_query writes in a folder only this account can enter, and its
 	// files take their names in dir once whole: no link put in dir is
-	// followed, and an export being replaced stays until then.
+	// followed, and an export being replaced is set aside until then.
 	staging, err := makeStaging(dir)
 	if err != nil {
 		return nil, apierr.New(500, "the export folder cannot be written: %v", err)

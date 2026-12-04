@@ -89,6 +89,10 @@ func TestExportPlansAreTheQueryWithoutItsLimit(t *testing.T) {
 		if qerr != nil {
 			continue
 		}
+		if q.Raw {
+			// SQL of your own keeps its text as written, limit or not.
+			continue
+		}
 		if strings.Contains(q.Stages.E+q.Stages.G, "LIMIT -1") {
 			t.Fatalf("%s: the query has no limit: %+v", body, q.Stages)
 		}

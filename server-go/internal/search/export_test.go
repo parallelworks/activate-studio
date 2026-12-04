@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -150,6 +151,60 @@ func TestExportPublishNeverReplacesWhatItMayNot(t *testing.T) {
 		t.Fatalf("the replaced export's third piece stayed: %q", left)
 	}
 	if b, _ := os.ReadFile(got[1]); string(b) != "new 1\n" {
+		t.Fatalf("%q", b)
+	}
+}
+
+// A staging folder the Studio did not make with only its own access is not
+// used: one another account can enter could be swapped on the way.
+func TestMakeStagingRefusesAFolderOtherAccountsCanEnter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not the same on Windows")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, stagingDir)
+	os.Mkdir(root, 0o700)
+	os.Chmod(root, 0o755) // the umask may have made it stricter
+	if _, err := makeStaging(dir); err == nil {
+		t.Fatal("a staging folder other accounts can enter was used")
+	}
+	os.RemoveAll(root)
+	staging, err := makeStaging(dir)
+	if err != nil || !strings.HasPrefix(filepath.Base(staging), "export-") {
+		t.Fatalf("%q %v", staging, err)
+	}
+	if st, err := os.Lstat(root); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("the staging folder it made: %v %v", st, err)
+	}
+}
+
+// An overwrite replaces both forms a name can take: the file itself, and the
+// files a thread of SQL of your own.
+func TestExportOverwriteReplacesBothForms(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "r.tsv")
+	staging := filepath.Join(dir, stagingDir, "export-1")
+	os.MkdirAll(staging, 0o700)
+	os.WriteFile(file, []byte("old file\n"), 0o644)
+	os.WriteFile(filepath.Join(staging, "r.tsv.0"), []byte("new 0\n"), 0o644)
+	got, keep, err := publish([]string{filepath.Join(staging, "r.tsv.0")}, staging, file, true, true)
+	if err != nil || keep || !reflect.DeepEqual(got, []string{file + ".0"}) {
+		t.Fatalf("a raw export over a file: %q %v %v", got, keep, err)
+	}
+	if _, err := os.Lstat(file); err == nil {
+		t.Fatal("the file of the other form stayed")
+	}
+	staging = filepath.Join(dir, stagingDir, "export-2")
+	os.MkdirAll(staging, 0o700)
+	os.WriteFile(filepath.Join(staging, "r.tsv"), []byte("new file\n"), 0o644)
+	got, keep, err = publish([]string{filepath.Join(staging, "r.tsv")}, staging, file, false, true)
+	if err != nil || keep || !reflect.DeepEqual(got, []string{file}) {
+		t.Fatalf("a file over a raw export: %q %v %v", got, keep, err)
+	}
+	if left := ExportFiles(file, true); len(left) != 0 {
+		t.Fatalf("the files a thread of the replaced export stayed: %q", left)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "new file\n" {
 		t.Fatalf("%q", b)
 	}
 }
