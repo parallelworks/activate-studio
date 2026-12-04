@@ -38,18 +38,33 @@ mounted() {
   mount | grep -F " on $p (" >/dev/null
 }
 
+# Whether an image file is still attached: hdiutil info names it by its
+# real path while any device has it open.
+image_attached() {
+  local p
+  p="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")" || return 1
+  hdiutil info | grep -F "$p" >/dev/null
+}
+
 # hdiutil fails now and then on CI runners ("Resource busy", mostly on
 # detach while the system still holds the new volume): each call is tried
 # a few times, a detach is forced last, and the message shows if it gives up.
+# convert's busies last longer than the rest ("Resource temporarily
+# unavailable" outlasts 30 s), so it backs off further between tries.
 hdi() {
-  local n out
-  for n in 1 2 3 4 5; do
+  local n out max=5
+  if [ "$1" = convert ]; then max=6; fi
+  for n in $(seq 1 "$max"); do
     if out="$(hdiutil "$@" 2>&1)"; then return 0; fi
     # A detach can report failure and still go through, and the next try
     # then finds nothing there ("No such file or directory"): it is done
     # once nothing is mounted at the mount point.
     if [ "$1" = detach ] && ! mounted "${@: -1}"; then return 0; fi
-    sleep "$((n * 2))"
+    if [ "$1" = convert ]; then
+      sleep "$((1 << n))" # 2, 4, 8, 16, 32, 64: 126 s in all
+    else
+      sleep "$((n * 2))"
+    fi
   done
   if [ "$1" = detach ] && out="$(hdiutil detach -force "${@: -1}" 2>&1)"; then return 0; fi
   echo "make_dmg: hdiutil $1 failed: $out" >&2
@@ -87,6 +102,14 @@ if [ -n "$ICNS" ]; then
   # Finder info: 32 bytes, with kHasCustomIcon (0x0400) in the flags at byte 8.
   xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$WORK/mnt"
   hdi detach "$WORK/mnt"
+  # detach can return while the system still has the read-write image
+  # attached; convert then fails "Resource temporarily unavailable" until
+  # it lets go. Wait for hdiutil to forget it before converting (convert's
+  # own retries cover a busy that outlasts this).
+  for _ in $(seq 1 15); do
+    image_attached "$WORK/rw.dmg" || break
+    sleep 2
+  done
   hdi convert "$WORK/rw.dmg" -format UDZO -ov -o "$OUT"
   rm -f "$WORK/rw.dmg"
   # Checked on the finished image, read only.
