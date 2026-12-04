@@ -64,6 +64,97 @@ func TestRunScriptIsNotStoppedByItsTerminal(t *testing.T) {
 		return
 	}
 	ownsTerminal(t)
+	cmd, data := loginProbeCommand(t, "")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("studio-run.sh: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		state := groupState(cmd.Process.Pid)
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		t.Fatalf("studio-run.sh did not finish; its process group:\n%s", state)
+	}
+	b, err := os.ReadFile(filepath.Join(data, "started"))
+	if err != nil {
+		t.Fatal("the server was not started:", err)
+	}
+	got := strings.Split(string(b), "\n")
+	if len(got) < 2 || !strings.Contains(got[0], filepath.Join(cmd.Dir, "from-profile")) || got[1] != "FILE:"+filepath.Join(cmd.Dir, "krb5cc") {
+		t.Errorf("the server got PATH and KRB5CCNAME %q, want the login shell's", got)
+	}
+}
+
+func TestLoginProbeDoesNotOutliveServerStartup(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("login probe does not detach without setsid")
+	}
+	for _, mode := range []string{"stop", "kill", "finish"} {
+		t.Run(mode, func(t *testing.T) {
+			startup := `sleep 120 &` + "\n" + `printf '%s %s\n' "$BASHPID" "$!" >"$HOME/probe-pids"` + "\n"
+			if mode != "finish" {
+				startup += "wait\n"
+			}
+			cmd, _ := loginProbeCommand(t, startup)
+			p, err := startServerProcess(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(p.killTree)
+			go func() { _ = cmd.Wait(); p.exited() }()
+
+			var shell, helper int
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				b, _ := os.ReadFile(filepath.Join(cmd.Dir, "probe-pids"))
+				if n, _ := fmt.Sscan(string(b), &shell, &helper); n == 2 {
+					break
+				}
+			}
+			if shell <= 1 || helper <= 1 {
+				t.Fatal("login shell did not report its startup helper")
+			}
+			defer syscall.Kill(shell, syscall.SIGKILL)
+			defer syscall.Kill(helper, syscall.SIGKILL)
+			if mode != "finish" && (!processRunning(shell) || !processRunning(helper)) {
+				t.Fatal("login shell and its helper must both be running at shutdown")
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			switch mode {
+			case "stop":
+				p.stop(time.Second)
+			case "kill":
+				p.killTree()
+			}
+			for time.Now().Before(deadline) {
+				if !processRunning(shell) && !processRunning(helper) {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Errorf("login probe or helper survived %s: shell=%t helper=%t", mode, processRunning(shell), processRunning(helper))
+		})
+	}
+}
+
+func processRunning(pid int) bool {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	return len(fields) > 0 && fields[0] != "Z"
+}
+
+func loginProbeCommand(t *testing.T, startup string) (*exec.Cmd, string) {
+	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "..", "deploy", "linux", "studio-run.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,36 +168,13 @@ func TestRunScriptIsNotStoppedByItsTerminal(t *testing.T) {
 	}
 	write(filepath.Join(tree, "studio-run.sh"), string(src))
 	write(filepath.Join(tree, "app", "bin", "studio-server"), "#!/bin/bash\nprintf '%s\\n' \"$PATH\" \"${KRB5CCNAME:-}\" >\"$STUDIO_DATA_DIR/started\"\n")
-	write(filepath.Join(home, ".profile"), "PATH=\"$HOME/from-profile:$PATH\"\nexport KRB5CCNAME=FILE:$HOME/krb5cc\n")
+	write(filepath.Join(home, ".profile"), "PATH=\"$HOME/from-profile:$PATH\"\nexport KRB5CCNAME=FILE:$HOME/krb5cc\n"+startup)
 
 	cmd := exec.Command("/bin/bash", filepath.Join(tree, "studio-run.sh"), "--once", data)
+	cmd.Dir = home
 	cmd.Env = append(envWithout(os.Environ(), "SHELL", "HOME", "KRB5CCNAME", "STUDIO_GO_SERVER_BIN", "STUDIO_RUN_PORT"),
 		"SHELL=/bin/bash", "HOME="+home, "STUDIO_GO_SERVER=1", "STUDIO_DEFAULT_KB="+t.TempDir())
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err = <-done:
-	case <-time.After(20 * time.Second):
-		state := groupState(cmd.Process.Pid)
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		<-done
-		t.Fatalf("studio-run.sh did not finish; its process group:\n%s", state)
-	}
-	if err != nil {
-		t.Fatalf("studio-run.sh: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(data, "started"))
-	if err != nil {
-		t.Fatal("the server was not started:", err)
-	}
-	got := strings.Split(string(b), "\n")
-	if len(got) < 2 || !strings.Contains(got[0], filepath.Join(home, "from-profile")) || got[1] != "FILE:"+filepath.Join(home, "krb5cc") {
-		t.Errorf("the server got PATH and KRB5CCNAME %q, want the login shell's", got)
-	}
+	return cmd, data
 }
 
 // inTerminal runs the calling test again in a process that leads a session

@@ -73,33 +73,44 @@ stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 # comes along, so ssh to a host that takes Kerberos tickets finds the cache
 # the person's terminal uses.
 #
-# The shell runs in a session of its own (setsid, from util-linux), with no
-# terminal. An interactive shell opens the terminal of the session it is in
-# whatever its stdin is, and when this script is not in that terminal's
-# foreground (a window of v1.221 or earlier started from a terminal runs it
-# in a process group of its own; a job put in the background) bash stops its
-# whole process group with SIGTTIN: this script and the timer below
-# included, so the five seconds never ran out (#1099).
-# In its own session the shell has no terminal to take, and a shell still
-# running at the limit is killed with what its startup files started.
-login_env() {
-  local sh out n=0 pid detach=
-  sh="${SHELL:-}"
-  [ -x "$sh" ] || sh="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
-  [ -x "$sh" ] || return 0
+login_probe() {
+  local sh="$1" owner="${2:-}" out n=0 pid stat parent
   out="$(mktemp "${TMPDIR:-/tmp}/studio-path.XXXXXX")" || return 0
-  # A background job of a script leads no process group, so setsid runs the
-  # shell in place: $! is the shell, and the leader of its own group.
-  command -v setsid >/dev/null 2>&1 && detach=setsid
-  $detach "$sh" -ilc 'printf "\n__STUDIO_PATH__=%s\n__STUDIO_KRB5CCNAME__=%s\n" "$PATH" "${KRB5CCNAME:-}"' </dev/null >"$out" 2>/dev/null &
+  "$sh" -ilc 'printf "\n__STUDIO_PATH__=%s\n__STUDIO_KRB5CCNAME__=%s\n" "$PATH" "${KRB5CCNAME:-}"' </dev/null >"$out" 2>/dev/null &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-  # An interactive bash ignores TERM.
-  if kill -0 "$pid" 2>/dev/null; then
-    if [ -n "$detach" ]; then kill -KILL -- "-$pid" 2>/dev/null; else kill "$pid" 2>/dev/null; fi
-  fi
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+    if [ -n "$owner" ]; then
+      # PPID in Bash is static; procfs shows reparenting when the server group dies.
+      IFS= read -r stat </proc/self/stat || break
+      read -r _ parent _ <<<"${stat##*) }"
+      [ "$parent" = "$owner" ] || break
+    fi
+    sleep 0.1
+    n=$((n + 1))
+  done
   grep -E '^__STUDIO_(PATH|KRB5CCNAME)__=' "$out" | tail -n 2
   rm -f "$out"
+  if [ -n "$owner" ]; then
+    # The watchdog is the group leader; kill same-group helpers even if the shell exited.
+    kill -KILL 0
+  elif [ "$n" -eq 50 ]; then
+    # Without setsid, the shell still shares our group.
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+}
+
+login_env() {
+  local sh="${SHELL:-}" owner="$BASHPID"
+  [ -x "$sh" ] || sh="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
+  [ -x "$sh" ] || return 0
+  if command -v setsid >/dev/null 2>&1; then
+    # A background login shell can stop the server's whole group with SIGTTIN (#1099).
+    # Detach the watchdog with the shell; owner was captured before the async fork.
+    setsid /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
+    wait "$!" 2>/dev/null || true
+  else
+    login_probe "$sh"
+  fi
 }
 LOGIN_ENV="$(login_env)"
 LOGIN_PATH="$(printf '%s\n' "$LOGIN_ENV" | sed -n 's/^__STUDIO_PATH__=//p' | tail -n 1)"

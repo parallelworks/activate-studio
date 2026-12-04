@@ -287,7 +287,7 @@ section "Started from a terminal: an interactive bash in a pseudo-terminal runs 
 mkdir -p "$T/term1" && chmod 777 "$T/term1"
 as tester env DISPLAY=:99 NO_AT_BRIDGE=1 "${SANDBOX[@]}" SHELL=/bin/bash \
   STUDIO_SHELL_TEST=1 STUDIO_SHELL_TEST_PLAN=hold STUDIO_SHELL_TEST_DIR="$T/term1" \
-  dbus-run-session -- "$(py_of "$TREE")" -I -c 'import pty, sys; pty.spawn(["/bin/bash", "-ic", sys.argv[1] + "; true"])' "$BIN" \
+  dbus-run-session -- "$(py_of "$TREE")" -I -c 'import pty, sys; pty.spawn(["/bin/bash", "-ic", "\"$1\"; true", "bash", sys.argv[1]])' "$BIN" \
   </dev/null >"$OUT/term1.log" 2>&1 &
 LAUNCHED=$!
 if wait_for 300 test -s "$T/term1/ready"; then
@@ -297,9 +297,17 @@ else
   ps -u tester -o pid=,pgid=,sid=,stat=,args= | grep -E 'studio-run|studio-server|bash -i' | grep -v grep | sed 's/^/        /'
   tail -n 6 "$H/.local/share/activate-studio-data/logs/studio.log" 2>/dev/null | sed 's/^/        /'
 fi
-as tester "$BIN" --stop >/dev/null 2>&1
-wait "$LAUNCHED" 2>/dev/null
-wait_gone tester && ok "and --stop ended it and everything it started" || { bad "left running after --stop:"; leftovers tester | sed 's/^/        /'; }
+check "--stop returned successfully" as tester timeout -k 2 25 "$BIN" --stop
+exited() { ! kill -0 "$1" 2>/dev/null; }
+if wait_for 20 exited "$LAUNCHED" && wait_gone tester; then
+  wait "$LAUNCHED" 2>/dev/null
+  ok "and --stop ended it and everything it started"
+else
+  bad "the terminal launch did not exit after --stop:"
+  ps -o pid=,args= -p "$LAUNCHED" | sed 's/^/        /'
+  leftovers tester | sed 's/^/        /'
+  exit 1
+fi
 
 if [ "$KIND" = tarball ]; then
   section "After an update that changed the window's program"
