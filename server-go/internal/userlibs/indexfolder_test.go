@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +18,20 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
+
+// rootsFolder is a folder of root's that no other account can write in, or
+// "" when there is none: /usr/share is not one everywhere (GitHub's Ubuntu
+// runners make it mode 777).
+func rootsFolder() string {
+	for _, d := range []string{"/usr/share", "/usr/lib", "/usr", "/etc"} {
+		if fi, err := os.Stat(d); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid == 0 && fi.Mode().Perm()&0o022 == 0 {
+				return d
+			}
+		}
+	}
+	return ""
+}
 
 func warned(r answer, name string) string {
 	for _, s := range r.Body["steps"].([]any) {
@@ -68,10 +84,10 @@ func TestAFolderOthersCouldChangeIsReadOnlyWithoutTheHelper(t *testing.T) {
 	os.Chmod(open, 0o777)
 
 	// Another account's folder, root's.
-	if os.Getuid() != 0 {
-		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "/usr/share"})
+	if root := rootsFolder(); os.Getuid() != 0 && root != "" {
+		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": root})
 		eq(t, []any{o.Body["ok"], o.Body["owned"], o.Body["canShare"]}, []any{true, false, false}, "root's folder")
-		match(t, warned(o, "folder"), `belongs to another account \(uid 0\)\. It is indexed and read as you, and the Library does not write`, "owned by another")
+		match(t, warned(o, "folder"), `^`+regexp.QuoteMeta(root)+` belongs to another account \(uid 0\)\. It is indexed and read as you, and the Library does not write`, "owned by another")
 		match(t, o.Body["shareWhy"], `only its owner can share it`, "why not shared")
 	}
 

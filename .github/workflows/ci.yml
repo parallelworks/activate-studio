@@ -235,17 +235,12 @@ jobs:
           sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
           sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
           cat /opt/gufi/manifest.json
-      # TestTheIndexLogNamesALibraryByItsName (internal/libapi), which runs
-      # only with GUFI, fails in about half its runs on its own on a cleanup
-      # race: something still writes in its index folder after the test has
-      # stopped the builds, so its TempDir cannot be removed. Its assertions
-      # pass; it is skipped here until the race is fixed.
       - name: go test
         working-directory: server-go
         env:
           STUDIO_TEST_SHELLS: all
           STUDIO_GUFI_BIN: /opt/gufi/bin
-        run: go test -p 4 -skip '^TestTheIndexLogNamesALibraryByItsName$' ./...
+        run: go test -p 4 ./...
       # As deploy/linux/build_app.sh and deploy/mac/build_app.sh build them
       # (static, no cgo); the Linux server must list its routes.
       - name: the release binaries

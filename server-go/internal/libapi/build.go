@@ -52,6 +52,7 @@ type builds struct {
 	kicks    map[string]*time.Timer
 	syncOn   bool
 	stopping atomic.Bool
+	runs     sync.WaitGroup // the work stop waits for (begin)
 	ctx      context.Context
 	cancel   context.CancelFunc
 	copies   copies
@@ -592,6 +593,10 @@ func (b *builds) start(id string) (index.IndexJob, error) {
 		return *j, nil
 	}
 	job, err := b.ix().StartOwnJob("library:"+id, func(own *index.OwnJob) (int64, error) {
+		if !b.begin() {
+			return 0, index.ErrCancelled
+		}
+		defer b.runs.Done()
 		unlock := b.lock(id)
 		defer unlock()
 		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
@@ -1480,7 +1485,7 @@ func (b *builds) requestSync(id string, delay time.Duration) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.syncOn || b.sweepSec() <= 0 {
+	if b.stopping.Load() || !b.syncOn || b.sweepSec() <= 0 {
 		return
 	}
 	if t := b.kicks[id]; t != nil {
@@ -1490,6 +1495,10 @@ func (b *builds) requestSync(id string, delay time.Duration) {
 		b.mu.Lock()
 		delete(b.kicks, id)
 		b.mu.Unlock()
+		if !b.begin() {
+			return
+		}
+		defer b.runs.Done()
 		if _, err := b.sync(id); err != nil {
 			b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
 		}
@@ -1526,10 +1535,13 @@ func (b *builds) requestAllSyncs() {
 // interval (0 pauses it), one library at a time, and finishes a build a
 // restart interrupted.
 func (b *builds) startSync(ctx context.Context) {
+	if !b.begin() {
+		return
+	}
+	defer b.runs.Done()
 	b.mu.Lock()
 	b.syncOn = true
 	b.mu.Unlock()
-	b.stopping.Store(false)
 	for _, id := range b.builtIDs() {
 		d := b.s.Reg.AddedDef(id)
 		if d == nil || d.Build == nil {
@@ -1546,11 +1558,11 @@ func (b *builds) startSync(ctx context.Context) {
 			// record was not written, so a sync applies the change again.
 			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.State, lb.Pending, lb.HasPending = "ready", nil, true })
 			b.log(fmt.Sprintf("library %s: applying its index depth was interrupted; finishing it", b.libName(id)))
-			go func() {
+			b.goWork(func() {
 				if _, err := b.sync(id); err != nil {
 					b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
 				}
-			}()
+			})
 		case st == "building" || st == "updating":
 			b.log(fmt.Sprintf("library %s: the build was interrupted; building it again from what was read so far", b.libName(id)))
 			b.start(id)
@@ -1582,11 +1594,13 @@ func (b *builds) startSync(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-b.ctx.Done():
+			return
 		case <-t.C:
 		}
 		if b.sweepSec() > 0 {
 			for _, id := range b.builtIDs() {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || b.ctx.Err() != nil {
 					return
 				}
 				if b.jobOf(id) != nil {
@@ -1604,12 +1618,44 @@ func (b *builds) startSync(ctx context.Context) {
 	}
 }
 
-// stop ends the programs of every library build as the server stops.
-// Their state stays 'building' or 'updating', so the next start resumes
-// them. Returns how many builds were running.
-func (b *builds) stop() int {
-	b.stopping.Store(true)
+// stopWait is how long stop waits for the work it cut off to end.
+const stopWait = 20 * time.Second
+
+// begin counts work in the libraries' folders that stop waits for, and is
+// false once stop has begun: that work does not start.
+func (b *builds) begin() bool {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stopping.Load() {
+		return false
+	}
+	b.runs.Add(1)
+	return true
+}
+
+// goWork runs fn in the background as work stop waits for; false, and fn
+// does not run, once stop has begun.
+func (b *builds) goWork(fn func()) bool {
+	if !b.begin() {
+		return false
+	}
+	go func() {
+		defer b.runs.Done()
+		fn()
+	}()
+	return true
+}
+
+// stop ends the programs of every library build as the server stops, and
+// returns once that work and the registry's background probes and counts
+// have ended (up to stopWait), so none of it writes in the index folder
+// after the server let go of it (app.Drain releases the index lock after
+// the stop hooks, for a restarted Studio to take). Their state stays
+// 'building' or 'updating', so the next start resumes them. Returns how
+// many builds were running.
+func (b *builds) stop() int {
+	b.mu.Lock()
+	b.stopping.Store(true)
 	for _, t := range b.kicks {
 		t.Stop()
 	}
@@ -1627,5 +1673,21 @@ func (b *builds) stop() int {
 		}
 	}
 	b.cancel()
+	deadline := time.Now().Add(stopWait)
+	done := make(chan struct{})
+	go func() {
+		b.runs.Wait()
+		close(done)
+	}()
+	ended := true
+	select {
+	case <-done:
+	case <-time.After(stopWait):
+		ended = false
+	}
+	// The probes and counts a build or sync started write library-caps.json.
+	if !b.s.Reg.Close(time.Until(deadline)) || !ended {
+		b.s.a.Log.Warn("libraries: work in the library folders was still running " + stopWait.String() + " after the stop")
+	}
 	return n
 }

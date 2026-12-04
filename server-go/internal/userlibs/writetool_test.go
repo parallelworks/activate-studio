@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -67,10 +68,10 @@ func TestAFolderOthersCanWriteInIsWritten(t *testing.T) {
 	os.Chmod(open, 0o777)
 	p := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/mine"})
 	match(t, warned(p, "path"), `/open can be written by every account, so another account could move or replace a folder under it\. If this folder is replaced, the Library stops writing until you add it again\.`, "unsafe path")
-	if os.Getuid() != 0 {
-		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "/usr/share"})
+	if root := rootsFolder(); os.Getuid() != 0 && root != "" {
+		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": root})
 		eq(t, []any{o.Body["ok"], o.Body["readOnly"], o.Body["canShare"]}, []any{true, nil, false}, "root's folder")
-		match(t, warned(o, "folder"), `^/usr/share belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
+		match(t, warned(o, "folder"), `^`+regexp.QuoteMeta(root)+` belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
 	}
 }
 

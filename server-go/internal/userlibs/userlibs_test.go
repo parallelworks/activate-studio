@@ -322,7 +322,8 @@ func TestSSHConnectionTestStepByStep(t *testing.T) {
 	eq(t, r.Body["shell"], true, "shell")
 	match(t, stepDetail(r, "index"), `2 directories and 3 files`, "index step")
 	eq(t, r.Body["vectors"], false, "no vector tables")
-	eq(t, len(r.Body), 8, "the test's fields")
+	eq(t, r.Body["fullText"], false, "no words tables")
+	eq(t, len(r.Body), 9, "the test's fields")
 	if !h.sawSession("ssh://me@linux-box:2222", "") {
 		t.Error("the session is the user's own ssh, on the port given")
 	}
