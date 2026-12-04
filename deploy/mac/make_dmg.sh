@@ -38,8 +38,9 @@ mounted() {
   mount | grep -F " on $p (" >/dev/null
 }
 
-# Whether an image file is still attached: hdiutil info names it by its
-# real path while any device has it open.
+# Whether an image file is still attached: hdiutil info prints it as an
+# image-path and an image-alias (the /private/var form of /var/...), so a
+# line naming the real path means some device still has it open.
 image_attached() {
   local p
   p="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")" || return 1
@@ -60,10 +61,12 @@ hdi() {
     # then finds nothing there ("No such file or directory"): it is done
     # once nothing is mounted at the mount point.
     if [ "$1" = detach ] && ! mounted "${@: -1}"; then return 0; fi
-    if [ "$1" = convert ]; then
-      sleep "$((1 << n))" # 2, 4, 8, 16, 32, 64: 126 s in all
-    else
-      sleep "$((n * 2))"
+    if [ "$n" -lt "$max" ]; then
+      if [ "$1" = convert ]; then
+        sleep "$((1 << n))" # 2, 4, 8, 16, 32 s between its six tries
+      else
+        sleep "$((n * 2))"
+      fi
     fi
   done
   if [ "$1" = detach ] && out="$(hdiutil detach -force "${@: -1}" 2>&1)"; then return 0; fi
