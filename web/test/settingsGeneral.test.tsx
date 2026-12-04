@@ -57,7 +57,7 @@ function stub(over: Partial<Server> = {}): Server {
     if (init?.mode === 'no-cors') { s.noCors.push(url); return new Response(null, { status: 200 }) }
     if (url === '/api/settings' && method === 'PUT') { s.puts.push(body); return reply({ effective: { ...EFFECTIVE, ...body } }) }
     if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: !s.noVectors, libraries: [
-      { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z' },
+      { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z', extOnly: true },
       { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
       { id: 'cluster-runs', label: 'runs', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs', spread: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/ext-text.db', format: 'studio', writing: false, error: "gufi_query in /opt/gufi/bin cannot read GUFI's common external databases: unrecognized option" },
       { id: 'cluster-done', label: 'done', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/i/done', spread: '/home/ada/i/.extdb/spread', extTree: '/home/ada/i/.extdb/spread/ext', artifact: '/home/ada/i/.extdb/ext-text.db', format: 'ext', fsid: 'cluster.example.org:/home', files: 3, shards: 2, writing: false },
@@ -236,6 +236,7 @@ describe('Settings, General tabs', () => {
     const box = screen.getByTestId('extdb-preview')
     expect(box.textContent).toContain('--external-copy ext')
     expect(box.textContent).toContain('those already converted stay in the new format and stay searchable')
+    expect(box.textContent).toContain("Once converted, a library keeps its text and vectors in GUFI's format alone: the Studio's own copies in its index are dropped, and each later update writes only the folders it changed.")
     expect(box.textContent).toContain('Vectors for search by meaning are written with the text, so Write now on a large bucket library takes a while.')
     expect(box.textContent).not.toContain('EXTDB_VECTORS')
     expect(within(box).getByRole('link', { name: /How it works and its risks/ })).toHaveAttribute('href', 'https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md')
@@ -257,7 +258,7 @@ describe('Settings, General tabs', () => {
     expect(within(kb).getByText('GUFI format')).toBeInTheDocument()
     expect(within(kb).getByRole('button', { name: 'Copy GUFI index path' })).toBeInTheDocument()
     expect(within(kb).getByRole('button', { name: 'Copy ext spread tree path' })).toBeInTheDocument()
-    expect(kb.textContent).toContain('5 files in 3 shards')
+    expect(kb.textContent).toContain("5 files in 3 shards, and no copy in its index's own tables")
     const papers = screen.getByTestId('extdb-papers')
     expect(within(papers).getByText("Studio's own format")).toBeInTheDocument()
     fireEvent.click(within(papers).getByRole('button', { name: 'Write now' }))

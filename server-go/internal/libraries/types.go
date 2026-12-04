@@ -28,6 +28,18 @@ type Caps struct {
 	// in GUFI's common schema (ext_vectors), which a search by meaning
 	// reads; Vectors is the Studio's own (gvec) alone.
 	ExtVectors bool `json:"extVectors,omitempty"`
+	// ExtText: they hold text in GUFI's common schema (ext_bm25, or the
+	// earlier ext_bm25_by_file); FullText counts it with the Studio's own
+	// words.
+	ExtText bool `json:"extText,omitempty"`
+	// ExtLegacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file), which a walk reads beside GUFI's.
+	ExtLegacy bool `json:"extLegacy,omitempty"`
+	// ExtTextOnly and ExtVectorsOnly: the whole tree was counted and no
+	// folder has the Studio's own table (words, gvec) beside them, so a
+	// search reads the external databases alone (Library.ExtText).
+	ExtTextOnly    bool `json:"extTextOnly,omitempty"`
+	ExtVectorsOnly bool `json:"extVectorsOnly,omitempty"`
 }
 
 // LocalBuild is an index the Studio builds of a folder on this computer.
@@ -45,6 +57,23 @@ type LocalBuild struct {
 	// HasPending says whether the stored entry has the key.
 	Pending    *string `json:"pending"`
 	HasPending bool    `json:"-"`
+	BuildNotes
+}
+
+// BuildNotes are what the last pass over a folder here left unread, and
+// how it reads.
+type BuildNotes struct {
+	// Unread counts the documents no reader could read; the index log
+	// names them.
+	Unread int64 `json:"unread,omitempty"`
+	// OnlineOnly counts the files a cloud storage provider keeps online
+	// only, whose text was not read, since reading downloads them.
+	OnlineOnly int64 `json:"onlineOnly,omitempty"`
+	// Download: those files are read too, and downloaded.
+	Download bool `json:"download,omitempty"`
+	// Share is the type of the network share the folder is on ("smbfs",
+	// "nfs4"), "" for a file system of this computer.
+	Share string `json:"share,omitempty"`
 }
 
 type localBuildJSON struct {
@@ -56,12 +85,13 @@ type localBuildJSON struct {
 	BuiltAt   *string `json:"builtAt"`
 	Files     *int64  `json:"files"`
 	Dirs      *int64  `json:"dirs"`
+	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -80,7 +110,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -294,11 +324,21 @@ type Library struct {
 	// VectorsUnknown: a library on another system whose vectors were never
 	// looked for; Caps.Vectors false then means unknown.
 	VectorsUnknown bool
-	// ExtText: a library on another system whose index keeps its text in
-	// GUFI's common external databases alone, with no words table, and
-	// ExtVectorsOnly its vectors likewise, with no gvec (UserDef.Ext): a
-	// walk reads the shards and not the Studio's tables.
+	// ExtText: an index that keeps its text in GUFI's common external
+	// databases alone, with no words table in any folder, and
+	// ExtVectorsOnly its vectors likewise, with no gvec: a walk reads the
+	// shards and sends nothing to the Studio's tables. Set for a library the
+	// Studio converted on another system (UserDef.Ext), and for any other
+	// index from what its probe found (Caps.ExtTextOnly, ExtVectorsOnly, or
+	// UserDef.ExtFound for one on another system).
 	ExtText, ExtVectorsOnly bool
+	// ExtCounting: an index on another system whose whole-tree count ran
+	// long at its connection test and goes on in the background
+	// (ExtFound.Partial). What it holds is known from its top levels alone,
+	// so it is read both ways, the external databases in every folder and
+	// the Studio's tables where a folder has them, and never taken to lack
+	// text or vectors.
+	ExtCounting bool
 	// Site is the system a user's own library lives on.
 	Site        string
 	Format      *FormatRecord
@@ -482,6 +522,7 @@ type PublicBuild struct {
 	Files    *int64         `json:"files"`
 	Dirs     *int64         `json:"dirs"`
 	Progress *BuildProgress `json:"progress"`
+	BuildNotes
 }
 
 // SettingsLibrary is a library as Settings shows it (settingsLibrary).
@@ -493,6 +534,10 @@ type SettingsLibrary struct {
 	Build       *PublicBuild           `json:"build,omitempty"`
 	CopyOf      *PublicCopyOf          `json:"copyOf,omitempty"`
 	Bucket      *PublicBucket          `json:"bucket,omitempty"`
+	// RemoveWhy is why the viewer may not remove it: one of the
+	// deployment's libraries on a Studio with sign-in, for a person who
+	// does not administer it.
+	RemoveWhy string `json:"removeWhy,omitempty"`
 }
 
 // PublicCopyOf is what Settings shows of a copy library: where its files

@@ -362,7 +362,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const next: StudioSettings = { ...loadSettings() }
     if (body.appName !== undefined) next.appName = String(body.appName).slice(0, 60) || undefined
     if (body.kbLabel !== undefined) next.kbLabel = String(body.kbLabel).slice(0, 60) || undefined
-    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) && body.sections.length ? body.sections.map(String).slice(0, 20) : undefined
+    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) ? body.sections.map(String).slice(0, 20) : undefined
     if (body.workflowCollection !== undefined) {
       const list = Array.isArray(body.workflowCollection) ? body.workflowCollection.map(n => parseWorkflowEntry(String(n))?.entry).filter((n): n is string => !!n) : []
       next.workflowCollection = list.length ? [...new Set(list)].slice(0, 60) : undefined

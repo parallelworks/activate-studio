@@ -5,6 +5,7 @@ import { gufiVtAvailable, runAcross } from './gufiVt.js'
 import { effectiveSettings } from './settings.js'
 import { addOmission, failureReason, libraryGap, type Omission } from './omissions.js'
 import { REMOTE_PREFIX, remoteHostKey } from './userLibraries.js'
+import { readsEntries } from './indexFormat.js'
 
 /**
  * Which libraries a request means: one, by id (the knowledge base when
@@ -136,11 +137,12 @@ export async function searchScope(libs: Library[], q: string, limit: number, opt
   // The query is embedded for any search by meaning: external databases can
   // carry vectors where the Studio's own tables have none.
   const vectors = opts.semantic && phrase && (libs.some(wantVec) || external) ? await queryVectors(phrase) : []
-  const limitsFor = (words: boolean, vec: boolean): WalkLimits => ({
+  const limitsFor = (words: boolean, vec: boolean, members: Library[]): WalkLimits => ({
     names: nameLimit, paths: nameLimit,
     words: limit * 3, wordsPerDir: limit,
     vectors: vectors.length ? vecLimit : 0, vectorsPerDir: 3,
     studioText: words, studioVectors: vec, external,
+    ...(readsEntries(members) ? { directEntries: true } : {}),
   })
   // Libraries that share a walk: the same machine, and the same kinds, so
   // one query fits them all. A remote host's are stacked; this machine's
@@ -171,7 +173,7 @@ export async function searchScope(libs: Library[], q: string, limit: number, opt
     const words = wordsSearched(members[0]), vec = wantVec(members[0]) && vectors.length > 0
     const byRoot = new Map<string, Library[]>()
     for (const l of members) byRoot.set(l.indexRoot, [...(byRoot.get(l.indexRoot) ?? []), l])
-    const work = walkSearch(q, limitsFor(words, vec), [...byRoot.keys()], vec ? vectors : [], refine)
+    const work = walkSearch(q, limitsFor(words, vec, members), [...byRoot.keys()], vec ? vectors : [], refine)
       .then(rows => rows.flatMap(r => (byRoot.get(r.root) ?? []).map(l => ({ ...r, path: `${l.id}${SEP}${r.path}` }))))
       .catch(e => { for (const l of members) failed(l, e, false); return [] as WalkRow[] })
     // Meaning for a library whose walk could not carry it: one embedded

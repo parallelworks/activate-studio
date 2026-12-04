@@ -1,3 +1,5 @@
+import { PwCodeHomeNote } from '../components/PwCodeHomeNote'
+import { mainLibraryAccess, mainLibrarySettings, type MainLibraryAccess } from '../mainLibraryAccess'
 import { LibrariesSection } from '../components/LibrariesSection'
 import { ModelAccessSection } from '../components/ModelAccessSection'
 import { AccountsSection } from '../components/AccountsSection'
@@ -67,6 +69,9 @@ interface Effective {
   /** Who adds files to the main library where people sign in: everyone
    *  signed in (the default) or its administrators alone. */
   mainLibraryAdders?: 'everyone' | 'admins'
+  /** Who changes what is already there, among those who add: everyone
+   *  (the default) or its administrators, which leaves the rest adding. */
+  mainLibraryEditors?: 'everyone' | 'admins'
   /** Feature previews: the GUFI common external database schema. */
   extdbPreview?: boolean
   ragProxyEnabled: boolean
@@ -163,8 +168,9 @@ const CLAUDE_CODE: SelectItem<NonNullable<Effective['claudeCodeAccounts']>>[] = 
   { value: 'off', label: 'Off' },
 ]
 
-const MAIN_LIBRARY_ADDERS: SelectItem<NonNullable<Effective['mainLibraryAdders']>>[] = [
-  { value: 'everyone', label: 'Everyone who signs in' },
+const MAIN_LIBRARY_ACCESS: SelectItem<MainLibraryAccess>[] = [
+  { value: 'write', label: 'Everyone who signs in' },
+  { value: 'add', label: 'Everyone adds; administrators change' },
   { value: 'admins', label: 'Administrators only' },
 ]
 
@@ -853,16 +859,16 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   {me?.authEnabled && (
                     <Locked why={locked}>
                       <div className="ix-cards" data-testid="main-library-adders">
-                        <IndexGroup title="Adding to the main library" help="Who may add files and folders to the main library.">
-                          <Field label="Who may add files"
+                        <IndexGroup title="Changing the main library" help="Who may add, edit and delete files in the main library.">
+                          <Field label="Who may change files"
                             description={<>
-                              Files a person adds are written by the Studio's own account into the main library, which
-                              everyone who signs in to this Studio can read. Adding covers uploads, new folders, copies and
-                              transfers into it. Only administrators replace, rename, move, label, edit or delete what is
-                              there.
+                              The main library is written by the Studio's own account, and everyone who signs in to this
+                              Studio can read it. Everyone who signs in may add, edit, rename, move, label and delete
+                              there, or only add new files and folders, or only read. Administrators always may. Each
+                              change is recorded in the app log with the account that made it.
                             </>}>
-                            <Select items={MAIN_LIBRARY_ADDERS} value={form.mainLibraryAdders ?? 'everyone'} aria-label="Who may add files to the main library"
-                              onValueChange={v => v && setForm({ ...form, mainLibraryAdders: v })} />
+                            <Select items={MAIN_LIBRARY_ACCESS} value={mainLibraryAccess(form)} aria-label="Who may change files in the main library"
+                              onValueChange={v => v && setForm({ ...form, ...mainLibrarySettings(v) })} />
                           </Field>
                         </IndexGroup>
                       </div>
@@ -1085,6 +1091,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 tools and models, and is what answers without ACTIVATE. People with ACTIVATE can switch either way in
                 the chat bar.
               </p>
+              {cfg.platform && <PwCodeHomeNote />}
               <div className="settings-grid">
                 <Field label="Engine">
                   <Select items={CHAT_ENGINES} value={form.chatEngine ?? 'auto'} onValueChange={v => v && setForm({ ...form, chatEngine: v })} />

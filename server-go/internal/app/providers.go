@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
@@ -88,6 +89,11 @@ type Providers struct {
 	// SpaceFolder is owner's own space, My library: the site it is on
 	// and its folder there; "" and "" for none.
 	SpaceFolder func(owner string) (site, folder string)
+	// CloudWhere is what is known of the cluster site for key's owner:
+	// whether it is a cloud cluster, their home there, and a folder of
+	// theirs on storage that outlives it (userlibs, cloud-home); nil where
+	// nothing is known.
+	CloudWhere func(ctx context.Context, site, key string) *cloudhome.Where
 	// WriteShares is who the library at an index root is shared with for
 	// writing, as ACL entries name them (user:bob, group:team).
 	WriteShares func(indexRoot string) []string

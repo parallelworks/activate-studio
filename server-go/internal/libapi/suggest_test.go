@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +74,38 @@ func TestSuggestionsOfferFoldersThatExistAndAreNotLibraries(t *testing.T) {
 	got = suggest(mac, map[string]bool{}, func(string) error { return os.ErrClosed })
 	if len(got) != 1 || got[0].ID != "desktop" {
 		t.Fatalf("mac unreadable: %+v", got)
+	}
+}
+
+// On macOS the folders of cloud storage providers, in
+// ~/Library/CloudStorage, are offered by provider and account, after Mail;
+// a hidden entry and a plain file are not.
+func TestSuggestionsOfferCloudStorageFolders(t *testing.T) {
+	home := t.TempDir()
+	cloud := filepath.Join(home, "Library", "CloudStorage")
+	for _, d := range []string{"OneDrive-Contoso", "OneDrive-Personal", "GoogleDrive-me@example.com", "Dropbox", "Box-Box", "Nextcloud-files", ".Trash"} {
+		os.MkdirAll(filepath.Join(cloud, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(cloud, "notes.txt"), []byte("x"), 0o644)
+	got := suggest(suggestionCandidates("darwin", home, nil), map[string]bool{filepath.Join(cloud, "Dropbox"): true}, readOne)
+	var labels []string
+	for _, s := range got {
+		labels = append(labels, s.Label)
+		if s.Note != cloudNote || s.Access != "ok" || filepath.Dir(s.Path) != cloud {
+			t.Errorf("%+v", s)
+		}
+	}
+	want := "Box|Google Drive (me@example.com)|Nextcloud-files|OneDrive (Contoso)|OneDrive (Personal)"
+	if strings.Join(labels, "|") != want {
+		t.Fatalf("got %q, want %q", strings.Join(labels, "|"), want)
+	}
+	// Not on Linux, and none without the folder.
+	if c := cloudCandidates(t.TempDir()); c != nil {
+		t.Fatalf("%+v", c)
+	}
+	for _, c := range suggestionCandidates("linux", home, nil) {
+		if strings.HasPrefix(c.id, "cloud-") {
+			t.Fatalf("linux: %+v", c)
+		}
 	}
 }

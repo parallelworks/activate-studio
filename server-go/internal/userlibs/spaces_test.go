@@ -48,6 +48,7 @@ func TestTheFolderCheckRefusesWhatCannotBeIndexed(t *testing.T) {
 	t.Setenv("STUDIO_HOME_CLUSTER", "cluster-a")
 	h.m.GufiBin = fakeBundle(t, gufiBinDir())
 	home := homes["cluster-a"]
+	fakeSudo(t, h, "cluster-a")
 
 	st := h.do(http.MethodGet, "/api/user-libraries/space", nil)
 	eq(t, []any{st.Body["available"], st.Body["cluster"], st.Body["suggested"]}, []any{true, "cluster-a", "~/studio"}, "status")
@@ -75,7 +76,7 @@ func TestTheFolderCheckRefusesWhatCannotBeIndexed(t *testing.T) {
 		os.Chmod(closed, 0o300)
 		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed"})), `Your account cannot open`, "not readable")
 		os.Chmod(closed, 0o500)
-		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed/new"})), `cannot be made: your account cannot write in`, "cannot be made")
+		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed/new"})), `closed/new does not exist, and your account cannot make it: it cannot write in .*/closed\.$`, "cannot be made")
 		os.Chmod(closed, 0o700)
 	}
 

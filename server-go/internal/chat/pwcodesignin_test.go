@@ -208,11 +208,13 @@ func TestATurnThatFailsForWantOfASignInSaysSo(t *testing.T) {
 			if !strings.Contains(sse, "event: pwcode_signin") {
 				t.Errorf("no sign-in event:\n%s", sse)
 			}
-			f.mu.Lock()
-			stops := f.interrupts
-			f.mu.Unlock()
-			if tc.stopped && stops == 0 {
-				t.Error("the retrying turn was not stopped")
+			// The stop is posted alongside the turn, which can end first.
+			if tc.stopped {
+				waitFor(t, func() bool {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					return f.interrupts > 0
+				})
 			}
 			// What the turn showed is kept: the next message is not sent.
 			if si, ok := pwSites().Daemon.CachedSignIn("testcluster", "cy-own-key"); !ok || !si.Blocks() {

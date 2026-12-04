@@ -86,15 +86,23 @@ export const gufiVtModule = (lib: string, platform: NodeJS.Platform = process.pl
   path.join(lib, platform === 'darwin' ? 'gufi_vt.dylib' : 'gufi_vt.so')
 export const GUFI_VT_MODULE = gufiVtModule(GUFI_LIB)
 
-/** The variable the platform's dynamic loader searches first. */
+/**
+ * The variable that puts GUFI's lib directory on the loader's path. On
+ * macOS it is the fallback path: DYLD_LIBRARY_PATH made every GUFI process
+ * about 40 ms slower to start, and the fallback path finds the same
+ * libraries for a package that needs them.
+ */
 export const libraryPathVar = (platform: NodeJS.Platform = process.platform) =>
-  platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
+  platform === 'darwin' ? 'DYLD_FALLBACK_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
+
+/** dyld's fallback path when DYLD_FALLBACK_LIBRARY_PATH is unset. */
+const DARWIN_FALLBACK = '/usr/local/lib:/usr/lib'
 
 /**
  * The environment for a program that runs GUFI. Every GUFI tool gets
  * GUFI_BIN, GUFI_BIN first on PATH (gufi_vt runs gufi_query by name), and
- * GUFI's lib directory first on the loader's path, which GUFI's macOS
- * package needs (DYLD_LIBRARY_PATH) and a Linux install already has
+ * GUFI's lib directory first on the loader's path, which an unrelinked
+ * macOS package needs (DYLD_FALLBACK_LIBRARY_PATH) and a Linux install already has
  * through its rpath, so there it changes nothing. A system lib directory
  * is never added, since the loader searches it anyway.
  *
@@ -116,8 +124,10 @@ export function gufiEnvFor(
   const lib = gufiLibDir(bin)
   const system = ['/lib', '/usr/lib'].includes(lib)
   if (!system && fs.existsSync(lib)) {
-    const v = libraryPathVar(opts.platform)
-    env[v] = [lib, base[v]].filter(Boolean).join(path.delimiter)
+    const platform = opts.platform ?? process.platform
+    const v = libraryPathVar(platform)
+    const rest = base[v] || (platform === 'darwin' ? DARWIN_FALLBACK : undefined)
+    env[v] = [lib, rest].filter(Boolean).join(path.delimiter)
   }
   return env
 }

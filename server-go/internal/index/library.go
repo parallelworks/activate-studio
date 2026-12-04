@@ -41,6 +41,13 @@ type LibraryWorkOptions struct {
 	// Embedded is called after embeddings changed, with the delay the map
 	// of the library is made again after (semanticMap.ts).
 	Embedded func(delay time.Duration)
+	// Download reads files that are online only (package dataless), which
+	// downloads them; off, they index by name and are counted.
+	Download bool
+	// Phase is called as a phase (names, documents, text, meaning) starts,
+	// moves on and finishes, with a copy of it: its counts, and the note it
+	// finished with, such as how many files could not be read.
+	Phase func(Phase)
 }
 
 // LibraryWork is a LibraryWork over p, with this indexer's tools, log and
@@ -65,7 +72,7 @@ func (ix *Indexer) LibraryWork(ctx context.Context, p LibraryPaths, o LibraryWor
 		threads = 1
 	}
 	rec := &jobRec{pub: &IndexJob{ID: o.JobID, Kind: "folder", Phases: []*Phase{}}, ctx: ctx}
-	return &LibraryWork{c: &jobCtx{ix: sub, rec: rec, ctx: ctx, threads: threads, settings: o.Settings, visionKey: o.VisionKey}}
+	return &LibraryWork{c: &jobCtx{ix: sub, rec: rec, ctx: ctx, threads: threads, settings: o.Settings, visionKey: o.VisionKey, phaseSeen: o.Phase, download: o.Download, read: &DocumentsRead{}}}
 }
 
 // Vision is the captioning model the documents pass describes images
@@ -81,20 +88,35 @@ func (w *LibraryWork) Names(src, stage string, maxLevel0 bool) (string, error) {
 // Documents is the extraction pass over the library's folder, or one
 // folder of it (subdir), or its top folder's own files (noRecurse).
 func (w *LibraryWork) Documents(subdir string, noRecurse bool) error {
-	return w.c.documents(scope{subdir: subdir, noRecurse: noRecurse})
+	return w.c.documents(scope{subdir: subdir, noRecurse: noRecurse}, nil)
 }
 
 // Text writes the words tables over index, a tree that mirrors kbRoot,
-// from the files there and the extract cache folder cache.
-func (w *LibraryWork) Text(kbRoot, index, cache string, noRecurse bool) error {
-	return w.c.text(textScope{kbRoot: kbRoot, index: index, cache: cache, noRecurse: noRecurse})
+// from the files there and the extract cache folder cache; a sync passes
+// previous, the live index the tree replaces, to keep unchanged rows.
+func (w *LibraryWork) Text(kbRoot, index, cache, previous string, noRecurse bool) error {
+	return w.c.text(textScope{kbRoot: kbRoot, index: index, cache: cache, previous: previous, noRecurse: noRecurse})
 }
 
 // Meaning embeds index with the library's embedding cache; prune drops
 // cache entries the index no longer uses (a whole build only).
 func (w *LibraryWork) Meaning(index string, noRecurse, prune bool) error {
-	return w.c.meaning(meaningScope{index: index, noRecurse: noRecurse, prune: prune})
+	return w.c.meaning(meaningScope{index: index, noRecurse: noRecurse, prune: prune}, nil)
 }
+
+// DocumentsRead is what a documents pass said of the files it did not
+// read: documents no reader could read, and files left online only.
+// Counted is false where no pass ran (nothing had changed).
+type DocumentsRead struct {
+	Failed, OnlineOnly int
+	Counted            bool
+}
+
+// OnPhase sets LibraryWorkOptions.Phase, before the passes run.
+func (w *LibraryWork) OnPhase(fn func(Phase)) { w.c.phaseSeen = fn }
+
+// Read is what the last documents pass of w said.
+func (w *LibraryWork) Read() DocumentsRead { return *w.c.read }
 
 // VerifyTree checks GUFI reads the tree a build wrote.
 func (w *LibraryWork) VerifyTree(tree string) error { return w.c.ix.verifyTree(w.c.ctx, tree) }

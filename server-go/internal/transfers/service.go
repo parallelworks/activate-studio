@@ -14,6 +14,9 @@ import (
 type Viewer struct {
 	// ID is the user's id; "" with sign-in off.
 	ID string
+	// Account is who the app log names for a change the viewer makes to
+	// the main library (mainlib.Account); not stored.
+	Account string
 	// AuthOn: people sign in to this Studio.
 	AuthOn bool
 	// Key is the platform key clusters are reached with: the viewer's own,

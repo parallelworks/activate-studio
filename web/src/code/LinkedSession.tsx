@@ -27,11 +27,13 @@ const fileHref = (rel: string) => `#open=file:${encodeURIComponent(rel).replace(
  * Studio does not reach for the person, say): its state, what it waits on, answered in
  * place, the work a chat delegated to it, and the ways to open it.
  */
-export function LinkedSession({ session, machine, missing, delegated, why, inChat, url, onAnswer, onOpen, onClose }: {
+export function LinkedSession({ session, machine, missing, goneLine = '', delegated, why, inChat, url, onAnswer, onOpen, onClose }: {
   session: PageSession | undefined
   machine: PwCodeMachine | undefined
   /** The listing has come and the session is not in it. */
   missing: boolean
+  /** Why, where the Studio opened it and its machine no longer has it. */
+  goneLine?: string
   delegated: Delegated | undefined
   /** Why it cannot be continued in a chat; empty when it can. */
   why: string
@@ -47,7 +49,7 @@ export function LinkedSession({ session, machine, missing, delegated, why, inCha
   const resumeClock = useResumeClock()
   if (!session) {
     return missing
-      ? <NoticeCard tone="warning" testId="agents-link-notice" onDismiss={onClose}>This session is not among your pw code sessions any more. It may have been deleted, or it is on a machine you no longer reach.</NoticeCard>
+      ? <NoticeCard tone="warning" testId="agents-link-notice" onDismiss={onClose}>{goneLine || 'This session is not among your pw code sessions any more. It may have been deleted, or it is on a machine you no longer reach.'}</NoticeCard>
       : null
   }
   const { stateText, tone } = sessionRowState(session, machine, t, resumeClock)

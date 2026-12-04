@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCallback, useState } from 'react'
+import { EditorView } from '@codemirror/view'
 import App, { type Display } from '../src/App'
 import { LibraryView } from '../src/views/LibraryView'
 import { api, setLibrary } from '../src/api'
 import { reloadAppConfig } from '../src/config'
 import { resetTransfersProbe } from '../src/transferApi'
+import { textIndexingForTests } from '../src/transfers'
 import { leaveUnsaved, unsavedPath } from '../src/unsaved'
 
 // The pages that are not under test are stand-ins.
@@ -108,9 +110,18 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   Element.prototype.scrollIntoView = () => {}
+  // jsdom lays nothing out; the editor measures text through ranges.
+  const none = () => ({ x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON() {} }) as DOMRect
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+  Range.prototype.getBoundingClientRect = none
   setLibrary('kb')
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb') })
+afterEach(async () => {
+  // A save's index row polls for half a second; one still going when the
+  // file ends tells a page that has already gone.
+  await waitFor(() => expect(textIndexingForTests()).toBe(false), { timeout: 3000 })
+  cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb')
+})
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 25)) })
 const configLoaded = async () => { await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 25)) }) }
@@ -126,11 +137,15 @@ async function open(path: string | null = 'notes.md') {
   render(<Shown first={path ? { kind: 'file', target: path } : null} />)
   await configLoaded()
 }
-const area = () => screen.getByRole('textbox', { name: /^Text of / }) as HTMLTextAreaElement
+const area = () => screen.getByRole('textbox', { name: /^Text of / })
 const editor = () => screen.queryByRole('textbox', { name: /^Text of / })
+const view = () => EditorView.findFromDOM(area())!
+/** The editor's text. */
+const text = () => view().state.doc.toString()
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
-const edit = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Edit' })); return await screen.findByRole('textbox', { name: /^Text of / }) as HTMLTextAreaElement }
-const type = (text: string) => fireEvent.change(area(), { target: { value: text } })
+const edit = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Edit' })); return await screen.findByRole('textbox', { name: /^Text of / }) }
+/** The whole text replaced, as if typed. */
+const type = (to: string) => act(() => { const v = view(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: to }, userEvent: 'input.type' }) })
 const row = (name: string) => document.querySelector<HTMLElement>(`.tree-row[data-path="${name}"]`)!
 const menu = async (path: string, item: RegExp) => {
   fireEvent.contextMenu(row(path))
@@ -138,11 +153,11 @@ const menu = async (path: string, item: RegExp) => {
 }
 
 describe('editing a text file', () => {
-  it('opens its text in a plain field and saves it, with the rendered view back after', async () => {
+  it('opens its text in the code editor and saves it, with the rendered view back after', async () => {
     const s = studio()
     await open()
     const field = await edit()
-    expect(field).toHaveValue('# Notes\n')
+    expect(text()).toBe('# Notes\n')
     expect(field).toHaveFocus()
     expect(button('Save')).toBeDisabled()
     type('# Plan\n')
@@ -160,12 +175,12 @@ describe('editing a text file', () => {
     const s = studio()
     await open()
     await edit()
-    for (const [text, key] of [['one', { ctrlKey: true }], ['two', { metaKey: true }]] as const) {
-      type(text)
+    for (const [to, key] of [['one', { ctrlKey: true }], ['two', { metaKey: true }]] as const) {
+      type(to)
       fireEvent.keyDown(area(), { key: 's', ...key })
-      await waitFor(() => expect(s.files.get('kb/notes.md')).toBe(text))
+      await waitFor(() => expect(s.files.get('kb/notes.md')).toBe(to))
       await waitFor(() => expect(screen.queryByText('Not saved')).toBeNull())
-      expect(area()).toHaveValue(text)
+      expect(text()).toBe(to)
     }
     expect(s.puts.map(p => p.base)).toEqual([s.ver('# Notes\n'), s.ver('one')])
     fireEvent.click(button('Close'))
@@ -175,7 +190,8 @@ describe('editing a text file', () => {
   it('keeps CRLF line endings and a byte order mark', async () => {
     const s = studio({ files: { 'kb/dos.txt': '﻿one\r\ntwo\r\n' } })
     await open('dos.txt')
-    expect(await edit()).toHaveValue('one\ntwo\n')
+    await edit()
+    expect(text()).toBe('one\ntwo\n')
     type('one\nthree\n')
     fireEvent.click(button('Save'))
     await waitFor(() => expect(s.files.get('kb/dos.txt')).toBe('﻿one\r\nthree\r\n'))
@@ -200,7 +216,7 @@ describe('editing a text file', () => {
     s.fail = 'cluster-a: connection refused'
     fireEvent.click(button('Save'))
     expect(await screen.findByText(s.fail)).toBeInTheDocument()
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
     s.fail = ''
     fireEvent.click(button('Save'))
     await waitFor(() => expect(s.files.get('kb/notes.md')).toBe('mine'))
@@ -215,7 +231,7 @@ describe('editing a text file', () => {
     window.dispatchEvent(new Event('ade-kb-changed'))
     window.dispatchEvent(new Event('focus'))
     await settle()
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
   })
 
   it('is disabled with the reason in a read only library and over 1 MB', async () => {
@@ -239,6 +255,56 @@ describe('editing a text file', () => {
     await open()
     await screen.findByRole('button', { name: 'Find' })
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  })
+})
+
+describe('the code editor', () => {
+  it('numbers lines and highlights by the file\'s kind', async () => {
+    studio({ files: { 'kb/run.py': 'def main():\n    return 1  # one\n' } })
+    await open('run.py')
+    await edit()
+    expect(document.querySelector('.text-editor-code')).toHaveAttribute('data-language', 'python')
+    expect([...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].map(e => e.textContent)).toContain('2')
+    // Highlighting comes with the language's own script.
+    await waitFor(() => expect(area().querySelectorAll('.cm-line span').length).toBeGreaterThan(2))
+    expect(area().querySelector('.cm-line')!.textContent).toBe('def main():')
+  })
+
+  it('finds and replaces, with the same undo as typing', async () => {
+    studio()
+    await open()
+    await edit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Find' }))
+    const find = await screen.findByRole('textbox', { name: 'Find' })
+    await waitFor(() => expect(find).toHaveFocus())
+    const replace = screen.getByRole('textbox', { name: 'Replace' })
+    fireEvent.change(find, { target: { value: 'Notes' } })
+    fireEvent.input(find)
+    fireEvent.change(replace, { target: { value: 'Plan' } })
+    fireEvent.input(replace)
+    fireEvent.click(screen.getByRole('button', { name: 'Replace all' }))
+    expect(text()).toBe('# Plan\n')
+    expect(screen.getByText('Not saved')).toBeInTheDocument()
+    const { undo } = await import('@codemirror/commands')
+    act(() => { undo(view()) })
+    expect(text()).toBe('# Notes\n')
+    await waitFor(() => expect(screen.queryByText('Not saved')).toBeNull())
+  })
+
+  it('wraps prose at first and code only when asked', async () => {
+    studio({ files: { 'kb/notes.md': '# Notes\n', 'kb/conf.yaml': 'a: 1\n' } })
+    await open()
+    await edit()
+    expect(await screen.findByRole('button', { name: 'Wrap' })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector('.cm-content')).toHaveClass('cm-lineWrapping')
+    cleanup()
+    await open('conf.yaml')
+    await edit()
+    expect(await screen.findByRole('button', { name: 'Wrap' })).toHaveAttribute('aria-pressed', 'false')
+    expect(document.querySelector('.cm-content')).not.toHaveClass('cm-lineWrapping')
+    fireEvent.click(button('Wrap'))
+    expect(button('Wrap')).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector('.cm-content')).toHaveClass('cm-lineWrapping')
   })
 })
 
@@ -292,7 +358,7 @@ describe('a save on top of a change made since', () => {
     const { s, dialog } = await conflicted()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
     expect(unsavedPath()).toBe('notes.md')
     expect(s.files.get('kb/notes.md')).toBe('# Other\n')
   })
@@ -330,7 +396,7 @@ describe('leaving an edit that is not saved', () => {
     fireEvent.click(row('other.txt'))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Keep editing' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
     fireEvent.click(row('other.txt'))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('other')).toBeInTheDocument()
@@ -440,7 +506,7 @@ describe('leaving an edit through the address', () => {
     expect(location.hash).toBe('#open=file:notes.md')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
     await goTo('#open=file:other.txt')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('other')).toBeInTheDocument()
@@ -460,7 +526,7 @@ describe('leaving an edit through the address', () => {
     expect(s.puts).toHaveLength(0)
     fireEvent.click(screen.getByTitle('Library'))
     await settle()
-    expect(area()).toHaveValue('mine')
+    expect(text()).toBe('mine')
     fireEvent.click(screen.getByTitle('Library'))
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(editor()).toBeNull())
@@ -487,7 +553,8 @@ describe('New file', () => {
     expect(await within(dialog).findByText('There is already something named in.md in this folder. Choose another name.')).toBeInTheDocument()
     fireEvent.change(name, { target: { value: 'plan.txt' } })
     fireEvent.keyDown(name, { key: 'Enter' })
-    expect(await screen.findByRole('textbox', { name: 'Text of docs/plan.txt' })).toHaveValue('')
+    await screen.findByRole('textbox', { name: 'Text of docs/plan.txt' })
+    expect(text()).toBe('')
     await waitFor(() => expect(area()).toHaveFocus())
     expect(s.files.get('kb/docs/plan.txt')).toBe('')
     expect(s.files.get('kb/docs/in.md')).toBe('in\n')

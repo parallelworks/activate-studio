@@ -659,6 +659,9 @@ func (m *Module) finishParts(w http.ResponseWriter, r *http.Request) error {
 		}
 		if err = u.land(); err == nil {
 			rewrote()
+			if u.lib.Primary {
+				m.changed(r, "upload", u.rel)
+			}
 		}
 	}
 	u.mu.Lock()

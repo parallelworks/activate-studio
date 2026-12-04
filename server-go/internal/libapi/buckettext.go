@@ -435,10 +435,12 @@ func (b *builds) runIndexExtract(ctx context.Context, id string, bc *libraries.B
 		return sum, err
 	}
 	defer done()
-	args := []string{"files", "--list", list, "--out", artifact}
-	if !extdb.Legacy(prefix) {
-		args = append(args, "--prefix", prefix, "--extra-info", extra)
+	// The format always, as index-extract's default is GUFI's: a library
+	// not converted keeps the Studio's own, with an empty extra_info.
+	if extdb.Legacy(prefix) {
+		prefix = extdb.LegacyPrefix
 	}
+	args := []string{"files", "--list", list, "--out", artifact, "--prefix", prefix, "--extra-info", extra}
 	args = append(args, source...)
 	args = append(args,
 		"--max-size", strconv.Itoa(libraries.BucketTextMax), "--jobs", strconv.Itoa(bucketTextJobs), "--no-ocr", "--progress")

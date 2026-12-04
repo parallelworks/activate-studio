@@ -52,13 +52,15 @@ export function shownShortcuts(items: readonly FolderShortcut[], typed: string, 
   return items.filter(i => i.path.startsWith(full) || i.name.toLowerCase().includes(lower))
 }
 
-export function DirectoryPicker({ api = pwCodePage, machine, directory, recents, onPick, trigger, label, placeholder, anew = false, shortcuts }: {
+export function DirectoryPicker({ api = pwCodePage, machine, directory, recents, onPick, onCancel, trigger, label, placeholder, anew = false, shortcuts }: {
   /** The client whose directories route lists the machine's folders. */
   api?: Pick<PwCodeApi, 'usePathCompletion'>
   machine: Machine
   directory: string
   recents: readonly RecentDirectory[]
   onPick: (path: string) => void
+  /** Escape closed it with a path typed and not used: the host says so. */
+  onCancel?: (typed: string) => void
   /** What opens it in place of the chip, and what names it. */
   trigger?: ReactElement
   label?: string
@@ -102,8 +104,9 @@ export function DirectoryPicker({ api = pwCodePage, machine, directory, recents,
     setOpen(false)
     const left = draft.current
     draft.current = null
-    const path = left && !escaped.current ? pickedOnClose(left, directory) : null
-    if (path) onPick(path)
+    const path = left ? pickedOnClose(left, directory) : null
+    if (path && !escaped.current) onPick(path)
+    else if (path) onCancel?.(path)
   }
   const use = (path: string) => {
     draft.current = null
@@ -184,6 +187,7 @@ function PathField({ placeholder, anew, api, machine, directory, recents, shortc
   const named = typed.trim().replace(/(.)\/+$/, '$1')
   const full = home && /^~(?=\/|$)/.test(named) ? home + named.slice(1) : named
   const newFolder = anew && !untouched && !loading && /^[/~]/.test(named) && !items.some(r => r.path === full || r.path === named) ? named : ''
+  const typedPath = !untouched && /^[/~]/.test(named) ? full : ''
   const edit = (text: string) => {
     setTyped(text)
     setUntouched(false)
@@ -206,6 +210,13 @@ function PathField({ placeholder, anew, api, machine, directory, recents, shortc
     if (event.key === 'Enter' && plain && newFolder && !items.length) {
       event.preventDefault()
       onUse(newFolder)
+      return
+    }
+    // A path typed where nothing is listed (a host whose folders cannot
+    // be listed, say) is used as typed.
+    if (event.key === 'Enter' && plain && typedPath && !items.length) {
+      event.preventDefault()
+      onUse(typedPath)
       return
     }
     nav.handleKey(event)

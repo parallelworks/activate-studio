@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // Where the chat's library tools write. On a Studio where people have
@@ -180,12 +181,38 @@ func (p place) write(rel string, data []byte) error {
 		if err != nil {
 			return err
 		}
-		return p.m.writeLibraryFile(abs, data)
+		action := "add"
+		if _, err := os.Stat(abs); err == nil {
+			action = "edit"
+		}
+		if err := p.m.writeLibraryFile(abs, data); err != nil {
+			return err
+		}
+		mainlib.Changed(p.m.A.Log, p.r, action, rel)
+		return nil
 	}
 	if err := p.mkdirs(parentOf(rel)); err != nil {
 		return err
 	}
 	return kb.SpaceFiles.Put(p.r, p.lib, rel, bytes.NewReader(data), int64(len(data))+1)
+}
+
+// writeNew is write for a file that must not be there yet: a person who
+// may only add to the main library replaces nothing, even a file that
+// lands between the check and the write (fs.ErrExist).
+func (p place) writeNew(rel string, data []byte) error {
+	if p.space {
+		return p.write(rel, data)
+	}
+	abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+	if err != nil {
+		return err
+	}
+	if err := p.m.writeNewLibraryFile(abs, data); err != nil {
+		return err
+	}
+	mainlib.Changed(p.m.A.Log, p.r, "add", rel)
+	return nil
 }
 
 // mkdirs makes dir and the folders above it in a space; an error from a

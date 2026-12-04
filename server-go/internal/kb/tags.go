@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // TagXattr is the xattr the main library's labels are kept in.
@@ -53,6 +54,10 @@ type tagMaps struct {
 	at              time.Time
 }
 
+func (m *tagMaps) file(p string) ([]string, bool) { v, ok := m.files[p]; return v, ok }
+
+func (m *tagMaps) dir(p string) ([]string, bool) { v, ok := m.dirs[p]; return v, ok }
+
 func (m *tagMaps) set(dir bool, p string, t []string) {
 	if dir {
 		if _, ok := m.dirs[p]; !ok {
@@ -80,12 +85,27 @@ type Tags struct {
 
 	mu    sync.Mutex
 	cache *tagMaps
+	// load is the read in flight; gen counts invalidations, so a read
+	// that started before one is not kept.
+	load *tagLoad
+	gen  uint64
+	// readHook, when set (tests), runs after a read has its index rows.
+	readHook func()
+	// dirs are index folders read for labels (hitLookup, folderMaps).
+	dirs map[string]*indexDir
+}
+
+type tagLoad struct {
+	done chan struct{}
+	m    *tagMaps
 }
 
 // Invalidate drops the label maps here and, through the indexer, Node's.
 func (t *Tags) Invalidate(ctx context.Context) {
 	t.mu.Lock()
 	t.cache = nil
+	t.load = nil
+	t.gen++
 	t.mu.Unlock()
 	if t.Indexer != nil {
 		t.Indexer.Changed(ctx, "tagMaps")
@@ -125,32 +145,75 @@ func (t *Tags) relOf(p string) string {
 	return p
 }
 
-const (
-	sqlDirTags  = `SELECT rpath(sname, sroll), CAST(x.value AS TEXT) FROM vrsummary JOIN xattrs_pwd x ON vrsummary.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `';`
-	sqlFileTags = `SELECT rpath(sname, sroll)||'/'||v.name, CAST(x.value AS TEXT) FROM vrpentries v JOIN xattrs_pwd x ON v.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `';`
-)
+// sqlTags is every labeled folder ('d') and file ('f') in one walk of the
+// index.
+const sqlTags = `SELECT 'd', rpath(sname, sroll), CAST(x.value AS TEXT) FROM vrsummary JOIN xattrs_pwd x ON vrsummary.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `'` +
+	` UNION ALL SELECT 'f', rpath(sname, sroll)||'/'||v.name, CAST(x.value AS TEXT) FROM vrpentries v JOIN xattrs_pwd x ON v.inode = x.inode WHERE CAST(x.name AS TEXT) = '` + TagXattr + `';`
 
 func (t *Tags) maps(ctx context.Context) *tagMaps {
-	t.mu.Lock()
-	if c := t.cache; c != nil && time.Since(c.at) < time.Minute {
-		t.mu.Unlock()
+	l, c := t.start(ctx)
+	if c != nil {
 		return c
 	}
-	t.mu.Unlock()
+	<-l.done
+	return l.m
+}
+
+// start gives the fresh maps, or the read that will give them, starting
+// one when none is in flight. The read outlives ctx, so one request's
+// end leaves no partial maps for the others that wait on it.
+func (t *Tags) start(ctx context.Context) (*tagLoad, *tagMaps) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.cache; c != nil && time.Since(c.at) < time.Minute {
+		return nil, c
+	}
+	if t.load != nil {
+		return t.load, nil
+	}
+	l := &tagLoad{done: make(chan struct{})}
+	t.load = l
+	gen := t.gen
+	go func() {
+		l.m = t.read(context.WithoutCancel(ctx))
+		t.mu.Lock()
+		if t.load == l {
+			t.load = nil
+		}
+		if t.gen == gen {
+			t.cache = l.m
+		}
+		t.mu.Unlock()
+		close(l.done)
+	}()
+	return l, nil
+}
+
+// tagRows is the index's labeled folders, then its labeled files, each
+// row a path and its labels.
+func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
+	rows, _ := t.rows(ctx, sqlTags)
+	for _, r := range rows {
+		if len(r) < 3 {
+			continue
+		}
+		switch r[0] {
+		case "d":
+			dirs = append(dirs, r[1:])
+		case "f":
+			files = append(files, r[1:])
+		}
+	}
+	return dirs, files
+}
+
+func (t *Tags) read(ctx context.Context) *tagMaps {
 	m := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
-	if t.gufiOK() {
-		dirs, _ := t.rows(ctx, sqlDirTags)
-		for _, r := range dirs {
-			if len(r) >= 2 {
-				m.set(true, t.relOf(r[0]), splitTags(r[1]))
-			}
-		}
-		files, _ := t.rows(ctx, sqlFileTags)
-		for _, r := range files {
-			if len(r) >= 2 {
-				m.set(false, t.relOf(r[0]), splitTags(r[1]))
-			}
-		}
+	if t.gufiOK() && !t.folderMaps(m) {
+		t.walkMaps(ctx, m)
+	}
+	if t.readHook != nil {
+		t.readHook()
 	}
 	// Overlay entries win over index rows, and give labels before a
 	// reindex or without GUFI.
@@ -160,10 +223,18 @@ func (t *Tags) maps(ctx context.Context) *tagMaps {
 		}
 	}
 	m.at = time.Now()
-	t.mu.Lock()
-	t.cache = m
-	t.mu.Unlock()
 	return m
+}
+
+// walkMaps reads the label maps' rows by one walk of the whole index.
+func (t *Tags) walkMaps(ctx context.Context, m *tagMaps) {
+	dirs, files := t.tagRows(ctx)
+	for _, r := range dirs {
+		m.set(true, t.relOf(r[0]), splitTags(r[1]))
+	}
+	for _, r := range files {
+		m.set(false, t.relOf(r[0]), splitTags(r[1]))
+	}
 }
 
 // ReadTags is readTags: the xattr labels of one file.
@@ -197,21 +268,27 @@ func (t *Tags) ReadBatch(abs []string) map[string][]string {
 // Effective is effectiveTags: a main-library path's own labels and those
 // it inherits from the folders above it.
 func (t *Tags) Effective(ctx context.Context, rel string) *Obj {
+	if file, dir, ok := t.hitLookup([]string{rel}, true); ok {
+		return effectiveOf(rel, file, dir)
+	}
 	m := t.maps(ctx)
-	own, ok := m.files[rel]
+	return effectiveOf(rel, m.file, m.dir)
+}
+
+func effectiveOf(rel string, file, dir func(string) ([]string, bool)) *Obj {
+	own, ok := file(rel)
 	if !ok {
-		own, ok = m.dirs[rel]
+		own, ok = dir(rel)
 	}
 	if !ok || own == nil {
 		own = []string{}
 	}
 	ownSet := setOf(own)
-	parts := strings.Split(rel, "/")
-	parts = parts[:len(parts)-1]
 	inherited := []string{}
 	seen := map[string]bool{}
-	for i := 0; i <= len(parts); i++ {
-		for _, x := range m.dirs[strings.Join(parts[:i], "/")] {
+	for _, a := range withAncestors(rel) {
+		v, _ := dir(a)
+		for _, x := range v {
 			if !seen[x] {
 				seen[x] = true
 				if !ownSet[x] {
@@ -224,9 +301,18 @@ func (t *Tags) Effective(ctx context.Context, rel string) *Obj {
 }
 
 // LabelsFor is annotateHits's labels for main-library paths: each path's
-// own labels and every ancestor folder's.
+// own labels and every ancestor folder's. They are read for those paths
+// alone (hitLookup), so a search costs its hits, not the library; the
+// label maps answer when that cannot.
 func (t *Tags) LabelsFor(ctx context.Context, paths []string) [][]string {
+	if file, dir, ok := t.hitLookup(paths, false); ok {
+		return labelsOf(paths, file, dir)
+	}
 	m := t.maps(ctx)
+	return labelsOf(paths, m.file, m.dir)
+}
+
+func labelsOf(paths []string, file, dir func(string) ([]string, bool)) [][]string {
 	out := make([][]string, len(paths))
 	for i, p := range paths {
 		var tags []string
@@ -239,10 +325,11 @@ func (t *Tags) LabelsFor(ctx context.Context, paths []string) [][]string {
 				}
 			}
 		}
-		add(m.files[p])
-		parts := strings.Split(p, "/")
-		for j := 0; j < len(parts); j++ {
-			add(m.dirs[strings.Join(parts[:j], "/")])
+		v, _ := file(p)
+		add(v)
+		for _, a := range withAncestors(p) {
+			v, _ := dir(a)
+			add(v)
 		}
 		if tags == nil {
 			tags = []string{}
@@ -478,7 +565,7 @@ func (t *Tags) upsertOne(rel, value string) bool {
 	if !exists(db) {
 		return false
 	}
-	conn, err := sql.Open("sqlite", "file:"+db+"?_pragma=busy_timeout(5000)")
+	conn, err := sql.Open("sqlite", sqliteuri.File(db, "_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return false
 	}
@@ -554,8 +641,7 @@ func (t *Tags) Recover(ctx context.Context) int {
 	if !t.gufiOK() {
 		return 0
 	}
-	dirs, _ := t.rows(ctx, sqlDirTags)
-	files, _ := t.rows(ctx, sqlFileTags)
+	dirs, files := t.tagRows(ctx)
 	adopted := 0
 	for _, r := range append(dirs, files...) {
 		if len(r) < 2 {

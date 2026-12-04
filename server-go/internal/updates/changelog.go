@@ -1,11 +1,12 @@
 package updates
 
 // Release notes and the change log, as entries a person reads, parsed as
-// server/src/changelog.ts does. Both come from scripts/release-notes.mjs: a
-// release's notes are one section per pull request, `### <title> (#N)` with
-// its description below, and CHANGELOG.md holds the same for every version
-// under `## vX.Y (date)`, newest first. Entries titled "Change log through
-// vX" only regenerate the change log and are left out.
+// server/src/changelog.ts does. A release's notes are one section per
+// change, `### <title> (#N)` with its description below, or
+// `### <title> (#N, #M, ...)` for several pull requests under one entry, and
+// CHANGELOG.md holds the same for every version under `## vX.Y (date)`,
+// newest first (docs/RELEASING.md). Entries titled "Change log through vX"
+// only regenerate the change log and are left out.
 
 import (
 	"os"
@@ -16,10 +17,12 @@ import (
 	"time"
 )
 
-// ChangeEntry is one pull request's entry.
+// ChangeEntry is one change: PR is the first of PRs, every pull request its
+// heading names; nil and empty for notes written by hand.
 type ChangeEntry struct {
 	Title string `json:"title"`
 	PR    *int   `json:"pr"`
+	PRs   []int  `json:"prs"`
 	Body  string `json:"body"`
 }
 
@@ -31,7 +34,8 @@ type ChangeVersion struct {
 }
 
 var (
-	entryRe     = regexp.MustCompile(`^###\s+(.*?)\s*\(#(\d+)\)\s*$`)
+	// `### Title (#12)` or `### Title (#12, #13)`.
+	entryRe     = regexp.MustCompile(`^###\s+(.*?)\s*\(\s*(#\d+(?:\s*,\s*#\d+)*)\s*\)\s*$`)
 	bareEntryRe = regexp.MustCompile(`^###\s+#(\d+)\s*$`)
 	versionRe   = regexp.MustCompile(`^##\s+(v\d+\.\d+(?:\.\d+)?\S*)(?:\s+\(([^)]*)\))?\s*$`)
 	openFence   = regexp.MustCompile("^\\s{0,3}(`{3,}|~{3,})")
@@ -79,7 +83,7 @@ func jsTrim(s string) string { return strings.TrimSpace(s) }
 func ParseNotes(md string) []ChangeEntry {
 	type found struct {
 		title string
-		pr    int
+		prs   []int
 		body  []string
 	}
 	var fs []*found
@@ -94,11 +98,15 @@ func ParseNotes(md string) []ChangeEntry {
 		}
 		switch {
 		case m != nil:
-			n, _ := strconv.Atoi(m[2])
-			fs = append(fs, &found{title: jsTrim(m[1]), pr: n})
+			var prs []int
+			for _, p := range strings.Split(m[2], ",") {
+				n, _ := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(p), "#"))
+				prs = append(prs, n)
+			}
+			fs = append(fs, &found{title: jsTrim(m[1]), prs: prs})
 		case bare != nil:
 			n, _ := strconv.Atoi(bare[1])
-			fs = append(fs, &found{title: "Pull request #" + bare[1], pr: n})
+			fs = append(fs, &found{title: "Pull request #" + bare[1], prs: []int{n}})
 		case len(fs) > 0:
 			fs[len(fs)-1].body = append(fs[len(fs)-1].body, l.text)
 		default:
@@ -108,7 +116,7 @@ func ParseNotes(md string) []ChangeEntry {
 	entries := []ChangeEntry{}
 	lead := jsTrim(strings.Join(before, "\n"))
 	if lead != "" && !tagOnly.MatchString(lead) {
-		entries = append(entries, ChangeEntry{Title: "Release notes", Body: lead})
+		entries = append(entries, ChangeEntry{Title: "Release notes", PRs: []int{}, Body: lead})
 	}
 	for _, f := range fs {
 		if housekeep.MatchString(f.title) {
@@ -116,10 +124,10 @@ func ParseNotes(md string) []ChangeEntry {
 		}
 		title := f.title
 		if title == "" {
-			title = "Pull request #" + strconv.Itoa(f.pr)
+			title = "Pull request #" + strconv.Itoa(f.prs[0])
 		}
-		pr := f.pr
-		entries = append(entries, ChangeEntry{Title: title, PR: &pr, Body: jsTrim(strings.Join(f.body, "\n"))})
+		pr := f.prs[0]
+		entries = append(entries, ChangeEntry{Title: title, PR: &pr, PRs: f.prs, Body: jsTrim(strings.Join(f.body, "\n"))})
 	}
 	return entries
 }

@@ -66,8 +66,10 @@ pwClient.use({
 })
 
 // A relayed chat whose session another pw code had open on its host moved
-// to that pw code as the view read it (server-go chat/pwcodehost.go): the
-// chat reads its link again, and its view follows the machine it is on now.
+// to that pw code as the view read it (server-go chat/pwcodehost.go), or a
+// chat's session was no longer on its machine (chat/pwcodegone.go): the
+// chat reads its link again, and its view follows the machine it is on now,
+// or gives way to the chat's own thread and the line that says why.
 pwClient.use({
   onResponse({ request, response }) {
     const moved = response.headers.get('X-Studio-Chat-Moved')

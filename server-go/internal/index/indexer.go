@@ -129,6 +129,8 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// prunedAll is when a sync last pruned the whole caches.
+	prunedAll time.Time
 
 	changeMu sync.Mutex
 	onChange []func(rel string)
@@ -339,6 +341,23 @@ type jobCtx struct {
 	settings Settings
 	// visionKey: LibraryWorkOptions.VisionKey.
 	visionKey func() (key, why string, ok bool)
+	// phaseSeen: LibraryWorkOptions.Phase.
+	phaseSeen func(Phase)
+	// download: LibraryWorkOptions.Download.
+	download bool
+	// read: what the last documents pass of a LibraryWork said.
+	read *DocumentsRead
+}
+
+// seen hands a copy of the phase to phaseSeen, outside the lock.
+func (h *phaseH) seen() {
+	if h.c.phaseSeen == nil {
+		return
+	}
+	h.c.ix.mu.Lock()
+	p := *h.p
+	h.c.ix.mu.Unlock()
+	h.c.phaseSeen(p)
 }
 
 func (c *jobCtx) log(msg string) {
@@ -379,7 +398,7 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.seq++
 	phases := newPhases()
-	if kind == "delete" || kind == "move" {
+	if kind == "delete" || kind == "move" || kind == KindExtdb {
 		phases = []*Phase{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -589,6 +608,7 @@ func (h *phaseH) start(total int) error {
 		h.p.State, h.p.Done, h.p.Total, h.p.Step, h.p.MS, h.p.Note = "running", 0, total, nil, nil, nil
 		h.sync()
 	})
+	h.seen()
 	return nil
 }
 
@@ -605,6 +625,7 @@ func (h *phaseH) progress(done, total int, step *string) {
 		}
 		h.sync()
 	})
+	h.seen()
 }
 
 func (h *phaseH) finish(note string) {
@@ -621,6 +642,7 @@ func (h *phaseH) finish(note string) {
 		}
 		h.sync()
 	})
+	h.seen()
 }
 
 func (h *phaseH) skip(note string) {

@@ -16,6 +16,8 @@ process.env.INDEX_BASE = path.join(dir, 'ix')
 process.env.OPENAI_BASE_URL = 'http://127.0.0.1:9/v1'
 process.env.OPENAI_API_KEY = 'local-server-key'
 process.env.PW_CREDENTIALS_DIR = path.join(dir, 'no-pw-sign-in')
+// No GUFI, as in CI: search is the grep over the main folder.
+process.env.GUFI_BIN = path.join(dir, 'no-gufi')
 for (const k of ['PW_GATEWAY_URL', 'PW_API_KEY', 'AUTH_JWKS_URL', 'PW_CONTEXT', 'SIDECAR_MODEL_URL']) delete process.env[k]
 // A pw CLI that notes every call, which nothing here may make.
 const pwLog = path.join(dir, 'pw.log')
@@ -160,6 +162,44 @@ test('read_kb_file returns a built library\'s document text, and a bare [path] i
   assert.ok(r.content.startsWith('It floods in spring [reports/site survey.docx](#open=file:reports/site%20survey.docx&lib=shelf); see also [reports/scan.pdf](#open=file:reports/scan.pdf&lib=shelf).'), r.content)
   const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'read_kb_file')
   assert.deepEqual(part.files, [{ path: 'reports/site survey.docx', library: 'shelf' }, { path: 'reports/scan.pdf', library: 'shelf' }], 'kept with the call, for later replies')
+})
+
+test('a listing keeps the folder\'s entries on the call and streams them, for the call\'s row to show; the model\'s text is as before', async () => {
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `The shelf has a site survey and a scan.${filler}` } : { calls: [['list_kb_dir', { path: 'reports', library: 'shelf' }]] }
+  const r = await ask('What reports are on the shelf?', { library: 'shelf' })
+  assert.equal(toolResults(modelCalls.at(-1))[0], '- reports/scan.pdf (17b)\n- reports/site survey.docx (13b)')
+  const listing = { library: 'shelf', total: 2, entries: [{ path: 'reports/scan.pdf', size: 17 }, { path: 'reports/site survey.docx', size: 13 }] }
+  assert.deepEqual(r.events.find(e => e.event === 'tool' && e.data.phase === 'result').data.listing, listing)
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'list_kb_dir')
+  assert.equal(part.result, '2 entries')
+  assert.deepEqual(part.listing, listing)
+})
+
+test('a long folder\'s listing keeps its first 200 entries and the count; the main folder names no library', async () => {
+  const month = path.join(process.env.KB_ROOT, 'mail', '2025-03')
+  fs.mkdirSync(path.join(month, 'attachments'), { recursive: true })
+  for (let i = 1; i <= 213; i++) fs.writeFileSync(path.join(month, `2025-03-${String((i % 31) + 1).padStart(2, '0')} message ${i}.eml`), `Subject: Message ${i}\n\nBody.\n`)
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `March has 213 messages.${filler}` } : { calls: [['list_kb_dir', { path: 'mail/2025-03' }]] }
+  const r = await ask('How much mail came in March?')
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'list_kb_dir')
+  assert.equal(part.result, '214 entries')
+  assert.equal(part.listing.total, 214)
+  assert.equal(part.listing.entries.length, 200)
+  assert.equal('library' in part.listing, false)
+  assert.deepEqual(part.listing.entries[0], { path: 'mail/2025-03/attachments', dir: true })
+  assert.equal(toolResults(modelCalls.at(-1))[0].split('\n').length, 214, 'the model still gets every entry')
+})
+
+test('a search keeps the files it found on the call and streams them, for the call\'s row to show', async () => {
+  fs.writeFileSync(path.join(process.env.KB_ROOT, 'notes', '2025-03-04 pump service.md'), '# Pump service\n\nThe pump on line 2 was serviced on March 4.\n')
+  script = body => body.messages.at(-1).role === 'tool' ? { text: `It was serviced on March 4.${filler}` } : { calls: [['search_kb', { query: 'serviced' }]] }
+  const r = await ask('When did the line 2 pump last get looked at?')
+  assert.match(toolResults(modelCalls.at(-1))[0], /notes\/2025-03-04 pump service\.md/)
+  const hits = { entries: [{ path: 'notes/2025-03-04 pump service.md' }] }
+  assert.deepEqual(r.events.find(e => e.event === 'tool' && e.data.phase === 'result').data.hits, hits)
+  const part = r.stored.parts.find(p => p.kind === 'tool_call' && p.name === 'search_kb')
+  assert.equal(part.result, '1 hits (grep fallback)')
+  assert.deepEqual(part.hits, hits)
 })
 
 test('one path read alone comes back as text with its source, and an unknown bracket is left as written', async () => {

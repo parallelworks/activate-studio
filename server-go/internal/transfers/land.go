@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // verify walks the staging folder and compares it with what the plan
@@ -225,6 +227,7 @@ func (s *Service) land(ctx context.Context, r *rec, p *planRec) error {
 		if p.dst.reindexed && p.dst.libID != "" {
 			s.d.Index.Removed(ctx, p.dst.libID, removed, p.deleteDirs)
 		}
+		s.mainChanged(p, p.dst, "delete", removed...)
 		if err != nil {
 			return apierr.New(502, "the files are in place, but deleting extras stopped: %s", messageOf(err))
 		}
@@ -237,6 +240,9 @@ func (s *Service) land(ctx context.Context, r *rec, p *planRec) error {
 		removed, err := p.src.fs.Remove(ctx, rels, p.srcDirs)
 		if p.src.reindexed && p.src.libID != "" {
 			s.d.Index.Removed(ctx, p.src.libID, removed, p.srcDirs)
+		}
+		if len(removed) > 0 {
+			s.mainChanged(p, p.src, "transfer out", p.req.Source.Paths...)
 		}
 		s.set(r, func() {
 			r.event(s.now(), "%s removed from %s", count(len(removed), "original", "originals"), p.src.Label)
@@ -278,6 +284,31 @@ func (s *Service) spacesChanged(p *planRec) {
 func (s *Service) indexLanded(ctx context.Context, p *planRec, landed []string) {
 	if len(landed) > 0 && p.dst.reindexed && p.dst.libID != "" {
 		s.d.Index.Landed(ctx, p.dst.libID, landed)
+	}
+	if len(landed) > 0 {
+		s.mainChanged(p, p.dst, "transfer in", p.dstPath)
+	}
+}
+
+// mainChanged records a transfer's change to the main library at l, by
+// who planned it (mainlib.ChangedAs): one line for the transfer, not one
+// for each file.
+func (s *Service) mainChanged(p *planRec, l *loc, action string, paths ...string) {
+	if l == nil || l.libID != libraries.PrimaryID {
+		return
+	}
+	account := p.v.Account
+	if account == "" {
+		account = p.v.ID
+	}
+	if account == "" {
+		account = mainlib.AccountOf(nil)
+	}
+	for _, path := range paths {
+		if path == "" {
+			path = "/"
+		}
+		mainlib.ChangedAs(s.d.Log, account, action, path)
 	}
 }
 

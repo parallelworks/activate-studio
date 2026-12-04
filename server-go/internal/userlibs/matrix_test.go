@@ -423,8 +423,8 @@ func TestAddALibraryWithEachLoginShell(t *testing.T) {
 }
 
 // A login that runs nothing but gufi_query (a forced command): the check
-// of a folder to index says so, and an index already there connects read
-// only.
+// of a folder to index checks it as an index to connect instead, and says
+// why; an index already there connects read only.
 func TestAddALibraryWhereTheLoginRunsOnlyGufiQuery(t *testing.T) {
 	b := newPlatformBed(t)
 	b.cfg.Account("bob").Force = `case "$SSH_ORIGINAL_COMMAND" in gufi_query|"gufi_query "*) eval "$SSH_ORIGINAL_COMMAND" ;; *) echo "This account runs only gufi_query." >&2; exit 1 ;; esac`
@@ -438,11 +438,17 @@ func TestAddALibraryWhereTheLoginRunsOnlyGufiQuery(t *testing.T) {
 	if r.Body["ok"] == true {
 		t.Fatalf("check passed: %v", r.Body)
 	}
+	eq(t, r.Body["queryOnly"], true, "checked as an index")
+	match(t, stepDetail(r, "ssh"), `runs only gufi_query, so a folder cannot be indexed there`, "check")
 	got, _ := r.Body["error"].(string)
 	if got == "" {
 		got = firstFailed(r)
 	}
-	match(t, got, `runs only gufi_query`, "check")
+	if b.gufi {
+		match(t, got, `runs only gufi_query, so ~ cannot be read there`, "check")
+	} else {
+		match(t, got, `gufi_query did not run on .*give the directory that holds gufi_query`, "check")
+	}
 	if b.gufi {
 		index := filepath.Join(b.homes, "bob", "idx", "work")
 		c := b.post("/api/user-libraries/pw/test", map[string]any{"cluster": homeShort, "indexRoot": index})

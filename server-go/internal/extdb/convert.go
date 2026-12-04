@@ -127,6 +127,10 @@ type ConvertReport struct {
 // studioTables are the Studio's own text and vector tables in a db.db.
 var studioTables = map[string]bool{"words": true, "gchunks": true, "gvec": true, "gvecmodel": true}
 
+// StudioTables are the Studio's own text and vector tables in a db.db
+// (words, gchunks, gvec, gvecmodel), as a set.
+func StudioTables(dbFile string) (map[string]bool, error) { return ownTables(dbFile) }
+
 // ownTables is a db.db's Studio tables.
 func ownTables(dbFile string) (map[string]bool, error) {
 	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(30000)")
@@ -335,6 +339,24 @@ func oneLine(s string) string {
 var cannotRead = regexp.MustCompile(`(?i)no such (module|function): \S+|unrecognized option[^\n]*|unknown option[^\n]*|invalid option[^\n]*`)
 
 type readBackCounts struct{ files, chunks, vectors int }
+
+// ReadBackCounts are what gufi_query read in a tree's shards.
+type ReadBackCounts struct{ Files, Chunks, Vectors int }
+
+// ReadBack counts, with gufi_query, the files, chunks and (with vecs)
+// vectors in the shards of a tree: an error where that gufi_query cannot
+// read them (no --external-copy, fts5 or sqlite-vec).
+func ReadBack(ctx context.Context, gufiQuery, tree string, threads int, vecs bool) (ReadBackCounts, error) {
+	c, err := readBack(ctx, gufiQuery, tree, threads, vecs)
+	return ReadBackCounts{c.files, c.chunks, c.vectors}, err
+}
+
+// DropStudioTables drops tables from each db.db and gives their pages
+// back, with gufi_sqlite3 where it is there (it alone drops gvec, a vec0
+// table), else here; it returns how many it did.
+func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, error) {
+	return dropTables(ctx, gufiSqlite3, dbs, tables)
+}
 
 // shardsPattern is the --external-copy pattern of the shards alone.
 const shardsPattern = `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`

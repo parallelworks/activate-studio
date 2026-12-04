@@ -349,7 +349,7 @@ fields of the Add a library form for it:
 
 `label` is optional for every kind (the last part of the path otherwise),
 `mode` defaults to `connect`, and `depth` is one of the index depths
-(`names` to `meaning-full`). Paths are absolute or under `~`, which is
+(`names` to `meaning-whole`). Paths are absolute or under `~`, which is
 the importing person's home here, or their home on the remote system.
 `readThrough` is the host the files are read through (see "Reading
 originals through another host"): `destination`, `port`, `sshOptions`,
@@ -449,7 +449,10 @@ check counts its files for a few seconds only, to say what it holds
 install only) are offered above the folder to index, in Add a library
 and in setup: Documents, Desktop and Downloads (on Linux the XDG user
 folders from `~/.config/user-dirs.dirs`, else those names under the
-home folder), and on macOS `~/Library/Mail`. Each is
+home folder), and on macOS `~/Library/Mail` and each folder in
+`~/Library/CloudStorage`, where OneDrive, Google Drive, Dropbox and Box
+keep theirs as `<Provider>-<account>` (labelled "OneDrive (Contoso)",
+"Google Drive (me@example.com)"; only the folder's name is read). Each is
 `{ id, label, path, note, access }`, offered when it exists and is
 neither the main folder nor a library's source. Documents, Desktop and
 Downloads are not read to list them, since reading them on macOS asks
@@ -521,6 +524,67 @@ overlay, and the incremental indexer, which all assume the main folder
 today, to take a library's own folder, index, and caches; that is one
 change across the indexing code, left for when it can be made in one
 piece.
+
+While it builds, the card shows the phase and its counts
+(`build.progress.current`): "Extracting text, 12 of 340 documents",
+"Adding the text to the index, 3 of 9 folders", "Computing search by
+meaning, 40 of 120 files". The index package reports each phase of a
+library's passes as it starts, moves and finishes
+(`index.LibraryWorkOptions.Phase`). After a pass over the whole folder,
+`build.unread` counts the documents no reader could read (the index log
+names them), `build.onlineOnly` the files left online only (below), and
+`build.share` names the network share the folder is on.
+
+### Network shares
+
+A folder on an NFS, SMB, AFP or WebDAV share, or an sshfs or rclone
+mount (`mounts.Network`: the mount's type from `/proc/self/mountinfo` on
+Linux, statfs on macOS), is built like any other folder. Nothing in the
+passes is skipped there. What differs is the cost of a read: each read
+the client does not have cached is a round trip to the server, and the
+readers of PDFs and of Office and OpenDocument files (zip archives) seek
+around a file in small reads. So on a network share the extraction pass
+(`studio-server extract --stage auto`, the default) copies each document
+it is about to read into a temporary folder of this computer, with
+sequential reads of 4 MB, reads the copy, and removes it. A file over
+1 GB, or one whose copy cannot be made, is read in place. Text files are
+read once from start to end anyway and are not copied. The bytes read
+over the network are the same either way; the number of round trips is
+not.
+
+Measured on a Linux host with a FUSE pass-through that
+waits before every read, open and lookup (a stand-in for a share's round
+trip, with 1 MB reads and no page cache), over 113 files of 93 MB (60
+PDF, Word, PowerPoint and Excel files, the rest text), 8 jobs, OCR off:
+
+| Round trip | Read in place | Staged | Reads in place | Reads staged |
+|---|---|---|---|---|
+| 0 ms | 2.9 s | 2.9 s | 16,695 | 199 |
+| 2 ms | 30.1 s | 3.7 s | 16,695 | 199 |
+| 10 ms | 143.2 s | 6.6 s | 16,695 | 199 |
+| 30 ms | 225.8 s | 14.4 s | 10,638 | 199 |
+
+With OCR on at 10 ms: 268.2 s in place, 9.9 s staged. The extract cache
+the two write is the same byte for byte. A whole build of that folder
+(names, text and meaning) at 10 ms took 32 s.
+
+### Cloud storage folders
+
+OneDrive, Google Drive, Dropbox, Box and iCloud Drive keep files on a
+Mac as File Provider placeholders: a file kept online only is dataless
+(`SF_DATALESS` in `st_flags`). Listing it and its stat do not download
+it; reading it does. So by default a library leaves such files unread:
+every file is indexed by name, the extraction pass and the text pass pass
+by online only files (`package dataless`), and the pass's summary counts
+them (`onlineOnly`, text files included), which the card shows as "N
+files are online only: indexed by name, not downloaded". **Download and
+read them** (`PUT /api/libraries/<id>/download {download: true}`, kept as
+`build.download`) builds the library again with `--download`, which reads
+and so downloads them; `false` goes back for the next build. A file
+downloaded later, by opening it, is read at the next Rebuild: its
+folder's time does not change, so a sync does not see it. Elsewhere there
+are no such files; `STUDIO_DATALESS_XATTR=<attribute>` makes files that
+carry that extended attribute count as online only, for tests on Linux.
 
 ## Copies of a location
 
@@ -806,8 +870,9 @@ answers from the new listing while the text is read.
 
 A pass writes a file list of the readable objects of the index that no
 pass has a record of at that modification time, and runs `index-extract
-files --rclone <remote>:<path> --max-size 104857600 --no-ocr --jobs 8`
-(docs/EXTRACTION.md), the program beside studio-server
+files --prefix studio --rclone <remote>:<path> --max-size 104857600
+--no-ocr --jobs 8` (docs/EXTRACTION.md; for a library converted to
+GUFI's format, `--prefix ext --extra-info <fsid>`), the program beside studio-server
 (`STUDIO_INDEX_EXTRACT_BIN` to name another), one `rclone cat` request for
 each object. Its artifact, `INDEX_BASE/libraries/<id>/text.db`, keeps every
 object version's outcome, so an object is read once until it changes,
@@ -930,6 +995,33 @@ its folder checked at its first write (`Module.settle`). A rebuild reads the
 folder again (`spaceFound.keep`). Saved locations in Transfers that are no
 library are written as before, and so is the main library, which is on the
 Studio's own computer.
+
+### Folders made for a library
+
+A folder to index, or an index folder, that does not exist yet is made
+only once the person confirms, and the check says how in one line. Made
+by their account, it is closed to other accounts. Where their account
+cannot write in the nearest folder above it, the check runs `sudo -n true`
+there as them. Where that works and no other account could change that
+folder or one above it, the folder is made with sudo when they confirm:
+under sudo the Studio runs only `mkdir -p` of the missing parts and
+`chown` to the person and `chmod 700` of the folder, and the checks after
+run as them. The check answers `create`, the folders it makes, and `sudo`,
+those of them made with sudo. Without sudo there, the check refuses, and
+says the account cannot write in that folder.
+
+Where the first missing part of the path is one or two letters off a
+folder at that level (a letter missing, added, changed, or two side by
+side swapped; one letter for names of four or fewer), the check says
+"Did you mean ...?" and answers it in `choices`, `{field: source | index,
+path}`, which the form offers as one click. A name with a number or a
+word added after a separator, such as `data2` beside `data`, is taken as
+a new folder.
+
+On a cloud cluster, the form says in the same line when the folder is
+under home or on the cluster's own disks, which are deleted when the
+cluster is destroyed, and offers a folder of the person's own on storage
+attached to the cluster.
 
 ### The check before a build
 
@@ -1375,8 +1467,24 @@ name bare, so a forced command that checks for a leading `gufi_query`
 finds it, and each other argument as a POSIX shell word, in single quotes
 where it holds anything but plain characters. Only `gufi_query` and
 `gufi_sqlite3` are sent; anything else is refused in the Studio with a
-reason. The library keeps the finding (`shell: false`), so after a
-restart its first command is `gufi_query`, not another try at the shell.
+reason. The library keeps the finding (`shell: false`), and the session
+pool keeps the mark for the host and the account's key in
+`remote-direct.json` in the data folder, so the refused session is the
+first contact alone: no later check, folder list, search or restart tries
+the shell again. While the first session to a host is opening, other
+requests there wait for it (the loop says `studio-loop-ready` once it
+runs) rather than each opening one.
+
+In Add a library the folder typed in the main form is checked the way
+the host allows: on such a host, as an existing index to connect
+(`POST /api/user-libraries/space/test` answers the connection test with
+`queryOnly: true`), and the form offers **Connect**. The folder list there
+uses `gufi_query` too: inside an index tree it lists the tree's folders
+(levels 0 and 1 of `vrsummary`), and above one the index folders below; elsewhere it says to type the absolute path. The count of
+a folder's files is left out. A path with `~`, or a folder that is not the
+top of an index, gets one plain line, not an error.
+`testdata/queryonly-bed` runs this flow in Chromium and WebKit against a
+forced command that refuses anything but `gufi_query`.
 
 On such a host:
 
