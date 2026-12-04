@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -368,10 +369,9 @@ func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
 	return thin
 }
 
-// SkipDirs are the folder names a pass does not enter: enrich.py's
-// EXCLUDE_DIRS and the two more the server's index skip file adds.
-var SkipDirs = set(".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
-	".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github")
+// SkipDirs are the folder names a pass with no PassOptions.Skip does not
+// enter: what a new index skip file lists.
+var SkipDirs = set(skipfile.Default...)
 
 // PassOptions scope a pass.
 type PassOptions struct {
@@ -381,6 +381,9 @@ type PassOptions struct {
 	Subdir string
 	// NoRecurse reads only Subdir itself, not the folders in it.
 	NoRecurse bool
+	// Skip are the folder names the pass does not enter, the index's skip
+	// file's. Nil is SkipDirs.
+	Skip map[string]bool
 	// Progress is called with the files done of those found.
 	Progress func(done, total int)
 }
@@ -538,7 +541,7 @@ func handOutOrder(root string, files []string, jobs int) []int {
 
 // Plan lists the files in scope that the cache holds text for, as
 // KB-relative slash-separated paths in sorted order. Folders named in
-// SkipDirs are not entered, a symbolic link to a file is read as the
+// PassOptions.Skip are not entered, a symbolic link to a file is read as the
 // file, and one to a folder is not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 	var files []string
@@ -623,6 +626,10 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 	if !x.checksOnline() {
 		text = nil
 	}
+	skip := p.Skip
+	if skip == nil {
+		skip = SkipDirs
+	}
 	sub := strings.Trim(filepath.ToSlash(p.Subdir), "/")
 	start := p.KBRoot
 	if sub != "" {
@@ -630,7 +637,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if part == ".." {
 				return errors.New("extract: subdir escapes the knowledge base")
 			}
-			if SkipDirs[part] || staging.Name(part) {
+			if skip[part] || staging.Name(part) {
 				return nil
 			}
 		}
@@ -651,7 +658,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if abs == start {
 				return nil
 			}
-			if p.NoRecurse || SkipDirs[d.Name()] || staging.Name(d.Name()) {
+			if p.NoRecurse || skip[d.Name()] || staging.Name(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil
