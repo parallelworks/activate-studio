@@ -631,16 +631,19 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
-def space(user):
+def space(user, wait=120, depth=None):
     st, j, b = call(user, "GET", "/api/user-libraries")
     for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
         if l.get("kind") == "space" or l.get("space"):
             return l["id"]
-    st, j, b = call(user, "POST", "/api/user-libraries/space", {"sourceRoot": "~/studio", "create": True, "label": "My library"})
+    body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+    if depth:
+        body["depth"] = depth
+    st, j, b = call(user, "POST", "/api/user-libraries/space", body)
     if st != 200:
         return None
     lid = j["id"]
-    end = time.time() + 120
+    end = time.time() + wait
     while time.time() < end:
         _, j2, _ = call(user, "GET", "/api/user-libraries")
         l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
@@ -820,6 +823,138 @@ def ext_checks(who, user, lid, l, want):
     check(f"{who}: found by a word, once", hits == ["heron.txt"], hits)
     hits = by_words(user, lid, "kestrel")
     check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
+
+
+@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True)
+def make_folder():
+    root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")
+
+    def sudo_lines(user):
+        log = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        return [l.split(" sudo ", 1)[1] for l in log.splitlines() if f" {user} sudo " in l and "/lab/" in l or f" {user} sudo -n true" in l]
+
+    def test(user, folder):
+        st, j, b = call(user, "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+        j = j if isinstance(j, dict) else {}
+        line = next((x.get("detail", "") for x in j.get("steps", []) if x.get("name") == "folder"), "")
+        return st, j, line or b[:300]
+
+    # ada has sudo there without a password; /lab/projects is root's.
+    target = "/lab/projects/ada-papers"
+    st, j, line = test("ada", target)
+    check("ada: the check passes, and says the folder is made with sudo, owned by her", st == 200 and j.get("ok") and line ==
+          f"{target} does not exist yet, and your account cannot write in /lab/projects. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.", line)
+    check("ada: it is to be made, with sudo", j.get("create") == [target] and j.get("sudo") == [target], json.dumps({k: j.get(k) for k in ("create", "sudo")}))
+    check("ada: the check made nothing", root("teamcluster", f"test -e {target} && echo there || echo not")[1].strip() == "not")
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers"})
+    check("ada: not made before she confirms", st == 409, b[:200])
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers", "create": True})
+    check("ada: confirmed, the library is added", st == 200, b[:300])
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("ada: the folder is hers, closed to other accounts", root("teamcluster", f"stat -c '%U %a' {target}")[1].strip() == "ada 700",
+          root("teamcluster", f"stat -c '%U %a' {target}")[1])
+    gid = root("teamcluster", "id -g ada")[1].strip()
+    ran = [l for l in sudo_lines("ada") if l != "-n true"]
+    check("ada: under sudo, only mkdir -p, chown and chmod 700 of the folder", ran == [f"-n mkdir -p -- {target}", f"-n chown -- 2002:{gid} {target}", f"-n chmod 700 -- {target}"], ran)
+    if lid:
+        check("ada: the library is built, as her", (settled("ada", lid) or {}).get("state") == "ready")
+
+    # cy has no sudo there: refused, plainly, and sudo asked once only.
+    st, j, line = test("cy", "/lab/projects/cy-papers")
+    check("cy: refused in one plain line", st == 200 and not j.get("ok") and line == "/lab/projects/cy-papers does not exist, and your account cannot make it: it cannot write in /lab/projects.", line)
+    test("cy", "/lab/projects/cy-notes")
+    asked = sudo_lines("cy")
+    check("cy: sudo asked once, not on every check", asked == ["-n true"], asked)
+
+    # A part one or two letters off a folder there is offered.
+    st, j, line = test("cy", "/lab/projcets/shared-notes")
+    check("cy: told the folder it likely is", line.endswith("Did you mean /lab/projects/shared-notes?"), line)
+    check("cy: and offered it as a choice", j.get("choices") == [{"field": "source", "path": "/lab/projects/shared-notes"}], json.dumps(j.get("choices")))
+    st, j, line = test("bob", "/lab/projcets/bob-new")
+    check("bob (tcsh): the same, for a folder he would make", line.endswith("Did you mean /lab/projects/bob-new?") and j.get("choices") == [{"field": "source", "path": "/lab/projects/bob-new"}], line)
+    if os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing"):
+        st, j, b = call("cy", "GET", "/api/user-libraries/cloud-home?cluster=teamcluster")
+        check("on a cloud cluster: the form knows it, to say what becomes of /lab with the cluster", st == 200 and isinstance(j, dict) and j.get("cloud") is True, b[:200])
+    root("teamcluster", f"rm -rf /lab")
+    if lid:
+        call("ada", "DELETE", f"/api/user-libraries/{lid}")
+
+
+@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
+def cluster_gone():
+    cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
+    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    u = "dan"
+
+    def gone_of(t):
+        return next((d.get("gone") for n, d in t.events if n == "pwcode" and isinstance(d, dict)), "") or ""
+
+    # By file names: a build by meaning waits for an embedding model, which
+    # a runner may not have.
+    lib = space(u, depth="names")
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
+    a, b = new_chat(u), new_chat(u)
+    ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
+    check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
+    st, j, _ = call(u, "GET", f"/api/chat/conversations/{a}")
+    ws = ((j or {}).get("pwcode") or {}).get("workspace", "") if isinstance(j, dict) else ""
+    ws = ws or "/home/dan/studio-chat"
+    # What destroying the cluster takes: pw code's sessions and the folders
+    # under home. The daemon is stopped, as the cluster's would be.
+    daemon(u, "teamcluster", "stop")
+    root("teamcluster", f"rm -rf /home/{u}/.local/state/pw/code-sessions /home/{u}/studio-chat /home/{u}/studio-agents /home/{u}/studio /home/{u}/.activate-studio/indexes")
+
+    # My library's card: its folder and its index are gone.
+    st, j, b_ = call(u, "GET", "/api/user-libraries/there?fresh=1")
+    g = next((x for x in ((j or {}).get("gone") or []) if x.get("id") == lib), {}) if isinstance(j, dict) else {}
+    want = f"/home/{u}/studio on teamcluster is gone, and so is its index." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: My library's card says its folder and its index are gone", (g.get("line") or "").startswith(want), b_[:400])
+
+    # The Code page's listing, then what it found missing.
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    check(f"{u}: the Code page lists the cluster", st == 200, b_[:200])
+    found = []
+    for _ in range(20):
+        time.sleep(1)
+        st, j, b_ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        if found:
+            break
+    # Earlier scenarios' chats of dan's on teamcluster are gone too.
+    line = found[0].get("line", "") if found else ""
+    convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+    n = len(convs)
+    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
+    mach = found[0].get("machineId", "") if found else ""
+
+    # The folder picker: the chats' folder is gone; one never made does not exist.
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path={urllib.parse.quote(ws)}")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    want = f"{ws} on teamcluster is gone." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: the folder picker says the chats' folder is gone", st == 409 and said == want, f"{st} {said}")
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path=%2Fhome%2Fdan%2Fnever-made")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    check(f"{u}: and that a folder never made does not exist", st == 409 and said.startswith("/home/dan/never-made on teamcluster does not exist."), f"{st} {said}")
+
+    # The chat goes on in a new session, and says why.
+    t = send(u, a, "second, in chat a")
+    g = gone_of(t)
+    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
+    check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    for _ in range(20):
+        time.sleep(1)
+        st, j, _ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        now = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+        if a not in now:
+            break
+    line = found[0].get("line", "") if found else ""
+    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
 @scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)

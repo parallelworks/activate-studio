@@ -1000,6 +1000,33 @@ folder again (`spaceFound.keep`). Saved locations in Transfers that are no
 library are written as before, and so is the main library, which is on the
 Studio's own computer.
 
+### Folders made for a library
+
+A folder to index, or an index folder, that does not exist yet is made
+only once the person confirms, and the check says how in one line. Made
+by their account, it is closed to other accounts. Where their account
+cannot write in the nearest folder above it, the check runs `sudo -n true`
+there as them. Where that works and no other account could change that
+folder or one above it, the folder is made with sudo when they confirm:
+under sudo the Studio runs only `mkdir -p` of the missing parts and
+`chown` to the person and `chmod 700` of the folder, and the checks after
+run as them. The check answers `create`, the folders it makes, and `sudo`,
+those of them made with sudo. Without sudo there, the check refuses, and
+says the account cannot write in that folder.
+
+Where the first missing part of the path is one or two letters off a
+folder at that level (a letter missing, added, changed, or two side by
+side swapped; one letter for names of four or fewer), the check says
+"Did you mean ...?" and answers it in `choices`, `{field: source | index,
+path}`, which the form offers as one click. A name with a number or a
+word added after a separator, such as `data2` beside `data`, is taken as
+a new folder.
+
+On a cloud cluster, the form says in the same line when the folder is
+under home or on the cluster's own disks, which are deleted when the
+cluster is destroyed, and offers a folder of the person's own on storage
+attached to the cluster.
+
 ### The check before a build
 
 The same build can be asked for without the form, as a library list does.

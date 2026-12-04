@@ -2459,6 +2459,10 @@ a.identity-btn { text-decoration: none; }
 .lib-check-blocked > :first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .lib-check-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
 .lib-check-notice > p { flex: 1 1 260px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.lib-check-made { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.lib-check-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.lib-check-picks > span { overflow-wrap: anywhere; }
+.lib-check-picks > span > button { margin-left: 4px; }
 .lib-check-warnings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--theme-warning-text); }
 
 .lib-check-warnings summary, .lib-check-plain { display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px 2px 0; border-radius: 4px; }

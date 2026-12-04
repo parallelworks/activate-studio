@@ -374,8 +374,14 @@ export interface CloudHome {
   storage?: { path: string; fs: string; kind: string; folder: string | null }[]
   /** A folder for My library on that storage. */
   suggested?: string | null
+  /** Where pw code works for the viewer there by default, on that
+   *  storage: chats (with no My library there) and agents. */
+  pwcode?: { chat: string; agents: string } | null
   error?: string
 }
+
+/** A library of the viewer's whose folder or index is gone from its system. */
+export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -406,7 +412,15 @@ export interface SpaceCheck {
   /** What search by meaning needs there: about how many megabytes the first
    *  build sends, or why there is none; neither where it is there. */
   embedMB?: number; embedWhy?: string
+  /** Of the folders in `create`, those made with sudo: the account cannot
+   *  write where they go, and has sudo there without a password. */
+  sudo?: string[]
+  /** Folders offered in place of one typed: one or two letters off. */
+  choices?: FolderChoice[]
 }
+/** A folder offered in place of the one typed, for the folder to index
+ *  (source) or the index folder. */
+export interface FolderChoice { field: 'source' | 'index'; path: string }
 /** What a folder holds, as far as was looked (`partial`: at least this). */
 export interface FolderCount { files: number; bytes: number; kinds: { name: string; files: number }[]; partial?: boolean }
 /** A folder to index on one of the viewer's systems. */
@@ -1130,6 +1144,7 @@ export const api = {
   /** Whether a cluster (the Studio's own where none is named) is a cloud
    *  cluster, where home is deleted with it, and the storage that outlives it. */
   cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
+  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */

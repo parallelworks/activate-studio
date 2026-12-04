@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.222 (2026-12-04)
+
+### Say when a pw code session, folder or library is gone, and keep pw code's folders on attached storage (#1106)
+
+Destroying a cloud cluster deletes home there, with pw code's session store and the folders under home. The Studio now says in one line when a pw code session, its folder or a library's folder or index is gone, naming it and the machine, and on a cloud cluster that home there is deleted when the cluster is destroyed. A chat whose session is gone shows its own thread, and its next message starts a new session with the earlier messages. The Code page names sessions the Studio opened that the cluster no longer lists, and library cards say "Folder gone" or "Index gone" with what to do. On a cloud cluster with attached storage, pw code's chat and agent folders default to a private per-person folder there, and the pw code note and Add a library say which folder is used and why.
+
+### New libraries show at once, network shares, and cloud storage folders (#1104)
+
+A library added from the Library page shows in Settings and Feature previews without a restart. A library card shows the build's phase with its counts and how many documents could not be read. On a network share the text pass copies each document to a local file first with large sequential reads, which makes extraction several times faster over a slow link. On macOS the folders in Cloud Storage (OneDrive, Google Drive, Dropbox, Box and others) are offered as libraries, and files kept online only are indexed by name until Download and read them is chosen.
+
 ## v1.221 (2026-12-03)
 
 ### Add a library on a GUFI server whose login runs only gufi_query (#1103)

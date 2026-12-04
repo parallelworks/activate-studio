@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -301,6 +302,14 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "Session not found", "session "+id+" not found", "session_not_found")
 		return
 	}
+	// A session whose folder is gone is not taken up again, as pw code
+	// refuses it (workspace_invalid).
+	if (rest == "messages" && r.Method == http.MethodPost) || rest == "attach" {
+		if st, err := os.Stat(s.Workspace); err != nil || !st.IsDir() {
+			problem(w, 422, "Workspace invalid", fmt.Sprintf("this session's workspace %q no longer exists; pick the session from /resume in pw code to continue it in another directory", s.Workspace), "workspace_invalid")
+			return
+		}
+	}
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
 		d.mu.Lock()
@@ -381,8 +390,13 @@ func (d *daemon) create(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(ws, "~/") {
 		ws = filepath.Join(d.home, ws[2:])
 	}
-	if ws == "" {
+	if ws == "" || ws == "~" {
 		ws = d.home
+	}
+	// As pw code says of a folder that is not there.
+	if st, err := os.Stat(ws); err != nil || !st.IsDir() {
+		problem(w, 422, "Workspace invalid", fmt.Sprintf("workspace %q does not exist", ws), "workspace_invalid")
+		return
 	}
 	s := &dsession{ID: newSessionID(), Workspace: ws, Model: str("model"), Name: str("name"), CreatedAt: now(), UpdatedAt: now(), History: []any{},
 		Agents: str("agentsJson"), Mode: str("permissionMode"), sign: ReadIdentity(d.getenv), status: "idle", live: true, wake: make(chan struct{})}
@@ -408,6 +422,10 @@ func (d *daemon) directories(w http.ResponseWriter, r *http.Request) {
 		p = filepath.Join(d.home, p[2:])
 	}
 	ents, err := os.ReadDir(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		problem(w, 422, "Workspace invalid", fmt.Sprintf("directory %q does not exist", p), "workspace_invalid")
+		return
+	}
 	if err != nil {
 		problem(w, 404, "Not Found", err.Error(), "directory_not_found")
 		return
