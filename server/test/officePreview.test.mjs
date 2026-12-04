@@ -69,7 +69,7 @@ for name, members in spec['files'].items():
     with zipfile.ZipFile(spec['root'] + '/' + name, 'w', zipfile.ZIP_DEFLATED) as z:
         for member, body in members.items():
             z.writestr(member, base64.b64decode(body['b64']) if isinstance(body, dict) else body)
-`], { input: JSON.stringify({ root: KB, files }) })
+`], { input: JSON.stringify({ root: KB, files }), timeout: 30_000 })
 fs.writeFileSync(path.join(KB, 'old.ppt'), 'binary 97-2003 file')
 fs.writeFileSync(path.join(KB, 'broken.pptx'), 'not a zip at all')
 

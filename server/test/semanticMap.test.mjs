@@ -18,7 +18,7 @@ fs.mkdirSync(process.env.KB_ROOT, { recursive: true })
 const INDEX = path.join(process.env.INDEX_BASE, 'gufi', 'kb')
 const python = process.env.PYTHON_BIN || 'python3'
 const hasNumpy = (() => {
-  try { execFileSync(python, ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer', '.deps'))}); import numpy`], { stdio: 'ignore' }); return true } catch { return false }
+  try { execFileSync(python, ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer', '.deps'))}); import numpy`], { stdio: 'ignore', timeout: 30_000 }); return true } catch { return false }
 })()
 // Through the Go front (test/front.mjs) the Go server owns the maps: it makes
 // them in process, and its semantic-map subcommand stands in for the script,
@@ -152,11 +152,12 @@ await app.ready()
 // (server-go/cmd/semantic-map), which takes the same arguments; through the
 // front, the Go server's own semantic-map subcommand does.
 const mapBin = process.env.STUDIO_SEMANTIC_MAP_BIN
-const runMap = (args, opts) => mapBin
-  ? execFileSync(mapBin, args, opts)
-  : goFront
-    ? execFileSync(goFront, ['semantic-map', ...args], opts)
-    : execFileSync(python, [path.join(root, 'indexer', 'semantic_map.py'), ...args], opts)
+const runMap = (args, opts) => {
+  const o = { timeout: 120_000, ...opts }
+  return mapBin ? execFileSync(mapBin, args, o)
+    : goFront ? execFileSync(goFront, ['semantic-map', ...args], o)
+    : execFileSync(python, [path.join(root, 'indexer', 'semantic_map.py'), ...args], o)
+}
 const get = async url => { const r = await app.inject({ method: 'GET', url }); return { status: r.statusCode, body: r.json() } }
 const runScript = (...extra) => JSON.parse(runMap(['--index', INDEX, '--out', config.SEMANTIC_MAP_DIR, ...extra], { encoding: 'utf8' }).trim())
 
@@ -230,7 +231,7 @@ const py = code => JSON.parse(execFileSync(python, ['-c', `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer'))})
 import semantic_map as sm
-${code}`], { encoding: 'utf8' }).trim())
+${code}`], { encoding: 'utf8', timeout: 60_000 }).trim())
 
 test('clusters are named by their distinctive words: TF-IDF against the whole map, unique, short', { skip: noMap }, () => {
   // Words, stop words, short words and digit runs (the script's own

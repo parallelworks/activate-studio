@@ -107,7 +107,7 @@ let indexed = null
 let summary = null
 let log = ''
 
-test('the corpus converts and indexes', { skip: !PYTHON && 'no python 3.10+ on PATH' }, async () => {
+test('the corpus converts and indexes', { skip: !PYTHON && 'no python 3.10+ on PATH', timeout: 600_000 }, async () => {
   const dirs = await stage('full')
   const pre = await preextract(dirs)
   summary = pre.summary

@@ -13,8 +13,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 
 const realGufi = process.env.GUFI_BIN || '/opt/gufi/bin'
 const haveGufi = fs.existsSync(path.join(realGufi, 'gufi_query')) && fs.existsSync(path.join(realGufi, 'gufi_dir2index'))
-const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"]).status === 0
-const haveVec = haveGufi && spawnSync(path.join(realGufi, 'gufi_sqlite3'), [':memory:', 'SELECT vec_version();']).status === 0
+const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"], { timeout: 30_000 }).status === 0
+const haveVec = haveGufi && spawnSync(path.join(realGufi, 'gufi_sqlite3'), [':memory:', 'SELECT vec_version();'], { timeout: 30_000 }).status === 0
 const skip = (!haveGufi && 'GUFI not installed') || (!haveFts && 'no Python with fts5')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refine-'))
@@ -72,7 +72,7 @@ for d, _, names in os.walk(root):
         out.append('DETACH d;')
     db.commit()
 print('\\n'.join(out))
-`, root, JSON.stringify(text), JSON.stringify(vec)]).toString()
+`, root, JSON.stringify(text), JSON.stringify(vec)], { timeout: 60_000 }).toString()
   if (script.trim()) execFileSync(path.join(realGufi, 'gufi_sqlite3'), [], { input: script })
   return root
 }

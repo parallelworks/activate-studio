@@ -133,7 +133,7 @@ test('the document readers are pinned, with what pypdf needs on Python 3.10, and
 // The status script as a session runs it, on a state folder made here.
 // `prelude` is shell put before it, to place an event at a chosen moment.
 const statusOf = (home, id, indexDir, prelude = '') => RB.parseStatus(spawnSync('sh', ['-c', `${prelude}\n${RB.BUILD_STATUS}`, '_', id, indexDir],
-  { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' }).stdout)
+  { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 30_000 }).stdout)
 const stateDir = (home, id, files) => {
   const s = path.join(home, '.activate-studio', 'builds', id)
   for (const [f, v] of Object.entries(files)) write(path.join(s, f), v)
@@ -367,7 +367,7 @@ test('text and vectors are made in the new index, so the one there answers whole
   const log = path.join(at, 'python.log')
   exe(path.join(at, 'python'), `#!/bin/sh\necho "$* old=$(cat '${old}' 2>/dev/null)" >> '${log}'\n[ -z "$HALT" ] || kill -9 $PPID\nexit 0\n`)
   const run = env => spawnSync('bash', ['-c', RB.BUILD_RUN, '_', state, gufiBin, src, idx, '1', path.join(at, 'python'), path.join(at, 'model.gguf'), '0', '', ''],
-    { env: { ...process.env, ...env }, encoding: 'utf8' })
+    { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 300_000 })
 
   // Stopped while the text is read, the index there is as it was.
   run({ HALT: '1' })
@@ -410,7 +410,7 @@ test('over pw ssh: a system from the dropdown, built with the platform key', { s
 
 test('a build there starts at Meaning on documents, and the check says what the first one sends', { skip }, async () => {
   const t = (await post('/api/user-libraries/pw/build/test', { cluster: 'cluster-a', sourceRoot: '~/work', indexRoot: '~/indexes/plain' })).body
-  const plat = spawnSync('python3', ['-c', 'import sys; print("cp%d%d" % sys.version_info[:2])'], { encoding: 'utf8' }).stdout.trim()
+  const plat = spawnSync('python3', ['-c', 'import sys; print("cp%d%d" % sys.version_info[:2])'], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
   const pinned = Object.keys(JSON.parse(fs.readFileSync(new URL('../../indexer/embed_deps.json', import.meta.url), 'utf8')).wheels).some(k => k.endsWith(plat))
   assert.match(t.steps.find(s => s.name === 'extract').detail, pinned
     ? /At a Meaning depth, embeddings are made with the Studio's model: the first build sends it with its packages for this Python \(about \d+ MB, once\)/

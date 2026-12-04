@@ -102,7 +102,7 @@ db.execute('CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDE
 for n, (name, text) in enumerate(json.load(sys.stdin)):
     db.execute('INSERT INTO words VALUES (?, ?, ?)', (str(n), name, text))
 db.commit()
-`, folder], { input: JSON.stringify(rows) })
+`, folder], { input: JSON.stringify(rows), timeout: 30_000 })
   }
   idxFolder(idx, [['report.md', 'report, from the index\n']])
   write(path.join(data, 'report.md'), 'report, the original file\n')

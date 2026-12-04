@@ -157,7 +157,7 @@ for d, _, names in sorted(os.walk(tree)):
     if rolled and top: c.execute('UPDATE summary SET rollupscore = 1 WHERE isroot = 1')
     top = False
     c.commit(); c.close()
-`, tree, rolledUp ? '1' : '0'])
+`, tree, rolledUp ? '1' : '0'], { timeout: 60_000 })
 
 test('detection reads the top summary table of a tree GUFI wrote, and of one made to look like an older GUFI\'s', { skip: !REAL && 'GUFI not installed', timeout: 120_000 }, async () => {
   const tree = indexOf('cur', { 'a/one.txt': 'one', 'b/two.txt': 'two', 'top.txt': 'top' })

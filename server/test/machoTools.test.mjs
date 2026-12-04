@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 const REPO = path.resolve(import.meta.dirname, '..', '..')
 const MAC = path.join(REPO, 'deploy', 'mac')
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'macho-')))
-const hasPython = spawnSync('python3', ['--version']).status === 0
+const hasPython = spawnSync('python3', ['--version'], { timeout: 30_000 }).status === 0
 
 const LC_ID_DYLIB = 0xd, LC_LOAD_DYLIB = 0xc, LC_RPATH = 0x8000001c, LC_CODE_SIGNATURE = 0x1d, LC_BUILD_VERSION = 0x32
 const PAGE = 4096
@@ -101,7 +101,7 @@ const write = (file, body, mode = 0o755) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, body, { mode })
 }
-const py = (script, args) => spawnSync('python3', [path.join(MAC, script), ...args], { encoding: 'utf8' })
+const py = (script, args) => spawnSync('python3', [path.join(MAC, script), ...args], { encoding: 'utf8', timeout: 60_000 })
 // A build-machine path long enough for its @loader_path form to fit in place.
 const BUILT = '/Users/runner/work/studio/deploy/mac/out/.gufi-work.abc123/deps/lib'
 
