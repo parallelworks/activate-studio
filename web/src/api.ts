@@ -661,6 +661,19 @@ export interface KbEntry {
   tags?: string[]
 }
 
+/** A file's size and time without its contents (GET /api/kb/stat); `ns`
+ *  is the time to the nanosecond where the Studio knows it. */
+export interface FileStat { type: 'file' | 'dir'; size: number; mtime: number; ns?: number }
+
+/** How often the open file and its folder are looked at (live.ts), when no
+ *  write the Studio made says to look at once: a change made on disk or by
+ *  a sync shows within this. */
+export const FOLLOW_MS = 10_000
+/** What the viewer follows of the open file: its size and time. */
+export const statPath = (path: string) => withLibrary(`/api/kb/stat?path=${encodeURIComponent(path)}`)
+/** What the tree follows of a folder: its listing, as api.tree reads it. */
+export const treePath = (path: string, hidden = false) => withLibrary(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`)
+
 export interface FileContent {
   path: string
   kind: KbEntry['kind']

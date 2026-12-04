@@ -237,7 +237,7 @@ The people you share with, by name or through a group, get a notice with **Add t
 - **PDFs** open on their pages. **Word and PowerPoint** files are drawn by LibreOffice where it is installed, and otherwise show the text and pictures read from them.
 - **Zoom** a PDF, Office file or image with **+** and **-** in the header, Ctrl (Cmd on a Mac) and scroll, or a pinch. Click the percentage to fit again.
 - **Email** (`.emlx`, `.eml`) opens as its message.
-- The eye above the tree shows hidden files and folders. A file moved or deleted while open says so in place of the preview.
+- The eye above the tree shows hidden files and folders. The open file and its folder follow changes made elsewhere; **Reload** reads it again. A file moved or deleted says so, as does one changed as you edit, keeping your text.
 - **Details**, in the status panel, describes what you last clicked: size, files, latest change, kinds, labels, and the library it comes from.
 
 ### Your libraries in Settings

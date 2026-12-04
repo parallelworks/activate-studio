@@ -311,6 +311,20 @@ func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
 	}
+	Touch()
+}
+
+// Touched, when set, is told that files in a library may have changed:
+// the pages that show them read them again at once (internal/live)
+// rather than at their next look. Each change Changed records tells it,
+// as does a write to a person's own library.
+var Touched func()
+
+// Touch tells Touched.
+func Touch() {
+	if Touched != nil {
+		Touched()
+	}
 }
 
 // ChangedTo records an item moved, renamed or copied from one path to

@@ -1,8 +1,9 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel, Tabs } from '@parallelworks/ui'
-import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
+import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
-import { api, itemOf, withLibrary, FileContent, type OfficeBlock, type OfficeOutline } from '../api'
+import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline } from '../api'
+import { useWatch } from '../live'
 import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
 import { TagMenu } from './TagMenu'
@@ -476,6 +477,15 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   // The file was open and is no longer there: moved, renamed or deleted
   // by something else (the assistant, another window, the file system).
   const [gone, setGone] = useState(false)
+  // When the file was last read again at the time it already had (Reload,
+  // or a rewrite within the same second): the previews' addresses carry
+  // it in place of that time, so they are not taken from the browser's
+  // cache.
+  const [fresh, setFresh] = useState<{ mtime: number; at: number } | null>(null)
+  const [reloading, setReloading] = useState(false)
+  // A change made to the file while it is open in the editor, which the
+  // editor says (a count, so each one is news).
+  const [outside, setOutside] = useState(0)
   const cfg = useAppConfig()
   const { linkBase } = cfg
   const canSync = mainWritable(cfg)
@@ -621,6 +631,8 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     setGridFailed('')
     setPrintGone('')
     setGone(false)
+    setFresh(null)
+    setOutside(0)
     if (!path) return
     setMissing(false)
     api.file(path).then(f => {
@@ -661,6 +673,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       if (open.current.path !== p) return 'same'
       if (!anew && f.mtime === was.mtime && f.size === was.size) return 'same'
       setFile(f)
+      if (f.mtime === was.mtime) setFresh({ mtime: f.mtime, at: Date.now() })
       setPreviewGone(null)
       return 'changed'
     }).catch((e): FileCheck => {
@@ -675,6 +688,34 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     checking.current = { path: p, result }
     return result
   }, [])
+  // The open file is followed (live.ts): its size and time are read at
+  // once when the Studio writes to a library, by anyone, and every
+  // FOLLOW_MS while the page shows, for a change made on disk or by a
+  // sync. When they change it is shown as it is now; under an edit the
+  // editor says so and keeps what was typed.
+  const lastStat = useRef<(FileStat & { path: string }) | null>(null)
+  useWatch<FileStat>(path ? statPath(path) : '', FOLLOW_MS, !!path && !!file && file.path === path && !gone, s => {
+    const was = open.current.file
+    if (!path || !was || was.path !== path || s?.type !== 'file') return
+    const before = lastStat.current?.path === path ? lastStat.current : null
+    lastStat.current = { ...s, path }
+    const moved = before
+      ? s.mtime !== before.mtime || s.size !== before.size || s.ns !== before.ns
+      : s.mtime !== was.mtime || s.size !== was.size
+    if (!moved) return
+    if (inEditor.current) setOutside(n => n + 1)
+    else void recheck(true)
+  }, e => {
+    // Gone: said once, not at each look.
+    if (e.status !== 404 || !path || (lastStat.current?.path === path && lastStat.current.size < 0)) return
+    lastStat.current = { path, type: 'file', size: -1, mtime: -1 }
+    if (inEditor.current) setOutside(n => n + 1)
+    else void recheck()
+  })
+  const reload = () => {
+    setReloading(true)
+    void recheck(true).finally(() => setReloading(false))
+  }
   useEffect(() => {
     const look = () => { void recheck() }
     window.addEventListener('ade-kb-changed', look)
@@ -701,6 +742,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       <TextEditor
         key={path}
         open={editing}
+        outside={outside}
         onClose={() => { inEditor.current = false; setEditing(null); void recheck(true) }}
         onSaved={async r => {
           void indexText(path, { reindexing: r.reindexing })
@@ -771,6 +813,8 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   // Markdown turns its columns into code blocks and reflows its rows.
   const extractedMarkdown = file.source === 'extracted' && file.format === 'markdown'
 
+  // The version the previews' addresses carry (see fresh).
+  const version = fresh?.mtime === file.mtime ? fresh.at : file.mtime
   const editLocked = readOnly ?? (file.size > TEXT_MAX ? `${TEXT_TOO_LARGE} Download it to change it.` : null)
 
   // A failed delete replaces the view with the error, as a failed open does.
@@ -814,23 +858,23 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   ) : isHtml ? (
     // Keyed by the file's version, so a page rewritten in place is read again.
     <iframe
-      key={`${path}@${file.mtime}@${file.size}`}
+      key={`${path}@${version}@${file.size}`}
       sandbox="allow-scripts allow-modals"
-      src={withLibrary(`/api/kb/html?path=${encodeURIComponent(path)}`)}
+      src={withLibrary(`/api/kb/html?path=${encodeURIComponent(path)}&v=${version}`)}
       title={shown(path)}
       className="html-preview-frame"
     />
   ) : isModel ? (
-    <Suspense fallback={<div className="muted pad"><Loader inline size={16} label="Loading the 3D viewer…" /></div>}><ModelViewer path={path} /></Suspense>
+    <Suspense fallback={<div className="muted pad"><Loader inline size={16} label="Loading the 3D viewer…" /></div>}><ModelViewer key={`${path}@${version}`} path={path} /></Suspense>
   ) : isImage ? (
     <ZoomView zooming={zooming} label="Image" className="image-zoom">
-      {fit => <ZoomImage src={api.rawUrl(path, file.mtime)} alt={path} fit={fit} zoom={zoom} onError={() => { void recheck() }} />}
+      {fit => <ZoomImage src={api.rawUrl(path, version)} alt={path} fit={fit} zoom={zoom} onError={() => { void recheck() }} />}
     </ZoomView>
   ) : isGrid ? (
     <SheetWorkbook
-      key={`${path}@${file.mtime}@${file.size}`}
+      key={`${path}@${version}@${file.size}`}
       path={path}
-      version={file.mtime}
+      version={version}
       onFail={why => { void recheck().then(state => { if (state === 'same') setGridFailed(why || 'The workbook could not be read.') }) }}
       tools={printGone
         ? <span className="muted sg-note" role="status">{printGone}</span>
@@ -849,9 +893,9 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       </div>
     )}
     <PagedPreview
-      key={`${path}@${file.mtime}@${file.size}`}
+      key={`${path}@${version}@${file.size}`}
       path={path}
-      version={file.mtime}
+      version={version}
       office={isOffice}
       noOutline={GRID_SUFFIXES.includes(suffix) && !gridFailed}
       markdown={extractedMarkdown}
@@ -908,6 +952,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
         </span>
         <span className="viewer-meta">
           <span>{new Date(file.mtime * 1000).toISOString().slice(0, 10)}</span>
+          <IconButton variant="secondary" size="sm" icon={<RefreshIcon />} label="Reload" className={reloading ? "viewer-reloading" : undefined} aria-busy={reloading} disabled={reloading} onClick={reload} />
           {zoomShown && (
             <span className="zoom-controls" role="group" aria-label="Zoom">
               <IconButton variant="secondary" size="sm" icon={<ZoomOutIcon />} label="Zoom out" disabled={zoom <= ZOOM_MIN + 0.001} onClick={() => zoomControl.current?.zoomTo(stepZoom(zoom, -1))} />
