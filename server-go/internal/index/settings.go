@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,6 +69,13 @@ type Settings struct {
 	ImageDescriptions bool         `json:"imageDescriptions"`
 	LegacyOffice      bool         `json:"legacyOffice"`
 	MeaningSpeed      string       `json:"meaningSpeed"`
+	// EmbedModel chooses the embedding model for search by meaning: "" is
+	// the Studio's offline MiniLM (the default), and any other name is a
+	// model served by the OpenAI-compatible embeddings endpoint the
+	// deployment configures. A library's vectors are named by the model
+	// that made them, so changing it re-embeds; the search walks the
+	// models each library holds.
+	EmbedModel string `json:"embedModel,omitempty"`
 }
 
 // DepthParts are what a depth reads and makes.
@@ -96,6 +104,35 @@ func withDepth(s Settings, d Depth) Settings {
 // Defaults are INDEX_SETTINGS_DEFAULTS.
 func Defaults() Settings {
 	return withDepth(Settings{PDFReader: "auto", ImageDescriptions: true, LegacyOffice: true, MeaningSpeed: "standard"}, DepthMeaningDocuments)
+}
+
+// MiniLMModel is the name a library uses for the Studio's offline model.
+// The stored value is "" for it (the default); "minilm" is accepted as a
+// way to say so from a client that wants to be explicit.
+const MiniLMModel = "minilm"
+
+// IsMiniLM reports whether an embedModel names the offline MiniLM.
+func IsMiniLM(v string) bool {
+	return v == "" || strings.EqualFold(strings.TrimSpace(v), MiniLMModel)
+}
+
+// CheckEmbedModel is what a client may save as a library's embedModel: ""
+// or "minilm" for the offline model, else a model name the embedding
+// endpoint serves (1 to 200 printable characters).
+func CheckEmbedModel(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if IsMiniLM(v) {
+		return "", nil
+	}
+	if len(v) > 200 {
+		return "", apierr.New(400, "embedModel: at most 200 characters")
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return "", apierr.New(400, "embedModel: a model name, without control characters")
+		}
+	}
+	return v, nil
 }
 
 // SettingsStore is indexing.json.
@@ -199,6 +236,9 @@ func (s *SettingsStore) get(library string) Settings {
 	}
 	if v, ok := saved["meaningSpeed"].(string); ok {
 		out.MeaningSpeed = v
+	}
+	if v, ok := saved["embedModel"].(string); ok && !IsMiniLM(v) {
+		out.EmbedModel = v
 	}
 	return withDepth(out, s.depthOf(library))
 }
@@ -414,6 +454,21 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 			return Settings{}, apierr.New(400, "meaningSpeed: standard or faster")
 		}
 		set("meaningSpeed", v)
+	}
+	if v, ok := body["embedModel"]; ok {
+		if v == nil {
+			del("embedModel")
+		} else {
+			name, err := CheckEmbedModel(fmt.Sprint(v))
+			if err != nil {
+				return Settings{}, err
+			}
+			if name == "" {
+				del("embedModel")
+			} else {
+				set("embedModel", name)
+			}
+		}
 	}
 	nextAll := map[string]map[string]any{}
 	for k, v := range all {

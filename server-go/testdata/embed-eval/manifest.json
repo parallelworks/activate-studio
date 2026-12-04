@@ -1,0 +1,17 @@
+[
+  {"id": "architecture", "path": "architecture.md"},
+  {"id": "libraries", "path": "libraries.md"},
+  {"id": "go-port", "path": "go-port.md"},
+  {"id": "access-control", "path": "access-control.md"},
+  {"id": "deploy", "path": "deploy.md"},
+  {"id": "extraction", "path": "extraction.md"},
+  {"id": "transfers", "path": "transfers.md"},
+  {"id": "updates", "path": "updates.md"},
+  {"id": "windows", "path": "windows.md"},
+  {"id": "macos", "path": "macos.md"},
+  {"id": "customization", "path": "customization.md"},
+  {"id": "multi-user", "path": "multi-user.md"},
+  {"id": "help", "path": "help.md"},
+  {"id": "workflows", "path": "workflows.md"},
+  {"id": "reference", "path": "reference.md"}
+]

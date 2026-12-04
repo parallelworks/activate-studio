@@ -1,0 +1,104 @@
+# Extracting text from a list of files
+
+`index-extract` reads the text of files with the readers the Studio's own indexing uses, and writes it in GUFI's common external database schema, keyed by each file's inode and mtime. It is a program of its own (`server-go/cmd/index-extract`), separate from the server, so it can run where the files are: on this computer, on a node next to the storage, or as the jobs of a scheduler array, each taking a shard of the list. Nothing in it is specific to one kind of storage. An index of a local folder, of an object store or of a parallel file system gives the same list, and the output loads into any index of the same files.
+
+The apps carry it beside `studio-server` in `app/bin`. Each release also has it as static Linux programs for a cluster job to fetch: `index-extract-linux-x86_64.tar.gz` and `index-extract-linux-aarch64.tar.gz`, each with a `.sha256`. From a clone, `go build ./cmd/index-extract` in `server-go`.
+
+## The list
+
+One line per file: its inode, mtime (seconds) and size, then its path, separated by GUFI's delimiter (`\x1e`, ASCII record separator). The path comes last, so it may hold any character but a line end. The size may be left empty. This is what `gufi_query` prints for an index:
+
+```sh
+gufi_query -E "SELECT inode, mtime, size, rpath(sname, sroll)||'/'||name FROM vrpentries WHERE type = 'f';" /index/top > files.list
+```
+
+The listed paths begin with the index's path. `--strip /index/top` removes that, and `--root /data/top` names the folder the rest is found in. Any other walk that knows the four values can write the list, with another delimiter given by `--delim` (`\t`, `,` and so on).
+
+## Running it
+
+```sh
+index-extract files --prefix ext --extra-info scratch1 --list files.list --out text.db --strip /index/top --root /data/top
+```
+
+`scratch1` stands for the site's own id of the file system the files are on (see "The artifact"). Give the same one to every run on that file system.
+
+Each file is read only when it is the version the list names: a file whose mtime or size differs is recorded as `changed` and not read, since its text would be keyed to the wrong version. A file of a kind nothing reads (`.bin`, say) is not opened at all. The summary is one JSON line on standard output: lines, bad lines, files by state, chunks, bytes read, seconds, the helper programs found (`helpers`) and what this run's files lost for want of one (`missing`). With `--progress`, `@progress {"phase":"files","done":N,"total":M,"bytes":B}` lines come first. Problems with single files go to standard error, one line each, and do not fail the run. The exit status is 0, 1 when the artifact could not be written or the run was stopped, and 2 for a bad command line.
+
+### Reading from an object store
+
+`--rclone REMOTE:PATH` reads each listed path from an rclone remote instead of a folder, for example `--rclone store:bucket/prefix`, with `--rclone-bin` naming the program and `--rclone-config` a configuration file other than rclone's own. Each object is one request (`rclone cat`), written to a temporary file beside the artifact, read, and removed. A store gives no modification time without a second request, so the listed mtime is used, and an object whose size is not the listed one is recorded as `changed`. `--max-size BYTES` leaves a file listed as larger than that unread, recorded as `skipped`, with no request for it. This is how the Studio reads a bucket library's text (docs/LIBRARIES.md, "Reading text from a bucket").
+
+`--list -` reads standard input, so `gufi_query ... | index-extract files --out text.db ...` works. The extractor's own options are those of the Studio's pass: `--jobs`, `--no-ocr`, `--no-documents`, `--pdf-reader`, `--soffice`, `--extractors` (contributed extractors, as in Settings), and `--report FILE` to keep the summary. `--extract-cache DIR` keeps the converted text in a cache of the Studio's layout; by default a temporary one is used and removed.
+
+## Shards and job arrays
+
+`--shard K/N` reads only the files whose inode modulo N is K. N runs given the same list, with K from 0 to N-1, read every file exactly once, each into its own artifact. Nothing in it needs a scheduler: K and N are all a run is told, so the runs can be started any way that suits the site.
+
+On one machine, a single run with `--jobs` reading that many files at once is often enough:
+
+```sh
+index-extract files --prefix ext --extra-info scratch1 --list files.list --out text.db \
+  --strip /index/top --root /data/top --jobs 16
+```
+
+On one or more machines without a scheduler, a shell loop or `xargs -P` starts the N runs:
+
+```sh
+for K in $(seq 0 7); do
+  index-extract files --prefix ext --extra-info scratch1 --list files.list --out "text-$K.db" \
+    --shard "$K/8" --strip /index/top --root /data/top --jobs 4 &
+done
+wait
+
+seq 0 7 | xargs -P 8 -I {} index-extract files --prefix ext --extra-info scratch1 --list files.list \
+  --out text-{}.db --shard {}/8 --strip /index/top --root /data/top --jobs 4
+```
+
+With Slurm, as a job array:
+
+```sh
+#SBATCH --array=0-31
+index-extract files --prefix ext --extra-info scratch1 --list files.list --out "text-$SLURM_ARRAY_TASK_ID.db" \
+  --shard "$SLURM_ARRAY_TASK_ID/32" --strip /index/top --root /data/top --jobs "$SLURM_CPUS_PER_TASK"
+```
+
+Other schedulers give each job of an array its index the same way, so only the variable changes: PBS Professional and OpenPBS set `PBS_ARRAY_INDEX` (`qsub -J 0-31`), LSF sets `LSB_JOBINDEX`, which starts at 1, so K is `$((LSB_JOBINDEX - 1))` (`bsub -J "extract[1-32]"`), and Flux sets `FLUX_JOB_CC` (`flux submit --cc=0-31`).
+
+Only the artifacts need to come back, which hold text and no copies of the files.
+
+## Starting again
+
+A run goes on from what its artifact holds. Every file the artifact has a row for is passed by, so a job that ran out of time, or ran twice, reads only what it had not. `--retry` reads again the files held without text (skipped, empty, missing, changed or failed), for example after tesseract is installed. A stopped run records nothing for a file it was reading.
+
+## Two formats
+
+`--prefix` chooses what `files`, `spread` and `shards` write. `ext`, the default, is GUFI's common external database schema, described below: what GUFI's own tools query, the only format that carries vectors, and the one the Studio writes for a library once it is converted (docs/EXTDB-PREVIEW.md). The examples here pass `--prefix ext` all the same, since the `index-extract` of releases before v1.220 wrote `studio` by default. `studio` is the Studio's older format, kept for libraries the Studio has not converted: its earlier schema, with no `file_metadata` and no vectors, an empty `extra_info` unless `--extra-info` sets one, a spread tree under `studio/` and shards named `studio_XX_<uid>_<gid>.db` (XX is `OR` when others may read the file, `GR` when the folder's group may, `UR` when the folder's owner may, and `NA` otherwise). The Studio passes `--prefix studio` itself where it still writes that format. Any other `--prefix` is refused. Give the same prefix to every command on one artifact and spread tree.
+
+## The artifact
+
+With `--prefix ext`, an SQLite file with GUFI's common external database schema as GUFI main's queries read it, table for table and view for view (`index-extract schema` prints it): `ext_assets`, one row per file with text, the file's own asset (`component_type` `file`, its `asset_id` the file's `outer_file_uuid`), its route the reader that read it (`text`, `downmark`, `native`, `image` or `external`), its `file_metadata` what was read (bytes, characters, chunks, reader and extension, JSON, with no name or path) and its `indexing_provenance` a JSON note of the extractor and its settings; the fts5 table `ext_bm25`, the text in chunks of at most 2,000 characters that do not overlap, cut at blank lines where there are some, each joined to its asset by `asset_id` and `outer_file_uuid`; and the views `ext_bm25_v`, `ext_assets_by_file_v` (one row per file, its assets nested in `assets_json`), `ext_assets_by_file_sv` and `ext_assets_by_file_flat_sv`. An artifact written before has its old views replaced when it is next opened.
+
+Every record carries `inode`, `mtime` and `extra_info`. With `--prefix ext`, `extra_info` is the id of the file system the inode belongs to (fsid), the same for every file of one file system at a site. `outer_file_uuid` is derived from those three, so the same version of a file gets the same id in every run, and a run passes by only the files its artifact holds under the same id.
+
+A site should give `--extra-info`, or set `STUDIO_FSID`, to its own id for each file system (`scratch1`, `projects`), so every run, on every node and by every account, keys the files the same way. Without either, `files` makes one up from where the files are: for a file system that many computers mount (NFS, Lustre, GPFS, BeeGFS, CephFS, SMB and the like) what is mounted, which is the same on every node of a cluster (`nas.example.org:/export/home`, `10.0.0.1@o2ib:/scratch`, `gpfs:fs1`, or `beegfs:/mnt/beegfs` where the source names nothing); for a disk of this computer its name and the mount point (`host:/mnt/data`); and for `--rclone` the remote and path. That guess changes if the file system is mounted from another address or the run moves to another computer, which is why a site's own id is better. `--socket` has no file system to name, so it needs `--extra-info`.
+
+There are no paths in it. A file renamed keeps its text; a file changed gets read again. Beside the schema's tables, `studio_extract_files` has one row per file looked at: its key, size, state (`text`, `empty`, `skipped`, `changed`, `missing` or `failed`), reader, chunk and character counts, and the error.
+
+## Vectors
+
+```sh
+index-extract vectors --artifact text.db --model minilm384.gguf --gufi-sqlite3 /opt/gufi/bin/gufi_sqlite3
+```
+
+`vectors` gives each chunk of an `ext` artifact that has none a vector, with a GGUF model through `gufi_sqlite3` (GUFI's SQLite, which carries sqlite-vec and sqlite-lembed): the first `--max-chars` characters of the chunk (800 by default), made unit length, at the model's own dimensions (`--dims`, 384), named `--model-name` (`sentence-transformers/all-MiniLM-L6-v2` by default, as a query's model list names it). `--pooling` is how the token states become the vector: `mean` by default, as all-MiniLM-L6-v2 is trained, or `cls`. sqlite-lembed pools as the GGUF file declares, and a file that declares nothing, such as the distributed all-MiniLM-L6-v2 GGUF, gives the first token's state; such a file is loaded from a temporary copy that declares the pooling asked for, and a file that declares another pooling is refused. The pooling is recorded in each asset's `indexing_provenance`. They are kept in the artifact's `studio_vectors` until the shards are written, since a vec0 table needs sqlite-vec. A chunk with a vector is passed by, so it can run again after every `files`.
+
+## Loading it into an index
+
+Two more commands follow GUFI's plan for system-level external databases.
+
+```sh
+index-extract spread --prefix ext --spread /data/spread --fsid scratch1 text-*.db
+index-extract shards --prefix ext --spread /data/spread --fsid scratch1 --index /index/top --gufi-sqlite3 /opt/gufi/bin/gufi_sqlite3
+```
+
+`spread` puts the records of one or more artifacts, with their vectors, into a spread tree, the pristine copy that outlives any index: `<spread>/<prefix>/<fsid>/89/67/45.db` holds the records of inode 123456789, two digits a level, the layout GUFI's `gufi_spread_shard_path.sh` gives. Each file's records replace those of the same inode, mtime and extra_info under that db's write lock, and other versions of the file are kept. The top folder gets GUFI's two configuration databases, `fsid.db` and `extdbprefix.db`, and the prefix's SQL as `<prefix>.sql`. `--fsid` names the file system or store, one folder of the tree, so several can share a spread tree.

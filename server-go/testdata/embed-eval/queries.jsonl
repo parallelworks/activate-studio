@@ -1,0 +1,20 @@
+{"id": "fanout", "query": "How does a query fan out over the index tree?", "relevant": ["architecture"]}
+{"id": "mount-lib", "query": "How do I add another index and mount it read only?", "relevant": ["libraries"]}
+{"id": "which-server", "query": "Which server answers requests now, the old Node server or the Go one?", "relevant": ["go-port", "architecture"]}
+{"id": "need-to-know", "query": "How does need-to-know access control stop a user reading files they should not?", "relevant": ["access-control"]}
+{"id": "shared-signin", "query": "How do people sign in to a shared deployment?", "relevant": ["deploy", "multi-user"]}
+{"id": "ext-writer", "query": "What tool writes text in GUFI's common external database schema?", "relevant": ["extraction"]}
+{"id": "file-copy", "query": "Copying, moving and syncing files between systems from the server side", "relevant": ["transfers"]}
+{"id": "self-update", "query": "How does the app update itself and where does it keep its state?", "relevant": ["updates"]}
+{"id": "on-windows", "query": "How can I run the Studio on a Windows computer without a native build?", "relevant": ["windows"]}
+{"id": "on-mac", "query": "What are the ways to run the Studio on a Mac?", "relevant": ["macos"]}
+{"id": "env-settings", "query": "Where do deployment-specific settings and branding live?", "relevant": ["customization"]}
+{"id": "spaces", "query": "Personal spaces and sharing a folder with another person", "relevant": ["multi-user"]}
+{"id": "find-file", "query": "How do I find a file when I forget which folder it was saved in?", "relevant": ["help"]}
+{"id": "run-workflow", "query": "Submitting an ACTIVATE workflow form from the Workflows tab", "relevant": ["workflows"]}
+{"id": "which-embed", "query": "Which embedding model turns passages into vectors for search by meaning?", "relevant": ["architecture", "extraction"]}
+{"id": "scanned-pdf", "query": "What happens to a scanned PDF when its text is extracted?", "relevant": ["architecture", "extraction"]}
+{"id": "index-location", "query": "Where is the GUFI index stored and what else lives beside it?", "relevant": ["architecture", "libraries"]}
+{"id": "labels-rename", "query": "Where are labels stored so they survive moving or renaming a file?", "relevant": ["architecture"]}
+{"id": "openai-client", "query": "Can I use the corpus as a model from an OpenAI-compatible client?", "relevant": ["architecture", "reference"]}
+{"id": "node-behind", "query": "How is the Node server reached when the Go server is in front?", "relevant": ["go-port"]}

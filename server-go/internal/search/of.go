@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
@@ -45,6 +46,21 @@ func Of(a *app.App) *Engine {
 	}
 	if kb.Default != nil {
 		e.Tags = kb.Default.Tags
+	}
+	// Endpoint embedding models: a deployment names the endpoint
+	// (STUDIO_EMBED_ENDPOINT, an OpenAI-compatible API root) and the
+	// models libraries may choose (STUDIO_EMBED_MODELS, comma-separated).
+	// Every query is embedded with each; a library that holds none of a
+	// model's vectors matches nothing for it, so listing a model costs a
+	// query embedding, not wrong hits.
+	if base := os.Getenv("STUDIO_EMBED_ENDPOINT"); base != "" {
+		client := &embed.OpenAI{BaseURL: base, APIKey: os.Getenv("STUDIO_EMBED_API_KEY")}
+		for _, name := range strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",") {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				e.QueryModels = append(e.QueryModels, QueryModel{Name: name, Client: client})
+			}
+		}
 	}
 	// A change to the main folder's index ("dbList": a re-index after a
 	// transfer or an upload, a sweep, a build) makes the counts Library

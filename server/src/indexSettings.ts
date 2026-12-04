@@ -39,6 +39,11 @@ export interface IndexSettings {
    *  (the two are different models to the index; depthState.ts). Set for the main
    *  folder and followed by the libraries built of folders here. */
   meaningSpeed: MeaningSpeed
+  /** The embedding model for search by meaning: '' is the Studio's offline
+   *  MiniLM (the default), and any other name is a model served by the
+   *  OpenAI-compatible embeddings endpoint the deployment configures. A
+   *  library's vectors are named by the model that made them. */
+  embedModel: string
 }
 
 export type MeaningSpeed = 'standard' | 'faster'
@@ -122,7 +127,7 @@ export const NEW_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 export const NEW_REMOTE_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 
 export const INDEX_SETTINGS_DEFAULTS: IndexSettings = {
-  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard',
+  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard', embedModel: '',
 }
 
 /** As saved. An earlier version kept no depth: a level of search by meaning
@@ -260,6 +265,17 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
   if (body.meaningSpeed !== undefined) {
     if (body.meaningSpeed !== 'standard' && body.meaningSpeed !== 'faster') throw new KbError(400, 'meaningSpeed: standard or faster')
     next.meaningSpeed = body.meaningSpeed
+  }
+  if (body.embedModel !== undefined) {
+    if (body.embedModel === null) delete next.embedModel
+    else {
+      const name = String(body.embedModel).trim()
+      if (name === '' || name.toLowerCase() === 'minilm') delete next.embedModel
+      else {
+        if (name.length > 200 || /[\x00-\x1f\x7f]/.test(name)) throw new KbError(400, 'embedModel: a model name, without control characters')
+        next.embedModel = name
+      }
+    }
   }
   const all = { libraries: { ...load().libraries, [library]: next } }
   await fsp.mkdir(path.dirname(FILE), { recursive: true })

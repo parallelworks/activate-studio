@@ -47,6 +47,10 @@ type Engine struct {
 	Pool      *remote.Pool
 	Remote    *remote.Runners
 	Embed     Embedder
+	// QueryModels are the OpenAI-compatible embedding models a library may
+	// have embedded with (search.QueryModel). The query is embedded with
+	// each, and its walk adds that model's vector rank.
+	QueryModels []QueryModel
 	// Tags are the files track's labels (internal/kb), beside each hit.
 	Tags   *kb.Tags
 	Getenv func(string) string

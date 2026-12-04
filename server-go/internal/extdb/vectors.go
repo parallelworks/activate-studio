@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // StoredDims is how many floats ext_vectors stores per vector: a model's
@@ -37,6 +39,13 @@ type Embedder struct {
 	// first token's state, so a model that declares none is loaded from a
 	// copy that declares this; one that declares another is refused.
 	Pooling string
+	// Endpoint, when set, makes the vectors here with an OpenAI-compatible
+	// embeddings endpoint instead of sqlite-lembed from a GGUF file. The
+	// model's own dimensions are kept (up to StoredDims), the chunk is
+	// embedded whole unless MaxChars cuts it, and ModelName is the
+	// vector_model_name the endpoint's model goes by. Model and Pooling are
+	// then unused.
+	Endpoint *embed.OpenAI
 }
 
 // DefaultModelName is the name of the vectors of the Studio's GGUF model
@@ -44,7 +53,16 @@ type Embedder struct {
 const DefaultModelName = "sentence-transformers/all-MiniLM-L6-v2"
 
 func (e Embedder) check() error {
-	if e.GufiSqlite3 == "" || e.Model == "" || e.ModelName == "" || e.Dims <= 0 || e.Dims > StoredDims {
+	if e.ModelName == "" {
+		return errors.New("extdb: an embedder needs its model's name")
+	}
+	if e.Endpoint != nil {
+		if e.Dims < 0 || e.Dims > StoredDims {
+			return fmt.Errorf("extdb: %d dimensions do not fit the %d stored", e.Dims, StoredDims)
+		}
+		return nil
+	}
+	if e.GufiSqlite3 == "" || e.Model == "" || e.Dims <= 0 || e.Dims > StoredDims {
 		return errors.New("extdb: an embedder needs gufi_sqlite3, a model, its name and its dimensions")
 	}
 	if _, ok := PoolingTypes[e.pooling()]; !ok {
@@ -114,6 +132,9 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 	var st EmbedStats
 	if err := e.check(); err != nil {
 		return st, err
+	}
+	if e.Endpoint != nil {
+		return e.embedEndpoint(ctx, artifact)
 	}
 	a, err := Create(artifact) // brings its schema up to date
 	if err != nil {
