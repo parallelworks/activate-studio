@@ -1,7 +1,7 @@
 // Command emb-eval measures embedding models on a retrieval set: real
 // documents, questions about them, and the documents that answer each.
 //
-//	emb-eval -corpus testdata/embed-eval \
+//	emb-eval -corpus testdata/embed-eval -docs testdata/embed-eval/docs \
 //	  -model 'name=minilm;kind=onnx;dir=/models/minilm-l6' \
 //	  -model 'name=bge-small;kind=openai;base=http://127.0.0.1:8000/v1;model=BAAI/bge-small-en-v1.5' \
 //	  -md results.md -out results.json
@@ -42,7 +42,7 @@ func run(args []string) int {
 	chunk := fs.Int("chunk", 1000, "characters per passage")
 	overlap := fs.Int("overlap", 120, "characters shared by neighbouring passages")
 	maxChunks := fs.Int("maxchunks", 12, "passages embedded per document")
-	ks := fs.String("k", "1,3,5,10,20", "K values to report")
+	ks := fs.String("k", "1,3,5,10", "K values to report (keep the largest below the corpus's document count)")
 	recallTarget := fs.Float64("recall-target", 0.95, "share of the best recall a K default must keep")
 	timeout := fs.Duration("timeout", 30*time.Minute, "time per model")
 	out := fs.String("out", "", "write the results as JSON here")

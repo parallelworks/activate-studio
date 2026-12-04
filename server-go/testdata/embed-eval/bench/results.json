@@ -1,6 +1,6 @@
 [
   {
-    "model": "minilm (sentence-transformers/all-MiniLM-L6-v2)",
+    "model": "all-MiniLM-L6-v2 (sentence-transformers/all-MiniLM-L6-v2)",
     "dims": 384,
     "docs": 15,
     "passages": 179,
@@ -9,30 +9,28 @@
       1,
       3,
       5,
-      10,
-      20
+      10
     ],
     "recall": {
       "1": 0.625,
       "10": 0.975,
-      "20": 1,
       "3": 0.875,
       "5": 0.875
     },
-    "maxRecall": 1,
+    "maxRecall": 0.975,
     "mrr": 0.8466666666666667,
     "ndcg": 0.8503291074890551,
     "recommendedK": 10,
-    "kWhy": "recall@10 keeps 98% of recall@20",
+    "kWhy": "only recall@10 reaches the target",
     "cost": {
       "calls": 7,
       "tokens": 44902,
       "chars": 178454,
-      "durationNs": 7510863836
+      "durationNs": 8537111331
     }
   },
   {
-    "model": "bge-small (BAAI/bge-small-en-v1.5)",
+    "model": "bge-small-en-v1.5 (BAAI/bge-small-en-v1.5)",
     "dims": 384,
     "docs": 15,
     "passages": 179,
@@ -41,13 +39,11 @@
       1,
       3,
       5,
-      10,
-      20
+      10
     ],
     "recall": {
       "1": 0.65,
       "10": 1,
-      "20": 1,
       "3": 0.85,
       "5": 0.975
     },
@@ -55,16 +51,16 @@
     "mrr": 0.86,
     "ndcg": 0.8745736174208197,
     "recommendedK": 5,
-    "kWhy": "recall@5 keeps 98% of recall@20",
+    "kWhy": "recall@5 keeps 98% of the best",
     "cost": {
       "calls": 7,
       "tokens": 44902,
       "chars": 178454,
-      "durationNs": 24116267813
+      "durationNs": 24888535307
     }
   },
   {
-    "model": "bge-base (BAAI/bge-base-en-v1.5)",
+    "model": "bge-base-en-v1.5 (BAAI/bge-base-en-v1.5)",
     "dims": 768,
     "docs": 15,
     "passages": 179,
@@ -73,26 +69,24 @@
       1,
       3,
       5,
-      10,
-      20
+      10
     ],
     "recall": {
       "1": 0.675,
       "10": 0.975,
-      "20": 1,
       "3": 0.875,
       "5": 0.9
     },
-    "maxRecall": 1,
+    "maxRecall": 0.975,
     "mrr": 0.88125,
     "ndcg": 0.8756194357190615,
     "recommendedK": 10,
-    "kWhy": "recall@10 keeps 98% of recall@20",
+    "kWhy": "only recall@10 reaches the target",
     "cost": {
       "calls": 7,
       "tokens": 44902,
       "chars": 178454,
-      "durationNs": 77619367895
+      "durationNs": 77243719992
     }
   },
   {
@@ -105,13 +99,11 @@
       1,
       3,
       5,
-      10,
-      20
+      10
     ],
     "recall": {
       "1": 0.675,
       "10": 1,
-      "20": 1,
       "3": 0.775,
       "5": 0.925
     },
@@ -119,16 +111,16 @@
     "mrr": 0.8680555555555556,
     "ndcg": 0.8704359626438162,
     "recommendedK": 10,
-    "kWhy": "recall@10 keeps 100% of recall@20",
+    "kWhy": "only recall@10 reaches the target",
     "cost": {
       "calls": 7,
       "tokens": 44902,
       "chars": 178454,
-      "durationNs": 82145594499
+      "durationNs": 82004399046
     }
   },
   {
-    "model": "nomic (nomic-ai/nomic-embed-text-v1.5)",
+    "model": "nomic-embed-text-v1.5 (nomic-ai/nomic-embed-text-v1.5)",
     "dims": 768,
     "docs": 15,
     "passages": 179,
@@ -137,26 +129,24 @@
       1,
       3,
       5,
-      10,
-      20
+      10
     ],
     "recall": {
       "1": 0.65,
       "10": 0.975,
-      "20": 1,
       "3": 0.875,
       "5": 0.9
     },
-    "maxRecall": 1,
+    "maxRecall": 0.975,
     "mrr": 0.8416666666666666,
     "ndcg": 0.8500758361929467,
     "recommendedK": 10,
-    "kWhy": "recall@10 keeps 98% of recall@20",
+    "kWhy": "only recall@10 reaches the target",
     "cost": {
       "calls": 7,
       "tokens": 44902,
       "chars": 178454,
-      "durationNs": 93446578637
+      "durationNs": 136279744702
     }
   }
 ]

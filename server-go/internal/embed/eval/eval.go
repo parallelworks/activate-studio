@@ -142,14 +142,16 @@ func (c Chunking) chunks(text string) []string {
 	if c.Chars <= 0 {
 		c = DefaultChunking
 	}
-	// embed.Chunk cuts at the index's fixed size; a different size is cut
-	// here with the same rule (the tail of each step overlaps the next).
+	// embed.Chunk cuts at the index's fixed size (and skips a passage that
+	// is mostly not prose); it takes the number of passages, so Max is its
+	// limit. A different size is cut here with the same rule (the tail of
+	// each step overlaps the next).
 	if c.Chars == 1000 && c.Overlap == 120 {
-		out := embed.Chunk(text, 1000)
-		if c.Max > 0 && len(out) > c.Max {
-			out = out[:c.Max]
+		limit := c.Max
+		if limit <= 0 {
+			limit = 1 << 20
 		}
-		return out
+		return embed.Chunk(text, limit)
 	}
 	step := c.Chars - c.Overlap
 	if step <= 0 {
@@ -180,7 +182,7 @@ type Passage struct {
 // Run embeds the set's passages and queries with v and ranks.
 func Run(ctx context.Context, set *Set, v Vectorizer, c Chunking, ks []int) (*Result, error) {
 	if len(ks) == 0 {
-		ks = []int{1, 3, 5, 10, 20}
+		ks = []int{1, 3, 5, 10}
 	}
 	start := time.Now()
 	var passages []Passage
@@ -244,7 +246,7 @@ func Run(ctx context.Context, set *Set, v Vectorizer, c Chunking, ks []int) (*Re
 		best := map[string]float64{}
 		for i := range passages {
 			s := cosine(qv, passages[i].Vec)
-			if s > best[passages[i].Doc] {
+			if seen, ok := best[passages[i].Doc]; !ok || s > seen {
 				best[passages[i].Doc] = s
 			}
 		}
@@ -324,7 +326,10 @@ func RecommendK(recall map[int]float64, ks []int, target float64, maxK int) (int
 	sort.Ints(sorted)
 	for _, k := range sorted {
 		if k >= 3 && recall[k] >= target*top {
-			return k, fmt.Sprintf("recall@%d keeps %.0f%% of recall@%d", k, 100*recall[k]/top, maxK)
+			if k == maxK {
+				return k, fmt.Sprintf("only recall@%d reaches the target", maxK)
+			}
+			return k, fmt.Sprintf("recall@%d keeps %.0f%% of the best", k, 100*recall[k]/top)
 		}
 	}
 	return maxK, fmt.Sprintf("only recall@%d reaches the target", maxK)
@@ -382,14 +387,29 @@ func ndcgAt(order []string, rel map[string]bool, k int) float64 {
 	return dcg / idcg
 }
 
-// Markdown is the results as a table for a terminal or a note.
+// Markdown is the results as a table for a terminal or a note: the K
+// columns are the ones run, so a model's table shows its own K set.
 func Markdown(results []*Result) string {
+	if len(results) == 0 {
+		return ""
+	}
 	var b strings.Builder
-	b.WriteString("| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | recall@20 | MRR | nDCG@10 | K default | tokens | chars | time | $ |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| model | dims |")
+	for _, k := range results[0].Ks {
+		fmt.Fprintf(&b, " recall@%d |", k)
+	}
+	b.WriteString(" MRR | nDCG | K default | tokens | chars | time | $ |\n")
+	b.WriteString("|---|---|")
+	for range results[0].Ks {
+		b.WriteString("---|")
+	}
+	b.WriteString("---|---|---|---|---|---|---|\n")
 	for _, r := range results {
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %.3f | %.3f | %d | %d | %d | %s | %s |\n",
-			r.Model, r.Dims, pct(r.Recall, 1), pct(r.Recall, 3), pct(r.Recall, 5), pct(r.Recall, 10), pct(r.Recall, 20),
+		fmt.Fprintf(&b, "| %s | %d |", r.Model, r.Dims)
+		for _, k := range r.Ks {
+			fmt.Fprintf(&b, " %s |", pct(r.Recall, k))
+		}
+		fmt.Fprintf(&b, " %.3f | %.3f | %d | %d | %d | %s | %s |\n",
 			r.MRR, r.NDCG, r.RecommendedK, r.Cost.Tokens, r.Cost.Chars, r.Cost.Duration.Round(time.Millisecond), dollars(r.Cost))
 	}
 	return b.String()

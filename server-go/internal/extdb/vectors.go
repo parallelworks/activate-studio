@@ -57,6 +57,14 @@ func (e Embedder) check() error {
 		return errors.New("extdb: an embedder needs its model's name")
 	}
 	if e.Endpoint != nil {
+		// The walk finds a model's vectors by the name the query's model
+		// goes by, so the stored name and the endpoint's model are one.
+		if e.Endpoint.Model == "" {
+			return errors.New("extdb: an endpoint embedder needs the endpoint's model")
+		}
+		if e.ModelName != e.Endpoint.Model {
+			return fmt.Errorf("extdb: the vectors' name %q is not the endpoint model %q", e.ModelName, e.Endpoint.Model)
+		}
 		if e.Dims < 0 || e.Dims > StoredDims {
 			return fmt.Errorf("extdb: %d dimensions do not fit the %d stored", e.Dims, StoredDims)
 		}

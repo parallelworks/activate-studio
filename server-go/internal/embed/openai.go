@@ -59,6 +59,8 @@ type OpenAI struct {
 	// Client is the HTTP client (a 2-minute timeout when nil).
 	Client *http.Client
 	// Retries is how many times a 429 or 5xx is tried again (default 2).
+	// A negative value disables retries, as a caller on a request path with
+	// no time to spend may want.
 	Retries int
 }
 
@@ -157,6 +159,8 @@ func (o *OpenAI) call(ctx context.Context, endpoint string, texts []string) ([][
 	retries := o.Retries
 	if retries == 0 {
 		retries = 2
+	} else if retries < 0 {
+		retries = 0
 	}
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {

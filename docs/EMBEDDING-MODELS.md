@@ -33,6 +33,12 @@ The endpoint is deployment-wide:
 | `STUDIO_EMBED_API_KEY` | the bearer token, if the endpoint needs one |
 | `STUDIO_EMBED_MODELS` | comma-separated model names the search may embed queries with |
 
+The list is deployment-wide: a search embeds its query with every listed
+model, whatever `embedModel` the library holds, and a library with none of
+a model's vectors simply matches nothing for that rank. Duplicates are
+ignored. The query call is on the request path, so it uses a 20-second
+timeout and no retries, and the models are embedded together.
+
 ## Whole chunks
 
 The offline MiniLM cuts each passage to its 256-token context, so only
@@ -43,16 +49,19 @@ truncation (`extdb.Embedder` with `Endpoint` set, `MaxChars` 0). Set
 
 ## Query vectors, per-model K and rank fusion
 
-The walk embeds the query once per model a library holds. Each model's
-vectors are a rank of their own:
+The walk embeds the query once per endpoint model in the deployment's
+list, beside the offline model. Each model's vectors are a rank of their
+own:
 
 - `gufi.QueryVector.K` is that model's vector limit per directory. Zero
   keeps the walk's shared limit and fuses that group as one kind (the
   MiniLM truncation patterns, which share one vector).
-- Distributions from different models are never compared. The one-pass
-  walk gives each model its own kind (`v1`, `v2`, ...), ranks inside the
-  kind, and fuses the kinds with reciprocal rank fusion (`RRFK` 60). The
-  final rows report every vector kind as `v`.
+- Distances from different models are never compared. The one-pass walk
+  gives each model its own kind (`v1`, `v2`, ...), rows keep that kind out
+  of the walk, and `gufi.FuseRows` sums each kind's ranks (reciprocal rank
+  fusion, `RRFK` 60) into the hit's score, so a hit two models rank is
+  above one a single model ranks first. Their kinds are reported as
+  `vector`, once.
 - `embed.DefaultK(name)` is the starting K: 5 for bge-small, which is the
   one measured model that keeps 98% of its recall at 5, and 10 for the
   others and for unrecognized names. The evaluation harness measures a
@@ -64,18 +73,20 @@ vectors are a rank of their own:
 documents, natural questions, and the documents that answer each. For
 each model it embeds the documents' passages and the queries, ranks
 documents by their best passage, and reports recall@K, MRR, nDCG, cost
-(tokens, characters, time, dollars for a priced endpoint) and a K default:
-the smallest K whose recall reaches 95% of the model's best recall, never
-below 3.
+(tokens, characters, time, dollars when a price is given) and a K default:
+the smallest K whose recall reaches 95% of the model's recall at the
+largest K, never below 3.
 
 The set in `server-go/testdata/embed-eval` is built from the project's own
 documentation (trimmed to the first ~12,000 characters, the passages an
-index embeds) with 20 questions and their answers.
+index embeds) with 20 questions and their answers. It has 15 documents, so
+report K values below 15; recall at or above the document count is 100%
+by enumeration and tells nothing.
 
 ```
 cd server-go
 go run ./cmd/emb-eval \
-  -corpus testdata/embed-eval \
+  -corpus testdata/embed-eval -docs testdata/embed-eval/docs \
   -model 'name=minilm;kind=onnx;dir=/path/to/minilm-l6' \
   -model 'name=bge-small;kind=openai;base=http://127.0.0.1:8000/v1;model=BAAI/bge-small-en-v1.5;price=0.02' \
   -md results.md -out results.json
@@ -95,17 +106,27 @@ adding another is a small adapter.
 runs the harness over this set with five models; its output is
 `bench/results.md` and `bench/results.json`:
 
-| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | recall@20 | MRR | nDCG@10 | K default |
-|---|---|---|---|---|---|---|---|---|---|
-| all-MiniLM-L6-v2 | 384 | 62.5% | 87.5% | 87.5% | 97.5% | 100% | 0.847 | 0.850 | 10 |
-| bge-small-en-v1.5 | 384 | 65.0% | 85.0% | 97.5% | 100% | 100% | 0.860 | 0.875 | 5 |
-| bge-base-en-v1.5 | 768 | 67.5% | 87.5% | 90.0% | 97.5% | 100% | 0.881 | 0.876 | 10 |
-| gte-base | 768 | 67.5% | 77.5% | 92.5% | 100% | 100% | 0.868 | 0.870 | 10 |
-| nomic-embed-text-v1.5 | 768 | 65.0% | 87.5% | 90.0% | 97.5% | 100% | 0.842 | 0.850 | 10 |
+| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | MRR | nDCG@10 | K default |
+|---|---|---|---|---|---|---|---|---|
+| all-MiniLM-L6-v2 | 384 | 62.5% | 87.5% | 87.5% | 97.5% | 0.847 | 0.850 | 10 |
+| bge-small-en-v1.5 | 384 | 65.0% | 85.0% | 97.5% | 100% | 0.860 | 0.875 | 5 |
+| bge-base-en-v1.5 | 768 | 67.5% | 87.5% | 90.0% | 97.5% | 0.881 | 0.876 | 10 |
+| gte-base | 768 | 67.5% | 77.5% | 92.5% | 100% | 0.868 | 0.870 | 10 |
+| nomic-embed-text-v1.5 | 768 | 65.0% | 87.5% | 90.0% | 97.5% | 0.842 | 0.850 | 10 |
 
-The larger models buy a few points of recall@1 over MiniLM at 3x to 11x
-the CPU time (7.5 s to 1m34s for 178k characters); none is a clear win on
-15 documents, so the numbers are a starting point, not a verdict.
+How to read them:
+
+- The larger models buy a few points of recall@1 over MiniLM at 3x to 16x
+  the CPU time (8.5 s to over 2 minutes for 178k characters); none is a
+  clear win on 15 documents, so this is a starting point, not a verdict.
+- The bench endpoint reports usage as one token per four characters and
+  `run.sh` gives no price, so token and dollar figures are placeholders:
+  cost is measured only against a real metered endpoint (`price=`).
+- The MiniLM row is fastembed's float model over whole ~1,000-character
+  passages, not the int8 ONNX model cut to 800 characters that ships, so
+  compare model families on this set, not against the product's own recall.
+- Queries go over as written: the harness has no per-model query prefix,
+  so bge and nomic, which ask for one, are measured below their best.
 
 ## What is wired and what is not
 
@@ -118,13 +139,19 @@ In this branch:
   model's name and provenance. `VecShards` turns those into the `ext_*`
   vector shards the walk reads.
 - `index.Settings.EmbedModel` and the TypeScript settings: the per-library
-  choice, validated and persisted.
+  choice, validated and persisted. Nothing reads it yet: the index pass
+  does not consult it, and the query side embeds the deployment's
+  `STUDIO_EMBED_MODELS` list, not the library's choice, so setting it
+  changes no search today.
 - `search.QueryVectors` embeds the query with every configured endpoint
-  model; the walk fuses the models by rank with per-model K.
+  model; the walk keeps each model's rank and `gufi.FuseRows` fuses them.
 
 Not yet wired: the live index pass (`studio-server embed`) still writes
-the offline MiniLM's `gvec` table only. An endpoint model's vectors reach
-the index through the ext artifact and shard path, but the main-folder
-meaning pass does not call the endpoint embedder yet. Until it does, a
-library set to an endpoint model keeps its MiniLM vectors; the query side
-and the K/RRF contract above are ready for the pass.
+the offline MiniLM's `gvec` table only, and no command constructs an
+endpoint embedder. `extdb.Embedder` with `Endpoint` can write a model's
+whole-chunk vectors into an artifact's `studio_vectors` (and `VecShards`
+turns them into the `ext_*` shards the walk reads), but the main-folder
+pass does not call it yet. Until it does, a library set to an endpoint
+model keeps its MiniLM vectors and the endpoint models only add ranks a
+library has no vectors for; the query side and the K/RRF contract above
+are ready for the pass.

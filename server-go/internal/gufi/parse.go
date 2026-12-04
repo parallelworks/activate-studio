@@ -4,6 +4,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -49,6 +50,22 @@ const (
 var kindOrder = []string{KindFTS, KindName, KindPath, KindVector}
 var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector}
 
+// modelKind is a per-model vector rank's kind (v1, v2, ...). The walk gives
+// each embedding model its own rank, so vectors from different models are
+// never compared by distance, only fused by rank. It is reported as
+// KindVector.
+func modelKind(kind string) bool {
+	if len(kind) < 2 || kind[0] != 'v' {
+		return false
+	}
+	for i := 1; i < len(kind); i++ {
+		if kind[i] < '0' || kind[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func prio(kind string) int {
 	for i, k := range kindOrder {
 		if k == kind {
@@ -91,6 +108,9 @@ func WalkRows(stdout string, printed, roots []string) []WalkRow {
 	var rows []WalkRow
 	for _, r := range ParseRows(stdout, 7) {
 		kind, ok := codeKind[r[0]]
+		if !ok && modelKind(r[0]) {
+			kind, ok = r[0], true
+		}
 		if !ok {
 			continue
 		}
@@ -105,7 +125,7 @@ func WalkRows(stdout string, printed, roots []string) []WalkRow {
 			continue
 		}
 		snippet := r[6]
-		if kind == KindVector {
+		if kind == KindVector || modelKind(kind) {
 			snippet = PassageSnippet(snippet)
 		}
 		rel := ""
@@ -179,7 +199,22 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 	}
 	files := map[string]*file{}
 	var paths []string
-	for _, kind := range kindOrder {
+	// Per-model vector kinds (v1, v2, ...) rank beside the standard kinds,
+	// so one hit can gather a rank from each model. Their names sort by
+	// suffix; they are reported as KindVector.
+	var models []string
+	for kind := range byKind {
+		if modelKind(kind) {
+			models = append(models, kind)
+		}
+	}
+	sort.Slice(models, func(a, b int) bool {
+		n, _ := strconv.Atoi(models[a][1:])
+		m, _ := strconv.Atoi(models[b][1:])
+		return n < m
+	})
+	order := append(append([]string{}, kindOrder...), models...)
+	for _, kind := range order {
 		list := byKind[kind]
 		sort.SliceStable(list, func(a, b int) bool {
 			if list[a].R != list[b].R {
@@ -188,7 +223,11 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 			return jsLess(list[a].Path, list[b].Path)
 		})
 		n := len(list)
-		if c, ok := caps[kind]; ok && c < n {
+		c, ok := caps[kind]
+		if !ok && modelKind(kind) {
+			c, ok = caps[KindVector]
+		}
+		if ok && c < n {
 			n = max(c, 0)
 		}
 		for i, row := range list[:n] {
@@ -219,8 +258,27 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		if snippet == "" {
 			snippet = f.rows[KindVector].Snippet
 		}
+		for _, k := range models {
+			if snippet != "" {
+				break
+			}
+			snippet = f.rows[k].Snippet
+		}
+		shown := mode
+		kinds := make([]string, 0, len(f.kinds))
+		for _, k := range f.kinds {
+			if modelKind(k) {
+				k = KindVector
+			}
+			if len(kinds) == 0 || kinds[len(kinds)-1] != k {
+				kinds = append(kinds, k)
+			}
+		}
+		if modelKind(shown) {
+			shown = KindVector
+		}
 		rank := main.R
-		hits = append(hits, SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: mode, Kinds: f.kinds, Rank: &rank})
+		hits = append(hits, SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank})
 	}
 	sort.SliceStable(hits, func(a, b int) bool {
 		x, y := hits[a], hits[b]

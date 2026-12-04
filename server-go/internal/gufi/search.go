@@ -800,12 +800,17 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			"JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE length(x.embedding) >= 1536%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
-	for _, m := range per {
-		w := len(m.qv.Hex) / 2
-		ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
-			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-			"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE x.vector_model_name LIKE %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
+	if external != "" && !lim.CommonOnly {
+		// A model has one name, exactly: its vectors are named by it, so
+		// equality (not LIKE) keeps a name's wildcards and SQLite's
+		// case-folding from matching another model's vectors.
+		for _, m := range per {
+			w := len(m.qv.Hex) / 2
+			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
+				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
+		}
 	}
 	common := commonExternal(external, expr, combined, per, patternRestrict, lim, and, entries)
 	if studioVecs {
@@ -861,11 +866,6 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	out = append(out, guarded...)
 	finalSelect := "SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
-	if len(per) > 0 {
-		// Each model ranked as its own kind (v1, v2, ...); they fuse by
-		// rank, and every vector kind is reported as 'v'.
-		finalSelect = "SELECT CASE WHEN k LIKE 'v%' THEN 'v' ELSE k END AS k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
-	}
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",
@@ -959,7 +959,7 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 		out = append(out, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors x JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE x.vector_model_name LIKE %s AND x.vector_native_dimensions * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
+			fmt.Sprintf("WHERE x.vector_model_name = %s AND x.vector_native_dimensions * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 	}
 	return out
 }

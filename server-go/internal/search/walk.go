@@ -73,27 +73,44 @@ func (e *Engine) QueryVectors(ctx context.Context, text string) []gufi.QueryVect
 	// short, so one vector per model serves every passage of it, and a
 	// library that holds no such vectors simply matches nothing. These do
 	// not need the offline model, so they are added whether it is here or
-	// not.
-	for _, m := range e.QueryModels {
+	// not. They are embedded together, so a slow endpoint costs a search
+	// one timeout, not one per model.
+	type embedded struct {
+		qv gufi.QueryVector
+		ok bool
+	}
+	got := make([]embedded, len(e.QueryModels))
+	var wg sync.WaitGroup
+	for i, m := range e.QueryModels {
 		if m.Client == nil || m.Name == "" {
 			continue
 		}
-		c := *m.Client
-		c.Model = m.Name
-		c.Dims = 0
-		res, err := c.EmbedTexts(ctx, []string{jsSlice(text, 2000)})
-		if err != nil {
-			e.Log.Warn("search by meaning with " + m.Name + ": " + err.Error())
-			continue
+		wg.Add(1)
+		go func(i int, m QueryModel) {
+			defer wg.Done()
+			c := *m.Client
+			c.Model = m.Name
+			c.Dims = 0
+			res, err := c.EmbedTexts(ctx, []string{jsSlice(text, 2000)})
+			if err != nil {
+				e.Log.Warn("search by meaning with " + m.Name + ": " + err.Error())
+				return
+			}
+			if len(res.Vectors) != 1 {
+				return
+			}
+			k := m.K
+			if k <= 0 {
+				k = embed.DefaultK(m.Name)
+			}
+			got[i] = embedded{gufi.QueryVector{Pattern: m.Name, Hex: hex.EncodeToString(res.Vectors[0]), K: k}, true}
+		}(i, m)
+	}
+	wg.Wait()
+	for _, g := range got {
+		if g.ok {
+			out = append(out, g.qv)
 		}
-		if len(res.Vectors) != 1 {
-			continue
-		}
-		k := m.K
-		if k <= 0 {
-			k = embed.DefaultK(m.Name)
-		}
-		out = append(out, gufi.QueryVector{Pattern: m.Name, Hex: hex.EncodeToString(res.Vectors[0]), K: k})
 	}
 	return out
 }

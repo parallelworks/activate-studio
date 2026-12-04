@@ -2,10 +2,12 @@ package search
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
@@ -52,12 +54,19 @@ func Of(a *app.App) *Engine {
 	// models libraries may choose (STUDIO_EMBED_MODELS, comma-separated).
 	// Every query is embedded with each; a library that holds none of a
 	// model's vectors matches nothing for it, so listing a model costs a
-	// query embedding, not wrong hits.
+	// query embedding, not wrong hits. The query call is on the request
+	// path: it gets a short timeout and no retries, and the models are
+	// embedded together (QueryVectors).
 	if base := os.Getenv("STUDIO_EMBED_ENDPOINT"); base != "" {
-		client := &embed.OpenAI{BaseURL: base, APIKey: os.Getenv("STUDIO_EMBED_API_KEY")}
+		client := &embed.OpenAI{
+			BaseURL: base, APIKey: os.Getenv("STUDIO_EMBED_API_KEY"),
+			Client: &http.Client{Timeout: 20 * time.Second}, Retries: -1,
+		}
+		seen := map[string]bool{}
 		for _, name := range strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",") {
 			name = strings.TrimSpace(name)
-			if name != "" {
+			if name != "" && !seen[name] {
+				seen[name] = true
 				e.QueryModels = append(e.QueryModels, QueryModel{Name: name, Client: client})
 			}
 		}

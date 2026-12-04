@@ -27,18 +27,19 @@ func TestOnePassStagesPerModelK(t *testing.T) {
 	if !strings.Contains(all, "'v1'") {
 		t.Errorf("no v1 kind:\n%s", all)
 	}
-	if !strings.Contains(all, "vector_model_name LIKE 'BAAI/bge-small-en-v1.5'") {
-		t.Errorf("no per-model vector statement:\n%s", all)
+	if !strings.Contains(all, "vector_model_name = 'BAAI/bge-small-en-v1.5'") {
+		t.Errorf("no exact per-model vector statement:\n%s", all)
 	}
 	if !strings.Contains(all, "LIMIT 4;") {
 		t.Errorf("per-model K 4 not used as a LIMIT:\n%s", all)
 	}
-	// The final fusion caps v1 at 4 and reports every vector kind as 'v'.
+	// The final fusion caps v1 at 4 and keeps each model's kind, so the
+	// rows' ranks fuse in FuseRows.
 	if !strings.Contains(all, "WHEN 'v1' THEN 4") {
 		t.Errorf("v1 cap missing:\n%s", all)
 	}
-	if !strings.Contains(all, "CASE WHEN k LIKE 'v%' THEN 'v' ELSE k END") {
-		t.Errorf("vector kinds are not normalized in the final select:\n%s", all)
+	if strings.Contains(all, "CASE WHEN k LIKE") {
+		t.Errorf("the final select must keep per-model kinds:\n%s", all)
 	}
 	// The shared 'v' cap is still there.
 	if !strings.Contains(all, "WHEN 'v' THEN 10") {
