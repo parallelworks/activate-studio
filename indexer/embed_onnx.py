@@ -22,8 +22,11 @@ from pathlib import Path
 MODEL_ID = 'minilm-l6-mean-int8'
 MAX_TOKENS = 256
 TOKEN_CHOICES = (128, 256)
-# 16 texts a batch: as fast as 32, with about 60 percent of the memory.
-BATCH = 16
+# One text a run: int8 dynamic quantization scales a run's activations
+# together, so in a batch a passage's vector depends on its batch-mates and
+# their padding, and differs from the same text embedded alone, as a query
+# is. Alone is also faster on CPUs (embed.go).
+BATCH = 1
 DIMS = 384
 
 
@@ -89,7 +92,6 @@ class Embedder:
     def embed(self, texts: list) -> list:
         """One blob per text, in order."""
         np = self.np
-        # Texts of like length share a batch, so little of it is padding.
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         out: list = [b''] * len(texts)
         for start in range(0, len(order), BATCH):
