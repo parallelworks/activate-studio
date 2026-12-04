@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
 
@@ -155,10 +156,20 @@ type buildStep struct {
 	Warn   bool   `json:"warn,omitempty"`
 }
 
+// folderChoice is a folder offered in place of one typed, as one click.
+type folderChoice struct {
+	Field string `json:"field"`
+	Path  string `json:"path"`
+}
+
 type localCheck struct {
-	OK         bool
-	Steps      []buildStep
-	Create     []string
+	OK     bool
+	Steps  []buildStep
+	Create []string
+	// Sudo are the folders in Create made with sudo, and Choices those
+	// offered in place of one typed.
+	Sudo       []string
+	Choices    []folderChoice
 	SourceRoot string
 	IndexDir   string
 	Managed    bool
@@ -285,7 +296,13 @@ func (s *Service) checkLocalBuild(r *http.Request, body reqbody.Body) (localChec
 		id = s.Reg.IDFor(label, typed)
 	}
 	var steps []buildStep
-	create := []string{}
+	create, sudo := []string{}, []string{}
+	choices := []folderChoice{}
+	chose := func(field string, n *userlibs.FolderNear) {
+		if n != nil && n.Meant != "" {
+			choices = append(choices, folderChoice{Field: field, Path: n.Meant})
+		}
+	}
 	cfg := s.a.Cfg
 	if s.gufiTools() {
 		steps = append(steps, buildStep{Name: "gufi", OK: true, Detail: "GUFI is in " + cfg.GufiBin + "."})
@@ -316,11 +333,18 @@ func (s *Service) checkLocalBuild(r *http.Request, body reqbody.Body) (localChec
 		}
 	default:
 		at := existingAncestor(source)
-		if isDir(at) && writable(at) {
+		n := userlibs.NearHere(r.Context(), source)
+		chose("source", n)
+		switch {
+		case isDir(at) && writable(at):
 			create = append(create, source)
-			pass("source", source+" does not exist yet; it is created, empty, when the build starts.")
-		} else {
-			fail("source", source+" does not exist, and it cannot be made: "+at+" is not writable.")
+			pass("source", source+" does not exist yet. It is made, empty, when you confirm."+userlibs.MeantLine(n))
+		case n != nil && n.Sudo:
+			create = append(create, source)
+			sudo = append(sudo, source)
+			pass("source", userlibs.MadeLine(source, at, "", true)+userlibs.MeantLine(n))
+		default:
+			fail("source", userlibs.CannotMakeLine(source, at, n)+userlibs.MeantLine(n))
 		}
 	}
 
@@ -365,14 +389,23 @@ func (s *Service) checkLocalBuild(r *http.Request, body reqbody.Body) (localChec
 		}
 	default:
 		at := existingAncestor(indexDir)
+		var n *userlibs.FolderNear
+		if !managed {
+			n = userlibs.NearHere(r.Context(), indexDir)
+			chose("index", n)
+		}
 		switch {
+		case !(isDir(at) && writable(at)) && !managed && n != nil && n.Sudo:
+			create = append(create, indexDir)
+			sudo = append(sudo, indexDir)
+			pass("index", userlibs.MadeLine(indexDir, at, "", true)+userlibs.MeantLine(n))
 		case !(isDir(at) && writable(at)):
-			fail("index", indexDir+" does not exist, and it cannot be made: "+at+" is not writable.")
+			fail("index", userlibs.CannotMakeLine(indexDir, at, n)+userlibs.MeantLine(n))
 		case managed:
 			pass("index", "The index is written in the Studio's own data folder.")
 		default:
 			create = append(create, indexDir)
-			pass("index", indexDir+" does not exist yet; it is created when the build starts.")
+			pass("index", indexDir+" does not exist yet. It is made when you confirm, and the index is written in it."+userlibs.MeantLine(n))
 		}
 	}
 
@@ -388,7 +421,7 @@ func (s *Service) checkLocalBuild(r *http.Request, body reqbody.Body) (localChec
 	for _, st := range steps {
 		ok = ok && st.OK
 	}
-	return localCheck{OK: ok, Steps: steps, Create: create, SourceRoot: source, IndexDir: indexDir, Managed: managed, ID: id}, nil
+	return localCheck{OK: ok, Steps: steps, Create: create, Sudo: sudo, Choices: choices, SourceRoot: source, IndexDir: indexDir, Managed: managed, ID: id}, nil
 }
 
 func (s *Service) ix() *index.Indexer { return index.Of(s.a) }
@@ -420,12 +453,14 @@ func (s *Service) buildCheck(w http.ResponseWriter, r *http.Request) error {
 		dir = &c.IndexDir
 	}
 	apierr.JSON(w, 200, struct {
-		OK         bool        `json:"ok"`
-		Steps      []buildStep `json:"steps"`
-		Create     []string    `json:"create"`
-		SourceRoot string      `json:"sourceRoot"`
-		IndexDir   *string     `json:"indexDir"`
-	}{c.OK, c.Steps, c.Create, c.SourceRoot, dir})
+		OK         bool           `json:"ok"`
+		Steps      []buildStep    `json:"steps"`
+		Create     []string       `json:"create"`
+		Sudo       []string       `json:"sudo"`
+		Choices    []folderChoice `json:"choices"`
+		SourceRoot string         `json:"sourceRoot"`
+		IndexDir   *string        `json:"indexDir"`
+	}{c.OK, c.Steps, c.Create, c.Sudo, c.Choices, c.SourceRoot, dir})
 	return nil
 }
 
@@ -472,6 +507,11 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
 		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
+	}
+	for _, d := range c.Sudo {
+		if err := userlibs.SudoMakeHere(r.Context(), d); err != nil {
+			return err
+		}
 	}
 	for _, d := range c.Create {
 		if err := os.MkdirAll(d, 0o755); err != nil {

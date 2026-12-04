@@ -825,6 +825,61 @@ def ext_checks(who, user, lid, l, want):
     check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
 
 
+@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True)
+def make_folder():
+    root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")
+
+    def sudo_lines(user):
+        log = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        return [l.split(" sudo ", 1)[1] for l in log.splitlines() if f" {user} sudo " in l and "/lab/" in l or f" {user} sudo -n true" in l]
+
+    def test(user, folder):
+        st, j, b = call(user, "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+        j = j if isinstance(j, dict) else {}
+        line = next((x.get("detail", "") for x in j.get("steps", []) if x.get("name") == "folder"), "")
+        return st, j, line or b[:300]
+
+    # ada has sudo there without a password; /lab/projects is root's.
+    target = "/lab/projects/ada-papers"
+    st, j, line = test("ada", target)
+    check("ada: the check passes, and says the folder is made with sudo, owned by her", st == 200 and j.get("ok") and line ==
+          f"{target} does not exist yet, and your account cannot write in /lab/projects. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.", line)
+    check("ada: it is to be made, with sudo", j.get("create") == [target] and j.get("sudo") == [target], json.dumps({k: j.get(k) for k in ("create", "sudo")}))
+    check("ada: the check made nothing", root("teamcluster", f"test -e {target} && echo there || echo not")[1].strip() == "not")
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers"})
+    check("ada: not made before she confirms", st == 409, b[:200])
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers", "create": True})
+    check("ada: confirmed, the library is added", st == 200, b[:300])
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("ada: the folder is hers, closed to other accounts", root("teamcluster", f"stat -c '%U %a' {target}")[1].strip() == "ada 700",
+          root("teamcluster", f"stat -c '%U %a' {target}")[1])
+    gid = root("teamcluster", "id -g ada")[1].strip()
+    ran = [l for l in sudo_lines("ada") if l != "-n true"]
+    check("ada: under sudo, only mkdir -p, chown and chmod 700 of the folder", ran == [f"-n mkdir -p -- {target}", f"-n chown -- 2002:{gid} {target}", f"-n chmod 700 -- {target}"], ran)
+    if lid:
+        check("ada: the library is built, as her", (settled("ada", lid) or {}).get("state") == "ready")
+
+    # cy has no sudo there: refused, plainly, and sudo asked once only.
+    st, j, line = test("cy", "/lab/projects/cy-papers")
+    check("cy: refused in one plain line", st == 200 and not j.get("ok") and line == "/lab/projects/cy-papers does not exist, and your account cannot make it: it cannot write in /lab/projects.", line)
+    test("cy", "/lab/projects/cy-notes")
+    asked = sudo_lines("cy")
+    check("cy: sudo asked once, not on every check", asked == ["-n true"], asked)
+
+    # A part one or two letters off a folder there is offered.
+    st, j, line = test("cy", "/lab/projcets/shared-notes")
+    check("cy: told the folder it likely is", line.endswith("Did you mean /lab/projects/shared-notes?"), line)
+    check("cy: and offered it as a choice", j.get("choices") == [{"field": "source", "path": "/lab/projects/shared-notes"}], json.dumps(j.get("choices")))
+    st, j, line = test("bob", "/lab/projcets/bob-new")
+    check("bob (tcsh): the same, for a folder he would make", line.endswith("Did you mean /lab/projects/bob-new?") and j.get("choices") == [{"field": "source", "path": "/lab/projects/bob-new"}], line)
+    if os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing"):
+        st, j, b = call("cy", "GET", "/api/user-libraries/cloud-home?cluster=teamcluster")
+        check("on a cloud cluster: the form knows it, to say what becomes of /lab with the cluster", st == 200 and isinstance(j, dict) and j.get("cloud") is True, b[:200])
+    root("teamcluster", f"rm -rf /lab")
+    if lid:
+        call("ada", "DELETE", f"/api/user-libraries/{lid}")
+
+
 @scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")

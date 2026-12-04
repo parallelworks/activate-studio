@@ -141,8 +141,8 @@ describe('a space of one\'s own', () => {
     await chooseFolder('~/studio')
     expect(button('Index')).toBeDisabled()
     await checked()
-    fireEvent.click(button('Index'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(button('Make the folder and index'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Make it and build' }))
     await waitFor(() => expect(onAdded).toHaveBeenCalled())
     const made = calls.find(c => c.method === 'POST' && c.url === '/api/user-libraries/space')
     expect(made?.body).toMatchObject({ sourceRoot: '~/studio', create: true })
@@ -536,13 +536,33 @@ describe('My library on a cloud cluster', () => {
     // Which folder is used, and why.
     const why = (await screen.findByText('On attached storage')).closest('[role]') ?? document.body
     expect(why.textContent).toMatch(/NFS at \/shared outlives cluster-a, and home there is deleted when the cluster is destroyed\. A folder under home, such as ~\/studio, can still be chosen\./)
-    // Home stays allowed, with what becomes of it, and the way back.
+    expect(screen.queryByTestId('folder-check-fate')).toBeNull()
+    // Home stays allowed, with what becomes of it on the card, and the way
+    // back as one click.
     await chooseFolder('~/studio')
-    const note = (await screen.findByText('Under home on a cloud cluster')).closest('[role]') ?? document.body
-    expect(note.textContent).toMatch(/cluster-a is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. \/shared\/ada\/studio is on storage attached to the cluster/)
+    await waitFor(() => expect(screen.getByTestId('folder-check-fate')).toHaveTextContent('cluster-a is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.'))
     fireEvent.click(screen.getByRole('button', { name: 'Use /shared/ada/studio' }))
     await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
-    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+    expect(screen.queryByTestId('folder-check-fate')).toBeNull()
     expect(screen.getByText('On attached storage')).toBeInTheDocument()
+  })
+
+  it('says a new folder on the cluster\'s own disks goes with the cluster, in the same line, and offers storage', async () => {
+    const cloud = { cluster: 'cluster-a', cloud: true, type: 'aws-slurm', home: '/home/ada', homeShared: false,
+      storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }], suggested: '/shared/ada/studio' }
+    const line = '/scratch/papers does not exist yet. It is made, closed to other accounts, when you confirm.'
+    stub((m, u) => {
+      if (u.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Shared library', signIn: true, libraries: [] })
+      if (u === '/api/user-libraries/space' && m === 'GET') return json({ ...STATUS, spaces: ['space-studio'] })
+      if (u.startsWith('/api/user-libraries/cloud-home')) return json(cloud)
+      if (u === '/api/user-libraries/space/test') return json({ ...PASSED, sourceRoot: '/scratch/papers', create: ['/scratch/papers'], steps: [{ name: 'folder', ok: true, detail: line }] })
+    })
+    render(<AddLibrary options={{ buildHere: false, ssh: false, pw: false, workflow: false, space: true, home: 'cluster-a' }} onAdded={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
+    await chooseHome()
+    await chooseFolder('/scratch/papers')
+    await waitFor(() => expect(screen.getByTestId('folder-check-made')).toHaveTextContent(`${line} cluster-a is a cloud cluster: /scratch/papers is on its own disks, which are deleted when the cluster is destroyed.`))
+    fireEvent.click(screen.getByRole('button', { name: 'Use /shared/ada/papers' }))
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/papers'))
   })
 })
