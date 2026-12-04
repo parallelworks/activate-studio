@@ -28,19 +28,17 @@ Three callers reach the server over loopback and must reach whichever process ow
 ```
 server-go/
   go.mod                         module .../server-go, go 1.26.0
-  cmd/studio-server/             the server: config, Node behind it, signals
+  cmd/studio-server/             the server: config, signals
   cmd/semantic-map/              port of indexer/semantic_map.py, same CLI
   internal/config/               env vars, as server/src/config.ts reads them
   internal/server/               routing, static files, reverse proxy, access log
-  internal/nodeproc/             starts and stops the Node server
   internal/semanticmap/          the semantic map (package; the CLI wraps it)
   internal/maps/                 the map routes, the rebuild schedule and remote maps (semanticMap.ts, remoteMap.ts)
   internal/apierr/               the API error body (sanitizedErrorHandler)
   internal/settings/             settings.json and effectiveSettings(), reread on change
-  internal/auth/                 proxy JWT and JWKS, OIDC sign-in, sessions, the hand-off to Node
+  internal/auth/                 proxy JWT and JWKS, OIDC sign-in, sessions
   internal/keycookie/            the sealed personal-key cookies (credentials.ts's format)
   internal/gufi/                 GUFI plans, output parsing, executor and admission runner
-  scripts/golden/                Node scripts that write the golden files the Go tests compare with
   internal/extract/              the document extraction pass (preextract plus enrich.py's extraction):
                                  downmark in process, OCR, helpers, cache, external hook
   internal/extract/cli/          `studio-server extract`, the pass's command line

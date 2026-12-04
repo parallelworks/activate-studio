@@ -851,7 +851,7 @@ jobs:
           if [ "${{ inputs.app_settings.source }}" != "container" ]; then
             cat >> ${SCRIPT} << 'PAYLOAD_ENV'
           P="$PWD/payload"
-          export STUDIO_NODE=off STUDIO_PROJECT_ROOT="$P/app" STUDIO_ORT_LIB="$P/app/lib/libonnxruntime.so.1" \
+          export STUDIO_PROJECT_ROOT="$P/app" STUDIO_ORT_LIB="$P/app/lib/libonnxruntime.so.1" \
             STUDIO_OCCT_WASM="$P/app/occt/occt-import-js.wasm" STUDIO_SEMANTIC_MAP_BIN="$P/app/bin/semantic-map" \
             GUFI_BIN="$P/gufi/bin" TESSDATA_PREFIX="$P/ocr/share/tessdata"
           export PATH="$P/ocr/bin:$PATH"

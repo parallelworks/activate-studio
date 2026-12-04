@@ -3,7 +3,9 @@
 // update cut off between its two directory moves is put right before the
 // launcher starts: the recovery script of the staged or the previous copy
 // beside the install finishes the update or puts the previous payload back.
-// The recovery itself is tested in updatesLinux.test.mjs.
+// The recovery runs in deploy/linux/test_go_bridge_e2e.sh, which starts the
+// payload through its studio-run.sh and drives the old release's updater
+// through a swap and a rollback.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
