@@ -1,0 +1,188 @@
+import type { TerminalConnection } from './connection'
+
+/**
+ * The Studio's side of the terminal wire. The Go server owns the PTY; the
+ * page owns the view. Binary frames, one byte of type and the rest its
+ * payload, in both directions:
+ *
+ *   0x01 resize  {"cols":N,"rows":N}   page -> server
+ *   0x02 input   the bytes typed       page -> server
+ *   0x03 output  the PTY's bytes       server -> page
+ *   0x04 exit    {"code":N}            server -> page
+ *   0x05 error   a sentence            server -> page
+ *
+ * This adapter is what the Foundation's terminal view (#859) would call a
+ * connection. A different host can swap it for an ssh channel without
+ * changing the view.
+ */
+
+export type TerminalTarget =
+  | { kind: 'local' }
+  | { kind: 'ssh'; destination: string; port?: number; sshOptions?: string }
+  | { kind: 'pw'; site: string }
+
+export type TerminalState = 'connecting' | 'open' | 'closed' | 'failed'
+
+export interface TerminalLink extends TerminalConnection {
+  state: TerminalState
+  /** Why the shell could not open or has ended, when known. */
+  reason: string | null
+  onState(handler: (state: TerminalState, reason: string | null) => void): () => void
+  close(): void
+}
+
+const RESIZE = 0x01
+const INPUT = 0x02
+const OUTPUT = 0x03
+const EXIT = 0x04
+const ERROR = 0x05
+
+/** The target's query words, as the server reads them. */
+export function targetQuery(t: TerminalTarget): URLSearchParams {
+  const q = new URLSearchParams()
+  if (t.kind === 'ssh') {
+    q.set('kind', 'ssh')
+    q.set('destination', t.destination)
+    if (t.port) q.set('port', String(t.port))
+    if (t.sshOptions) q.set('sshOptions', t.sshOptions)
+  } else if (t.kind === 'pw') {
+    q.set('kind', 'pw')
+    q.set('site', t.site)
+  } else {
+    q.set('kind', 'local')
+  }
+  return q
+}
+
+/** The address of a target's socket on the page's own origin. */
+export function terminalSocketUrl(t: TerminalTarget, loc: Pick<Location, 'protocol' | 'host'> = window.location): string {
+  return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/api/terminal/socket?${targetQuery(t).toString()}`
+}
+
+/** Why the server would refuse this target, or null when it would open it.
+ *  A WebSocket handshake's answer is not readable by the page, so the page
+ *  asks first and can show the server's sentence. */
+export async function checkTerminal(t: TerminalTarget): Promise<string | null> {
+  const res = await fetch(`/api/terminal/ready?${targetQuery(t).toString()}`)
+  if (res.ok) return null
+  const body = await res.json().catch(() => ({})) as { error?: string }
+  return body.error ?? `The terminal could not open (HTTP ${res.status}).`
+}
+
+function frame(kind: number, payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(1 + payload.length)
+  out[0] = kind
+  out.set(payload, 1)
+  return out
+}
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+/** Open a terminal to a target. Throws only for a browser that cannot make
+ *  a WebSocket; everything after that arrives through `onState`. */
+export function openTerminal(target: TerminalTarget, cols: number, rows: number): TerminalLink {
+  const q = new URLSearchParams({ cols: String(cols), rows: String(rows) })
+  const url = terminalSocketUrl(target)
+  const ws = new WebSocket(`${url}&${q.toString()}`)
+  ws.binaryType = 'arraybuffer'
+
+  let state: TerminalState = 'connecting'
+  let reason: string | null = null
+  let closedByUs = false
+  let exited = false
+  let exitCode: number | null | undefined
+  const dataHandlers = new Set<(data: string | Uint8Array) => void>()
+  const exitHandlers = new Set<(code: number | null) => void>()
+  const stateHandlers = new Set<(state: TerminalState, reason: string | null) => void>()
+  const pendingOut: Uint8Array[] = []
+  const pendingIn: (string | Uint8Array)[] = []
+
+  const setState = (next: TerminalState, why: string | null) => {
+    state = next
+    reason = why
+    stateHandlers.forEach(fn => fn(state, reason))
+  }
+  const deliver = (data: string | Uint8Array) => {
+    if (dataHandlers.size === 0) {
+      pendingIn.push(data)
+      return
+    }
+    dataHandlers.forEach(fn => fn(data))
+  }
+  const finish = (code: number | null) => {
+    if (exited) return
+    exited = true
+    exitCode = code
+    exitHandlers.forEach(fn => fn(code))
+  }
+
+  ws.onopen = () => {
+    setState('open', null)
+    pendingOut.splice(0).forEach(b => ws.send(b))
+  }
+  ws.onmessage = ev => {
+    if (!(ev.data instanceof ArrayBuffer)) return
+    const bytes = new Uint8Array(ev.data)
+    if (bytes.length === 0) return
+    const body = bytes.subarray(1)
+    switch (bytes[0]) {
+      case OUTPUT:
+        deliver(body)
+        break
+      case EXIT: {
+        let code: number | null = null
+        try { code = (JSON.parse(decoder.decode(body)) as { code?: number }).code ?? null } catch { /* no code */ }
+        finish(code)
+        break
+      }
+      case ERROR:
+        setState('failed', decoder.decode(body) || 'The terminal did not open.')
+        finish(null)
+        break
+    }
+  }
+  ws.onerror = () => {
+    if (state === 'connecting') setState('failed', 'The terminal did not answer.')
+  }
+  ws.onclose = () => {
+    if (closedByUs || exited) return
+    setState(state === 'open' ? 'closed' : 'failed', state === 'open' ? 'The connection closed.' : reason ?? 'The terminal did not answer.')
+    finish(null)
+  }
+
+  const send = (bytes: Uint8Array) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(bytes)
+    else if (ws.readyState === WebSocket.CONNECTING) pendingOut.push(bytes)
+  }
+
+  return {
+    get state() { return state },
+    get reason() { return reason },
+    write(data) {
+      send(frame(INPUT, typeof data === 'string' ? encoder.encode(data) : data))
+    },
+    resize(c, r) {
+      send(frame(RESIZE, encoder.encode(JSON.stringify({ cols: c, rows: r }))))
+    },
+    onData(handler) {
+      dataHandlers.add(handler)
+      if (dataHandlers.size === 1) pendingIn.splice(0).forEach(handler)
+      return () => dataHandlers.delete(handler)
+    },
+    onExit(handler) {
+      exitHandlers.add(handler)
+      if (exitCode !== undefined) handler(exitCode)
+      return () => exitHandlers.delete(handler)
+    },
+    onState(handler) {
+      stateHandlers.add(handler)
+      handler(state, reason)
+      return () => stateHandlers.delete(handler)
+    },
+    close() {
+      closedByUs = true
+      try { ws.close() } catch { /* already gone */ }
+    },
+  }
+}

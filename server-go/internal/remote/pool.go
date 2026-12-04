@@ -423,6 +423,47 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 	return append(args, site), env, nil
 }
 
+// InteractiveCommand is a login shell on a site as one ssh (or pw ssh)
+// call, not started, for the Studio's terminal. Unlike Command it asks for
+// a tty and never runs in batch mode, so the remote shell reads keys as a
+// person types them. A site reached over pw ssh runs with the viewer's own
+// platform key in PW_API_KEY; a plain ssh site runs as the Studio's own
+// user, with the keys and ~/.ssh/config that user has.
+func (p *Pool) InteractiveCommand(site, key string) (*exec.Cmd, error) {
+	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
+		cmd := exec.Command(prog, site)
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+		return cmd, nil
+	}
+	if IsSSH(site) {
+		h, err := ParseSSHSite(site)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			return nil, apierr.New(400, "%s is not an ssh site", site)
+		}
+		argv := append([]string{"-tt"}, h.Options...)
+		argv = append(argv, "-o", "ServerAliveInterval=30")
+		argv = append(argv, p.ControlArgs(*h)...)
+		if h.Port != 0 {
+			argv = append(argv, "-p", strconv.Itoa(h.Port))
+		}
+		argv = append(argv, h.Destination)
+		return exec.Command("ssh", argv...), nil
+	}
+	args := []string{"ssh"}
+	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
+		args = append(args, "--platform-host", u.Hostname())
+	}
+	cmd := exec.Command(p.o.PwCLI(), append(args, site)...)
+	// Without a key of its own the CLI uses its own sign-in.
+	if key != "" {
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+	}
+	return cmd, nil
+}
+
 // ---- hosts that run only gufi_query ----
 
 // SetDirect marks or clears a site whose login, for the key's account,

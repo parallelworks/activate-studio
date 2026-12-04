@@ -26,6 +26,7 @@ import { NoticesView } from './views/NoticesView'
 import { AgentsView } from './views/AgentsView'
 import { HelpView } from './views/HelpView'
 import { SettingsView } from './views/SettingsView'
+import { TerminalView } from './views/TerminalView'
 import { TransfersView } from './views/TransfersView'
 import { TRANSFERS_SEEN, transferApi, transfersPresent, type TransferSummary } from './transferApi'
 import { SetupWizard } from './views/SetupWizard'
@@ -46,7 +47,7 @@ import { setPanelView } from './panelState'
 import { studioMark } from './studioMark'
 import { SEARCH_NOTE, searchReach, useSearchScope } from './searchReach'
 
-type ViewId = 'chat' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
+type ViewId = 'chat' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'terminal' | 'notices' | 'settings' | 'help'
 /** Pages whose sidebar item always leads to their main page: Workflows from a
  *  workflow's form, Transfers from New transfer or a transfer's details. */
 const HOME_EVENT: Partial<Record<ViewId, string>> = { workflows: 'ade:workflows-home', transfers: 'ade:transfers-home' }
@@ -70,6 +71,7 @@ const PAGE_NOTES: Partial<Record<ViewId, string>> = {
   // The Code page's own start says what it is for.
   code: '',
   history: 'The corpus at each index pass',
+  terminal: 'A shell on this computer, a host over ssh, or a cluster over pw ssh',
   transfers: 'Copy, move and sync files between libraries, this computer, clusters and saved locations',
 }
 
@@ -120,6 +122,11 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m5.5 4.5-3.5 3.5 3.5 3.5"/><path d="m10.5 4.5 3.5 3.5-3.5 3.5"/></svg>,
   },
   {
+    id: 'terminal',
+    label: 'Terminal',
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2"/><path d="M8.5 10h3"/></svg>,
+  },
+  {
     id: 'history',
     label: 'History',
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.4V8l2.6 1.6"/></svg>,
@@ -151,7 +158,7 @@ const NAV_LAYOUT: NavEntry[] = [
     group: 'knowledge', label: 'Knowledge', items: ['library', 'transfers', 'search', 'query', 'overview', 'history'],
   },
   {
-    group: 'run', label: 'Run', items: ['workflows', 'agents', 'code'],
+    group: 'run', label: 'Run', items: ['workflows', 'agents', 'code', 'terminal'],
   },
 ]
 const navItem = (id: ViewId) => NAV.find(n => n.id === id)!
@@ -814,6 +821,7 @@ export default function App() {
         {/* Without ACTIVATE, where Accounts can sign in to it, these ask to sign in. */}
         {allowed('workflows') && view === 'workflows' && <div className="view"><WorkflowsView /></div>}
         {allowed('code') && view === 'code' && <div className="view"><CodePage /></div>}
+        {allowed('terminal') && view === 'terminal' && <div className="view"><TerminalView /></div>}
         {view === 'notices' && <div className="view"><NoticesView /></div>}
         <div className={view === 'settings' ? 'view with-toggle' : 'view hidden'}>
           <SettingsView active={view === 'settings'} />
