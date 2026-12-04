@@ -99,7 +99,7 @@ describe('the open file', () => {
     act(() => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'Mine' }, userEvent: 'input.type' }) })
     lib.files.set('notes/plan.md', { text: 'Theirs', mtime: 20, ns: 20e9 })
     await tick(FOLLOW_MS)
-    expect(await screen.findByText(/This file was changed elsewhere after you opened it\. Your text is kept; Save asks which to keep\./)).toBeTruthy()
+    expect(await screen.findByText(/This file was changed elsewhere after you opened it\. Your changes are kept; Save asks which to keep\./)).toBeTruthy()
     expect(view.state.doc.toString()).toBe('Mine')
     // Taken out as well.
     lib.files.delete('notes/plan.md')

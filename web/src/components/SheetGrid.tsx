@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button } from '@parallelworks/ui'
+import { Button, type MenuEntry, useContextMenu } from '@parallelworks/ui'
+import { parsePasted } from '../csvDoc'
 import { useEffectiveTheme } from '../theme'
 
 /**
@@ -13,7 +14,45 @@ import { useEffectiveTheme } from '../theme'
  * the grid; a range shows its count and sum, and copies as tab separated
  * text. Text longer than its column ends in an ellipsis, never silently:
  * selecting the cell, or Wrap, shows all of it.
+ *
+ * Given `edit`, its values can be changed: typing replaces the selected
+ * cell's value, double-click, Enter or F2 edit it in place, as does the
+ * bar above the grid (where a touch screen edits). Enter and Tab keep the
+ * change and move, Escape drops it; Delete clears the selection, a block
+ * copied from a spreadsheet pastes over it, and the right button opens
+ * the actions on it.
  */
+
+/** The cells selected, as an editing grid's actions see them. */
+export interface GridSelection {
+  /** The sheet rows selected, top to bottom as shown. */
+  rows: number[]
+  c1: number
+  c2: number
+  /** The active cell. */
+  r: number
+  c: number
+}
+
+/** What an editing grid's actions can do to it. */
+export interface GridControl {
+  /** Select from one cell to another, and bring it into view. */
+  select: (r1: number, c1: number, r2?: number, c2?: number) => void
+  /** Edit a cell in place, starting from `value` (its own by default). */
+  editCell: (r: number, c: number, value?: string) => void
+}
+
+/** A grid whose values can be changed (the table editor's). */
+export interface GridEditing {
+  /** Values set at sheet rows and columns; a row past the last adds rows. */
+  set: (changes: { r: number; c: number; v: string }[]) => void
+  undo: () => void
+  redo: () => void
+  /** The actions on a selection, for its menu. */
+  actions: (at: GridSelection, grid: GridControl) => MenuEntry[]
+  /** Buttons for the bar. */
+  tools?: (at: GridSelection, grid: GridControl) => ReactNode
+}
 
 /** A cell style: only what differs from a plain cell (server: GridStyle). */
 export interface GridStyle {
@@ -133,8 +172,13 @@ function numberOf(cell: GridCell | undefined): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
+export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, resetOn }: {
   data: GridSheetData
+  /** The values can be changed. */
+  edit?: GridEditing
+  /** The selection, filter and sort start over when this changes (by
+   *  default the data: another sheet); an editing grid keeps them. */
+  resetOn?: unknown
   /** The workbook's sheet tabs, drawn under the grid. */
   tabs?: ReactNode
   /** More buttons for the bar above the grid (Print view). */
@@ -156,6 +200,16 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
   const [sel, setSel] = useState<{ a: Pos; f: Pos }>({ a: { r: 0, c: 0 }, f: { r: 0, c: 0 } })
   const scroller = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ top: 0, left: 0, w: 800, h: 600 })
+  // The value being typed into a cell, in the cell itself or in the bar.
+  // Kept in a ref as well, so a change is kept at once, before the next
+  // render: a click elsewhere, a save.
+  type Editing = { r: number; c: number; value: string; at: 'cell' | 'bar' }
+  const [editing, setEditingState] = useState<Editing | null>(null)
+  const editNow = useRef<Editing | null>(null)
+  const setEditing = (e: Editing | null) => { editNow.current = e; setEditingState(e) }
+  const cellInput = useRef<HTMLTextAreaElement>(null)
+  const barInput = useRef<HTMLTextAreaElement>(null)
+  const { openMenu, contextMenu } = useContextMenu()
 
   // Column widths: the file's, or for a delimited file the width its
   // values ask for, within limits.
@@ -257,7 +311,7 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
     setSel({ a: { r: 0, c: 0 }, f: { r: 0, c: 0 } })
     setFilter(''); setSort(null)
     scroller.current?.scrollTo?.({ top: 0, left: 0 })
-  }, [data])
+  }, [resetOn === undefined ? data : resetOn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const visRows = useMemo(() => {
     if (!body.length) return [] as number[]
@@ -311,6 +365,17 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
     const wraps = wrap || !!st?.wrap
     const active = sel.f.r === r && sel.f.c === c
     const text = cell?.[1] ?? ''
+    if (editing?.at === 'cell' && editing.r === r && editing.c === c) {
+      return (
+        <div key={key ?? `${r}:${c}`} className="sg-cell sg-editing" data-r={r} data-c={c}
+          style={{ left: x, top: y, width: Math.max(w, 140), height: Math.max(h, Math.min(8, editing.value.split('\n').length) * LINE_H + 7) }}>
+          <textarea ref={cellInput} className="sg-input" aria-label={`Value of ${colName(c)}${r + 1}`} value={editing.value}
+            spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" rows={1}
+            onChange={e => setEditing({ ...editing, value: e.target.value })}
+            onKeyDown={editKeys} onBlur={() => finishEdit()} onMouseDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} />
+        </div>
+      )
+    }
     const cls = 'sg-cell' + (inRange(r, c) ? ' sel' : '') + (active ? ' act' : '') + (wraps ? ' wrap' : '') +
       (st?.v === 'top' ? ' top' : st?.v === 'center' ? ' mid' : '')
     return (
@@ -382,10 +447,20 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
     const at = { r: t.r, c: t.c }
     setSel(s => extend ? { a: s.a, f: at } : { a: at, f: at })
   }
+  const pointer = useRef('mouse')
   const onMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return
     const t = target(e)
     if (!t) return
+    finishEdit()
+    // A second tap on the cell selected edits it, in the bar, which
+    // brings up the on-screen keyboard (focused in this tap).
+    if (edit && pointer.current === 'touch' && 'r' in t && t.r === sel.f.r && t.c === sel.f.c && sel.a.r === sel.f.r && sel.a.c === sel.f.c) {
+      e.preventDefault()
+      startEdit(t.r, t.c, valueAt(t.r, t.c), 'bar')
+      barInput.current?.focus({ preventScroll: true })
+      return
+    }
     scroller.current?.focus({ preventScroll: true })
     selectAt(t, e.shiftKey)
     dragging.current = true
@@ -418,11 +493,12 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
   }, [range, cells, shownRows])
   const [copied, setCopied] = useState('')
   const onCopy = (e: React.ClipboardEvent) => {
+    if (fromField(e)) return
     const t = rangeText()
     if (t === null) { setCopied(`Too many cells to copy at once (over ${COPY_MAX.toLocaleString()}).`); e.preventDefault(); return }
     e.clipboardData.setData('text/plain', t)
     e.preventDefault()
-    setCopied('Copied')
+    if (cutting.current) { clearRange(); setCopied('Cut') } else setCopied('Copied')
   }
   const copyButton = async () => {
     const t = rangeText()
@@ -451,12 +527,169 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
       else if (x + w > el.scrollLeft + room) el.scrollLeft = x + w - room
     }
   }
+  // Editing (with `edit`).
+  const valueAt = (r: number, c: number) => cells.get(r)?.get(c)?.[1] ?? ''
+  const startEdit = (r: number, c: number, value: string, at: 'cell' | 'bar') => {
+    if (!edit) return
+    setSel({ a: { r, c }, f: { r, c } })
+    setEditing({ r, c, value, at })
+    if (at === 'cell') revealLater.current = { r, c }
+  }
+  /** Ends the edit, keeping the value typed unless `keep` is false. */
+  const finishEdit = (keep = true) => {
+    const e = editNow.current
+    if (!e) return
+    setEditing(null)
+    if (keep && edit && e.value !== valueAt(e.r, e.c)) edit.set([{ r: e.r, c: e.c, v: e.value }])
+  }
+  useEffect(() => {
+    if (editing?.at !== 'cell') return
+    const el = cellInput.current
+    if (!el || document.activeElement === el) return
+    el.focus({ preventScroll: true })
+    el.setSelectionRange(el.value.length, el.value.length)
+  }, [editing?.at, editing?.r, editing?.c])
+  // Brought into view once drawn: a row just added is not in this render.
+  const revealLater = useRef<Pos | null>(null)
+  useLayoutEffect(() => {
+    const p = revealLater.current
+    if (p) { revealLater.current = null; reveal(p.r, p.c) }
+  })
+  const backToGrid = () => scroller.current?.focus({ preventScroll: true })
+  /** From a cell, `dr` rows and `dc` columns on, as shown. */
+  const stepFrom = (from: Pos, dr: number, dc: number) => {
+    const p = place.get(from.r) ?? 0
+    const np = Math.min(shownRows.length - 1, Math.max(0, p + dr))
+    const to = { r: shownRows[np] ?? from.r, c: Math.min(data.cols - 1, Math.max(0, from.c + dc)) }
+    setSel({ a: to, f: to })
+    revealLater.current = to
+  }
+  // Keys in a cell's field or the bar's.
+  const editKeys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const cur = editNow.current
+    if (!cur) return
+    const mod = e.ctrlKey || e.metaKey
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(null); backToGrid(); return }
+    if (e.key === 'Enter' && (e.altKey || mod)) {
+      // A line break in the value.
+      e.preventDefault()
+      const t = e.currentTarget, a = t.selectionStart, b = t.selectionEnd
+      setEditing({ ...cur, value: t.value.slice(0, a) + '\n' + t.value.slice(b) })
+      requestAnimationFrame(() => (cur.at === 'cell' ? cellInput.current : barInput.current)?.setSelectionRange(a + 1, a + 1))
+      return
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      finishEdit()
+      const back = e.shiftKey ? -1 : 1
+      stepFrom(cur, e.key === 'Enter' ? back : 0, e.key === 'Tab' ? back : 0)
+      backToGrid()
+      return
+    }
+    // Saved with the rest (TableEditor's Ctrl+S, on the window).
+    if (mod && e.key.toLowerCase() === 's') finishEdit()
+  }
+  const tooMany = () => setCopied(`Too many cells at once (over ${COPY_MAX.toLocaleString()}).`)
+  const clearRange = () => {
+    if (!edit) return
+    if ((range.p2 - range.p1 + 1) * (range.c2 - range.c1 + 1) > COPY_MAX) { tooMany(); return }
+    const changes: { r: number; c: number; v: string }[] = []
+    for (let p = range.p1; p <= range.p2; p++) {
+      const r = shownRows[p]
+      for (let c = range.c1; c <= range.c2; c++) if (valueAt(r, c) !== '') changes.push({ r, c, v: '' })
+    }
+    if (changes.length) edit.set(changes)
+  }
+  /** A block copied from a spreadsheet, over the selection from its top
+   *  left cell; one value fills the whole selection. Rows past the last
+   *  are added. */
+  const pasteText = (text: string) => {
+    if (!edit || !text) return
+    const block = parsePasted(text)
+    const changes: { r: number; c: number; v: string }[] = []
+    const rowAt = (p: number) => p < shownRows.length ? shownRows[p] : data.rows + (p - shownRows.length)
+    if (block.length === 1 && block[0].length === 1 && (range.p1 !== range.p2 || range.c1 !== range.c2)) {
+      if ((range.p2 - range.p1 + 1) * (range.c2 - range.c1 + 1) > COPY_MAX) { tooMany(); return }
+      for (let p = range.p1; p <= range.p2; p++) for (let c = range.c1; c <= range.c2; c++) changes.push({ r: shownRows[p], c, v: block[0][0] })
+      edit.set(changes)
+      return
+    }
+    const w = block.reduce((n, row) => Math.max(n, row.length), 0)
+    if (block.length * w > COPY_MAX) { tooMany(); return }
+    block.forEach((row, i) => row.forEach((v, j) => changes.push({ r: rowAt(range.p1 + i), c: range.c1 + j, v })))
+    edit.set(changes)
+    setSel({ a: { r: rowAt(range.p1), c: range.c1 }, f: { r: rowAt(range.p1 + block.length - 1), c: range.c1 + w - 1 } })
+  }
+  const fromField = (e: { target: EventTarget | null }) => (e.target as HTMLElement | null)?.tagName === 'TEXTAREA'
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (!edit || fromField(e) && e.target !== pasteCatcher.current) return
+    e.preventDefault()
+    pasteText(e.clipboardData.getData('text/plain'))
+    backToGrid()
+  }
+  // Ctrl+V on the grid: the paste lands in a hidden field, as a grid that
+  // holds no text is not given one by every browser.
+  const pasteCatcher = useRef<HTMLTextAreaElement>(null)
+  const cutting = useRef(false)
+  const selection: GridSelection = { rows: shownRows.slice(range.p1, range.p2 + 1), c1: range.c1, c2: range.c2, r: sel.f.r, c: sel.f.c }
+  const control: GridControl = {
+    select: (r1, c1, r2 = r1, c2 = c1) => { setSel({ a: { r: r1, c: c1 }, f: { r: r2, c: c2 } }); revealLater.current = { r: r2, c: c2 } },
+    editCell: (r, c, value) => startEdit(r, c, value ?? valueAt(r, c), 'cell'),
+  }
+  const onContextMenu = (e: React.MouseEvent) => {
+    if (!edit || fromField(e)) return
+    const t = target(e)
+    if (!t) return
+    e.preventDefault()
+    finishEdit()
+    let at = selection
+    if (!('r' in t && inRange(t.r, t.c))) {
+      selectAt(t, false)
+      const all = shownRows
+      at = 'all' in t ? { rows: all, c1: 0, c2: data.cols - 1, r: all[0] ?? 0, c: 0 }
+        : 'col' in t ? { rows: all, c1: t.col, c2: t.col, r: all[0] ?? 0, c: t.col }
+        : 'row' in t ? { rows: [t.row], c1: 0, c2: data.cols - 1, r: t.row, c: data.cols - 1 }
+        : { rows: [t.r], c1: t.c, c2: t.c, r: t.r, c: t.c }
+    }
+    openMenu(e, edit.actions(at, control))
+  }
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (!edit || fromField(e)) return
+    const t = target(e)
+    if (t && 'r' in t) startEdit(t.r, t.c, valueAt(t.r, t.c), 'cell')
+  }
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Keys typed into a cell are the field's.
+    if (fromField(e)) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'c') {
       // A focused grid holds no text selection, so the copy is asked for.
       if (document.execCommand?.('copy')) e.preventDefault()
       return
+    }
+    if (edit) {
+      const k = e.key
+      const key = k.toLowerCase()
+      if (mod && !e.altKey && key === 'z') { e.preventDefault(); if (e.shiftKey) edit.redo(); else edit.undo(); return }
+      if (mod && !e.altKey && key === 'y') { e.preventDefault(); edit.redo(); return }
+      if (mod && key === 'x') {
+        cutting.current = true
+        if (document.execCommand?.('copy')) e.preventDefault()
+        cutting.current = false
+        return
+      }
+      if (mod && key === 'v') {
+        const el = pasteCatcher.current
+        if (!el) return
+        el.value = ''
+        el.focus({ preventScroll: true })
+        setTimeout(() => { if (document.activeElement === el) backToGrid() }, 0)
+        return
+      }
+      if (!mod && !e.altKey && !e.shiftKey && (k === 'Enter' || k === 'F2')) { e.preventDefault(); startEdit(sel.f.r, sel.f.c, valueAt(sel.f.r, sel.f.c), 'cell'); return }
+      if (!mod && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); clearRange(); return }
+      if (!mod && !e.altKey && k.length === 1 && !e.nativeEvent.isComposing) { e.preventDefault(); startEdit(sel.f.r, sel.f.c, k, 'cell'); return }
     }
     if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAt({ all: true }, false); return }
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 400) / ROW_H) - 2)
@@ -531,8 +764,16 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
     <div className="sg" aria-label={label}>
       <div className="sg-bar">
         <span className="sg-ref" aria-label="Selected cells">{where}</span>
-        <div className="sg-what" aria-live="polite">
-          {single ? (
+        <div className="sg-what" aria-live={edit ? undefined : 'polite'}>
+          {edit && one ? (
+            <textarea ref={barInput} className="sg-edit-bar" aria-label="Value of the selected cell" rows={1}
+              value={editing ? editing.value : valueAt(sel.f.r, sel.f.c)}
+              spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+              onFocus={() => { if (!editNow.current) setEditing({ r: sel.f.r, c: sel.f.c, value: valueAt(sel.f.r, sel.f.c), at: 'bar' }) }}
+              onChange={e => setEditing({ ...(editNow.current ?? { r: sel.f.r, c: sel.f.c, at: 'bar' }), value: e.target.value })}
+              onKeyDown={editKeys}
+              onBlur={() => { if (editNow.current?.at === 'bar') finishEdit() }} />
+          ) : single ? (
             <>
               {current?.[3] && <code className="sg-formula" title="Formula">{current[3]}</code>}
               <span className="sg-value">{current?.[1] ?? ''}</span>
@@ -547,6 +788,7 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
         </div>
         <div className="sg-tools">
           {copied && <span className="muted sg-copied" role="status">{copied}</span>}
+          {edit?.tools?.(selection, control)}
           <input className="sg-filter" type="search" placeholder="Filter rows" aria-label="Filter rows" value={filter} onChange={e => setFilter(e.target.value)} />
           {sortable && (
             <Button variant="secondary" size="sm" onClick={() => setSort(s => !s || s.col !== sel.f.c ? { col: sel.f.c, dir: 1 } : s.dir === 1 ? { col: sel.f.c, dir: -1 } : null)}
@@ -561,7 +803,9 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
       </div>
       {shown ? <p className="muted pad">This sheet is empty.</p> : (
         <div ref={scroller} className="sg-scroll" tabIndex={0} role="grid" aria-label={label} aria-rowcount={data.rows} aria-colcount={data.cols}
-          onMouseDown={onMouseDown} onMouseOver={onMouseOver} onKeyDown={onKeyDown} onCopy={onCopy}>
+          aria-readonly={!edit} onPointerDown={e => { pointer.current = e.pointerType }}
+          onMouseDown={onMouseDown} onMouseOver={onMouseOver} onKeyDown={onKeyDown} onCopy={onCopy}
+          onPaste={edit ? onPaste : undefined} onContextMenu={edit ? onContextMenu : undefined} onDoubleClick={edit ? onDoubleClick : undefined}>
           <div className="sg-canvas" style={{ width: RN + totalW, height: HEAD_H + frozenH + bodyY[body.length] }}>
             <div className="sg-top" style={{ width: RN + totalW, height: HEAD_H + frozenH }}>
               {corner}
@@ -594,6 +838,8 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label }: {
           {!body.length && filter.trim() && <p className="muted sg-none">No rows hold “{filter.trim()}”.</p>}
         </div>
       )}
+      {edit && <textarea ref={pasteCatcher} className="sg-paste" aria-hidden tabIndex={-1} onPaste={onPaste} onChange={() => {}} />}
+      {contextMenu}
       {(tabs || note || cut || rearranged) && (
         <div className="sg-foot">
           {tabs}
