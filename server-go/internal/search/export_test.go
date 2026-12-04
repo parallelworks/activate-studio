@@ -318,6 +318,13 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(exports, "raw.tsv")); err == nil {
 		t.Fatal("raw SQL wrote one file as well as one a thread")
 	}
+	// Either form of a name is taken, so one name never holds two exports.
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv"}`), single, "kb"); status(err) != 409 {
+		t.Fatalf("a file where SQL of your own is, without overwrite: %v", err)
+	}
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","name":"all.tsv"}`), single, "kb"); status(err) != 409 {
+		t.Fatalf("SQL of your own where a file is, without overwrite: %v", err)
+	}
 	piece, _ := os.Stat(raw.Files[1])
 	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","overwrite":true}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("a name a thread's file has: %v", err)

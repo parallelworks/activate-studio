@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,8 +164,8 @@ func makeStaging(dir string) (string, error) {
 	}
 	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", root)
-	} else if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s lets other accounts in, so a folder of its own there cannot be kept to this account", root)
+	} else if !stagingOwnerOnly(st) {
+		return "", fmt.Errorf("%s is not a folder only this account can enter, so a folder of its own there cannot be kept to this account", root)
 	}
 	if ents, err := readDir(root); err == nil {
 		for _, ent := range ents {
