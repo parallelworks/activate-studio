@@ -1,6 +1,7 @@
 package agentsites
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -16,6 +18,13 @@ import (
 // Register serves the nine /api/agent-sites routes.
 func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, d *pwcode.Service) *Sites {
 	s := &Sites{P: p, Daemon: d, Owned: a.Providers.SessionsOf}
+	// Read when asked: the module that fills it may register later.
+	s.CloudWhere = func(ctx context.Context, site, key string) *cloudhome.Where {
+		if f := a.Providers.CloudWhere; f != nil {
+			return f(ctx, site, key)
+		}
+		return nil
+	}
 	s.Routes(mux, a)
 	current.Store(s)
 	return s

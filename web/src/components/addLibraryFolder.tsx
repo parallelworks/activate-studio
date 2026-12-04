@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { toast } from '@parallelworks/ui'
 import createClient from 'openapi-fetch'
 import { createPwCodeApi, type PwCodePaths } from '@parallelworks/code'
 import { DirectoryPicker } from '../code/DirectoryPicker'
@@ -53,7 +54,8 @@ export default function FolderChoice({ place, sshOptions, value, label, trigger,
   return (
     <PwCodeWords loading={trigger}>
       <DirectoryPicker key={id} api={folderApi} machine={{ id, directories: true } as never} directory={value} recents={[]}
-        onPick={onPick} trigger={trigger} label={label} anew={anew} placeholder="/path/to/folder" />
+        onPick={onPick} onCancel={path => toast.info(`Not used: ${path}. Press Enter, or click outside the box, to keep a path you type.`)}
+        trigger={trigger} label={label} anew={anew} placeholder="/path/to/folder" />
     </PwCodeWords>
   )
 }

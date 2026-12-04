@@ -27,23 +27,28 @@ commands:
   shards   write each folder's permission shards of an index from a spread tree
   schema   print the SQL of the tables the artifact and the index's external databases hold
 
-index-extract files --list FILE|- --out ARTIFACT.db [--prefix studio|ext] [--root DIR | --rclone REMOTE:PATH | --socket PATH] [--strip PREFIX] [--delim D]
+index-extract files --list FILE|- --out ARTIFACT.db [--prefix ext|studio] [--root DIR | --rclone REMOTE:PATH | --socket PATH] [--strip PREFIX] [--delim D]
   [--extra-info S] [--shard K/N] [--retry] [--max-size BYTES] [--extract-cache DIR] [--jobs N] [--progress]
   [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH]
   [--extractors FILE] [--report FILE]
 index-extract vectors --artifact ARTIFACT.db --model FILE.gguf [--gufi-sqlite3 PATH] [--model-name NAME] [--dims N] [--max-chars N] [--pooling mean|cls]
-index-extract spread --spread DIR --fsid NAME [--prefix studio|ext] ARTIFACT.db...
-index-extract shards --spread DIR --fsid NAME --index DIR [--prefix studio|ext] [--extra-info S] [--gufi-sqlite3 PATH]
+index-extract spread --spread DIR --fsid NAME [--prefix ext|studio] ARTIFACT.db...
+index-extract shards --spread DIR --fsid NAME --index DIR [--prefix ext|studio] [--extra-info S] [--gufi-sqlite3 PATH]
 
---prefix chooses the format. studio (the default) writes what the Studio
-has written so far: studio_XX_<uid>_<gid>.db shards, a spread tree under
-studio/, and an empty extra_info by default. ext writes GUFI's common
+--prefix chooses the format. ext (the default) writes GUFI's common
 external database schema as GUFI main's queries read it (ext_ur.db,
-ext_gr.db, ext_or.db, ext_<uid>_<gid>.db, ext_vectors with --gufi-sqlite3),
-and extra_info qualifies each inode with its file system: by default,
-files uses the site's id in STUDIO_FSID, or else this computer's name and
-the mount point of the files (host:/mnt/data), or for --rclone the remote
-and path; shards copies the records of --extra-info, by default --fsid.
+ext_gr.db, ext_or.db, ext_<uid>_<gid>.db, ext_vectors with --gufi-sqlite3,
+a spread tree under ext/), and extra_info qualifies each inode with its
+file system. Give files --extra-info, or set STUDIO_FSID, to the site's
+own id of the file system, so every run and every node keys its files the
+same way. Without either, files uses for a file system many computers
+mount (NFS, Lustre, GPFS, BeeGFS, CephFS) what is mounted
+(server:/export), for a disk of this computer its name and the mount
+point of the files (host:/mnt/data), and for --rclone the remote and path;
+--socket needs --extra-info. shards copies the records of --extra-info, by
+default --fsid. studio is the Studio's older format, kept for libraries
+the Studio has not converted: studio_XX_<uid>_<gid>.db shards, a spread
+tree under studio/, and an empty extra_info by default.
 `
 
 // Main is the index-extract command: args without the program name; the
@@ -79,8 +84,8 @@ func filesMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := fs.String("root", "", "the folder a relative path is found in (default: the working directory)")
 	strip := fs.String("strip", "", "a leading path to remove from each listed path, such as the index's top folder")
 	delim := fs.String("delim", `\x1e`, "the list's column separator (GUFI's default)")
-	extra := fs.String("extra-info", "", "the extra_info written with every record (default: empty, or with --prefix ext the files' file system id; see below)")
-	prefix := fs.String("prefix", extdb.LegacyPrefix, "the format: studio (the Studio's own so far) or ext (GUFI's common external database schema)")
+	extra := fs.String("extra-info", "", "the extra_info written with every record: the site's id of the files' file system (default: STUDIO_FSID, else the file system's own; with --prefix studio, empty; see below)")
+	prefix := fs.String("prefix", extdb.Prefix, "the format: ext (GUFI's common external database schema) or studio (the Studio's older format, for libraries it has not converted)")
 	shard := fs.String("shard", "", "K/N: read only the files whose inode modulo N is K, as one job of an array of N")
 	retry := fs.Bool("retry", false, "read again every file the artifact holds without text (skipped, empty, missing, changed or failed)")
 	cache := fs.String("extract-cache", "", "an extract cache to use and keep (default: a temporary one)")
@@ -97,6 +102,10 @@ func filesMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *out == "" || fs.NArg() > 0 {
 		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	if err := checkPrefix(*prefix); err != nil {
+		fmt.Fprintln(stderr, "index-extract:", err)
 		return 2
 	}
 	d, err := ParseDelim(*delim)
@@ -128,6 +137,12 @@ func filesMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Visit(func(f *flag.Flag) { extraSet = extraSet || f.Name == "extra-info" })
 	var src Source = Local{Root: *root, Strip: *strip}
 	ext := !extdb.Legacy(*prefix)
+	if ext && !extraSet && *socket != "" {
+		// What the program behind the socket reads is not a file system
+		// of this computer, so nothing here names it.
+		fmt.Fprintln(stderr, "index-extract: with --socket, give --extra-info, the id of what the socket reads")
+		return 2
+	}
 	if ext && !extraSet && *rcloneRoot == "" {
 		// The file system of the first listed file, or of --root.
 		br := bufio.NewReaderSize(in, 1<<16)
@@ -213,6 +228,15 @@ func filesMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// checkPrefix refuses a --prefix that is neither format, so a misspelt
+// one is not taken for GUFI's.
+func checkPrefix(p string) error {
+	if p != extdb.Prefix && p != extdb.LegacyPrefix {
+		return fmt.Errorf("--prefix %q: give ext (GUFI's format) or studio (the Studio's older one)", p)
+	}
+	return nil
+}
+
 // countLines is a list file's line count, for progress; -1 when it
 // cannot be read.
 func countLines(file string) int {
@@ -247,11 +271,15 @@ func loadMain(cmd string, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	top := fs.String("spread", "", "the spread tree's top folder")
 	fsid := fs.String("fsid", "", "the name of the file system or store the records are of, a folder of the spread tree")
-	prefix := fs.String("prefix", extdb.LegacyPrefix, "the prefix family and format: studio (the Studio's own so far) or ext (GUFI's common external database schema)")
+	prefix := fs.String("prefix", extdb.Prefix, "the prefix family and format: ext (GUFI's common external database schema) or studio (the Studio's older format, for libraries it has not converted)")
 	index := fs.String("index", "", "shards: the index whose folders get the shards")
-	extra := fs.String("extra-info", "", "shards: the extra_info of the records to copy (default: empty, or with --prefix ext --fsid)")
+	extra := fs.String("extra-info", "", "shards: the extra_info of the records to copy (default: --fsid; with --prefix studio, empty)")
 	gufiSqlite3 := fs.String("gufi-sqlite3", "", "shards: gufi_sqlite3, to give the shards ext_vectors from the vectors in the spread tree")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := checkPrefix(*prefix); err != nil {
+		fmt.Fprintln(stderr, "index-extract:", err)
 		return 2
 	}
 	extraSet := false

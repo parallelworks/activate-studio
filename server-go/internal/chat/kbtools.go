@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -87,8 +88,14 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 	if ask != nil {
 		return fail(ask.askText(), "asks where")
 	}
+	// A person who may only add to the main library writes new files
+	// there: onlyNew, checked below once the file is known to be new.
+	onlyNew := false
 	if err := p.writable(); err != nil {
-		return fail(err.Error(), "error")
+		if p.addable() != nil {
+			return fail(err.Error(), "error")
+		}
+		onlyNew = true
 	}
 	if source != "" {
 		if q, rest, ok := m.splitNamed(r, source); ok && q.id() == p.id() {
@@ -145,6 +152,9 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 			prevHeld = docwrite.Held(old)
 		}
 	}
+	if exists && onlyNew {
+		return fail(p.shown(rel)+" already exists, and you may only add new files to the main library. Choose another name.", "exists")
+	}
 	if exists && !overwrite && !adding {
 		return fail(p.shown(rel)+" already exists. Pass overwrite=true to replace it, or choose another name, or append=true to add to it.", "exists")
 	}
@@ -163,7 +173,7 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 		if err := p.check(orel); err != nil {
 			return fail(err.Error(), "refused")
 		}
-		if p.exists(orel) && !overwrite {
+		if p.exists(orel) && (!overwrite || onlyNew) {
 			return fail(p.shown(orel)+" already exists. Pass overwrite=true to replace it, or choose another name.", "exists")
 		}
 		extra = append(extra, beside{orel, "." + f})
@@ -200,7 +210,14 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 	} else if isReport(ext) {
 		style = docwrite.StyleCheck(content)
 	}
-	if err := p.write(rel, data); err != nil {
+	put := p.write
+	if onlyNew {
+		put = p.writeNew
+	}
+	if err := put(rel, data); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fail(p.shown(rel)+" already exists, and you may only add new files to the main library. Choose another name.", "exists")
+		}
 		if p.space {
 			return fail("Could not write "+p.shown(rel)+": "+err.Error(), "error")
 		}
@@ -219,7 +236,7 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 		if err != nil {
 			return fail("Wrote "+p.shown(rel)+", but could not make "+x.rel+": "+err.Error(), "error")
 		}
-		if err := p.write(x.rel, out.Data); err != nil {
+		if err := put(x.rel, out.Data); err != nil {
 			if p.space {
 				return fail("Wrote "+p.shown(rel)+", but could not write "+p.shown(x.rel)+": "+err.Error(), "error")
 			}

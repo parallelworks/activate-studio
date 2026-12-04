@@ -71,15 +71,15 @@ type UserDef struct {
 	Own *SpaceInfo `json:"own,omitempty"`
 	// Guard: the folder was checked when the library was added or since.
 	Guard bool `json:"guard,omitempty"`
-	// Loose is who else can change what is in its folder, or the folder
-	// itself, in words for its owner; nil where nobody can. The check sets
+	// Loose is who else can change what is in its folder, in words for its
+	// owner; nil where nobody can. The check sets
 	// it when the library is added and each time it is refreshed. Writes go
 	// through the write helper (transfers.WriteTool), which nobody can send
 	// elsewhere.
 	Loose *string `json:"loose,omitempty"`
 	// ReadOnly is why the Library does not write in a library that its
-	// owner otherwise could: Loose holds, and the write helper cannot run on
-	// its system.
+	// owner otherwise could: another account could change its folder or put
+	// another in its place, and the write helper cannot run on its system.
 	ReadOnly *string `json:"writesOff,omitempty"`
 	// Pin is the folder the library was added for, as INODE:UID, which the
 	// write helper compares with the one it opens. The inode is 0 for a
@@ -93,7 +93,42 @@ type UserDef struct {
 	// (docs/EXTDB-PREVIEW.md), as its last build or conversion there left
 	// them; nil for one never written so.
 	Ext *RemoteExt `json:"ext,omitempty"`
+	// ExtFound is what the connection test found of GUFI's common external
+	// databases beside the db.db files of an index there (the shards
+	// gufi_query --external-copy attaches): nil where it found none, or the
+	// GUFI there cannot look (docs/EXTDB-PREVIEW.md, Indexes the Studio
+	// only reads).
+	ExtFound *ExtFound `json:"extFound,omitempty"`
 }
+
+// ExtFound counts, over a whole index, the folders whose external
+// databases hold text (ext_bm25) and vectors (ext_vectors) in GUFI's common
+// schema, and those with the Studio's own words and gvec tables.
+type ExtFound struct {
+	Text bool `json:"text"`
+	// Legacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file) too.
+	Legacy  bool  `json:"legacy,omitempty"`
+	Vectors bool  `json:"vectors"`
+	Words   int64 `json:"words"`
+	Gvec    int64 `json:"gvec"`
+	// Partial: a walk of the whole index ran past the connection test's
+	// limit, so these are from its top levels alone, and the whole index is
+	// being counted in the background. Until that count replaces them, the
+	// index is read both ways (Library.ExtCounting) and is never taken to
+	// have no text or vectors.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// TextOnly: its text is in the external databases alone; no folder has a
+// words table. Never so from a sample.
+func (f *ExtFound) TextOnly() bool { return f != nil && !f.Partial && f.Text && f.Words == 0 }
+
+// VectorsOnly: its vectors likewise, with no gvec in any folder.
+func (f *ExtFound) VectorsOnly() bool { return f != nil && !f.Partial && f.Vectors && f.Gvec == 0 }
+
+// Counting: the whole index is still being counted (Partial).
+func (f *ExtFound) Counting() bool { return f != nil && f.Partial }
 
 // RemoteExt is a library built on another system in GUFI's common external
 // database schema: its shards beside each db.db of its index there, and its
@@ -128,16 +163,53 @@ func (e *RemoteExt) ExtText() bool { return e != nil && e.Format == "ext" }
 // ExtVectorsOnly: its vectors are in the shards alone (no gvec).
 func (e *RemoteExt) ExtVectorsOnly() bool { return e.ExtText() && !e.VectorsKept && e.Chunks > 0 }
 
+// Earlier versions warned of a folder above a library's that another
+// account could change, in Loose and ReadOnly, with advice to use a folder
+// under home, which is deleted with a cloud cluster.
+const (
+	aboveOld    = ", so another account could move or replace a folder under it."
+	aboveOldRO  = ", so another account could move or replace a folder under it, so it is read only here: another account could send what the Studio writes there elsewhere. "
+	aboveOldFix = " To avoid that, use a folder under your home folder."
+)
+
+// AboveReadOnly is why a library is read only where a folder above it
+// another account could change (said: "/shared can be written by every
+// account") and the write helper cannot run there (noHelper says why).
+func AboveReadOnly(said, noHelper string) string {
+	return "The Library does not write in it here: " + said + ", so another account could put a folder in its place. " + noHelper
+}
+
+// dropAbove is loose without the sentence on a folder above it, the last
+// one it holds; nil where nothing else is said.
+func dropAbove(loose *string) *string {
+	if loose == nil || !strings.HasSuffix(*loose, aboveOld) {
+		return loose
+	}
+	rest := strings.TrimSuffix(*loose, aboveOld)
+	i := strings.LastIndex(rest, ". ")
+	if i < 0 {
+		return nil
+	}
+	kept := rest[:i+1]
+	return &kept
+}
+
 // migrate reads a definition an earlier version kept.
 func (d *UserDef) migrate() {
-	if d.Before == nil {
-		return
+	if d.Before != nil {
+		if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
+			found += "."
+			d.Loose = &found
+		}
+		d.Before = nil
 	}
-	if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
-		found += "."
-		d.Loose = &found
+	d.Loose = dropAbove(d.Loose)
+	if d.ReadOnly != nil {
+		if dir, rest, ok := strings.Cut(*d.ReadOnly, aboveOldRO); ok {
+			said := AboveReadOnly(dir, strings.TrimSuffix(rest, aboveOldFix))
+			d.ReadOnly = &said
+		}
 	}
-	d.Before = nil
 }
 
 // WriterInfo is the account and uid on the system a library is written as.

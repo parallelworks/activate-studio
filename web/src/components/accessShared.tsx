@@ -49,9 +49,12 @@ export interface AccessStatus {
 }
 /** The header an endpoint takes its key in. */
 export type EndpointAuth = 'bearer' | 'api-key' | 'x-api-key' | 'none'
+/** The API an endpoint speaks: OpenAI's chat completions, or Anthropic's
+ *  Messages API, which caches prompts and returns thinking. */
+export type EndpointProtocol = 'openai' | 'anthropic'
 /** A stored endpoint's options as the server reports them: header names,
- *  never their values. */
-export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string }
+ *  never their values. protocol is absent from a server that predates it. */
+export interface EndpointSummary { auth: EndpointAuth; headers: string[]; models: string[]; query: string; protocol?: EndpointProtocol }
 export interface KeyStatus {
   authEnabled?: boolean; single?: boolean; verified: boolean; mode: 'stored' | 'session' | 'none'
   last4?: string; addedAt?: string; sessionExpiresAt?: string; kind?: string; credExpiresAt?: string | null; credExpired?: boolean
@@ -84,12 +87,33 @@ export const PRESETS: { value: string; label: string; url: string }[] = [
   { value: 'lmstudio', label: 'LM Studio on this computer', url: 'http://127.0.0.1:1234/v1' },
   { value: 'vllm', label: 'vLLM on this computer', url: 'http://127.0.0.1:8000/v1' },
   { value: 'openai', label: 'OpenAI API (API key)', url: 'https://api.openai.com/v1' },
+  { value: 'anthropic', label: 'Anthropic API (API key)', url: 'https://api.anthropic.com/v1' },
   { value: 'github', label: 'GitHub Models (token with models:read)', url: 'https://models.github.ai/inference' },
   { value: 'other', label: 'Other, such as a site AI portal', url: '' },
 ]
 /** A server on this computer takes no key; anything else needs one. */
 export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
 export const presetOf = (url: string | null | undefined) => PRESETS.find(p => p.url && p.url === String(url ?? '').replace(/\/+$/, ''))?.value ?? 'other'
+/** Anthropic's own API, which a new endpoint's protocol follows until it is
+ *  chosen. */
+export const isAnthropicUrl = (url: string | null | undefined) => {
+  try { return /(^|\.)anthropic\.com$/i.test(new URL(String(url ?? '').trim()).hostname) } catch { return false }
+}
+/** The key header that goes with a change of protocol: Anthropic takes the
+ *  key in x-api-key. A header chosen for a portal stays. */
+export const authFor = (auth: EndpointAuth, protocol: EndpointProtocol): EndpointAuth =>
+  protocol === 'anthropic' && auth === 'bearer' ? 'x-api-key' : protocol === 'openai' && auth === 'x-api-key' ? 'bearer' : auth
+/** An endpoint's options with its protocol changed and the rest as stored:
+ *  a stored header sent by name alone keeps its value. */
+export function withProtocol(stored: EndpointSummary | null | undefined, protocol: EndpointProtocol) {
+  return {
+    auth: authFor(stored?.auth ?? 'bearer', protocol),
+    headers: (stored?.headers ?? []).map(name => ({ name })),
+    models: stored?.models ?? [],
+    query: stored?.query ?? '',
+    ...(protocol === 'anthropic' ? { protocol } : {}),
+  }
+}
 
 export const AUTH_ITEMS: SelectItem<EndpointAuth>[] = [
   { value: 'bearer', label: 'Authorization: Bearer <key>' },

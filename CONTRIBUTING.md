@@ -43,9 +43,9 @@ Server tests cannot reach the network: `server/test/setup.mjs`, loaded before ea
 
 ## Pull requests
 
-Open the pull request from a branch on your fork. Keep each one to one change.
+Open the pull request from a branch on your fork. Keep each one to one change. [`docs/RELEASING.md`](docs/RELEASING.md) has the steps from branch to merge: the required checks, when to update a branch, and the squash merge.
 
-The description matters more than usual here. The release notes and `CHANGELOG.md` are generated from pull request descriptions, so write it as the change note a reader will see: what was wrong or missing, what changed, and how you verified it. The title becomes the squashed commit's subject.
+The description matters more than usual here. The change log entry and the release notes are written from it, so write it as the change note a reader will see: what was wrong or missing, what changed, and how you verified it. The title becomes the squashed commit's subject.
 
 Pull requests are squash-merged and need two approving reviews from maintainers, with review threads resolved. First-time contributors' CI runs start after a maintainer approves them.
 
@@ -55,7 +55,7 @@ Do not include hostnames, account codes, or names of the systems or organization
 
 ## The user guide
 
-`docs/HELP.md` is the user guide: the app's Help page shows it, and the assistant reads it to answer questions about the Studio. A change people will see updates it in the same pull request, and the README too when the change alters what the Studio offers. Keep the guide short and task-first: what a part of the app is for and the few things people do there, in plain words. Details go in `docs/REFERENCE.md` or the topic documents under `docs/`, which the assistant also reads. Name settings exactly as the Settings page labels them. A new document under `docs/` goes in the README's documentation table and in the `STUDIO_DOCS` list in `server/src/chat/tools.ts`, so the assistant can read it.
+`docs/HELP.md` is the user guide: the app's Help page shows it, and the assistant reads it to answer questions about the Studio. A change people will see updates it in the same pull request. The README is a short overview: a change touches it only when it adds or removes a part of the app (its table of parts), changes how to get started, or changes the direction it lists. Details go in the guide and the topic documents. Keep the guide short and task-first: what a part of the app is for and the few things people do there, in plain words. Details go in `docs/REFERENCE.md` or the topic documents under `docs/`, which the assistant also reads. Name settings exactly as the Settings page labels them. A new document under `docs/` goes in the README's documentation table and in the `STUDIO_DOCS` list in `server/src/chat/tools.ts`, so the assistant can read it.
 
 ## Keeping up with the UI package
 
@@ -63,17 +63,9 @@ The Studio's interface is built from `@parallelworks/ui` (the [foundation](https
 
 ## Releases
 
-Every version is a tag, and every tag is a GitHub Release whose notes are the descriptions of the pull requests it contains. `CHANGELOG.md` is the same record for every version at once. Both come from one script:
+[`docs/RELEASING.md`](docs/RELEASING.md) covers the Preview and Stable channels and how they are used together, publishing a Preview (`deploy/release_preview.sh`), a Stable release step by step (the change log pull request, then `deploy/release_stable.sh`), and what to do when a release build fails. Every version is a tag and a GitHub Release, and `CHANGELOG.md`, which the app shows under What's new, has a section for each Stable one.
 
-```
-node scripts/release-notes.mjs v1.59                       # notes for one version
-node scripts/release-notes.mjs --changelog                 # regenerate CHANGELOG.md
-node scripts/release-notes.mjs --changelog --next v1.60    # with the untagged commits as v1.60
-```
-
-To cut a release: merge; regenerate the change log with `--next vX.Y` and merge it in a pull request titled "Change log through vX.Y"; tag that commit `vX.Y` and push the tag; publish with `gh release create vX.Y --title vX.Y --notes "$(node scripts/release-notes.mjs vX.Y)"`. The change log comes before the tag so the version's own build carries its notes, which the app shows after an update and under What's new.
-
-The macOS app is built only for the releases that should reach Mac users, since releases are frequent: `gh workflow run mac-app.yml -f release=vX.Y` (or the Actions tab) builds that tag on a Mac, signs its update manifest, attaches the app to the release, and puts the same files in the `macos` release, the fixed address the installer and the docs use. Installed apps update to the newest release that has the app, and their update notice lists the changes of the releases in between. A pull request that changes `deploy/mac`, `server/src` or `indexer` also runs the workflow, without a release: it builds the app and runs `deploy/mac/check_app.sh` on a Mac, so a server change that breaks the app shows up before a release does.
+A pull request that changes `deploy/mac`, `deploy/common`, `server-go` or `desktop/wails` also runs the `mac-app` workflow, without a release: it builds the app and runs `deploy/mac/check_app.sh` on a Mac, so a change that breaks the app shows up before a release does.
 
 ### Signing and notarizing the macOS app
 

@@ -358,6 +358,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		ToNode:  m.toNode,
 	}
 	codesessions.Listed, codesessions.Renamed = m.pageListed, m.pageRenamed
+	codesessions.Gone, codesessions.Missing, codesessions.MissingNow = m.pageGone, m.pageMissing, m.missingNow
 	m.Convs.Register(mux, h)
 	m.chatSaveRoutes(h)
 	m.liveRoutes(h)

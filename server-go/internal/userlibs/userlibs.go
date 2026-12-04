@@ -84,6 +84,7 @@ type Module struct {
 	followers map[string]*follower
 	sent      int
 	pinned    pinsFile
+	counts    bgCounts
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
@@ -534,6 +535,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Users.OnRemoved(m.linksRemoved)
 	search.IndexQueued = m.spaceQueued
 	a.Providers.SpaceFolder = m.SpaceFolder
+	a.Providers.CloudWhere = m.CloudWhere
 	a.Providers.SpaceChanged = m.SpaceTransferred
 	a.Providers.SpaceAccount = m.SpaceAccount
 	a.Providers.WriteShares = func(root string) []string {
@@ -717,11 +719,25 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("POST "+base+"/warm", h(true, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return jsonv.NewObject("hosts", float64(m.warm(w))), nil
 	}))
+	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
+	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	// ?index=1 deletes the index the Studio built first, as the person.
 	mux.HandleFunc("DELETE "+base+"/{id}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		index := ""
+		if r.URL.Query().Get("index") == "1" {
+			var err error
+			if index, err = m.deleteIndex(r.Context(), w, r.PathValue("id")); err != nil {
+				return nil, err
+			}
+		}
 		if err := m.remove(w, r.PathValue("id")); err != nil {
 			return nil, err
 		}
-		return jsonv.NewObject("ok", true), nil
+		o := jsonv.NewObject("ok", true)
+		if index != "" {
+			o.Set("index", index)
+		}
+		return o, nil
 	}))
 }
 
@@ -752,6 +768,15 @@ func (m *Module) listDefs(ctx context.Context, w who) []libraries.UserDef {
 	for _, d := range m.load(owner) {
 		if d.Build != nil && (d.State == "building" || d.State == "updating") {
 			m.follow(w, owner, d.ID)
+		}
+		// An index whose count was going on when the Studio stopped is
+		// counted again.
+		if d.ExtFound.Counting() {
+			key := ""
+			if !d.IsSSH() {
+				key = m.keyOf(w, owner)
+			}
+			m.countLater(owner, &d, key, false)
 		}
 	}
 	defs := m.load(owner)
@@ -873,6 +898,14 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	writable := d.WritableBy(owner, m.Users.AuthEnabled)
 	if d.Mine() && writable {
 		o.Set("mine", true)
+	}
+	// Its whole index is still being counted (countLater).
+	if d.ExtFound.Counting() {
+		o.Set("counting", true)
+	}
+	// The folder of an index the Studio built there, which Remove can delete.
+	if f := IndexFolder(d); f != "" {
+		o.Set("indexFolder", f)
 	}
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {
@@ -1051,6 +1084,7 @@ func fromProbe(d *libraries.UserDef, p *probe) {
 		d.FullText = ptr(true)
 	}
 	d.Vectors = p.Vectors
+	d.ExtFound = p.ExtFound
 	d.IndexFormat = p.IndexFormat
 	d.State = "ready"
 	if p.BuiltAt != nil {
@@ -1111,6 +1145,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, key, true)
 	return &d, nil
 }
 
@@ -1155,6 +1190,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, "", true)
 	return &d, nil
 }
 
@@ -1163,6 +1199,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // to date.
 func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
 	var p *probe
+	key := ""
 	if d.IsSSH() {
 		if !w.sshAllowed() {
 			return nil, errSSHSingle()
@@ -1183,10 +1220,11 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		if err != nil {
 			return nil, err
 		}
-		_, key, err := m.pwKey(w)
+		_, k, err := m.pwKey(w)
 		if err != nil {
 			return nil, err
 		}
+		key = k
 		p = m.probePw(ctx, spec, key, false)
 	}
 	failed := p.firstFailed()
@@ -1220,6 +1258,9 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		}
 		if p.FullText != nil {
 			x.FullText = p.FullText
+			// Counted again with the index: what it found of GUFI's
+			// external databases, or none.
+			x.ExtFound = p.ExtFound
 		}
 		if p.Vectors != nil {
 			x.Vectors = p.Vectors
@@ -1231,6 +1272,8 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	// Its walk ran long again: the rest is counted in the background.
+	m.countLater(owner, next, key, true)
 	// The index there was made again since the last test.
 	if failed == nil && p.BuiltAt != nil && *p.BuiltAt != deref(d.BuiltAt) {
 		m.tellBuilt(owner, d.ID)

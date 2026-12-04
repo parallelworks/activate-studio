@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -28,8 +29,8 @@ import (
 // people sign in to is read by everyone there, so the tool saves there
 // only when the person asked for it. Saving the chat again replaces the
 // copy saved before, except where the person may only add files (the main
-// library for someone who is not its administrator, Settings,
-// mainLibraryAdders), where a copy already there stays.
+// library where Settings leaves it to adding only for those who do not
+// administer it, mainLibraryEditors), where a copy already there stays.
 
 func init() {
 	goExecutors["save_chat_to_library"] = (*Module).toolSaveChat
@@ -190,6 +191,9 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 		return nil
 	}
 	err := m.saveChatHere(r.Context(), c, d.Path, body, d.Replaces)
+	if err == nil && d.lib.Primary {
+		mainlib.Changed(m.A.Log, r, "save chat", d.Path)
+	}
 	if errors.Is(err, fs.ErrExist) {
 		return apierr.New(409, "a copy of this chat is already in %s as %s, and only an administrator can replace a file there", d.Label, d.Path)
 	}

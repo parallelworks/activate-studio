@@ -7,6 +7,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +39,12 @@ const (
 	optionsTagLen = 8
 )
 
-// loop is the remote end of a session (remoteExec.ts LOOP), byte for byte.
+// readyLine is what the loop says once it runs, before any request: the
+// session is open, and the login runs a shell.
+const readyLine = "studio-loop-ready"
+
+// loop is the remote end of a session (remoteExec.ts LOOP), with the ready
+// line added.
 var loop = strings.Join([]string{
 	"set -f",
 	`d=-d; [ "$(printf eA== | base64 -d 2>/dev/null)" = x ] || d=-D`,
@@ -53,10 +60,11 @@ var loop = strings.Join([]string{
 	`  (while IFS= read -r l; do printf '%s\n' "$l"; done; p=$(cat "$t/p" 2>/dev/null); [ -z "$p" ] || kill "$p" 2>/dev/null; kill $$ 2>/dev/null; rm -rf "$t") <&3 >"$t/q" &`,
 	`  exec 3<&- <"$t/q"`,
 	"fi",
+	"echo " + readyLine,
 	"while IFS= read -r line; do",
 	`  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done`,
 	`  if [ "$os" = Darwin ]; then`,
-	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac`,
+	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac`,
 	"  fi",
 	`  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"`,
 	"  printf '%s o%s e%s\\n' \"$rc\" \"$(base64 <\"$t/o\" | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " \"$t/e\" | base64 | tr -d '\\n')\"",
@@ -159,6 +167,7 @@ func New(o Options) *Pool {
 	}
 	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{},
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
+	p.loadDirect()
 	go p.sweep()
 	return p
 }
@@ -199,7 +208,6 @@ func (p *Pool) Close() {
 	}
 	p.channels = map[string][]*channel{}
 	p.cpus = map[string]*cpuEntry{}
-	p.direct = map[string]bool{}
 	p.warming = map[string]*warmEntry{}
 	p.mu.Unlock()
 }
@@ -420,15 +428,22 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 // SetDirect marks or clears a site whose login, for the key's account,
 // runs nothing but gufi_query. It is the account's login that is limited
 // (a forced command in its authorized_keys), so one person's mark says
-// nothing about another's session on the same site.
+// nothing about another's session on the same site. The marks are kept in
+// the index base (directFile), so after a restart the Studio does not try
+// a shell there again: the one refused session is the first contact.
 func (p *Pool) SetDirect(site, key string, on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if on {
-		p.direct[channelID(site, key)] = true
-	} else {
-		delete(p.direct, channelID(site, key))
+	id := channelID(site, key)
+	if p.direct[id] == on {
+		return
 	}
+	if on {
+		p.direct[id] = true
+	} else {
+		delete(p.direct, id)
+	}
+	p.saveDirectLocked()
 }
 
 // IsDirect reports whether the site runs only gufi_query for the key's
@@ -437,6 +452,44 @@ func (p *Pool) IsDirect(site, key string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.direct[channelID(site, key)]
+}
+
+// directFile keeps the marks: each a key's hash and a site, never a key.
+const directFile = "remote-direct.json"
+
+func (p *Pool) loadDirect() {
+	if p.o.IndexBase == "" {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(p.o.IndexBase, directFile))
+	if err != nil {
+		return
+	}
+	var ids []string
+	if json.Unmarshal(b, &ids) != nil {
+		return
+	}
+	for _, id := range ids {
+		p.direct[id] = true
+	}
+}
+
+func (p *Pool) saveDirectLocked() {
+	if p.o.IndexBase == "" {
+		return
+	}
+	ids := make([]string, 0, len(p.direct))
+	for id := range p.direct {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	b, _ := json.Marshal(ids)
+	f := filepath.Join(p.o.IndexBase, directFile)
+	tmp := f + ".tmp"
+	if os.MkdirAll(p.o.IndexBase, 0o755) != nil || os.WriteFile(tmp, b, 0o600) != nil {
+		return
+	}
+	os.Rename(tmp, f)
 }
 
 var queryTool = regexp.MustCompile(`(?:^|/)gufi_(?:query|sqlite3)$`)
@@ -577,10 +630,16 @@ type channel struct {
 	stderr  string
 	dead    bool
 	started bool
+	// ready is closed once the session has said it runs (readyLine or an
+	// answer) or has ended.
+	ready     chan struct{}
+	readyOnce sync.Once
 	// killed: a command outlived its timeout and the session is being
 	// ended; no new request goes to it.
 	killed bool
 }
+
+func (c *channel) markReady() { c.readyOnce.Do(func() { close(c.ready) }) }
 
 // kill ends the session. Its input is closed first, which the loop on
 // the host reads as the end: it stops the command it runs and exits.
@@ -620,7 +679,7 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now()}
+	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{})}
 	errDone := make(chan struct{})
 	go func() {
 		defer close(errDone)
@@ -664,12 +723,20 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 }
 
 func (p *Pool) answer(ch *channel, line string) {
+	if line == readyLine {
+		ch.mu.Lock()
+		ch.started = true
+		ch.mu.Unlock()
+		ch.markReady()
+		return
+	}
 	m := answerRe.FindStringSubmatch(line)
 	if m == nil {
 		return // a login banner or motd before the loop starts
 	}
 	ch.mu.Lock()
 	ch.started = true
+	defer ch.markReady()
 	if len(ch.queue) == 0 {
 		ch.mu.Unlock()
 		return
@@ -691,6 +758,9 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		return
 	}
 	ch.dead = true
+	// Requests waiting for the session to open look again once the
+	// host's mark is set.
+	defer ch.markReady()
 	waiting := ch.queue
 	ch.queue = nil
 	started := ch.started
@@ -752,15 +822,41 @@ func (p *Pool) Live(site, key string) bool {
 // pick is a session for the next request: an idle one, else a new one
 // while the host has fewer than the pool's most, else the shortest queue.
 func (p *Pool) pick(id, site, key string) (*channel, error) {
+	for {
+		c, wait, err := p.pickNow(id, site, key)
+		if wait == nil {
+			return c, err
+		}
+		<-wait
+		if p.IsDirect(site, key) {
+			return nil, errNowDirect
+		}
+	}
+}
+
+// errNowDirect is a request that waited for the first session to a host,
+// which its login refused: Run sends it again as on a host known to run
+// only gufi_query.
+var errNowDirect = errors.New("the login runs only gufi_query")
+
+// pickNow is pick's choice, or a session still opening to wait for: until
+// one session to a host has said it runs, no other is opened, so a login
+// that runs only gufi_query refuses one session, not one per request.
+func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var live []*channel
+	opening := (*channel)(nil)
 	for _, c := range p.channels[id] {
 		c.mu.Lock()
 		dead := c.dead || c.killed
+		started := c.started
 		c.mu.Unlock()
 		if !dead {
 			live = append(live, c)
+			if !started && opening == nil {
+				opening = c
+			}
 		}
 	}
 	take := func(c *channel) *channel {
@@ -774,16 +870,19 @@ func (p *Pool) pick(id, site, key string) (*channel, error) {
 		n := len(c.queue) + c.picked
 		c.mu.Unlock()
 		if n == 0 {
-			return take(c), nil
+			return take(c), nil, nil
 		}
+	}
+	if opening != nil && len(live) == 1 {
+		return nil, opening.ready, nil
 	}
 	if len(live) < p.poolMax {
 		ch, err := p.open(id, site, key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		p.channels[id] = append(live, ch)
-		return take(ch), nil
+		return take(ch), nil, nil
 	}
 	best, bestN := live[0], -1
 	for _, c := range live {
@@ -794,7 +893,7 @@ func (p *Pool) pick(id, site, key string) (*channel, error) {
 			best, bestN = c, n
 		}
 	}
-	return take(best), nil
+	return take(best), nil, nil
 }
 
 // Run is remoteRun: argv on the site as the key's user (or the ssh login).
@@ -816,6 +915,9 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	}
 	id := channelID(site, key)
 	c, err := p.pick(id, site, key)
+	if err == errNowDirect {
+		return p.Run(ctx, site, key, argv, timeout)
+	}
 	if err != nil {
 		return Result{}, err
 	}

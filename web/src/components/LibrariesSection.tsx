@@ -8,9 +8,10 @@ import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, end
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
-import { reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
 import { AddLibrary } from './AddLibrary'
+import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
 import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
@@ -24,6 +25,7 @@ import { bytesText } from '../transferApi'
 import { plural } from '../plural'
 import type { MachineRef } from '../machines'
 import { libraryMachine, MachineGlyph } from './MachineLabel'
+import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHomes, useLibrariesGone } from '../cloudHome'
 
 /** A user library as listed, with how it is reached. */
 type UserLib = UserLibrary
@@ -60,7 +62,7 @@ const DEPTH_TIME: Record<IndexDepth, string> = {
   ocr: 'Reading images and scanned pages adds to the time.',
   'meaning-documents': 'Search by meaning is the slowest part of indexing, so it takes much longer than a build without it.',
   'meaning-full': 'Search by meaning is the slowest part of indexing, and on all files it takes about three times as long as on documents.',
-  'meaning-whole': 'Search by meaning is the slowest part of indexing, and on whole files it takes longer the longer the files are: for papers, about five times as long as on all files.',
+  'meaning-whole': 'Indexing can take much longer. If you have many long files, use Meaning on all files unless you need to search beyond the first twelve passages.',
 }
 
 /**
@@ -127,6 +129,8 @@ interface Row {
   /** What the index has: its full-text tables, and vectors for search by meaning. */
   fullText: boolean
   meaning: boolean
+  /** It is still being counted, so what it has is not known yet. */
+  counting?: boolean
   /** For a library the Studio builds: its depth, which can be changed here,
    *  and when a change applies: at the sync, in the background, for one
    *  built here; at the next Rebuild for one built on a remote system. */
@@ -194,6 +198,10 @@ const transferHash = (id: string) => `#view=transfers?transfer=${encodeURICompon
 /** Why a library the deployment set has no Remove, and where it is removed. */
 const PINNED_NOTE = 'Named in the server\'s STUDIO_LIBRARIES setting; remove it there and restart the Studio.'
 const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`
+/** An index connected as it is that is still being counted (its connection
+ *  test ran past its minute): searched both ways until the count is in. */
+const COUNTING = 'counting the whole index'
+const HOLDS_COUNTING = 'Being counted; searched by words and meaning meanwhile'
 const counts = (dirs: number | null, files: number | null) =>
   dirs != null ? `${many(dirs, 'folder', 'folders')}, ${many(files ?? 0, 'file', 'files')}` : null
 
@@ -311,6 +319,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     void loadLibs()
     void loadUser()
     void loadStatus()
+    // A library added elsewhere, such as the Library page's dialog, while
+    // this list stays mounted in hidden Settings.
+    return onLibrariesChanged(() => { void loadLibs(); void loadUser() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A library named in a search's or a query's "left out" line: its row is
@@ -390,6 +401,13 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     reloadWhenLibrariesBuilt()
   }
   const capsOf = (id: string) => cfg.libraries?.find(l => l.id === id)?.caps
+  // The clusters of the viewer's libraries reached over pw ssh: a cloud
+  // cluster's home is deleted with it, which their cards say.
+  const clouds = useCloudHomes(user.libraries.filter(l => l.transport !== 'ssh' && l.site).map(l => l.site))
+  // The viewer's libraries whose folder or index is gone from their system
+  // (a cloud cluster destroyed and started again, say), asked again when
+  // the list changes.
+  const gone = useLibrariesGone(user.libraries.map(l => `${l.id}:${l.builtAt ?? ''}`).join(','))
   // Another host that has a library's files, where its originals are also
   // read (the assistant's read_original, and the viewer). Shown where it is
   // set, and where it can be set: the ssh keys it uses are this account's,
@@ -399,10 +417,34 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       ? { label: 'Originals via', value: <ReadThroughControl id={id} label={label} current={current} canEdit={canEdit} onChanged={async () => { await reload() }} /> }
       : null
   // Remove, behind More: it asks first, and says what goes and what stays.
-  const removeEntry = (label: string, disabled: boolean, deletes: boolean, onClick: () => void): MenuEntry => ({
+  // `why` is why the viewer may not: one of the deployment's libraries, on a
+  // Studio with sign-in, for someone who does not administer it.
+  const removeEntry = (label: string, disabled: boolean, deletes: boolean, onClick: () => void, why?: string): MenuEntry => ({
     label: 'Remove', description: deletes ? 'Deletes its index; the files are not touched' : 'Stops searching it; its index stays',
-    destructive: deletes, disabled, disabledReason: disabled ? 'Wait for the build or the action running now to finish.' : undefined, onClick,
+    destructive: deletes, disabled: disabled || !!why,
+    disabledReason: why || (disabled ? 'Wait for the build or the action running now to finish.' : undefined), onClick,
     keywords: label,
+  })
+  // A library the Studio built on a remote system: Remove keeps its index
+  // there; this deletes it too, as the viewer, and never the folder indexed.
+  const removeWithIndex = (l: UserLib, where: string): MenuEntry => ({
+    label: 'Remove and delete index', description: 'Deletes the index it built there; the files are not touched',
+    destructive: true, disabled: busy !== null || isBuilding(l.state),
+    disabledReason: isBuilding(l.state) ? 'Wait for the build to finish.' : busy !== null ? 'Wait for the action running now to finish.' : undefined,
+    keywords: l.label,
+    onClick: () => void confirm({
+      title: `Remove ${l.label} and delete its index?`,
+      description: <>{cfg.appName} stops searching it, and deletes the index it built in <code>{l.indexFolder}</code> on {where}.
+        The files in <code>{l.sourceRoot ?? l.sourceDir}</code> are not touched.</>,
+      confirmLabel: 'Remove and delete', destructive: true,
+      onConfirm: () => act(l.id, async () => {
+        const r = await api.removeUserLibrary(l.id, true)
+        await loadUser(); reloadAppConfig()
+        toast.success(r.index === 'gone' ? `Removed ${l.label}. Its index was already gone.`
+          : r.index === 'kept' ? `Removed ${l.label} and deleted its index. ${l.indexFolder} holds other files, so it stays.`
+          : `Removed ${l.label} and deleted its index.`)
+      }),
+    }),
   })
 
   if (loadError && !libs) {
@@ -454,7 +496,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           { label: 'Folder', path: l.sourceRoot ?? undefined },
           { label: 'Index', path: l.indexRoot },
         ],
-        state, fullText: l.caps.fullText, meaning: l.caps.vectors,
+        state, fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? 'meaning-documents', reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -521,7 +563,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : k.waits ? { tone: 'info', text: 'Ready; waits for your sign-in', facts, notes }
           : k.error ? { tone: 'warning', text: 'Ready; the last listing failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         actions: (
           <>
             {k.reading && (
@@ -535,7 +577,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,
           <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The objects in {from} are not touched.</>,
           true,
-          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label} and its index.`)))],
+          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label} and its index.`)), l.removeWhy)],
         detail: isBuilding(b.state) || k.reading ? <BuildLine progress={b.progress} /> : undefined,
       })
       continue
@@ -571,7 +613,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
@@ -584,7 +626,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,
           <>Its copy and its index, which {cfg.appName} keeps in a folder of its own, are deleted. The files at {from} are not touched.</>,
           true,
-          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label}, its copy and its index.`)))],
+          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label}, its copy and its index.`)), l.removeWhy)],
         detail: isBuilding(b.state) ? <BuildLine progress={b.progress} />
           : c.running ? <p className="muted">Bringing changes from {from}. <a href={transferHash(c.running)}>Open the transfer</a></p>
           : looking ? <p className="muted">Looking for changes at {from}.</p>
@@ -595,7 +637,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     if (l.build) {
       const b = l.build
       const facts: ReactNode[] = [counts(b.dirs, b.files), b.builtAt && `indexed ${when(b.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [b.error].filter(Boolean)
+      const notes: ReactNode[] = [b.error, ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
       const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
         key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it', access: libraryAccess(l),
@@ -610,7 +652,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
@@ -621,7 +663,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : <>{cfg.appName} stops searching it. Its index stays in <code>{b.indexDir}</code>, and the files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>,
           b.managed,
           () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() },
-            b.managed ? `Removed ${l.label} and its index.` : `Removed ${l.label}. Its index stays in ${b.indexDir}.`)))],
+            b.managed ? `Removed ${l.label} and its index.` : `Removed ${l.label}. Its index stays in ${b.indexDir}.`)), l.removeWhy)],
         detail: isBuilding(b.state) ? <BuildLine progress={b.progress} /> : undefined,
       })
       continue
@@ -630,23 +672,33 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       key: l.id, name: l.label, kind: `GUFI index on this machine, connected as it is${l.pinned ? ', set by the deployment' : ''}`, access: libraryAccess(l),
       details: [
         { label: 'Index', path: l.indexRoot },
-        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, l.caps.vectors) },
+        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, meaningIn(l.caps)) },
         throughRow(l.id, l.label, l.readThrough, user.ssh && !l.pinned, loadLibs),
       ],
       state: l.caps.index
         ? { tone: 'success', text: 'Ready', facts: [], notes: l.pinned ? [PINNED_NOTE] : [] }
         : { tone: 'error', text: 'Index not found', facts: [], notes: ['There is no db.db at the index directory.', ...(l.pinned ? [PINNED_NOTE] : [])] },
-      fullText: l.caps.fullText, meaning: l.caps.vectors,
+      fullText: l.caps.fullText, meaning: meaningIn(l.caps),
       actions: null,
       more: l.pinned ? [] : [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, in <code>{l.indexRoot}</code>.</>, false,
-        () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() })))],
+        () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() })), l.removeWhy)],
     })
   }
   for (const l of user.libraries) {
     const caps = capsOf(l.id)
     const where = userMachine(l)
-    const remove = [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, on {where}.</>, false,
-      () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() })))]
+    const remove = [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is{l.indexFolder ? <>, in <code>{l.indexFolder}</code></> : null} on {where}, and so do the files.</>, false,
+      () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() }, `Removed ${l.label}. Its index stays on ${where}.`))),
+    ...(l.indexFolder ? [removeWithIndex(l, where)] : [])]
+    // Its folder (My library's) or its index under home on a cloud cluster.
+    const cloud = l.transport === 'ssh' ? undefined : clouds[l.site]
+    const homeFolder = !!l.space && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
+    const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
+    const lost = gone[l.id]
+    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : 'Index gone' } : null
+    const cloudNote = lost ? lost.line : (homeFolder || homeIndex) && cloud
+      ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
+      : null
     const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
     const machine = l.transport === 'ssh' ? { name: where, kind: 'ssh' } : { name: l.site }
     const contents = counts(l.directories, l.files)
@@ -658,7 +710,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       const host = where
       const facts: ReactNode[] = [contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
       const others = l.othersWrite && `${l.othersWrite} The Library writes in it as you, and a write cannot be sent outside it.`
-      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? [])].filter(Boolean)
+      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? []), cloudNote].filter(Boolean)
       const choice = asked?.id === l.id && (
         <DepthRebuild l={l} host={host} from={asked.from} busy={busy === l.id} onClose={() => setAsked(null)}
           onRebuild={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)} />
@@ -677,6 +729,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         ],
         state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
           : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : goneState ? { ...goneState, facts, notes }
           : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : l.error ? { tone: 'warning', text: 'Ready; the last build failed', facts, notes }
           : l.gaps?.length ? { tone: 'warning', text: 'Ready; some files were not read', facts, notes }
@@ -696,18 +749,18 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     }
     if (l.transport === 'ssh') {
       const dest = where
-      const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error].filter(Boolean)
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [l.error, lost?.line].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: dest, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
-        state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
@@ -717,17 +770,17 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       continue
     }
     if (l.existing) {
-      const facts: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error].filter(Boolean)
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [l.error, cloudNote].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
         details: [
           { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
-          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: holds(!!caps?.fullText, !!caps?.vectors) },
+          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
         ],
-        state: l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
@@ -738,7 +791,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     }
     const building = l.state === 'building' || l.state === 'updating'
     const facts: ReactNode[] = [building && l.run ? `run ${l.run.slug}` : null, contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
-    const notes: ReactNode[] = [l.error].filter(Boolean)
+    const notes: ReactNode[] = [l.error, cloudNote].filter(Boolean)
     rows.push({
       key: l.id, name: l.label, kind: 'Index built on a cluster by a workflow job, yours alone', access, machine,
       details: [
@@ -748,10 +801,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       ],
       state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
         : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+        : goneState ? { ...goneState, facts, notes }
         : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
         : l.error ? { tone: 'warning', text: 'Ready; the last update failed', facts, notes }
         : { tone: 'success', text: 'Ready', facts, notes },
-      fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+      fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
         <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
           onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
@@ -852,7 +906,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                               }, d.applies === 'sync' ? `${r.name}: ${depthLabel(v)}. It is applied in the background now.`
                                 : same ? `${r.name}: ${depthLabel(v)}, the depth its index has.` : undefined)
                             }} />
-                        : <AsBuilt fullText={r.fullText} meaning={r.meaning} />}
+                        : <AsBuilt fullText={r.fullText} meaning={r.meaning} counting={r.counting} />}
                     </dd>
                   </div>
                 </dl>
@@ -923,6 +977,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
 }
 
 /** What an index with no files reachable from here can be searched by. */
+/** Whether search by meaning reads a library: the Studio's own vectors, or
+ *  those in GUFI's external databases. */
+function meaningIn(caps?: { vectors: boolean; extVectors?: boolean }): boolean {
+  return !!(caps?.vectors || caps?.extVectors)
+}
+
 function holds(fullText: boolean, vectors: boolean): string {
   return vectors ? 'Names, metadata, text and meaning' : fullText ? 'Names, metadata and text' : 'Names and metadata'
 }
@@ -972,6 +1032,7 @@ function EndpointInput({ label, value, listed, disabled, onSave }: { label: stri
 }
 
 /** What an index connected as it is has, in the depth's words. */
-function AsBuilt({ fullText, meaning }: { fullText: boolean; meaning: boolean }) {
+function AsBuilt({ fullText, meaning, counting }: { fullText: boolean; meaning: boolean; counting?: boolean }) {
+  if (counting) return <span>Being counted</span>
   return <span>{meaning ? 'Text and meaning' : fullText ? 'Text' : 'Names'} <span className="muted">as built</span></span>
 }

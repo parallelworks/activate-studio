@@ -702,8 +702,10 @@ textarea.field { line-height: 1.5; }
 .file-tabs { padding: 8px 20px 0; background: var(--pw-panel); position: sticky; top: var(--viewer-head-h, 49px); z-index: 4; }
 .index-note { margin: 0 0 14px; }
 
-/* A text file being edited: the field takes the pane below the header, and
-   scrolls itself. */
+/* A text file being edited: the editor (codeEditor.ts, which styles its
+   own parts from the theme's tokens) takes the pane below the header, and
+   scrolls itself. The plain field is there only when the editor's script
+   did not load. */
 .library-main:has(> .text-editor) { overflow: hidden; }
 .text-editor { height: 100%; min-height: 0; }
 .text-editor .viewer-head { flex-shrink: 0; }
@@ -714,6 +716,8 @@ textarea.field { line-height: 1.5; }
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.55; tab-size: 4;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.text-editor-code { flex: 1; min-height: 120px; overflow: hidden; display: flex; flex-direction: column; }
+.text-editor-code .cm-editor { flex: 1; min-height: 0; font-size: 13px; }
 .text-editor-area:focus { outline: none; }
 .text-editor-area:focus-visible { outline: 2px solid color-mix(in srgb, var(--pw-link) 45%, transparent); outline-offset: -2px; }
 .text-editor-choices { display: flex; flex: 1; justify-content: flex-end; gap: 8px; }
@@ -771,6 +775,13 @@ textarea.field { line-height: 1.5; }
 .gufi-tool { min-width: 0; font-size: 13px; white-space: normal; }
 .gufi-tool-summary { display: block; line-height: 24px; color: var(--theme-muted-text-color, var(--pw-muted)); }
 .gufi-tool .gufi-cmds { margin-top: 0; }
+.gufi-listing { list-style: none; margin: 2px 0 6px; padding: 0; max-height: 240px; overflow-y: auto; line-height: 20px; }
+.gufi-listing li { overflow-wrap: anywhere; }
+.gufi-listing-dir { color: var(--theme-muted-text-color, var(--pw-muted)); }
+.gufi-hits { margin: 2px 0 6px; padding-left: 1.6em; max-height: 320px; overflow-y: auto; line-height: 20px; }
+.gufi-hits li { overflow-wrap: anywhere; margin-bottom: 4px; }
+.gufi-hit-where { font-size: 0.76rem; }
+.gufi-hit-snippet { font-size: 0.8rem; line-height: 1.35; }
 .gufi-cmds-note { margin: 6px 0 0; font-size: 0.76rem; }
 .saved-chip {
   display: inline-flex; align-items: center; border: 1px solid var(--pw-border-strong);
@@ -2229,6 +2240,7 @@ a.identity-btn { text-decoration: none; }
   .viewer-body { padding: 12px 14px; }
   /* 16px, so a phone does not zoom the page in on the field. */
   .text-editor-area { font-size: 16px; padding: 12px 14px; }
+  .text-editor-code .cm-editor, .text-editor-code .cm-editor .cm-textfield { font-size: 16px; }
   .text-editor-state:empty { display: none; }
   .text-editor-choices { display: grid; grid-template-columns: 1fr 1fr; }
   .text-note { padding: 6px 14px; }
@@ -2341,6 +2353,13 @@ a.identity-btn { text-decoration: none; }
 .lib-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; flex-shrink: 0; }
 .lib-card-actions .ix-actions { display: inline-flex; flex-wrap: nowrap; }
 .lib-notes { list-style: none; margin: 0; padding: 0 16px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--pw-muted); max-width: var(--settings-measure); }
+/* A note that opens to the files a pass could not read, each with why. */
+.lib-unread summary { cursor: pointer; width: fit-content; }
+.lib-unread summary:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 1px; border-radius: 4px; }
+.lib-unread ul { list-style: none; margin: 4px 0 2px; padding: 0 0 0 14px; display: flex; flex-direction: column; gap: 2px; max-height: 16rem; overflow-y: auto; }
+.lib-unread li, .lib-unread p { overflow-wrap: anywhere; }
+.lib-unread p { margin: 2px 0 0 14px; }
+.lib-unread-path { color: var(--pw-text); font-family: var(--font-mono); }
 .lib-fields { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 7.5rem minmax(0, 1fr); align-items: center; gap: 6px 14px;
   margin: 0; padding: 10px 16px 12px; border-top: 1px solid var(--pw-border); font-size: 13px; }
 .lib-field { display: contents; }
@@ -2445,6 +2464,12 @@ a.identity-btn { text-decoration: none; }
 .lib-check-line { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; min-height: 18px; }
 .lib-check-blocked { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
 .lib-check-blocked > :first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.lib-check-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
+.lib-check-notice > p { flex: 1 1 260px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.lib-check-made { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.lib-check-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.lib-check-picks > span { overflow-wrap: anywhere; }
+.lib-check-picks > span > button { margin-left: 4px; }
 .lib-check-warnings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--theme-warning-text); }
 
 .lib-check-warnings summary, .lib-check-plain { display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px 2px 0; border-radius: 4px; }

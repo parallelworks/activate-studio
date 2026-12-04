@@ -25,6 +25,9 @@ type buildSpec struct {
 	SourceRoot string
 	IndexRoot  *string
 	GufiBin    *string
+	// SourceChecked: the folder check said already what is near a source
+	// folder that does not exist (checkSpace).
+	SourceChecked bool
 }
 
 type buildConn struct {
@@ -182,6 +185,24 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		}
 		return v
 	}
+	// What is near a folder that does not exist, asked once a folder.
+	nears := map[string]*folderNear{}
+	nearFor := func(path string, ask bool) *folderNear {
+		if !ask {
+			return nil
+		}
+		if n, ok := nears[path]; ok {
+			return n
+		}
+		n := nearOf(h, run, path)
+		nears[path] = n
+		return n
+	}
+	chose := func(field string, n *folderNear) {
+		if n != nil && n.Meant != "" {
+			p.Choices = append(p.Choices, choice{Field: field, Path: n.Meant})
+		}
+	}
 
 	switch {
 	case src == "/":
@@ -190,7 +211,15 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		add(step{Name: "source", OK: true, Detail: source + " is readable."})
 	case kv["source"] == "create":
 		create = append(create, source)
-		add(step{Name: "source", OK: true, Detail: source + " does not exist yet; it is created, empty, when the build starts."})
+		n := nearFor(source, !spec.SourceChecked)
+		add(step{Name: "source", OK: true, Detail: source + " does not exist yet. It is made, empty, when you confirm." + meantLine(n)})
+		chose("source", n)
+	case kv["source"] == "nocreate" && nearFor(source, true) != nil && nearFor(source, true).Sudo:
+		create = append(create, source)
+		p.Sudo = append(p.Sudo, source)
+		n := nearFor(source, true)
+		add(step{Name: "source", OK: true, Detail: madeLine(source, or(kv["source_at"], "its parent"), "", true) + meantLine(n)})
+		chose("source", n)
 	default:
 		var detail string
 		switch kv["source"] {
@@ -199,7 +228,9 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		case "notdir":
 			detail = source + " is a file, not a folder."
 		case "nocreate":
-			detail = fmt.Sprintf("%s does not exist, and it cannot be made: %s is not writable by the login.", source, or(kv["source_at"], "its parent"))
+			n := nearFor(source, true)
+			detail = cannotMakeLine(source, or(kv["source_at"], "its parent"), n) + meantLine(n)
+			chose("source", n)
 		default:
 			detail = fmt.Sprintf("The source folder could not be checked on %s.", dest)
 		}
@@ -224,10 +255,18 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		// default is the Studio's own, under ~/.activate-studio.
 		if spec.IndexRoot != nil {
 			create = append(create, indexDir)
-			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s does not exist yet; it is created when the build starts.", indexDir)})
+			n := nearFor(indexDir, true)
+			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s does not exist yet. It is made when you confirm, and the index is written in it.", indexDir) + meantLine(n)})
+			chose("index", n)
 		} else {
 			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("The index is written in %s.", indexDir)})
 		}
+	case kv["index"] == "nocreate" && spec.IndexRoot != nil && nearFor(indexDir, true) != nil && nearFor(indexDir, true).Sudo:
+		create = append(create, indexDir)
+		p.Sudo = append(p.Sudo, indexDir)
+		n := nearFor(indexDir, true)
+		add(step{Name: "index", OK: true, Detail: madeLine(indexDir, or(kv["index_at"], "its parent"), "", true) + meantLine(n)})
+		chose("index", n)
 	default:
 		var detail string
 		switch kv["index"] {
@@ -238,7 +277,9 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		case "notdir":
 			detail = indexDir + " is a file, not a folder."
 		case "nocreate":
-			detail = fmt.Sprintf("%s does not exist, and it cannot be made: %s is not writable by the login.", indexDir, or(kv["index_at"], "its parent"))
+			n := nearFor(indexDir, spec.IndexRoot != nil)
+			detail = cannotMakeLine(indexDir, or(kv["index_at"], "its parent"), n) + meantLine(n)
+			chose("index", n)
 		default:
 			detail = fmt.Sprintf("The index folder could not be checked on %s.", dest)
 		}
@@ -438,6 +479,11 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	}
 	if len(p.Create) > 0 && field(b, "create") != true {
 		return nil, 0, apierr.New(409, "These folders do not exist yet: %s. Confirm to create them.", strings.Join(p.Create, ", "))
+	}
+	if len(p.Sudo) > 0 {
+		if err := m.sudoMake(ctx, r.host, p.Sudo); err != nil {
+			return nil, 0, err
+		}
 	}
 	defs := m.load(r.owner)
 	for _, d := range defs {

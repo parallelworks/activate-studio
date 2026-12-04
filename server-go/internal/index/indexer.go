@@ -44,6 +44,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 )
 
 // Paths are the files and folders the index lives in (config.ts).
@@ -269,22 +270,26 @@ type Progress struct {
 
 // IndexJob is an index job as the API shows it.
 type IndexJob struct {
-	ID           int       `json:"id"`
-	Kind         string    `json:"kind"`
-	Dir          string    `json:"dir"`
-	Label        string    `json:"label"`
-	State        string    `json:"state"`
-	StartedAt    string    `json:"startedAt"`
-	RunningAt    *string   `json:"runningAt"`
-	FinishedAt   *string   `json:"finishedAt"`
-	MS           *int64    `json:"ms"`
-	Error        *string   `json:"error"`
-	Threads      int       `json:"threads"`
-	Phases       []*Phase  `json:"phases"`
-	SearchableAt *string   `json:"searchableAt"`
-	Warnings     []string  `json:"warnings"`
-	WarningCount int       `json:"warningCount"`
-	Progress     *Progress `json:"progress,omitempty"`
+	ID           int      `json:"id"`
+	Kind         string   `json:"kind"`
+	Dir          string   `json:"dir"`
+	Label        string   `json:"label"`
+	State        string   `json:"state"`
+	StartedAt    string   `json:"startedAt"`
+	RunningAt    *string  `json:"runningAt"`
+	FinishedAt   *string  `json:"finishedAt"`
+	MS           *int64   `json:"ms"`
+	Error        *string  `json:"error"`
+	Threads      int      `json:"threads"`
+	Phases       []*Phase `json:"phases"`
+	SearchableAt *string  `json:"searchableAt"`
+	Warnings     []string `json:"warnings"`
+	WarningCount int      `json:"warningCount"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first extract.UnreadMax of them, with why.
+	UnreadCount int              `json:"unreadCount"`
+	Unread      []extract.Unread `json:"unread,omitempty"`
+	Progress    *Progress        `json:"progress,omitempty"`
 }
 
 // clone is a deep copy, for reading outside the lock.
@@ -296,6 +301,7 @@ func (j *IndexJob) clone() IndexJob {
 		c.Phases[i] = &x
 	}
 	c.Warnings = append([]string{}, j.Warnings...)
+	c.Unread = append([]extract.Unread(nil), j.Unread...)
 	if j.Progress != nil {
 		p := *j.Progress
 		p.Failed = append([]string{}, j.Progress.Failed...)
@@ -341,6 +347,23 @@ type jobCtx struct {
 	settings Settings
 	// visionKey: LibraryWorkOptions.VisionKey.
 	visionKey func() (key, why string, ok bool)
+	// phaseSeen: LibraryWorkOptions.Phase.
+	phaseSeen func(Phase)
+	// download: LibraryWorkOptions.Download.
+	download bool
+	// read: what the last documents pass of a LibraryWork said.
+	read *DocumentsRead
+}
+
+// seen hands a copy of the phase to phaseSeen, outside the lock.
+func (h *phaseH) seen() {
+	if h.c.phaseSeen == nil {
+		return
+	}
+	h.c.ix.mu.Lock()
+	p := *h.p
+	h.c.ix.mu.Unlock()
+	h.c.phaseSeen(p)
 }
 
 func (c *jobCtx) log(msg string) {
@@ -355,6 +378,31 @@ func (c *jobCtx) with(fn func(j *IndexJob)) {
 	c.ix.mu.Lock()
 	fn(c.rec.pub)
 	c.ix.mu.Unlock()
+}
+
+// addUnread adds files that could not be read, count of them named in
+// list, to the job and to the documents pass's DocumentsRead.
+func (c *jobCtx) addUnread(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	add := func(to []extract.Unread) []extract.Unread {
+		for _, u := range list {
+			if len(to) >= extract.UnreadMax {
+				break
+			}
+			to = append(to, u)
+		}
+		return to
+	}
+	c.with(func(j *IndexJob) {
+		j.UnreadCount += count
+		j.Unread = add(j.Unread)
+		if c.read != nil {
+			c.read.Failed += count
+			c.read.Unread = add(c.read.Unread)
+		}
+	})
 }
 
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
@@ -381,7 +429,7 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.seq++
 	phases := newPhases()
-	if kind == "delete" || kind == "move" {
+	if kind == "delete" || kind == "move" || kind == KindExtdb {
 		phases = []*Phase{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -591,6 +639,7 @@ func (h *phaseH) start(total int) error {
 		h.p.State, h.p.Done, h.p.Total, h.p.Step, h.p.MS, h.p.Note = "running", 0, total, nil, nil, nil
 		h.sync()
 	})
+	h.seen()
 	return nil
 }
 
@@ -607,6 +656,7 @@ func (h *phaseH) progress(done, total int, step *string) {
 		}
 		h.sync()
 	})
+	h.seen()
 }
 
 func (h *phaseH) finish(note string) {
@@ -623,6 +673,7 @@ func (h *phaseH) finish(note string) {
 		}
 		h.sync()
 	})
+	h.seen()
 }
 
 func (h *phaseH) skip(note string) {

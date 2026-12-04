@@ -228,7 +228,7 @@ func TestStartStatusSteerGoal(t *testing.T) {
 			ssh = l
 		}
 	}
-	if !regexp.MustCompile(`--platform-host platform\.test cluster-a sh -c 'mkdir -p -- ~/studio-agents/\S+ && cd -- ~/studio-agents/\S+ && pwd' studio$`).MatchString(ssh) {
+	if !regexp.MustCompile(`--platform-host platform\.test cluster-a sh -c 'umask 077 && mkdir -p -- ~/studio-agents/\S+ && cd -- ~/studio-agents/\S+ && pwd' studio$`).MatchString(ssh) {
 		t.Fatal(ssh)
 	}
 	if f.spawns.Load() != 1 {

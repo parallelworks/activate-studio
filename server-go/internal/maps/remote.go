@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -275,8 +276,40 @@ func numOr0(s string) float64 {
 	return f
 }
 
+// runStages runs gufi_query stages over one index: a library's on
+// another system (runRemote), or one here (runLocal).
+type runStages func(ctx context.Context, stages []string, timeout time.Duration) (ran, error)
+
+func (m *Module) remoteRunner(root string) runStages {
+	return func(ctx context.Context, stages []string, timeout time.Duration) (ran, error) {
+		return m.runRemote(ctx, root, stages, timeout)
+	}
+}
+
+// localRunner runs stages over an index on this computer, as its searches
+// run gufi_query.
+func (m *Module) localRunner(index string) runStages {
+	return func(ctx context.Context, stages []string, timeout time.Duration) (ran, error) {
+		if m.Local == nil {
+			return ran{}, errors.New("no GUFI here")
+		}
+		args := append(append([]string{"-n", "4", "-d", delim, "-a", "1", "--no-print-sql-on-err"}, stages...), index)
+		t0 := time.Now()
+		res, err := m.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: timeout})
+		if err != nil && res.Elapsed == 0 {
+			return ran{}, err
+		}
+		return ran{res.ExitCode, string(res.Stdout), res.Stderr, time.Since(t0).Milliseconds(), len(res.Stdout), "this computer"}, nil
+	}
+}
+
 func (m *Module) countRemoteVectors(ctx context.Context, root string) ([]ModelCount, error) {
-	r, err := m.runRemote(ctx, root, CountStages(search.ExternalPattern()), 10*time.Minute)
+	return countVectors(ctx, m.remoteRunner(root))
+}
+
+// countVectors counts an index's vectors by model and where they are kept.
+func countVectors(ctx context.Context, run runStages) ([]ModelCount, error) {
+	r, err := run(ctx, CountStages(search.ExternalPattern()), 10*time.Minute)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +352,17 @@ func relativeTo(printed, root string) (string, bool) {
 }
 
 func (m *Module) fetchRemoteVectors(ctx context.Context, root string, mc ModelCount, capN int) ([]fetchedFile, int, int64, error) {
+	t, _ := m.remoteTarget(root)
+	top := ""
+	if t != nil {
+		top = t.IndexRoot
+	}
+	return fetchVectors(ctx, m.remoteRunner(root), top, mc, capN)
+}
+
+// fetchVectors is up to capN files' mean vectors of one model, sampled by
+// their inodes' hash, with paths below top.
+func fetchVectors(ctx context.Context, run runStages, top string, mc ModelCount, capN int) ([]fetchedFile, int, int64, error) {
 	want := float64(capN)*1.05 + 4*math.Sqrt(float64(capN)) + 4
 	share := func(n float64) int64 {
 		return int64(math.Min(HashRange, math.Ceil(HashRange*math.Min(1, n/math.Max(1, float64(mc.Files))))))
@@ -332,14 +376,9 @@ func (m *Module) fetchRemoteVectors(ctx context.Context, root string, mc ModelCo
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	r, err := m.runRemote(ctx, root, stages, 20*time.Minute)
+	r, err := run(ctx, stages, 20*time.Minute)
 	if err != nil {
 		return nil, 0, 0, err
-	}
-	t, _ := m.remoteTarget(root)
-	top := ""
-	if t != nil {
-		top = t.IndexRoot
 	}
 	seen := map[string]bool{}
 	var files []fetchedFile
@@ -403,6 +442,17 @@ func Dequantize(h string, scale float64) []float32 {
 }
 
 func (m *Module) remoteNeighborsOf(ctx context.Context, root, model, source string, query []float32, k int) ([][2]any, error) {
+	t, _ := m.remoteTarget(root)
+	top := ""
+	if t != nil {
+		top = t.IndexRoot
+	}
+	return neighborsOf(ctx, m.remoteRunner(root), top, model, source, query, k)
+}
+
+// neighborsOf are the files nearest a vector in an index, with paths below
+// top, nearest first.
+func neighborsOf(ctx context.Context, run runStages, top, model, source string, query []float32, k int) ([][2]any, error) {
 	b := make([]byte, 4*len(query))
 	for i, x := range query {
 		binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(x))
@@ -411,14 +461,9 @@ func (m *Module) remoteNeighborsOf(ctx context.Context, root, model, source stri
 	if err != nil {
 		return nil, err
 	}
-	r, err := m.runRemote(ctx, root, stages, 120*time.Second)
+	r, err := run(ctx, stages, 120*time.Second)
 	if err != nil {
 		return nil, err
-	}
-	t, _ := m.remoteTarget(root)
-	top := ""
-	if t != nil {
-		top = t.IndexRoot
 	}
 	var out [][2]any
 	for _, f := range rowsOf(r.stdout, 2) {

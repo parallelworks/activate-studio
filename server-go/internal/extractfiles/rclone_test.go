@@ -54,7 +54,7 @@ func TestRcloneSource(t *testing.T) {
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	rc := Main([]string{"files", "--out", out, "--rclone", "store:bkt/pre", "--rclone-bin", bin, "--max-size", "1000", "--no-ocr"}, strings.NewReader(list), &stdout, &stderr)
+	rc := Main([]string{"files", "--prefix", "studio", "--out", out, "--rclone", "store:bkt/pre", "--rclone-bin", bin, "--max-size", "1000", "--no-ocr"}, strings.NewReader(list), &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("%d %s %s", rc, stdout.String(), stderr.String())
 	}
@@ -79,10 +79,10 @@ func TestRcloneSource(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(out), "object-*")); len(left) != 0 {
 		t.Errorf("objects left behind: %v", left)
 	}
-	// GUFI's format: with no --extra-info, an rclone source's records
-	// carry its remote.
+	// GUFI's format, the default: with no --extra-info, an rclone
+	// source's records carry its remote.
 	extOut := filepath.Join(t.TempDir(), "ext.db")
-	if rc := Main([]string{"files", "--prefix", "ext", "--out", extOut, "--rclone", "store:bkt/pre", "--rclone-bin", bin, "--max-size", "1000", "--no-ocr"}, strings.NewReader(list), &stdout, &stderr); rc != 0 {
+	if rc := Main([]string{"files", "--out", extOut, "--rclone", "store:bkt/pre", "--rclone-bin", bin, "--max-size", "1000", "--no-ocr"}, strings.NewReader(list), &stdout, &stderr); rc != 0 {
 		t.Fatalf("%d %s %s", rc, stdout.String(), stderr.String())
 	}
 	ea, err := extdb.Create(extOut)

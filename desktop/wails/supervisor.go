@@ -579,8 +579,13 @@ func logTail(file string, n int) string {
 	if err != nil {
 		return ""
 	}
+	return lastLines(string(b), n)
+}
+
+// lastLines is the last n non-empty lines of s.
+func lastLines(s string, n int) string {
 	var lines []string
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range strings.Split(s, "\n") {
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}

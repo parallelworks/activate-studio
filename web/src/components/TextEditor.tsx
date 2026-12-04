@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Callout, Modal } from '@parallelworks/ui'
+import { CheckIcon } from '@parallelworks/ui/icons'
 import { api, type TextSaved } from '../api'
 import { useShownPath } from '../libraryPath'
 import { copyName, NO_BASE, textBytes, TextConflict, TEXT_MAX, toFile, type TextForm } from '../textFiles'
 import { holdUnsaved } from '../unsaved'
+import { languageOf, wrapsAtFirst } from '../codeLanguage'
+import type { CodeEditor } from '../codeEditor'
 import { TextNote } from './TextNote'
 
 export interface OpenText {
@@ -15,11 +18,18 @@ export interface OpenText {
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const SAVE_KEYS = isMac ? 'Cmd+S' : 'Ctrl+S'
+const FIND_KEYS = isMac ? 'Cmd+F' : 'Ctrl+F'
+
+/** The editor's own script, loaded the first time a file is edited. Asked
+ *  for as soon as an edit starts, while the file's text is fetched. */
+export const loadCodeEditor = () => import('../codeEditor')
 
 /**
- * A text file being edited: a plain monospace field, with Save and Cancel.
- * A save names the version the file was opened at, so one made on top of
- * somebody else's change is refused and the person says which is kept.
+ * A text file being edited: a code editor with line numbers, highlighting
+ * by the file's kind, and find and replace, with Save and Cancel. Should
+ * its script not load, a plain field takes its place. A save names the
+ * version the file was opened at, so one made on top of somebody else's
+ * change is refused and the person says which is kept.
  */
 export function TextEditor({ open, onClose, onSaved, onCopied }: {
   open: OpenText
@@ -31,7 +41,14 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
   onCopied: (saved: TextSaved) => void
 }) {
   const shown = useShownPath()
+  const root = useRef<HTMLDivElement>(null)
+  const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const ed = useRef<CodeEditor | null>(null)
+  const language = languageOf(open.path)
+  const [wrap, setWrap] = useState(() => wrapsAtFirst(language))
+  const [ready, setReady] = useState(false)
+  const [plain, setPlain] = useState(false)
   // The file's version and text as last opened or saved here.
   const base = useRef({ version: open.version, text: open.text })
   const [dirty, setDirty] = useState(false)
@@ -41,10 +58,29 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
   const [leaving, setLeaving] = useState<{ then: () => void } | null>(null)
   const [conflict, setConflict] = useState<{ state: 'changed' | 'missing'; version?: string; stay: boolean; then?: () => void } | null>(null)
 
-  useEffect(() => { area.current?.focus({ preventScroll: true }) }, [])
+  const text = () => ed.current?.text() ?? area.current?.value ?? base.current.text
+  const typed = () => { setDirty(text() !== base.current.text); setError('') }
+  const typedRef = useRef(typed)
+  typedRef.current = typed
 
-  const text = () => area.current?.value ?? ''
-  const typed = () => { setDirty(text() !== base.current.text); if (error) setError('') }
+  const name = shown(open.path)
+  const label = `Text of ${name}`
+  useEffect(() => {
+    let gone = false
+    let made: CodeEditor | null = null
+    loadCodeEditor().then(m => {
+      if (gone || !host.current) return
+      made = m.makeCodeEditor({ parent: host.current, doc: base.current.text, language, label, wrap, changed: () => typedRef.current() })
+      ed.current = made
+      setReady(true)
+      made.focus()
+    }, () => { if (!gone) setPlain(true) })
+    return () => { gone = true; made?.destroy(); ed.current = null }
+    // Made once, for the file the editor was opened on (the editor is
+    // keyed by its path).
+  }, [])
+  useEffect(() => { if (plain) area.current?.focus({ preventScroll: true }) }, [plain])
+  const toggleWrap = () => { const on = !wrap; setWrap(on); ed.current?.wrap(on) }
 
   // Nothing is in the way of leaving any more, at once: what is run next
   // may look before the next render.
@@ -145,7 +181,7 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
       // Not from another page, where the Library is there but hidden.
-      if (area.current?.closest('.view.hidden')) return
+      if (root.current?.closest('.view.hidden')) return
       e.preventDefault()
       saveRef.current(true)
     }
@@ -153,30 +189,37 @@ export function TextEditor({ open, onClose, onSaved, onCopied }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const name = shown(open.path)
   return (
-    <div className="viewer text-editor">
+    <div className="viewer text-editor" ref={root}>
       <div className="viewer-head">
         <span className="viewer-path">{name}</span>
         <span className="viewer-meta">
           <span role="status" className="text-editor-state">{busy ? 'Saving…' : dirty ? 'Not saved' : ''}</span>
+          {ready && <>
+            <Button variant="secondary" size="sm" title={`Find and replace in this file (${FIND_KEYS})`} onClick={() => ed.current?.find()}>Find</Button>
+            <Button variant="secondary" size="sm" aria-pressed={wrap} icon={wrap ? <CheckIcon aria-hidden /> : undefined} title={wrap ? 'Long lines wrap. Click to keep each line on one row.' : 'Long lines scroll sideways. Click to wrap them.'} onClick={toggleWrap}>Wrap</Button>
+          </>}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (dirty) setLeaving({ then: () => {} }); else close() }}>{dirty ? 'Cancel' : 'Close'}</Button>
           <Button variant="primary" size="sm" loading={busy} disabled={!dirty} title={`Save and show the file. ${SAVE_KEYS} saves and keeps editing.`} onClick={() => save(false)}>Save</Button>
         </span>
       </div>
       <TextNote path={open.path} />
       {error && !conflict && !leaving && <Callout tone="error" size="sm" className="text-editor-error">{error}</Callout>}
-      <textarea
-        ref={area}
-        className="text-editor-area"
-        aria-label={`Text of ${name}`}
-        defaultValue={open.text}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        autoComplete="off"
-        onChange={typed}
-      />
+      {plain
+        ? (
+          <textarea
+            ref={area}
+            className="text-editor-area"
+            aria-label={label}
+            defaultValue={base.current.text}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            onChange={typed}
+          />
+        )
+        : <div ref={host} className="text-editor-code" data-language={language} />}
       <Modal
         open={leaving !== null && !conflict}
         onClose={() => setLeaving(null)}

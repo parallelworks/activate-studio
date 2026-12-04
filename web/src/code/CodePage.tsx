@@ -20,6 +20,7 @@ import { CodeSession, StartingSession } from './CodeSession'
 import { CodeStart, type Starting } from './CodeStart'
 import { CODE_DRAWER_QUERY } from '../phoneLayout'
 import { LinkedSession, type Delegated } from './LinkedSession'
+import { GoneSessions, goneLineFor, useGoneSessions } from './GoneSessions'
 import { assistantLabel, type MachineRef, paneFor, type SessionRef, sessionHash, sessionInHash, useOpenInStudio, sameMachine } from './openInStudio'
 import { useMachineTools } from './machineTools'
 import { HowSessionsAppear } from './parts'
@@ -119,6 +120,7 @@ function CodeScreen() {
     return () => window.removeEventListener('hashchange', read)
   }, [])
   const sessions = useMemo(() => data?.sessions ?? [], [data])
+  const gone = useGoneSessions(data)
   const linked = link ? sessions.find(s => s.id === link.session && (!link.machine || s.machineId === link.machine)) : undefined
   const closeLink = useCallback(() => {
     setLink(null)
@@ -241,6 +243,7 @@ function CodeScreen() {
             <HowSessionsAppear compact />
           </Popover>
         </PageHeadActions>
+        {!inPane && !(starting && !link) && <GoneSessions gone={gone} />}
         {starting && !link && <StartingSession starting={starting} />}
         {inPane && link && shownAt && (
           <CodeSession
@@ -269,6 +272,7 @@ function CodeScreen() {
               session={linked}
               machine={linked ? machines.find(m => m.id === linked.machineId) : undefined}
               missing={!!data && !linked && !!studio.here}
+              goneLine={link ? goneLineFor(gone, link.session) : ''}
               delegated={linked ? delegatedById.get(linked.id) : undefined}
               why={linked ? studio.why(linked) : ''}
               inChat={!!linked && inChat.has(linked.id)}

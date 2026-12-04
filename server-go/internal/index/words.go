@@ -17,6 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
+	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
@@ -33,8 +34,8 @@ import (
 // documents phase filled). The rows, and the table's definition, are
 // those enrich.py writes.
 
-// excludeDirs are enrich.py's EXCLUDE_DIRS: no words are read from a
-// folder with one of these names in its path.
+// excludeDirs are enrich.py's EXCLUDE_DIRS: with no WordsOptions.Skip, no
+// words are read from a folder with one of these names in its path.
 var excludeDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, "dist": true, "build": true,
 	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true,
@@ -50,6 +51,9 @@ type WordsOptions struct {
 	NoDocuments bool
 	// Soffice set: the formats LibreOffice reads are read from the cache.
 	Soffice bool
+	// Download reads text files that are online only (package dataless),
+	// which downloads them; off, they index by name.
+	Download bool
 	// VisionModel set: an empty image entry is a failed caption, not text.
 	VisionModel bool
 	// ImagesUseful: OCR or captions can read an image (enrich.py's
@@ -57,6 +61,9 @@ type WordsOptions struct {
 	ImagesUseful bool
 	// Extractors are contributed extractors' suffixes, read from the cache.
 	Extractors []string
+	// Skip: no words are read from a folder with one of these names in its
+	// path; the index's skip file. Nil is excludeDirs.
+	Skip map[string]bool
 	// Previous is the live index a sync's tree at Index replaces: each
 	// folder's rows whose file and text are unchanged are kept from there.
 	Previous string
@@ -72,6 +79,10 @@ type WordsOptions struct {
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
 	Warn func(string)
+	// Unread gets each text file that could not be read, its path below
+	// KBRoot (slash separated) and why (extract.ReasonFor). It is called
+	// from several goroutines.
+	Unread func(extract.Unread)
 }
 
 // WordsResult is what the step wrote.
@@ -151,6 +162,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		walkRoot = filepath.Join(o.Index, o.Subdir)
 	}
 	fileLevel := posixaccess.FileLevel()
+	skip := o.Skip
+	if skip == nil {
+		skip = excludeDirs
+	}
 	var dirs []wordDir
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -175,7 +190,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		}
 		wd := wordDir{db: dbfile, rel: rel}
 		src := filepath.Join(o.KBRoot, rel)
-		if st, err := os.Stat(src); err == nil && st.IsDir() && !excludedRel(rel) {
+		if st, err := os.Stat(src); err == nil && st.IsDir() && !excludedRel(rel, skip) {
 			wd.files, wd.nameOnly = listWordFiles(src, st, rel, cacheable, o, fileLevel, warn)
 		}
 		dirs = append(dirs, wd)
@@ -236,12 +251,12 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	return res, firstErr
 }
 
-func excludedRel(rel string) bool {
+func excludedRel(rel string, skip map[string]bool) bool {
 	if rel == "" {
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if excludeDirs[part] {
+		if skip[part] {
 			return true
 		}
 	}
@@ -261,6 +276,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		return nil, 0
 	}
 	nameOnly := 0
+	// Online only files are left unread: reading one downloads it.
+	online := !o.Download && dataless.Possible()
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []wordFile
 	for _, e := range entries {
@@ -290,6 +307,9 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			if err != nil || cm.Before(st.ModTime()) {
 				continue
 			}
+		}
+		if online && dataless.Is(abs, st) {
+			continue
 		}
 		if fileLevel && !posixaccess.Shared(srcSt, st) {
 			nameOnly++
@@ -404,8 +424,12 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 // there is none to read.
 func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
 	if f.text {
-		b, err := readHead(filepath.Join(o.KBRoot, rel, f.name))
+		abs := filepath.Join(o.KBRoot, rel, f.name)
+		b, err := readTextFile(abs, o.Download)
 		if err != nil {
+			if o.Unread != nil {
+				o.Unread(extract.Unread{Path: filepath.ToSlash(filepath.Join(rel, f.name)), Reason: extract.ReasonFor(abs, err)})
+			}
 			return "", false
 		}
 		return pytext.ReadText(b, extract.MaxText), true
@@ -419,6 +443,19 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		return "", false
 	}
 	return extract.IndexText(text), true
+}
+
+// readTextFile is the head of a text file. One online only, to be
+// downloaded, is fetched first (dataless.Fetch).
+func readTextFile(abs string, download bool) ([]byte, error) {
+	if download && dataless.Possible() {
+		if st, err := os.Stat(abs); err == nil && dataless.Is(abs, st) {
+			if err := dataless.Fetch(abs); err != nil {
+				return nil, fmt.Errorf("%w: %v", extract.ErrDownload, err)
+			}
+		}
+	}
+	return readHead(abs)
 }
 
 // spare runs each(i) for every i below n, on this goroutine and on as many
@@ -704,7 +741,8 @@ func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kep
 		return err
 	}
 	// The clone is this sync's alone until it is moved over db.
-	for _, q := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF"} {
+	// secure_delete: a removed file's text leaves the pages it was on.
+	for _, q := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA secure_delete=ON"} {
 		if err := exec(q); err != nil {
 			return 0, false, err
 		}

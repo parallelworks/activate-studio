@@ -185,7 +185,7 @@ func TestFixtureWalkAndPlans(t *testing.T) {
 	got := answers{}
 	for _, w := range c.Walks {
 		stages := OnePassStages(w.Q, w.Lim, []string{root}, nil, w.Refine)
-		args := append(append([]string{"-n", "2", "-d", Delim, "-a", "1", "--no-print-sql-on-err"}, stages...), root)
+		args := append(append([]string{"-n", "2", "-d", Delim, "--no-print-sql-on-err"}, stages...), root)
 		res, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: args})
 		if err != nil {
 			t.Fatal(err)

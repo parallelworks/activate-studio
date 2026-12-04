@@ -33,7 +33,9 @@ export interface PublicLibrary {
   addOnly?: boolean
   pinned: boolean
   source: boolean
-  caps: { index: boolean; fullText: boolean; vectors: boolean }
+  /** vectors is the Studio's own (gvec); extVectors, vectors in GUFI's
+   *  external databases (ext_vectors), which search by meaning reads too. */
+  caps: { index: boolean; fullText: boolean; vectors: boolean; extVectors?: boolean }
   /** The cluster a user's own library lives on. */
   site?: string | null
   /** The cluster a library in a folder on the Studio's own server is on,
@@ -88,11 +90,14 @@ export interface SettingsLibrary extends PublicLibrary {
   build?: {
     indexDir: string; managed: boolean; state: 'building' | 'ready' | 'updating' | 'failed'
     error: string | null; builtAt: string | null; files: number | null; dirs: number | null; progress: BuildProgress | null
-  }
+  } & BuildNotes
   /** A copy library: a folder in a Transfers location that Studio copies here and keeps in step. */
   copyOf?: LibraryCopyOf | null
   /** A bucket library: an ACTIVATE bucket, or an rclone remote's folder, indexed from its listing. */
   bucket?: LibraryBucket | null
+  /** Why the viewer may not remove it: one of the deployment's libraries on a
+   *  Studio with sign-in, for someone who does not administer it. */
+  removeWhy?: string
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */
@@ -255,6 +260,22 @@ export interface ReadThrough { destination: string; port: number | null; sshOpti
 export interface ReadThroughInput { destination: string; sshOptions?: string; root?: string }
 /** How far a build has got: a phase, and folders indexed so far. */
 export interface BuildProgress { phase: string; done: number; total: number; current: string | null }
+/** What the last pass over a folder here left unread, and how it reads
+ *  (libraries.BuildNotes): documents no reader could read, files a cloud
+ *  storage provider keeps online only, whether those are downloaded and
+ *  read too, and the type of the network share the folder is on. */
+export interface BuildNotes {
+  unread?: number
+  /** The first 50 files of `unread`, by path below the library's folder, with why. */
+  unreadFiles?: UnreadFile[]
+  onlineOnly?: number
+  download?: boolean
+  share?: string
+  /** The folder is in a cloud storage provider's folder, whose files can be online only. */
+  cloud?: boolean
+}
+/** A file a pass could not read, and why in a few plain words. */
+export interface UnreadFile { path: string; reason: string }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
 export interface PwSystem {
@@ -271,6 +292,8 @@ export interface UserLibrary {
   transport?: 'pw' | 'ssh'
   /** An index that was there already, connected rather than built. */
   existing?: boolean
+  /** The folder of the index the Studio built there, which Remove can delete. */
+  indexFolder?: string
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
@@ -292,6 +315,10 @@ export interface UserLibrary {
   /** Whether the index carries the Studio's text and vector tables. */
   fullText?: boolean
   vectors?: boolean
+  /** An index connected as it is whose connection test ran past its minute:
+   *  its whole index is still being counted, and until then it is searched
+   *  both ways and never taken to have no text. */
+  counting?: boolean
   /** Its level of search by meaning, for one the Studio builds; null otherwise. */
   meaning?: MeaningLevel | null
   /** How deep it is indexed, for one the Studio builds; null otherwise. */
@@ -344,6 +371,28 @@ export interface LibraryAccess {
 
 /** What GET /api/user-libraries/space says: whether a space can be made,
  *  or why not, on which cluster, and the viewer's spaces. */
+/** A cluster as the note on folders under home reads it: a cloud cluster's
+ *  home is kept when it stops and deleted when it is destroyed. */
+export interface CloudHome {
+  cluster: string
+  cloud: boolean
+  type?: string | null
+  /** Home there, and whether it is itself on shared storage (so kept). */
+  home?: string | null
+  homeShared?: boolean
+  /** Shared storage mounted there (NFS, Lustre, a bucket), with a folder of
+   *  the viewer's own on each where they can write. */
+  storage?: { path: string; fs: string; kind: string; folder: string | null }[]
+  /** A folder for My library on that storage. */
+  suggested?: string | null
+  /** Where pw code works for the viewer there by default, on that
+   *  storage: chats (with no My library there) and agents. */
+  pwcode?: { chat: string; agents: string } | null
+  error?: string
+}
+
+/** A library of the viewer's whose folder or index is gone from its system. */
+export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -374,7 +423,15 @@ export interface SpaceCheck {
   /** What search by meaning needs there: about how many megabytes the first
    *  build sends, or why there is none; neither where it is there. */
   embedMB?: number; embedWhy?: string
+  /** Of the folders in `create`, those made with sudo: the account cannot
+   *  write where they go, and has sudo there without a password. */
+  sudo?: string[]
+  /** Folders offered in place of one typed: one or two letters off. */
+  choices?: FolderChoice[]
 }
+/** A folder offered in place of the one typed, for the folder to index
+ *  (source) or the index folder. */
+export interface FolderChoice { field: 'source' | 'index'; path: string }
 /** What a folder holds, as far as was looked (`partial`: at least this). */
 export interface FolderCount { files: number; bytes: number; kinds: { name: string; files: number }[]; partial?: boolean }
 /** A folder to index on one of the viewer's systems. */
@@ -712,7 +769,10 @@ export interface IndexSettingsInfo {
   threads: number
   readers: ReadersReport
   ai: { enabled: boolean; visionModel: string }
-  location: { current: string; default: string; folder: string; canChange: boolean; saved: string }
+  location: { current: string; default: string; folder: string; canChange: boolean; saved: string
+    /** The index is under home on the cloud cluster the Studio runs on, with
+     *  the shared storage mounted there. */
+    cloudHome?: { path: string; storage: string[] } | null }
 }
 
 /** One sheet of a workbook for the grid, with the workbook's sheets
@@ -1068,6 +1128,9 @@ export const api = {
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
   rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
+  setLibraryDownload: (id: string, download: boolean) =>
+    sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),
   /** A folder or file of the current library, described from its index. */
   details: async (path: string, count = false): Promise<EntryDetails> => {
     const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`))
@@ -1081,10 +1144,18 @@ export const api = {
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
   warmUserLibraries: () => postJson<{ hosts: number }>('/api/user-libraries/warm', {}),
-  removeUserLibrary: async (id: string) => {
-    const r = await fetch(`/api/user-libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
-    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status}`)
+  /** Takes a library off the list; with deleteIndex, deletes the index the
+   *  Studio built there first, and says what became of its folder. */
+  removeUserLibrary: async (id: string, deleteIndex = false): Promise<{ index?: 'deleted' | 'kept' | 'gone' }> => {
+    const r = await fetch(`/api/user-libraries/${encodeURIComponent(id)}${deleteIndex ? '?index=1' : ''}`, { method: 'DELETE' })
+    const body = (await r.json().catch(() => ({}))) as { error?: string; index?: 'deleted' | 'kept' | 'gone' }
+    if (!r.ok) throw new Error(body.error ?? `${r.status}`)
+    return body
   },
+  /** Whether a cluster (the Studio's own where none is named) is a cloud
+   *  cluster, where home is deleted with it, and the storage that outlives it. */
+  cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
+  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */
@@ -1196,7 +1267,9 @@ export interface VersionCheck {
   requiresRelaunch: boolean
 }
 /** One pull request's change: its title, and its description as markdown. */
-export interface ChangeEntry { title: string; pr: number | null; body: string }
+/** `pr` is the first of `prs`, every pull request the entry's heading names
+ *  (servers before lists send `pr` alone). */
+export interface ChangeEntry { title: string; pr: number | null; prs?: number[]; body: string }
 /** A release an update brings, with its notes as entries. */
 export interface UpdateRelease { version: string; publishedAt: string | null; url: string | null; entries: ChangeEntry[] }
 /** relaunch: a release that replaces the whole app is in place; the app has to reopen. */
@@ -1366,7 +1439,7 @@ export interface Job {
 
 export interface IndexJob {
   id: number
-  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move'
+  kind?: 'build' | 'folder' | 'sweep' | 'delete' | 'move' | 'extdb'
   dir: string
   label?: string
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'
@@ -1380,6 +1453,9 @@ export interface IndexJob {
   searchableAt?: string | null
   warnings?: string[]
   warningCount?: number
+  /** Files no reader could read; `unread` names the first 50, with why. Absent from an older server. */
+  unreadCount?: number
+  unread?: UnreadFile[]
   progress?: { phase: string; done: number; total: number; current: string | null; failed: string[] }
 }
 

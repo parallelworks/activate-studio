@@ -586,7 +586,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			if turn.Content != "" {
 				content = sp(turn.Content)
 			}
-			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls})
+			push(llm.Message{Role: "assistant", Content: content, ToolCalls: calls, Thinking: turn.Thinking})
 			base := len(*st.finalParts)
 			*st.finalParts = append(*st.finalParts, iterParts...)
 			parts := (*st.finalParts)[base:]
@@ -749,9 +749,22 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					}
 					st.citedMu.Unlock()
 				}
+				parts[i].Listing = o.Listing
+				parts[i].Hits = o.Hits
+				// The listing and the hits, like the commands, are the asker's
+				// to see (conversations.WithOwnCommands).
+				if (o.Listing != nil || o.Hits != nil) && st.viewer != nil {
+					parts[i].GufiViewer = st.viewer.ID
+				}
 				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)
+				}
+				if o.Listing != nil {
+					_ = ev.SetValue("listing", o.Listing)
+				}
+				if o.Hits != nil {
+					_ = ev.SetValue("hits", o.Hits)
 				}
 				res.event("tool", ev)
 				result := o.Result

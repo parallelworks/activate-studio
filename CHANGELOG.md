@@ -2,6 +2,112 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.224 (2026-12-04)
+
+### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)
+
+The note that some documents could not be read now opens in one click to each document by its path in the library, with why: password protected, could not be downloaded from the provider, a format the Studio cannot read, too large, timed out, no text found, or the reader's own message. The first 50 are named and the index log keeps a line for every file. The count now includes only files nothing read. On a library in a cloud storage folder the download switch is always there, so Stop downloading can be undone after every file has been downloaded, and a file kept online only is copied to a temporary folder before it is read, so a failed download is named as one.
+
+### Edits to a library's skip-dirs.txt are kept and followed (#1107)
+
+A library's skip-dirs.txt is written once, as a copy of the main folder's, and builds and syncs no longer overwrite it. The scan before a build, the sync scan, the names count, gufi_dir2index, the documents pass and the text pass all read the same file, so a folder it leaves out stays out and a folder taken off it gets its text. CUSTOMIZATION.md describes the file.
+
+## v1.223 (2026-12-04)
+
+### Make a folder that is not there when a library is added (#1111)
+
+When the folder typed in Add a library does not exist and the account can make it, the card says in one line that it is made, closed to other accounts, when you confirm, and the button reads Make the folder and index. Where the account cannot write in the folder above but has passwordless sudo, and no other account could change the folders above, the Studio makes the folder with sudo, owned by the person and closed to others, and says so before it does. Without sudo the card says in one line that the folder cannot be made and why. When the first missing part is one or two letters off a folder that exists, the card asks whether that folder was meant and offers it in one click. On a cloud cluster, a folder under home or on the cluster's own disks gets a line saying it is deleted when the cluster is destroyed, with the person's folder on attached storage offered in one click.
+
+### No warning about a folder above that others could change (#1112)
+
+Add a library no longer warns that other accounts could move a folder above the one chosen, or advises a folder under home, which on a cloud cluster is deleted with the cluster. The Library still stops writing when the folder is replaced, and where the Studio's write helper cannot run the folder is read only, said in one line. A folder whose only issue is a folder above it can be My library. Libraries saved by earlier versions drop the old sentence when they are next read. On a cloud cluster with attached storage, the refusal for home names the person's folder on that storage.
+
+## v1.222 (2026-12-04)
+
+### Say when a pw code session, folder or library is gone, and keep pw code's folders on attached storage (#1106)
+
+Destroying a cloud cluster deletes home there, with pw code's session store and the folders under home. The Studio now says in one line when a pw code session, its folder or a library's folder or index is gone, naming it and the machine, and on a cloud cluster that home there is deleted when the cluster is destroyed. A chat whose session is gone shows its own thread, and its next message starts a new session with the earlier messages. The Code page names sessions the Studio opened that the cluster no longer lists, and library cards say "Folder gone" or "Index gone" with what to do. On a cloud cluster with attached storage, pw code's chat and agent folders default to a private per-person folder there, and the pw code note and Add a library say which folder is used and why.
+
+### New libraries show at once, network shares, and cloud storage folders (#1104)
+
+A library added from the Library page shows in Settings and Feature previews without a restart. A library card shows the build's phase with its counts and how many documents could not be read. On a network share the text pass copies each document to a local file first with large sequential reads, which makes extraction several times faster over a slow link. On macOS the folders in Cloud Storage (OneDrive, Google Drive, Dropbox, Box and others) are offered as libraries, and files kept online only are indexed by name until Download and read them is chosen.
+
+## v1.221 (2026-12-03)
+
+### Add a library on a GUFI server whose login runs only gufi_query (#1103)
+
+On a host whose login runs only gufi_query, the folder typed in Add a library is checked as an existing index with gufi_query and offered with Connect in one step, where before the form ran its build check and said the ssh connection failed. Folder browsing in the main form and in Connect an existing index lists an index tree's folders with gufi_query. A typed path is kept by Enter or by leaving the box, and a path with `~` or a folder that is not the top of an index gets one plain line. The host is marked once per host and key, and the mark survives a restart, so the refused first session happens once. The Search page offers search by meaning for an index whose vectors are in GUFI's `ext_vectors`. A test drives the whole flow against a login that refuses anything but gufi_query.
+
+### Everyone who signs in changes the main library (#1102)
+
+On a Studio with sign-in, everyone who signs in can add, edit, replace, rename, move, label and delete in the main library, in the Library and through the assistant's write tools; visitors change nothing. Settings, Indexing, Who may change files (`MAIN_LIBRARY_EDITORS`) limits it to adding, or to administrators. Each change writes an app log line with the account, the action and the path, and History lists who changed what. `write_kb_file` now makes a new file where the main library takes new files only.
+
+### Remove any library, with or without its index, and a note on home folders on cloud clusters (#1101)
+
+Every kind of library can be taken off the list, and Remove never deletes the folder that was indexed. Where the Studio built the index, Remove and delete index deletes that too, after naming the folder. People who are not administrators remove their own libraries. Home on a cloud cluster is kept across stop and start but deleted when the cluster is destroyed, so library cards, the My library form, the pw code folders, Settings and the workflow's run log say so where it applies, and suggest attached storage where there is any.
+
+### A code editor for text files (#1100)
+
+Edit opens a CodeMirror editor with line numbers, highlighting for common file kinds, find and replace, undo and redo, bracket matching and a Wrap switch, in light and dark and on phones and tablets. Saving, the check for someone else's change, Save mine as a copy and the unsaved-changes guard work as before. The editor loads when a file is first edited.
+
+### Other (#1094, #1095, #1096)
+
+docs/RELEASING.md describes landing changes and both release channels, with `deploy/release_stable.sh`. What's new reads a heading that lists several pull requests as one entry. The README is a short overview.
+
+## v1.220 (2026-12-03)
+
+### Libraries converted before v1.219 are written in GUFI's format alone at start (#1090)
+
+A folder library or the main library converted under v1.217 or v1.218 kept the Studio's own tables in its `db.db` files beside its shards, so search read its text twice until its next changing update or Write now. About 30 seconds after the Studio starts, each such library is written once more, as Write now writes it, with the feature preview on or off. The shards are read back with `gufi_query` before anything is dropped; if that falls short, both formats stay, the record says why, and it is tried again at the next start.
+
+### A large index on another system keeps its text while it is counted (#1091)
+
+A large index connected over ssh or pw ssh whose count took over a minute was searched by names only. When a whole walk runs past its minute, a ten-second walk of the top levels finds where the text and vectors are, and the index is searched by words and meaning at once. The full count goes on in the background after the library is added and after each Refresh, with no minute's limit, and resumes after a restart. Settings, Libraries shows "Being counted" until it finishes.
+
+### index-extract writes GUFI's common external database format by default (#1092)
+
+`files`, `spread` and `shards` default to `--prefix ext`, so a site administrator running the release's extractor on a GUFI index gets GUFI's format; `--prefix studio` still writes the older format and any other prefix is refused. Bucket libraries pass their format explicitly, so an unconverted one is unchanged. Without `--extra-info`, the file system id on a shared file system (NFS, Lustre, GPFS, BeeGFS, CephFS, SMB) is what is mounted, the same on every node of a job array. docs/EXTRACTION.md shows runs on one machine, in a shell loop, and as Slurm, PBS, LSF or Flux arrays.
+
+### Other (#660, #1056, #1088, #1089)
+
+docs/EXTRACTION.md says vectors are written through `gufi_sqlite3` and its examples use GUFI's format. excelize 2.11.1 and echo 4.16.3.
+
+## v1.219 (2026-12-03)
+
+### Indexes in GUFI's format alone are read from their external databases alone (#1085)
+
+A connected index, or a library on another system, whose text or vectors are only in GUFI's external databases is now read from those alone. When the Studio checks an index (on connecting, the connection test and Refresh) it counts the folders that hold its own `words` and `gvec` tables, and it sends no statements for tables an index does not have, so a tree built with GUFI's own tools needs no empty tables. On a tree that mixes both, GUFI 0.8.1 runs the statements for the Studio's tables through `--internal-copy`, which skips folders without them. The Query page's text condition reads the external databases too.
+
+### A library converted on this computer keeps its text and vectors in GUFI's external databases alone (#1086)
+
+With the GUFI common external database schema feature preview on, converting a library on this computer (Write now, its next index update, or a new library's first build) drops `words` from each `db.db` once the shards are written and read back, and `gchunks`, `gvec` and `gvecmodel` where the vectors moved, so search reads each file's text once. If the read-back falls short nothing is dropped and Feature previews says why. A converted library stays converted with the preview off.
+
+### Anthropic API endpoints (#1065)
+
+Settings, Accounts and the setup wizard have an Anthropic Messages API switch, on for Anthropic's own base URL and its new preset. Requests go to `/messages` with the key in `x-api-key`, with prompt cache breakpoints, and thinking blocks are kept through tool loops. An option a model refuses is retried without it and remembered for that endpoint and key.
+
+### Meaning on whole files, and smaller vector tables and embed cache (#1071)
+
+A sixth index depth, Meaning on whole files, embeds every passage of every file with text. Vector tables are sized to their folders and the embed cache moves to a smaller layout once, when opened. An existing library gets its space back when a folder is embedded again or the library is rebuilt.
+
+### Faster syncs, embedding and search (#1072, #1073, #1074, #1075, #1076, #1079, #1080)
+
+A sync indexes changed folders alone, scans folders in parallel, catches overwrites that keep their mtime, rewrites only the words of the files that changed, clones its previous index, overlaps its phases and updates vectors in place. Embedding takes less CPU and memory, and folders without text keep no empty tables. A search walks GUFI's index with less work per folder, GUFI starts sooner on macOS, and labels are read only from the folders a search or a file needs.
+
+### Fixes (#1064, #1066, #1070, #1084)
+
+Turning every sidebar page on during setup no longer turns Workflows and Code off, and a chat's folder listings and searches show the folders and files they found, to the person who asked. A short name term matches inside words, and a word with an apostrophe finds text matches. Indexing works in folders named with # or ?, a PDF that crashed the build is read, and `semantic-map --index` takes a relative path. The Mac app opened from its disk image offers to install itself.
+
+### Other (#1067, #1068, #1083)
+
+`indexer/reindex.sh` runs the Go server's text and embedding steps. Flaky tests are fixed.
+
+## v1.218 (2026-12-02)
+
+### GUFI preview writes libraries built on another system (#1063)
+
+With Settings, Feature previews, GUFI common external database schema on, a library the Studio builds on a cluster or host over `pw ssh` or `ssh` is written in GUFI's format at its next build. Its text, and its vectors unless `EXTDB_VECTORS=0`, go into the external databases beside each `db.db`, and the Studio's own `words`, `gchunks`, `gvec` and `gvecmodel` tables are dropped, so the text is kept in one place. Feature previews lists these libraries with their host's name, and Write now converts one in place on that system from what its index already holds, over the viewer's own session. Where the system's GUFI cannot read the format (no `--external-copy`, fts5 or sqlite-vec), the build keeps the Studio's format and says why. Search, the query builder, passage previews and the meaning map read a converted library from its external databases.
+
 ## v1.217 (2026-12-02)
 
 ### GUFI preview writes vectors by default (#1061)
