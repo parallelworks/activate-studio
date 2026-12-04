@@ -108,7 +108,7 @@ adding another is a small adapter.
 runs the harness over this set with five models; its output is
 `bench/results.md` and `bench/results.json`:
 
-| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | MRR | nDCG@10 | K default |
+| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | MRR | nDCG | K default |
 |---|---|---|---|---|---|---|---|---|
 | all-MiniLM-L6-v2 | 384 | 62.5% | 87.5% | 87.5% | 97.5% | 0.847 | 0.850 | 10 |
 | bge-small-en-v1.5 | 384 | 65.0% | 85.0% | 97.5% | 100% | 0.860 | 0.875 | 5 |
