@@ -60,6 +60,29 @@ export function underCloudHome(c: CloudHome | null | undefined, path: string | n
 export const cloudHomeFate = (cluster: string) =>
   `${cluster} is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.`
 
+/** What happens on a cloud cluster to a folder there, as written, that is
+ *  not on storage that outlives the cluster, in one sentence: home's fate,
+ *  or the cluster's own disks'. '' where it outlives the cluster, or the
+ *  cluster is not a cloud cluster. */
+export function clusterDiskFate(c: CloudHome | null | undefined, path: string | null | undefined): string {
+  const p = path?.trim() ?? ''
+  if (!c?.cloud || !p) return ''
+  if (underCloudHome(c, p)) return cloudHomeFate(c.cluster)
+  if (!p.startsWith('/')) return ''
+  const home = (c.home ?? '').replace(/\/+$/, '')
+  if (home && (p === home || p.startsWith(`${home}/`))) return ''
+  const under = (dir: string) => { const d = dir.replace(/\/+$/, ''); return !d || p === d || p.startsWith(`${d}/`) }
+  if ((c.storage ?? []).some(s => under(s.path))) return ''
+  return `${c.cluster} is a cloud cluster: ${p} is on its own disks, which are deleted when the cluster is destroyed.`
+}
+
+/** A folder of the viewer's own on storage that outlives a cloud cluster,
+ *  for a folder named `name` there; '' where there is none. */
+export function storageFolderFor(c: CloudHome | null | undefined, name: string): string {
+  const s = (c?.storage ?? []).find(x => x.folder)
+  return s?.folder && name ? `${s.folder.replace(/\/+$/, '')}/${name}` : ''
+}
+
 /** The storage that outlives the cluster, to suggest; '' where there is none. */
 export function attachedStorage(c: CloudHome | null | undefined): string {
   const s = c?.storage ?? []

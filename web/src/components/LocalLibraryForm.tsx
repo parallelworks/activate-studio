@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Button, Callout, Input } from '@parallelworks/ui'
-import { api, type IndexDepth, type SettingsLibrary } from '../api'
+import { api, type FolderChoice, type IndexDepth, type SettingsLibrary } from '../api'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
-import { CreateConfirm, postJson, StepList, type CheckStep } from './LibraryFormParts'
+import { CreateConfirm, makeLabel, postJson, StepList, type CheckStep } from './LibraryFormParts'
 import { FolderBrowser } from './PrimaryFolder'
 
 const EMPTY = { indexRoot: '', sourceRoot: '', label: '', id: '' }
 
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[] }
+interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
 
 /** A folder offered as a library (GET /api/libraries/suggestions). */
 export interface FolderSuggestion {
@@ -203,6 +203,18 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         </div>
       )}
       {build && check && <StepList steps={check.steps} label="Check before the build" />}
+      {build && check && (check.choices ?? []).length > 0 && (
+        <div className="lib-check-picks" role="group" aria-label="Other folders">
+          {check.choices!.map(c => (
+            <span key={c.field + c.path}>Did you mean <Button variant="outline" size="xs" className="code-mono" disabled={busy !== null}
+              onClick={() => {
+                const next = { ...form, [c.field === 'index' ? 'indexRoot' : 'sourceRoot']: c.path }
+                setForm(next)
+                void runCheck({ sourceRoot: next.sourceRoot.trim(), indexRoot: next.indexRoot.trim() || undefined, label: next.label.trim() || undefined, id: next.id.trim() || undefined })
+              }}>{c.path}</Button>?</span>
+          ))}
+        </div>
+      )}
       {error && <Callout tone="error" live>{error}</Callout>}
       <div className="query-actions">
         {build ? (
@@ -210,7 +222,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
             <Button variant="secondary" loading={busy === 'check'} disabled={!form.sourceRoot.trim() || busy !== null} onClick={() => void runCheck()}>Check</Button>
             <Button variant="primary" loading={busy === 'add'} disabled={!passed || busy !== null}
               onClick={() => (check?.create.length ? setConfirming(true) : void startBuild())}>
-              Build the index
+              {makeLabel(passed ? check?.create ?? [] : [], check?.sudo, 'Build the index')}
             </Button>
             {check && !passed && !busy && <span className="muted">{check.ok ? 'Fields changed: check again to build.' : 'Fix the failing step and check again.'}</span>}
           </>
@@ -221,7 +233,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         )}
       </div>
       {build && (
-        <CreateConfirm paths={check?.create ?? []} where="on this computer" open={confirming} onClose={() => setConfirming(false)}
+        <CreateConfirm paths={check?.create ?? []} sudo={check?.sudo} where="on this computer" open={confirming} onClose={() => setConfirming(false)}
           onConfirm={async () => { setConfirming(false); await startBuild() }} />
       )}
     </div>

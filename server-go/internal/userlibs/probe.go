@@ -64,6 +64,10 @@ type probe struct {
 	// The check before a build.
 	IndexDir *string
 	Create   []string
+	// Sudo are the folders in Create made with sudo (makefolder.go), and
+	// Choices those offered in place of one typed.
+	Sudo     []string
+	Choices  []choice
 	Model    *string
 	Platform *string
 	// What search by meaning needs there: about how many megabytes the
@@ -110,7 +114,7 @@ func (p *probe) buildJSON() *jsonv.Object {
 		create = append(create, c)
 	}
 	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create)
+		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create, "sudo", strsJSON(p.Sudo), "choices", choicesJSON(p.Choices))
 }
 
 func (p *probe) firstFailed() *step {

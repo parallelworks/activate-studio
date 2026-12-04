@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetCloudHomes, underCloudHome } from '../src/cloudHome'
+import { clusterDiskFate, forgetCloudHomes, storageFolderFor, underCloudHome } from '../src/cloudHome'
+import { makeLabel } from '../src/components/LibraryFormParts'
 import { PwCodeHomeNote } from '../src/components/PwCodeHomeNote'
 import { PWCodeGoneNotice } from '../src/components/PWCodeEngine'
 import { GoneSessions, goneLineFor, useGoneSessions } from '../src/code/GoneSessions'
@@ -18,6 +19,24 @@ describe('home on a cloud cluster', () => {
     expect(underCloudHome(c, '/shared/ada/studio')).toBe(false)
     expect(underCloudHome({ ...c, homeShared: true }, '~/studio')).toBe(false)
     expect(underCloudHome({ ...c, cloud: false }, '~/studio')).toBe(false)
+  })
+
+  it('says what becomes of a folder on a cloud cluster\'s own disks, and offers one on its storage', () => {
+    const c = { cluster: 'c1', cloud: true, home: '/home/ada', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }] }
+    expect(clusterDiskFate(c, '~/studio')).toBe('c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.')
+    expect(clusterDiskFate(c, '/sharde/ada/studio')).toBe('c1 is a cloud cluster: /sharde/ada/studio is on its own disks, which are deleted when the cluster is destroyed.')
+    expect(clusterDiskFate(c, '/shared/ada/studio')).toBe('')
+    expect(clusterDiskFate(c, '/sharedx/a')).not.toBe('')
+    expect(clusterDiskFate({ ...c, homeShared: true }, '~/studio')).toBe('')
+    expect(clusterDiskFate({ ...c, cloud: false }, '/scratch/x')).toBe('')
+    expect(storageFolderFor(c, 'papers')).toBe('/shared/ada/papers')
+    expect(storageFolderFor({ ...c, storage: [] }, 'papers')).toBe('')
+  })
+
+  it('names what the button makes', () => {
+    expect(makeLabel([], [], 'Index')).toBe('Index')
+    expect(makeLabel(['/a'], [], 'Index')).toBe('Make the folder and index')
+    expect(makeLabel(['/a', '/b'], ['/b'], 'Build the index')).toBe('Make the folders with sudo and build the index')
   })
 
   it('pw code\'s folders on the Studio\'s own cluster are noted, asked of the Studio\'s cluster', async () => {

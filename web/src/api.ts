@@ -412,7 +412,15 @@ export interface SpaceCheck {
   /** What search by meaning needs there: about how many megabytes the first
    *  build sends, or why there is none; neither where it is there. */
   embedMB?: number; embedWhy?: string
+  /** Of the folders in `create`, those made with sudo: the account cannot
+   *  write where they go, and has sudo there without a password. */
+  sudo?: string[]
+  /** Folders offered in place of one typed: one or two letters off. */
+  choices?: FolderChoice[]
 }
+/** A folder offered in place of the one typed, for the folder to index
+ *  (source) or the index folder. */
+export interface FolderChoice { field: 'source' | 'index'; path: string }
 /** What a folder holds, as far as was looked (`partial`: at least this). */
 export interface FolderCount { files: number; bytes: number; kinds: { name: string; files: number }[]; partial?: boolean }
 /** A folder to index on one of the viewer's systems. */
