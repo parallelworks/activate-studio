@@ -251,10 +251,14 @@ func (b *builds) extWriting(id string) bool {
 }
 
 func (b *builds) extRun(id string) {
+	counted := b.begin()
+	if counted {
+		defer b.runs.Done()
+	}
 	w := &b.ext
 	w.mu.Lock()
 	delete(w.timers, id)
-	if w.running[id] || b.stopping.Load() {
+	if w.running[id] || !counted {
 		w.mu.Unlock()
 		return
 	}

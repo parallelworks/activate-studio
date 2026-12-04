@@ -39,6 +39,8 @@ pnpm test
 
 That builds the server and runs its suite (Node's test runner) and the web suite (Vitest). CI runs the same on Linux and macOS for every pull request. A change that alters behavior comes with a test that fails without it.
 
+The Go server's tests run with `go test ./...` in `server-go/`. Those that need GUFI look for it in `/opt/gufi/bin` (most also read `STUDIO_GUFI_BIN`) and skip without it; CI's `go` job runs them against GUFI 0.8.1 as the Linux app carries it, which its `gufi` job builds with `deploy/linux/build_gufi.sh` (`GUFI_LEMBED=0`).
+
 Server tests cannot reach the network: `server/test/setup.mjs`, loaded before each test file, makes any `fetch` to a non-loopback host fail. A test that needs a platform or GitHub answer replaces `globalThis.fetch` with a stub.
 
 ## Pull requests
