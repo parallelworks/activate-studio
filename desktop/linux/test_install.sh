@@ -19,6 +19,8 @@
 #     the window follows; the window closes by itself;
 #   - launch and hold: a second launch only brings the first forward; the stop
 #     command ends it; killed outright, nothing it started stays running;
+#   - launch from a terminal, as an interactive bash's foreground job: the
+#     window comes up;
 #   - packages: a second user runs another copy at the same time.
 # Then uninstall (--uninstall for the tarball, apt or dnf for packages) and
 # check that nothing is left in the home folder or the system but the user's
@@ -277,6 +279,27 @@ fi
 wait "$LAUNCHED" 2>/dev/null
 as tester "$BIN" --stop >/dev/null 2>&1
 wait_gone tester || true
+
+section "Started from a terminal: an interactive bash in a pseudo-terminal runs the command"
+# The window then owns a terminal, as when a person types the command, and
+# nothing the server's run script starts may take that terminal (#1099).
+# Python's pty module makes the terminal; script(1) is not in every image.
+mkdir -p "$T/term1" && chmod 777 "$T/term1"
+as tester env DISPLAY=:99 NO_AT_BRIDGE=1 "${SANDBOX[@]}" SHELL=/bin/bash \
+  STUDIO_SHELL_TEST=1 STUDIO_SHELL_TEST_PLAN=hold STUDIO_SHELL_TEST_DIR="$T/term1" \
+  dbus-run-session -- "$(py_of "$TREE")" -I -c 'import pty, sys; pty.spawn(["/bin/bash", "-ic", sys.argv[1] + "; true"])' "$BIN" \
+  </dev/null >"$OUT/term1.log" 2>&1 &
+LAUNCHED=$!
+if wait_for 300 test -s "$T/term1/ready"; then
+  ok "the window started from a terminal is up and has drawn"
+else
+  bad "the window started from a terminal did not come up; its server's processes and log:"
+  ps -u tester -o pid=,pgid=,sid=,stat=,args= | grep -E 'studio-run|studio-server|bash -i' | grep -v grep | sed 's/^/        /'
+  tail -n 6 "$H/.local/share/activate-studio-data/logs/studio.log" 2>/dev/null | sed 's/^/        /'
+fi
+as tester "$BIN" --stop >/dev/null 2>&1
+wait "$LAUNCHED" 2>/dev/null
+wait_gone tester && ok "and --stop ended it and everything it started" || { bad "left running after --stop:"; leftovers tester | sed 's/^/        /'; }
 
 if [ "$KIND" = tarball ]; then
   section "After an update that changed the window's program"

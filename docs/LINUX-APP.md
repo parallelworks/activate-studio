@@ -72,6 +72,8 @@ The `.deb` carries the WebKitGTK 4.1 window shell and depends on `libwebkit2gtk-
 
 `STUDIO_NO_BROWSER=1` starts the background server and opens nothing. In the browser mode the server keeps running after the browser closes, until `--stop`.
 
+In v1.221 and earlier, `activate-studio` typed in a terminal could leave the window waiting for the server and then, after 90 seconds, show "The Studio's server stopped (exit status -1)", with **Try Again** failing the same way: the login shell the server reads its `PATH` from took the terminal, and that stopped the server's processes. Start those versions from the applications menu or with `setsid -f activate-studio`. A launch that already hangs needs `pkill -KILL -f studio-run.sh; pkill -KILL -f activate-studio-wk4` before the next. The server now runs in a session of its own with no terminal, as it does when the window is opened from the menu, and the login shell does too.
+
 Settings are read from `studio.env` in the data folder (`~/.local/share/activate-studio-data`, or `STUDIO_DATA_DIR`) before every start: `PORT`, `KB_ROOT`, and the others the Studio's Settings pages write. Logs are in `logs/studio.log` there. Without `PORT` the window uses the port it used last, or 4180, or a free one.
 
 ## Updates
