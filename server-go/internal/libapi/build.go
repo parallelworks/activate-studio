@@ -817,6 +817,7 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previ
 		}
 		b.s.Reg.UpdateBuild(d.ID, func(lb *libraries.LocalBuild) {
 			lb.Unread, lb.UnreadFiles, lb.OnlineOnly, lb.Share = int64(r.Failed), files, int64(r.OnlineOnly), share
+			lb.NotIndexed = int64(r.NotIndexed)
 		})
 	}
 	if index.MeaningArgs(s.Meaning, s.MeaningSpeed) != nil && b.s.meaningModel() {

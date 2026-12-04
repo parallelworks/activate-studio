@@ -11,7 +11,7 @@ vi.mock('../src/api', () => ({ api }))
 const reloadAppConfig = vi.hoisted(() => vi.fn())
 vi.mock('../src/config', () => ({ reloadAppConfig }))
 
-import { reloadWhenLibrariesBuilt, resetLibraryWatchForTests } from '../src/libraryWatch'
+import { LIBRARIES_CHANGED_EVENT, reloadWhenLibrariesBuilt, resetLibraryWatchForTests } from '../src/libraryWatch'
 
 api.userLibraries.mockImplementation(async () => ({ libraries: state.user }))
 api.libraries.mockImplementation(async () => ({ libraries: state.here }))
@@ -38,6 +38,41 @@ describe('after a library is added', () => {
     expect(reloadAppConfig).not.toHaveBeenCalled()
     state.here = [{ id: 'docs', build: { state: 'ready' }, caps: { index: true } }]
     await vi.waitFor(() => expect(reloadAppConfig).toHaveBeenCalled())
+  })
+
+  it('tells every list of libraries, and the views that read an index, when a build finishes', async () => {
+    // The Library's tree leaves a library out of All libraries until its
+    // first build has made its index; the set of libraries is the same
+    // before and after, so it reads its tree again on these.
+    const changed = vi.fn(), kb = vi.fn()
+    window.addEventListener(LIBRARIES_CHANGED_EVENT, changed)
+    window.addEventListener('ade-kb-changed', kb)
+    try {
+      state.here = [{ id: 'share', build: { state: 'building' }, caps: { index: false } }]
+      reloadWhenLibrariesBuilt({ everyMs: 10 })
+      expect(changed).toHaveBeenCalledTimes(1) // added
+      await new Promise(r => setTimeout(r, 40))
+      expect(kb).not.toHaveBeenCalled()
+      state.here = [{ id: 'share', build: { state: 'ready' }, caps: { index: true } }]
+      await vi.waitFor(() => expect(kb).toHaveBeenCalled())
+      expect(changed.mock.calls.length).toBeGreaterThan(1)
+    } finally {
+      window.removeEventListener(LIBRARIES_CHANGED_EVENT, changed)
+      window.removeEventListener('ade-kb-changed', kb)
+    }
+  })
+
+  it('tells them too when the build ended before the first look', async () => {
+    const kb = vi.fn()
+    window.addEventListener('ade-kb-changed', kb)
+    try {
+      state.here = [{ id: 'small', build: { state: 'ready' }, caps: { index: true } }]
+      reloadWhenLibrariesBuilt({ everyMs: 10 })
+      await vi.waitFor(() => expect(kb).toHaveBeenCalledTimes(1))
+      expect(reloadAppConfig).toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('ade-kb-changed', kb)
+    }
   })
 
   it('runs one watch at a time', async () => {

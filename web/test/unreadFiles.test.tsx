@@ -23,6 +23,12 @@ describe('the files a build of the main folder could not read', () => {
     expect(screen.queryByText('Some files could not be read')).toBeNull()
   })
 
+  it('a build that read documents but put none of their text in the index says so', () => {
+    render(<IndexBuildProgress error="" job={done({ unreadCount: 0, notIndexed: 1 })} />)
+    expect(screen.getByText('Some text is not in the index')).toBeInTheDocument()
+    expect(screen.getByText('1 document was read, but its text is not in the index; the index log says why.')).toBeInTheDocument()
+  })
+
   it('from an older server, are counted from its warnings', () => {
     render(<IndexBuildProgress error="" job={done({ warningCount: 3 })} />)
     expect(screen.getByText('3 files could not be read; the index log names them.')).toBeInTheDocument()

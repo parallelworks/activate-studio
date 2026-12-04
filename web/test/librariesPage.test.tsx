@@ -935,6 +935,16 @@ describe('Settings, Indexing, Libraries', () => {
     expect(row.textContent).toContain('And 3 more; the index log names them.')
   })
 
+  it('says in one line when documents were read but their text is not in the index', async () => {
+    // A share read file by file, whose folders the index then left out:
+    // Ready, yet nothing it read would be found by its words.
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null, share: 'smbfs' }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 1, unreadFiles: [{ path: 'Budgets/q4.xlsx', reason: 'no permission to open it' }], notIndexed: 3 } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents were read, but their text is not in the index; the index log says why.')
+    expect(within(row).getByText('1 document could not be read')).toBeInTheDocument()
+  })
+
   it('a built library rebuilds from its row', async () => {
     const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
     await renderPage(s)

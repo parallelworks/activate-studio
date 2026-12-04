@@ -853,11 +853,33 @@ func (c *jobCtx) text(o textScope) error {
 	if err != nil {
 		return fmt.Errorf("text: %w", err)
 	}
+	c.notIndexed(res.Missing, res.Absent)
 	if res.NameOnly > 0 {
 		c.log(fmt.Sprintf("text: %s files indexed by name only: their permissions are narrower than their folder's, and anyone who can enter a folder can read its index (%s)", enUS(res.NameOnly), posixaccess.Env))
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// notIndexed records documents that were read but whose text is not in
+// the index: each named in the log with why, and counted on the job and
+// the documents pass's DocumentsRead, for the card's one line.
+func (c *jobCtx) notIndexed(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	for _, u := range list {
+		c.log("text: not in the index: " + u.Path + ": " + u.Reason)
+	}
+	if count > len(list) {
+		c.log(fmt.Sprintf("text: and %s more documents read are not in the index", enUS(count-len(list))))
+	}
+	c.with(func(j *IndexJob) {
+		j.NotIndexed += count
+		if c.read != nil {
+			c.read.NotIndexed += count
+		}
+	})
 }
 
 // startClones starts the text phase's clones of previous, the live index

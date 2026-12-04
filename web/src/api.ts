@@ -268,6 +268,8 @@ export interface BuildNotes {
   unread?: number
   /** The first 50 files of `unread`, by path below the library's folder, with why. */
   unreadFiles?: UnreadFile[]
+  /** Documents that were read but whose text is not in the index; the index log names them. */
+  notIndexed?: number
   onlineOnly?: number
   download?: boolean
   share?: string
@@ -1456,6 +1458,8 @@ export interface IndexJob {
   /** Files no reader could read; `unread` names the first 50, with why. Absent from an older server. */
   unreadCount?: number
   unread?: UnreadFile[]
+  /** Documents that were read but whose text is not in the index. */
+  notIndexed?: number
   progress?: { phase: string; done: number; total: number; current: string | null; failed: string[] }
 }
 
