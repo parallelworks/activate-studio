@@ -289,7 +289,10 @@ type IndexJob struct {
 	// first extract.UnreadMax of them, with why.
 	UnreadCount int              `json:"unreadCount"`
 	Unread      []extract.Unread `json:"unread,omitempty"`
-	Progress    *Progress        `json:"progress,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is not
+	// in the index (WordsResult.Missing); the index log names them.
+	NotIndexed int       `json:"notIndexed,omitempty"`
+	Progress   *Progress `json:"progress,omitempty"`
 }
 
 // clone is a deep copy, for reading outside the lock.
@@ -674,6 +677,11 @@ func (h *phaseH) finish(note string) {
 		h.sync()
 	})
 	h.seen()
+	// The log keeps what each phase did ("3 converted", "12 files with
+	// text"): what a build read can be told from it afterwards.
+	if note != "" {
+		h.c.log(h.p.ID + ": " + note)
+	}
 }
 
 func (h *phaseH) skip(note string) {

@@ -11,6 +11,7 @@ import { BrandIcons } from '../components/BrandIcons'
 import { KINDS } from '../components/LibrariesSection'
 import { LibraryImport } from '../components/LibraryImport'
 import { LocalLibraryForm } from '../components/LocalLibraryForm'
+import { libraryAdded as announceLibrary } from '../libraryWatch'
 import { MainFolderDepth } from '../components/IndexDepth'
 import { type EndpointSummary, isAnthropicUrl, withProtocol } from '../components/accessShared'
 import { FolderPicker, IndexBuildProgress, json, post, errText, useIndexBuild, type IndexJob, type SetupStatus } from '../components/PrimaryFolder'
@@ -444,9 +445,11 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
     setStepError('')
     saveSections(next).catch(e => setStepError(errText(e)))
   }
+  // As everywhere a library is added: the page's lists read it now, and
+  // again as its build finishes.
   const libraryAdded = (lib: { id: string; label: string }) => {
     setAdded(a => [...a, lib])
-    reloadAppConfig()
+    announceLibrary()
   }
 
   const aiOn = cfg.aiEnabled !== false

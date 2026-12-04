@@ -6,13 +6,14 @@ import { plural } from '../plural'
 /**
  * The notes under a library built of a folder here (libraries.BuildNotes):
  * the documents its last pass could not read, one click from a list of
- * them, and, for a folder of a cloud storage provider, whether the files it
+ * them, those it read whose text did not reach the index, and, for a folder of a cloud storage provider, whether the files it
  * keeps online only are downloaded and read. They are indexed by name
  * either way; the switch is there whether or not any is online only now.
  */
 export function buildNotes(id: string, b: BuildNotes, onChanged: () => unknown): ReactNode[] {
   const out: ReactNode[] = []
   if (b.unread) out.push(<UnreadFiles key="unread" count={b.unread} files={b.unreadFiles ?? []} />)
+  if (b.notIndexed) out.push(<span key="not-indexed">{notIndexedLine(b.notIndexed)}</span>)
   const set = (download: boolean) => {
     api.setLibraryDownload(id, download).then(
       () => { toast.success(download ? 'Downloading and reading the files kept online only.' : 'Files kept online only are no longer downloaded.'); onChanged() },
@@ -32,6 +33,12 @@ export function buildNotes(id: string, b: BuildNotes, onChanged: () => unknown):
     )
   }
   return out
+}
+
+/** Documents that were read but whose text is not in the index (a folder
+ *  left out of it): a pass that read nothing it should have says so. */
+export function notIndexedLine(count: number): string {
+  return `${plural(count, 'document was', 'documents were')} read, but ${count === 1 ? 'its' : 'their'} text is not in the index; the index log says why.`
 }
 
 /** "N documents could not be read", opening to each one's path and why;

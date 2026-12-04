@@ -116,6 +116,9 @@ type DocumentsRead struct {
 	// Unread names the first extract.UnreadMax files of Failed, with why;
 	// the text pass adds the text files it could not read.
 	Unread []extract.Unread
+	// NotIndexed counts the documents read whose text the text pass did
+	// not put in the index (WordsResult.Missing).
+	NotIndexed int
 }
 
 // OnPhase sets LibraryWorkOptions.Phase, before the passes run.

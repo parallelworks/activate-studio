@@ -559,10 +559,38 @@ The reasons:
 | too large | over the converter's input limit |
 | timed out | a reader that ran past its time |
 | no text found | a reader that read it and found none: a scanned PDF with OCR off, an empty document |
+| no permission to open it | the file could not be opened for this account (`EACCES`, `EPERM`): its mode, or on an SMB share a file another program holds open |
 | the reader's message | anything else: its last line, up to 160 characters |
 
 A build's job (`GET /api/index/status`) carries the same, `unreadCount`
 and `unread`; the main folder's build shows them when it ends.
+
+### Documents read but not in the index
+
+A pass can read a document and still leave its text out of the index:
+the text pass writes the words of the files it lists in each folder of
+the index tree, so a folder the names pass left out of the tree, or one
+whose source cannot be listed, gets none. After writing, the text pass
+(`index.WriteWords`) walks the extract cache in scope: each document with
+an entry there, still in the folder, that got no row is counted
+(`WordsResult.Missing`) and the first 50 named with why ("its folder is
+not in the index", "its folder could not be listed", "its folder's
+listing did not name it", "its text could not be read back"). Images,
+text files, files gone since, online only files, skipped folders and,
+under a root build, files whose permissions are narrower than their
+folder's are not counted. The index log names each ("text: not in the
+index: Briefings/2025/review.pptx: its folder is not in the index"), the
+job carries `notIndexed`, and a library's card `build.notIndexed`, which
+it says in one line: "3 documents were read, but their text is not in
+the index; the index log says why." The main folder's build says it when
+it ends.
+
+The index log also has each phase's note when it ends, for a library's
+build as for the main folder's: "documents: 3 converted, 1 could not be
+read", "text: 6 files with text". With the names pass's own lines
+(`gufi_dir2index: Total Dirs:` and `Total Non-Dirs:`) they say what a
+build read: a share whose folders the names pass did not enter shows
+fewer folders than it has, and its documents named as not in the index.
 
 ### Network shares
 

@@ -8,6 +8,7 @@ import {
 } from '@parallelworks/ui'
 import type { Display } from '../App'
 import { api } from '../api'
+import { onLibrariesChanged } from '../libraryWatch'
 import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
@@ -213,6 +214,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     seenLibSet.current = libSet
     setRefreshKey(k => k + 1)
   }, [libSet])
+  // A library's folder joins All libraries once its first build has made
+  // its index, which leaves the set of libraries as it was: read the tree
+  // again when a library is added or finishes building, from wherever.
+  useEffect(() => onLibrariesChanged(() => setRefreshKey(k => k + 1)), [])
   const writable = libraryWritable(cfg.libraries, libId)
   // With All libraries selected the tree has a folder per library, and a
   // path is writable when its library is; a library's own folder takes
