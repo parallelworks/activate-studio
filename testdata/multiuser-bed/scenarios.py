@@ -1459,6 +1459,40 @@ def attach(u, name, text):
 SLOW_DIRS, SLOW_FILES = 40, 5000
 
 
+@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
+def attach_my_library():
+    lib = space("ada", wait=300)
+    if not check("ada: My library is there", lib):
+        return
+    st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
+    rid = ref.get("id", "") if isinstance(ref, dict) else ""
+    try:
+        at = base64.urlsafe_b64decode(rid + "=" * (-len(rid) % 4)).decode()
+    except Exception:
+        at = ""
+    owner = root("teamcluster", "stat -c %U '/home/ada/studio/uploads/chat/pump notes.txt' 2>&1")[1].strip()
+    check("ada: her attachment goes into her My library, written as her", st == 200 and at == f"@{lib}/uploads/chat/pump notes.txt" and owner == "ada",
+          f"{st} {ref} {at!r} {owner!r}")
+    main = root("teamcluster", "ls -A /srv/studio/kb/uploads/chat 2>/dev/null")[1]
+    check("ada: nothing of hers in the shared library", "pump notes" not in main, main[:200])
+    st, j, b = call("ada", "GET", "/api/chat/attachments")
+    names = [a.get("filename") for a in (j or {}).get("attachments", [])] if isinstance(j, dict) else []
+    check("ada: her attachments list it", st == 200 and "pump notes.txt" in names, f"{st} {b[:300]}")
+    st, _, b = call("ada", "GET", f"/api/chat/attachments/{rid}/download")
+    check("ada: downloads it", st == 200 and "P-200 at 40 m head" in b, f"{st} {b[:200]}")
+    st, _, b = call("eve", "GET", f"/api/chat/attachments/{rid}/download")
+    check("eve: reads none of ada's", st == 404, f"{st} {b[:200]}")
+    st, j, b = call("eve", "GET", "/api/user-libraries")
+    mine = [l for l in (j or {}).get("libraries", []) if l.get("space") or l.get("kind") == "space"] if isinstance(j, dict) else []
+    if not mine:
+        st, ref = attach("eve", "x.txt", "x")
+        why = ref.get("error", "") if isinstance(ref, dict) else ""
+        check("eve, no My library: refused, saying how to add one", st == 403 and "Add a library" in why, f"{st} {ref}")
+    st, _, b = call("ada", "DELETE", f"/api/chat/attachments/{rid}")
+    gone = root("teamcluster", "ls -A /home/ada/studio/uploads/chat 2>/dev/null")[1]
+    check("ada: removes it from her My library", st == 200 and "pump notes" not in gone, f"{st} {b[:200]} {gone!r}")
+
+
 @scenario("delete-behind-proxy", "a person who administers nothing deletes in the shared library behind a proxy that waits less than the re-index takes: the answer comes once the file is gone, the re-index after it, and a second delete is done", fast=True)
 def delete_behind_proxy():
     # A folder large enough that re-indexing it outlasts the proxy's wait.
@@ -1503,40 +1537,6 @@ def delete_behind_proxy():
           and [x.get("reason") for x in j.get("skipped", [])] == ["not found"] and j.get("reindexing") is True, f"{st} {b[:300]}")
     root("teamcluster", "rm -rf /srv/studio/kb/slowdel")
     call("olivia", "POST", "/api/index/sweep", {})
-
-
-@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
-def attach_my_library():
-    lib = space("ada")
-    if not check("ada: My library is there", lib):
-        return
-    st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
-    rid = ref.get("id", "") if isinstance(ref, dict) else ""
-    try:
-        at = base64.urlsafe_b64decode(rid + "=" * (-len(rid) % 4)).decode()
-    except Exception:
-        at = ""
-    owner = root("teamcluster", "stat -c %U '/home/ada/studio/uploads/chat/pump notes.txt' 2>&1")[1].strip()
-    check("ada: her attachment goes into her My library, written as her", st == 200 and at == f"@{lib}/uploads/chat/pump notes.txt" and owner == "ada",
-          f"{st} {ref} {at!r} {owner!r}")
-    main = root("teamcluster", "ls -A /srv/studio/kb/uploads/chat 2>/dev/null")[1]
-    check("ada: nothing of hers in the shared library", "pump notes" not in main, main[:200])
-    st, j, b = call("ada", "GET", "/api/chat/attachments")
-    names = [a.get("filename") for a in (j or {}).get("attachments", [])] if isinstance(j, dict) else []
-    check("ada: her attachments list it", st == 200 and "pump notes.txt" in names, f"{st} {b[:300]}")
-    st, _, b = call("ada", "GET", f"/api/chat/attachments/{rid}/download")
-    check("ada: downloads it", st == 200 and "P-200 at 40 m head" in b, f"{st} {b[:200]}")
-    st, _, b = call("eve", "GET", f"/api/chat/attachments/{rid}/download")
-    check("eve: reads none of ada's", st == 404, f"{st} {b[:200]}")
-    st, j, b = call("eve", "GET", "/api/user-libraries")
-    mine = [l for l in (j or {}).get("libraries", []) if l.get("space") or l.get("kind") == "space"] if isinstance(j, dict) else []
-    if not mine:
-        st, ref = attach("eve", "x.txt", "x")
-        why = ref.get("error", "") if isinstance(ref, dict) else ""
-        check("eve, no My library: refused, saying how to add one", st == 403 and "Add a library" in why, f"{st} {ref}")
-    st, _, b = call("ada", "DELETE", f"/api/chat/attachments/{rid}")
-    gone = root("teamcluster", "ls -A /home/ada/studio/uploads/chat 2>/dev/null")[1]
-    check("ada: removes it from her My library", st == 200 and "pump notes" not in gone, f"{st} {b[:200]} {gone!r}")
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
