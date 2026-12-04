@@ -16,7 +16,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $Dir "$Name.exe")) -or -not $manifes
   throw "$Dir is not an installed $Name (no $Name.exe and manifest.json): nothing removed."
 }
 
-$running = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase) }
+# Only this app's own processes are asked for their path: reading it from
+# another user's throws in Windows PowerShell, and this script stops on any
+# error.
+$running = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -and $_.Path.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+}
 if ($running) {
   throw "$Name is running. Close its window, then uninstall again."
 }

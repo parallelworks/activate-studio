@@ -24,8 +24,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $Src "$Name.exe"))) {
 $Dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dest).TrimEnd('\')
 $Exe = Join-Path $Dest "$Name.exe"
 
-# A running copy holds its files.
-$running = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase) }
+# A running copy holds its files. Only this app's own processes are asked
+# for their path: reading it from another user's throws in Windows
+# PowerShell, and this script stops on any error.
+$running = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -and $_.Path.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+}
 if ($running) {
   throw "$Name is running from $Dest. Close its window, then run install.ps1 again."
 }
