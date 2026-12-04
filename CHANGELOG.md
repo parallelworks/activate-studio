@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.224 (2026-12-04)
+
+### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)
+
+The note that some documents could not be read now opens in one click to each document by its path in the library, with why: password protected, could not be downloaded from the provider, a format the Studio cannot read, too large, timed out, no text found, or the reader's own message. The first 50 are named and the index log keeps a line for every file. The count now includes only files nothing read. On a library in a cloud storage folder the download switch is always there, so Stop downloading can be undone after every file has been downloaded, and a file kept online only is copied to a temporary folder before it is read, so a failed download is named as one.
+
+### Edits to a library's skip-dirs.txt are kept and followed (#1107)
+
+A library's skip-dirs.txt is written once, as a copy of the main folder's, and builds and syncs no longer overwrite it. The scan before a build, the sync scan, the names count, gufi_dir2index, the documents pass and the text pass all read the same file, so a folder it leaves out stays out and a folder taken off it gets its text. CUSTOMIZATION.md describes the file.
+
 ## v1.223 (2026-12-04)
 
 ### Make a folder that is not there when a library is added (#1111)
