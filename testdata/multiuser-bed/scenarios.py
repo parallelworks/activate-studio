@@ -1461,8 +1461,10 @@ SLOW_DIRS, SLOW_FILES = 40, 5000
 
 @scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
 def attach_my_library():
-    lib = space("ada", wait=300)
-    if not check("ada: My library is there", lib):
+    # Names only: what is attached does not hang on how deep My library is indexed.
+    lib = space("ada", wait=300, depth="names")
+    _, j, _ = call("ada", "GET", "/api/user-libraries")
+    if not check("ada: My library is there", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "depth")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j):
         return
     st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
     rid = ref.get("id", "") if isinstance(ref, dict) else ""
