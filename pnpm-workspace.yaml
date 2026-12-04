@@ -34,4 +34,4 @@ overrides:
 # are not read for find, which kept them as empty. No release has it yet; keep
 # those parts until one does (test/findWhileAway.test.tsx).
 patchedDependencies:
-  '@parallelworks/ui@0.151.1': patches/@parallelworks__ui@0.151.1.patch
+  '@parallelworks/ui@0.159.0': patches/@parallelworks__ui@0.159.0.patch
