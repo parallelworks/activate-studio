@@ -51,6 +51,17 @@ type SpaceFS interface {
 // SpaceFiles is set by the libraries track; nil, and a space is read only.
 var SpaceFiles SpaceFS
 
+// BucketFiles does the Library's file work in a person's own bucket
+// library, in its bucket, with their own sign-in (internal/libapi); nil,
+// and a bucket library is read only. Paths are relative to the library.
+var BucketFiles SpaceFS
+
+// Copier copies items into a folder of the same library, never over
+// something there (a SpaceFS that can copy: a bucket's store copies them).
+type Copier interface {
+	Copy(r *http.Request, lib Library, rels []string, dest string) (copied []Moved, skipped []Skipped, err error)
+}
+
 // spaceAware sends a write in a person's space to SpaceFiles, and every
 // other write to next. JSON bodies are read here and given back to next.
 func (m *Module) spaceAware(op string, next func(w http.ResponseWriter, r *http.Request) error) func(w http.ResponseWriter, r *http.Request) error {
@@ -72,7 +83,7 @@ func (m *Module) spaceAware(op string, next func(w http.ResponseWriter, r *http.
 		if !ok {
 			return next(w, r)
 		}
-		if SpaceFiles == nil {
+		if FilesOf(lib) == nil {
 			return Error(403, "%s is read only here", lib.Label)
 		}
 		return m.spaceOp(op, w, r, lib, rel, b)
@@ -84,7 +95,7 @@ func (m *Module) spaceAware(op string, next func(w http.ResponseWriter, r *http.
 func (m *Module) spaceOf(r *http.Request, b body, op string) (Library, string, bool) {
 	if op == "file" && inAll(r) {
 		lib, sub, err := m.splitAll(r, qs(r, "path"))
-		if err != nil || !lib.AsViewer() {
+		if err != nil || !lib.WrittenThrough() {
 			return Library{}, "", false
 		}
 		return lib, sub, true
@@ -94,14 +105,14 @@ func (m *Module) spaceOf(r *http.Request, b body, op string) (Library, string, b
 		return Library{}, "", false
 	}
 	lib, err := m.libByID(r, id)
-	if err != nil || !lib.AsViewer() {
+	if err != nil || !lib.WrittenThrough() {
 		return Library{}, "", false
 	}
 	return lib, qs(r, "path"), true
 }
 
 func (m *Module) spaceOp(op string, w http.ResponseWriter, r *http.Request, lib Library, rel string, b body) error {
-	fs := SpaceFiles
+	fs := FilesOf(lib)
 	switch op {
 	case "mkdir":
 		if err := b.need(); err != nil {
@@ -217,7 +228,35 @@ func (m *Module) spaceOp(op string, w http.ResponseWriter, r *http.Request, lib 
 		fs.Changed(r, lib, saved)
 		writeJSON(w, 200, O("saved", saved, "indexed", false, "deferred", true, "reindexing", true))
 	case "copy":
-		return Error(409, "Copying inside your library is not available yet. Download and upload the file, or move it.")
+		c, ok := fs.(Copier)
+		if !ok {
+			return Error(409, "Copying inside your library is not available yet. Download and upload the file, or move it.")
+		}
+		if err := b.need(); err != nil {
+			return err
+		}
+		paths, err := cleanAll(capPaths(b.list("paths")))
+		if err != nil {
+			return err
+		}
+		if len(paths) == 0 {
+			return Error(400, "paths required")
+		}
+		dest, _ := b.str("dest")
+		d := ""
+		if strings.Trim(dest, "/") != "" {
+			if d, err = spaceRel(dest); err != nil {
+				return err
+			}
+		}
+		return m.spaceAnswer(w, r, b.truthy("async"), "move", len(paths), func(r *http.Request) (*Obj, error) {
+			copied, skipped, err := c.Copy(r, lib, paths, d)
+			if err != nil {
+				return nil, err
+			}
+			fs.Changed(r, lib, []string{d})
+			return O("copied", nonNilMoved(copied), "skipped", nonNilSkipped(skipped), "indexMs", 0, "reindexing", true), nil
+		})
 	case "upload-url":
 		return Error(409, "Adding a file from a web address is not available in your library yet. Download it, then upload it.")
 	default:
@@ -311,7 +350,7 @@ func (m *Module) spaceUpload(r *http.Request, lib Library) ([]string, error) {
 		if cleanDir != "" {
 			rel = cleanDir + "/" + rel
 		}
-		if err := SpaceFiles.Put(r, lib, rel, part, maxUploadBytes); err != nil {
+		if err := FilesOf(lib).Put(r, lib, rel, part, maxUploadBytes); err != nil {
 			return saved, err
 		}
 		saved = append(saved, rel)

@@ -469,7 +469,7 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	if spaces {
 		if all, err := kb.LibraryResolver.All(r); err == nil {
 			for _, l := range all {
-				if l.AsViewer() && l.Writable {
+				if l.WrittenThrough() && l.Writable {
 					writes[l.ID] = true
 				}
 			}

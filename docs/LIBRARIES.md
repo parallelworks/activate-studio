@@ -7,8 +7,9 @@ that existed before libraries has changed. Any other library is read only
 (a site's index built by root on a schedule, an index someone handed over
 on a drive, or an index the Studio builds itself of a folder on this
 computer), except those written as the person: My library, a folder
-shared with them for writing, and an index they built on one of their
-own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)).
+shared with them for writing, an index they built on one of their
+own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)),
+and their own ACTIVATE buckets ([Writing in a bucket](#writing-in-a-bucket)).
 
 ## What the libraries are called
 
@@ -830,6 +831,47 @@ Signing out of ACTIVATE or changing the key drops what was held at once.
 *Where an index came from.* Its `.studio-index.json` has `bucket`: the
 URI, the folder, the cloud, the region, the store's bucket and when it was
 listed. The index is a plain GUFI tree.
+
+#### Writing in a bucket
+
+A library of an ACTIVATE bucket takes the Library's writes, and the
+assistant's file tools, as the person whose library it is (on a Studio of
+one, the Studio's own sign-in, which is that person's). Each write is made
+in the bucket with the same credential its reads use
+(`server-go/internal/pwbucket/write.go`): on S3, PutObject, CopyObject,
+DeleteObjects in batches of 1,000 and a multipart upload above 64 MB; on
+Google Cloud Storage, the JSON interface for an object, a rewrite and a
+delete, and the XML interface for an upload in parts. Where the store
+refuses the token or cannot be reached, and for Azure, it is `pw buckets
+cp` from a private file here, or `pw buckets rm`, with `--context`. Nothing
+is written with the Studio's own account; a library of the Studio's own
+from when sign-in was off is read only.
+
+*What each action is.* A new folder is a zero-byte object named
+`<folder>/`, as ACTIVATE's file explorer makes one; through the pw CLI
+none can be made, and the action says so. A rename or move copies each
+object and then deletes the old one, in the store; a folder of over 10,000
+objects is left to Transfers. A copy is named `<name> copy` as in the main
+library. A save reads the object, compares it with the version the editor
+opened, and writes with `If-Match` on its ETag (S3) or
+`ifGenerationMatch` (Google), so a change in between is refused by the
+store; through the CLI only the comparison is made. `GET
+/api/libraries/<id>/bucket/count?path=...` is how many objects a delete of
+those paths removes, which the Library says before it asks.
+
+*The index.* Each write changes the library's index at once, as
+gufi_trace2index would have from a listing that held it: an object's row in
+its folder's `db.db` is added, changed or removed and the folder's totals
+counted again, and a folder's database is made from its parent's tables or
+removed with what is under it. Changes made while a listing runs are made
+again in the index it swaps in. Labels stay the Studio's, as before.
+
+*A refusal.* Where the store or the pw CLI refuses a write (a grant to
+read only, a bucket policy), the request answers 403 with the store's
+reason in one line, the library's `readOnlyWhy` says it, and it is read
+only for the Library until **List again**, which tries writing again. The
+refusal is kept in the library's folder (`writes.json`), never with a
+credential.
 
 ### Buckets of rclone remotes
 

@@ -49,6 +49,26 @@ const DIVIDER = 5
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
 
+/** How many objects a delete in bucket libraries removes, said before it
+ *  runs: a folder there is every object whose name starts with it. */
+function BucketObjects({ groups }: { groups: { library: string; paths: string[] }[] }) {
+  const [n, setN] = useState<{ objects: number; more: boolean } | null | 'failed'>(null)
+  const key = JSON.stringify(groups)
+  useEffect(() => {
+    let live = true
+    setN(null)
+    Promise.all(groups.map(g => api.bucketCount(g.library, g.paths)))
+      .then(rs => { if (live) setN({ objects: rs.reduce((a, r) => a + r.objects, 0), more: rs.some(r => r.more) }) })
+      .catch(() => { if (live) setN('failed') })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  if (n === 'failed') return null
+  const text = n === null ? 'Counting the objects in the bucket…'
+    : `This deletes ${n.more ? 'over ' : ''}${n.objects.toLocaleString()} ${n.objects === 1 && !n.more ? 'object' : 'objects'} in the bucket.`
+  return <Callout tone="warning" size="sm" testId="bucket-count">{text}</Callout>
+}
+
 /** Human-sized byte counts for the upload panel. */
 /** A folder a link leads to, as the tree reads its path: shown open, in
  *  view and selected. Each link is one of these, the same folder or not. */
@@ -267,7 +287,20 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   }
   // Why labels cannot be set at a path: the main library on a shared
   // Studio where Settings leaves it read only for this person.
-  const labelsLockedAt = (p: string): string | null => libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
+  // A bucket library's labels are the Studio's own, whatever the bucket allows.
+  const labelsLockedAt = (p: string): string | null => bucketAt(p) ? null : libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
+  // Whether a path is in a library of an ACTIVATE bucket.
+  const bucketAt = (p: string) => cfg.libraries?.find(l => l.id === libraryAt(p))?.access?.where === 'bucket'
+  // The bucket libraries a delete of paths is in, with each path there.
+  const bucketGroups = (paths: string[]) => {
+    const by = new Map<string, string[]>()
+    for (const p of paths) {
+      if (!bucketAt(p)) continue
+      const it = itemAt(p)
+      by.set(it.library, [...(by.get(it.library) ?? []), it.path])
+    }
+    return [...by].map(([library, ps]) => ({ library, paths: ps }))
+  }
   // Whether new files and folders may go in at a path: where it is
   // writable, and in the main library on a shared Studio where Settings
   // lets this person add to it (addOnly), though not change what is there.
@@ -863,6 +896,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onConfirm={bulkDelete}
                   >
                     {selPaths.some(sharedAt) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+                    {confirmDelete && bucketGroups(selPaths).length > 0 && <BucketObjects groups={bucketGroups(selPaths)} />}
                   </ConfirmModal>
                 </div>
               )}
@@ -1049,6 +1083,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         onConfirm={ctxDelete}
       >
         {deleteTarget && sharedAt(deleteTarget.path) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+        {deleteTarget?.isDir && bucketAt(deleteTarget.path) && <BucketObjects groups={bucketGroups([deleteTarget.path])} />}
         {deleteTarget?.error ? <Callout tone="error" size="sm">{deleteTarget.error}</Callout> : undefined}
       </ConfirmModal>
     </div>

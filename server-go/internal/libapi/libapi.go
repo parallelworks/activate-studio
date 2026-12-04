@@ -66,6 +66,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
+	kb.BucketFiles, kb.BucketText = bucketFiles{s}, bucketFiles{s}
+	kb.BucketWritable = func(id string) (bool, string) {
+		if d := s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
+			return s.bucketWritable(*d)
+		}
+		return false, ""
+	}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
 	kb.MainAdmin = func(r *http.Request) (bool, string) { return mainlib.AdminRequest(a, r) }
 	kb.MainAdder = func(r *http.Request) (bool, string) {
@@ -143,6 +150,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
 		mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
 		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
+		mux.HandleFunc("GET /api/libraries/{id}/bucket/count", h(s.bucketCount))
 		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
 		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
 		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))

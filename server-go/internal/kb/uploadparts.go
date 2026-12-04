@@ -130,7 +130,7 @@ func (m *Module) uploadOf(r *http.Request) (*partUpload, error) {
 		return nil, err
 	}
 	if u.space {
-		if !lib.AsViewer() || lib.IndexRoot != u.lib.IndexRoot || SpaceFiles == nil {
+		if !lib.WrittenThrough() || lib.IndexRoot != u.lib.IndexRoot || FilesOf(lib) == nil {
 			return nil, errUploadGone()
 		}
 		return u, nil
@@ -212,7 +212,7 @@ func (m *Module) startParts(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) startSpaceParts(r *http.Request, u *partUpload, dir, rel string) error {
-	if SpaceFiles == nil {
+	if FilesOf(u.lib) == nil {
 		return Error(403, "%s is read only here", u.lib.Label)
 	}
 	u.rel = rel
@@ -227,7 +227,7 @@ func (m *Module) startSpaceParts(r *http.Request, u *partUpload, dir, rel string
 	if err != nil {
 		return err
 	}
-	u.dir, err = SpaceFiles.StartParts(r, u.lib, u.rel, u.size, need)
+	u.dir, err = FilesOf(u.lib).StartParts(r, u.lib, u.rel, u.size, need)
 	return err
 }
 
@@ -583,7 +583,7 @@ func (m *Module) takePart(r *http.Request, src *arriving) (n, left int, err erro
 	// Stopped, a read that waits ends at once.
 	unhook := context.AfterFunc(rr.Context(), func() { src.ctl.SetReadDeadline(time.Now()) })
 	if u.space {
-		err = SpaceFiles.WritePart(rr, u.lib, u.dir, off, length, src)
+		err = FilesOf(u.lib).WritePart(rr, u.lib, u.dir, off, length, src)
 	} else {
 		var got int64
 		got, err = io.Copy(io.NewOffsetWriter(u.file, off), io.LimitReader(src, length))
@@ -651,7 +651,7 @@ func (m *Module) finishParts(w http.ResponseWriter, r *http.Request) error {
 	// Only a part that is in already can still be arriving, a second time.
 	u.stop()
 	if u.space {
-		err = SpaceFiles.LandParts(r, u.lib, u.dir, u.rel, u.size)
+		err = FilesOf(u.lib).LandParts(r, u.lib, u.dir, u.rel, u.size)
 	} else {
 		rewrote := func() {}
 		if u.lib.Primary {
@@ -683,7 +683,7 @@ func (m *Module) finishParts(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) answerLanded(w http.ResponseWriter, r *http.Request, u *partUpload) {
 	saved := []string{u.rel}
 	if u.space {
-		SpaceFiles.Changed(r, u.lib, saved)
+		FilesOf(u.lib).Changed(r, u.lib, saved)
 		writeJSON(w, 200, O("saved", saved, "indexed", false, "deferred", true, "reindexing", true))
 		return
 	}
@@ -770,7 +770,7 @@ func (m *Module) discard(u *partUpload) error {
 		u.mu.Lock()
 		r := u.req
 		u.mu.Unlock()
-		return SpaceFiles.DropParts(r, u.lib, u.dir)
+		return FilesOf(u.lib).DropParts(r, u.lib, u.dir)
 	}
 	u.file.Close()
 	return os.RemoveAll(u.dir)
@@ -871,8 +871,8 @@ func (m *Module) dropLeft(r *http.Request, owner string) {
 	go func() {
 		for _, l := range list {
 			lib, err := m.libByID(r, l.Lib)
-			if err == nil && lib.AsViewer() && SpaceFiles != nil {
-				if err = SpaceFiles.DropParts(r, lib, l.Dir); err != nil {
+			if err == nil && lib.WrittenThrough() && FilesOf(lib) != nil {
+				if err = FilesOf(lib).DropParts(r, lib, l.Dir); err != nil {
 					m.A.Log.Warn("what an earlier upload left was not removed", "library", l.Lib, "err", err.Error())
 					m.up.keepLeft(l)
 					continue

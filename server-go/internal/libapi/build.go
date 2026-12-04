@@ -61,6 +61,7 @@ type builds struct {
 	texts    bucketTexts
 	pwb      pwBuckets
 	ext      extWrites
+	bw       bucketWriting
 }
 
 func newBuilds(s *Service) *builds {
@@ -77,6 +78,7 @@ func newBuilds(s *Service) *builds {
 	s.Reg.SetCopyRunningSource(b.copies.runningOf)
 	s.Reg.SetBucketListingSource(b.buckets.isListing)
 	s.Reg.SetBucketReadingSource(b.texts.isReading)
+	s.Reg.SetBucketWritesSource(s.bucketWritable)
 	return b
 }
 
@@ -568,6 +570,8 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 	if d := s.Reg.AddedDef(id); d == nil || d.Build == nil {
 		return apierr.New(404, "%s is not a library the Studio built", id)
 	}
+	// A listing asked for tries writing in a bucket again.
+	s.builds.bw.refuse(s, id, "")
 	job, err := s.builds.start(id)
 	if err != nil {
 		return err

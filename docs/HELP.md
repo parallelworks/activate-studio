@@ -199,6 +199,16 @@ In **Add a library…** (Preview), choose the bucket from the same list as the c
 - Buckets on AWS and Google Cloud are asked directly, those in Azure through the pw CLI, and one in Oracle Cloud cannot be read. If the Studio reaches the store only through a VPC endpoint, choose it under **More options**, **Endpoint**; where people sign in it is chosen from those the administrator lists.
 - Removing a bucket library deletes its index and never the objects. An rclone remote (**Another bucket (rclone remote)**, on a Studio without sign-in) works the same way for any S3 compatible store.
 
+What you can do in it, in the Library, is what the platform lets you do in that bucket, done with your own ACTIVATE sign-in:
+
+- **New folder** makes an empty folder as ACTIVATE's file explorer does. **Upload files…** and **Upload a folder…** add to it, a large file in parts. **New file…** makes a text file, and a text file opens to edit and save.
+- **Rename** and **Move** copy each object and then delete the old one. Copy names a copy as in the main library. **Delete** asks first, and for a folder or several items it says how many objects go.
+- A save checks that the file is as you opened it. If someone changed it since, it says so and keeps their version.
+- The tree and search show each change at once, with no new listing. Labels stay with the Studio and are never written to the bucket.
+- Where the bucket refuses a change, such as a grant to read only or a bucket policy, the action says so in one line. The library is then read only here until **List again**.
+- In Azure every change goes through the pw CLI, which makes no empty folder: add a file to a new folder instead. A library of an rclone remote stays read only.
+<!-- ai -->- The assistant's file tools work there too, as you, within the chat's scope: writing, editing, moving, copying and deleting files, and saving a chat to it.<!-- /ai -->
+
 ### Share a folder
 
 Right-click a folder you own in My library or a library of yours on a cluster, then **Share…**. Choose **A person**, **A group** you are in, or **Every account**. The name field lists the people of the cluster the folder is on, as your account there sees them, or your groups there; type to narrow it, or type any name it does not list. Where the cluster does not list its accounts, the field says so and takes a typed name. Choose **Read** or **Read and write** (everyone only reads) and click **Share**. The Studio sets the access as you with the cluster's own permissions. **Stop sharing**, in the same dialog, takes it back.
