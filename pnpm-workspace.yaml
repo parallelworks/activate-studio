@@ -23,8 +23,8 @@ overrides:
   # no 0.16.x carries the prototype-pollution fix (GHSA-238p-pmpm-9mq7).
   katex@<0.18.2: ^0.18.2
 # parallelworks/foundation#842: in WebKit a transcript at its latest turn keeps
-# following through a send and an answered approval. It is in @parallelworks/ui
-# after 0.151.1; drop that part on the release that has it.
+# following through a send and an answered approval. Unreleased as of 0.159.0;
+# drop that part on the release that has it.
 # Streams kept by chat: in ChatProvider, useSSEStream and ChatMessageList, a
 # reply, its Stop and its queued messages belong to the chat they were sent in,
 # and a host's own session is not drawn with the provider's stream. No release
