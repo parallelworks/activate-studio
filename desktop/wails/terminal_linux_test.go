@@ -59,6 +59,9 @@ func TestServerGroupIsNotStoppedByTheWindowsTerminal(t *testing.T) {
 // as the window ran it, or as a job put in the background, that shell must
 // not stop the script, and the server must still get the PATH it sets.
 func TestRunScriptIsNotStoppedByItsTerminal(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("without setsid the login probe does not detach (docs/LINUX-APP.md, Use)")
+	}
 	if os.Getenv(terminalOwner) != "1" {
 		inTerminal(t)
 		return

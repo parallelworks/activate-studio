@@ -81,9 +81,11 @@ login_probe() {
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
     if [ -n "$owner" ]; then
       # PPID in Bash is static; procfs shows reparenting when the server group dies.
-      IFS= read -r stat </proc/self/stat || break
-      read -r _ parent _ <<<"${stat##*) }"
-      [ "$parent" = "$owner" ] || break
+      # A read that fails says nothing about the parent, so the probe then keeps to its timeout.
+      if IFS= read -r stat </proc/self/stat; then
+        read -r _ parent _ <<<"${stat##*) }"
+        [ "$parent" = "$owner" ] || break
+      fi
     fi
     sleep 0.1
     n=$((n + 1))
