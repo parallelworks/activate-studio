@@ -127,7 +127,7 @@ test('a socket left by a master that died is cleared by the next ssh, which conn
   assert.equal(fs.existsSync(sock), false)
 })
 
-test('the sweep finds each folder\'s latest change, passing over dot names and excluded folders', async () => {
+test('the sweep finds each folder\'s latest change, dot names too, passing over excluded folders', async () => {
   const { scanLatest } = await import(dist('dirScan.js'))
   const root = path.join(dir, 'tree')
   const at = s => new Date(Date.UTC(2026, 0, 1, 0, 0, s))
@@ -140,9 +140,9 @@ test('the sweep finds each folder\'s latest change, passing over dot names and e
   file('node_modules/y.txt', 99)
   fs.mkdirSync(path.join(root, 'empty'))
   // Folder times last, deepest first: making a child changes its parent.
-  for (const [rel, s] of [['a/b', 20], ['a', 1], ['empty', 30], ['', 2]]) fs.utimesSync(path.join(root, rel), at(s), at(s))
+  for (const [rel, s] of [['a/b', 20], ['.hidden', 3], ['a', 1], ['empty', 30], ['', 2]]) fs.utimesSync(path.join(root, rel), at(s), at(s))
   const got = await scanLatest(root, ['node_modules'])
-  const want = { '': at(10), a: at(40), 'a/b': at(20), empty: at(30) }
+  const want = { '': at(10), '.hidden': at(90), a: at(95), 'a/b': at(20), empty: at(30) }
   assert.deepEqual(Object.fromEntries([...got].sort()), Object.fromEntries(Object.entries(want).map(([k, d]) => [k, d.getTime()]).sort()))
   assert.deepEqual([...(await scanLatest(path.join(dir, 'missing'), []))], [])
 })

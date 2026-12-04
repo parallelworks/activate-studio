@@ -7,8 +7,9 @@ import { lockedEntry, type Locked } from './indexModes.js'
 /**
  * Each folder's latest change under a root: the folder's own time and the
  * newest of the files directly in it, keyed by its path below the root ('' for
- * the root itself), as the background sync records them. Names starting with
- * a dot are passed over, and so are the folders `exclude` names.
+ * the root itself), as the background sync records them. Every folder and
+ * file is taken, dot names too, as gufi_dir2index indexes them, except the
+ * folders `exclude` and `skip` name.
  *
  * The walk runs on a worker thread with synchronous calls. The sync asked for
  * every folder and every file one await at a time on the server's own thread,
@@ -74,8 +75,7 @@ function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
     const dirs: fs.Dirent[] = []
     let count = 0
     for (const e of entries) {
-      if (e.name.startsWith('.')) continue
-      if (e.isDirectory()) { if (!exclude.has(e.name)) dirs.push(e); continue }
+      if (e.isDirectory()) { if (!passOver.has(e.name)) dirs.push(e); continue }
       count++
       try {
         const s = fs.statSync(path.join(abs, e.name), { throwIfNoEntry: false })

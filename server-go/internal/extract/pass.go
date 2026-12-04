@@ -755,10 +755,11 @@ func RealRoot(root string) string {
 	return filepath.Clean(root)
 }
 
-// LinkInside reports whether the symbolic link abs resolves to a file in
-// the library whose folder RealRoot gave as root. The text of a link's
-// target outside the library (a link to ~/.ssh/id_rsa) is never read, and
-// a link that loops resolves to nothing.
+// LinkInside reports whether the symbolic link abs resolves to a path inside
+// the library whose folder RealRoot gave as root. It does not check that the
+// path is a file: the callers stat it and require a regular file. The text of
+// a link's target outside the library (a link to ~/.ssh/id_rsa) is never read,
+// and a link that loops resolves to nothing.
 func LinkInside(abs, root string) bool {
 	target, err := filepath.EvalSymlinks(abs)
 	return err == nil && strings.HasPrefix(target, root+string(filepath.Separator))

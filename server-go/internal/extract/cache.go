@@ -168,3 +168,15 @@ func closeDir(dir string) {
 		os.Chmod(dir, d.Mode().Perm()&0o700)
 	}
 }
+
+// UnstampedFresh reports whether an entry written before stamps has no stamp
+// and is not older than its source's stat src. It is for a file nothing here
+// reads again, such as an image with OCR and vision off: the entry cannot be
+// current by a stamp it never had, and its age is all there is to judge it by.
+func UnstampedFresh(file string, src os.FileInfo) bool {
+	if _, err := os.Stat(kb.ExtractStamp(file)); err == nil {
+		return false
+	}
+	st, err := os.Stat(file)
+	return err == nil && !st.ModTime().Before(src.ModTime())
+}
