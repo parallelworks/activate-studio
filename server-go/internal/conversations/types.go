@@ -16,6 +16,39 @@ type File struct {
 	Extra   Extra   `json:"-"`
 }
 
+// Listing is the folder listing a call returned, for the call's row in the
+// chat to show; the model gets it as text. Entries stop at ListedMax.
+type Listing struct {
+	Library string      `json:"library,omitempty"` // absent for the main folder
+	Total   int         `json:"total"`
+	Entries []ListEntry `json:"entries"`
+}
+
+type ListEntry struct {
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
+	Size *int64 `json:"size,omitempty"`
+}
+
+// ListedMax is the most entries a Listing keeps.
+const ListedMax = 200
+
+// Hits are the files a search call found, for the call's row in the chat
+// to show; the model gets them as text.
+type Hits struct {
+	Entries []Hit `json:"entries"`
+}
+
+type Hit struct {
+	Path    string   `json:"path"`
+	Library string   `json:"library,omitempty"` // absent for the main folder
+	Kinds   []string `json:"kinds,omitempty"`   // what matched: name, path, text, meaning
+	Snippet string   `json:"snippet,omitempty"`
+}
+
+// HitSnippetMax is the most characters of a hit's snippet the row keeps.
+const HitSnippetMax = 300
+
 type fileFields File
 
 var fileKeys = keys("path", "library")
@@ -95,6 +128,8 @@ type Part struct {
 	Gufi       json.RawMessage
 	GufiViewer string
 	Files      []File
+	Listing    *Listing
+	Hits       *Hits
 	Decision   *Decision
 
 	// approval
@@ -116,7 +151,7 @@ type Part struct {
 }
 
 var (
-	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "decision")
+	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "listing", "hits", "decision")
 	approvalKeys = keys("kind", "id", "approvalKind", "toolName", "subject", "header", "command", "reason", "canAllowDirectory", "expiresAt", "instead", "resolved", "answer", "waitingOn")
 )
 
@@ -177,6 +212,12 @@ func (p Part) MarshalJSON() ([]byte, error) {
 	if len(p.Files) > 0 {
 		_ = o.SetValue("files", p.Files)
 	}
+	if p.Listing != nil {
+		_ = o.SetValue("listing", p.Listing)
+	}
+	if p.Hits != nil {
+		_ = o.SetValue("hits", p.Hits)
+	}
 	if p.Decision != nil {
 		_ = o.SetValue("decision", p.Decision)
 	}
@@ -195,6 +236,8 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 		Gufi              json.RawMessage `json:"gufi"`
 		GufiViewer        string          `json:"gufiViewer"`
 		Files             []File          `json:"files"`
+		Listing           *Listing        `json:"listing"`
+		Hits              *Hits           `json:"hits"`
 		Decision          *Decision       `json:"decision"`
 		ApprovalKind      string          `json:"approvalKind"`
 		ToolName          string          `json:"toolName"`
@@ -212,7 +255,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Decision: raw.Decision,
+	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Listing: raw.Listing, Hits: raw.Hits, Decision: raw.Decision,
 		ApprovalKind: raw.ApprovalKind, ToolName: raw.ToolName, Subject: raw.Subject, Header: raw.Header, Command: raw.Command, Reason: raw.Reason, CanAllowDirectory: raw.CanAllowDirectory,
 		ExpiresAt: raw.ExpiresAt, Instead: raw.Instead, Resolved: raw.Resolved, Answer: raw.Answer, WaitingOn: raw.WaitingOn}
 	if g := bytes.TrimSpace(raw.Gufi); len(g) > 0 && string(g) != "null" {
@@ -438,6 +481,10 @@ type PWCodeLink struct {
 	// so a later session of the chat works there too, and instructions go
 	// into its session rather than into the folder.
 	Picked bool `json:"picked,omitempty"`
+	// Gone: what the chat's view was told when pw code no longer had its
+	// session (a cloud cluster destroyed, say). The chat shows its own
+	// thread until its next message starts a session, with a new link.
+	Gone string `json:"gone,omitempty"`
 	// HasTools: a session on another machine that started with this
 	// Studio's tools in pw code there. Untold: it has not been given the
 	// Studio's instructions yet, which its first message brings.

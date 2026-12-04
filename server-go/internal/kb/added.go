@@ -1,6 +1,10 @@
 package kb
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+)
 
 // Added is told of each request that put files into a library, the main
 // library or a person's own, by upload, by URL or by copy, once it has
@@ -42,3 +46,17 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 }
 
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// changed records a change to the main library by the person in r
+// (mainlib.Changed): one app log line for each path.
+func (m *Module) changed(r *http.Request, action string, paths ...string) {
+	mainlib.Changed(m.A.Log, r, action, paths...)
+}
+
+// changedMoves is changed for moved, renamed or copied items, each with
+// where it went.
+func (m *Module) changedMoves(r *http.Request, action string, moved []Moved) {
+	for _, mv := range moved {
+		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), action, mv.From, mv.To)
+	}
+}

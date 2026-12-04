@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from '@parallelworks/ui'
 import { AddLibrary, type AddOptions } from '../src/components/AddLibrary'
 import { addChoices, firstTarget } from '../src/components/addLibraryTarget'
 import { reloadAppConfig } from '../src/config'
@@ -158,13 +159,47 @@ describe('what the check found', () => {
     expect(within(card()).getByText('Reached as ada.')).toBeInTheDocument()
   })
 
-  it('says when the folder is new', async () => {
-    space = { ...SPACE, create: ['/data'] }
+  it('says when the folder is new, how it is made, and that the button makes it', async () => {
+    const line = '/data does not exist yet. It is made, closed to other accounts, when you confirm.'
+    space = { ...SPACE, create: ['/data'], steps: [{ name: 'folder', ok: true, detail: line }] }
     stub()
     await show(SIGN_IN)
     await chooseFolder('/data')
     await checked()
-    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you index it')
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you confirm')
+    // The line is on the card, not only under Details.
+    expect(screen.getByTestId('folder-check-made')).toHaveTextContent(line)
+    expect(screen.getByRole('button', { name: 'Make the folder and index' })).toBeEnabled()
+  })
+
+  it('says a folder is made with sudo, and asks before it is', async () => {
+    const line = '/data/team does not exist yet, and your account cannot write in /data. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.'
+    space = { ...SPACE, sourceRoot: '/data/team', create: ['/data/team'], sudo: ['/data/team'], steps: [{ name: 'folder', ok: true, detail: line }] }
+    stub()
+    await show(SIGN_IN)
+    await chooseFolder('/data/team')
+    await checked()
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made with sudo when you confirm')
+    expect(screen.getByTestId('folder-check-made')).toHaveTextContent(line)
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder with sudo and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
+    expect(dialog).toHaveTextContent('Your account cannot write where it goes, so the Studio makes it with sudo, owned by you and closed to other accounts.')
+    expect(within(dialog).getByRole('button', { name: 'Make it with sudo and build' })).toBeInTheDocument()
+  })
+
+  it('offers the folder one or two letters off, with a refusal, as one click', async () => {
+    const refused = '/sharde/ada/studio does not exist, and your account cannot make it: it cannot write in /. Did you mean /shared/ada/studio?'
+    space = { ...SPACE, ok: false, sourceRoot: '/sharde/ada/studio', create: [], steps: [{ name: 'folder', ok: false, detail: refused }], choices: [{ field: 'source', path: '/shared/ada/studio' }] }
+    stub()
+    await show(SIGN_IN)
+    await chooseFolder('/sharde/ada/studio')
+    await checked()
+    const card = screen.getByTestId('folder-check')
+    expect(card).toHaveTextContent('/sharde/ada/studio does not exist, and your account cannot make it: it cannot write in /.')
+    expect(card).toHaveTextContent('Did you mean /shared/ada/studio?')
+    space = { ...SPACE, sourceRoot: '/shared/ada/studio' }
+    fireEvent.click(within(card).getByRole('button', { name: '/shared/ada/studio' }))
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
   })
 
   it('warns in a few words, with the detail and the chmod on expand, and indexes all the same', async () => {
@@ -274,6 +309,24 @@ describe('Connect an existing index', () => {
     expect(await screen.findByTestId('add-library-folder')).toHaveTextContent('Choose a folder')
   })
 
+  it('a large index still being counted passes, with what its top levels hold and that the count goes on', async () => {
+    const detail = '/idx has a db.db. In its top three levels, its text is in GUFI\'s external databases, with vectors, so search covers the words in its files now. Counting its directories took over a minute, so it goes on in the background once the library is added. Until it is done, search reads GUFI\'s external databases in every folder and the Studio\'s own tables wherever a folder has them.'
+    const steps = [...STEPS.filter(s => s.name !== 'index'), { name: 'index', ok: true, warn: true, short: 'Still counting', detail }]
+    stub((m, u) => (m === 'POST' && u === '/api/user-libraries/ssh' ? json({ id: 'u-i', label: 'idx' })
+      : u === '/api/user-libraries/ssh/test' ? json({ ok: true, steps }) : undefined))
+    const { onAdded } = await show(ONE)
+    await chooseComputer('lab-2')
+    fireEvent.click(button('Connect an existing index'))
+    await chooseFolder('/idx')
+    await checked()
+    const warnings = screen.getByRole('list', { name: 'Warnings' })
+    expect(within(warnings).getByText('Still counting')).toBeInTheDocument()
+    expect(within(warnings).getByText(detail)).toBeInTheDocument()
+    expect(button('Connect')).toBeEnabled()
+    fireEvent.click(button('Connect'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'u-i' }), false))
+  })
+
   it('is checked on this computer too', async () => {
     const calls = stub((m, u) => (m === 'POST' && u === '/api/libraries' ? json({ library: { id: 'idx', label: 'idx' } }) : undefined))
     const { onAdded } = await show(ONE)
@@ -283,6 +336,66 @@ describe('Connect an existing index', () => {
     expect(calls.find(c => c.url === '/api/libraries/check')?.body).toEqual({ indexRoot: '/idx' })
     fireEvent.click(button('Connect'))
     await waitFor(() => expect(onAdded).toHaveBeenCalled())
+  })
+})
+
+describe('a host whose login runs only gufi_query', () => {
+  const SSH_STEP = { name: 'ssh', ok: true, warn: true, short: 'Runs only gufi_query', detail: 'Connected to lab-2. Its login runs only gufi_query, so a folder cannot be indexed there. The folder is checked as an existing GUFI index instead, to connect read only.' }
+  const unlisted = (u: string) => (/^\/api\/user-libraries\/folders\?/.test(u)
+    ? json({ error: 'lab-2 runs only gufi_query for your login, so its folders are listed only inside a GUFI index. Type the absolute path of the index, the folder that holds its top db.db.' }, 409) : undefined)
+
+  it('takes the path typed in the main form as an index, with Connect, and no error', async () => {
+    space = { ok: true, queryOnly: true, shell: false, directories: 5, files: 40, vectors: true, steps: [SSH_STEP,
+      { name: 'gufi', ok: true, detail: 'gufi_query 0.8 on the login\'s PATH.' },
+      { name: 'index', ok: true, detail: 'A GUFI index of 5 directories and 40 files, with its text in GUFI\'s external databases.' }] }
+    const calls = stub((m, u) => (m === 'POST' && u === '/api/user-libraries/ssh' ? json({ id: 'u-p', label: 'papers' }) : unlisted(u)))
+    const { onAdded } = await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi/papers' } })
+    // Nothing can be listed there: Enter keeps the path typed.
+    await waitFor(() => expect(screen.getByTestId('agents-directory-note')).toHaveTextContent('runs only gufi_query'))
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/gufi/papers'))
+    await checked()
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('5 folders · 40 files · searched by words and meaning')
+    expect(within(screen.getByRole('list', { name: 'Warnings' })).getByText('Runs only gufi_query')).toBeInTheDocument()
+    expect(screen.queryByText(/ssh connection failed/i)).toBeNull()
+    expect(screen.queryByText('Check again')).toBeNull()
+    expect(screen.queryByText('Index depth')).toBeNull()
+    expect(button('Connect')).toBeEnabled()
+    fireEvent.click(button('Connect'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'u-p' }), false))
+    expect(calls.find(c => c.method === 'POST' && c.url === '/api/user-libraries/ssh')?.body).toEqual({ destination: 'lab-2', indexRoot: '/gufi/papers' })
+    expect(calls.some(c => c.url === '/api/user-libraries/space')).toBe(false)
+  })
+
+  it('says in one plain line that a folder is not an index, with no red card', async () => {
+    const line = '/gufi is not the top of a GUFI index. lab-2 runs only gufi_query, so it can only connect an existing GUFI index: give the top folder of the index tree, the one that holds db.db.'
+    space = { ok: false, queryOnly: true, shell: false, steps: [SSH_STEP, { name: 'gufi', ok: true, detail: 'gufi_query 0.8.' }, { name: 'index', ok: false, detail: line }] }
+    stub((_m, u) => unlisted(u))
+    await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await checked()
+    expect(screen.getByTestId('folder-check-notice')).toHaveTextContent(line)
+    expect(screen.getByTestId('folder-check')).not.toHaveClass('blocked')
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    expect(button('Connect')).toBeDisabled()
+  })
+
+  it('a path typed and left with Escape is not used, and says so', async () => {
+    const info = vi.spyOn(toast, 'info')
+    stub((_m, u) => unlisted(u))
+    await show(ONE)
+    await chooseComputer('lab-2')
+    const field = await openFolders()
+    fireEvent.change(field, { target: { value: '/gufi/papers' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Not used: /gufi/papers. Press Enter, or click outside the box, to keep a path you type.'))
+    expect(screen.getByTestId('add-library-folder')).toHaveTextContent('Choose a folder')
   })
 })
 

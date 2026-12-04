@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountsSection, activateParts } from '../src/components/AccountsSection'
 import { NeedsActivate } from '../src/components/NeedsActivate'
 import { accountInHash, accountsHref, openAccounts } from '../src/accounts'
-import { accessOf, choices, choose, reply, srv, stub } from './accessFixtures'
+import { accessOf, choices, choose, reply, srv, type Srv, stub } from './accessFixtures'
 
 const signedInCli = 'Signed in: pw CLI context work (platform-a.example.com).'
 /** The parts ACTIVATE turns on, each with its state, as the table shows them. */
@@ -33,6 +33,16 @@ function sharedViewer(key: Record<string, unknown>, signIn: () => Record<string,
     if (url === '/api/me/platform-sign-in') return reply(signIn())
     return base(input, init)
   }))
+}
+
+// A switch forwards its press to its hidden input as a PointerEvent, which
+// jsdom does not have.
+if (!('PointerEvent' in window)) {
+  class PointerEventShim extends MouseEvent {
+    pointerType: string
+    constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerType = init.pointerType ?? '' }
+  }
+  Object.assign(window, { PointerEvent: PointerEventShim })
 }
 
 describe('Settings, Accounts on a Studio of one', () => {
@@ -268,6 +278,82 @@ describe('an ACTIVATE API key and an endpoint, each in its own card', () => {
     expect(await screen.findByText('Advanced: no key header, 1 header')).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'Save and use' })).toBeEnabled()
     expect(screen.getByLabelText('Endpoint key')).toHaveAttribute('placeholder', 'No key is sent (Advanced, Key header)')
+  })
+})
+
+
+describe('an endpoint that speaks Anthropic\'s Messages API', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+  const anthropic = () => screen.getByRole('switch', { name: 'Anthropic Messages API' })
+  const lastBody = (s: Srv, url: string) => s.calls.filter(c => c.url === url && c.method === 'POST').at(-1)?.body
+
+  it('follows the base URL until it is chosen, and goes with Test and Save', async () => {
+    const s = srv()
+    stub(s)
+    render(<AccountsSection />)
+    await screen.findByText(signedInCli)
+    await openRow('OpenAI-compatible endpoint')
+    expect(anthropic()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://api.anthropic.com/v1' } })
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    // Anthropic takes the key in x-api-key, so Advanced has nothing to add.
+    expect(screen.getByText('Advanced, for portals that differ')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Endpoint key'), { target: { value: 'sk-ant-api03-k7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    await waitFor(() => expect(lastBody(s, '/api/me/model-key/test')).toEqual({
+      key: 'sk-ant-api03-k7', baseUrl: 'https://api.anthropic.com/v1',
+      endpoint: { auth: 'x-api-key', headers: [], models: [], query: '', protocol: 'anthropic' },
+    }))
+
+    // Another service's address turns it off again, until it is chosen.
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://api.openai.com/v1' } })
+    expect(anthropic()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://llm-proxy.example.org/v1' } })
+    fireEvent.click(anthropic())
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://llm-proxy.example.org/anthropic/v1' } })
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save and use' }))
+    await waitFor(() => expect(lastBody(s, '/api/me/model-key')).toEqual({
+      key: 'sk-ant-api03-k7', persist: true, baseUrl: 'https://llm-proxy.example.org/anthropic/v1',
+      endpoint: { auth: 'x-api-key', headers: [], models: [], query: '', protocol: 'anthropic' },
+    }))
+  })
+
+  it('is set by the Anthropic preset, and off again with another', async () => {
+    stub(srv())
+    render(<AccountsSection />)
+    await screen.findByText(signedInCli)
+    await openRow('OpenAI-compatible endpoint')
+    const pick = async (name: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: 'Endpoint' }))
+      const option = await screen.findByRole('option', { name })
+      fireEvent.pointerDown(option)
+      fireEvent.click(option)
+    }
+    await pick('Anthropic API (API key)')
+    await waitFor(() => expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.anthropic.com/v1'))
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    await pick('OpenAI API (API key)')
+    await waitFor(() => expect(anthropic()).toHaveAttribute('aria-checked', 'false'))
+    expect(screen.getByText('Advanced, for portals that differ')).toBeInTheDocument()
+  })
+
+  it('shows a stored endpoint\'s protocol as it was saved, including one saved before there was a choice', async () => {
+    const at = (baseUrl: string) => ({ source: 'endpoint' as const, host: new URL(baseUrl).host, context: null, baseUrl })
+    const s = srv({ access: accessOf({ models: at('https://api.anthropic.com/v1') }), key: { endpoint: { auth: 'bearer', headers: [], models: [], query: '' } } })
+    stub(s)
+    const { unmount } = render(<AccountsSection />)
+    await waitFor(() => expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.anthropic.com/v1'))
+    expect(anthropic()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Save and use' }))
+    await waitFor(() => expect(lastBody(s, '/api/me/model-key')).toEqual({ key: '', persist: true, baseUrl: 'https://api.anthropic.com/v1', endpoint: { auth: 'bearer', headers: [], models: [], query: '' } }))
+    unmount()
+
+    stub(srv({ access: accessOf({ models: at('https://llm-proxy.example.org/v1') }), key: { endpoint: { auth: 'x-api-key', headers: [], models: [], query: '', protocol: 'anthropic' } } }))
+    render(<AccountsSection />)
+    await waitFor(() => expect(screen.getByLabelText('Base URL')).toHaveValue('https://llm-proxy.example.org/v1'))
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Advanced, for portals that differ')).toBeInTheDocument()
   })
 })
 

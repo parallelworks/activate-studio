@@ -43,6 +43,8 @@ import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 const FILE_MIN = 480
 /** The divider between the tree and the file. */
 const DIVIDER = 5
+/** Said before a delete in the main library of a Studio people sign in to. */
+const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
 
 /** Human-sized byte counts for the upload panel. */
 /** A folder a link leads to, as the tree reads its path: shown open, in
@@ -229,12 +231,15 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     return libraryReadOnlyWhy(cfg.libraries, id) ?? `${cfg.libraries?.find(l => l.id === id)?.label ?? 'This library'} is read only`
   }
   // Why labels cannot be set at a path: the main library on a shared
-  // Studio, read only for everyone but its administrators.
+  // Studio where Settings leaves it read only for this person.
   const labelsLockedAt = (p: string): string | null => libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
   // Whether new files and folders may go in at a path: where it is
-  // writable, and in the main library on a shared Studio where everyone
-  // who signs in may add to it (addOnly), though not change what is there.
+  // writable, and in the main library on a shared Studio where Settings
+  // lets this person add to it (addOnly), though not change what is there.
   const addableAt = (p: string) => writableAt(p) || (!(inAll && !p.replace(/^\/+/, '')) && libraryAddOnly(cfg.libraries, libraryAt(p)))
+  // Whether a path is in the main library of a Studio people sign in to,
+  // which everyone there shares: a delete there is everyone's loss.
+  const sharedAt = (p: string) => !!cfg.signIn && libraryAt(p) === primaryId
   // Why nothing may be added at a path; null when it may.
   const addWhyAt = (p: string): string | null => (addableAt(p) ? null : readOnlyAt(p))
   // A folder the viewer owns, which they can share: its library and
@@ -821,7 +826,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     confirmLabel={`Delete ${multiSel.size}`}
                     destructive
                     onConfirm={bulkDelete}
-                  />
+                  >
+                    {selPaths.some(sharedAt) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+                  </ConfirmModal>
                 </div>
               )}
               <Explorer
@@ -991,6 +998,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         closeOnConfirm={false}
         onConfirm={ctxDelete}
       >
+        {deleteTarget && sharedAt(deleteTarget.path) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
         {deleteTarget?.error ? <Callout tone="error" size="sm">{deleteTarget.error}</Callout> : undefined}
       </ConfirmModal>
     </div>

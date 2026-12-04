@@ -94,7 +94,7 @@ phase() { printf '%s\\n' "$1" > "$s/phase"; }
 fail() { printf '%s\\n' "$1" > "$s/error"; exit 1; }
 trap 'echo $? > "$s/exit"' EXIT
 export PATH="$bin:$PATH"
-[ "$(uname -s)" = Darwin ] && export DYLD_LIBRARY_PATH="\${bin%/*}/lib"
+[ "$(uname -s)" = Darwin ] && export DYLD_FALLBACK_LIBRARY_PATH="\${bin%/*}/lib:/usr/local/lib:/usr/lib"
 phase prepare
 if [ ! -d "$src" ]; then
   [ "$create" = 1 ] || fail "$src is not a folder."

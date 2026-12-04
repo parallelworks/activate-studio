@@ -189,6 +189,9 @@ export async function indexText(path: string, { created, reindexing }: { created
   treeChanged()
 }
 
+/** Tests wait for a saved file's indexing to finish before their page goes. */
+export const textIndexingForTests = (): boolean => transfers.some(t => t.kind === 'text' && t.phase === 'indexing')
+
 /** A text file's row in words. */
 export function textTitle(t: Transfer): string {
   const did = t.created ? 'Made' : 'Saved'

@@ -243,6 +243,9 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
     next.depth = depth
     delete next.meaning
     delete next.embeddings
+    // A version before meaning-whole skips a depth it does not know and
+    // reads `meaning`: full is the nearest stop it has.
+    if (depth === 'meaning-whole') next.meaning = 'full'
   }
   for (const k of ['imageDescriptions', 'legacyOffice'] as const) {
     if (body[k] !== undefined) {

@@ -71,10 +71,11 @@ func TestTheAssistantChangesTheMainLibraryOnlyForThoseWhoMay(t *testing.T) {
 	}
 }
 
-// Where everyone who signs in may add to the main library (Settings), the
-// assistant copies into it for them, and changes nothing that is there:
-// writing, editing, moving, renaming, labeling and deleting stay with its
-// administrators.
+// Where Settings leaves the main library to adding only for those who do
+// not administer it (mainLibraryEditors), the assistant copies into it and
+// writes new files there for them, and changes nothing that is there:
+// replacing, editing, moving, renaming, labeling and deleting stay with
+// its administrators.
 func TestTheAssistantAddsToTheMainLibraryWhereEveryoneMay(t *testing.T) {
 	dir := t.TempDir()
 	kb := filepath.Join(dir, "kb")
@@ -100,8 +101,28 @@ func TestTheAssistantAddsToTheMainLibraryWhereEveryoneMay(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(kb, "copied", "a.md")); err != nil || string(b) != "# A\n" {
 		t.Fatalf("the copy: %q %v", b, err)
 	}
+	// A new file is an addition: written, as a new file in a new folder is.
+	for _, p := range []string{"notes/new.md", "fresh/plan.md"} {
+		out, ok = Default.executeInGo(r, "write_kb_file", `{"path":"`+p+`","content":"# New\n"}`, ToolCtx{})
+		if !ok || out == nil || out.Failed {
+			t.Fatalf("a new file %s: %+v", p, out)
+		}
+		if b, err := os.ReadFile(filepath.Join(kb, filepath.FromSlash(p))); err != nil || string(b) != "# New\n" {
+			t.Fatalf("%s: %q %v", p, b, err)
+		}
+	}
+	// What is there is not written over, appended to or replaced.
+	for _, args := range []string{
+		`{"path":"notes/a.md","content":"# Over\n"}`,
+		`{"path":"notes/a.md","content":"# Over\n","overwrite":true}`,
+		`{"path":"notes/a.md","content":"- more\n","append":true}`,
+	} {
+		out, ok := Default.executeInGo(r, "write_kb_file", args, ToolCtx{})
+		if !ok || out == nil || !out.Failed || !strings.Contains(out.Result, "only add new files") {
+			t.Errorf("write_kb_file %s: %+v", args, out)
+		}
+	}
 	for name, args := range map[string]string{
-		"write_kb_file":  `{"path":"notes/new.md","content":"# New\n"}`,
 		"edit_kb_file":   `{"path":"notes/a.md","edits":[{"find":"# A","replace":"# B"}]}`,
 		"move_kb_files":  `{"paths":["notes/a.md"],"to":"moved"}`,
 		"rename_kb_file": `{"path":"notes/a.md","name":"b.md"}`,
@@ -118,7 +139,7 @@ func TestTheAssistantAddsToTheMainLibraryWhereEveryoneMay(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(kb, "notes", "a.md")); string(b) != "# A\n" {
 		t.Errorf("a.md changed: %q", b)
 	}
-	for _, p := range []string{"notes/new.md", "moved", "notes/b.md"} {
+	for _, p := range []string{"moved", "notes/b.md"} {
 		if _, err := os.Stat(filepath.Join(kb, p)); err == nil {
 			t.Errorf("%s was made", p)
 		}

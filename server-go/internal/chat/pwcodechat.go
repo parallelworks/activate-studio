@@ -206,6 +206,9 @@ type pwTarget struct {
 	// relay: the session is on another machine, reached through the
 	// platform (pwcoderelay.go).
 	relay bool
+	// gone says, in one line, that the chat's session was no longer on
+	// its machine, and where the new one works (pwcodegone.go).
+	gone string
 }
 
 func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
@@ -544,7 +547,7 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 	inSpace := ws != ""
 	if ws == "" {
 		var err error
-		if ws, err = s.MakeWorkspace(ctx, site, key, studioChatFolder); err != nil {
+		if ws, err = s.MakeWorkspace(ctx, site, key, m.chatHome(ctx, r, site)); err != nil {
 			return nil, err
 		}
 	}
@@ -628,6 +631,11 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	planning := false
 	if l := c.PWCode; l != nil && l.Site == t.site && l.Session != "" {
 		d, err := pwcode.GetSession(ctx, t.client, l.Session)
+		if pwcode.NotStored(err) && !t.relay {
+			if err := m.sessionGone(ctx, r, t, l); err != nil {
+				return nil, false, err
+			}
+		}
 		// The chat asked to plan: so does the session that takes over.
 		planning = err == nil && jsonv.String(jsonv.Path(d, "permissionMode")) == pwcode.PlanMode
 		if err == nil && l.Persona == t.persona && pwFresh(l.CreatedAt) && jsonv.String(jsonv.Path(d, "archivedAt")) == "" {
@@ -701,7 +709,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		}
 		s, err := m.createWithLast(auth.ContextWithUser(ctx, user(r)), r, t.client, req, last)
 		if err != nil {
-			return nil, false, err
+			return nil, false, m.goneErr(ctx, r, t, err)
 		}
 		id := jsonv.String(jsonv.Path(s, "id"))
 		if id == "" {
@@ -951,7 +959,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
-	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck))
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone))
 	if opens {
 		m.handFirst(res, convID, msgID, content, nil)
 		return nil
@@ -1000,7 +1008,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
-		return fail(err)
+		return fail(m.goneErr(ctx, r, t, err))
 	}
 	if link.Owed != nil {
 		link.Owed = nil

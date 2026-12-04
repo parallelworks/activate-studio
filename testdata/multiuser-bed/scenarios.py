@@ -20,7 +20,7 @@ Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
 (the pw-stand binary), SET, RESULTS (a JSON file for the results).
 """
-import json, os, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
 BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
@@ -631,16 +631,19 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
-def space(user):
+def space(user, wait=120, depth=None):
     st, j, b = call(user, "GET", "/api/user-libraries")
     for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
         if l.get("kind") == "space" or l.get("space"):
             return l["id"]
-    st, j, b = call(user, "POST", "/api/user-libraries/space", {"sourceRoot": "~/studio", "create": True, "label": "My library"})
+    body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+    if depth:
+        body["depth"] = depth
+    st, j, b = call(user, "POST", "/api/user-libraries/space", body)
     if st != 200:
         return None
     lid = j["id"]
-    end = time.time() + 120
+    end = time.time() + wait
     while time.time() < end:
         _, j2, _ = call(user, "GET", "/api/user-libraries")
         l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
@@ -822,6 +825,138 @@ def ext_checks(who, user, lid, l, want):
     check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
 
 
+@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True)
+def make_folder():
+    root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")
+
+    def sudo_lines(user):
+        log = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        return [l.split(" sudo ", 1)[1] for l in log.splitlines() if f" {user} sudo " in l and "/lab/" in l or f" {user} sudo -n true" in l]
+
+    def test(user, folder):
+        st, j, b = call(user, "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+        j = j if isinstance(j, dict) else {}
+        line = next((x.get("detail", "") for x in j.get("steps", []) if x.get("name") == "folder"), "")
+        return st, j, line or b[:300]
+
+    # ada has sudo there without a password; /lab/projects is root's.
+    target = "/lab/projects/ada-papers"
+    st, j, line = test("ada", target)
+    check("ada: the check passes, and says the folder is made with sudo, owned by her", st == 200 and j.get("ok") and line ==
+          f"{target} does not exist yet, and your account cannot write in /lab/projects. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.", line)
+    check("ada: it is to be made, with sudo", j.get("create") == [target] and j.get("sudo") == [target], json.dumps({k: j.get(k) for k in ("create", "sudo")}))
+    check("ada: the check made nothing", root("teamcluster", f"test -e {target} && echo there || echo not")[1].strip() == "not")
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers"})
+    check("ada: not made before she confirms", st == 409, b[:200])
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers", "create": True})
+    check("ada: confirmed, the library is added", st == 200, b[:300])
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("ada: the folder is hers, closed to other accounts", root("teamcluster", f"stat -c '%U %a' {target}")[1].strip() == "ada 700",
+          root("teamcluster", f"stat -c '%U %a' {target}")[1])
+    gid = root("teamcluster", "id -g ada")[1].strip()
+    ran = [l for l in sudo_lines("ada") if l != "-n true"]
+    check("ada: under sudo, only mkdir -p, chown and chmod 700 of the folder", ran == [f"-n mkdir -p -- {target}", f"-n chown -- 2002:{gid} {target}", f"-n chmod 700 -- {target}"], ran)
+    if lid:
+        check("ada: the library is built, as her", (settled("ada", lid) or {}).get("state") == "ready")
+
+    # cy has no sudo there: refused, plainly, and sudo asked once only.
+    st, j, line = test("cy", "/lab/projects/cy-papers")
+    check("cy: refused in one plain line", st == 200 and not j.get("ok") and line == "/lab/projects/cy-papers does not exist, and your account cannot make it: it cannot write in /lab/projects.", line)
+    test("cy", "/lab/projects/cy-notes")
+    asked = sudo_lines("cy")
+    check("cy: sudo asked once, not on every check", asked == ["-n true"], asked)
+
+    # A part one or two letters off a folder there is offered.
+    st, j, line = test("cy", "/lab/projcets/shared-notes")
+    check("cy: told the folder it likely is", line.endswith("Did you mean /lab/projects/shared-notes?"), line)
+    check("cy: and offered it as a choice", j.get("choices") == [{"field": "source", "path": "/lab/projects/shared-notes"}], json.dumps(j.get("choices")))
+    st, j, line = test("bob", "/lab/projcets/bob-new")
+    check("bob (tcsh): the same, for a folder he would make", line.endswith("Did you mean /lab/projects/bob-new?") and j.get("choices") == [{"field": "source", "path": "/lab/projects/bob-new"}], line)
+    if os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing"):
+        st, j, b = call("cy", "GET", "/api/user-libraries/cloud-home?cluster=teamcluster")
+        check("on a cloud cluster: the form knows it, to say what becomes of /lab with the cluster", st == 200 and isinstance(j, dict) and j.get("cloud") is True, b[:200])
+    root("teamcluster", f"rm -rf /lab")
+    if lid:
+        call("ada", "DELETE", f"/api/user-libraries/{lid}")
+
+
+@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
+def cluster_gone():
+    cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
+    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    u = "dan"
+
+    def gone_of(t):
+        return next((d.get("gone") for n, d in t.events if n == "pwcode" and isinstance(d, dict)), "") or ""
+
+    # By file names: a build by meaning waits for an embedding model, which
+    # a runner may not have.
+    lib = space(u, depth="names")
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
+    a, b = new_chat(u), new_chat(u)
+    ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
+    check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
+    st, j, _ = call(u, "GET", f"/api/chat/conversations/{a}")
+    ws = ((j or {}).get("pwcode") or {}).get("workspace", "") if isinstance(j, dict) else ""
+    ws = ws or "/home/dan/studio-chat"
+    # What destroying the cluster takes: pw code's sessions and the folders
+    # under home. The daemon is stopped, as the cluster's would be.
+    daemon(u, "teamcluster", "stop")
+    root("teamcluster", f"rm -rf /home/{u}/.local/state/pw/code-sessions /home/{u}/studio-chat /home/{u}/studio-agents /home/{u}/studio /home/{u}/.activate-studio/indexes")
+
+    # My library's card: its folder and its index are gone.
+    st, j, b_ = call(u, "GET", "/api/user-libraries/there?fresh=1")
+    g = next((x for x in ((j or {}).get("gone") or []) if x.get("id") == lib), {}) if isinstance(j, dict) else {}
+    want = f"/home/{u}/studio on teamcluster is gone, and so is its index." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: My library's card says its folder and its index are gone", (g.get("line") or "").startswith(want), b_[:400])
+
+    # The Code page's listing, then what it found missing.
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    check(f"{u}: the Code page lists the cluster", st == 200, b_[:200])
+    found = []
+    for _ in range(20):
+        time.sleep(1)
+        st, j, b_ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        if found:
+            break
+    # Earlier scenarios' chats of dan's on teamcluster are gone too.
+    line = found[0].get("line", "") if found else ""
+    convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+    n = len(convs)
+    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
+    mach = found[0].get("machineId", "") if found else ""
+
+    # The folder picker: the chats' folder is gone; one never made does not exist.
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path={urllib.parse.quote(ws)}")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    want = f"{ws} on teamcluster is gone." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: the folder picker says the chats' folder is gone", st == 409 and said == want, f"{st} {said}")
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path=%2Fhome%2Fdan%2Fnever-made")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    check(f"{u}: and that a folder never made does not exist", st == 409 and said.startswith("/home/dan/never-made on teamcluster does not exist."), f"{st} {said}")
+
+    # The chat goes on in a new session, and says why.
+    t = send(u, a, "second, in chat a")
+    g = gone_of(t)
+    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
+    check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    for _ in range(20):
+        time.sleep(1)
+        st, j, _ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        now = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+        if a not in now:
+            break
+    line = found[0].get("line", "") if found else ""
+    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
+
+
 @scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)
 def extdb_remote():
     """olivia (administrator) with ADMIN_SHELL as her login (tcsh, or bash),
@@ -902,6 +1037,342 @@ def extdb_remote():
             if lid:
                 call(u, "DELETE", f"/api/user-libraries/{lid}")
         root("teamcluster", "rm -rf " + " ".join(f"/home/{u}/extdb-old /home/{u}/extdb-new" for u in people))
+
+
+# An index built with GUFI's own tools in its common external database
+# format: gufi_dir2index, then each folder's text in ext_assets and
+# ext_bm25 in a shard beside its db.db (GUFI's ext_ur.db), with no words or
+# gvec anywhere.
+EXT_SCHEMA = ("CREATE TABLE ext_assets (asset_id TEXT, component_type TEXT, outer_file_uuid TEXT, inode TEXT, mtime INT64, extra_info TEXT, file_metadata TEXT);"
+              "CREATE VIRTUAL TABLE ext_bm25 USING fts5(inode UNINDEXED, mtime UNINDEXED, extra_info UNINDEXED, outer_file_uuid UNINDEXED, asset_id UNINDEXED, "
+              "chunk_sequence UNINDEXED, start_position UNINDEXED, end_position UNINDEXED, page_start UNINDEXED, page_end UNINDEXED, audio_start_sec UNINDEXED, "
+              "video_start_sec UNINDEXED, video_end_sec UNINDEXED, content);")
+STUDIO_TABLE = re.compile(r"\b(words|wordf|gvec|gchunks|gvecmodel)\b")
+
+
+def gufi_format_index(user):
+    """~/gufi-src indexed into ~/gufi-idx by GUFI's tools, as user, with its
+    text in the shards alone; the index's top folder."""
+    files = " && ".join(f"printf '%s\\n' {shlex.quote(t)} > ~/gufi-src/{n}" for n, t in EXT_FILES.items())
+    text = " ".join(f"WHEN {sq(n.rsplit('/', 1)[-1])} THEN {sq(t)}" for n, t in EXT_FILES.items())
+    fill = (f"ATTACH 'db.db' AS t; {EXT_SCHEMA} "
+            f"INSERT INTO ext_assets SELECT 'a'||inode, 'file', 'u'||inode, inode, mtime, 'bed', '{{}}' FROM t.entries WHERE type = 'f'; "
+            f"INSERT INTO ext_bm25 SELECT inode, mtime, 'bed', 'u'||inode, 'a'||inode, 0, 0, 0, 0, 0, NULL, NULL, NULL, CASE name {text} END FROM t.entries WHERE type = 'f';")
+    script = (f"rm -rf ~/gufi-src ~/gufi-idx && mkdir -p ~/gufi-src/notes ~/gufi-idx && {files} && "
+              f"/opt/studio/gufi/bin/gufi_dir2index -n 2 ~/gufi-src ~/gufi-idx && "
+              f"find ~/gufi-idx -name db.db | while read d; do (cd \"$(dirname \"$d\")\" && {GUFI_SQLITE3} ext_ur.db {shlex.quote(fill)}); done")
+    code, out, err = root("teamcluster", f"su - {user} -s /bin/bash -c {shlex.quote(script)}")
+    return f"/home/{user}/gufi-idx/gufi-src", code, out + err
+
+
+def sq(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def studio_statements(answer):
+    """The GUFI commands a search or query answer traced that name the
+    Studio's own tables, or met a missing table."""
+    bad = []
+    for c in (answer or {}).get("gufi", []) if isinstance(answer, dict) else []:
+        m = STUDIO_TABLE.search(c.get("command", ""))
+        if m or c.get("expected") or "no such table" in (c.get("stderr") or ""):
+            bad.append((m.group(0) if m else "missing table", c.get("command", "")[:200], (c.get("stderr") or "")[:200]))
+    return bad
+
+
+@scenario("extdb-connected", "an index on the shared machine in GUFI's common external database format alone, connected over pw ssh: searched by words and on the Query page with nothing sent to the Studio's tables, bash and tcsh", fast=True)
+def extdb_connected():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            n, tabs = on_disk(index)
+            check(f"{u}: shards beside its db.db files, and none of the Studio's tables", n > 0 and not tabs, (n, tabs))
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": "/opt/studio/gufi/bin", "label": f"GUFI index of {u}"}
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec)
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            check(f"{u} ({shell}): the connection test finds its text in GUFI's external databases",
+                  st == 200 and j.get("ok") and "text in GUFI's external databases" in steps.get("index", {}).get("detail", ""), b[:400])
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): found by '{word}', once", hits == [name], hits)
+                check(f"{u} ({shell}): that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            check(f"{u} ({shell}): and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/bob/gufi-src /home/bob/gufi-idx")
+
+
+# A stand-in for a large index: gufi_query there, given as the GUFI bin
+# directory, that takes 70 s over a count of the whole index (its
+# vrsummary sum of totfiles) while ~/.gufi-slow exists, and runs as GUFI's
+# own otherwise.
+SLOW_GUFI = """#!/bin/sh
+case "$*" in
+  *"sum(totfiles)"*) [ -e "$HOME/.gufi-slow" ] && sleep 70 ;;
+esac
+exec /opt/studio/gufi/bin/gufi_query "$@"
+"""
+
+
+def listed(u, lid):
+    """u's own library lid as GET /api/user-libraries lists it."""
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), {}) if isinstance(j, dict) else {}
+
+
+@scenario("extdb-connected-large", "a large index in GUFI's common external database format alone, connected over pw ssh, whose count of the whole index takes over a minute: the connection test says what its top levels hold and that the count goes on, it is searched by words and on the Query page at once, and the count in the background stores the whole index, bash and tcsh")
+def extdb_connected_large():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            slow = f"/home/{u}/slow-gufi/bin"
+            code, out, err = root("teamcluster", f"su - {u} -s /bin/bash -c " + shlex.quote(
+                f"mkdir -p {slow} && printf '%s' {shlex.quote(SLOW_GUFI)} > {slow}/gufi_query && chmod 755 {slow}/gufi_query && touch ~/.gufi-slow"))
+            check(f"{u}: a gufi_query whose count of the whole index takes over a minute", code == 0, out + err)
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": slow, "label": f"Large GUFI index of {u}"}
+            t0 = time.time()
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec, timeout=240)
+            took = time.time() - t0
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            ix = steps.get("index", {})
+            detail = ix.get("detail", "")
+            check(f"{u} ({shell}): the connection test passes after its minute", st == 200 and j.get("ok") and 55 < took < 120, (took, b[:300]))
+            check(f"{u} ({shell}): its index step says the top levels keep their text in GUFI's external databases",
+                  "In its top three levels, its text is in GUFI's external databases" in detail and "search covers the words in its files now" in detail, detail)
+            check(f"{u} ({shell}): and that the count goes on in the background, as a warning",
+                  "goes on in the background once the library is added" in detail and ix.get("warn") and ix.get("short") == "Still counting", ix)
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec, timeout=240)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            # The count in the background has started, and takes its 70 s.
+            root("teamcluster", f"rm -f /home/{u}/.gufi-slow")
+            x = listed(u, lid)
+            check(f"{u} ({shell}): listed as being counted, its text known", x.get("counting") is True and x.get("fullText") is True, x)
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): while counted, found by '{word}', once", hits == [name], hits)
+                gone = [o for o in (j or {}).get("omitted", []) if o.get("id") == lid] if isinstance(j, dict) else []
+                check(f"{u} ({shell}): and not left out as having no text", not gone, gone)
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): while counted, the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            end = time.time() + 180
+            while time.time() < end and listed(u, lid).get("counting"):
+                time.sleep(3)
+            x = listed(u, lid)
+            check(f"{u} ({shell}): the count in the background is stored with the library", not x.get("counting") and x.get("directories") == 2 and x.get("files") == 2, x)
+            st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": "heron", "library": lid}))
+            hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): once counted, found by 'heron' once, from the shards alone", hits == ["heron.txt"] and not studio_statements(j), (hits, studio_statements(j)[:2]))
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo and "slow-gufi" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/ada/slow-gufi /home/ada/.gufi-slow /home/bob/gufi-src /home/bob/gufi-idx /home/bob/slow-gufi /home/bob/.gufi-slow")
+
+
+def ext_row(lid):
+    """The library's row in Feature previews (olivia's view)."""
+    _, j, _ = call("olivia", "GET", "/api/extdb")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), None) if isinstance(j, dict) else None
+
+
+def ext_only(lid, index_root, files=None, secs=180):
+    """The row once its write has ended with its text in its shards alone
+    (and, given files, with that many files): the row, the shards there and
+    the Studio's tables left in its db.db files."""
+    end = time.time() + secs
+    while True:
+        x = ext_row(lid) or {}
+        n, tabs = on_disk(index_root)
+        if (x.get("extOnly") and not x.get("writing") and not tabs and (files is None or x.get("files") == files)) or time.time() > end:
+            return x, n, tabs
+        time.sleep(1)
+
+
+def local_search(lid, word):
+    """olivia's search of one library: a phrase is searched by meaning too."""
+    q = {"q": word, "library": lid}
+    st, j, b = call("olivia", "GET", "/api/search?" + urllib.parse.urlencode(q))
+    return (j if isinstance(j, dict) else {}), b
+
+
+def shard_times(index_root):
+    """Each shard of an index here, with its modification time."""
+    _, out, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' -printf '%P %T@\\n'")
+    return dict(l.split() for l in out.splitlines() if l.strip())
+
+
+@scenario("extdb-local", "the main library, on the Studio's own machine, converted to GUFI's common external database format keeps its text in its shards alone: searched by words, by meaning and on the Query page, updated folder by folder, and kept so with the preview off", fast=True)
+def extdb_local():
+    """A signed-in Studio builds no library of its own machine's folders
+    (only with sign-in off), so the library here is the main one."""
+    kb_index = "/srv/studio/index/gufi/kb"
+    _, was, _ = call("olivia", "GET", "/api/index/settings")
+    depth = (was or {}).get("depth") if isinstance(was, dict) else None
+    try:
+        st, j, b = call("olivia", "PUT", "/api/index/settings", {"depth": "meaning-documents"})
+        check("the main library's depth: search by meaning", st == 200, b[:300])
+        root("teamcluster", "mkdir -p /srv/studio/kb/birds && printf 'the heron colony nests by the river\\n' > /srv/studio/kb/birds/heron.txt && "
+             "printf 'kestrel survey of the moor\\n' > /srv/studio/kb/birds/kestrel.md && chown -R olivia:olivia /srv/studio/kb/birds")
+        for path in ("", "birds"):
+            st, j, b = call("olivia", "POST", "/api/index/job", {"path": path})
+            check(f"the main library indexed: {path or 'its top folder'}", st == 200, b[:300])
+            time.sleep(2)
+        n, tabs = on_disk(kb_index)
+        check("in the Studio's format: its words in its index, no shards", n == 0 and "words" in tabs, (n, tabs))
+        check("the preview on", *preview(True))
+        st, j, b = call("olivia", "POST", "/api/extdb/kb/write", {})
+        check("Write now", st == 200, b[:300])
+        x, n, tabs = ext_only("kb", kb_index)
+        check("written in GUFI's format, with none of the Studio's tables left in its index", x.get("format") == "ext" and x.get("extOnly") and n > 0 and not tabs, (x, n, tabs))
+        files = x.get("files") or 0
+        for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md"), ("TEAM-HANDBOOK-4410", "team-handbook.txt")):
+            j, b = local_search("kb", word)
+            hits = [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or []) or "name" in (h.get("kinds") or [])]
+            check(f"found by '{word}', once", hits == [name], hits or b[:300])
+            check(f"that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        if x.get("vectors"):
+            j, b = local_search("kb", "birds nesting near water")
+            names = [h.get("name") for h in j.get("hits", []) if "vector" in (h.get("kinds") or [])]
+            check("found by meaning, from the shards' vectors", names[:1] == ["heron.txt"], names or b[:300])
+            check("that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        body = {"library": "kb", "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                             "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+        st, j, b = call("olivia", "POST", "/api/query", body)
+        rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+        check("the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+        check("and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+
+        # An index job of one folder writes that folder's Studio tables; the
+        # write after it puts that folder alone into its shards and drops them.
+        before = shard_times(kb_index)
+        time.sleep(1.1)
+        root("teamcluster", "printf 'osprey nest count\\n' > /srv/studio/kb/birds/osprey.md && chown olivia:olivia /srv/studio/kb/birds/osprey.md")
+        st, j, b = call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        check("an index job of one folder", st == 200, b[:300])
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 1)
+        check("after it, one more file and none of the Studio's tables left", x.get("files") == files + 1 and not tabs, (x, tabs))
+        after = shard_times(kb_index)
+        top = [p for p in before if "/" not in p]
+        check("the top folder's shards were not written again", top and all(after.get(p) == before[p] for p in top), (before, after))
+        check("the folder's were", any(after.get(p) != before.get(p) for p in after if p.startswith("birds/")), (before, after))
+        j, b = local_search("kb", "osprey")
+        check("the new file found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["osprey.md"], b[:300])
+
+        check("the preview off", *preview(False))
+        root("teamcluster", "printf 'the tapir trail\\n' > /srv/studio/kb/birds/tapir.md && chown olivia:olivia /srv/studio/kb/birds/tapir.md")
+        call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 2)
+        check("off: it stays in its shards alone, and a change is written so", x.get("format") == "ext" and x.get("files") == files + 2 and not tabs, (x, tabs))
+        j, b = local_search("kb", "tapir")
+        check("off: the change found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["tapir.md"], b[:300])
+    finally:
+        preview(False)
+        if depth:
+            call("olivia", "PUT", "/api/index/settings", {"depth": depth})
+        root("teamcluster", "rm -rf /srv/studio/kb/birds")
+
+
+def text_put(u, path, text, base="none"):
+    """PUT /api/kb/text in the main library: a new file (base none) or a save over the version base."""
+    h = {"Origin": BASE, "x-pw-user-token": token(u), "Content-Type": "text/plain; charset=utf-8"}
+    q = urllib.parse.urlencode({"library": "kb", "path": path, "base": base})
+    req = urllib.request.Request(f"{BASE}/api/kb/text?{q}", data=text.encode(), method="PUT", headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def main_changes(since):
+    """The main library's changes in the Studio's log after byte since, as (account, action, path)."""
+    out = root("teamcluster", f"tail -c +{since + 1} /srv/studio/server.log")[1]
+    got = []
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if str(e.get("msg", "")).startswith("main library: "):
+            got.append((e.get("account"), e.get("action"), e.get("path")))
+    return got
+
+
+@scenario("main-library-write", "a signed-in person who administers nothing edits and deletes in the shared library, the log names them, and adding only stops it", fast=True)
+def main_library_write():
+    root("teamcluster", "mkdir -p /srv/studio/kb/sw && printf z > /srv/studio/kb/sw/one.zip && printf z > /srv/studio/kb/sw/two.zip "
+                 "&& printf '# Items\\n- first\\n' > /srv/studio/kb/sw/items.md && chown -R olivia:olivia /srv/studio/kb/sw")
+    since = int(root("teamcluster", "stat -c %s /srv/studio/server.log")[1].strip() or 0)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    check("olivia: a snapshot before the changes", st == 200, b[:200])
+    time.sleep(1.2)
+    st, j, b = call("ada", "GET", "/api/libraries")
+    main = next((l for l in (j or {}).get("libraries", []) if l.get("primary")), {}) if isinstance(j, dict) else {}
+    check("ada: the shared library is read/write for her", main.get("writable") is True and not main.get("readOnlyWhy"), str(main)[:300])
+    st, _, b = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["sw/one.zip", "sw/two.zip"]})
+    left = root("teamcluster", "ls -A /srv/studio/kb/sw")[1]
+    check("ada: deletes the two zip files", st == 200 and "zip" not in left, f"{st} {b[:200]} {left!r}")
+    st, _, b = call("ada", "GET", "/api/kb/text?library=kb&path=sw/items.md")
+    try:
+        version = json.loads(b).get("version", "")
+    except ValueError:
+        version = ""
+    st2, b2 = text_put("ada", "sw/items.md", "# Items\n- first\n- second\n", version)
+    now = root("teamcluster", "cat /srv/studio/kb/sw/items.md")[1]
+    check("ada: adds an item to the markdown file", st == 200 and st2 == 200 and now.endswith("- second\n"), f"{st} {st2} {b2[:200]} {now!r}")
+    st, b = text_put("bob", "sw/new-by-bob.md", "# Bob\n")
+    check("bob (tcsh): makes a new file there", st == 200, f"{st} {b[:200]}")
+    st, _, b = call(None, "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("a visitor deletes nothing", st in (401, 403) and "items.md" in root("teamcluster", "ls -A /srv/studio/kb/sw")[1], f"{st} {b[:200]}")
+    got = main_changes(since)
+    for want in (("ada", "delete", "sw/one.zip"), ("ada", "delete", "sw/two.zip"), ("ada", "edit", "sw/items.md"), ("bob", "new file", "sw/new-by-bob.md")):
+        check(f"the Studio's log names {want[0]} for the {want[1]} of {want[2]}", want in got, got[-6:])
+    time.sleep(1.2)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    st2, j, b2 = call("eve", "GET", "/api/kb/history/diff")
+    seen = [(c.get("account"), c.get("action"), c.get("path")) for c in (j or {}).get("changes", [])] if isinstance(j, dict) else []
+    check("History, for anyone: who deleted and edited between the two snapshots", st == 200 and ("ada", "delete", "sw/one.zip") in seen and ("ada", "edit", "sw/items.md") in seen, f"{st} {st2} {seen[-6:]} {b2[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "admins"})
+    check("olivia (administrator): leaves the shared library to adding only", st == 200, b[:200])
+    st, _, b = call("ada", "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("ada, adding only: her delete is refused with the reason", st == 403 and "only its administrators" in str(b), f"{st} {b[:200]}")
+    st, b = text_put("ada", "sw/new-by-ada.md", "# Ada\n")
+    check("ada, adding only: a new file still goes in", st == 200, f"{st} {b[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "everyone"})
+    check("olivia: everyone changes it again", st == 200, b[:200])
+    root("teamcluster", "rm -rf /srv/studio/kb/sw")
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)

@@ -94,6 +94,20 @@ func asPage(c *conversations.Conversation, err error) error {
 	return err
 }
 
+// proxyErr answers err from the session of chat c. A chat's own session
+// pw code no longer has, asked of the session itself (a route an older pw
+// code lacks is not found too), is said in one line (viewGone); the chat
+// reads its link again (useChatLink) and shows its own thread with it.
+func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, err error) error {
+	if c.ID != "" && !t.relay && pwcode.NotStored(err) {
+		if _, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session); pwcode.NotStored(gerr) {
+			w.Header().Set("X-Studio-Chat-Moved", c.ID)
+			return writeErr(w, m.viewGone(r.Context(), r, c, t))
+		}
+	}
+	return writeErr(w, asPage(c, err))
+}
+
 // problemOf is an error's status and words for the reader.
 func problemOf(err error) (int, string) {
 	var de *pwcode.DaemonError
@@ -356,7 +370,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	}
 	v, err := t.client.Call(r.Context(), http.MethodGet, route, nil, 0)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.proxyErr(w, r, c, t, err)
 	}
 	o := jsonv.Obj(v)
 	if o == nil {
@@ -616,7 +630,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.proxyErr(w, r, c, t, err)
 	}
 	switch key {
 	case "GET ":

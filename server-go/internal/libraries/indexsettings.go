@@ -339,6 +339,11 @@ func (s *FileIndexSettings) Save(library string, body map[string]any) error {
 		set("depth", depth)
 		delete(next, "meaning")
 		delete(next, "embeddings")
+		if depth == "meaning-whole" {
+			// A version before meaning-whole skips a depth it does not know
+			// and reads "meaning": full is the nearest stop it has.
+			set("meaning", "full")
+		}
 	}
 	for _, k := range []string{"imageDescriptions", "legacyOffice"} {
 		if v, ok := body[k]; ok {

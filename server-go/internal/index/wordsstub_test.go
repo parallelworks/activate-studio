@@ -78,7 +78,7 @@ func TestAFolderWithNoTextHasAnEmptyWordsTable(t *testing.T) {
 		t.Fatal("quokka should be found in text only")
 	}
 
-	put("bin/n.txt", "narwhal")
+	put("bin/n.txt", "walrus")
 	os.Remove(filepath.Join(kb, "text", "a.txt"))
 	write()
 	if got := objects("bin"); got != table {
@@ -87,8 +87,8 @@ func TestAFolderWithNoTextHasAnEmptyWordsTable(t *testing.T) {
 	if got := objects("text"); got != "table words" {
 		t.Errorf("text after its text went: %s", got)
 	}
-	if found("bin", "narwhal") != 1 || found("text", "quokka") != 0 {
-		t.Fatal("narwhal should be found in bin, quokka nowhere")
+	if found("bin", "walrus") != 1 || found("text", "quokka") != 0 {
+		t.Fatal("walrus should be found in bin, quokka nowhere")
 	}
 
 	// The provenance cleanup and a Studio from before the stub (which drops

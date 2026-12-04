@@ -256,6 +256,14 @@ export function IndexStorageSettings() {
             {info.location.current !== info.location.default && ` The default is ${info.location.default}.`}
           </p>
         </div>
+        {info.location.cloudHome && (
+          <Callout tone="warning" size="sm" title="Under home on a cloud cluster">
+            The Studio keeps its settings, chats and libraries here, under home on the cloud cluster it runs on. Home there is
+            kept when the cluster is stopped and started, and deleted when it is destroyed. To keep them, copy this folder to
+            storage attached to the cluster{info.location.cloudHome.storage.length ? ` (${info.location.cloudHome.storage.join(', ')})` : ''} and
+            set Index Directory in the Studio&apos;s workflow to it.
+          </Callout>
+        )}
         {info.location.canChange ? (
           <div className="ix-actions">
             <Button variant="secondary" disabled={running} onClick={() => { setMoveNote(''); setMoving(true) }}>Choose another place…</Button>

@@ -45,7 +45,7 @@ func HomeCluster() string { return libraries.HomeCluster() }
 // GUFI ($2 the Studio's copy) can run from.
 const spaceCheckSh = `umask 077
 LOOSE_OK=$4
-` + transfers.LooseSh + `
+` + transfers.LooseSh + nearFn + `
 home=$(cd ~ 2>/dev/null && pwd -P)
 printf 'uid=%s\nuser=%s\nhome=%s\nplatform=%s\n' "$lz_uid" "$lz_user" "$home" "$(uname -sm)"
 p=$1
@@ -59,6 +59,7 @@ if [ -e "$p" ] || [ -L "$p" ]; then
   r=$(cd -P -- "$p" 2>/dev/null && pwd -P) || { echo kind=unreadable; exit 0; }
 else
   echo exists=0
+  near "$p"
   r=$p
   while [ ! -e "$r" ]; do r=${r%/*}; [ -n "$r" ] || r=/; done
   r=$(cd -P -- "$r" 2>/dev/null && pwd -P) || { echo kind=unreadable; exit 0; }
@@ -163,6 +164,11 @@ type spaceFound struct {
 	GufiLoose bool
 	// Made: this check made the folder.
 	Made bool
+	// Sudo: the folder does not exist, the account cannot write where it
+	// goes, and the Studio makes it with sudo when the person confirms.
+	Sudo bool
+	// Near is what the check found of a folder that does not exist.
+	Near *folderNear
 	// Closed: no other account can open the folder.
 	Closed bool
 	// Loose is who else can change what is in the folder, or put another
@@ -191,12 +197,24 @@ func (f *spaceFound) shareWhy(t *spaceTarget) string {
 }
 
 func (f *spaceFound) json() *jsonv.Object {
-	create := []any{}
-	if f.Missing {
+	create, sudo := []any{}, []any{}
+	if f.Missing && f.OK {
 		create = append(create, f.Target)
+		if f.Sudo {
+			sudo = append(sudo, f.Target)
+		}
 	}
-	return jsonv.NewObject("ok", f.OK, "steps", stepsJSON(f.Steps), "sourceRoot", f.Target, "create", create,
+	return jsonv.NewObject("ok", f.OK, "steps", stepsJSON(f.Steps), "sourceRoot", f.Target, "create", create, "sudo", sudo, "choices", choicesJSON(f.choices()),
 		"account", f.Info.Account, "acl", f.Info.ACL, "fs", f.Info.FS, "owned", f.Owned, "writable", f.writable || f.Missing, "othersWrite", orNil(f.Loose), "readOnly", orNil(f.ReadOnly))
+}
+
+// choices are the folders offered in place of the one typed: the one it
+// is likely meant to be.
+func (f *spaceFound) choices() []choice {
+	if f.Near == nil || f.Near.Meant == "" {
+		return nil
+	}
+	return []choice{{Field: "source", Path: f.Near.Meant}}
 }
 
 func orNil(s string) any {
@@ -298,7 +316,13 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	if q.folderOnly {
 		route = "1"
 	}
-	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", spaceCheckSh, "_", q.folder, v, flag, grantsLine(q.grants), route}, 90*time.Second)
+	if m.Pool.IsDirect(h.Site, h.Key) {
+		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
+	}
+	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", sudoAsks(h, spaceCheckSh), "_", q.folder, v, flag, grantsLine(q.grants), route}, 90*time.Second)
+	if err != nil && m.Pool.IsDirect(h.Site, h.Key) {
+		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
+	}
 	if err != nil && remote.IsSSH(h.Site) && ctx.Err() == nil {
 		return nil, apierr.New(502, "%s", h.Advice(err.Error()))
 	}
@@ -330,6 +354,11 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 		return done(), nil
 	}
 	f.Missing, f.Made = kv["exists"] != "1", kv["made"] == "1"
+	if f.Missing {
+		n := readNear(f.Target, res.Stdout)
+		f.Near = &n
+		sawSudo(h, res.Stdout)
+	}
 	where := f.Real
 	if f.Missing {
 		where = posixNormalize(f.Target)
@@ -351,8 +380,10 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	case !f.Missing && !f.readable:
 		add(step{Name: "folder", Detail: "Your account cannot open " + f.Real + "."})
 		return done(), nil
+	case f.Missing && !f.writable && f.Near.Sudo && kv["unsafe"] == "":
+		f.Sudo = true
 	case f.Missing && !f.writable:
-		add(step{Name: "folder", Detail: fmt.Sprintf("%s does not exist, or your account cannot open it, and it cannot be made: your account cannot write in %s.", f.Target, f.Real)})
+		add(step{Name: "folder", Detail: cannotMakeLine(f.Target, f.Real, f.Near) + meantLine(f.Near)})
 		return done(), nil
 	}
 	mode, _ := strconv.ParseUint(kv["mode"], 8, 32)
@@ -409,7 +440,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	}
 	switch {
 	case f.Missing:
-		add(step{Name: "folder", OK: true, Detail: f.Target + " does not exist yet. It is made, closed to other accounts, when you confirm."})
+		add(step{Name: "folder", OK: true, Detail: madeLine(f.Target, f.Real, user, f.Sudo) + meantLine(f.Near)})
 	case !f.Owned:
 		found, can := fmt.Sprintf("%s belongs to another account (uid %s)", f.Real, kv["owner"]), "That account can add, change and remove what is in it."
 		short := "Another account owns it"
@@ -755,7 +786,13 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 	if err != nil {
 		return nil, err
 	}
+	if m.Pool.IsDirect(t.site, t.key) {
+		return m.testAsIndex(ctx, t, q), nil
+	}
 	f, err := m.checkSpace(ctx, t.host, q)
+	if err != nil && m.Pool.IsDirect(t.site, t.key) {
+		return m.testAsIndex(ctx, t, q), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -765,7 +802,7 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 		if f.Missing {
 			src = f.Target
 		}
-		p := m.probeFolders(ctx, t.host, buildSpec{SourceRoot: src, IndexRoot: idx}, gufiFound{Bin: f.GufiBin, Ran: true})
+		p := m.probeFolders(ctx, t.host, buildSpec{SourceRoot: src, IndexRoot: idx, SourceChecked: true}, gufiFound{Bin: f.GufiBin, Ran: true})
 		for _, s := range p.Steps {
 			if !s.OK || s.Name == "index" || s.Name == "extract" {
 				f.Steps = append(f.Steps, s)
@@ -773,16 +810,48 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 		}
 		f.OK = allOK(f.Steps)
 		o = f.json().Set("embedMB", undef(p.EmbedMB)).Set("embedWhy", undef(p.EmbedWhy))
-		create := []any{}
-		for _, c := range p.Create {
-			create = append(create, c)
+		// The source folder as the folder check found it, then the index's.
+		sudo := []string{}
+		if f.Sudo {
+			sudo = append(sudo, f.Target)
 		}
+		for _, c := range p.Sudo {
+			if c != src {
+				sudo = append(sudo, c)
+			}
+		}
+		choices := f.choices()
+		for _, c := range p.Choices {
+			if c.Field != "source" {
+				choices = append(choices, c)
+			}
+		}
+		o.Set("choices", choicesJSON(choices))
 		if f.OK {
-			o.Set("create", create)
+			o.Set("create", strsJSON(p.Create)).Set("sudo", strsJSON(sudo))
 		}
 	}
 	why := f.shareWhy(t)
 	return o.Set("system", t.name).Set("canShare", f.OK && why == "").Set("shareWhy", orNil(why)).Set("myLibraryWhy", orNil(myLibraryWhy(f, idx))), nil
+}
+
+// testAsIndex is the check of a folder on a host whose login runs only
+// gufi_query: nothing can be indexed there, so the folder is tested as an
+// existing GUFI index to connect, read only (queryOnly), with gufi_query
+// alone. Its ssh step says what the host allows and what happens next.
+func (m *Module) testAsIndex(ctx context.Context, t *spaceTarget, q spaceAsk) *jsonv.Object {
+	var p *probe
+	if t.transport == "ssh" {
+		p = m.probeIndex(ctx, t.host, indexSpec{IndexRoot: q.folder, GufiBin: q.gufi}, false)
+	} else {
+		p = m.probePw(ctx, pwSpec{Cluster: t.site, IndexRoot: q.folder, GufiBin: q.gufi}, t.key, false)
+	}
+	for i, s := range p.Steps {
+		if s.Name == "ssh" && s.OK {
+			p.Steps[i].Detail = fmt.Sprintf("Connected to %s. Its login runs only gufi_query, so a folder cannot be indexed there. The folder is checked as an existing GUFI index instead, to connect read only.", t.host.Reached)
+		}
+	}
+	return p.testJSON().Set("queryOnly", true).Set("indexRoot", q.folder).Set("system", t.name)
 }
 
 // wantsMyLibrary is whether a folder becomes a space. On a Studio people
@@ -846,6 +915,11 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 			return nil, 0, "", apierr.New(409, "%s does not exist yet. Confirm to create it.", f.Target)
 		}
 		q.create = true
+		if f.Sudo {
+			if err := m.sudoMake(ctx, t.host, []string{f.Target}); err != nil {
+				return nil, 0, "", err
+			}
+		}
 		if f, err = m.checkSpace(ctx, t.host, q); err != nil {
 			return nil, 0, "", err
 		}

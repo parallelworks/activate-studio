@@ -197,7 +197,7 @@ func TestLibraryBuild(t *testing.T) {
 	if got := c["create"].([]any); len(got) != 2 || got[0] != fresh || got[1] != idx {
 		t.Fatalf("create: %v", got)
 	}
-	if !strings.Contains(c["steps"].([]any)[1].(map[string]any)["detail"].(string), "does not exist yet; it is created, empty") {
+	if !strings.Contains(c["steps"].([]any)[1].(map[string]any)["detail"].(string), "does not exist yet. It is made, empty, when you confirm") {
 		t.Fatalf("source detail: %v", c["steps"])
 	}
 	if _, err := os.Stat(fresh); err == nil {

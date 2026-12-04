@@ -587,7 +587,7 @@ test('the status lists every release an update brings, a failed macOS build incl
   assert.deepEqual(Object.keys(s.releases[0]).sort(), ['entries', 'publishedAt', 'url', 'version'])
   assert.equal(s.releases[0].publishedAt, '2026-10-20T12:00:00Z')
   assert.match(s.releases[0].url, /\/releases\/v1\.142$/)
-  assert.deepEqual(Object.keys(s.releases[2].entries[0]).sort(), ['body', 'pr', 'title'])
+  assert.deepEqual(Object.keys(s.releases[2].entries[0]).sort(), ['body', 'pr', 'prs', 'title'])
   assert.equal(s.releases[2].entries[0].body, 'What "Search: faster" changed.')
   assert.ok(Number.isInteger(s.releases[2].entries[0].pr))
 

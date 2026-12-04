@@ -3,16 +3,16 @@ import { Button, Callout, Checkbox, Field, IconButton, Input, Loader, Popover, S
 import { ChevronDownIcon, FolderIcon, HelpIcon } from '@parallelworks/ui/icons'
 import { SIGN_IN_STOPPED, SIGN_IN_TO_USE, needsActivate } from '../accounts'
 import {
-  api, type FolderCount, type FolderShare, type IndexDepth, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary,
+  api, type FolderChoice, type FolderCount, type FolderShare, type IndexDepth, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary,
 } from '../api'
 import { useAppConfig } from '../config'
 import { plural } from '../plural'
 import { sshOptionsProblem } from '../sshOptions'
 import { BucketLibraryForm } from './BucketLibraryForm'
 import { ClusterLibraryForm } from './ClusterLibraryForm'
-import { FolderCheckCard, countLine, stepWarnings, type CheckWarning } from './FolderCheckCard'
+import { FolderCheckCard, countLine, stepWarnings, type CheckWarning, type FolderPick } from './FolderCheckCard'
 import { DEFAULT_LIBRARY_DEPTH, DEFAULT_REMOTE_LIBRARY_DEPTH, DEPTHS, depthHelp, readsImages, useOcrHere } from './IndexDepth'
-import { CreateConfirm, intoView, postJson, type CheckStep } from './LibraryFormParts'
+import { CreateConfirm, intoView, makeLabel, postJson, type CheckStep } from './LibraryFormParts'
 import { LibraryImport } from './LibraryImport'
 import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
 import { NeedsActivate } from './NeedsActivate'
@@ -25,6 +25,7 @@ import { SystemChip } from './SystemChip'
 import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName, type AddOptions, type PwBuckets, type Target } from './addLibraryTarget'
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
+import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome } from '../cloudHome'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -63,8 +64,15 @@ type Kind = FolderShare['kind']
 type Access = FolderShare['access']
 const KIND_LABEL: Record<Kind, string> = { user: 'A person', group: 'A group', everyone: 'Everyone' }
 
-interface IndexCheck { ok: boolean; steps: CheckStep[]; directories?: number; files?: number; fullText?: boolean; vectors?: boolean }
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[] }
+interface IndexCheck {
+  ok: boolean; steps: CheckStep[]; directories?: number; files?: number; fullText?: boolean; vectors?: boolean
+  /** The login runs a shell there; false where it runs only gufi_query. */
+  shell?: boolean
+  /** The folder of the main form, on a host whose login runs only
+   *  gufi_query: checked as an existing index, to connect. */
+  queryOnly?: boolean
+}
+interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
 type AnyCheck = Partial<SpaceCheck> & Partial<IndexCheck> & { ok: boolean; steps: CheckStep[] }
 
 const EMPTY = { indexRoot: '', sourceRoot: '', gufiBin: '', sshOptions: '', id: '' }
@@ -314,6 +322,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
     return () => { live = false }
   }, [asksStatus, statusRound])
   const signedIn = () => { setError(''); setStatusRound(n => n + 1); onSignedIn() }
+  // On a cloud cluster home is deleted with the cluster: a folder on storage
+  // attached to it is offered first for My library, and home is noted.
+  const cloud = useCloudHome(cluster && !connect ? cluster : null)
+  const onStorage = cloud?.cloud && !cloud.homeShared ? cloud.suggested ?? '' : ''
 
   const [typedFolder, setFolder] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY)
@@ -336,7 +348,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   // My library is offered for a folder only the viewer sees, where people
   // sign in, and is chosen to begin with for someone who has none.
   const mine = signIn && !!cluster && !connect && (myPicked ?? (!!status?.available && !status.spaces.length))
-  const folder = (typedFolder ?? (mine && who === 'me' ? status?.suggested ?? '' : '')).trim()
+  const folder = (typedFolder ?? (mine && who === 'me' ? onStorage || (status?.suggested ?? '') : '')).trim()
   const sshOptions = ssh ? form.sshOptions.trim() : ''
   const sshProblem = sshOptions ? sshOptionsProblem(sshOptions) : null
   const trimmed = { indexRoot: form.indexRoot.trim(), sourceRoot: form.sourceRoot.trim(), gufiBin: form.gufiBin.trim(), id: form.id.trim() }
@@ -410,34 +422,46 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
 
   const found = check.result
   const passed = !!found?.ok
+  // A host whose login runs only gufi_query: the folder is an existing
+  // index to connect, whichever way it was asked for, and what it is not
+  // is said in one plain line.
+  const queryOnly = remote && (!!found?.queryOnly || (connect && found?.shell === false))
+  const asIndex = connect || queryOnly
   const failing = found && !found.ok ? found.steps.find(s => !s.ok)?.detail ?? 'The check did not pass.' : ''
   const blocked = check.error || failing
+  const notice = queryOnly && failing && !check.error ? failing : undefined
   const refused = check.error.startsWith('The platform refused') || error.startsWith('The platform refused')
   const create = found?.create ?? []
-  const isNew = !connect && create.some(c => c === found?.sourceRoot || c === folder)
+  const sudo = found?.sudo ?? []
+  const isNew = !asIndex && create.some(c => c === found?.sourceRoot || c === folder)
+  // How the folder is made, in one line, and what happens to it on a cloud
+  // cluster, with the folders offered in its place.
+  const made = isNew ? found?.steps.find(s => s.ok && (s.name === 'folder' || s.name === 'source'))?.detail : undefined
+  const fate = !asIndex ? clusterDiskFate(cloud, folder) : ''
+  const lasting = !fate ? '' : mine && onStorage ? onStorage : storageFolderFor(cloud, folder.replace(/\/+$/, '').split('/').pop() ?? '')
   const meaning = depth.startsWith('meaning')
 
   const warnings: CheckWarning[] = !passed ? [] : [
     ...stepWarnings(found.steps),
-    ...(remote && !connect && (found.readOnly || found.writable === false)
+    ...(remote && !asIndex && (found.readOnly || found.writable === false)
       ? [{ short: 'Read only for you', detail: found.readOnly ?? 'Your account cannot write in the folder itself, so the Library writes only in what it holds that your account can change.' }] : []),
-    ...(!connect && remote && meaning && found.embedMB ? [{ short: `Search by meaning sends its model there (about ${found.embedMB} MB, once)`, detail: 'The first build sends the Studio\'s embedding model and its packages to ~/.activate-studio/embed there, as you. Names and words are searchable first.' }] : []),
-    ...(!connect && remote && meaning && !found.embedMB && found.embedWhy ? [{ short: 'No search by meaning there', detail: found.embedWhy }] : []),
+    ...(!asIndex && remote && meaning && found.embedMB ? [{ short: `Search by meaning sends its model there (about ${found.embedMB} MB, once)`, detail: 'The first build sends the Studio\'s embedding model and its packages to ~/.activate-studio/embed there, as you. Names and words are searchable first.' }] : []),
+    ...(!asIndex && remote && meaning && !found.embedMB && found.embedWhy ? [{ short: 'No search by meaning there', detail: found.embedWhy }] : []),
     ...(!connect && here && ocr === false && readsImages(depth) ? [{ short: 'No text from images: tesseract is not installed here', detail: 'Images and scanned pages are found by name until it is.' }] : []),
   ]
-  const facts = connect
+  const facts = asIndex
     ? (passed ? [found.directories !== undefined ? plural(found.directories, 'folder') : '', found.files !== undefined ? plural(found.files, 'file') : '',
         found.vectors ? 'searched by words and meaning' : found.fullText ? 'searched by words' : here ? 'searched by name' : ''].filter(Boolean).join(' · ') : undefined)
     : counted.result?.count ? countLine(counted.result.count) : counted.result || counted.error ? 'Not counted' : undefined
 
-  const noShare = !cluster ? '' : passed && !found.canShare ? found.shareWhy ?? '' : ''
-  const shared = who === 'shared' && !!cluster && !noShare
+  const noShare = !cluster || queryOnly ? '' : passed && !found.canShare ? found.shareWhy ?? '' : ''
+  const shared = who === 'shared' && !!cluster && !noShare && !queryOnly
   const noACL = passed && !!found.owned && found.acl === false
   const kinds: Kind[] = noACL ? ['everyone'] : ['user', 'group', 'everyone']
   const shownKind: Kind = kinds.includes(kind) ? kind : kinds[0]
   const shownAccess: Access = shownKind === 'everyone' ? 'read' : access
   const noMy = passed ? found.myLibraryWhy ?? null : null
-  const myLibrary = mine && !shared && !noMy
+  const myLibrary = mine && !shared && !noMy && !queryOnly
   const ready = passed && !sshProblem && (!shared || shownKind === 'everyone' || !!account.trim())
   const prefilled = myLibrary ? 'My library' : folder ? suggested && suggested.path === folder ? suggested.label : folderName(folder) : ''
   const name = typedName ?? prefilled
@@ -445,6 +469,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const label = typedName?.trim() || (suggested && suggested.path === folder && !myLibrary ? suggested.label : undefined)
 
   const choose = (path: string) => { holdHeight(); setError(''); setFolder(path) }
+  const picks: FolderPick[] = [
+    ...(found?.choices ?? []).map(c => ({ kind: 'meant' as const, path: c.path, onPick: () => (c.field === 'index' ? set({ indexRoot: c.path }) : choose(c.path)) })),
+    ...(lasting && lasting !== folder ? [{ kind: 'storage' as const, path: lasting, onPick: () => choose(lasting) }] : []),
+  ]
   const add = async (made: boolean) => {
     setBusy(true); setError('')
     try {
@@ -457,6 +485,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         onAdded(r.library, true, true)
       } else if (connect) {
         onAdded(await postJson<{ id: string; label: string }>(`/api/user-libraries/${cluster ? 'pw' : 'ssh'}`, { ...asked.body, label }), false)
+      } else if (queryOnly) {
+        // The folder typed in the main form, connected as the index it is.
+        const given = trimmed.gufiBin ? { gufiBin: trimmed.gufiBin } : {}
+        onAdded(await postJson<{ id: string; label: string }>(`/api/user-libraries/${cluster ? 'pw' : 'ssh'}`, { ...reach, indexRoot: folder, ...given, label }), false)
       } else {
         const lib = await api.addSpace({
           ...(asked.body as unknown as SpaceAsk), label, depth,
@@ -504,20 +536,26 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         </Callout>
       )}
       {checks && (
-        <FolderCheckCard path={folder} place={place} facts={facts} counting={counted.busy} isNew={isNew} busy={check.busy} blocked={blocked}
-          warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
+        <FolderCheckCard path={folder} place={place} facts={facts} counting={counted.busy && !queryOnly} isNew={isNew} sudo={sudo.includes(found?.sourceRoot ?? folder)}
+          made={made} fate={fate && !lasting ? `${fate} To keep files past that, attach storage to the cluster on the platform.` : fate} picks={picks}
+          busy={check.busy} blocked={blocked} notice={notice} warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
+      )}
+      {cloud && mine && onStorage && folder === onStorage && (
+        <Callout tone="info" size="sm" title="On attached storage">
+          {lastingWhy(cloud)} A folder under home, such as <code>~/studio</code>, can still be chosen.
+        </Callout>
       )}
       {refused && status?.signInOffered && <PlatformSignInPanel onChanged={() => { check.again(); signedIn() }} />}
       {target && !naming && !gone && (folder || ssh) && (
         <div className="lib-review" aria-label="Review" role="group">
           {folder && !blocked && <>
             <Field label="Name" layout="inline" size="sm"><Input size="sm" value={name} onChange={e => setName(e.target.value)} /></Field>
-            {connect && (
+            {connect && !queryOnly && (
               <Field label="Files" layout="inline" size="sm" description="The files it was made from, to open them. Without them, names and details only.">
                 <FolderField place={target!} sshOptions={sshOptions} value={form.sourceRoot} empty="Not given" label="Files folder" onPick={p => set({ sourceRoot: p })} />
               </Field>
             )}
-            {cluster && !connect && (
+            {cluster && !asIndex && (
               <Field label="Who sees it" layout="inline" size="sm" group description={noShare ? <span data-testid="no-share">Shared is not offered here. {noShare}</span> : undefined}>
                 <div className="lib-review-row">
                   <SegmentedControl size="sm" label="Who sees it" value={shared ? 'shared' : 'me'} onValueChange={v => { holdHeight(); setWho(v) }}
@@ -546,16 +584,16 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                 </Field>
               </>
             )}
-            {!connect && (
+            {!asIndex && (
               <Field label="Index depth" layout="inline" size="sm" description={depthHelp(depth)}>
                 <Select size="sm" width="content" items={DEPTHS.map(d => ({ value: d.value, label: d.label }))} value={depth} disabled={busy} onValueChange={v => { if (v) setDepth(v) }} />
               </Field>
             )}
-            {mine && !shared && <p className="muted lib-add-about" data-testid="my-library-line">{noMy ?? 'It becomes My library, where your chats and the assistant\'s files are saved.'}</p>}
+            {mine && !shared && !queryOnly && <p className="muted lib-add-about" data-testid="my-library-line">{noMy ?? 'It becomes My library, where your chats and the assistant\'s files are saved.'}</p>}
           </>}
           <MoreOptions open={more} onToggle={() => { holdHeight(); setMore(m => !m) }}>
             <div className="lib-more-fields">
-              {signIn && cluster && !connect && !shared ? (
+              {signIn && cluster && !asIndex && !shared ? (
                 <div className="lib-add-my">
                   <label className="lib-add-my-line">
                     <Checkbox checked={myLibrary} disabled={!!noMy || busy} onCheckedChange={v => { holdHeight(); setMy(v) }} aria-label="Use as My library" />
@@ -569,7 +607,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                   error={sshProblem ?? undefined}
                   description="For a jump host or other settings: -J, -p, -i, -l, -F, and -o Keyword=value. Used on every ssh to this host." onChange={e => set({ sshOptions: e.target.value })} />
               ) : <></>}
-              {!connect ? (
+              {!asIndex ? (
                 <PathOption label="Index folder" place={target!} placeholder={here ? 'in the Studio\'s own data folder' : '~/.activate-studio/indexes/…'} value={form.indexRoot}
                   description="Where the index is written: an empty or new folder, outside the folder to index." onChange={indexRoot => set({ indexRoot })} />
               ) : <></>}
@@ -585,16 +623,16 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         </div>
       )}
       {error && <Callout tone="error" live>{error}</Callout>}
-      {cluster && !connect && options.space && (
+      {cluster && !asIndex && options.space && (
         <section className="lib-add-shared" aria-label={`Shared with me on ${place}`}>
           <SharedWithMe compact system={cluster} where={place} title="Shared with me" onAdded={lib => onAdded(lib, true)} />
         </section>
       )}
       <div className="query-actions">
         <Button variant="primary" loading={busy} disabled={!ready || busy || check.busy}
-          onClick={() => (create.length ? setConfirming(true) : void add(false))}>{connect ? 'Connect' : 'Index'}</Button>
+          onClick={() => (create.length && !asIndex ? setConfirming(true) : void add(false))}>{asIndex ? 'Connect' : makeLabel(create, sudo, 'Index')}</Button>
       </div>
-      <CreateConfirm open={confirming} paths={create} where={here ? 'on this computer' : `on ${place}, as ${found?.account ?? 'you'}`}
+      <CreateConfirm open={confirming} paths={create} sudo={sudo} where={here ? 'on this computer' : `on ${place}, as ${found?.account ?? 'you'}`}
         onClose={() => setConfirming(false)} onConfirm={() => { setConfirming(false); return add(true) }} />
     </>
   )

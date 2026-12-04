@@ -39,6 +39,7 @@ These are the same pages the app shows under Help, and the guides for running an
 | [Extraction](EXTRACTION.md) | `index-extract`: reading the text of a list of files for an index, on this computer, next to the storage, or as a scheduler job array |
 | [GUFI external databases (preview)](EXTDB-PREVIEW.md) | the GUFI common external database schema feature preview: what it writes and where, turning it on and off, pointing `gufi_query` and `gufi_vt` at it, and its risks |
 | [Go server](GO-PORT.md) | the port of the server to Go: its layout, the plan and state of the port, and where it differs from the Node server |
+| [Landing changes and releasing](RELEASING.md) | branch, required checks and squash merge; the Preview and Stable channels; publishing a release, and what to do when a build fails |
 | [GUFI for macOS](GUFI-MACOS.md) | GUFI built for macOS 14 and later: the published archive, building and checking it |
 
 What changed in each version is in the [change log](../CHANGELOG.md).

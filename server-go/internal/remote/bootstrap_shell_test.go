@@ -37,7 +37,8 @@ func TestBootstrapLeavesTheLoginShellNothingToExpand(t *testing.T) {
 	}
 }
 
-// The bootstrap still starts the loop: a command sent to it runs.
+// The bootstrap still starts the loop: it says it is ready, and a command
+// sent to it runs.
 func TestBootstrapStartsTheLoop(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -51,7 +52,11 @@ func TestBootstrapStartsTheLoop(t *testing.T) {
 		}
 		w := func(s string) string { return "x" + base64.StdEncoding.EncodeToString([]byte(s)) }
 		io.WriteString(in, w("echo")+" "+w("hi")+"\n")
-		line, _ := bufio.NewReader(out).ReadString('\n')
+		rd := bufio.NewReader(out)
+		if ready, _ := rd.ReadString('\n'); ready != readyLine+"\n" {
+			t.Fatalf("%s: the loop said %q first, want %q", site, ready, readyLine)
+		}
+		line, _ := rd.ReadString('\n')
 		in.Close()
 		cmd.Wait()
 		want := "0 o" + base64.StdEncoding.EncodeToString([]byte("hi\n")) + " e"
