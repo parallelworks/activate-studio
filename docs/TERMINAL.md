@@ -3,6 +3,9 @@
 The Terminal page opens a shell in the Studio. It has three targets:
 
 - **This computer**: a login shell as the POSIX user the Studio runs as.
+  Offered only when sign-in is off: with sign-in on that shell would act as
+  the Studio's account, which no person may borrow (the rule
+  `agentsites.LocalSiteAllowed` states for the Code page).
 - **A host over ssh**: a login on an `ssh://` site, through the Studio user's
   own keys and `~/.ssh/config`. The sites come from the person's libraries,
   the hosts in `~/.ssh/config`, or a `user@host` typed in.
@@ -17,14 +20,18 @@ Leaving the page, or pressing Close, ends the shell.
 
 | Target | Runs as |
 | --- | --- |
-| This computer | the Studio's POSIX user |
+| This computer | the Studio's POSIX user, offered only with sign-in off |
 | A host over ssh | the Studio user's ssh keys and config |
 | A cluster over pw ssh | the viewer's ACTIVATE credential, passed in `PW_API_KEY` |
 
-On a Studio with sign-in on, opening any terminal needs a signed-in person.
-Plain ssh cannot separate people at the server: it uses the one user's keys.
-Give each person their own key there if they must be distinct, or use pw ssh,
-which does.
+On a Studio with sign-in on, opening a remote terminal needs a signed-in
+person, and this computer is not offered. Plain ssh cannot separate people at
+the server: it uses the one user's keys. Give each person their own key there
+if they must be distinct, or use pw ssh, which does.
+
+The shell on this computer runs with this process's environment minus the
+variables whose names mark a credential (`platform.WithoutSecrets`), so it
+does not inherit the deployment's `PW_API_KEY` or model keys.
 
 ## The shared view
 
@@ -47,7 +54,11 @@ frames carry one byte of type and the payload:
 | `0x02` | page → server | the bytes typed |
 | `0x03` | server → page | the PTY's output |
 | `0x04` | server → page | exit, `{"code":N}` |
-| `0x05` | server → page | an error sentence |
+| `0x05` | server → page | an error sentence, for a host that fails after the socket opens |
+
+This server refuses a target before the socket opens (an HTTP answer, which
+the page reads through `/api/terminal/ready`), so its own sockets never send
+`0x05`; the view still handles it for a host that fails later.
 
 The server owns the PTY (`internal/terminal`); a different host may replace
 the transport without changing the view.

@@ -9,7 +9,9 @@ import type { TerminalConnection } from './connection'
  *   0x02 input   the bytes typed       page -> server
  *   0x03 output  the PTY's bytes       server -> page
  *   0x04 exit    {"code":N}            server -> page
- *   0x05 error   a sentence            server -> page
+ *   0x05 error   a sentence            server -> page (a host that fails
+ *                                        after the socket opens; this
+ *                                        server answers before it)
  *
  * This adapter is what the Foundation's terminal view (#859) would call a
  * connection. A different host can swap it for an ssh channel without

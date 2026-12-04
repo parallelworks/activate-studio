@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Callout, EmptyState } from '@parallelworks/ui'
 import { api, type PwSystem, type UserLibrary } from '../api'
+import { useShared } from '../statusShare'
 import { Terminal } from '../terminal/Terminal'
 import { checkTerminal, openTerminal, type TerminalLink, type TerminalState, type TerminalTarget } from '../terminal/socket'
 
@@ -20,6 +21,9 @@ export function TerminalView() {
   const [state, setState] = useState<TerminalState>('connecting')
   const [reason, setReason] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // With sign-in on this computer's shell would act as the Studio's
+  // account, so the server refuses it and the page does not offer it.
+  const authOn = useShared().authEnabled
 
   useEffect(() => {
     let live = true
@@ -37,6 +41,7 @@ export function TerminalView() {
   }, [link])
 
   const open = useCallback(async (t: TerminalTarget) => {
+    setTarget(t)
     setError(null)
     setState('connecting')
     setReason(null)
@@ -54,7 +59,13 @@ export function TerminalView() {
     setLink(openTerminal(t, 80, 24))
   }, [])
 
-  const targets = useMemo(() => targetsOf(libraries, hosts, systems), [libraries, hosts, systems])
+  const targets = useMemo(() => targetsOf(libraries, hosts, systems, authOn === true), [libraries, hosts, systems, authOn])
+  // A remote target picked before auth was known, or a local one the server
+  // refuses, falls back to the first offered.
+  const active = useMemo(
+    () => (target && targets.some(t => sameTarget(t.target, target)) ? target : targets[0]?.target ?? null),
+    [target, targets],
+  )
 
   if (link) {
     return (
@@ -78,8 +89,9 @@ export function TerminalView() {
     <div className="terminal-page terminal-choose">
       <h2 className="terminal-h">Open a terminal</h2>
       <p className="terminal-note">
-        A shell on this computer runs as the Studio's own user. A host over ssh uses this computer's keys
-        and <code>~/.ssh/config</code>; a cluster over pw ssh runs with your own ACTIVATE sign-in.
+        {authOn ? 'With sign-in on, the shell on this computer is not offered: it would act as the Studio\'s own account. ' : 'A shell on this computer runs as the Studio\'s own user. '}
+        A host over ssh uses this computer's keys and <code>~/.ssh/config</code>; a cluster over pw ssh runs
+        with your own ACTIVATE sign-in.
       </p>
       {error && <Callout tone="error" title="The terminal did not open">{error}</Callout>}
       {targets.length === 0 && libraries === null ? null : (
@@ -88,7 +100,7 @@ export function TerminalView() {
             <button
               key={t.key}
               type="button"
-              className={`terminal-target${sameTarget(t.target, target) ? ' picked' : ''}`}
+              className={`terminal-target${active !== null && sameTarget(t.target, active) ? ' picked' : ''}`}
               onClick={() => setTarget(t.target)}
             >
               <span className="terminal-target-label">{t.label}</span>
@@ -117,15 +129,22 @@ export function TerminalView() {
         <datalist id="terminal-ssh-hosts">
           {hosts.map(h => <option key={h} value={h} />)}
         </datalist>
-        <Button type="button" onClick={() => open(target)}>Open {labelOf(target)}</Button>
+        <Button type="button" disabled={!active} onClick={() => { if (active) void open(active) }}>
+          Open {active ? labelOf(active) : 'a terminal'}
+        </Button>
       </form>
       {systems.length > 0 && (
         <p className="terminal-note">
           Clusters this Studio can reach over pw ssh: {systems.map(s => s.name).join(', ')}.
         </p>
       )}
-      {libraries !== null && targets.length <= 1 && (
-        <EmptyState title="No remote systems yet" description="Add a library on an ssh host or a cluster, or open a shell on this computer." />
+      {libraries !== null && targets.length === 0 && (
+        <EmptyState
+          title="No remote systems yet"
+          description={authOn
+            ? 'With sign-in on, this computer is not offered. Add a library on an ssh host or a cluster.'
+            : 'Add a library on an ssh host or a cluster, or open a shell on this computer.'}
+        />
       )}
     </div>
   )
@@ -133,9 +152,9 @@ export function TerminalView() {
 
 type Pick = { key: string; label: string; detail: string; target: TerminalTarget }
 
-function targetsOf(libraries: UserLibrary[] | null, hosts: string[], systems: PwSystem[]): Pick[] {
-  const out: Pick[] = [{ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } }]
-  const seen = new Set<string>(['local'])
+function targetsOf(libraries: UserLibrary[] | null, hosts: string[], systems: PwSystem[], signedIn: boolean): Pick[] {
+  const out: Pick[] = signedIn ? [] : [{ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } }]
+  const seen = new Set<string>(signedIn ? [] : ['local'])
   for (const h of hosts) {
     const key = `ssh:${h}`
     if (seen.has(key)) continue

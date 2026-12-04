@@ -18,7 +18,9 @@
 // touching the view.
 //
 // Who runs it: a plain ssh site or this computer runs as the Studio's own
-// POSIX user, with that user's keys and ~/.ssh/config. A cluster's login
+// POSIX user, with that user's keys and ~/.ssh/config. This computer's
+// shell is offered only when sign-in is off: with sign-in on it would act
+// as the Studio's account, which no person may borrow. A cluster's login
 // over pw ssh runs with the viewer's own platform key in PW_API_KEY, never
 // the deployment's, so people sharing a Studio act as themselves there.
 package terminal
@@ -110,6 +112,11 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	if err != nil {
 		return target{}, "", err
 	}
+	// Agentsites.LocalSiteAllowed, for the same reason: the shell runs as
+	// the Studio's account, so with sign-in on no person may have it.
+	if t.local && v.AuthEnabled {
+		return target{}, "", platform.KbError(409, "A shell on this computer runs as the Studio's own account, so with sign-in on it is not offered. Open a cluster instead, where your own ACTIVATE sign-in logs you in as yourself.")
+	}
 	if !t.local && !remote.IsSSH(t.site) && key == "" {
 		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
@@ -194,6 +201,9 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 			shell = "/bin/sh"
 		}
 		cmd := exec.Command(shell, "-l")
+		// Not the deployment's secrets: this shell is for a person, and
+		// PW_API_KEY, model keys and cloud tokens are not theirs to read.
+		cmd.Env = platform.WithoutSecrets(os.Environ())
 		if home, err := os.UserHomeDir(); err == nil {
 			cmd.Dir = home
 		}

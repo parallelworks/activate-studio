@@ -77,6 +77,17 @@ func TestCommandBuildsLoginShell(t *testing.T) {
 	if got := strings.Join(local.Args, " "); got != "/bin/sh -l" {
 		t.Fatalf("local shell: got %q", got)
 	}
+	// The shell is for a person: not the deployment's own key.
+	t.Setenv("PW_API_KEY", "deployment-key")
+	scrubbed, err := s.command(target{local: true}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range scrubbed.Env {
+		if strings.HasPrefix(kv, "PW_API_KEY=") {
+			t.Fatalf("the local shell inherits the deployment's key: %q", kv)
+		}
+	}
 
 	ssh, err := s.command(target{site: "ssh://ada@host.example"}, "")
 	if err != nil {
@@ -107,24 +118,37 @@ func contains(words []string, want string) bool {
 	return false
 }
 
-// TestReadyTellsAClusterNeedsAnOwnKey checks the preflight the page asks
-// before opening a socket, whose answer a refused WebSocket cannot show.
-func TestReadyTellsAClusterNeedsAnOwnKey(t *testing.T) {
-	s := &Routes{
+// TestReadyGatesTheTerminal checks the preflight the page asks before
+// opening a socket, whose answer a refused WebSocket cannot show: a cluster
+// needs the viewer's own key, and this computer needs sign-in off, as
+// agentsites.LocalSiteAllowed has it.
+func TestReadyGatesTheTerminal(t *testing.T) {
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	signedIn := &Routes{
 		a:    &app.App{Log: slog.Default()},
-		pool: remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }}),
+		pool: pool,
 		viewer: func(*http.Request) (*platform.Viewer, error) {
 			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
 		},
 		key: func(*platform.Viewer) (string, error) { return "", nil },
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
-	if _, err := s.ready(httptest.NewRecorder(), req); err == nil {
+	if _, err := signedIn.ready(httptest.NewRecorder(), req); err == nil {
 		t.Fatal("a cluster with no key of the viewer's own must be refused")
 	}
 	local := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=local", nil)
-	if v, err := s.ready(httptest.NewRecorder(), local); err != nil {
-		t.Fatalf("this computer needs no key: %v", err)
+	if _, err := signedIn.ready(httptest.NewRecorder(), local); err == nil {
+		t.Fatal("with sign-in on, a shell on this computer must be refused")
+	}
+
+	alone := &Routes{
+		a:      &app.App{Log: slog.Default()},
+		pool:   pool,
+		viewer: func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+		key:    func(*platform.Viewer) (string, error) { return "", nil },
+	}
+	if v, err := alone.ready(httptest.NewRecorder(), local); err != nil {
+		t.Fatalf("without sign-in this computer needs no key: %v", err)
 	} else if v == nil {
 		t.Fatal("ready says nothing")
 	}
