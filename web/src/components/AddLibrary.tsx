@@ -3,16 +3,16 @@ import { Button, Callout, Checkbox, Field, IconButton, Input, Loader, Popover, S
 import { ChevronDownIcon, FolderIcon, HelpIcon } from '@parallelworks/ui/icons'
 import { SIGN_IN_STOPPED, SIGN_IN_TO_USE, needsActivate } from '../accounts'
 import {
-  api, type FolderCount, type FolderShare, type IndexDepth, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary,
+  api, type FolderChoice, type FolderCount, type FolderShare, type IndexDepth, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary,
 } from '../api'
 import { useAppConfig } from '../config'
 import { plural } from '../plural'
 import { sshOptionsProblem } from '../sshOptions'
 import { BucketLibraryForm } from './BucketLibraryForm'
 import { ClusterLibraryForm } from './ClusterLibraryForm'
-import { FolderCheckCard, countLine, stepWarnings, type CheckWarning } from './FolderCheckCard'
+import { FolderCheckCard, countLine, stepWarnings, type CheckWarning, type FolderPick } from './FolderCheckCard'
 import { DEFAULT_LIBRARY_DEPTH, DEFAULT_REMOTE_LIBRARY_DEPTH, DEPTHS, depthHelp, readsImages, useOcrHere } from './IndexDepth'
-import { CreateConfirm, intoView, postJson, type CheckStep } from './LibraryFormParts'
+import { CreateConfirm, intoView, makeLabel, postJson, type CheckStep } from './LibraryFormParts'
 import { LibraryImport } from './LibraryImport'
 import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
 import { NeedsActivate } from './NeedsActivate'
@@ -25,7 +25,7 @@ import { SystemChip } from './SystemChip'
 import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName, type AddOptions, type PwBuckets, type Target } from './addLibraryTarget'
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
-import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHome } from '../cloudHome'
+import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome } from '../cloudHome'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -72,7 +72,7 @@ interface IndexCheck {
    *  gufi_query: checked as an existing index, to connect. */
   queryOnly?: boolean
 }
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[] }
+interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
 type AnyCheck = Partial<SpaceCheck> & Partial<IndexCheck> & { ok: boolean; steps: CheckStep[] }
 
 const EMPTY = { indexRoot: '', sourceRoot: '', gufiBin: '', sshOptions: '', id: '' }
@@ -432,7 +432,13 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const notice = queryOnly && failing && !check.error ? failing : undefined
   const refused = check.error.startsWith('The platform refused') || error.startsWith('The platform refused')
   const create = found?.create ?? []
+  const sudo = found?.sudo ?? []
   const isNew = !asIndex && create.some(c => c === found?.sourceRoot || c === folder)
+  // How the folder is made, in one line, and what happens to it on a cloud
+  // cluster, with the folders offered in its place.
+  const made = isNew ? found?.steps.find(s => s.ok && (s.name === 'folder' || s.name === 'source'))?.detail : undefined
+  const fate = !asIndex ? clusterDiskFate(cloud, folder) : ''
+  const lasting = !fate ? '' : mine && onStorage ? onStorage : storageFolderFor(cloud, folder.replace(/\/+$/, '').split('/').pop() ?? '')
   const meaning = depth.startsWith('meaning')
 
   const warnings: CheckWarning[] = !passed ? [] : [
@@ -463,6 +469,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const label = typedName?.trim() || (suggested && suggested.path === folder && !myLibrary ? suggested.label : undefined)
 
   const choose = (path: string) => { holdHeight(); setError(''); setFolder(path) }
+  const picks: FolderPick[] = [
+    ...(found?.choices ?? []).map(c => ({ kind: 'meant' as const, path: c.path, onPick: () => (c.field === 'index' ? set({ indexRoot: c.path }) : choose(c.path)) })),
+    ...(lasting && lasting !== folder ? [{ kind: 'storage' as const, path: lasting, onPick: () => choose(lasting) }] : []),
+  ]
   const add = async (made: boolean) => {
     setBusy(true); setError('')
     try {
@@ -526,15 +536,13 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         </Callout>
       )}
       {checks && (
-        <FolderCheckCard path={folder} place={place} facts={facts} counting={counted.busy && !queryOnly} isNew={isNew} busy={check.busy} blocked={blocked} notice={notice}
-          warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
+        <FolderCheckCard path={folder} place={place} facts={facts} counting={counted.busy && !queryOnly} isNew={isNew} sudo={sudo.includes(found?.sourceRoot ?? folder)}
+          made={made} fate={fate && !lasting ? `${fate} To keep files past that, attach storage to the cluster on the platform.` : fate} picks={picks}
+          busy={check.busy} blocked={blocked} notice={notice} warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
       )}
-      {cloud && underCloudHome(cloud, folder) && (
-        <Callout tone="info" size="sm" title="Under home on a cloud cluster">
-          {cloudHomeFate(cloud.cluster)}{mine && onStorage
-            ? <> {onStorage} is on storage attached to the cluster.{' '}
-              <Button size="sm" variant="outline" onClick={() => choose(onStorage)}>Use {onStorage}</Button></>
-            : ` ${attachedStorage(cloud) || 'To keep files past that, attach storage to the cluster on the platform.'}`}
+      {cloud && mine && onStorage && folder === onStorage && (
+        <Callout tone="info" size="sm" title="On attached storage">
+          {lastingWhy(cloud)} A folder under home, such as <code>~/studio</code>, can still be chosen.
         </Callout>
       )}
       {refused && status?.signInOffered && <PlatformSignInPanel onChanged={() => { check.again(); signedIn() }} />}
@@ -622,9 +630,9 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
       )}
       <div className="query-actions">
         <Button variant="primary" loading={busy} disabled={!ready || busy || check.busy}
-          onClick={() => (create.length && !asIndex ? setConfirming(true) : void add(false))}>{asIndex ? 'Connect' : 'Index'}</Button>
+          onClick={() => (create.length && !asIndex ? setConfirming(true) : void add(false))}>{asIndex ? 'Connect' : makeLabel(create, sudo, 'Index')}</Button>
       </div>
-      <CreateConfirm open={confirming} paths={create} where={here ? 'on this computer' : `on ${place}, as ${found?.account ?? 'you'}`}
+      <CreateConfirm open={confirming} paths={create} sudo={sudo} where={here ? 'on this computer' : `on ${place}, as ${found?.account ?? 'you'}`}
         onClose={() => setConfirming(false)} onConfirm={() => { setConfirming(false); return add(true) }} />
     </>
   )

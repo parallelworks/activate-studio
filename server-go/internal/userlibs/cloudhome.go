@@ -194,5 +194,41 @@ func (m *Module) cloudHomeOf(ctx context.Context, site, key string) *jsonv.Objec
 		}
 	}
 	o.Set("storage", storage).Set("suggested", suggested)
+	// Where pw code works for them there by default (chat.pwcodeTargetIn,
+	// agentsites.defaultWorkspace): on that storage, where there is any.
+	if w := whereOf(o); w.Storage != "" {
+		o.Set("pwcode", jsonv.NewObject("chat", w.Lasting(PWCodeChatFolder), "agents", w.Lasting(PWCodeAgentsFolder)))
+	}
 	return keep()
+}
+
+// PWCodeChatFolder and PWCodeAgentsFolder are the names of pw code's own
+// folders, under home or on storage that outlives a cloud cluster.
+const (
+	PWCodeChatFolder   = "studio-chat"
+	PWCodeAgentsFolder = "studio-agents"
+)
+
+// CloudWhere is what is known of the cluster site for key's owner, as
+// GET /api/user-libraries/cloud-home finds it; nil where it is not known.
+func (m *Module) CloudWhere(ctx context.Context, site, key string) *cloudhome.Where {
+	if site == "" {
+		return nil
+	}
+	w := whereOf(m.cloudHomeOf(ctx, site, key))
+	return &w
+}
+
+// whereOf reads a cloud-home answer.
+func whereOf(o *jsonv.Object) cloudhome.Where {
+	w := cloudhome.Where{Cluster: jsonv.String(get(o, "cluster")), Cloud: get(o, "cloud") == true,
+		Home: jsonv.String(get(o, "home")), HomeShared: get(o, "homeShared") == true}
+	for _, x := range jsonv.Arr(get(o, "storage")) {
+		s := jsonv.Obj(x)
+		if f := jsonv.String(get(s, "folder")); f != "" {
+			w.Storage, w.Kind, w.Mount = f, jsonv.String(get(s, "kind")), jsonv.String(get(s, "path"))
+			break
+		}
+	}
+	return w
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
@@ -1559,7 +1560,7 @@ func (r *Registry) Remove(id string) error {
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
 	}
 	if c := l.CopyOf; c != nil {
 		looking, running := r.copyRunning(l.ID)

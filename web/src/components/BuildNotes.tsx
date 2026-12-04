@@ -1,17 +1,18 @@
 import type { ReactNode } from 'react'
 import { Button, toast } from '@parallelworks/ui'
-import { api, type BuildNotes } from '../api'
+import { api, type BuildNotes, type UnreadFile } from '../api'
 import { plural } from '../plural'
 
 /**
  * The notes under a library built of a folder here (libraries.BuildNotes):
- * the documents its last pass could not read, and the files a cloud storage
- * provider keeps online only, which are indexed by name and not downloaded
- * unless the person chooses Download and read them.
+ * the documents its last pass could not read, one click from a list of
+ * them, and, for a folder of a cloud storage provider, whether the files it
+ * keeps online only are downloaded and read. They are indexed by name
+ * either way; the switch is there whether or not any is online only now.
  */
 export function buildNotes(id: string, b: BuildNotes, onChanged: () => unknown): ReactNode[] {
   const out: ReactNode[] = []
-  if (b.unread) out.push(`${plural(b.unread, 'document')} could not be read; the index log names them.`)
+  if (b.unread) out.push(<UnreadFiles key="unread" count={b.unread} files={b.unreadFiles ?? []} />)
   const set = (download: boolean) => {
     api.setLibraryDownload(id, download).then(
       () => { toast.success(download ? 'Downloading and reading the files kept online only.' : 'Files kept online only are no longer downloaded.'); onChanged() },
@@ -20,13 +21,32 @@ export function buildNotes(id: string, b: BuildNotes, onChanged: () => unknown):
   }
   if (b.download) {
     out.push(<span key="online">Files kept online only are downloaded and read. <Button size="sm" variant="ghost" onClick={() => set(false)}>Stop downloading</Button></span>)
-  } else if (b.onlineOnly) {
+  } else if (b.onlineOnly || b.cloud) {
     out.push(
       <span key="online">
-        {plural(b.onlineOnly, 'file is', 'files are')} online only: indexed by name, not downloaded.{' '}
+        {b.onlineOnly
+          ? `${plural(b.onlineOnly, 'file is', 'files are')} online only: indexed by name, not downloaded.`
+          : 'Files kept online only are indexed by name, not downloaded.'}{' '}
         <Button size="sm" variant="ghost" onClick={() => set(true)}>Download and read them</Button>
       </span>,
     )
   }
   return out
+}
+
+/** "N documents could not be read", opening to each one's path and why;
+ *  past the first 50, how many more the index log names. */
+export function UnreadFiles({ count, files, noun = 'document' }: { count: number; files: UnreadFile[]; noun?: string }) {
+  const line = `${plural(count, noun)} could not be read`
+  if (!files.length) return <span>{line}; the index log names them.</span>
+  const more = count - files.length
+  return (
+    <details className="lib-unread">
+      <summary>{line}</summary>
+      <ul aria-label={`${plural(count, noun)} not read`}>
+        {files.map(f => <li key={f.path}><span className="lib-unread-path">{f.path}</span>: {f.reason}</li>)}
+      </ul>
+      {more > 0 && <p>And {more.toLocaleString()} more; the index log names them.</p>}
+    </details>
+  )
 }

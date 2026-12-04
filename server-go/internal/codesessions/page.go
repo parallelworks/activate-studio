@@ -71,6 +71,7 @@ func registerPage(mux *http.ServeMux, s *routes) {
 	}
 	mux.HandleFunc("GET "+pagePrefix+"/openai/models", s.pageModels)
 	mux.HandleFunc("GET "+pagePrefix+"/where", s.pageWhere)
+	mux.HandleFunc("GET "+pagePrefix+"/gone", s.pageGone)
 	mux.HandleFunc("GET "+pagePrefix+"/icon", s.pageIcon)
 }
 
@@ -193,6 +194,13 @@ func (s *routes) pageTarget(r *http.Request, machine string) (*pageTarget, error
 // answer back as it came. A refusal of the credential or a platform
 // without the feature is said in the person's terms.
 func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, method, path string, body []byte) {
+	s.forwardAbout(w, r, t, method, path, body, "", "")
+}
+
+// forwardAbout is forward for a request about a machine's folders or one
+// of its sessions (session, "" for folders): a refusal that the folder or
+// the session is not there is said in one line (Gone).
+func (s *routes) forwardAbout(w http.ResponseWriter, r *http.Request, t *pageTarget, method, path string, body []byte, machine, session string) {
 	ctx, cancel := context.WithTimeout(r.Context(), pageTimeout)
 	defer cancel()
 	header := map[string]string{"Authorization": "Bearer " + t.key, "Accept": "application/json"}
@@ -218,6 +226,18 @@ func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, 
 		writeProblem(w, http.StatusUnauthorized, "The platform refused your credential; sign in again, or renew your API key under Settings, Accounts.")
 		return
 	}
+	if machine != "" && res.StatusCode >= 400 {
+		said := string(raw)
+		if v, err := jsonv.Decode(raw); err == nil {
+			if d := jsonv.String(jsonv.Path(v, "detail")); d != "" {
+				said = d
+			}
+		}
+		if line := goneLine(r, machine, "", res.StatusCode, said, session); line != "" {
+			writeProblem(w, http.StatusConflict, line)
+			return
+		}
+	}
 	if method == http.MethodGet && path == "/api/code/sessions" && res.StatusCode == http.StatusOK {
 		raw = claudeCodeListing(r, raw)
 		raw = twinListing(raw)
@@ -227,9 +247,14 @@ func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, 
 			viewer = v.Username()
 		}
 		raw = studioHomeListing(raw, signIn, viewer, s.localHere(r, signIn))
-		if Listed != nil {
+		if Listed != nil || Missing != nil {
 			if v, err := jsonv.Decode(raw); err == nil {
-				Listed(r, jsonv.Arr(jsonv.Path(v, "sessions")))
+				if Listed != nil {
+					Listed(r, jsonv.Arr(jsonv.Path(v, "sessions")))
+				}
+				if Missing != nil {
+					missing(r, jsonv.Arr(jsonv.Path(v, "machines")), jsonv.Arr(jsonv.Path(v, "sessions")))
+				}
 			}
 		}
 	}
@@ -246,8 +271,21 @@ func (s *routes) forward(w http.ResponseWriter, r *http.Request, t *pageTarget, 
 // callLocal sends one request to this computer's pw code and writes its
 // answer.
 func callLocal(w http.ResponseWriter, r *http.Request, c pwcode.Client, method, route string, body any) {
+	callLocalAbout(w, r, c, method, route, body, nil, "")
+}
+
+// callLocalAbout is callLocal for a request about this computer's folders
+// or one of its sessions (session, "" for folders), as goneLine says.
+func callLocalAbout(w http.ResponseWriter, r *http.Request, c pwcode.Client, method, route string, body any, m *Machine, session string) {
 	v, err := c.Call(r.Context(), method, route, body, pageTimeout)
 	if err != nil {
+		var de *pwcode.DaemonError
+		if m != nil && errors.As(err, &de) && !de.Unreached {
+			if line := goneLine(r, m.ID, m.Name, de.Status, de.Message, session); line != "" {
+				writeProblem(w, http.StatusConflict, line)
+				return
+			}
+		}
 		writeErr(w, err)
 		return
 	}
@@ -274,6 +312,42 @@ func (t *pageTarget) localMachineView() *jsonv.Object {
 	return o
 }
 
+// goneLine is the one line Gone has for an answer (status, said) to a
+// request about machine's folders or its session: a folder pw code says is
+// not there, or a session it does not have; "" for any other answer.
+func goneLine(r *http.Request, machine, name string, status int, said, session string) string {
+	if Gone == nil {
+		return ""
+	}
+	if folder := pwcode.FolderGoneIn(said); folder != "" {
+		return Gone(r, machine, name, folder, "")
+	}
+	if session != "" && status == http.StatusNotFound {
+		return Gone(r, machine, name, "", session)
+	}
+	return ""
+}
+
+// missing tells Missing of a listing after the answer, which waits on
+// nothing it finds (it may ask the cluster what it is).
+func missing(r *http.Request, machines, sessions []any) {
+	r = r.WithContext(context.WithoutCancel(r.Context()))
+	go Missing(r, machines, sessions)
+}
+
+// pageGone is GET /api/code-page/gone: the sessions the Studio opened for
+// the viewer that their machine's pw code no longer has, as the last
+// listing found them.
+func (s *routes) pageGone(w http.ResponseWriter, r *http.Request) {
+	var v any = []any{}
+	if MissingNow != nil {
+		if x := MissingNow(r); x != nil {
+			v = x
+		}
+	}
+	writeJSON(w, http.StatusOK, jsonv.NewObject("gone", v))
+}
+
 // pageListing is GET /api/code/sessions: the viewer's machines and
 // sessions as the platform lists them for them, or this computer's.
 func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +367,9 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 	}
 	if Listed != nil {
 		Listed(r, sessions)
+	}
+	if Missing != nil {
+		missing(r, machines, sessions)
 	}
 	writeJSON(w, http.StatusOK, jsonv.NewObject("machines", machines, "sessions", sessions))
 }
@@ -369,10 +446,10 @@ func (s *routes) pageDirectories(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a chat in Assistant, which works in your own folder.")
 			return
 		}
-		callLocal(w, r, t.local, http.MethodGet, "/v1/directories?"+q, nil)
+		callLocalAbout(w, r, t.local, http.MethodGet, "/v1/directories?"+q, nil, &t.machine, "")
 		return
 	}
-	s.forward(w, r, t, http.MethodGet, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/directories?"+q, nil)
+	s.forwardAbout(w, r, t, http.MethodGet, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/directories?"+q, nil, machine, "")
 }
 
 // pageClaude reads the Claude models or accounts the machine offers a new
@@ -559,7 +636,7 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.a.Log.Info("code page: started a session", "machine", machine, "mode", mode, "via", "this computer")
-		callLocal(w, r, t.local, http.MethodPost, "/v1/sessions", body)
+		callLocalAbout(w, r, t.local, http.MethodPost, "/v1/sessions", body, &t.machine, "")
 		return
 	}
 	mach, machErr := PlatformMachine(r, s.p, machine)
@@ -584,7 +661,7 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := jsonv.Marshal(body)
 	s.a.Log.Info("code page: started a session", "user", s.viewerName(r), "machine", machine, "mode", mode, "via", "platform")
-	s.forward(w, r, t, http.MethodPost, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/sessions", raw)
+	s.forwardAbout(w, r, t, http.MethodPost, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/sessions", raw, machine, "")
 }
 
 // Listed and Renamed, set by the chat, are told of the viewer's sessions as
@@ -593,6 +670,17 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 var (
 	Listed  func(r *http.Request, rows []any)
 	Renamed func(r *http.Request, id, name string)
+	// Gone, set by the chat, words in one line an answer that a folder
+	// (folder, as the daemon named it) or a session (session, "" for a
+	// folder) is not on the machine (chat/pwcodegone.go); "" leaves the
+	// answer as it came. name is the machine's where the page knows it.
+	Gone func(r *http.Request, machine, name, folder, session string) string
+	// Missing, set by the chat, is told of each listing the page draws,
+	// to find the sessions the Studio opened that it no longer has.
+	Missing func(r *http.Request, machines, sessions []any)
+	// MissingNow is what Missing found for r's viewer, for GET
+	// /api/code-page/gone.
+	MissingNow func(r *http.Request) any
 )
 
 // answered keeps the status of an answer.
@@ -707,12 +795,12 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 		if body != nil {
 			b = body
 		}
-		callLocal(w, r, t.local, r.Method, "/v1/sessions/"+url.PathEscape(id)+suffix+query, b)
+		callLocalAbout(w, r, t.local, r.Method, "/v1/sessions/"+url.PathEscape(id)+suffix+query, b, &t.machine, id)
 		return
 	}
 	var raw []byte
 	if body != nil {
 		raw, _ = jsonv.Marshal(body)
 	}
-	s.forward(w, r, t, r.Method, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/sessions/"+platform.EncodeURIComponent(id)+suffix+query, raw)
+	s.forwardAbout(w, r, t, r.Method, "/api/code/machines/"+platform.EncodeURIComponent(machine)+"/sessions/"+platform.EncodeURIComponent(id)+suffix+query, raw, machine, id)
 }

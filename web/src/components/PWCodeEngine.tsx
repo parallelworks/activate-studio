@@ -560,3 +560,34 @@ export function PWCodeModelNotice({ conversationId }: { conversationId: string |
     </div>
   )
 }
+
+/**
+ * Says that a chat's pw code session was no longer on its machine (and,
+ * where it was, that its folder was gone too), and where the new one works:
+ * the server's one line (chat/pwcodegone.go). Shown in that conversation
+ * until it is dismissed.
+ */
+export function PWCodeGoneNotice({ conversationId, said = '' }: { conversationId: string | null; said?: string }) {
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [closed, setClosed] = useState('')
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { conversationId?: string; gone?: string }
+      if (d?.conversationId && d.gone) setNotes(n => ({ ...n, [d.conversationId as string]: d.gone as string }))
+    }
+    window.addEventListener('ade-pwcode-session', on)
+    return () => window.removeEventListener('ade-pwcode-session', on)
+  }, [])
+  // What the last turn said, else what the chat's view was told.
+  const note = (conversationId ? notes[conversationId] : undefined) || said
+  if (!note || !conversationId || note === closed) return null
+  const close = () => { setClosed(note); setNotes(n => { const { [conversationId]: _, ...rest } = n; return rest }) }
+  return (
+    <div className="cred-banner pwcode-notice">
+      <Callout variant="bar" tone="warning" title="pw code session gone"
+        action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
+        <p>{note}</p>
+      </Callout>
+    </div>
+  )
+}

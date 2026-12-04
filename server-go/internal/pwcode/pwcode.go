@@ -42,6 +42,9 @@ const ProtocolVersion = 2
 type DaemonError struct {
 	Message string
 	Status  int
+	// Code is the problem's code where the daemon gave one
+	// (workspace_invalid).
+	Code string
 	// Unreached: the daemon was not reached, or did not answer in time,
 	// on Site ("" for this host's); Message says what the pipe or socket
 	// said.
@@ -193,8 +196,9 @@ func Request(ctx context.Context, client Doer, method, route string, body any, t
 // statusError is a daemon's refusal, worded from its problem's detail or
 // title, else its body.
 func statusError(status int, parsed any, text []byte) error {
-	detail := ""
+	detail, code := "", ""
 	if o := jsonv.Obj(parsed); o != nil {
+		code = jsonv.String(jsonv.Path(o, "code"))
 		d, _ := o.Get("detail")
 		t, _ := o.Get("title")
 		switch {
@@ -213,7 +217,42 @@ func statusError(status int, parsed any, text []byte) error {
 	if WantsModel(detail) {
 		return &DaemonError{Message: NoModel, Status: status}
 	}
-	return &DaemonError{Message: "pw code daemon: " + detail, Status: status}
+	return &DaemonError{Message: "pw code daemon: " + detail, Status: status, Code: code}
+}
+
+// goneRe is pw code's refusal of a folder that is not there: a session's
+// (`this session's workspace "<dir>" no longer exists`) or a new one's
+// (`workspace "<dir>" does not exist`).
+var goneRe = regexp.MustCompile(`(?:workspace|directory) "([^"]+)" (?:no longer exists|does not exist)`)
+
+// FolderGone is the folder an error says is not there, for a session whose
+// folder is gone or a new session in one that does not exist; "" for any
+// other error.
+func FolderGone(err error) string {
+	if err == nil {
+		return ""
+	}
+	if m := goneRe.FindStringSubmatch(err.Error()); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// FolderGoneIn is FolderGone for an answer's text.
+func FolderGoneIn(said string) string {
+	if m := goneRe.FindStringSubmatch(said); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// NotStored is whether err is the daemon's answer for a session it does
+// not have: not found, and not one it has saved but not taken up ("not
+// live").
+func NotStored(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.Status == http.StatusNotFound && !de.Unreached &&
+		!strings.Contains(strings.ToLower(de.Message), "not live")
 }
 
 // NoModel is what the Studio says where pw code has no model to run on: pw

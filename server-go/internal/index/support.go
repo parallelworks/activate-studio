@@ -17,13 +17,11 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // ---- dirScan.ts ----
-
-// ExcludeDirs are config.ts's EXCLUDE_DIRS.
-var ExcludeDirs = []string{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints"}
 
 // Scan is scanLatestDetail's answer.
 type Scan struct {
@@ -44,16 +42,10 @@ type Scan struct {
 }
 
 // ScanLatest is dirScan.ts's scanLatestDetail: names starting with a dot
-// are passed over, and so are the folders exclude names.
-func ScanLatest(root string, exclude, skip []string) Scan {
-	ex := map[string]bool{}
-	for _, e := range exclude {
-		ex[e] = true
-	}
-	passOver := map[string]bool{}
-	for _, e := range append(append([]string{}, exclude...), skip...) {
-		passOver[e] = true
-	}
+// are passed over, and so are the folders skip names, the skip file's that
+// gufi_dir2index passes over.
+func ScanLatest(root string, skip []string) Scan {
+	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
 	// result is put together in the order a walk one folder at a time
@@ -102,7 +94,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 				continue
 			}
 			if e.IsDir() {
-				if !ex[e.Name()] {
+				if !passOver[e.Name()] {
 					dirs = append(dirs, e.Name())
 				}
 				continue

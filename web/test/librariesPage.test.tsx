@@ -91,6 +91,8 @@ interface Server {
   deleted?: boolean
   /** What /api/user-libraries/cloud-home says of each cluster. */
   cloud?: Record<string, Record<string, unknown>>
+  /** What /api/user-libraries/there says is gone. */
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
@@ -238,6 +240,7 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
       return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
@@ -640,13 +643,13 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
     await pickOption('Index depth', 'Text$')
     expect(screen.getByText('Search finds names and the words in files.')).toBeInTheDocument()
-    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you index it')
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you confirm')
     await checked()
-    fireEvent.click(screen.getByRole('button', { name: 'Index' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Create this folder?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
     expect(within(dialog).getByText('~/papers')).toBeInTheDocument()
     expect(posted(s, '/api/libraries/build')).toHaveLength(0)
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     await waitFor(() => expect(posted(s, '/api/libraries/build')).toHaveLength(1))
     expect(posted(s, '/api/libraries/build')[0].body).toEqual({ sourceRoot: '~/papers', depth: 'text', create: true })
     await waitFor(() => expect(success).toHaveBeenCalledWith(expect.stringMatching(/searchable by name once its folders are indexed; text and meaning, where its depth has them, follow in that order\.$/)))
@@ -670,11 +673,11 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
     expect(screen.getByText('No Python 3.10 or later with SQLite\'s full-text module on me@box, so the index has names and metadata only', { selector: 'summary' })).toBeInTheDocument()
     expect(posted(s, '/api/user-libraries/space/test')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data' })
-    fireEvent.click(screen.getByRole('button', { name: 'Index' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Create this folder?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
     expect(dialog).toHaveTextContent('/home/me/data')
     expect(dialog).toHaveTextContent('on me@box:2222, as me')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     const row = await waitFor(() => rowOf('data on box'))
     expect(posted(s, '/api/user-libraries/space')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data', depth: 'meaning-documents', create: true })
     expect(within(row).getByText('Index built there over ssh')).toBeInTheDocument()
@@ -898,6 +901,38 @@ describe('Settings, Indexing, Libraries', () => {
     expect(row.textContent).toContain('1,250 files are online only: indexed by name, not downloaded.')
     fireEvent.click(within(row).getByRole('button', { name: 'Download and read them' }))
     await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
+  })
+
+  it('a cloud storage folder keeps its download switch with nothing online only, both ways', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, cloud: true, download: true } }, { ...BUILT_HERE, id: 'local', label: 'Local', build: ready }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('Files kept online only are downloaded and read.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop downloading' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are indexed by name, not downloaded.'))
+    expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: false })
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are downloaded and read.'))
+    expect(s.calls.filter(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download').map(c => c.body)).toEqual([{ download: false }, { download: true }])
+    // A folder that is not a cloud provider's, with nothing online only, has no switch.
+    expect(within(rowOf('Local')).queryByRole('button', { name: /Download and read them|Stop downloading/ })).toBeNull()
+  })
+
+  it('names the documents a pass could not read, with why, one click from the note', async () => {
+    const files = Array.from({ length: 50 }, (_, i) => ({ path: `Reports/r${String(i).padStart(2, '0')}.docx`, reason: 'password protected' }))
+    files[1] = { path: 'Q3 plan.pdf', reason: 'could not be downloaded from the provider' }
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 53, unreadFiles: files } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const summary = within(row).getByText('53 documents could not be read')
+    expect(within(row).getByRole('list', { name: '53 documents not read', hidden: true })).not.toBeVisible()
+    fireEvent.click(summary)
+    const list = within(row).getByRole('list', { name: '53 documents not read' })
+    expect(list.children).toHaveLength(50)
+    expect(list.children[0].textContent).toBe('Reports/r00.docx: password protected')
+    expect(list.children[1].textContent).toBe('Q3 plan.pdf: could not be downloaded from the provider')
+    expect(row.textContent).toContain('And 3 more; the index log names them.')
   })
 
   it('a built library rebuilds from its row', async () => {
@@ -1207,6 +1242,18 @@ describe('Settings, Indexing, Libraries', () => {
     expect(await within(detailOf('Notes')).findByRole('button', { name: 'View log' })).toBeInTheDocument()
     expect(within(main).queryByRole('button', { name: /Delete index|More actions/ })).toBeNull()
     expect(s.calls.some(c => c.url.startsWith('/api/setup/browse'))).toBe(false)
+  })
+})
+
+describe('a library whose folder or index is gone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  it('says so on its card, in the line the server has for it', async () => {
+    const lib = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null, sourceRoot: '/home/me/data' }
+    const line = 'Its index /home/me/.activate-studio/indexes/data-1a2b3c4d/data on box is gone. Rebuild makes it again from the folder.'
+    const s = server({ user: [lib], gone: [{ id: lib.id, folderGone: false, indexGone: true, line }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
+    expect(rowOf('data on box').textContent).toContain('Index gone')
   })
 })
 

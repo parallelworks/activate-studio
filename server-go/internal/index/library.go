@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // LibraryPaths are where one library the Studio builds of a folder here
@@ -110,13 +113,20 @@ func (w *LibraryWork) Meaning(index string, noRecurse, prune bool) error {
 type DocumentsRead struct {
 	Failed, OnlineOnly int
 	Counted            bool
+	// Unread names the first extract.UnreadMax files of Failed, with why;
+	// the text pass adds the text files it could not read.
+	Unread []extract.Unread
 }
 
 // OnPhase sets LibraryWorkOptions.Phase, before the passes run.
 func (w *LibraryWork) OnPhase(fn func(Phase)) { w.c.phaseSeen = fn }
 
 // Read is what the last documents pass of w said.
-func (w *LibraryWork) Read() DocumentsRead { return *w.c.read }
+func (w *LibraryWork) Read() DocumentsRead {
+	var r DocumentsRead
+	w.c.with(func(*IndexJob) { r = *w.c.read; r.Unread = append([]extract.Unread(nil), r.Unread...) })
+	return r
+}
 
 // VerifyTree checks GUFI reads the tree a build wrote.
 func (w *LibraryWork) VerifyTree(tree string) error { return w.c.ix.verifyTree(w.c.ctx, tree) }
@@ -187,16 +197,9 @@ func MissingIndexDirs(built string, scan Scan) []string {
 	return out
 }
 
-// SkipDirs are the folder names gufi_dir2index passes over: the lines of
-// the skip file the main folder's index uses, which a library's own skip
-// file repeats.
+// SkipDirs are the folder names every pass over this index leaves out: the
+// lines of its skip file, written with skipfile.Default only when there is
+// none, so a person's edits to it stay.
 func (ix *Indexer) SkipDirs() []string {
-	b, _ := os.ReadFile(ix.ensureSkipFile())
-	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, l)
-		}
-	}
-	return out
+	return skipfile.Ensure(ix.P.SkipFile, func() []string { return skipfile.Default })
 }

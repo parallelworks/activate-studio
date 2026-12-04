@@ -381,3 +381,15 @@ func (f *File) loadMini() error {
 func lower(s string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.ReplaceAll(s, "İ", "i̇")), "İ", "i̇")
 }
+
+// Has says whether the root holds a stream named name (case does not
+// matter), without reading it.
+func (f *File) Has(name string) bool {
+	want := lower(name)
+	for _, k := range f.root.kids {
+		if lower(k.name) == want && k.typ == typeStream {
+			return true
+		}
+	}
+	return false
+}
