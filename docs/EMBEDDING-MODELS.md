@@ -21,9 +21,10 @@ A library's index settings carry `embedModel` (`indexing.json`):
 
 `PUT /api/index/settings` accepts `{"embedModel": "..."}`; `null` or
 `"minilm"` clears it. The name is the `vector_model_name` the model's
-vectors carry, so a query embedded by that model matches them and a
-library that changes model keeps the old vectors until its next meaning
-pass, when they are re-embedded.
+vectors will carry, so once the meaning pass embeds with that model, the
+query embedded by it matches them. Nothing reads the setting yet (see
+"What is wired and what is not"): until the pass is wired, a library set
+to an endpoint model keeps its MiniLM vectors and is not re-embedded.
 
 The endpoint is deployment-wide:
 
@@ -64,8 +65,9 @@ own:
   `vector`, once.
 - `embed.DefaultK(name)` is the starting K: 5 for bge-small, which is the
   one measured model that keeps 98% of its recall at 5, and 10 for the
-  others and for unrecognized names. The evaluation harness measures a
-  model's real value (`recommendedK`); use that when adopting a model.
+  others and for unrecognized names. On this 15-document set 10 is the
+  largest K measured, a floor rather than a measured plateau; the harness
+  reports the model's real value (`recommendedK`) as a set grows.
 
 ## Evaluation
 

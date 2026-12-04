@@ -6,6 +6,11 @@ import (
 )
 
 func TestWalkRowsKeepModelKinds(t *testing.T) {
+	for kind, want := range map[string]bool{"vector": true, "v1": true, "v2": true, "": false, "n": false, "v": false, "vx": false} {
+		if got := IsVectorKind(kind); got != want {
+			t.Errorf("IsVectorKind(%q) = %v, want %v", kind, got, want)
+		}
+	}
 	row := func(kind, r, p string) string {
 		return strings.Join([]string{kind, r, "/ix/kb/" + p, "f.md", "10", "20", "a passage"}, Delim) + "\n"
 	}

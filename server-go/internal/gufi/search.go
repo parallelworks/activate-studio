@@ -722,7 +722,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	combined, per := splitVectors(vecs)
 	studioWords := lim.StudioText && expr != ""
-	studioVecs := lim.StudioVectors && len(vecs) > 0
+	studioVecs := lim.StudioVectors && len(combined) > 0
 	external := ""
 	if lim.External != nil && *lim.External != "" && (expr != "" || len(vecs) > 0) {
 		external = *lim.External
@@ -841,9 +841,13 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
-	if len(vecs) > 0 {
-		vals := make([]string, len(vecs))
-		for i, v := range vecs {
+	// qv holds the vectors that share the walk's limit: the offline model's
+	// patterns (one vector, several names). A model's own vector (K > 0) is
+	// written into its statement directly, so a model name never becomes a
+	// qv pattern.
+	if len(combined) > 0 {
+		vals := make([]string, len(combined))
+		for i, v := range combined {
 			vals[i] = fmt.Sprintf("(%s, X'%s')", q(v.Pattern), v.Hex)
 		}
 		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);", "INSERT INTO qv VALUES "+strings.Join(vals, ", ")+";")

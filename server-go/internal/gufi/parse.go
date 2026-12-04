@@ -66,6 +66,10 @@ func modelKind(kind string) bool {
 	return true
 }
 
+// IsVectorKind reports whether kind is a vector hit's: the shared vector
+// kind, or one model's own rank (v1, v2, ...).
+func IsVectorKind(kind string) bool { return kind == KindVector || modelKind(kind) }
+
 func prio(kind string) int {
 	for i, k := range kindOrder {
 		if k == kind {

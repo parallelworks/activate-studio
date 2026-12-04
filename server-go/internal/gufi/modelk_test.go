@@ -41,6 +41,11 @@ func TestOnePassStagesPerModelK(t *testing.T) {
 	if strings.Contains(all, "CASE WHEN k LIKE") {
 		t.Errorf("the final select must keep per-model kinds:\n%s", all)
 	}
+	// The qv table holds only the shared vector: a model's own name never
+	// becomes a LIKE pattern (the gvec query vector comes from qv too).
+	if !strings.Contains(all, "INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'00000000')") {
+		t.Errorf("qv does not hold just the shared vector:\n%s", all)
+	}
 	// The shared 'v' cap is still there.
 	if !strings.Contains(all, "WHEN 'v' THEN 10") {
 		t.Errorf("shared vector cap missing:\n%s", all)
