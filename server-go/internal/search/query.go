@@ -286,6 +286,11 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 // RunPlan is runPlan.
 func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Library, plan gufi.Plan) (QueryResult, error) {
 	t0 := time.Now()
+	kept, stamp, ok := e.keptAnswer(ctx, l, plan)
+	if ok {
+		kept.ElapsedMS = time.Since(t0).Milliseconds()
+		return kept, nil
+	}
 	so, se, err := e.run(ctx, l, plan.Args(), plan.Subtree)
 	if len(plan.Stages.C) > 0 && ((err != nil && unknownOptionRe.MatchString(err.Error())) || unknownOptionRe.MatchString(se)) {
 		// A GUFI without --internal-copy, which prints its usage on stdout
@@ -302,7 +307,11 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 		}
 	}
 	r := p.Rows(plan, so)
-	return QueryResult{Columns: r.Columns, Rows: r.Rows, ElapsedMS: time.Since(t0).Milliseconds(), Truncated: r.Truncated}, nil
+	res := QueryResult{Columns: r.Columns, Rows: r.Rows, ElapsedMS: time.Since(t0).Milliseconds(), Truncated: r.Truncated}
+	if se == "" {
+		e.keep(ctx, l, plan, stamp, res)
+	}
+	return res, nil
 }
 
 func readsWords(plan gufi.Plan) bool {

@@ -651,6 +651,20 @@ type QueryVector struct {
 // RRFK is reciprocal rank fusion's constant.
 const RRFK = 60
 
+// filesGate is the -S that skips -E in a folder with no files of its own.
+const filesGate = "SELECT '' WHERE EXISTS (SELECT 1 FROM " + walkFiles + ");"
+
+// Ungated is stages without the files gate, for a walk over folders known
+// to hold files, where it would pass everywhere.
+func Ungated(stages []string) []string {
+	for i := 0; i+3 < len(stages); i++ {
+		if stages[i] == "-a" && stages[i+1] == "0" && stages[i+2] == "-S" && stages[i+3] == filesGate {
+			return append(append(append([]string{}, stages[:i]...), "-a", "1"), stages[i+4:]...)
+		}
+	}
+	return stages
+}
+
 // OnePassStages is onePassStages: the stages of one gufi_query walk that
 // finds names, folder paths, words and meaning in each directory, trims
 // each kind as it goes, and fuses them at the end. nil when the query
@@ -824,7 +838,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// with no files of its own or rolled up skips -E (-a 0 runs -E only
 	// when -S returns a row; the row prints as an empty line).
 	if lim.DirectEntries {
-		out = append(out, "-a", "0", "-S", "SELECT '' WHERE EXISTS (SELECT 1 FROM "+walkFiles+");")
+		out = append(out, "-a", "0", "-S", filesGate)
 	} else {
 		out = append(out, "-a", "1")
 	}

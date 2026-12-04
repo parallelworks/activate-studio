@@ -136,7 +136,7 @@ func TestLabelMapsFromFoldersMatchTheWalk(t *testing.T) {
 	labelIn(t, root, "", "top.txt", false, "")
 	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
 	byFolder := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
-	if !tags.folderMaps(byFolder) {
+	if !tags.folderMaps(t.Context(), byFolder) {
 		t.Fatal("the index was not read folder by folder")
 	}
 	if n := runner.Stats().Runs; n != 0 {
