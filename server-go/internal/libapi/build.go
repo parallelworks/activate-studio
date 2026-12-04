@@ -799,18 +799,25 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previ
 	if err := w.Documents(rel, noRecurse); err != nil {
 		return err
 	}
-	// What a pass over the whole folder left unread, for its card.
-	if r := w.Read(); r.Counted && rel == "" && !noRecurse {
-		b.s.Reg.UpdateBuild(d.ID, func(lb *libraries.LocalBuild) {
-			lb.Unread, lb.OnlineOnly, lb.Share = int64(r.Failed), int64(r.OnlineOnly), share
-		})
-	}
 	kbRoot, cache := *d.SourceRoot, d.Build.CacheRoot
 	if rel != "" {
 		kbRoot, cache = filepath.Join(kbRoot, rel), filepath.Join(cache, rel)
 	}
 	if err := w.Text(kbRoot, indexTree, cache, previous, noRecurse); err != nil {
 		return err
+	}
+	// What a pass over the whole folder left unread, for its card.
+	if r := w.Read(); r.Counted && rel == "" && !noRecurse {
+		files := make([]libraries.UnreadFile, len(r.Unread))
+		for i, u := range r.Unread {
+			files[i] = libraries.UnreadFile{Path: u.Path, Reason: u.Reason}
+		}
+		if len(files) == 0 {
+			files = nil
+		}
+		b.s.Reg.UpdateBuild(d.ID, func(lb *libraries.LocalBuild) {
+			lb.Unread, lb.UnreadFiles, lb.OnlineOnly, lb.Share = int64(r.Failed), files, int64(r.OnlineOnly), share
+		})
 	}
 	if index.MeaningArgs(s.Meaning, s.MeaningSpeed) != nil && b.s.meaningModel() {
 		// Search by meaning comes last. Its words are found now, so search

@@ -903,6 +903,38 @@ describe('Settings, Indexing, Libraries', () => {
     await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
   })
 
+  it('a cloud storage folder keeps its download switch with nothing online only, both ways', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, cloud: true, download: true } }, { ...BUILT_HERE, id: 'local', label: 'Local', build: ready }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('Files kept online only are downloaded and read.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop downloading' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are indexed by name, not downloaded.'))
+    expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: false })
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are downloaded and read.'))
+    expect(s.calls.filter(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download').map(c => c.body)).toEqual([{ download: false }, { download: true }])
+    // A folder that is not a cloud provider's, with nothing online only, has no switch.
+    expect(within(rowOf('Local')).queryByRole('button', { name: /Download and read them|Stop downloading/ })).toBeNull()
+  })
+
+  it('names the documents a pass could not read, with why, one click from the note', async () => {
+    const files = Array.from({ length: 50 }, (_, i) => ({ path: `Reports/r${String(i).padStart(2, '0')}.docx`, reason: 'password protected' }))
+    files[1] = { path: 'Q3 plan.pdf', reason: 'could not be downloaded from the provider' }
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 53, unreadFiles: files } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const summary = within(row).getByText('53 documents could not be read')
+    expect(within(row).getByRole('list', { name: '53 documents not read', hidden: true })).not.toBeVisible()
+    fireEvent.click(summary)
+    const list = within(row).getByRole('list', { name: '53 documents not read' })
+    expect(list.children).toHaveLength(50)
+    expect(list.children[0].textContent).toBe('Reports/r00.docx: password protected')
+    expect(list.children[1].textContent).toBe('Q3 plan.pdf: could not be downloaded from the provider')
+    expect(row.textContent).toContain('And 3 more; the index log names them.')
+  })
+
   it('a built library rebuilds from its row', async () => {
     const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
     await renderPage(s)

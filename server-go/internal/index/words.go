@@ -78,6 +78,10 @@ type WordsOptions struct {
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
 	Warn func(string)
+	// Unread gets each text file that could not be read, its path below
+	// KBRoot (slash separated) and why (extract.ReasonFor). It is called
+	// from several goroutines.
+	Unread func(extract.Unread)
 }
 
 // WordsResult is what the step wrote.
@@ -419,8 +423,12 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 // there is none to read.
 func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
 	if f.text {
-		b, err := readHead(filepath.Join(o.KBRoot, rel, f.name))
+		abs := filepath.Join(o.KBRoot, rel, f.name)
+		b, err := readTextFile(abs, o.Download)
 		if err != nil {
+			if o.Unread != nil {
+				o.Unread(extract.Unread{Path: filepath.ToSlash(filepath.Join(rel, f.name)), Reason: extract.ReasonFor(abs, err)})
+			}
 			return "", false
 		}
 		return pytext.ReadText(b, extract.MaxText), true
@@ -434,6 +442,19 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		return "", false
 	}
 	return extract.IndexText(text), true
+}
+
+// readTextFile is the head of a text file. One online only, to be
+// downloaded, is fetched first (dataless.Fetch).
+func readTextFile(abs string, download bool) ([]byte, error) {
+	if download && dataless.Possible() {
+		if st, err := os.Stat(abs); err == nil && dataless.Is(abs, st) {
+			if err := dataless.Fetch(abs); err != nil {
+				return nil, fmt.Errorf("%w: %v", extract.ErrDownload, err)
+			}
+		}
+	}
+	return readHead(abs)
 }
 
 // spare runs each(i) for every i below n, on this goroutine and on as many

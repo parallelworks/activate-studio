@@ -50,6 +50,9 @@ type FileResult struct {
 	// written), for an index writer to use in this pass.
 	Text string
 	Err  error
+	// Reason is why a file that was not read was not, in plain words
+	// (ReasonFor), when Action is Failed and there is no Text.
+	Reason string
 }
 
 // Update brings the cache entry for one file up to date, as today's two
@@ -63,6 +66,12 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
+	orig := src
+	defer func() {
+		if r.Action == Failed && r.Text == "" {
+			r.Reason = ReasonFor(orig, r.Err)
+		}
+	}()
 	st, err := os.Stat(src)
 	if err != nil {
 		r.Action, r.Err = Failed, err
@@ -89,8 +98,12 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	if r.Kind == KindDownmark {
 		if !x.downmarkCurrent(cache, mtime) {
 			var done func()
-			src, done = x.local(src, st)
+			src, done, err = x.local(src, st)
 			defer done()
+			if err != nil {
+				r.Action, r.Err = Failed, err
+				return r
+			}
 		}
 		x.updateDownmark(ctx, src, cache, mtime, &r)
 	}
@@ -108,8 +121,12 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	if r.Kind != KindDownmark {
 		var done func()
-		src, done = x.local(src, st)
+		src, done, err = x.local(src, st)
 		defer done()
+		if err != nil {
+			r.Action, r.Err = Failed, err
+			return r
+		}
 	}
 	var text string
 	switch r.Kind {
@@ -412,6 +429,10 @@ type Summary struct {
 	// OnlineOnly counts the files of the pass, text files included, left
 	// unread as online only (Options.Download off).
 	OnlineOnly int `json:"onlineOnly,omitempty"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first UnreadMax of them, by path, with why.
+	UnreadCount int      `json:"unreadCount"`
+	Unread      []Unread `json:"unread,omitempty"`
 }
 
 // Run brings the extract cache up to date for every file in scope that
@@ -477,6 +498,17 @@ feed:
 	for _, r := range results {
 		if r.Action == OnlineOnly {
 			s.OnlineOnly++
+		}
+		if r.Rel != "" && r.Action == Failed && r.Text == "" {
+			s.UnreadCount++
+			if len(s.Unread) < UnreadMax {
+				s.Unread = append(s.Unread, Unread{Path: r.Rel, Reason: r.Reason})
+			}
+			detail := ""
+			if r.Err != nil && ownMessage(r.Err.Error()) != r.Reason {
+				detail = " (" + ownMessage(r.Err.Error()) + ")"
+			}
+			x.log("cannot read %s: %s%s", r.Rel, r.Reason, detail)
 		}
 		if r.Rel == "" || r.Action == Skipped || r.Action == OnlineOnly {
 			continue

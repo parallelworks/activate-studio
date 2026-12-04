@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -35,26 +36,37 @@ func (x *Extractor) SetStage(on bool) { x.opt.Stage = on }
 // does not have cached is a round trip, and the readers of PDFs and of
 // Office and OpenDocument files (zip archives) seek back and forth. The
 // copy keeps the file's name, which picks its reader. Where it cannot be
-// made the file is read in place.
-func (x *Extractor) local(src string, st os.FileInfo) (string, func()) {
+// made the file is read in place. A file online only, to be downloaded
+// (Options.Download), is copied too, whatever Stage says: the copy is
+// its download, and an error then is the download's (ErrDownload).
+func (x *Extractor) local(src string, st os.FileInfo) (string, func(), error) {
 	none := func() {}
-	if !x.opt.Stage || st.Size() > StageMax {
-		return src, none
+	online := x.opt.Download && dataless.Possible() && dataless.Is(src, st)
+	if !x.opt.Stage && !online || st.Size() > StageMax {
+		return src, none, nil
+	}
+	if online {
+		if err := dataless.Fetch(src); err != nil {
+			return src, none, fmt.Errorf("%w: %v", ErrDownload, err)
+		}
 	}
 	dir, err := os.MkdirTemp("", "studio-stage-")
 	if err != nil {
 		x.log("stage %s: %v", src, err)
-		return src, none
+		return src, none, nil
 	}
 	done := func() { os.RemoveAll(dir) }
 	dst := filepath.Join(dir, filepath.Base(src))
 	if err := copyWhole(src, dst); err != nil {
 		done()
+		if online {
+			return src, none, fmt.Errorf("%w: %v", ErrDownload, err)
+		}
 		x.log("stage %s: %v", src, err)
-		return src, none
+		return src, none, nil
 	}
 	os.Chtimes(dst, st.ModTime(), st.ModTime())
-	return dst, done
+	return dst, done, nil
 }
 
 func copyWhole(src, dst string) error {

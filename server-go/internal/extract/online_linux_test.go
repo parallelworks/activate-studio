@@ -54,3 +54,30 @@ func TestOnlineOnlyFilesAreCountedNotRead(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// A document online only whose download fails, with downloads on, is
+// named with that reason; the others are read.
+func TestFailedDownloadIsNamed(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(kb, "gone.docx"), docx(t, "never here"))
+	put(t, filepath.Join(kb, "came.docx"), docx(t, "downloaded"))
+	for f, v := range map[string]string{"gone.docx": dataless.Unavailable, "came.docx": "1"} {
+		if err := unix.Setxattr(filepath.Join(kb, f), "user.studio.test-dataless", []byte(v), 0); err != nil {
+			t.Skipf("no user extended attributes here: %v", err)
+		}
+	}
+	t.Setenv(dataless.MarkEnv, "user.studio.test-dataless")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	x := newX(t, Options{Jobs: 2, Download: true})
+	s, err := x.Run(context.Background(), PassOptions{KBRoot: kb, CacheRoot: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Written != 1 || s.UnreadCount != 1 || s.Unread[0] != (Unread{"gone.docx", ReasonDownload}) {
+		t.Fatalf("%+v", s)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "studio-stage-*")); len(left) != 0 {
+		t.Fatalf("copies left behind: %v", left)
+	}
+}
