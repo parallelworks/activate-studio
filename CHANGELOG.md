@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.223 (2026-12-04)
+
+### Make a folder that is not there when a library is added (#1111)
+
+When the folder typed in Add a library does not exist and the account can make it, the card says in one line that it is made, closed to other accounts, when you confirm, and the button reads Make the folder and index. Where the account cannot write in the folder above but has passwordless sudo, and no other account could change the folders above, the Studio makes the folder with sudo, owned by the person and closed to others, and says so before it does. Without sudo the card says in one line that the folder cannot be made and why. When the first missing part is one or two letters off a folder that exists, the card asks whether that folder was meant and offers it in one click. On a cloud cluster, a folder under home or on the cluster's own disks gets a line saying it is deleted when the cluster is destroyed, with the person's folder on attached storage offered in one click.
+
+### No warning about a folder above that others could change (#1112)
+
+Add a library no longer warns that other accounts could move a folder above the one chosen, or advises a folder under home, which on a cloud cluster is deleted with the cluster. The Library still stops writing when the folder is replaced, and where the Studio's write helper cannot run the folder is read only, said in one line. A folder whose only issue is a folder above it can be My library. Libraries saved by earlier versions drop the old sentence when they are next read. On a cloud cluster with attached storage, the refusal for home names the person's folder on that storage.
+
 ## v1.222 (2026-12-04)
 
 ### Say when a pw code session, folder or library is gone, and keep pw code's folders on attached storage (#1106)
