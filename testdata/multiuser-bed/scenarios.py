@@ -880,6 +880,50 @@ def make_folder():
         call("ada", "DELETE", f"/api/user-libraries/{lid}")
 
 
+@scenario("loose-parent", "a folder under storage every account can write, without the sticky bit: no warning of the folder above, nor advice to use home; it can be My library; one put in its place is not written in", fast=True)
+def loose_parent():
+    # /lake stands for storage attached to a cloud cluster: mode 777, no
+    # sticky bit, so another account could rename a folder in it away.
+    root("teamcluster", "mkdir -p /lake/cy && chown cy: /lake/cy && chmod 700 /lake/cy && chmod 777 /lake && mkdir -p /lake/cy/notes && echo heron > /lake/cy/notes/a.txt && chown -R cy: /lake/cy && chmod 700 /lake/cy/notes")
+    folder = "/lake/cy/notes"
+
+    st, j, b = call("cy", "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+    j = j if isinstance(j, dict) else {}
+    steps = j.get("steps", [])
+    said = " ".join(x.get("detail", "") for x in steps)
+    check("cy: the check passes", st == 200 and j.get("ok"), b[:300])
+    check("cy: no warning of the folder above", not [x for x in steps if x.get("warn")], json.dumps([x for x in steps if x.get("warn")]))
+    check("cy: nothing says to use a folder under home", "home folder" not in said and "move or replace a folder" not in said, said)
+    check("cy: written as her, and it can be My library", j.get("readOnly") is None and j.get("othersWrite") is None and j.get("myLibraryWhy") is None,
+          json.dumps({k: j.get(k) for k in ("readOnly", "othersWrite", "myLibraryWhy")}))
+
+    # A folder others can write in is still warned of.
+    root("teamcluster", "mkdir -p /lake/cy/open && chown cy: /lake/cy/open && chmod 777 /lake/cy/open")
+    st, j2, b = call("cy", "POST", "/api/user-libraries/space/test", {"sourceRoot": "/lake/cy/open"})
+    warned = [x.get("short") for x in (j2 or {}).get("steps", []) if x.get("warn")] if isinstance(j2, dict) else []
+    check("cy: a folder every account can write is still warned of, the same way", warned == ["Others can write it"], warned)
+
+    st, j, b = call("cy", "POST", "/api/user-libraries/space", {"sourceRoot": folder, "myLibrary": False, "depth": "names", "label": "Lake notes"})
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("cy: added", st == 200 and lid, b[:300])
+    if not lid:
+        root("teamcluster", "rm -rf /lake")
+        return
+    l = settled("cy", lid) or {}
+    check("cy: built, and its card says nothing of who else can change it", l.get("state") == "ready" and not l.get("othersWrite") and not l.get("readOnlyWhy"),
+          json.dumps({k: l.get(k) for k in ("state", "othersWrite", "readOnlyWhy", "error")}))
+    check("cy: a file written in it", upload("cy", lid, "", "b.txt", "kestrel") == 200)
+    check("cy: there, as her", root("teamcluster", f"stat -c %U {folder}/b.txt")[1].strip() == "cy")
+
+    # bob puts a folder of his in its place: the Library stops writing.
+    on("teamcluster", "bob", "mv /lake/cy /lake/cy.away && mkdir -p /lake/cy/notes && chmod 777 /lake/cy /lake/cy/notes")
+    st = upload("cy", lid, "", "c.txt", "plover")
+    check("cy: nothing is written in the folder bob put in its place", st != 200 and root("teamcluster", "ls -A /lake/cy/notes")[1].strip() == "", st)
+    check("cy: nor in her own, moved away", root("teamcluster", "test -e /lake/cy.away/notes/c.txt && echo there || echo not")[1].strip() == "not")
+    call("cy", "DELETE", f"/api/user-libraries/{lid}")
+    root("teamcluster", "rm -rf /lake")
+
+
 @scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
