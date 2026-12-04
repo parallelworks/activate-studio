@@ -3,9 +3,10 @@ package kb
 import (
 	"context"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 )
 
 // What label suggestions read in a library other than the main one: its
@@ -43,7 +44,7 @@ func (m *Module) LibraryFileText(r *http.Request, lib Library, rel string) strin
 	if lib.Elsewhere() {
 		o, err = m.remoteFile(r, lib, rel)
 	} else {
-		if b, rerr := os.ReadFile(filepath.Join(m.cacheRoot(lib), rel+".txt")); rerr == nil && JSTrim(string(b)) != "" {
+		if b, rerr := cacheentry.Read(filepath.Join(m.cacheRoot(lib), rel+".txt")); rerr == nil && JSTrim(string(b)) != "" {
 			return string(b)
 		}
 		var root string

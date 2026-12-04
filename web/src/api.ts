@@ -264,7 +264,18 @@ export interface BuildProgress { phase: string; done: number; total: number; cur
  *  (libraries.BuildNotes): documents no reader could read, files a cloud
  *  storage provider keeps online only, whether those are downloaded and
  *  read too, and the type of the network share the folder is on. */
-export interface BuildNotes { unread?: number; onlineOnly?: number; download?: boolean; share?: string }
+export interface BuildNotes {
+  unread?: number
+  /** The first 50 files of `unread`, by path below the library's folder, with why. */
+  unreadFiles?: UnreadFile[]
+  onlineOnly?: number
+  download?: boolean
+  share?: string
+  /** The folder is in a cloud storage provider's folder, whose files can be online only. */
+  cloud?: boolean
+}
+/** A file a pass could not read, and why in a few plain words. */
+export interface UnreadFile { path: string; reason: string }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
 export interface PwSystem {
@@ -1442,6 +1453,9 @@ export interface IndexJob {
   searchableAt?: string | null
   warnings?: string[]
   warningCount?: number
+  /** Files no reader could read; `unread` names the first 50, with why. Absent from an older server. */
+  unreadCount?: number
+  unread?: UnreadFile[]
   progress?: { phase: string; done: number; total: number; current: string | null; failed: string[] }
 }
 

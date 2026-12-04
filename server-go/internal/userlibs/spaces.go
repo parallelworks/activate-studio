@@ -34,6 +34,27 @@ import (
 // SuggestedSpace is the folder offered first.
 const SuggestedSpace = "~/studio"
 
+// chooseInstead is home's line, "Choose a folder inside it, such as
+// ~/studio.", for a folder that cannot be a library: on a cloud cluster
+// with storage that outlives it, the person's folder there instead, since
+// home is deleted with the cluster (docs/MULTI-USER.md, Home folders on
+// cloud clusters).
+func (m *Module) chooseInstead(ctx context.Context, h probeHost, home string) string {
+	if !remote.IsSSH(h.Site) {
+		if p := m.CloudWhere(ctx, h.Site, h.Key).Lasting("studio"); p != "" {
+			return "Choose a folder of yours on storage that outlives the cluster, such as " + p + "."
+		}
+	}
+	return home + ", such as " + SuggestedSpace + "."
+}
+
+// aboveReadOnly is why a folder under dir, which another account could
+// change as LooseSaid(why) says, is read only where the write helper
+// cannot run (noHelper says why not).
+func aboveReadOnly(dir, why, noHelper string) string {
+	return libraries.AboveReadOnly(dir+" "+transfers.LooseSaid(why), noHelper)
+}
+
 // HomeCluster is the cluster spaces are made on (libraries.HomeCluster).
 func HomeCluster() string { return libraries.HomeCluster() }
 
@@ -171,11 +192,12 @@ type spaceFound struct {
 	Near *folderNear
 	// Closed: no other account can open the folder.
 	Closed bool
-	// Loose is who else can change what is in the folder, or put another
-	// in its place, "" where nobody can.
+	// Loose is who else can change what is in the folder, "" where nobody
+	// can.
 	Loose string
-	// ReadOnly is why the Library does not write in the folder: Loose, and
-	// the write helper, which nobody can send elsewhere, cannot run there.
+	// ReadOnly is why the Library does not write in the folder: another
+	// account could change it (Loose) or put another in its place, and the
+	// write helper, which nobody can send elsewhere, cannot run there.
 	ReadOnly string
 	// Pin is the folder as it is now (libraries.UserDef.Pin), and steady
 	// whether no other account could have put it there.
@@ -298,10 +320,11 @@ func grantsLine(grants []string) string { return strings.Join(grants, " ") }
 // checkSpace runs the check over the person's session and reads it. What it
 // refuses is what makes a library unusable: a folder that cannot be opened,
 // made or is not one, the home folder or one that holds it, the Studio's
-// own, and no GUFI. A folder another account can write in or move is
-// indexed, read and written as the person, with a warning that says who
-// (spaceFound.Loose); where the write helper cannot run, the Library does
-// not write in it (spaceFound.ReadOnly).
+// own, and no GUFI. A folder another account can write in is indexed, read
+// and written as the person, with a warning that says who
+// (spaceFound.Loose); one under a folder another account could change is
+// too, without one. Where the write helper cannot run, the Library does not
+// write in either (spaceFound.ReadOnly).
 func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spaceFound, error) {
 	bundle, version := m.gufiBundle()
 	v := version
@@ -369,13 +392,13 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 		add(step{Name: "folder", Detail: "Your home folder there could not be read, so the Studio has nowhere to keep your index."})
 		return done(), nil
 	case where == home:
-		add(step{Name: "folder", Detail: "That is your home folder, which holds the Studio's own files (~/.activate-studio). Choose a folder inside it, such as " + SuggestedSpace + "."})
+		add(step{Name: "folder", Detail: "That is your home folder, which holds the Studio's own files (~/.activate-studio). " + m.chooseInstead(ctx, h, "Choose a folder inside it")})
 		return done(), nil
 	case inside(where, studio):
 		add(step{Name: "folder", Detail: "That folder is the Studio's own. Choose another."})
 		return done(), nil
 	case inside(home, where):
-		add(step{Name: "folder", Detail: where + " holds your home folder. Choose a folder inside your home folder, such as " + SuggestedSpace + "."})
+		add(step{Name: "folder", Detail: where + " holds your home folder. " + m.chooseInstead(ctx, h, "Choose a folder inside your home folder")})
 		return done(), nil
 	case !f.Missing && !f.readable:
 		add(step{Name: "folder", Detail: "Your account cannot open " + f.Real + "."})
@@ -466,12 +489,15 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	default:
 		add(step{Name: "folder", OK: true, Detail: "Only you can open " + f.Real + "."})
 	}
-	if u := kv["unsafe"]; u != "" {
-		why, dir, _ := strings.Cut(u, " ")
-		others("path", "Others can move a folder above it", fmt.Sprintf("%s %s, so another account could move or replace a folder under it", dir, transfers.LooseSaid(why)),
-			"If this folder is replaced, the Library stops writing until you add it again.", "To avoid that, use a folder under your home folder.")
-	} else {
+	// A folder above it another account could change (shared storage that
+	// every account can write, without the sticky bit) is not warned of:
+	// the write helper writes only in the folder it was added for (Pin),
+	// so one put in its place stops the Library's writes, not sends them
+	// elsewhere. Where the helper cannot run, it is read only, in one line.
+	if u := kv["unsafe"]; u == "" {
 		add(step{Name: "path", OK: true, Detail: "No other account can move or replace the folders on the way to it."})
+	} else if why, dir, _ := strings.Cut(u, " "); noHelper != "" && f.ReadOnly == "" {
+		f.ReadOnly = aboveReadOnly(dir, why, noHelper)
 	}
 	if s := kv["studio"]; s != "" && s != strconv.Itoa(uid) {
 		add(step{Name: "index", Detail: "~/.activate-studio belongs to another account, so the Studio cannot keep your index there."})
@@ -767,6 +793,8 @@ func myLibraryWhy(f *spaceFound, idx *string) string {
 	switch {
 	case f.Loose != "":
 		return "My library is where your chats are saved, so it has to be a folder no other account can change."
+	case f.ReadOnly != "":
+		return "My library is where your chats are saved, so it has to be a folder the Library writes in."
 	case f.GufiLoose:
 		return "My library is indexed only with a GUFI no other account can change, which runs as you."
 	case deref(idx) != "":
@@ -863,7 +891,7 @@ func (m *Module) wantsMyLibrary(b *jsonv.Object, f *spaceFound, idx *string) (bo
 	if !m.Users.AuthEnabled {
 		// On a Studio one person uses, the main library is theirs. A folder
 		// closed to every other account is written so that it stays closed.
-		return f.Loose == "" && f.Owned && f.Closed, nil
+		return f.Loose == "" && f.ReadOnly == "" && f.Owned && f.Closed, nil
 	}
 	if given && !v {
 		return false, nil

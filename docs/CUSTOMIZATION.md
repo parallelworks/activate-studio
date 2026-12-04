@@ -34,6 +34,14 @@ Indexing reads PDFs, Office and OpenDocument files, text and images. A reader fo
 
 The contract: `{path}` in any argument is replaced by the file's absolute path, or the path is appended when no argument has it; no shell is involved. stdin is empty, the working directory is a scratch directory removed afterwards, and the environment is the Studio's plus `OMP_THREAD_LIMIT=1`. Exit status 0 with text on stdout is the file's text (UTF-8, invalid bytes replaced, `\r\n` read as `\n`, the usual length cap). Exit 0 with only whitespace means the file has no text; any other status is a failure, and in both cases nothing is cached, so the next pass tries again, and the start of stderr goes to the index log. The command and its process group are stopped after `timeoutSeconds` (120 when absent, at most 3600). Suffixes are matched without regard to case; the plain text formats cannot be taken over. A missing `extractors.json` is ignored; a broken one is logged and the pass goes on without it. A file named by `STUDIO_EXTRACTORS` or `--extractors` has to exist and parse, or the pass exits with status 2.
 
+## Folders left out of the index
+
+Indexing leaves out every folder whose name is a line of `$INDEX_BASE/skip-dirs.txt`, wherever it is. `gufi_dir2index` reads the file as its `--skip-file`, and the scan before a build, the sync's look for changed folders, the documents pass and the text pass read the same file, so the folder counts agree. A name is matched whole, as written; an empty file leaves nothing out. The Studio writes the file only when there is none, listing `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `.cache`, `.pytest_cache`, `screenshots`, `.ipynb_checkpoints`, `.claude` and `.github`, so edits stay. The next sync follows an edit, indexing a folder no longer listed and dropping one newly listed, except for names that start with a dot, which the sync does not look at: a full build applies those.
+
+A library built on this computer has its own list, `$INDEX_BASE/libraries/<id>/skip-dirs.txt`: a copy of the main folder's when it is first built, then its own, kept as edited. Deleting a list makes it again at the next build or sync, a library's from the main folder's. There is no setting for either list in the UI.
+
+All of this is the Go server's indexing on this computer. A library built on a cluster or over ssh has no list: `gufi_dir2index` there enters every folder, and its text pass leaves out the default names. The legacy Node server writes a library's list again at each build.
+
 ## Tools, skills, and agent files
 
 The assistant's tool set is managed from the Settings page and from files.

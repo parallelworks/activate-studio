@@ -2,6 +2,26 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.224 (2026-12-04)
+
+### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)
+
+The note that some documents could not be read now opens in one click to each document by its path in the library, with why: password protected, could not be downloaded from the provider, a format the Studio cannot read, too large, timed out, no text found, or the reader's own message. The first 50 are named and the index log keeps a line for every file. The count now includes only files nothing read. On a library in a cloud storage folder the download switch is always there, so Stop downloading can be undone after every file has been downloaded, and a file kept online only is copied to a temporary folder before it is read, so a failed download is named as one.
+
+### Edits to a library's skip-dirs.txt are kept and followed (#1107)
+
+A library's skip-dirs.txt is written once, as a copy of the main folder's, and builds and syncs no longer overwrite it. The scan before a build, the sync scan, the names count, gufi_dir2index, the documents pass and the text pass all read the same file, so a folder it leaves out stays out and a folder taken off it gets its text. CUSTOMIZATION.md describes the file.
+
+## v1.223 (2026-12-04)
+
+### Make a folder that is not there when a library is added (#1111)
+
+When the folder typed in Add a library does not exist and the account can make it, the card says in one line that it is made, closed to other accounts, when you confirm, and the button reads Make the folder and index. Where the account cannot write in the folder above but has passwordless sudo, and no other account could change the folders above, the Studio makes the folder with sudo, owned by the person and closed to others, and says so before it does. Without sudo the card says in one line that the folder cannot be made and why. When the first missing part is one or two letters off a folder that exists, the card asks whether that folder was meant and offers it in one click. On a cloud cluster, a folder under home or on the cluster's own disks gets a line saying it is deleted when the cluster is destroyed, with the person's folder on attached storage offered in one click.
+
+### No warning about a folder above that others could change (#1112)
+
+Add a library no longer warns that other accounts could move a folder above the one chosen, or advises a folder under home, which on a cloud cluster is deleted with the cluster. The Library still stops writing when the folder is replaced, and where the Studio's write helper cannot run the folder is read only, said in one line. A folder whose only issue is a folder above it can be My library. Libraries saved by earlier versions drop the old sentence when they are next read. On a cloud cluster with attached storage, the refusal for home names the person's folder on that storage.
+
 ## v1.222 (2026-12-04)
 
 ### Say when a pw code session, folder or library is gone, and keep pw code's folders on attached storage (#1106)

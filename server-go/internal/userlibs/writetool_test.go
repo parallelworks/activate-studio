@@ -66,7 +66,12 @@ func TestAFolderOthersCanWriteInIsWritten(t *testing.T) {
 	}
 	os.Chmod(open, 0o777)
 	p := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/mine"})
-	match(t, warned(p, "path"), `/open can be written by every account, so another account could move or replace a folder under it\. If this folder is replaced, the Library stops writing until you add it again\.`, "unsafe path")
+	// Under it, another account could put a folder in its place: the helper
+	// writes only in the one added (pin), so nothing is said of it.
+	eq(t, []any{p.Body["ok"], warned(p, "path"), p.Body["othersWrite"], p.Body["readOnly"], p.Body["myLibraryWhy"]}, []any{true, "", nil, nil, nil}, "nothing said of the folder above")
+	if strings.Contains(fmt.Sprint(p.Body["steps"]), "home folder") {
+		t.Errorf("no advice to use home: %v", p.Body["steps"])
+	}
 	if os.Getuid() != 0 {
 		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "/usr/share"})
 		eq(t, []any{o.Body["ok"], o.Body["readOnly"], o.Body["canShare"]}, []any{true, nil, false}, "root's folder")
@@ -130,9 +135,10 @@ func TestEveryWriteInAFolderOthersCanWriteIn(t *testing.T) {
 	}
 }
 
-// The folder itself replaced, under one another account can write in: by a
-// link, by a folder of the person's own moved there, and by the folder above
-// it being a link. Nothing is written, with the helper or without.
+// The folder itself replaced, under one another account can write in, which
+// is not warned of: by a link, by a folder of the person's own moved there,
+// and by the folder above it being a link. Nothing is written, with the
+// helper or without.
 func TestTheLibrarysFolderReplaced(t *testing.T) {
 	for _, why := range []string{"", "none here"} {
 		h, homes := buildHarness(t)
@@ -154,6 +160,11 @@ func TestTheLibrarysFolderReplaced(t *testing.T) {
 		}
 		id := b.Body["id"].(string)
 		h.waitFor(id)
+		// Nobody else can change what is in it, so its card says nothing of
+		// who can; the pin is what keeps writes in it.
+		if g := h.library(id); g["othersWrite"] != nil || g["readOnlyWhy"] != nil {
+			t.Errorf("said of the folder above: %v %v", g["othersWrite"], g["readOnlyWhy"])
+		}
 		s := h.m.SpaceFiles()
 		lib := kb.Library{ID: id, Label: "open", IndexRoot: libraries.RemoteRootOf("single", id), Mine: true, Site: "cluster-a"}
 		req := httptest.NewRequest(http.MethodPost, "/api/kb/upload", nil)

@@ -13,12 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/odf"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -49,6 +51,9 @@ type FileResult struct {
 	// written), for an index writer to use in this pass.
 	Text string
 	Err  error
+	// Reason is why a file that was not read was not, in plain words
+	// (ReasonFor), when Action is Failed and there is no Text.
+	Reason string
 }
 
 // Update brings the cache entry for one file up to date, as today's two
@@ -62,6 +67,12 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
+	orig := src
+	defer func() {
+		if r.Action == Failed && r.Text == "" {
+			r.Reason = ReasonFor(orig, r.Err)
+		}
+	}()
 	st, err := os.Stat(src)
 	if err != nil {
 		r.Action, r.Err = Failed, err
@@ -88,17 +99,26 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	if r.Kind == KindDownmark {
 		if !x.downmarkCurrent(cache, mtime) {
 			var done func()
-			src, done = x.local(src, st)
+			src, done, err = x.local(src, st)
 			defer done()
+			if err != nil {
+				r.Action, r.Err = Failed, err
+				return r
+			}
 		}
 		x.updateDownmark(ctx, src, cache, mtime, &r)
 	}
 	// enrich.py's step: a current entry is kept (and a thin PDF's pages
 	// read again by OCR), anything else is read here.
-	ok, size, _ := fresh(cache, mtime)
+	thin := x.thinUnder(name)
+	ok, size, current := fresh(cache, mtime, thin)
 	if ok {
 		if r.Action == "" {
 			r.Action = Reused
+		}
+		if !current {
+			// A plain entry from an older cache is compressed as it is met.
+			cacheentry.Compress(cache)
 		}
 		if x.rechecks(name, size) {
 			x.recheck(ctx, src, cache)
@@ -107,8 +127,12 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	if r.Kind != KindDownmark {
 		var done func()
-		src, done = x.local(src, st)
+		src, done, err = x.local(src, st)
 		defer done()
+		if err != nil {
+			r.Action, r.Err = Failed, err
+			return r
+		}
 	}
 	var text string
 	switch r.Kind {
@@ -185,7 +209,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, mtime
 // which is what makes an upgrade reach a deployment that only ever indexes
 // subtrees.
 func (x *Extractor) downmarkCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
+	ok, size, _ := fresh(cache, mtime, 1)
 	return ok && size > 0 && x.ownEntry(cache)
 }
 
@@ -200,12 +224,21 @@ func (x *Extractor) rechecks(name string, size int64) bool {
 	return Suffix(name) == ".pdf" && x.ocr && size < ocrTextCeiling*4
 }
 
+// thinUnder is the text size under which a PDF's current entry is read
+// again with OCR, or 0 where none is.
+func (x *Extractor) thinUnder(name string) int64 {
+	if Suffix(name) == ".pdf" && x.ocr {
+		return ocrTextCeiling * 4
+	}
+	return 0
+}
+
 // recheck reads a current PDF entry whose text is thin for its page count
 // again with OCR, keeping the result (enrich.py's 'recheck' task). This is
 // how text drawn as vector outlines, which downmark's OCR cannot see (it
 // reads the images a page paints), gets read: pdftoppm renders the page.
 func (x *Extractor) recheck(ctx context.Context, src, cache string) {
-	b, err := os.ReadFile(cache)
+	b, err := cacheentry.Read(cache)
 	if err != nil {
 		return
 	}
@@ -276,7 +309,20 @@ func (x *Extractor) native(src string) string {
 }
 
 func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime time.Time, r FileResult) FileResult {
-	if x.imageCurrent(cache, mtime) {
+	var atMost int64
+	if x.opt.Vision.Model != "" {
+		atMost = 1
+	}
+	ok, size, current := fresh(cache, mtime, atMost)
+	if ok && x.opt.Vision.Model != "" {
+		// An empty entry while a vision model is configured was written
+		// by a failed request or before captions were switched on.
+		ok = size > 0
+	}
+	if ok {
+		if !current {
+			cacheentry.Compress(cache)
+		}
 		r.Action = Reused
 		return r
 	}
@@ -308,7 +354,11 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, mtime ti
 
 // imageCurrent reports whether an image's entry is kept.
 func (x *Extractor) imageCurrent(cache string, mtime time.Time) bool {
-	ok, size, _ := fresh(cache, mtime)
+	var atMost int64
+	if x.opt.Vision.Model != "" {
+		atMost = 1
+	}
+	ok, size, _ := fresh(cache, mtime, atMost)
 	// An empty entry while a vision model is configured was written by a
 	// failed request or before captions were switched on.
 	return ok && (x.opt.Vision.Model == "" || size > 0)
@@ -347,8 +397,12 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	if LockFile(name) {
 		return nil, true
 	}
-	ok, size, _ := fresh(cache, mtime)
 	downmark := kind == KindDownmark
+	atMost := x.thinUnder(name)
+	if downmark {
+		atMost = max(atMost, 1)
+	}
+	ok, size, _ := fresh(cache, mtime, atMost)
 	if !ok || downmark && size == 0 {
 		return nil, false
 	}
@@ -360,7 +414,7 @@ func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
 	if !x.rechecks(k.name, k.size) {
 		return false
 	}
-	b, err := os.ReadFile(k.cache)
+	b, err := cacheentry.Read(k.cache)
 	if err != nil {
 		return true
 	}
@@ -368,10 +422,9 @@ func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
 	return thin
 }
 
-// SkipDirs are the folder names a pass does not enter: enrich.py's
-// EXCLUDE_DIRS and the two more the server's index skip file adds.
-var SkipDirs = set(".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
-	".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github")
+// SkipDirs are the folder names a pass with no PassOptions.Skip does not
+// enter: what a new index skip file lists.
+var SkipDirs = set(skipfile.Default...)
 
 // PassOptions scope a pass.
 type PassOptions struct {
@@ -381,6 +434,9 @@ type PassOptions struct {
 	Subdir string
 	// NoRecurse reads only Subdir itself, not the folders in it.
 	NoRecurse bool
+	// Skip are the folder names the pass does not enter, the index's skip
+	// file's. Nil is SkipDirs.
+	Skip map[string]bool
 	// Progress is called with the files done of those found.
 	Progress func(done, total int)
 }
@@ -409,6 +465,10 @@ type Summary struct {
 	// OnlineOnly counts the files of the pass, text files included, left
 	// unread as online only (Options.Download off).
 	OnlineOnly int `json:"onlineOnly,omitempty"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first UnreadMax of them, by path, with why.
+	UnreadCount int      `json:"unreadCount"`
+	Unread      []Unread `json:"unread,omitempty"`
 }
 
 // Run brings the extract cache up to date for every file in scope that
@@ -475,6 +535,17 @@ feed:
 		if r.Action == OnlineOnly {
 			s.OnlineOnly++
 		}
+		if r.Rel != "" && r.Action == Failed && r.Text == "" {
+			s.UnreadCount++
+			if len(s.Unread) < UnreadMax {
+				s.Unread = append(s.Unread, Unread{Path: r.Rel, Reason: r.Reason})
+			}
+			detail := ""
+			if r.Err != nil && ownMessage(r.Err.Error()) != r.Reason {
+				detail = " (" + ownMessage(r.Err.Error()) + ")"
+			}
+			x.log("cannot read %s: %s%s", r.Rel, r.Reason, detail)
+		}
 		if r.Rel == "" || r.Action == Skipped || r.Action == OnlineOnly {
 			continue
 		}
@@ -538,7 +609,7 @@ func handOutOrder(root string, files []string, jobs int) []int {
 
 // Plan lists the files in scope that the cache holds text for, as
 // KB-relative slash-separated paths in sorted order. Folders named in
-// SkipDirs are not entered, a symbolic link to a file is read as the
+// PassOptions.Skip are not entered, a symbolic link to a file is read as the
 // file, and one to a folder is not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 	var files []string
@@ -623,6 +694,10 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 	if !x.checksOnline() {
 		text = nil
 	}
+	skip := p.Skip
+	if skip == nil {
+		skip = SkipDirs
+	}
 	sub := strings.Trim(filepath.ToSlash(p.Subdir), "/")
 	start := p.KBRoot
 	if sub != "" {
@@ -630,7 +705,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if part == ".." {
 				return errors.New("extract: subdir escapes the knowledge base")
 			}
-			if SkipDirs[part] || staging.Name(part) {
+			if skip[part] || staging.Name(part) {
 				return nil
 			}
 		}
@@ -651,7 +726,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if abs == start {
 				return nil
 			}
-			if p.NoRecurse || SkipDirs[d.Name()] || staging.Name(d.Name()) {
+			if p.NoRecurse || skip[d.Name()] || staging.Name(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil

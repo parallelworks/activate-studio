@@ -29,6 +29,8 @@ in a pool of threads. With --progress, `@progress {...}` lines on stdout
 say how far it has got, for the server's progress bar.
 """
 import argparse
+import gzip
+import io
 import json
 import os
 import shutil
@@ -39,6 +41,11 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+try:
+    import brotli  # optional: the Go server's brotli cache entries
+except ImportError:
+    brotli = None
 
 EXCLUDE_DIRS = {
     '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build',
@@ -701,6 +708,82 @@ def private_dir(d: Path) -> None:
         os.chmod(d, 0o700)
 
 
+def cache_entry(cache_file: Path):
+    """The file holding a cache entry, as (path, stat, form), or None. The
+    Go server keeps an entry's text brotli-compressed in <entry>.br (an
+    earlier one gzipped it in <entry>.gz); the plain entry is the entry
+    unless a compressed one is newer, and of two compressed ones the newer,
+    as the server reads them. Without the brotli module an entry whose
+    brotli form is the one to read is missing, so it is extracted again."""
+    found = None
+    for suffix in ('.br', '.gz'):
+        path = Path(str(cache_file) + suffix)
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if found is None or st.st_mtime > found[1].st_mtime:
+            found = path, st, suffix
+    try:
+        pst = cache_file.stat()
+    except OSError:
+        pst = None
+    if found is not None and (pst is None or found[1].st_mtime > pst.st_mtime):
+        return found if found[2] != '.br' or brotli is not None else None
+    if pst is not None:
+        return cache_file, pst, ''
+    return None
+
+
+def _decoded(path: Path, form: str) -> bytes:
+    """A compressed entry's text. A brotli entry that does not decode raises
+    OSError, as a missing one does: cache_stat decodes it whole, so a pass
+    extracts the file again. A cut gzipped one still raises EOFError, since
+    its size comes from its trailer and no pass would extract it again."""
+    if form == '.br':
+        try:
+            return brotli.decompress(path.read_bytes())
+        except brotli.error as exc:
+            raise OSError(f'{path}: {exc}') from exc
+    with gzip.open(path) as fh:
+        return fh.read()
+
+
+def _cache_text(path: Path, form: str) -> str:
+    return io.TextIOWrapper(io.BytesIO(_decoded(path, form)), errors='replace').read()
+
+
+def cache_read(cache_file: Path) -> str:
+    """A cache entry's text; FileNotFoundError when there is none, OSError
+    when a brotli one does not decode."""
+    found = cache_entry(cache_file)
+    if found is None:
+        raise FileNotFoundError(cache_file)
+    path, _, form = found
+    if form:
+        return _cache_text(path, form)
+    return path.read_text(errors='replace')
+
+
+def cache_stat(cache_file: Path) -> tuple:
+    """(mtime, size of its text) of a cache entry, a gzipped one's size from
+    its trailer, a brotli one's by decoding it (brotli records no size), so
+    a brotli entry cut short raises OSError, as a missing one does, and the
+    file is extracted again; FileNotFoundError when there is none."""
+    found = cache_entry(cache_file)
+    if found is None:
+        raise FileNotFoundError(cache_file)
+    path, st, form = found
+    if not form:
+        return st.st_mtime, st.st_size
+    if form == '.br':
+        return st.st_mtime, len(_decoded(path, form))
+    if st.st_size < 18:
+        return st.st_mtime, 0
+    with open(path, 'rb') as fh:
+        fh.seek(-4, 2)
+        return st.st_mtime, int.from_bytes(fh.read(4), 'little')
+
 def write_cache(cache_file: Path, text: str) -> bool:
     """Write a cache entry whole or not at all (a temporary file renamed into
     place), so a pass stopped part way never leaves half an entry that a
@@ -734,7 +817,7 @@ def extract_task(task: tuple) -> tuple:
         # without its marker means the host had no tesseract when it was
         # written, so retry here and keep the result.
         try:
-            text = cache_file.read_text(errors='replace')[:MAX_TEXT]
+            text = cache_read(cache_file)[:MAX_TEXT]
             thick = ocr_if_thin(fpath, text)[:MAX_TEXT]
             if thick != text:
                 write_cache(cache_file, thick)
@@ -897,7 +980,7 @@ def main() -> int:
                 cache_file = cache_root / rel_dir / (e.name + '.txt')
                 fresh = False
                 try:
-                    fresh = cache_file.stat().st_mtime >= st.st_mtime
+                    fresh = cache_stat(cache_file)[0] >= st.st_mtime
                 except OSError:
                     pass
                 key = len(tasks)
@@ -905,7 +988,7 @@ def main() -> int:
                     # A cached result is reused unless it is empty while a
                     # vision model is configured (image_cache_usable).
                     try:
-                        fresh = cache_file.stat().st_size > 0
+                        fresh = cache_stat(cache_file)[1] > 0
                     except OSError:
                         fresh = False
                 if fresh:
@@ -913,7 +996,7 @@ def main() -> int:
                     # An entry of more bytes than a UTF-8 text of the OCR
                     # ceiling can take is never thin; only shorter ones are
                     # read again to see.
-                    if suffix == '.pdf' and options['ocr'] and cache_file.stat().st_size < OCR_TEXT_CEILING * 4:
+                    if suffix == '.pdf' and options['ocr'] and cache_stat(cache_file)[1] < OCR_TEXT_CEILING * 4:
                         tasks.append((key, str(src_dir / e.name), str(cache_file), suffix, 'recheck'))
                     continue
                 if image and not images_useful:
@@ -967,8 +1050,8 @@ def main() -> int:
                     text = index_text(texts[source])
                 else:
                     cache_file = cache_root / rel_dir / (name + '.txt')
-                    if cache_file.exists():
-                        text = cache_file.read_text(errors='replace')[:MAX_TEXT]
+                    if cache_entry(cache_file) is not None:
+                        text = cache_read(cache_file)[:MAX_TEXT]
                         if suffix in IMAGE_SUFFIXES and not image_cache_usable(text):
                             text = None
                         else:

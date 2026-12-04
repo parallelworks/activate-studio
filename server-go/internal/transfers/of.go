@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -376,7 +377,7 @@ func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string
 		return
 	}
 	for _, f := range files {
-		os.Remove(m.Roots.ExtractPath(f))
+		cacheentry.Remove(m.Roots.ExtractPath(f))
 		m.Previews.RemovePreview(f)
 		os.Remove(m.Roots.ModelCachePath(f))
 	}

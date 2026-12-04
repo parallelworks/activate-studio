@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import { KbError, readFileContent, resolveKb } from './kb.js'
 import { mimeFor, removePdfPreview } from './preview.js'
+import { removeEntry } from './cacheEntry.js'
 import { extractPath } from './kb.js'
 import { reindexForDir } from './indexing.js'
 import { removeModelCache } from './model.js'
@@ -118,7 +119,7 @@ export async function attachmentRoutes(app: FastifyInstance): Promise<void> {
     const rel = decodeId((req.params as { id: string }).id)
     const abs = resolveKb(rel)
     await fsp.rm(abs, { force: true })
-    await fsp.rm(extractPath(rel), { force: true }).catch(() => {})
+    await removeEntry(extractPath(rel))
     await removePdfPreview(rel)
     await removeModelCache(rel)
     await reindexForDir(ATTACH_DIR).catch(() => {})

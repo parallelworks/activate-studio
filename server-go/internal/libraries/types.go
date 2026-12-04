@@ -63,9 +63,10 @@ type LocalBuild struct {
 // BuildNotes are what the last pass over a folder here left unread, and
 // how it reads.
 type BuildNotes struct {
-	// Unread counts the documents no reader could read; the index log
-	// names them.
-	Unread int64 `json:"unread,omitempty"`
+	// Unread counts the documents no reader could read; UnreadFiles names
+	// the first 50 of them, and the index log all.
+	Unread      int64        `json:"unread,omitempty"`
+	UnreadFiles []UnreadFile `json:"unreadFiles,omitempty"`
 	// OnlineOnly counts the files a cloud storage provider keeps online
 	// only, whose text was not read, since reading downloads them.
 	OnlineOnly int64 `json:"onlineOnly,omitempty"`
@@ -512,6 +513,13 @@ func joinSpace(a []string) string {
 	return s
 }
 
+// UnreadFile is a file a pass could not read: its path below the library's
+// folder, and why in a few plain words (extract.Unread).
+type UnreadFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // PublicBuild is what Settings shows of a build.
 type PublicBuild struct {
 	IndexDir string         `json:"indexDir"`
@@ -523,6 +531,9 @@ type PublicBuild struct {
 	Dirs     *int64         `json:"dirs"`
 	Progress *BuildProgress `json:"progress"`
 	BuildNotes
+	// Cloud: the folder is in a cloud storage provider's folder, whose
+	// files can be online only (dataless.CloudFolder).
+	Cloud bool `json:"cloud,omitempty"`
 }
 
 // SettingsLibrary is a library as Settings shows it (settingsLibrary).

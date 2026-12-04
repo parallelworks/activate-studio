@@ -71,15 +71,15 @@ type UserDef struct {
 	Own *SpaceInfo `json:"own,omitempty"`
 	// Guard: the folder was checked when the library was added or since.
 	Guard bool `json:"guard,omitempty"`
-	// Loose is who else can change what is in its folder, or the folder
-	// itself, in words for its owner; nil where nobody can. The check sets
+	// Loose is who else can change what is in its folder, in words for its
+	// owner; nil where nobody can. The check sets
 	// it when the library is added and each time it is refreshed. Writes go
 	// through the write helper (transfers.WriteTool), which nobody can send
 	// elsewhere.
 	Loose *string `json:"loose,omitempty"`
 	// ReadOnly is why the Library does not write in a library that its
-	// owner otherwise could: Loose holds, and the write helper cannot run on
-	// its system.
+	// owner otherwise could: another account could change its folder or put
+	// another in its place, and the write helper cannot run on its system.
 	ReadOnly *string `json:"writesOff,omitempty"`
 	// Pin is the folder the library was added for, as INODE:UID, which the
 	// write helper compares with the one it opens. The inode is 0 for a
@@ -163,16 +163,53 @@ func (e *RemoteExt) ExtText() bool { return e != nil && e.Format == "ext" }
 // ExtVectorsOnly: its vectors are in the shards alone (no gvec).
 func (e *RemoteExt) ExtVectorsOnly() bool { return e.ExtText() && !e.VectorsKept && e.Chunks > 0 }
 
+// Earlier versions warned of a folder above a library's that another
+// account could change, in Loose and ReadOnly, with advice to use a folder
+// under home, which is deleted with a cloud cluster.
+const (
+	aboveOld    = ", so another account could move or replace a folder under it."
+	aboveOldRO  = ", so another account could move or replace a folder under it, so it is read only here: another account could send what the Studio writes there elsewhere. "
+	aboveOldFix = " To avoid that, use a folder under your home folder."
+)
+
+// AboveReadOnly is why a library is read only where a folder above it
+// another account could change (said: "/shared can be written by every
+// account") and the write helper cannot run there (noHelper says why).
+func AboveReadOnly(said, noHelper string) string {
+	return "The Library does not write in it here: " + said + ", so another account could put a folder in its place. " + noHelper
+}
+
+// dropAbove is loose without the sentence on a folder above it, the last
+// one it holds; nil where nothing else is said.
+func dropAbove(loose *string) *string {
+	if loose == nil || !strings.HasSuffix(*loose, aboveOld) {
+		return loose
+	}
+	rest := strings.TrimSuffix(*loose, aboveOld)
+	i := strings.LastIndex(rest, ". ")
+	if i < 0 {
+		return nil
+	}
+	kept := rest[:i+1]
+	return &kept
+}
+
 // migrate reads a definition an earlier version kept.
 func (d *UserDef) migrate() {
-	if d.Before == nil {
-		return
+	if d.Before != nil {
+		if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
+			found += "."
+			d.Loose = &found
+		}
+		d.Before = nil
 	}
-	if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
-		found += "."
-		d.Loose = &found
+	d.Loose = dropAbove(d.Loose)
+	if d.ReadOnly != nil {
+		if dir, rest, ok := strings.Cut(*d.ReadOnly, aboveOldRO); ok {
+			said := AboveReadOnly(dir, strings.TrimSuffix(rest, aboveOldFix))
+			d.ReadOnly = &said
+		}
 	}
-	d.Before = nil
 }
 
 // WriterInfo is the account and uid on the system a library is written as.

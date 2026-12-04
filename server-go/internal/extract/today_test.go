@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 )
 
 // todayTree is a knowledge base with every case that decides whether a
@@ -58,6 +60,7 @@ func entries(t *testing.T, cache string) []string {
 	t.Helper()
 	var got []string
 	filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
+		p = cacheentry.Name(p)
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".txt") {
 			rel, _ := filepath.Rel(cache, p)
 			got = append(got, filepath.ToSlash(rel))

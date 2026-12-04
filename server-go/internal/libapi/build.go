@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
@@ -652,15 +653,26 @@ func (b *builds) paths(d *libraries.Def) index.LibraryPaths {
 	own := b.s.Reg.BuiltLibraryDir(d.ID)
 	return index.LibraryPaths{
 		Source: deref(d.SourceRoot), Index: d.IndexRoot, IndexDir: d.Build.IndexDir, Cache: d.Build.CacheRoot,
-		EmbedCache: filepath.Join(own, "embed-cache.db"), SkipFile: filepath.Join(own, "skip-dirs.txt"),
+		EmbedCache: filepath.Join(own, "embed-cache.db"), SkipFile: b.skipFile(d.ID),
 	}
+}
+
+func (b *builds) skipFile(id string) string {
+	return filepath.Join(b.s.Reg.BuiltLibraryDir(id), "skip-dirs.txt")
+}
+
+// skipDirs are the folder names a build or sync of library id passes over:
+// its own skip file's. The file starts as a copy of the main folder's and
+// is never written again, so a person's edits to it stay.
+func (b *builds) skipDirs(id string) []string {
+	return skipfile.Ensure(b.skipFile(id), b.ix().SkipDirs)
 }
 
 func (b *builds) work(d *libraries.Def, jobID int, s index.Settings) *index.LibraryWork {
 	p := b.paths(d)
-	// Written for every run, as Node's skipFile does.
-	os.MkdirAll(filepath.Dir(p.SkipFile), 0o755)
-	os.WriteFile(p.SkipFile, []byte(strings.Join(b.ix().SkipDirs(), "\n")+"\n"), 0o644)
+	// Made here first, from the main folder's: the library's indexer would
+	// make a missing one with the built-in list.
+	b.skipDirs(d.ID)
 	id := d.ID
 	return b.ix().LibraryWork(b.ctx, p, index.LibraryWorkOptions{
 		JobID: jobID, Settings: s, Threads: b.ix().Settings.Threads("kb"), VisionKey: b.visionKey(d), Download: d.Build.Download,
@@ -688,7 +700,7 @@ func (b *builds) visionKey(d *libraries.Def) func() (string, string, bool) {
 }
 
 func (b *builds) scan(id, root string) index.Scan {
-	sc := index.ScanLatest(root, index.ExcludeDirs, b.ix().SkipDirs())
+	sc := index.ScanLatest(root, b.skipDirs(id))
 	for _, rel := range sc.Denied {
 		p := root
 		if rel != "" {
@@ -787,18 +799,25 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previ
 	if err := w.Documents(rel, noRecurse); err != nil {
 		return err
 	}
-	// What a pass over the whole folder left unread, for its card.
-	if r := w.Read(); r.Counted && rel == "" && !noRecurse {
-		b.s.Reg.UpdateBuild(d.ID, func(lb *libraries.LocalBuild) {
-			lb.Unread, lb.OnlineOnly, lb.Share = int64(r.Failed), int64(r.OnlineOnly), share
-		})
-	}
 	kbRoot, cache := *d.SourceRoot, d.Build.CacheRoot
 	if rel != "" {
 		kbRoot, cache = filepath.Join(kbRoot, rel), filepath.Join(cache, rel)
 	}
 	if err := w.Text(kbRoot, indexTree, cache, previous, noRecurse); err != nil {
 		return err
+	}
+	// What a pass over the whole folder left unread, for its card.
+	if r := w.Read(); r.Counted && rel == "" && !noRecurse {
+		files := make([]libraries.UnreadFile, len(r.Unread))
+		for i, u := range r.Unread {
+			files[i] = libraries.UnreadFile{Path: u.Path, Reason: u.Reason}
+		}
+		if len(files) == 0 {
+			files = nil
+		}
+		b.s.Reg.UpdateBuild(d.ID, func(lb *libraries.LocalBuild) {
+			lb.Unread, lb.UnreadFiles, lb.OnlineOnly, lb.Share = int64(r.Failed), files, int64(r.OnlineOnly), share
+		})
 	}
 	if index.MeaningArgs(s.Meaning, s.MeaningSpeed) != nil && b.s.meaningModel() {
 		// Search by meaning comes last. Its words are found now, so search

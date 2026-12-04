@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // fakeBundle is a GUFI bundle as the packages carry one (bin, lib and a
@@ -64,12 +66,26 @@ func TestTheFolderCheckRefusesWhatCannotBeIndexed(t *testing.T) {
 		t.Error("a check makes nothing")
 	}
 
-	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder`, "home")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder.*Choose a folder inside it, such as ~/studio\.$`, "home")
+	// On a cloud cluster with storage that outlives it, the folder named is
+	// the person's there: home is deleted with the cluster.
+	cloudMu.Lock()
+	for _, k := range []string{"", "cli-key"} {
+		cloudCache[remote.KeyID(k)+"|cluster-a"] = cloudSeen{time.Now(), jsonv.NewObject("cluster", "cluster-a", "cloud", true, "home", home, "homeShared", false,
+			"storage", []any{jsonv.NewObject("path", "/lasting", "kind", "NFS", "folder", "/lasting/ann")})}
+	}
+	cloudMu.Unlock()
+	t.Cleanup(func() { cloudMu.Lock(); clear(cloudCache); cloudMu.Unlock() })
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder.*Choose a folder of yours on storage that outlives the cluster, such as /lasting/ann/studio\.$`, "home on a cloud cluster")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `holds your home folder\. Choose a folder of yours on storage that outlives the cluster, such as /lasting/ann/studio\.$`, "above home on a cloud cluster")
+	cloudMu.Lock()
+	clear(cloudCache)
+	cloudMu.Unlock()
 	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/.activate-studio/x"})), `the Studio's own`, "studio")
 
 	write(t, filepath.Join(home, "a-file"), "x")
 	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/a-file"})), `is a file, not a folder`, "a file")
-	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `holds your home folder`, "above home")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `holds your home folder\. Choose a folder inside your home folder, such as ~/studio\.$`, "above home")
 	if os.Getuid() != 0 {
 		closed := filepath.Join(home, "closed")
 		os.MkdirAll(filepath.Join(closed, "in"), 0o755)

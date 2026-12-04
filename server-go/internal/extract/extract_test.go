@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 )
 
 // docx is a minimal Word document with one paragraph per line.
@@ -147,7 +149,7 @@ func put(t *testing.T, path string, b []byte) {
 
 func read(t *testing.T, path string) string {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := cacheentry.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func TestEmptyDocumentNotCached(t *testing.T) {
 		if r := x.Update(context.Background(), filepath.Join(kb, rel), rel, cache); r.Action != Failed {
 			t.Errorf("%s: %+v", rel, r)
 		}
-		if _, err := os.Stat(CacheFile(cache, rel)); err == nil {
+		if cacheentry.Exists(CacheFile(cache, rel)) {
 			t.Errorf("%s: an empty entry was written", rel)
 		}
 	}
@@ -339,7 +341,7 @@ func TestCaptionFailureNotCached(t *testing.T) {
 	if r.Action != Failed {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := os.Stat(CacheFile(cache, "p.png")); err == nil {
+	if cacheentry.Exists(CacheFile(cache, "p.png")) {
 		t.Fatal("a failed caption was cached")
 	}
 	// An empty entry is not current while a vision model is configured.
@@ -554,7 +556,10 @@ func TestUnchangedAgreesWithRun(t *testing.T) {
 		filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
 				st, _ := d.Info()
-				b, _ := os.ReadFile(p)
+				b, err := cacheentry.Read(p)
+				if err != nil {
+					b, _ = os.ReadFile(p)
+				}
 				m[p] = entry{string(b), st.ModTime()}
 			}
 			return nil
@@ -604,29 +609,37 @@ func TestUnchangedAgreesWithRun(t *testing.T) {
 	check("every entry written", ocr, true)
 	check("again", ocr, true)
 
-	past := time.Now().Add(-time.Hour)
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	cacheentry.Remove(CacheFile(cache, "a.docx"))
+	os.WriteFile(CacheFile(cache, "a.docx"), []byte("stale"), 0o644)
 	os.Chtimes(CacheFile(cache, "a.docx"), past, past)
 	check("a document newer than its entry", ocr, false)
 	check("its entry written again", ocr, true)
 
 	short := CacheFile(cache, "short.pdf")
-	b, _ := os.ReadFile(short)
+	b, err := cacheentry.Read(short)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := strings.Replace(string(b), ProvenancePrefix+newX(t, Options{}).Version()+" ", ProvenancePrefix+"0.0.1 ", 1)
 	if old == string(b) {
 		t.Fatalf("no provenance line in %q", b)
 	}
+	cacheentry.Remove(short)
 	os.WriteFile(short, []byte(old), 0o644)
 	check("an entry from another downmark", ocr, false)
 
 	thin := CacheFile(cache, "thin.pdf")
-	b, _ = os.ReadFile(thin)
+	b, _ = cacheentry.Read(thin)
 	if !strings.Contains(string(b), OCRHeader) {
 		t.Fatalf("thin.pdf was not read with OCR: %q", b)
 	}
+	cacheentry.Remove(thin)
 	os.WriteFile(thin, []byte(strings.Split(string(b), OCRHeader)[0]), 0o644)
 	check("a thin entry not yet read with OCR", ocr, false)
 	check("read with OCR", ocr, true)
 
+	cacheentry.Remove(CacheFile(cache, "icon.png"))
 	os.WriteFile(CacheFile(cache, "icon.png"), nil, 0o644)
 	captions := Options{OCR: true, Vision: Vision{Model: "m"}}
 	check("an empty image entry with a vision model", captions, false)
@@ -688,11 +701,15 @@ func TestUnchangedCountsPagesLast(t *testing.T) {
 	os.Remove(filepath.Join(kb, "c.pdf"))
 	unchanged("gone", true, 2)
 	entry := CacheFile(cache, "b.pdf")
-	b, _ := os.ReadFile(entry)
+	b, err := cacheentry.Read(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := strings.Replace(string(b), ProvenancePrefix+newX(t, Options{}).Version()+" ", ProvenancePrefix+"0.0.1 ", 1)
 	if old == string(b) {
 		t.Fatalf("no provenance line in %q", b)
 	}
+	cacheentry.Remove(entry)
 	os.WriteFile(entry, []byte(old), 0o644)
 	unchanged("an entry from another downmark after them", false, 0)
 }
@@ -843,24 +860,34 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no POSIX modes")
 	}
-	dir := t.TempDir()
-	f := CacheFile(filepath.Join(dir, "cache"), "private/plan.pdf")
+	modes := func(want map[string]os.FileMode) {
+		t.Helper()
+		for p, w := range want {
+			st, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode().Perm() != w {
+				t.Errorf("%s: %v, want %v", p, st.Mode().Perm(), w)
+			}
+		}
+	}
+	cache := filepath.Join(t.TempDir(), "cache")
+	f := CacheFile(cache, "private/plan.pdf")
 	if err := writeEntry(f, "secret text"); err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string]os.FileMode{f: 0o600, filepath.Dir(f): 0o700} {
-		st, err := os.Stat(p)
-		if err != nil || st.Mode().Perm() != want {
-			t.Fatalf("%s: %v %v, want %v", p, st.Mode().Perm(), err, want)
-		}
-	}
-	os.Chmod(f, 0o644)
-	if ok, _, exists := fresh(f, time.Time{}); !ok || !exists {
+	modes(map[string]os.FileMode{f + cacheentry.Br: 0o600, filepath.Dir(f): 0o700})
+
+	// A plain entry an earlier version left open, in a folder it made 0755.
+	old := CacheFile(cache, "shared/notes.docx")
+	put(t, old, []byte("notes text"))
+	os.Chmod(old, 0o644)
+	os.Chmod(filepath.Dir(old), 0o755)
+	if ok, _, _ := fresh(old, time.Time{}, 1); !ok {
 		t.Fatal("entry not fresh")
 	}
-	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
-		t.Fatalf("an open entry stayed %v", st.Mode().Perm())
-	}
+	modes(map[string]os.FileMode{old: 0o600, filepath.Dir(old): 0o700})
 }
 
 func TestHandOutOrderBiggestFirst(t *testing.T) {
@@ -881,5 +908,113 @@ func TestHandOutOrderBiggestFirst(t *testing.T) {
 	}
 	if got := fmt.Sprint(handOutOrder(root, files, 1)); got != "[0 1 2 3 4]" {
 		t.Fatalf("1 worker: %s", got)
+	}
+}
+
+// Entries are written compressed beside their plain name, and a pass that
+// reuses a plain entry from an older cache compresses it, keeping its
+// time, so it stays current.
+func TestEntriesAreCompressed(t *testing.T) {
+	kb, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(kb, "a.docx"), docx(t, "Hello", "World"))
+	put(t, filepath.Join(kb, "b.docx"), docx(t, "Old", "cache"))
+	x := newX(t, Options{})
+	if r := x.Update(context.Background(), filepath.Join(kb, "a.docx"), "a.docx", cache); r.Action != Written {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(CacheFile(cache, "a.docx")); err == nil {
+		t.Fatal("an entry was written plain")
+	}
+	if _, err := os.Stat(CacheFile(cache, "a.docx") + cacheentry.Br); err != nil {
+		t.Fatal(err)
+	}
+	r := x.Update(context.Background(), filepath.Join(kb, "b.docx"), "b.docx", cache)
+	plain, err := cacheentry.Read(CacheFile(cache, "b.docx"))
+	if r.Action != Written || err != nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	cacheentry.Remove(CacheFile(cache, "b.docx"))
+	put(t, CacheFile(cache, "b.docx"), plain)
+	later := time.Now().Add(time.Minute).Truncate(time.Second)
+	os.Chtimes(CacheFile(cache, "b.docx"), later, later)
+	if r := x.Update(context.Background(), filepath.Join(kb, "b.docx"), "b.docx", cache); r.Action != Reused || r.Converted {
+		t.Fatalf("plain entry not reused: %+v", r)
+	}
+	if _, err := os.Stat(CacheFile(cache, "b.docx")); err == nil {
+		t.Fatal("a reused plain entry stayed plain")
+	}
+	if m, size, _, _ := cacheentry.Stat(CacheFile(cache, "b.docx"), 1<<20); !m.Equal(later) || size != int64(len(plain)) {
+		t.Fatalf("compressing changed the entry: %v %d, want %v %d", m, size, later, len(plain))
+	}
+	if got := read(t, CacheFile(cache, "b.docx")); got != string(plain) {
+		t.Fatalf("entry %q", got)
+	}
+}
+
+// Unchanged checks every document's entry on every sync, so it decodes no
+// more of a brotli entry than Update does: a byte, to tell an empty
+// downmark entry. An entry whose end is cut off shows how far each reads:
+// a pass keeps it, and so does Unchanged.
+func TestUnchangedDecodesNoMoreThanAPass(t *testing.T) {
+	ctx := context.Background()
+	kb, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kb, "a.docx")
+	put(t, src, docx(t, "Hello", "World"))
+	x := newX(t, Options{})
+	if r := x.Update(ctx, src, "a.docx", cache); r.Action != Written {
+		t.Fatalf("%+v", r)
+	}
+	f := CacheFile(cache, "a.docx")
+	text, err := cacheentry.Read(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := bytes.NewBuffer(text)
+	for v := uint64(1); long.Len() < 1<<20; v = v*6364136223846793005 + 1442695040888963407 {
+		fmt.Fprintf(long, " %x", v)
+	}
+	if err := cacheentry.Write(f, long.String()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(f + cacheentry.Br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(f+cacheentry.Br, st.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+	reused, same, err := x.Unchanged(ctx, PassOptions{KBRoot: kb, CacheRoot: cache})
+	if err != nil || !same || reused != 1 {
+		t.Errorf("Unchanged %d %v %v, want 1 true: it decoded past what a pass reads", reused, same, err)
+	}
+	if r := x.Update(ctx, src, "a.docx", cache); r.Action != Reused {
+		t.Errorf("a pass: %+v, want the entry reused", r)
+	}
+}
+
+// A pass given the index's skip list enters the folders the list leaves
+// in, those the built-in list skips among them, and passes over the rest.
+func TestPlanFollowsTheSkipList(t *testing.T) {
+	kb := t.TempDir()
+	for _, rel := range []string{"build/a.docx", "data/b.pdf", "data/inner/c.pdf", "notes/d.docx"} {
+		put(t, filepath.Join(kb, filepath.FromSlash(rel)), []byte("x"))
+	}
+	x := newX(t, Options{})
+	skip := map[string]bool{"data": true}
+	got, err := x.Plan(PassOptions{KBRoot: kb, Skip: skip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "build/a.docx,notes/d.docx"; strings.Join(got, ",") != want {
+		t.Errorf("plan %v, want %s", got, want)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb, Skip: skip, Subdir: "data/inner"}); len(got) != 0 {
+		t.Errorf("plan of a folder below a listed one %v", got)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb, Skip: map[string]bool{}}); strings.Join(got, ",") != "build/a.docx,data/b.pdf,data/inner/c.pdf,notes/d.docx" {
+		t.Errorf("plan with an empty list %v", got)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb}); strings.Join(got, ",") != "data/b.pdf,data/inner/c.pdf,notes/d.docx" {
+		t.Errorf("plan with the built-in list %v", got)
 	}
 }

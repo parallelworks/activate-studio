@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
@@ -384,7 +385,7 @@ func (m *Module) headText(t labelTarget, rel string) string {
 	if !t.primary() && kb.Default != nil {
 		return jsval.Slice(m.libraryHead(t, rel), labelHeadChars)
 	}
-	if b, err := os.ReadFile(kb.RootsFrom(m.A.Cfg).ExtractPath(rel)); err == nil && jsTrim(string(b)) != "" {
+	if b, err := cacheentry.Read(kb.RootsFrom(m.A.Cfg).ExtractPath(rel)); err == nil && jsTrim(string(b)) != "" {
 		return jsval.Slice(string(b), labelHeadChars)
 	}
 	fc, err := readFileContent(m, rel)

@@ -491,6 +491,10 @@ is gone is removed. Files added to the folder by any means are picked up
 this way. The pass reads the time of every folder and file on a worker
 thread (`server/src/dirScan.ts`), so the server goes on answering while
 it runs. A build that a restart interrupted runs again at startup.
+The build, the sync and their passes leave out the folders named in the
+library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, a copy of the
+main folder's list made at its first build and never written again, so
+edits to it stay (CUSTOMIZATION.md, "Folders left out of the index").
 **Rebuild** (`POST /api/libraries/<id>/rebuild`) indexes the whole folder
 again. **Remove** forgets the library and removes
 `INDEX_BASE/libraries/<id>`; an index folder that was chosen for it stays
@@ -531,9 +535,34 @@ While it builds, the card shows the phase and its counts
 meaning, 40 of 120 files". The index package reports each phase of a
 library's passes as it starts, moves and finishes
 (`index.LibraryWorkOptions.Phase`). After a pass over the whole folder,
-`build.unread` counts the documents no reader could read (the index log
-names them), `build.onlineOnly` the files left online only (below), and
-`build.share` names the network share the folder is on.
+`build.unread` counts the files no reader could read and
+`build.unreadFiles` names the first 50, `{path, reason}`, the path below
+the library's folder; `build.onlineOnly` counts the files left online
+only (below), and `build.share` names the network share the folder is on.
+
+### Files that could not be read
+
+The extraction pass gives each file it could not read a reason in plain
+words (`extract.ReasonFor`), which its summary carries (`unreadCount`,
+and `unread`, the first 50 by path), the index log has for every file
+("extract: cannot read Finance/q3.xlsx: password protected", with the
+reader's message after), and the card lists one click from its note.
+The text pass adds the text files it could not read. A document that
+downmark could not convert and another reader then read is not counted.
+The reasons:
+
+| Reason | When |
+|---|---|
+| password protected | an Office file saved with a password (a compound file holding an `EncryptedPackage` stream), an OpenDocument file whose manifest names its encryption, a PDF whose reader asks for a password |
+| could not be downloaded from the provider | a file online only, with downloads on, that could not be read in full, or is still online only after the read (macOS) |
+| a format the Studio cannot read | not a zip where one was expected, a compound file with none of the streams of its kind, an unsupported encoding |
+| too large | over the converter's input limit |
+| timed out | a reader that ran past its time |
+| no text found | a reader that read it and found none: a scanned PDF with OCR off, an empty document |
+| the reader's message | anything else: its last line, up to 160 characters |
+
+A build's job (`GET /api/index/status`) carries the same, `unreadCount`
+and `unread`; the main folder's build shows them when it ends.
 
 ### Network shares
 
@@ -580,11 +609,20 @@ them (`onlineOnly`, text files included), which the card shows as "N
 files are online only: indexed by name, not downloaded". **Download and
 read them** (`PUT /api/libraries/<id>/download {download: true}`, kept as
 `build.download`) builds the library again with `--download`, which reads
-and so downloads them; `false` goes back for the next build. A file
+and so downloads them; `false` goes back for the next build. A file online
+only is copied to a temporary folder before it is read, whether or not
+the folder is on a network share: the copy is its download, and a copy
+that fails is the download's failure. The switch is on the card of every
+library whose folder is in a provider's folder, `build.cloud`
+(`dataless.CloudFolder`: below `~/Library/CloudStorage` or iCloud Drive's
+`~/Library/Mobile Documents`, a link to one included), with nothing online
+only too: off, it says "Files kept online only are indexed by name, not
+downloaded." A file
 downloaded later, by opening it, is read at the next Rebuild: its
 folder's time does not change, so a sync does not see it. Elsewhere there
 are no such files; `STUDIO_DATALESS_XATTR=<attribute>` makes files that
-carry that extended attribute count as online only, for tests on Linux.
+carry that extended attribute count as online only, for tests on Linux,
+and one whose value is `unavailable` fails its download.
 
 ## Copies of a location
 
@@ -933,13 +971,20 @@ form asked.
 
 ### Folders another account could change
 
-A folder that belongs to another account, that its group, every account or
-an ACL lets others write in, or that is under a folder another account
-could move (owned by another account other than root, or writable by others
-without the sticky bit), is indexed, read and written as the person, with a
-warning that says who else can change it (`othersWrite`, `spaceFound.Loose`,
-kept on the library as `loose`). Project folders on clusters are usually
-like this.
+A folder that belongs to another account, or that its group, every account
+or an ACL lets others write in, is indexed, read and written as the person,
+with a warning that says who else can change it (`othersWrite`,
+`spaceFound.Loose`, kept on the library as `loose`). Project folders on
+clusters are usually like this. A folder under one another account could
+move (owned by another account other than root, or writable by others
+without the sticky bit, as storage attached to a cloud cluster often is) is
+indexed, read and written the same way, and nothing is said of it: the
+helper writes only in the folder that was added (`pin`, below), so one put
+in its place stops the Library's writes rather than receiving them. Where
+the helper cannot run, it is read only, with one line that says why
+(`readOnlyWhy`), and it cannot be My library. What earlier versions kept on
+a library about such a folder above it, with advice to use a folder under
+home, is dropped when the libraries are read.
 
 Another account that can write in such a folder can rename what is in it, or
 put a link in its place, at any moment. A program that looks at a path and

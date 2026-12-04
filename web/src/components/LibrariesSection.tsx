@@ -62,7 +62,7 @@ const DEPTH_TIME: Record<IndexDepth, string> = {
   ocr: 'Reading images and scanned pages adds to the time.',
   'meaning-documents': 'Search by meaning is the slowest part of indexing, so it takes much longer than a build without it.',
   'meaning-full': 'Search by meaning is the slowest part of indexing, and on all files it takes about three times as long as on documents.',
-  'meaning-whole': 'Search by meaning is the slowest part of indexing, and on whole files it takes longer the longer the files are: for papers, about five times as long as on all files.',
+  'meaning-whole': 'Indexing can take much longer. If you have many long files, use Meaning on all files unless you need to search beyond the first twelve passages.',
 }
 
 /**
