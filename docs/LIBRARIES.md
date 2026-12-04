@@ -535,9 +535,34 @@ While it builds, the card shows the phase and its counts
 meaning, 40 of 120 files". The index package reports each phase of a
 library's passes as it starts, moves and finishes
 (`index.LibraryWorkOptions.Phase`). After a pass over the whole folder,
-`build.unread` counts the documents no reader could read (the index log
-names them), `build.onlineOnly` the files left online only (below), and
-`build.share` names the network share the folder is on.
+`build.unread` counts the files no reader could read and
+`build.unreadFiles` names the first 50, `{path, reason}`, the path below
+the library's folder; `build.onlineOnly` counts the files left online
+only (below), and `build.share` names the network share the folder is on.
+
+### Files that could not be read
+
+The extraction pass gives each file it could not read a reason in plain
+words (`extract.ReasonFor`), which its summary carries (`unreadCount`,
+and `unread`, the first 50 by path), the index log has for every file
+("extract: cannot read Finance/q3.xlsx: password protected", with the
+reader's message after), and the card lists one click from its note.
+The text pass adds the text files it could not read. A document that
+downmark could not convert and another reader then read is not counted.
+The reasons:
+
+| Reason | When |
+|---|---|
+| password protected | an Office file saved with a password (a compound file holding an `EncryptedPackage` stream), an OpenDocument file whose manifest names its encryption, a PDF whose reader asks for a password |
+| could not be downloaded from the provider | a file online only, with downloads on, that could not be read in full, or is still online only after the read (macOS) |
+| a format the Studio cannot read | not a zip where one was expected, a compound file with none of the streams of its kind, an unsupported encoding |
+| too large | over the converter's input limit |
+| timed out | a reader that ran past its time |
+| no text found | a reader that read it and found none: a scanned PDF with OCR off, an empty document |
+| the reader's message | anything else: its last line, up to 160 characters |
+
+A build's job (`GET /api/index/status`) carries the same, `unreadCount`
+and `unread`; the main folder's build shows them when it ends.
 
 ### Network shares
 
@@ -584,11 +609,20 @@ them (`onlineOnly`, text files included), which the card shows as "N
 files are online only: indexed by name, not downloaded". **Download and
 read them** (`PUT /api/libraries/<id>/download {download: true}`, kept as
 `build.download`) builds the library again with `--download`, which reads
-and so downloads them; `false` goes back for the next build. A file
+and so downloads them; `false` goes back for the next build. A file online
+only is copied to a temporary folder before it is read, whether or not
+the folder is on a network share: the copy is its download, and a copy
+that fails is the download's failure. The switch is on the card of every
+library whose folder is in a provider's folder, `build.cloud`
+(`dataless.CloudFolder`: below `~/Library/CloudStorage` or iCloud Drive's
+`~/Library/Mobile Documents`, a link to one included), with nothing online
+only too: off, it says "Files kept online only are indexed by name, not
+downloaded." A file
 downloaded later, by opening it, is read at the next Rebuild: its
 folder's time does not change, so a sync does not see it. Elsewhere there
 are no such files; `STUDIO_DATALESS_XATTR=<attribute>` makes files that
-carry that extended attribute count as online only, for tests on Linux.
+carry that extended attribute count as online only, for tests on Linux,
+and one whose value is `unavailable` fails its download.
 
 ## Copies of a location
 

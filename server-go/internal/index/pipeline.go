@@ -672,7 +672,7 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 			return "", ErrCancelled
 		}
 		if c.read != nil {
-			*c.read = DocumentsRead{OnlineOnly: online, Counted: true}
+			c.with(func(*IndexJob) { *c.read = DocumentsRead{OnlineOnly: online, Counted: true} })
 		}
 		return convertedNote(0, reused, 0), nil
 	}
@@ -688,16 +688,18 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	note := ""
 	if len(out) > 0 {
 		var s struct {
-			Converted  int `json:"converted"`
-			Reused     int `json:"reused"`
-			Failed     int `json:"failed"`
-			OnlineOnly int `json:"onlineOnly"`
+			Converted   int              `json:"converted"`
+			Reused      int              `json:"reused"`
+			OnlineOnly  int              `json:"onlineOnly"`
+			UnreadCount int              `json:"unreadCount"`
+			Unread      []extract.Unread `json:"unread"`
 		}
 		if json.Unmarshal([]byte(out[len(out)-1]), &s) == nil {
-			note = convertedNote(s.Converted, s.Reused, s.Failed)
+			note = convertedNote(s.Converted, s.Reused, s.UnreadCount)
 			if c.read != nil {
-				*c.read = DocumentsRead{Failed: s.Failed, OnlineOnly: s.OnlineOnly, Counted: true}
+				c.with(func(*IndexJob) { *c.read = DocumentsRead{OnlineOnly: s.OnlineOnly, Counted: true} })
 			}
+			c.addUnread(s.UnreadCount, s.Unread)
 		}
 	}
 	return note, nil
@@ -840,6 +842,10 @@ func (c *jobCtx) text(o textScope) error {
 		Skip:     skipfile.Set(ix.SkipDirs()),
 		Progress: func(done, total int) { ph.progress(done, total, nil) },
 		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
+		Unread: func(u extract.Unread) {
+			c.log("text: cannot read " + u.Path + ": " + u.Reason)
+			c.addUnread(1, []extract.Unread{u})
+		},
 	})
 	if c.aborted() {
 		return ErrCancelled

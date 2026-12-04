@@ -44,6 +44,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 )
 
 // Paths are the files and folders the index lives in (config.ts).
@@ -269,22 +270,26 @@ type Progress struct {
 
 // IndexJob is an index job as the API shows it.
 type IndexJob struct {
-	ID           int       `json:"id"`
-	Kind         string    `json:"kind"`
-	Dir          string    `json:"dir"`
-	Label        string    `json:"label"`
-	State        string    `json:"state"`
-	StartedAt    string    `json:"startedAt"`
-	RunningAt    *string   `json:"runningAt"`
-	FinishedAt   *string   `json:"finishedAt"`
-	MS           *int64    `json:"ms"`
-	Error        *string   `json:"error"`
-	Threads      int       `json:"threads"`
-	Phases       []*Phase  `json:"phases"`
-	SearchableAt *string   `json:"searchableAt"`
-	Warnings     []string  `json:"warnings"`
-	WarningCount int       `json:"warningCount"`
-	Progress     *Progress `json:"progress,omitempty"`
+	ID           int      `json:"id"`
+	Kind         string   `json:"kind"`
+	Dir          string   `json:"dir"`
+	Label        string   `json:"label"`
+	State        string   `json:"state"`
+	StartedAt    string   `json:"startedAt"`
+	RunningAt    *string  `json:"runningAt"`
+	FinishedAt   *string  `json:"finishedAt"`
+	MS           *int64   `json:"ms"`
+	Error        *string  `json:"error"`
+	Threads      int      `json:"threads"`
+	Phases       []*Phase `json:"phases"`
+	SearchableAt *string  `json:"searchableAt"`
+	Warnings     []string `json:"warnings"`
+	WarningCount int      `json:"warningCount"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first extract.UnreadMax of them, with why.
+	UnreadCount int              `json:"unreadCount"`
+	Unread      []extract.Unread `json:"unread,omitempty"`
+	Progress    *Progress        `json:"progress,omitempty"`
 }
 
 // clone is a deep copy, for reading outside the lock.
@@ -296,6 +301,7 @@ func (j *IndexJob) clone() IndexJob {
 		c.Phases[i] = &x
 	}
 	c.Warnings = append([]string{}, j.Warnings...)
+	c.Unread = append([]extract.Unread(nil), j.Unread...)
 	if j.Progress != nil {
 		p := *j.Progress
 		p.Failed = append([]string{}, j.Progress.Failed...)
@@ -372,6 +378,31 @@ func (c *jobCtx) with(fn func(j *IndexJob)) {
 	c.ix.mu.Lock()
 	fn(c.rec.pub)
 	c.ix.mu.Unlock()
+}
+
+// addUnread adds files that could not be read, count of them named in
+// list, to the job and to the documents pass's DocumentsRead.
+func (c *jobCtx) addUnread(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	add := func(to []extract.Unread) []extract.Unread {
+		for _, u := range list {
+			if len(to) >= extract.UnreadMax {
+				break
+			}
+			to = append(to, u)
+		}
+		return to
+	}
+	c.with(func(j *IndexJob) {
+		j.UnreadCount += count
+		j.Unread = add(j.Unread)
+		if c.read != nil {
+			c.read.Failed += count
+			c.read.Unread = add(c.read.Unread)
+		}
+	})
 }
 
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
