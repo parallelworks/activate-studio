@@ -933,13 +933,20 @@ form asked.
 
 ### Folders another account could change
 
-A folder that belongs to another account, that its group, every account or
-an ACL lets others write in, or that is under a folder another account
-could move (owned by another account other than root, or writable by others
-without the sticky bit), is indexed, read and written as the person, with a
-warning that says who else can change it (`othersWrite`, `spaceFound.Loose`,
-kept on the library as `loose`). Project folders on clusters are usually
-like this.
+A folder that belongs to another account, or that its group, every account
+or an ACL lets others write in, is indexed, read and written as the person,
+with a warning that says who else can change it (`othersWrite`,
+`spaceFound.Loose`, kept on the library as `loose`). Project folders on
+clusters are usually like this. A folder under one another account could
+move (owned by another account other than root, or writable by others
+without the sticky bit, as storage attached to a cloud cluster often is) is
+indexed, read and written the same way, and nothing is said of it: the
+helper writes only in the folder that was added (`pin`, below), so one put
+in its place stops the Library's writes rather than receiving them. Where
+the helper cannot run, it is read only, with one line that says why
+(`readOnlyWhy`), and it cannot be My library. What earlier versions kept on
+a library about such a folder above it, with advice to use a folder under
+home, is dropped when the libraries are read.
 
 Another account that can write in such a folder can rename what is in it, or
 put a link in its place, at any moment. A program that looks at a path and
