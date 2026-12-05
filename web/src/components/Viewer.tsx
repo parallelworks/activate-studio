@@ -411,6 +411,15 @@ function staleIndexedText(file: FileContent, canSync: boolean): string | null {
   return `${changed} The library's last index pass was${Number.isNaN(at.getTime()) ? ' before that' : ` on ${shortDate(at)}`}; rebuild the library to update it.`
 }
 
+/** What the Indexed text tab shows: the text the index holds (a library
+ *  on another system is read from its index), or the text read from the
+ *  file to index it, which the index may not hold. */
+export function indexedTextNote(file: Pick<FileContent, 'textFrom'>): string {
+  return file.textFrom === 'read'
+    ? 'This is the text read from the file to index it, not the original file. If search does not find it, the index log says why.'
+    : 'This is the text representation stored in the search index, not the original file.'
+}
+
 function noIndexedText(file: FileContent, isImage: boolean, canSync: boolean): string {
   const ix = file.index
   if (ix?.state === 'indexing') return 'Not indexed yet. The library is indexing now; its text appears here when that ends.'
@@ -902,7 +911,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
           <p className="muted preview-gone-note">A preview of this file needs LibreOffice, so this is its indexed text.</p>
         )}
         {stale && <p className="muted index-stale" role="status">{stale}</p>}
-        <Callout tone="warning" size="sm" className="index-note">This is the text representation stored in the search index, not the original file.</Callout>
+        <Callout tone="warning" size="sm" className="index-note">{indexedTextNote(file)}</Callout>
         {(isMarkdown || extractedMarkdown) && file.content.length <= MARKDOWN_FORMAT_MAX
           ? <div className="md-body"><Streamdown key={file.content}>{file.content}</Streamdown></div>
           : <pre className="text-body">{file.content}</pre>}

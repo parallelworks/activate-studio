@@ -58,6 +58,7 @@ function stub(over: Partial<Server> = {}): Server {
     if (url === '/api/settings' && method === 'PUT') { s.puts.push(body); return reply({ effective: { ...EFFECTIVE, ...body } }) }
     if (url === '/api/extdb') return reply({ preview: !!s.extdb, gufiBin: '/opt/gufi/bin', issue: 'https://github.com/parallelworks/activate-studio/issues/1', vectorsOn: !s.noVectors, libraries: [
       { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z', extOnly: true },
+      { id: 'hpc', label: 'HPC', kind: 'folder', index: '/data/index/libraries/hpc/index/HPC', spread: '/data/index/libraries/hpc/spread', extTree: '/data/index/libraries/hpc/spread/ext', artifact: '/data/index/libraries/hpc/ext-text.db', format: 'ext', fsid: '//ada@nas/share', files: 0, shards: 0, writing: false, extOnly: true, kept: 7, error: "7 files keep their text in the index's own tables: GUFI's external databases cannot key them (the index log says why)" },
       { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
       { id: 'cluster-runs', label: 'runs', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs', spread: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/ext-text.db', format: 'studio', writing: false, error: "gufi_query in /opt/gufi/bin cannot read GUFI's common external databases: unrecognized option" },
       { id: 'cluster-done', label: 'done', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/i/done', spread: '/home/ada/i/.extdb/spread', extTree: '/home/ada/i/.extdb/spread/ext', artifact: '/home/ada/i/.extdb/ext-text.db', format: 'ext', fsid: 'cluster.example.org:/home', files: 3, shards: 2, writing: false },
@@ -259,6 +260,10 @@ describe('Settings, General tabs', () => {
     expect(within(kb).getByRole('button', { name: 'Copy GUFI index path' })).toBeInTheDocument()
     expect(within(kb).getByRole('button', { name: 'Copy ext spread tree path' })).toBeInTheDocument()
     expect(kb.textContent).toContain("5 files in 3 shards, and no copy in its index's own tables")
+    // Text GUFI's format cannot key stays in the index's own tables, and the card says how much.
+    const hpc = screen.getByTestId('extdb-hpc')
+    expect(hpc.textContent).toContain("0 files in 0 shards; 7 files keep their text in its index's own tables")
+    expect(hpc.textContent).not.toContain('no copy')
     const papers = screen.getByTestId('extdb-papers')
     expect(within(papers).getByText("Studio's own format")).toBeInTheDocument()
     fireEvent.click(within(papers).getByRole('button', { name: 'Write now' }))

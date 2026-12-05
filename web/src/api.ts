@@ -695,6 +695,10 @@ export interface FileContent {
   truncated: boolean
   content: string | null
   source: 'raw' | 'extracted' | 'none'
+  /** Where extracted text is from: the library's index ('index'), or the
+   *  text read from the file for it, kept beside the index ('read'), which
+   *  the index may not hold. */
+  textFrom?: 'index' | 'read'
   format?: 'markdown' | 'text'
   /** Why the Indexed text is not the file's as it is, when the index is
    *  the reason: indexing now, the file is newer than the index (shown
