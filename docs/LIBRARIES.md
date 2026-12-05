@@ -586,6 +586,16 @@ it says in one line: "3 documents were read, but their text is not in
 the index; the index log says why." The main folder's build says it when
 it ends.
 
+A second check looks at the index as it is, after a write in GUFI's
+format (EXTDB-PREVIEW.md, Text in the shards alone) and at start for a
+library in that format: each document the extract cache holds text for,
+that its folder's `db.db` lists, with no row in that folder's `words`
+and no record in its shards, is named in the index log ("library HPC:
+text: not in the index: Staffing Plans/plan.pptx: its folder in the
+index has no words table, and its inode number is too large for GUFI's
+external databases") and counted in `build.notIndexed`, with the same
+card line. **Rebuild** puts the text back from what was read.
+
 The index log also has each phase's note when it ends, for a library's
 build as for the main folder's: "documents: 3 converted, 1 could not be
 read", "text: 6 files with text". With the names pass's own lines
@@ -625,6 +635,13 @@ PDF, Word, PowerPoint and Excel files, the rest text), 8 jobs, OCR off:
 With OCR on at 10 ms: 268.2 s in place, 9.9 s staged. The extract cache
 the two write is the same byte for byte. A whole build of that folder
 (names, text and meaning) at 10 ms took 32 s.
+
+A Samba share mounted on macOS gives inodes above 2^63-1 (smbfs shows
+the server's file ids, whose top bit Samba sets). The names pass and the
+text pass keep them as unsigned text, so search reads them; a write in
+GUFI's common format cannot key them and leaves their text in the
+index's own tables (EXTDB-PREVIEW.md, Files GUFI's format cannot key).
+`stat -f '%i %N'` on the share shows them.
 
 ### Cloud storage folders
 
