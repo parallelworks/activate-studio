@@ -71,7 +71,7 @@ Work under way and planned:
 
 ## Get started
 
-**Mac** (Apple silicon, macOS 14 or later): this installs the app in `~/Applications` with no administrator rights. The disk image on the [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos) page does the same. See [`docs/MACOS.md`](docs/MACOS.md).
+**Mac** (Apple silicon or Intel, macOS 14 or later): this installs the app in `~/Applications` with no administrator rights. The disk image on the [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos) page does the same. See [`docs/MACOS.md`](docs/MACOS.md).
 
 ```
 curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/macos/install.sh | bash
