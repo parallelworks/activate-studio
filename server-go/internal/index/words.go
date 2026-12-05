@@ -24,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -65,6 +66,9 @@ type WordsOptions struct {
 	// Skip: no words are read from a folder with one of these names in its
 	// path; the index's skip file. Nil is excludeDirs.
 	Skip map[string]bool
+	// SkipTypes: no words are read from a file of one of these types
+	// (skipfile.CleanTypes); it keeps its name in the index alone.
+	SkipTypes []string
 	// Previous is the live index a sync's tree at Index replaces: each
 	// folder's rows whose file and text are unchanged are kept from there.
 	Previous string
@@ -305,7 +309,7 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 			return nil
 		}
 		suffix := pySuffix(name)
-		if !cacheable[suffix] || extract.ImageSuffixes[suffix] || extract.TextSuffixes[suffix] {
+		if !cacheable[suffix] || extract.ImageSuffixes[suffix] || extract.TextSuffixes[suffix] || skipfile.TypeOf(name, o.SkipTypes) {
 			return nil
 		}
 		r, err := filepath.Rel(o.Cache, p)
@@ -390,7 +394,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			}
 			continue
 		}
-		if !st.Mode().IsRegular() {
+		if !st.Mode().IsRegular() || skipfile.TypeOf(e.Name(), o.SkipTypes) {
 			continue
 		}
 		suffix := pySuffix(e.Name())

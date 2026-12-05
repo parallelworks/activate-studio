@@ -12,6 +12,7 @@ import { BucketLibraryForm } from './BucketLibraryForm'
 import { ClusterLibraryForm } from './ClusterLibraryForm'
 import { FolderCheckCard, countLine, stepWarnings, type CheckWarning, type FolderPick } from './FolderCheckCard'
 import { DEFAULT_LIBRARY_DEPTH, DEFAULT_REMOTE_LIBRARY_DEPTH, DEPTHS, depthHelp, readsImages, useOcrHere } from './IndexDepth'
+import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from './LeaveOut'
 import { CreateConfirm, intoView, makeLabel, postJson, type CheckStep } from './LibraryFormParts'
 import { LibraryImport } from './LibraryImport'
 import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
@@ -338,6 +339,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const [access, setAccess] = useState<Access>('read')
   const [myPicked, setMy] = useState<boolean | null>(null)
   const [more, setMore] = useState(false)
+  const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -480,7 +482,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         const r = await api.addLibrary({ id: trimmed.id, label, indexRoot: folder, sourceRoot: trimmed.sourceRoot || undefined })
         onAdded(r.library, false)
       } else if (here) {
-        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made })
+        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made, ...leaveOutBody(leave) })
         reloadSuggestions()
         onAdded(r.library, true, true)
       } else if (connect) {
@@ -611,6 +613,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                 <PathOption label="Index folder" place={target!} placeholder={here ? 'in the Studio\'s own data folder' : '~/.activate-studio/indexes/…'} value={form.indexRoot}
                   description="Where the index is written: an empty or new folder, outside the folder to index." onChange={indexRoot => set({ indexRoot })} />
               ) : <></>}
+              {here && !asIndex ? <LeaveOutFields value={leave} onChange={setLeave} disabled={busy} size="sm" /> : <></>}
               {remote ? (
                 <Input label="GUFI bin directory" hint="optional" size="sm" mono placeholder="found by the check" spellCheck={false} value={form.gufiBin}
                   description="Where GUFI's tools are there. Without it, the Studio uses its own copy, or looks for one installed there." onChange={e => set({ gufiBin: e.target.value })} />

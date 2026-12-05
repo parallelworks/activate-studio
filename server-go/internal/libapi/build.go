@@ -27,7 +27,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
-	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
@@ -47,11 +46,14 @@ const (
 type builds struct {
 	s *Service
 
-	mu       sync.Mutex
-	running  map[string]int // library id -> index job id
-	locks    map[string]*sync.Mutex
-	denials  map[string][]string
-	kicks    map[string]*time.Timer
+	mu      sync.Mutex
+	running map[string]int // library id -> index job id
+	locks   map[string]*sync.Mutex
+	denials map[string][]string
+	kicks   map[string]*time.Timer
+	// phases are the phases of each library's last pass that ended, with
+	// their notes, for its support text (librarySupport).
+	phases   map[string][]index.Phase
 	syncOn   bool
 	stopping atomic.Bool
 	ctx      context.Context
@@ -66,7 +68,7 @@ type builds struct {
 
 func newBuilds(s *Service) *builds {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &builds{s: s, running: map[string]int{}, locks: map[string]*sync.Mutex{}, denials: map[string][]string{}, kicks: map[string]*time.Timer{}, ctx: ctx, cancel: cancel}
+	b := &builds{s: s, running: map[string]int{}, locks: map[string]*sync.Mutex{}, denials: map[string][]string{}, kicks: map[string]*time.Timer{}, phases: map[string][]index.Phase{}, ctx: ctx, cancel: cancel}
 	s.Reg.SetBuildProgressSource(func(id string) *libraries.BuildProgress {
 		j := b.jobOf(id)
 		if j == nil || j.Progress == nil {
@@ -148,6 +150,12 @@ func (b *builds) libName(id string) string {
 func (b *builds) log(msg string) {
 	b.ix().Log.Write(msg)
 	b.s.a.Log.Info(msg)
+}
+
+// logLib logs msg about library id, with its tag (index.LibraryTag), so
+// the library's log shows it.
+func (b *builds) logLib(id, msg string) {
+	b.log("[" + index.LibraryTag(id) + "] " + msg)
 }
 
 // ---- the check ----
@@ -511,6 +519,9 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
 		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 	}
+	if err := checkLeaveOut(body); err != nil {
+		return err
+	}
 	for _, d := range c.Sudo {
 		if err := userlibs.SudoMakeHere(r.Context(), d); err != nil {
 			return err
@@ -541,6 +552,9 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 		set = map[string]any{"meaning": body.Get("meaning")}
 	}
 	if _, err := s.ix().Settings.Save(c.ID, set); err != nil {
+		return err
+	}
+	if err := s.builds.leaveOut(c.ID, body); err != nil {
 		return err
 	}
 	job, err := s.builds.start(c.ID)
@@ -657,19 +671,8 @@ func (b *builds) paths(d *libraries.Def) index.LibraryPaths {
 	own := b.s.Reg.BuiltLibraryDir(d.ID)
 	return index.LibraryPaths{
 		Source: deref(d.SourceRoot), Index: d.IndexRoot, IndexDir: d.Build.IndexDir, Cache: d.Build.CacheRoot,
-		EmbedCache: filepath.Join(own, "embed-cache.db"), SkipFile: b.skipFile(d.ID),
+		EmbedCache: filepath.Join(own, "embed-cache.db"), SkipFile: b.skipFile(d.ID), SkipTypesFile: b.skipTypesFile(d.ID),
 	}
-}
-
-func (b *builds) skipFile(id string) string {
-	return filepath.Join(b.s.Reg.BuiltLibraryDir(id), "skip-dirs.txt")
-}
-
-// skipDirs are the folder names a build or sync of library id passes over:
-// its own skip file's. The file starts as a copy of the main folder's and
-// is never written again, so a person's edits to it stay.
-func (b *builds) skipDirs(id string) []string {
-	return skipfile.Ensure(b.skipFile(id), b.ix().SkipDirs)
 }
 
 func (b *builds) work(d *libraries.Def, jobID int, s index.Settings) *index.LibraryWork {
@@ -677,9 +680,10 @@ func (b *builds) work(d *libraries.Def, jobID int, s index.Settings) *index.Libr
 	// Made here first, from the main folder's: the library's indexer would
 	// make a missing one with the built-in list.
 	b.skipDirs(d.ID)
+	b.skipTypes(d.ID)
 	id := d.ID
 	return b.ix().LibraryWork(b.ctx, p, index.LibraryWorkOptions{
-		JobID: jobID, Settings: s, Threads: b.ix().Settings.Threads("kb"), VisionKey: b.visionKey(d), Download: d.Build.Download,
+		JobID: jobID, Library: id, Settings: s, Threads: b.ix().Settings.Threads("kb"), VisionKey: b.visionKey(d), Download: d.Build.Download,
 		Denied:   func(paths []string) { b.deny(id, paths...) },
 		Embedded: func(time.Duration) {},
 	})
@@ -754,7 +758,7 @@ func (b *builds) names(w *index.LibraryWork, src, stage string, sc index.Scan) (
 		if err != nil {
 			return "", err
 		}
-		b.log(fmt.Sprintf("library index: %s was left out by gufi_dir2index; indexed it again", filepath.Join(src, rel)))
+		b.logLib(w.Library(), fmt.Sprintf("library index: %s was left out by gufi_dir2index; indexed it again", filepath.Join(src, rel)))
 	}
 	return built, nil
 }
@@ -798,7 +802,10 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previ
 	if d.SourceRoot != nil {
 		share = mounts.Network(*d.SourceRoot)
 	}
-	w.OnPhase(func(p index.Phase) { phaseProgress(p, share, progress) })
+	w.OnPhase(func(p index.Phase) {
+		phaseProgress(p, share, progress)
+		b.phaseEnded(d.ID, p)
+	})
 	progress("Extracting text", 0, nil)
 	if err := w.Documents(rel, noRecurse); err != nil {
 		return err
@@ -1098,7 +1105,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 	s := b.ix().Settings.Built(id)
 	// A stop between the two renames of an earlier swap left the old index aside.
 	if index.RecoverSwap(tree, []string{filepath.Join(bd.IndexDir, ".old")}) != "" {
-		b.log(fmt.Sprintf("library %s: its index was put aside by a swap a stop cut off; restored it", b.libName(id)))
+		b.logLib(id, fmt.Sprintf("library %s: its index was put aside by a swap a stop cut off; restored it", b.libName(id)))
 	}
 	state := "building"
 	if exists(filepath.Join(tree, "db.db")) {
@@ -1199,7 +1206,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := index.LoadCtimes(b.stateFile(id)).Save(sc, nil); err != nil {
 			return err
 		}
-		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s)); err != nil {
+		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
 			return err
 		}
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
@@ -1305,16 +1312,16 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 // nil when there is nothing to run; a depth that only went down, or a
 // library with no record yet, is recorded here.
 func (b *builds) pendingDepthChange(id string, s index.Settings) *index.DepthChange {
-	now := index.DepthRecordOf(s)
+	now := index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))
 	was := index.ReadDepthRecord(b.depthFile(id))
 	var ch *index.DepthChange
 	if was != nil {
 		ch = index.DepthChangeOf(*was, now)
 	}
-	if was == nil || (ch != nil && !ch.Text && !ch.Meaning) {
+	if was == nil || (ch != nil && !ch.Work()) {
 		index.WriteDepthRecord(b.depthFile(id), now)
 	}
-	if ch != nil && (ch.Text || ch.Meaning) {
+	if ch.Work() {
 		return ch
 	}
 	return nil
@@ -1323,6 +1330,11 @@ func (b *builds) pendingDepthChange(id string, s index.Settings) *index.DepthCha
 // applyDepthChange applies a change of depth over the whole library, on
 // its index in place: only the steps the new depth adds.
 func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *index.DepthChange, s index.Settings) error {
+	if len(ch.LeftOut) > 0 {
+		if n, found := index.PruneLeftOut(d.IndexRoot, ch.LeftOut); n > 0 {
+			b.logLib(d.ID, fmt.Sprintf("library %s: %s", b.libName(d.ID), index.PrunedLine(n, found)))
+		}
+	}
 	if ch.Text && s.Depth != index.DepthNames {
 		if err := w.Documents("", false); err != nil {
 			return err
@@ -1336,7 +1348,7 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 			return err
 		}
 	}
-	return index.WriteDepthRecord(b.depthFile(d.ID), index.DepthRecordOf(s))
+	return index.WriteDepthRecord(b.depthFile(d.ID), index.DepthRecordOf(s).With(b.skipDirs(d.ID), b.skipTypes(d.ID)))
 }
 
 // sync brings a ready library's index up to its folder: folders whose
@@ -1481,7 +1493,11 @@ func (b *builds) sync(id string) ([]string, error) {
 		if err := b.applyDepthChange(w, d, depth, s); err != nil {
 			failed = append(failed, "index depth: "+err.Error())
 		} else {
-			done = append(done, "(index depth: "+string(s.Depth)+")")
+			if depth.Lists {
+				done = append(done, "(what is left out)")
+			} else {
+				done = append(done, "(index depth: "+string(s.Depth)+")")
+			}
 		}
 		// Cut off by a stop, it stays 'updating', and the next start finishes it with a sync.
 		if !b.stopping.Load() {
@@ -1554,10 +1570,19 @@ func (b *builds) requestSync(id string, delay time.Duration) {
 		b.mu.Lock()
 		delete(b.kicks, id)
 		b.mu.Unlock()
-		if _, err := b.sync(id); err != nil {
-			b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
-		}
+		b.syncLogged(id)
 	})
+}
+
+// syncLogged syncs library id and says in the log what it indexed again,
+// or why it failed.
+func (b *builds) syncLogged(id string) {
+	changed, err := b.sync(id)
+	if err != nil {
+		b.logLib(id, fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
+	} else if len(changed) > 0 {
+		b.logLib(id, fmt.Sprintf("library %s: indexed again %s", b.libName(id), strings.Join(changed, ", ")))
+	}
 }
 
 // localIndexing is kb.LocalIndexing: the main library's index, and that
@@ -1601,7 +1626,7 @@ func (b *builds) startSync(ctx context.Context) {
 		}
 		// A swap a stop cut off between its renames: the old index is put back before anything else.
 		if index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")}) != "" {
-			b.log(fmt.Sprintf("library %s: restored its index from a swap a stop cut off", b.libName(id)))
+			b.logLib(id, fmt.Sprintf("library %s: restored its index from a swap a stop cut off", b.libName(id)))
 		}
 		st := d.Build.State
 		switch {
@@ -1609,14 +1634,14 @@ func (b *builds) startSync(ctx context.Context) {
 			// A change of depth a stop cut off: its index is whole, and the depth
 			// record was not written, so a sync applies the change again.
 			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.State, lb.Pending, lb.HasPending = "ready", nil, true })
-			b.log(fmt.Sprintf("library %s: applying its index depth was interrupted; finishing it", b.libName(id)))
+			b.logLib(id, fmt.Sprintf("library %s: applying its index depth was interrupted; finishing it", b.libName(id)))
 			go func() {
 				if _, err := b.sync(id); err != nil {
-					b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
+					b.logLib(id, fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
 				}
 			}()
 		case st == "building" || st == "updating":
-			b.log(fmt.Sprintf("library %s: the build was interrupted; building it again from what was read so far", b.libName(id)))
+			b.logLib(id, fmt.Sprintf("library %s: the build was interrupted; building it again from what was read so far", b.libName(id)))
 			b.start(id)
 		}
 	}
@@ -1656,12 +1681,7 @@ func (b *builds) startSync(ctx context.Context) {
 				if b.jobOf(id) != nil {
 					continue
 				}
-				changed, err := b.sync(id)
-				if err != nil {
-					b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
-				} else if len(changed) > 0 {
-					b.log(fmt.Sprintf("library %s: indexed again %s", b.libName(id), strings.Join(changed, ", ")))
-				}
+				b.syncLogged(id)
 			}
 		}
 		t.Reset(wait())

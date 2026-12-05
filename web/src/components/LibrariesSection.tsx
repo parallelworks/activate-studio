@@ -16,7 +16,8 @@ import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
 import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
 import { FolderPicker, errText, json, type SetupStatus } from './PrimaryFolder'
-import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBuild, useIndexControls } from './IndexActivity'
+import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBuild, LibraryLogButton, useIndexControls } from './IndexActivity'
+import { LibraryLeaveOut } from './LeaveOut'
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
 import { ReadThroughControl } from './ReadThroughControl'
@@ -579,6 +580,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           true,
           () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label} and its index.`)), l.removeWhy)],
         detail: isBuilding(b.state) || k.reading ? <BuildLine progress={b.progress} /> : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
       })
       continue
     }
@@ -600,6 +602,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           // The folder at the location, as a path like Folder and Index: from the location's top.
           { label: 'Copied from', host: c.label || c.location, path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from` },
           { label: 'Copy', path: l.sourceRoot ?? undefined },
+          { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
           { label: 'Look for changes', value: (
             <Select<number> aria-label={`How often ${l.label} looks for changes`} size="sm" items={COPY_EVERY} value={c.every}
               disabled={busy !== null}
@@ -631,6 +634,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           : c.running ? <p className="muted">Bringing changes from {from}. <a href={transferHash(c.running)}>Open the transfer</a></p>
           : looking ? <p className="muted">Looking for changes at {from}.</p>
           : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
       })
       continue
     }
@@ -644,6 +648,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         details: [
           { label: 'Folder', path: l.sourceRoot ?? undefined },
           { label: 'Index', path: l.indexRoot },
+          { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
         ],
         state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
           : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
@@ -665,6 +670,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() },
             b.managed ? `Removed ${l.label} and its index.` : `Removed ${l.label}. Its index stays in ${b.indexDir}.`)), l.removeWhy)],
         detail: isBuilding(b.state) ? <BuildLine progress={b.progress} /> : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
       })
       continue
     }

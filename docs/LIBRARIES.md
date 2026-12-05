@@ -493,9 +493,15 @@ this way. The pass reads the time of every folder and file on a worker
 thread (`server/src/dirScan.ts`), so the server goes on answering while
 it runs. A build that a restart interrupted runs again at startup.
 The build, the sync and their passes leave out the folders named in the
-library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, a copy of the
-main folder's list made at its first build and never written again, so
-edits to it stay (CUSTOMIZATION.md, "Folders left out of the index").
+library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, and read no file
+of a type in `skip-types.txt` beside it. Each follows the main folder's
+list until someone changes it, and a changed list stays as it was made
+(CUSTOMIZATION.md, "Folders left out of the index"). Each line the build
+and its passes write in the index log carries the library's id,
+`[12 folder library=<id>]` or `[library=<id>]`, so **View log** on its
+card (`GET /api/libraries/<id>/log`) shows its lines alone, and
+**Copy for support** (`GET /api/libraries/<id>/support`) adds the
+version, the system, its settings and lists, and how its last build went.
 **Rebuild** (`POST /api/libraries/<id>/rebuild`) indexes the whole folder
 again. **Remove** forgets the library and removes
 `INDEX_BASE/libraries/<id>`; an index folder that was chosen for it stays

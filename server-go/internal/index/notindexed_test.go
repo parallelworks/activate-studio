@@ -96,3 +96,27 @@ func TestUnlistedFolderIsNamed(t *testing.T) {
 		t.Errorf("warnings %q", warned)
 	}
 }
+
+// A file of a type left out keeps its name and gets no words, and is not
+// taken for a document read but missing from the index: its extract entry
+// from before is no one's.
+func TestFileTypesLeftOutGetNoWords(t *testing.T) {
+	kb, index := t.TempDir(), t.TempDir()
+	cache := filepath.Join(t.TempDir(), "extract")
+	write(t, filepath.Join(kb, "notes.md"), "the koala notes")
+	write(t, filepath.Join(kb, "run.log"), "the numbat log")
+	write(t, filepath.Join(kb, "deck.pptx"), "a document")
+	write(t, extract.CacheFile(cache, "deck.pptx"), "the deck text\n")
+	write(t, filepath.Join(index, "db.db"), "")
+	res, err := WriteWords(t.Context(), WordsOptions{KBRoot: kb, Index: index, Cache: cache, Jobs: 1, SkipTypes: []string{".log", ".pptx"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Missing != 0 {
+		t.Errorf("Missing = %d: %v", res.Missing, res.Absent)
+	}
+	w := words(t, filepath.Join(index, "db.db"))
+	if len(w) != 1 || w[0][1] != "notes.md" {
+		t.Errorf("words %q", w)
+	}
+}

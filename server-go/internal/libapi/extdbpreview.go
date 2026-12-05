@@ -143,10 +143,10 @@ func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 		rec.Error = "its shards keep text without vectors: " + sh.VectorError
 	}
 	if err := b.saveExtRecord(id, rec); err != nil {
-		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
+		b.logLib(id, fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
 	}
 	if first {
-		b.log(fmt.Sprintf("library %s: its external databases are now written in GUFI's common schema", b.libName(id)))
+		b.logLib(id, fmt.Sprintf("library %s: its external databases are now written in GUFI's common schema", b.libName(id)))
 	}
 }
 
@@ -177,7 +177,7 @@ func (b *builds) extFailed(id string, err error) {
 	rec := b.extRecordOf(id)
 	rec.Error = truncRunes(err.Error(), 400)
 	b.saveExtRecord(id, rec)
-	b.log(fmt.Sprintf("library %s: writing its GUFI external databases: %s", b.libName(id), err))
+	b.logLib(id, fmt.Sprintf("library %s: writing its GUFI external databases: %s", b.libName(id), err))
 }
 
 // extLib is a library the preview writes.
@@ -391,7 +391,7 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 		if rec := b.extRecordOf(l.ID); rec.Format != extdb.Prefix || rec.ExtOnly || !hasOwnTables(l.Index) {
 			continue
 		}
-		b.log(fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
 		b.extSchedule(l.ID, 0)
 	}
 }
@@ -594,7 +594,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		rec.Error = truncRunes("dropping the Studio's own tables: "+derr.Error(), 400)
 	}
 	if err := b.saveExtRecord(l.ID, rec); err != nil {
-		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(l.ID), err))
+		b.logLib(l.ID, fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(l.ID), err))
 	}
 	if derr != nil {
 		return fmt.Errorf("dropping the Studio's own tables: %w", derr)

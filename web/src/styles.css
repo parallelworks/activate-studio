@@ -2395,6 +2395,13 @@ a.identity-btn { text-decoration: none; }
 .lib-build { display: flex; flex-direction: column; gap: 8px; max-width: 40rem; }
 .lib-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 6px 10px 6px 16px; border-top: 1px solid var(--pw-border); font-size: 12px; color: var(--pw-muted); }
 .lib-card-foot .ix-note { margin: 0; flex: 1 1 20rem; }
+/* What is left out (LeaveOut.tsx): the lists, a library's line, and the editor. */
+.leave-out-lists { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.leave-out-lists dt { color: var(--pw-muted); }
+.leave-out-lists dd { margin: 0; overflow-wrap: anywhere; }
+.leave-out-names code { font-size: 12px; }
+.leave-out-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.leave-out-edit { display: grid; gap: 12px; }
 .lib-card-foot > :last-child { margin-left: auto; }
 .lib-depth-note { font-size: 12px; margin: 8px 0 0; max-width: var(--settings-measure); }
 .lib-no { color: var(--pw-muted); }

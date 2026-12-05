@@ -10,6 +10,7 @@ import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBui
 import { FolderBrowser, errText, waitForRestart } from './PrimaryFolder'
 import { IndexDepthControl } from './IndexDepth'
 import { IndexGroup } from './IndexGroup'
+import { AllLeaveOut } from './LeaveOut'
 import { libraryNames } from '../libraryNames'
 
 const MEANING_SPEED_OPTIONS = [{ value: 'standard', label: 'Standard' }, { value: 'faster', label: 'Faster' }]
@@ -187,6 +188,8 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
               onValueChange={v => { if (v) void save({ meaningSpeed: v as IndexSettings['meaningSpeed'] }, 'meaningSpeed') }} />
           </Field>
         </IndexGroup>
+
+        <AllLeaveOut main={main} locked={locked} />
 
         <IndexGroup title="What this computer can read" help="The reader for each kind of file, and the command that installs one this computer lacks.">
           <Table density="compact" wrapperClassName="ix-formats">
