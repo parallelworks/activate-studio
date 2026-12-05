@@ -16,6 +16,15 @@ export async function okJSON<T = unknown>(r: Response): Promise<T> {
   return body as T
 }
 
+/** How the server begins a write a bucket refused (internal/libapi). */
+export const BUCKET_REFUSED = 'The bucket refused this change'
+
+/** A bucket that refused a write leaves its library read only: the
+ *  libraries are read again, so its controls grey out at once. */
+export function noticeRefusal(status: number, message: string | undefined): void {
+  if (status === 403 && message?.startsWith(BUCKET_REFUSED) && typeof window !== 'undefined') window.dispatchEvent(new Event('ade:config-changed'))
+}
+
 /** A mounted library, as the server describes it. Paths stay on the server. */
 export interface PublicLibrary {
   id: string
@@ -475,6 +484,7 @@ async function sendJson<T>(method: string, url: string, body?: unknown): Promise
   // refuses with an empty body.
   const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
+  noticeRefusal(res.status, (data as { error?: string }).error)
   if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
@@ -815,6 +825,7 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
     body: JSON.stringify(body && typeof body === 'object' && !routed ? withLib(body as object) : body),
   })
   const data = await res.json().catch(() => ({}))
+  noticeRefusal(res.status, (data as { error?: string }).error)
   if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
@@ -850,6 +861,7 @@ export function uploadAnswer<T>(status: number, text: string): T {
   try { data = JSON.parse(text) } catch { /* not the Studio's answer, or cut short */ }
   const ok = status >= 200 && status < 300
   if (ok && data && data.error === undefined) return data as T
+  noticeRefusal(ok ? data?.status ?? 502 : status, data?.error)
   throw new UploadError(data?.error ?? `upload: ${status}`, ok ? data?.status ?? 502 : status)
 }
 
@@ -928,6 +940,7 @@ export const api = {
     })
     const d = await res.json().catch(() => ({})) as Partial<TextSaved> & { error?: string; conflict?: 'changed' | 'missing' | 'exists' }
     if (res.status === 409 && d.conflict) throw new TextConflict(d.conflict, d.error ?? 'the file was not saved', d.version)
+    noticeRefusal(res.status, d.error)
     if (!res.ok) throw failure(res.status, d, 'save')
     if (typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
     return { ...(d as TextSaved), path: prefixFor(path)(d.path) }
@@ -1231,6 +1244,12 @@ export const api = {
   },
   addLibrary: (def: { id: string; label?: string; indexRoot: string; sourceRoot?: string }) =>
     postJson<{ library: SettingsLibrary }>('/api/libraries', def),
+  /** How many objects deleting paths of a bucket library removes; more when
+   *  a folder holds over the most counted. */
+  bucketCount: async (id: string, paths: string[]): Promise<{ objects: number; more: boolean }> => {
+    const q = paths.map(p => `path=${encodeURIComponent(p)}`).join('&')
+    return okJSON(await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/count?${q}`, { headers: OWN_REQUEST }))
+  },
   bucketTextEstimate: async (id: string): Promise<BucketTextEstimate> => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text`, { headers: OWN_REQUEST })
     const data = await res.json().catch(() => ({}))

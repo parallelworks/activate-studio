@@ -304,6 +304,11 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 	if account != nil {
 		username = account.Username
 	}
+	if name == "delete_kb_files" {
+		if p, ok := m.prepareBucketDelete(r, args); ok {
+			return p, nil
+		}
+	}
 	if isKBAsksFirst(name) {
 		args = m.mainPathsIn(r, args)
 	}

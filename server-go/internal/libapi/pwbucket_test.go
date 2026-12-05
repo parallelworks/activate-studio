@@ -3,6 +3,7 @@ package libapi
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -45,6 +46,9 @@ type fakePlatform struct {
 	log  []string
 	left map[string]int // token: requests it still serves, below 0 no end
 	uses int            // of each new token
+	// parts: uploads in parts, by id; writes: the writes the store took.
+	parts  map[string]map[int][]byte
+	writes []string
 }
 
 func newFakePlatform(t *testing.T) *fakePlatform {
@@ -66,6 +70,8 @@ get-token) own "$last"; [ -f "$D/no-token" ] && { echo "x [ERROR] no token for y
 ls) if [ "$last" = json ]; then echo '[{"name":"papers","namespace":"'$who'","displayName":"Papers of '$who'","csp":"'$(cat "$D/csp" 2>/dev/null || echo aws)'","region":"us-east-1","bucketName":"store-'$who'","uri":"pw://'$who'/papers","status":"provisioned"},{"name":"old","namespace":"'$who'","csp":"oracle","uri":"pw://'$who'/old","status":"provisioned"}]'
   else own "$last"; curl -s "`+p.base+`/cli-ls?who=$who&at=$last"; fi;;
 cat) own "$last"; curl -sf "`+p.base+`/cli-cat?who=$who&at=$last" || { echo "x [ERROR] no such object" >&2; exit 1; };;
+cp|rm) [ -f "$D/read-only" ] && { echo "x [ERROR] AccessDenied: this grant reads only" >&2; exit 1; }
+  echo "x [ERROR] $cmd is not in this test" >&2; exit 1;;
 esac
 `)
 	os.Chmod(filepath.Join(p.dir, "pw"), 0o755)
@@ -86,7 +92,7 @@ func (p *fakePlatform) keys(who string) []string {
 	filepath.WalkDir(root, func(f string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(root, f)
-			out = append(out, filepath.ToSlash(rel))
+			out = append(out, strings.TrimSuffix(filepath.ToSlash(rel), markerFile))
 		}
 		return nil
 	})
@@ -130,7 +136,7 @@ func (p *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			st, _ := os.Stat(filepath.Join(p.dir, "stores", who, k))
+			st, _ := os.Stat(p.objectFile(who, k))
 			out = append(out, e{URI: "pw://" + who + "/papers/" + k, Size: st.Size(), Modified: st.ModTime().UTC().Format(time.RFC3339)})
 		}
 		json.NewEncoder(w).Encode(out)
@@ -154,8 +160,19 @@ func (p *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.left[tok] = left - 1
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		p.write(w, r, who, key, fail)
+		return
+	}
 	if key != "" {
-		http.ServeFile(w, r, filepath.Join(p.dir, "stores", who, key))
+		f := p.objectFile(who, key)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			fail(404, "NoSuchKey")
+			return
+		}
+		w.Header().Set("ETag", etagOf(b))
+		http.ServeFile(w, r, f)
 		return
 	}
 	type content struct {
@@ -205,11 +222,104 @@ func (p *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			x.IsTruncated, x.NextContinuationToken = true, tok+"/"+start
 			break
 		}
-		st, _ := os.Stat(filepath.Join(p.dir, "stores", who, k))
+		st, _ := os.Stat(p.objectFile(who, k))
 		x.Contents = append(x.Contents, content{url.QueryEscape(k), st.Size(), st.ModTime().UTC().Format(time.RFC3339)})
 		start = k
 	}
 	xml.NewEncoder(w).Encode(x)
+}
+
+// markerFile holds a folder's marker object ("a/b/") in the store's
+// folder on disk.
+const markerFile = ".marker-object"
+
+func (p *fakePlatform) objectFile(who, key string) string {
+	f := filepath.Join(p.dir, "stores", who, filepath.FromSlash(key))
+	if strings.HasSuffix(key, "/") {
+		f = filepath.Join(f, markerFile)
+	}
+	return f
+}
+
+func etagOf(b []byte) string { return fmt.Sprintf(`"%x"`, md5.Sum(b)) }
+
+// write is S3's writes on the store's folder: a put (of a body, or a copy),
+// a delete, a batch of deletes and an upload in parts; with read-only in
+// the platform's folder every one is refused.
+func (p *fakePlatform) write(w http.ResponseWriter, r *http.Request, who, key string, fail func(int, string)) {
+	if _, err := os.Stat(filepath.Join(p.dir, "read-only")); err == nil {
+		fail(403, "AccessDenied")
+		return
+	}
+	q := r.URL.Query()
+	body, _ := io.ReadAll(r.Body)
+	p.writes = append(p.writes, r.Method+" "+key+" "+r.URL.RawQuery)
+	if p.parts == nil {
+		p.parts = map[string]map[int][]byte{}
+	}
+	save := func(key string, b []byte) {
+		f := p.objectFile(who, key)
+		os.MkdirAll(filepath.Dir(f), 0o755)
+		os.WriteFile(f, b, 0o644)
+		w.Header().Set("ETag", etagOf(b))
+	}
+	switch {
+	case r.Method == http.MethodPost && q.Has("delete"):
+		var x struct {
+			Objects []struct{ Key string } `xml:"Object"`
+		}
+		xml.Unmarshal(body, &x)
+		for _, o := range x.Objects {
+			os.Remove(p.objectFile(who, o.Key))
+		}
+		fmt.Fprint(w, "<DeleteResult></DeleteResult>")
+	case r.Method == http.MethodPost && q.Has("uploads"):
+		id := fmt.Sprintf("up%d", len(p.parts)+1)
+		p.parts[id] = map[int][]byte{}
+		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
+	case r.Method == http.MethodPost && q.Has("uploadId"):
+		var x struct {
+			Parts []struct{ PartNumber int } `xml:"Part"`
+		}
+		xml.Unmarshal(body, &x)
+		var all []byte
+		for _, pt := range x.Parts {
+			all = append(all, p.parts[q.Get("uploadId")][pt.PartNumber]...)
+		}
+		delete(p.parts, q.Get("uploadId"))
+		save(key, all)
+		fmt.Fprint(w, "<CompleteMultipartUploadResult></CompleteMultipartUploadResult>")
+	case r.Method == http.MethodPut && q.Has("partNumber"):
+		n, _ := strconv.Atoi(q.Get("partNumber"))
+		p.parts[q.Get("uploadId")][n] = body
+		w.Header().Set("ETag", fmt.Sprintf(`"p%d"`, n))
+	case r.Method == http.MethodPut:
+		old, err := os.ReadFile(p.objectFile(who, key))
+		if m := r.Header.Get("If-Match"); m != "" && (err != nil || m != etagOf(old)) || r.Header.Get("If-None-Match") == "*" && err == nil {
+			fail(412, "PreconditionFailed")
+			return
+		}
+		if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {
+			from, _ := url.PathUnescape(strings.TrimPrefix(src, "/store-"+who+"/"))
+			b, err := os.ReadFile(p.objectFile(who, from))
+			if err != nil {
+				fail(404, "NoSuchKey")
+				return
+			}
+			save(key, b)
+			fmt.Fprint(w, "<CopyObjectResult></CopyObjectResult>")
+			return
+		}
+		save(key, body)
+	case r.Method == http.MethodDelete && q.Has("uploadId"):
+		delete(p.parts, q.Get("uploadId"))
+		w.WriteHeader(204)
+	case r.Method == http.MethodDelete:
+		os.Remove(p.objectFile(who, key))
+		w.WriteHeader(204)
+	default:
+		fail(400, "NotImplemented")
+	}
 }
 
 func (p *fakePlatform) requests() []string {

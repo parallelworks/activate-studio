@@ -376,6 +376,7 @@ func (s *Store) object(ctx context.Context, key string, n int64) (io.ReadCloser,
 				}
 			}
 			e.ModTime, _ = http.ParseTime(res.Header.Get("Last-Modified"))
+			e.Tag = tagOf(res.Header)
 			return &quietBody{res.Body, s.CLI, ctx, res.Request.URL.Scheme + "://" + res.Request.URL.Host}, e, nil
 		case errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable:
 			return nil, e, nil
