@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.227 (2026-12-05)
+
+### A library on a network share keeps its text (#1125)
+
+On a Mac, an SMB share served by Samba shows every inode above 2^63-1. A library there read its documents and indexed their text, but the write in GUFI's common format parsed inodes as signed numbers, skipped every file, read back 0 of 0, and dropped the Studio's own `words`, `gchunks` and `gvec` from every `db.db`, so search said the index had no text while the viewer still showed it. The write now reads inodes as unsigned, and text that GUFI's format cannot key stays in the folder's own tables, each file named in the index log. No folder's tables are dropped unless its shards hold every file it has text for. The check for documents read whose text is not in the index also runs after each write in GUFI's format and at start, so a library an earlier version emptied shows the card's line, and Rebuild puts the text back. Indexed text in the viewer, for a library on this computer, now says it is the text read from the file to index it, and that the index log says why when search does not find it. On a tree that mixes both formats, the Query page compares inodes as text.
+
 ## v1.226 (2026-12-05)
 
 ### Writes answer before the re-index, and chat attachments go into My library (#1120)
