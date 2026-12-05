@@ -196,6 +196,11 @@ func (m *Module) spaceOp(op string, w http.ResponseWriter, r *http.Request, lib 
 				return nil, err
 			}
 			if len(deleted) == 0 && len(skipped) > 0 {
+				// Gone already, as a delete answered too late for leaves it:
+				// a 404, as in the main library, which the page takes as done.
+				if skipped[0].Reason == "not found" {
+					return nil, Error(404, "not found")
+				}
 				return nil, Error(400, "%s", skipped[0].Reason)
 			}
 			fs.Changed(r, lib, []string{clean})

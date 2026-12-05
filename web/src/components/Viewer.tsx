@@ -2,6 +2,7 @@ import { ReactElement, Suspense, lazy, useCallback, useEffect, useMemo, useRef, 
 import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel, Tabs } from '@parallelworks/ui'
 import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
+import { statusOf } from '../requestErrors'
 import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
 import { useWatch } from '../live'
 import { saveChecked } from '../libraryDownload'
@@ -23,7 +24,7 @@ import { mainWritable, useAppConfig } from '../config'
 import { copyItemLink, copyLinkLabel } from '../itemLinks'
 import { loadCodeEditor, TextEditor, type OpenText } from './TextEditor'
 import { TextNote } from './TextNote'
-import { indexText } from '../transfers'
+import { indexText, watchDeleted } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 
@@ -882,10 +883,13 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   // A failed delete replaces the view with the error, as a failed open does.
   const doDelete = async () => {
     try {
-      await api.deleteFile(path)
+      const r = await api.deleteFile(path)
       onDeleted(path)
+      if (r.job && typeof r.job.id === 'number') void watchDeleted(path, r.job)
     } catch (e) {
-      setError(String(e))
+      // Gone already: an earlier Delete, answered too late for, took it.
+      if (statusOf(e) === 404) { onDeleted(path); return }
+      setError(String((e as Error).message ?? e))
     }
   }
 

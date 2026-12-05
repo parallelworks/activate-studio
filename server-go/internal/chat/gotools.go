@@ -130,7 +130,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			}
 		}
 		if len(extra.AttachmentIDs) > 0 {
-			if ctx := m.attachmentContext(extra.AttachmentIDs); ctx != "" {
+			if ctx := m.attachmentContext(r, extra.AttachmentIDs); ctx != "" {
 				if content != "" {
 					content = content + "\n\n" + ctx
 				} else {

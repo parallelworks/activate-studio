@@ -53,7 +53,7 @@ Ask in plain language. The assistant searches your libraries, reads the files th
 
 **New chat** opens an empty one; the starters under the box are examples to click.
 
-- **+**, then **Add files**, attaches files or images. They are kept in the main library under `uploads/chat` and indexed. On a Studio you sign in to, where everyone could read them, they are refused unless you administer it: put the file in My library and name it with **@** instead. **Attachments**, in the chat list, lists what was attached.
+- **+**, then **Add files**, attaches files or images. They are kept under `uploads/chat` and indexed: on a Studio you sign in to, in your My library, written as you and read by you alone; elsewhere in the main library. Without a My library there, add one first (the arrow beside **+ Add**, then **Add a library…**); an administrator with none attaches in the main library, where everyone who signs in reads it. **Attachments**, in the chat list, lists what was attached.
 - **@** points at a library file. The list starts at the top folder of the chat's library and narrows as you type; choosing a file writes `@[path]`, and the assistant gets its text with your question.
 - **+**, then **Tools**, switches kinds of tools on or off: the knowledge base, platform workflows, platform changes, agents, editing the library, transfers, extensions, and each attached MCP server. A dot on **+** means something is off. The choice is kept in this browser. Without ACTIVATE the platform switches are not shown.
 - **Scope**, at the top right, chooses which libraries the chat searches, and limits answers to the labels you choose. It starts at **All libraries**; at least one stays ticked. The libraries you tick are a limit for every tool in the chat, also in a pw code chat: the assistant searches, reads and lists only those, and a step that asks for another library says it was not searched. Each search step says how many libraries it searched.
@@ -446,6 +446,8 @@ On a Studio with sign-in, settings belong to the administrators: the deployment'
 A Studio may ask you to sign in with your organization's account, and then takes you to the page you were on. Your name at the bottom of the navigation shows what the sign-in says, with **Sign out**, which ends your session here and not your organization's. Inside ACTIVATE's session view, **Sign in** opens a new tab; keep using Studio there.
 
 Signing in tells Studio who you are. It does not let Studio act for you on the platform: that takes your own **Sign in with ACTIVATE** under **Settings**, **Accounts**.
+
+When a change goes through ACTIVATE's session view and the Studio takes too long to answer, the page says the Studio did not answer in time and the change may have been made, and reads the folder again. A delete that went anyway is done: **Delete** again closes the dialog.
 
 ## Accounts
 

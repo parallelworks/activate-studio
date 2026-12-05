@@ -467,12 +467,15 @@ export interface PlatformSignIn {
   host?: string; url?: string; code?: string; account?: string; signedInAt?: string; message?: string; startedAt?: string
 }
 
+import { failure } from './requestErrors'
+export { failure, NO_ANSWER, NoAnswer, statusOf } from './requestErrors'
+
 async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
   const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw Object.assign(new Error((data as { error?: string }).error ?? `${url}: ${res.status}`), { status: res.status })
+  if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
 
@@ -812,7 +815,7 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
     body: JSON.stringify(body && typeof body === 'object' && !routed ? withLib(body as object) : body),
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((data as any).error ?? `${url}: ${res.status}`)
+  if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
 
@@ -881,22 +884,24 @@ export const api = {
   },
   /** Bulk delete as a watchable job. */
   deleteJob: (paths: string[]) => postJson<Job>('/api/kb/delete', { paths, async: true }),
+  /** Answers once the file is gone. Its index catches up after, in job
+   *  where there is one to watch. A file already gone is a 404. */
   deleteFile: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/file?path=${encodeURIComponent(path)}`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
-    return data as { deleted: string; indexMs: number }
+    if (!res.ok) throw failure(res.status, data, 'delete')
+    return data as { deleted: string; indexMs: number; reindexing?: boolean; job?: Job }
   },
   deleteDir: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/dir?path=${encodeURIComponent(path)}`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
+    if (!res.ok) throw failure(res.status, data, 'delete')
     return data as { deleted: string }
   },
   deleteDirJob: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/dir?path=${encodeURIComponent(path)}&async=1`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
+    if (!res.ok) throw failure(res.status, data, 'delete')
     return data as Job
   },
   stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }>(`/api/kb/stats`),
@@ -923,7 +928,8 @@ export const api = {
     })
     const d = await res.json().catch(() => ({})) as Partial<TextSaved> & { error?: string; conflict?: 'changed' | 'missing' | 'exists' }
     if (res.status === 409 && d.conflict) throw new TextConflict(d.conflict, d.error ?? 'the file was not saved', d.version)
-    if (!res.ok || typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
+    if (!res.ok) throw failure(res.status, d, 'save')
+    if (typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
     return { ...(d as TextSaved), path: prefixFor(path)(d.path) }
   },
   mkdir: async (path: string) => {
