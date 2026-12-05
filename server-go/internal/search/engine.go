@@ -61,6 +61,9 @@ type Engine struct {
 	// VtURL is where gufi_vt's remote command reaches this server
 	// (/internal/gufi-vt).
 	VtURL func() string
+
+	keptState keptState
+	walkLists walkLists
 }
 
 func (e *Engine) env(k string) string {
@@ -92,8 +95,13 @@ func lastLine(s string) string {
 // trace. A nonzero exit with rows is rows, unless its error says an
 // option is unknown.
 func (e *Engine) runLocal(ctx context.Context, args []string, timeout time.Duration) (string, error) {
+	return e.runLocalIn(ctx, args, nil, timeout)
+}
+
+// runLocalIn is runLocal with stdin.
+func (e *Engine) runLocalIn(ctx context.Context, args []string, stdin []byte, timeout time.Duration) (string, error) {
 	t0 := time.Now()
-	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: budget(ctx, timeout)})
+	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Stdin: stdin, Timeout: budget(ctx, timeout)})
 	argv := append([]string{filepath.Join(e.GufiBin, "gufi_query")}, args...)
 	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
 	if res.Signal != "" {

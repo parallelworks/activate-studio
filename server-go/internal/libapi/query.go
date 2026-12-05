@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -38,7 +39,7 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ctx, commands := gufitrace.Start(r.Context(), "query")
+	ctx, commands := gufitrace.Start(search.WithKeptAnswers(r.Context()), "query")
 	res, err := s.Engine.QueryScope(ctx, body, viewer, s.kbLabel())
 	cmds := commands()
 	if cmds == nil {
