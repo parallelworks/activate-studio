@@ -74,20 +74,10 @@ stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 # the person's terminal uses.
 #
 login_probe() {
-  local sh="$1" owner="${2:-}" out n=0 pid stat parent own=0
+  local sh="$1" owner="${2:-}" out n=0 pid stat parent
   out="$(mktemp "${TMPDIR:-/tmp}/studio-path.XXXXXX")" || return 0
-  # Without setsid the shell shares our group, so killing that group would
-  # take the run loop with it. Job control gives the shell a group of its own
-  # where no terminal could stop it (the window starts the run loop in a
-  # session of its own); a launch that keeps a terminal keeps the old
-  # in-group loop, whose leftover is named in docs/LINUX-APP.md, Use.
-  if [ -z "$owner" ] && ! (exec 9</dev/tty) 2>/dev/null; then
-    set -m
-    own=1
-  fi
   "$sh" -ilc 'printf "\n__STUDIO_PATH__=%s\n__STUDIO_KRB5CCNAME__=%s\n" "$PATH" "${KRB5CCNAME:-}"' </dev/null >"$out" 2>/dev/null &
   pid=$!
-  if [ "$own" = 1 ]; then set +m; fi
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
     if [ -n "$owner" ]; then
       # PPID in Bash is static; procfs shows reparenting when the server group dies.
@@ -105,17 +95,14 @@ login_probe() {
   if [ -n "$owner" ]; then
     # The watchdog is the group leader; kill same-group helpers even if the shell exited.
     kill -KILL 0
-  elif [ "$own" = 1 ]; then
-    # The shell's own group: helpers it left behind when it exited go with it.
-    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
   elif [ "$n" -eq 50 ]; then
-    # Without setsid or job control, the shell still shares our group.
+    # With a terminal there is no group of its own; the shell shares our group.
     kill -KILL "$pid" 2>/dev/null || true
   fi
 }
 
 login_env() {
-  local sh="${SHELL:-}" owner="$BASHPID"
+  local sh="${SHELL:-}" owner="$BASHPID" pid
   [ -x "$sh" ] || sh="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
   [ -x "$sh" ] || return 0
   if command -v setsid >/dev/null 2>&1; then
@@ -123,8 +110,18 @@ login_env() {
     # Detach the watchdog with the shell; owner was captured before the async fork.
     setsid /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
     wait "$!" 2>/dev/null || true
+  elif ! (exec 9</dev/tty) 2>/dev/null; then
+    # The same watchdog without setsid: job control makes it the leader of a
+    # group of its own, so a kill of the run loop's group leaves it running to
+    # end the login shell's group (docs/LINUX-APP.md, Use).
+    set -m
+    /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
+    pid=$!
+    set +m
+    wait "$pid" 2>/dev/null || true
   else
-    # Job control can report the shell's end on stderr; the probe's answer is on stdout.
+    # A terminal could stop a group of its own (SIGTTIN); the probe stays in the
+    # run loop's group, whose leftover is named in docs/LINUX-APP.md, Use.
     login_probe "$sh" 2>/dev/null
   fi
 }

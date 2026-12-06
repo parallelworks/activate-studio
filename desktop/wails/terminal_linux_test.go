@@ -229,6 +229,21 @@ func TestLoginProbeWithoutProcfs(t *testing.T) {
 	})
 }
 
+// The no-setsid fallback runs the probe's watchdog as a background job under
+// job control; the tests that run that fallback skip without setsid, so check
+// here that Linux puts such a job in a process group of its own.
+func TestJobControlMakesABackgroundGroup(t *testing.T) {
+	out, err := exec.Command("/bin/bash", "-c",
+		`set -m; sleep 5 & p=$!; echo "$p $(awk '{print $5}' "/proc/$p/stat")"; kill "$p"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := strings.Fields(string(out))
+	if len(f) != 2 || f[0] != f[1] {
+		t.Fatalf("job control did not give the background job its own group: %q", out)
+	}
+}
+
 func processRunning(pid int) bool {
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
