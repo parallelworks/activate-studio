@@ -2,11 +2,15 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
-## v1.227 (2026-12-05)
+## v1.227 (2026-12-06)
 
 ### A library on a network share keeps its text (#1125)
 
 On a Mac, an SMB share served by Samba shows every inode above 2^63-1. A library there read its documents and indexed their text, but the write in GUFI's common format parsed inodes as signed numbers, skipped every file, read back 0 of 0, and dropped the Studio's own `words`, `gchunks` and `gvec` from every `db.db`, so search said the index had no text while the viewer still showed it. The write now reads inodes as unsigned, and text that GUFI's format cannot key stays in the folder's own tables, each file named in the index log. No folder's tables are dropped unless its shards hold every file it has text for. The check for documents read whose text is not in the index also runs after each write in GUFI's format and at start, so a library an earlier version emptied shows the card's line, and Rebuild puts the text back. Indexed text in the viewer, for a library on this computer, now says it is the text read from the file to index it, and that the index log says why when search does not find it. On a tree that mixes both formats, the Query page compares inodes as text.
+
+### Leave out folders and file types in the app, and a library's own log (#1126)
+
+Settings, Indexing, Building has What is left out: the folder names and file types left out of the main library and of every library the Studio builds here, kept in `skip-dirs.txt` and the new `skip-types.txt` so a hand edit still works. Each library built here shows Left out on its card, and Change… gives it lists of its own. The Add a library forms that build here take more folders and types to leave out. Snapshot folders (`.snapshot`, `~snapshot`, `.zfs`, `.snapshots` and `#snapshot`) are left out by default, an unedited list picks up the new default, and the first sync after upgrading takes snapshot trees an older build indexed out of the index. A file of a listed type keeps its name in the index but gets no text or meaning and costs no reading time, since `gufi_dir2index` matches its skip file by exact name. Every line a library's build, sync and passes write to the index log carries its id, View log on a library's card shows its lines alone, and Copy for support… shows one plain-text block to read before copying, with the Studio's version and OS, the library's settings and skip lists, its last pass and its log lines, and no keys, tokens or passwords. The lists don't apply to an index connected as it is or built on another system, and the app says so.
 
 ## v1.226 (2026-12-05)
 
