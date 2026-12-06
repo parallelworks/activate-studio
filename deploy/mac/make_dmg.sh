@@ -42,8 +42,9 @@ mounted() {
 # image-path and an image-alias (the /private/var form of /var/...), so a
 # line naming the real path means some device still has it open.
 image_attached() {
-  local p
-  p="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")" || return 1
+  local p dir
+  dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  p="$dir/$(basename "$1")"
   hdiutil info | grep -F "$p" >/dev/null
 }
 

@@ -140,7 +140,7 @@ const stateDir = (home, id, files) => {
   return s
 }
 /** The process id of a process that has ended. */
-const deadPid = () => spawnSync('true').pid
+const deadPid = () => spawnSync('true', [], { timeout: 30_000 }).pid
 
 test('a build that ends just as its status is read is finished, not stopped', () => {
   const home = fs.mkdtempSync(path.join(dir, 'status-'))
@@ -463,7 +463,7 @@ test('a read-only folder there (0555 folders, 0444 files) is indexed whole, and 
     fs.chmodSync(d, 0o555)
   }
   readOnly(archive)
-  test.after(() => spawnSync('chmod', ['-R', 'u+rwx', archive]))
+  test.after(() => spawnSync('chmod', ['-R', 'u+rwx', archive], { timeout: 120_000 }))
   const r = await post('/api/user-libraries/ssh/build', { ...box, sourceRoot: '~/archive', indexRoot: '~/ro-index', label: 'Archive', depth: 'text', create: true })
   assert.equal(r.status, 200, JSON.stringify(r.body))
   let l = await waitFor(r.body.id)
@@ -475,7 +475,7 @@ test('a read-only folder there (0555 folders, 0444 files) is indexed whole, and 
   // Its index folders keep the source's group and other bits and are the build's to write.
   assert.equal(fs.statSync(path.join(l.indexRoot, 'reports', 'deep')).mode & 0o777, 0o755)
   // GUFI's record of the source keeps its modes.
-  const modes = spawnSync(path.join(gufiBin, 'gufi_query'), ['-d', '|', '-E', 'SELECT mode FROM vrsummary;', l.indexRoot], { encoding: 'utf8' }).stdout.trim().split('\n')
+  const modes = spawnSync(path.join(gufiBin, 'gufi_query'), ['-d', '|', '-E', 'SELECT mode FROM vrsummary;', l.indexRoot], { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n')
   assert.equal(modes.length, 5)
   for (const m of modes) assert.equal(Number(m) & 0o7777, 0o555)
   // A rebuild moves the old tree aside and removes it.
@@ -496,7 +496,7 @@ const ggufFile = process.env.STUDIO_TEST_GGUF || ''
 const skipOnnx = skip || (!onnxDir && 'STUDIO_TEST_ONNX_DIR is not set') || (!wheelsDir && 'STUDIO_TEST_WHEELS is not set')
 const papers = path.join(homes['me@linux-box'], 'papers')
 const embedRoot = path.join(homes['me@linux-box'], '.activate-studio', 'embed')
-const vectorModels = root => [...new Set(spawnSync(path.join(gufiBin, 'gufi_query'), ['-d', '|', '-E', 'SELECT model FROM gvecmodel;', root], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean))]
+const vectorModels = root => [...new Set(spawnSync(path.join(gufiBin, 'gufi_query'), ['-d', '|', '-E', 'SELECT model FROM gvecmodel;', root], { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').filter(Boolean))]
 let papersId = null
 const RE = await import('../dist/remoteEmbed.js')
 const S = await import('../dist/libraryScope.js')

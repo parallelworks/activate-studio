@@ -118,9 +118,9 @@ test('a socket left by a master that died is cleared by the next ssh, which conn
   // The socket as ssh names it for this destination (%C expanded).
   const sock = socketFor(args, 'me@127.0.0.1', port)
   // A master killed outright leaves its socket with nothing listening.
-  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, 'SIGKILL'))`])
+  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, 'SIGKILL'))`], { timeout: 30_000 })
   assert.ok(fs.lstatSync(sock).isSocket())
-  const r = spawnSync('ssh', ['-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...args, '-p', String(port), 'me@127.0.0.1', 'true'], { encoding: 'utf8' })
+  const r = spawnSync('ssh', ['-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...args, '-p', String(port), 'me@127.0.0.1', 'true'], { encoding: 'utf8', timeout: 30_000 })
   assert.equal(r.status, 255)
   assert.match(r.stderr, /Connection refused/)
   assert.doesNotMatch(r.stderr, /control ?socket|controlpath/i)

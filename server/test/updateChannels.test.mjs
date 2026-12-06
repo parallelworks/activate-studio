@@ -75,7 +75,7 @@ function archiveOf(version, opts) {
   const dir = fs.mkdtempSync(path.join(tmp, 'build-'))
   appTree(path.join(dir, 'ACTIVATE Studio.app'), version, opts)
   const file = path.join(dir, ASSET)
-  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'])
+  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'], { timeout: 120_000 })
   assert.equal(r.status, 0, String(r.stderr))
   return file
 }
@@ -504,7 +504,7 @@ function nodelessRelease(tag, manifest) {
   appTree(app, tag)
   for (const f of ['node', 'studio-run.sh', 'app/server']) fs.rmSync(path.join(app, 'Contents', 'Resources', f), { recursive: true })
   const archive = path.join(dir, ASSET)
-  assert.equal(spawnSync('tar', ['-czf', archive, '-C', dir, 'ACTIVATE Studio.app']).status, 0)
+  assert.equal(spawnSync('tar', ['-czf', archive, '-C', dir, 'ACTIVATE Studio.app'], { timeout: 120_000 }).status, 0)
   const bytes = fs.readFileSync(archive)
   const man = path.join(dir, MANIFEST)
   fs.writeFileSync(man, JSON.stringify({ version: tag, asset: ASSET, sha256: sha(bytes), size: bytes.length, minMacos: '14.0', ...manifest }))
@@ -558,7 +558,7 @@ test('the launcher, opened after a relaunch update, starts the server again from
   write(path.join(bin, 'curl'), `#!/bin/bash\necho '{"version":"v1.150","builtAt":"2026-10-01T00:00:00Z"}'\n`, 0o755)
   for (const b of ['open', 'osascript']) write(path.join(bin, b), '#!/bin/sh\n', 0o755)
   const open = () => spawnSync(path.join(app, 'Contents', 'MacOS', 'ACTIVATE Studio'), [], {
-    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8',
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8', timeout: 120_000,
   })
   // The first opening installs and loads the agent; the server then runs
   // from the old copy when the update asks for a relaunch.
@@ -578,14 +578,14 @@ test('the launcher, opened after a relaunch update, starts the server again from
   assert.ok(!(fs.existsSync(path.join(state, 'calls')) && fs.readFileSync(path.join(state, 'calls'), 'utf8').includes('kickstart')))
 })
 
-const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8' }).stdout ?? ''
+const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8', timeout: 30_000 }).stdout ?? ''
 test('sign_release.sh writes the channel, state format and relaunch fields, and the server reads them', { skip: /^OpenSSL [3-9]/.test(opensslVersion) ? false : 'needs OpenSSL 3' }, async () => {
   const dir = fs.mkdtempSync(path.join(tmp, 'sign-'))
   const pub = path.join(dir, 'pub.pem')
   fs.writeFileSync(pub, PUB)
   const archive = archiveOf('v1.160')
   const sign = env => spawnSync('bash', [path.join(MAC, 'sign_release.sh'), archive], {
-    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: pub, ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: pub, ...env }, encoding: 'utf8', timeout: 120_000,
   })
   assert.notEqual(sign({ STUDIO_RELEASE_CHANNEL: 'beta' }).status, 0)
   assert.notEqual(sign({ STUDIO_STATE_FORMAT: 'two' }).status, 0)

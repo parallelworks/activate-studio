@@ -7,7 +7,7 @@ import https from 'node:https'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-export const haveOpenssl = spawnSync('openssl', ['version'], { stdio: 'ignore' }).status === 0
+export const haveOpenssl = spawnSync('openssl', ['version'], { stdio: 'ignore', timeout: 30_000 }).status === 0
 
 /** CA and server files in `dir`, the server's names given as `names`. */
 export function makeCerts(dir, names = ['localhost', 'studio-test.invalid']) {

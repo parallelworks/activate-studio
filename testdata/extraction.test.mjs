@@ -181,7 +181,7 @@ test('text inside an image is indexed', {
   assert.match(text, /DIAGRAM LABEL 3308/, 'OCR should have read the label')
 })
 
-test('a second pass reuses the cache instead of reconverting', { skip: !PYTHON && 'no python 3.10+ on PATH' }, async () => {
+test('a second pass reuses the cache instead of reconverting', { skip: !PYTHON && 'no python 3.10+ on PATH', timeout: 600_000 }, async () => {
   const dirs = await stage('reuse')
   const first = await preextract(dirs)
   const second = await preextract(dirs)
@@ -191,7 +191,7 @@ test('a second pass reuses the cache instead of reconverting', { skip: !PYTHON &
     'every previously converted file should have been reused')
 })
 
-test('a scoped pass reuses the cache too (what the server actually runs)', { skip: !PYTHON && 'no python 3.10+ on PATH' }, async () => {
+test('a scoped pass reuses the cache too (what the server actually runs)', { skip: !PYTHON && 'no python 3.10+ on PATH', timeout: 600_000 }, async () => {
   const dirs = await stage('reuse-scoped')
   // The server always indexes a subtree or the root db, never the whole
   // tree, so whole-tree reuse passing says nothing about the real path:
@@ -205,7 +205,7 @@ test('a scoped pass reuses the cache too (what the server actually runs)', { ski
   assert.equal(second.summary.reused, first.summary.converted)
 })
 
-test('an entry from an older converter is redone, on a scoped pass too', { skip: !PYTHON && 'no python 3.10+ on PATH' }, async () => {
+test('an entry from an older converter is redone, on a scoped pass too', { skip: !PYTHON && 'no python 3.10+ on PATH', timeout: 600_000 }, async () => {
   const dirs = await stage('version-refresh')
   const first = await preextractScoped(dirs, 'docs')
   assert.ok(first.summary.converted > 0)
@@ -227,7 +227,7 @@ test('an entry from an older converter is redone, on a scoped pass too', { skip:
     'the reconverted entry should name the converter that actually wrote it')
 })
 
-test('a fallback-written entry is not labelled as Markdown', { skip: !PYTHON && 'no python 3.10+ on PATH' }, async () => {
+test('a fallback-written entry is not labelled as Markdown', { skip: !PYTHON && 'no python 3.10+ on PATH', timeout: 600_000 }, async () => {
   const dirs = await stage('provenance-fallback')
   await preextract(dirs, { DOWNMARK_FORCE_WASM: '1' })
   // enrich.py writes the PDF entries on this path; nothing may claim they
@@ -242,7 +242,7 @@ test('a fallback-written entry is not labelled as Markdown', { skip: !PYTHON && 
 })
 
 test('without the native binary, PDFs fall back to enrich.py', {
-  skip: (!PYTHON && 'no python 3.10+ on PATH') || (!have('pdftotext') && 'poppler not installed'),
+  skip: (!PYTHON && 'no python 3.10+ on PATH') || (!have('pdftotext') && 'poppler not installed'), timeout: 600_000,
 }, async () => {
   const dirs = await stage('wasm')
   const pre = await preextract(dirs, { DOWNMARK_FORCE_WASM: '1' })

@@ -199,7 +199,7 @@ function gufiTree(root, { minos = '14.0', target = '14.0' } = {}) {
   write(path.join(root, 'README.txt'), 'GUFI\n', 0o644)
   write(path.join(root, 'manifest.json'), JSON.stringify({ deploymentTarget: target }), 0o644)
 }
-const checkGufi = args => spawnSync('bash', [path.join(MAC, 'check_gufi.sh'), ...args], { encoding: 'utf8' })
+const checkGufi = args => spawnSync('bash', [path.join(MAC, 'check_gufi.sh'), ...args], { encoding: 'utf8', timeout: 120_000 })
 
 test('check_gufi.sh passes a tree built for its target, and fails one that needs a newer macOS', { skip: !hasPython }, () => {
   const good = path.join(tmp, 'tree-good', 'gufi')
@@ -227,7 +227,7 @@ test('check_gufi.sh unpacks an archive and refuses one whose .sha256 does not ma
   const src = path.join(tmp, 'archive')
   gufiTree(path.join(src, 'gufi'))
   const archive = path.join(tmp, 'gufi-macos-arm64.tar.gz')
-  assert.equal(spawnSync('tar', ['-czf', archive, '-C', src, 'gufi']).status, 0)
+  assert.equal(spawnSync('tar', ['-czf', archive, '-C', src, 'gufi'], { timeout: 120_000 }).status, 0)
   const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
   fs.writeFileSync(`${archive}.sha256`, `${sum}  gufi-macos-arm64.tar.gz\n`)
   let r = checkGufi(['--static', archive])
@@ -240,7 +240,7 @@ test('check_gufi.sh unpacks an archive and refuses one whose .sha256 does not ma
 
 test('build_gufi.sh refuses a malformed deployment target or GUFI ref before doing anything', () => {
   const run = env => spawnSync('bash', [path.join(MAC, 'build_gufi.sh')], {
-    env: { PATH: process.env.PATH, HOME: tmp, OUT_DIR: path.join(tmp, 'never'), ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, OUT_DIR: path.join(tmp, 'never'), ...env }, encoding: 'utf8', timeout: 120_000,
   })
   let r = run({ MACOSX_DEPLOYMENT_TARGET: '14.0; touch /tmp/x' })
   assert.equal(r.status, 1)
