@@ -353,3 +353,89 @@ func TestExportDirSafeAcceptsASafeLink(t *testing.T) {
 		t.Fatalf("a safe link was refused: %v", err)
 	}
 }
+
+// The components after a link are carried past it, not dropped: the export
+// folder is the link's target plus that tail.
+func TestExportDirSafeChecksThePathAfterALink(t *testing.T) {
+	me := uint32(os.Geteuid())
+	f := fakeFS{}
+	f.dir("/", 0o755, 0, 1)
+	f.dir("/a", 0o755, me, 1)
+	f.link("/a/link1", me, 1, "/safe")
+	f.dir("/safe", 0o700, me, 1)
+	f.dir("/safe/exports", 0o777, me, 1) // the tail's folder, writable by other accounts
+	if err := f.checks().exportDirSafe("/a/link1/exports"); err == nil {
+		t.Fatal("the folders after a link were not checked")
+	}
+}
+
+// A ".." after a link applies to the path the link resolved to, as the
+// operating system resolves it, not to the written path cleaned lexically.
+func TestExportDirSafeResolvesDotDotAfterALink(t *testing.T) {
+	me := uint32(os.Geteuid())
+	f := fakeFS{}
+	f.dir("/", 0o755, 0, 1)
+	f.dir("/srv", 0o755, me, 1)
+	f.link("/srv/exports", me, 1, "../shared/current/../out")
+	f.dir("/shared", 0o755, me, 1)
+	f.link("/shared/current", me, 1, "/project/releases")
+	f.dir("/shared/out", 0o700, me, 1) // what a lexical clean would check, safely
+	f.dir("/project", 0o755, me, 1)
+	f.dir("/project/releases", 0o755, me, 1)
+	f.dir("/project/out", 0o777, me, 1) // what the system resolves to, unsafe
+	if err := f.checks().exportDirSafe("/srv/exports"); err == nil {
+		t.Fatal("a .. after a link was cleaned instead of resolved")
+	}
+}
+
+// The same holds for an absolute link target with a link before a "..".
+func TestExportDirSafeResolvesDotDotAfterAnAbsoluteLink(t *testing.T) {
+	me := uint32(os.Geteuid())
+	f := fakeFS{}
+	f.dir("/", 0o755, 0, 1)
+	f.dir("/srv", 0o755, me, 1)
+	f.link("/srv/exports", me, 1, "/abs/current/../out")
+	f.dir("/abs", 0o755, me, 1)
+	f.link("/abs/current", me, 1, "/project/releases")
+	f.dir("/abs/out", 0o700, me, 1) // what a lexical clean would check, safely
+	f.dir("/project", 0o755, me, 1)
+	f.dir("/project/releases", 0o755, me, 1)
+	f.dir("/project/out", 0o777, me, 1) // what the system resolves to, unsafe
+	if err := f.checks().exportDirSafe("/srv/exports"); err == nil {
+		t.Fatal("a .. after an absolute link was cleaned instead of resolved")
+	}
+}
+
+// A mount point's own entry is skipped: its parent may be writable by another
+// account, but the mount point cannot be renamed. The walk carries on below.
+func TestExportDirSafeSkipsAMountPointsOwnEntry(t *testing.T) {
+	me := uint32(os.Geteuid())
+	f := fakeFS{}
+	f.dir("/", 0o755, 0, 1)
+	f.dir("/srv", 0o755, me, 1)
+	f.dir("/srv/mnt", 0o775, me, 2)      // a mount point writable by group
+	f.dir("/srv/mnt/data", 0o700, me, 3) // a mount point whose own entry would be refused
+	f.dir("/srv/mnt/data/exports", 0o700, me, 3)
+	if err := f.checks().exportDirSafe("/srv/mnt/data/exports"); err != nil {
+		t.Fatalf("a mount point's own entry was checked: %v", err)
+	}
+}
+
+// The walk carries on below a mount point: a writable folder inside it is
+// still refused, where stopping at the mount point would not see it.
+func TestExportDirSafeChecksBelowAMountPoint(t *testing.T) {
+	me := uint32(os.Geteuid())
+	f := fakeFS{}
+	f.dir("/", 0o755, 0, 1)
+	f.dir("/srv", 0o755, me, 1)
+	f.dir("/srv/mnt", 0o755, me, 2)      // a mount point
+	f.dir("/srv/mnt/data", 0o775, me, 2) // writable by group, inside the mount
+	f.dir("/srv/mnt/data/exports", 0o700, me, 2)
+	err := f.checks().exportDirSafe("/srv/mnt/data/exports")
+	if err == nil {
+		t.Fatal("a writable folder inside a mount point was not checked")
+	}
+	if !strings.Contains(err.Error(), "/srv/mnt/data") {
+		t.Fatalf("the error does not name the writable folder inside the mount: %v", err)
+	}
+}

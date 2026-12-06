@@ -87,29 +87,41 @@ func (c pathChecks) exportDirSafe(dir string) error {
 
 // resolve follows dir one component at a time and refuses, for every folder or
 // link on the way, a folder above it that another account could rename it
-// from. A mount point's own entry is skipped, but the walk continues from its
-// parent: renaming a folder that holds a mount point moves the mount path with
-// it. A link met at any depth, including one inside another link's target, is
-// checked and its target walked in turn. It returns the path dir resolves to.
+// from. A mount point's own entry is skipped, but the walk continues through
+// it: renaming a folder that holds a mount point moves the mount path with it.
+// A link met at any depth, including one inside another link's target, is
+// checked and its target walked in turn, with the components after it carried
+// along so a ".." there applies to the resolved path rather than being cleaned
+// away. It returns the path dir resolves to.
 func (c pathChecks) resolve(exportDir, dir string, depth int) (string, error) {
-	if depth > maxLinkDepth {
-		return "", fmt.Errorf("too many levels of symbolic links resolving %s", exportDir)
-	}
-	rest := pathComponents(dir)
 	cur := string(filepath.Separator)
 	curSt, err := c.stat(cur)
 	if err != nil {
 		return "", err
 	}
-	for i, name := range rest {
+	return c.walk(exportDir, cur, curSt, pathComponents(dir), depth)
+}
+
+// walk processes rest in order from cur, a folder already resolved. A link's
+// target components, then the components after the link, are carried on from
+// the link's folder (or the root, for an absolute target), so a ".." there
+// applies to the path the operating system would resolve, not a cleaned one.
+func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string, depth int) (string, error) {
+	if depth > maxLinkDepth {
+		return "", fmt.Errorf("too many levels of symbolic links resolving %s", exportDir)
+	}
+	for i := 0; i < len(rest); i++ {
+		name := rest[i]
 		switch name {
 		case ".":
 			continue
 		case "..":
 			cur = filepath.Dir(cur)
-			if curSt, err = c.stat(cur); err != nil {
+			st, err := c.stat(cur)
+			if err != nil {
 				return "", err
 			}
+			curSt = st
 			continue
 		}
 		next := filepath.Join(cur, name)
@@ -125,13 +137,19 @@ func (c pathChecks) resolve(exportDir, dir string, depth int) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(cur, target)
+			// Carry the target and the rest after the link, so each component
+			// is resolved in the order the operating system would take them.
+			comps := append(pathComponents(target), rest[i+1:]...)
+			if filepath.IsAbs(target) {
+				cur = string(filepath.Separator)
+				st, err := c.stat(cur)
+				if err != nil {
+					return "", err
+				}
+				curSt = st
 			}
-			if tail := filepath.Join(rest[i+1:]...); tail != "" {
-				target = filepath.Join(target, tail)
-			}
-			return c.resolve(exportDir, target, depth+1)
+			// A relative target is relative to the link's folder, cur.
+			return c.walk(exportDir, cur, curSt, comps, depth+1)
 		}
 		nextSt, err := c.stat(next)
 		if err != nil {
@@ -150,15 +168,15 @@ func (c pathChecks) resolve(exportDir, dir string, depth int) (string, error) {
 		}
 		// A mount point cannot be renamed while it is mounted (Linux
 		// behaviour; confirm on macOS), so its own entry is skipped. The walk
-		// carries on above it: renaming the folder that holds the mount point
+		// carries on through it: renaming the folder that holds the mount point
 		// moves the mount path with it.
 		cur, curSt = next, nextSt
 	}
 	return cur, nil
 }
 
-// pathComponents splits an absolute path into its names, keeping ".." for
-// resolve to apply to the path it has resolved so far.
+// pathComponents splits a path into its names, keeping ".." for walk to apply
+// to the path it has resolved so far.
 func pathComponents(path string) []string {
 	var out []string
 	for _, name := range strings.Split(path, string(filepath.Separator)) {
