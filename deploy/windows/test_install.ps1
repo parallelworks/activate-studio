@@ -573,6 +573,23 @@ $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-a
 Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
 Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
 
+# --- a program started by hand ----------------------------------------------
+# The window is not the only program that holds the folder's files: a server
+# or semantic map started from it by hand does too, and the scripts find it by
+# its path. A copy of ping.exe stands in, since it stays running until stopped.
+$holdExe = Join-Path $Dest 'app\bin\studio-test-hold.exe'
+Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'ping.exe') -Destination $holdExe -Force
+$hold = Start-Process -FilePath $holdExe -ArgumentList '-n', '60', '127.0.0.1' -PassThru `
+  -RedirectStandardOutput (Join-Path $Out 'hold-stdout.log') -RedirectStandardError (Join-Path $Out 'hold-stderr.log')
+$null = $hold.Handle
+Check 'a program started from the app''s folder runs' { $hold -and -not $hold.HasExited }
+$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-from-folder'
+Check 'install.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'install-from-folder') -match 'is running' }
+$code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-from-folder'
+Check 'uninstall.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'uninstall-from-folder') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+if ($hold) { Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue; [void]$hold.WaitForExit(10000) }
+Remove-Item -LiteralPath $holdExe -Force -ErrorAction SilentlyContinue
+
 # --- held open --------------------------------------------------------------
 Section 'Opened from the Start menu: the server, the window, its menus, the page'
 $Port = 0

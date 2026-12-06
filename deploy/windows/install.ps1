@@ -6,7 +6,9 @@
 # copy already there is replaced; the documents, index and settings, which live
 # elsewhere (%LOCALAPPDATA%\ACTIVATE Studio), are kept. Then the app opens.
 # One install per user: installing to another -Dest moves the shortcut and the
-# Settings entry to that copy, and leaves the first one's folder in place.
+# Settings entry to that copy, and leaves the first one's folder in place. A
+# window running from that first folder does not stop it, since only a program
+# running from the folder being installed to holds its files.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-Dest FOLDER] [-NoLaunch]
 param(
@@ -24,19 +26,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $Src "$Name.exe"))) {
 $Dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dest).TrimEnd('\')
 $Exe = Join-Path $Dest "$Name.exe"
 
-# A running copy holds its files: the window, and the server or semantic map
-# started from the folder by hand. Every process is asked, since only its
-# path says where it was started from. The path is read in a try: reading it
-# from another user's throws in Windows PowerShell, and this script stops on
-# any error. A path that cannot be read is another user's, not this copy. The
-# window also counts by its name, as the app's own program.
+# A program running from the folder holds its files: the window, and the
+# server or semantic map started from it by hand. Only those are asked, by
+# their path, since a window running from another -Dest's folder does not hold
+# this one's. The path is read in a try: reading it from another user's throws
+# in Windows PowerShell, and this script stops on any error. A path that
+# cannot be read is another user's, not this copy.
 $running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-  $path = $null
-  try { $path = $_.Path } catch { $path = $null }
-  $path -and ($_.ProcessName -eq $Name -or $path.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase))
+  try { $_.Path -and $_.Path.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
 }
 if ($running) {
-  throw "$Name is running. Close it, then run install.ps1 again."
+  throw "A program from $Dest is running. Close it, then run install.ps1 again."
 }
 
 if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
