@@ -146,6 +146,89 @@ func TestLoginProbeDoesNotOutliveServerStartup(t *testing.T) {
 	}
 }
 
+// Without procfs (or with /proc/self/stat unreadable) the owner check is off:
+// the failed read does not break the loop, the login shell's PATH still comes
+// through, the probe keeps to its five-second limit, and nothing is logged.
+// The read is stubbed by pointing the script at a stat file that is not there.
+func TestLoginProbeWithoutProcfs(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("the probe runs in its own session only with setsid")
+	}
+	src, err := os.ReadFile(filepath.Join("..", "..", "deploy", "linux", "studio-run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	const read = "</proc/self/stat"
+	if n := strings.Count(text, read); n != 1 {
+		t.Fatalf("studio-run.sh reads /proc/self/stat %d times, want 1", n)
+	}
+	stub := filepath.Join(t.TempDir(), "stat")
+	stubbed := strings.Replace(text, read, "<"+stub, 1)
+
+	t.Run("finish", func(t *testing.T) {
+		cmd, data := loginProbeTree(t, stubbed, "")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("studio-run.sh: %v\n%s", err, stderr.String())
+		}
+		if s := stderr.String(); s != "" {
+			t.Errorf("studio-run.sh wrote to stderr without procfs:\n%s", s)
+		}
+		b, err := os.ReadFile(filepath.Join(data, "started"))
+		if err != nil {
+			t.Fatal("the server was not started:", err)
+		}
+		got := strings.Split(string(b), "\n")
+		if len(got) < 2 || !strings.Contains(got[0], filepath.Join(cmd.Dir, "from-profile")) || got[1] != "FILE:"+filepath.Join(cmd.Dir, "krb5cc") {
+			t.Errorf("the server got PATH and KRB5CCNAME %q, want the login shell's", got)
+		}
+	})
+
+	t.Run("limit", func(t *testing.T) {
+		// The login shell stays up past the limit and records its own and a
+		// helper's PID, to show the watchdog's group kill still reaches them.
+		startup := "sleep 30 & printf '%s %s\\n' \"$BASHPID\" \"$!\" >\"$HOME/probe-pids\"\nsleep 30\n"
+		cmd, data := loginProbeTree(t, stubbed, startup)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		start := time.Now()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("studio-run.sh: %v\n%s", err, stderr.String())
+			}
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+			t.Fatal("studio-run.sh did not finish without procfs")
+		}
+		if took := time.Since(start); took < 4*time.Second {
+			t.Errorf("studio-run.sh finished in %s; without procfs the probe should keep to its 5 s limit", took)
+		}
+		if s := stderr.String(); s != "" {
+			t.Errorf("studio-run.sh wrote to stderr without procfs:\n%s", s)
+		}
+		if _, err := os.Stat(filepath.Join(data, "started")); err != nil {
+			t.Fatal("the server was not started:", err)
+		}
+		var shell, helper int
+		b, _ := os.ReadFile(filepath.Join(cmd.Dir, "probe-pids"))
+		if n, _ := fmt.Sscan(string(b), &shell, &helper); n != 2 {
+			t.Fatalf("login shell did not report its PID and helper: %q", b)
+		}
+		if processRunning(shell) || processRunning(helper) {
+			t.Errorf("login probe or helper survived the limit: shell=%t helper=%t", processRunning(shell), processRunning(helper))
+		}
+	})
+}
+
 func processRunning(pid int) bool {
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
@@ -162,6 +245,13 @@ func loginProbeCommand(t *testing.T, startup string) (*exec.Cmd, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return loginProbeTree(t, string(src), startup)
+}
+
+// loginProbeTree writes the run script, src, into a stand-in payload and
+// returns the command that runs it once against a fresh data folder.
+func loginProbeTree(t *testing.T, src, startup string) (*exec.Cmd, string) {
+	t.Helper()
 	tree, data, home := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(f, body string) {
 		touch(t, f, 0o755)
@@ -169,7 +259,7 @@ func loginProbeCommand(t *testing.T, startup string) (*exec.Cmd, string) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(tree, "studio-run.sh"), string(src))
+	write(filepath.Join(tree, "studio-run.sh"), src)
 	write(filepath.Join(tree, "app", "bin", "studio-server"), "#!/bin/bash\nprintf '%s\\n' \"$PATH\" \"${KRB5CCNAME:-}\" >\"$STUDIO_DATA_DIR/started\"\n")
 	write(filepath.Join(home, ".profile"), "PATH=\"$HOME/from-profile:$PATH\"\nexport KRB5CCNAME=FILE:$HOME/krb5cc\n"+startup)
 

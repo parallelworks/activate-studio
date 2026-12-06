@@ -104,9 +104,10 @@ sleep 2
 kill -0 $XVFB 2>/dev/null && ok "Xvfb is running on :99" || bad "Xvfb did not start: $(cat "$T/xvfb.log")"
 
 # Anything of the Studio's still running for a user: the shell, the run loop,
-# the server and the programs it starts, WebKitGTK's helper processes.
+# the server and the programs it starts, WebKitGTK's helper processes, and the
+# login probe (bash -ilc printf __STUDIO_PATH__ …).
 leftovers() {
-  ps -u "$1" -o pid=,args= 2>/dev/null | grep -E 'activate-studio|studio-run|WebKit(Web|Network|GPU)Process|/node/bin/node|/gufi/bin/|/ocr/bin/|/python/bin/python' | grep -vE 'grep|test_install|<defunct>' || true
+  ps -u "$1" -o pid=,args= 2>/dev/null | grep -E 'activate-studio|studio-run|__STUDIO_PATH__|WebKit(Web|Network|GPU)Process|/node/bin/node|/gufi/bin/|/ocr/bin/|/python/bin/python' | grep -vE 'grep|test_install|<defunct>' || true
 }
 wait_gone() {
   local u="$1" n=0
@@ -301,9 +302,9 @@ check "--stop returned successfully" as tester timeout -k 2 25 "$BIN" --stop
 exited() { ! kill -0 "$1" 2>/dev/null; }
 if wait_for 20 exited "$LAUNCHED" && wait_gone tester; then
   wait "$LAUNCHED" 2>/dev/null
-  ok "and --stop ended it and everything it started"
+  ok "and --stop ended it and everything it started, the login probe included"
 else
-  bad "the terminal launch did not exit after --stop:"
+  bad "the terminal launch did not exit after --stop, or the login probe (/bin/bash -ilc printf __STUDIO_PATH__ …) is still running:"
   ps -o pid=,args= -p "$LAUNCHED" | sed 's/^/        /'
   leftovers tester | sed 's/^/        /'
   exit 1

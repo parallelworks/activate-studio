@@ -74,15 +74,25 @@ stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 # the person's terminal uses.
 #
 login_probe() {
-  local sh="$1" owner="${2:-}" out n=0 pid stat parent
+  local sh="$1" owner="${2:-}" out n=0 pid stat parent own=0
   out="$(mktemp "${TMPDIR:-/tmp}/studio-path.XXXXXX")" || return 0
+  # Without setsid the shell shares our group, so killing that group would
+  # take the run loop with it. Job control gives the shell a group of its own
+  # where no terminal could stop it (the window starts the run loop in a
+  # session of its own); a launch that keeps a terminal keeps the old
+  # in-group loop, whose leftover is named in docs/LINUX-APP.md, Use.
+  if [ -z "$owner" ] && ! (exec 9</dev/tty) 2>/dev/null; then
+    set -m
+    own=1
+  fi
   "$sh" -ilc 'printf "\n__STUDIO_PATH__=%s\n__STUDIO_KRB5CCNAME__=%s\n" "$PATH" "${KRB5CCNAME:-}"' </dev/null >"$out" 2>/dev/null &
   pid=$!
+  if [ "$own" = 1 ]; then set +m; fi
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
     if [ -n "$owner" ]; then
       # PPID in Bash is static; procfs shows reparenting when the server group dies.
       # A read that fails says nothing about the parent, so the probe then keeps to its timeout.
-      if IFS= read -r stat </proc/self/stat; then
+      if IFS= read -r stat 2>/dev/null </proc/self/stat; then
         read -r _ parent _ <<<"${stat##*) }"
         [ "$parent" = "$owner" ] || break
       fi
@@ -95,8 +105,11 @@ login_probe() {
   if [ -n "$owner" ]; then
     # The watchdog is the group leader; kill same-group helpers even if the shell exited.
     kill -KILL 0
+  elif [ "$own" = 1 ]; then
+    # The shell's own group: helpers it left behind when it exited go with it.
+    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
   elif [ "$n" -eq 50 ]; then
-    # Without setsid, the shell still shares our group.
+    # Without setsid or job control, the shell still shares our group.
     kill -KILL "$pid" 2>/dev/null || true
   fi
 }
@@ -111,7 +124,8 @@ login_env() {
     setsid /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
     wait "$!" 2>/dev/null || true
   else
-    login_probe "$sh"
+    # Job control can report the shell's end on stderr; the probe's answer is on stdout.
+    login_probe "$sh" 2>/dev/null
   fi
 }
 LOGIN_ENV="$(login_env)"
