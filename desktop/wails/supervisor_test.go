@@ -223,6 +223,9 @@ func TestRetriesAStartupOnceThenFails(t *testing.T) {
 	if second.Reason != "startup-retry" {
 		t.Errorf("second start reason %q, want startup-retry", second.Reason)
 	}
+	if second.RetryOf != "launch" {
+		t.Errorf("the retry makes good on %q, want launch", second.RetryOf)
+	}
 	if second.Port != first.Port {
 		t.Errorf("the retry used port %d, the first start %d", second.Port, first.Port)
 	}
@@ -234,6 +237,16 @@ func TestRetriesAStartupOnceThenFails(t *testing.T) {
 	if strings.Count(string(log), "shell: starting the server") != 2 {
 		t.Errorf("the log does not name both attempts:\n%s", log)
 	}
+	// Try Again gets the automatic retry too, rather than one attempt and a
+	// failure because the first two used the budget.
+	h.sup.Retry()
+	if e := h.next("starting"); e.Reason != "retry" || e.RetryOf != "" {
+		t.Errorf("after Try Again: reason %q retryOf %q, want retry", e.Reason, e.RetryOf)
+	}
+	if e := h.next("starting"); e.Reason != "startup-retry" || e.RetryOf != "retry" {
+		t.Errorf("after Try Again: retry reason %q of %q, want startup-retry of retry", e.Reason, e.RetryOf)
+	}
+	h.next("failed")
 }
 
 func TestStartupDeadlineDefaultsToFiveMinutes(t *testing.T) {

@@ -47,9 +47,10 @@ const (
 	exitRelaunch = 76 // an update replaced the app; start again and reload
 
 	// startupAttempts is how many launches one start gets: the first, then
-	// one more after it did not answer. A virtual machine under TCG has taken
-	// 95 s to start the server, where a desktop takes about a second, so a
-	// slow machine should not turn one lost start into a failed window.
+	// one more after it did not answer. On a virtual machine under TCG a
+	// launch that answered took 21 s, and launches that had bound the port at
+	// 73 s and 95 s were killed by the old 90 s deadline before they
+	// answered; a desktop takes about a second.
 	startupAttempts = 2
 
 	// healthTimeout is one /api/version request's limit. A server that has
@@ -64,6 +65,7 @@ type ServerEvent struct {
 	Kind    string // "starting", "ready", "failed"
 	Port    int
 	Reason  string // why it (re)started: "launch", "exit-75", "exit-76", "relaunch", "retry", "startup-retry"
+	RetryOf string // for "startup-retry": the reason it makes good on, whose page behavior the ready keeps
 	Message string // for "failed": the end of the server's log
 }
 
@@ -84,8 +86,9 @@ type Supervisor struct {
 	Pause       time.Duration // the wait before starting again after an update's stop (default 2 s; tests shorten it)
 	// StartupDeadline is how long a launch may take to answer /api/version
 	// before it is stopped and tried again (default 5 min; tests shorten it).
-	// A virtual machine under TCG has taken 95 s, where a desktop takes about
-	// a second.
+	// A launch on a virtual machine under TCG answered in 21 s, and two that
+	// had bound the port at 73 s and 95 s were killed by the old 90 s
+	// deadline before they answered; a desktop takes about a second.
 	StartupDeadline time.Duration
 
 	mu       sync.Mutex
@@ -108,11 +111,12 @@ func (s *Supervisor) Run() {
 	s.retry = make(chan string, 1)
 	s.mu.Unlock()
 	reason := "launch"
+	retryOf := "" // the reason a startup-retry makes good on
 	attempts := 0 // launches since the server last answered
 	for {
 		s.recoverTree()
 		startedAt := time.Now()
-		code, ready, err := s.runOnce(reason)
+		code, ready, err := s.runOnce(reason, retryOf)
 		s.mu.Lock()
 		stopping := s.stopping
 		asked := s.restart
@@ -129,17 +133,24 @@ func (s *Supervisor) Run() {
 		switch {
 		case asked != "":
 			reason = asked
+			retryOf = ""
 			attempts = 0
 		case err == nil && code == exitRestart:
 			reason = "exit-75"
+			retryOf = ""
 			attempts = 0
 		case err == nil && code == exitRelaunch:
 			reason = "exit-76"
+			retryOf = ""
 			attempts = 0
 		case !ready && attempts < startupAttempts:
 			// The launch did not answer. On a slow machine that can be the
 			// machine rather than the server, so try it once more the same
-			// way before showing the failure.
+			// way before showing the failure. Keep the reason it makes good
+			// on: the ready event keeps that launch's page behavior.
+			if retryOf == "" {
+				retryOf = reason
+			}
 			reason = "startup-retry"
 			continue
 		case s.RunScript != "" && err == nil && code != exitRestart && s.pendingUpdate():
@@ -152,6 +163,7 @@ func (s *Supervisor) Run() {
 			} else {
 				reason = "after-update"
 			}
+			retryOf = ""
 		default:
 			msg := fmt.Sprintf("The Studio's server stopped (exit status %d).", code)
 			if err != nil {
@@ -161,12 +173,16 @@ func (s *Supervisor) Run() {
 				msg += "\n\n" + tail
 			}
 			s.emit(ServerEvent{Kind: "failed", Message: msg})
-			// Wait for Retry (or Stop, which closes the channel).
+			// Wait for Retry (or Stop, which closes the channel). Try Again
+			// gets the automatic retry too, rather than one attempt and a
+			// failure because the failed launches used the budget.
 			r, ok := <-s.retry
 			if !ok {
 				return
 			}
 			reason = r
+			retryOf = ""
+			attempts = 0
 		}
 	}
 }
@@ -295,9 +311,9 @@ func (s *Supervisor) emit(e ServerEvent) {
 
 func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", "studio.log") }
 
-// startupDeadline: five minutes, since a slow virtual machine has taken 95 s
-// to start the server where a desktop takes about a second, unless a test
-// shortened it.
+// startupDeadline: five minutes, since launches on a slow virtual machine have
+// needed more than the old 90 s where a desktop takes about a second, unless a
+// test shortened it.
 func (s *Supervisor) startupDeadline() time.Duration {
 	if s.StartupDeadline > 0 {
 		return s.StartupDeadline
@@ -308,10 +324,10 @@ func (s *Supervisor) startupDeadline() time.Duration {
 // runOnce starts one server, reports it ready, and waits for it to exit. ready
 // is false when the server did not answer before the deadline or exited
 // first; Run starts it once more in that case.
-func (s *Supervisor) runOnce(reason string) (code int, ready bool, err error) {
+func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err error) {
 	settings := readSettings(filepath.Join(s.DataDir, "studio.env"))
 	port := s.choosePort(settings)
-	s.emit(ServerEvent{Kind: "starting", Port: port, Reason: reason})
+	s.emit(ServerEvent{Kind: "starting", Port: port, Reason: reason, RetryOf: retryOf})
 
 	if err := os.MkdirAll(filepath.Join(s.DataDir, "logs"), 0o755); err != nil {
 		return -1, false, err
@@ -347,7 +363,7 @@ func (s *Supervisor) runOnce(reason string) (code int, ready bool, err error) {
 	readyErr := waitForServer(ctx, port, child.done)
 	cancel()
 	if readyErr == nil {
-		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason})
+		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason, RetryOf: retryOf})
 	} else {
 		fmt.Fprintf(log, "%s shell: %v\n", time.Now().Format(time.RFC3339), readyErr)
 		child.stop(5 * time.Second)
