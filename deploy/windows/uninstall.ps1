@@ -16,11 +16,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $Dir "$Name.exe")) -or -not $manifes
   throw "$Dir is not an installed $Name (no $Name.exe and manifest.json): nothing removed."
 }
 
-# Only this app's own processes are asked for their path: reading it from
-# another user's throws in Windows PowerShell, and this script stops on any
-# error.
-$running = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -and $_.Path.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+# A running copy holds its files: the window, and the server or semantic map
+# started from the folder by hand. Every process is asked, since only its
+# path says where it was started from. The path is read in a try: reading it
+# from another user's throws in Windows PowerShell, and this script stops on
+# any error. A path that cannot be read is another user's, not this copy. The
+# window also counts by its name, as the app's own program.
+$running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+  $path = $null
+  try { $path = $_.Path } catch { $path = $null }
+  $path -and ($_.ProcessName -eq $Name -or $path.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase))
 }
 if ($running) {
   throw "$Name is running. Close its window, then uninstall again."

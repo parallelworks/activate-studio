@@ -587,7 +587,10 @@ if (Wait-Ready $h1) {
   Check 'one studio-server.exe runs, from the app''s folder, started by the window' { $srv.Count -eq 1 -and $srv[0].ParentProcessId -eq $shellPid }
   if ($srv.Count -ge 1) {
     $sp = Get-Process -Id $srv[0].ProcessId
-    Check 'the server is in a job object, which ends it with the window' { $inJob = $false; [void][StudioWin]::IsProcessInJob($sp.Handle, [IntPtr]::Zero, [ref]$inJob); $inJob }
+    # A zero job handle asks whether the process is in any job at all, not
+    # whether it is in this window's: it shows only that much. The kill
+    # below, which leaves Windows to end the server, is the proof.
+    Check 'the server is in a job object (with a zero handle, only that it is in some job; the kill below is the proof)' { $inJob = $false; [void][StudioWin]::IsProcessInJob($sp.Handle, [IntPtr]::Zero, [ref]$inJob); $inJob }
     $listen = @(Get-NetTCPConnection -State Listen -OwningProcess $srv[0].ProcessId -ErrorAction SilentlyContinue)
     Check "the server listens on 127.0.0.1:$Port and nowhere else, which Windows Firewall does not ask about" {
       $listen.Count -ge 1 -and @($listen | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -eq 0 -and @($listen | Where-Object { $_.LocalPort -eq $Port }).Count -ge 1
@@ -680,6 +683,12 @@ if (Wait-Ready $h1) {
   Check 'a second launch exits at once and says the first was brought forward' { $exited2 -and $second.Process.ExitCode -eq 0 -and $err -match 'already running' }
   Check 'the first window, minimized, is shown again' { $wasMin -and (Wait-Until 10 { -not [StudioWin]::IsIconic($hw) }) }
   Check 'the first is still running, the one window and the one server' { -not $h1.Process.HasExited -and @(Get-Process -Name $Name).Count -eq 1 -and (ServerProcesses).Count -eq 1 }
+  # Both scripts enumerate every process and read its path inside a try, so
+  # another user's process (the case that used to stop them with "Access is
+  # denied") is passed over. The test runs as one user and cannot start a
+  # process as another, so the multi-user case (another user's window of the
+  # same name running) is not staged here; it is checked by hand
+  # (docs/WINDOWS-NATIVE.md, Testing it on Windows).
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-running'
   Check 'install.ps1 refuses to replace the app while it runs' { $code -ne 0 -and (LogOf 'install-running') -match 'is running' }
   $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-running'
@@ -741,7 +750,17 @@ if (Wait-Ready $v1) {
   $r = Results $v1
   $missing = @()
   if ($r -and $r.notes.vcruntime) { $missing = @($r.notes.vcruntime[0].missing) }
-  Check "it found missing what System32 lacks ($(if ($NoVC.Count) { $NoVC -join ', ' } else { 'nothing' }))" { $r -and $r.notes.vcruntime -and (($missing -join ',') -eq ($NoVC -join ',')) }
+  # The window looks in System32 and beside the server (app\bin,
+  # desktop/wails/vcruntime_windows.go): a DLL there is found, so the
+  # expected list leaves out any app\bin holds, and a build that one day
+  # ships one still passes.
+  $appBin = Join-Path $Dest 'app\bin'
+  $want = @($NoVC | Where-Object { -not (Test-Path -LiteralPath (Join-Path $appBin $_)) })
+  Check "it found missing what System32 and app\bin lack ($(if ($want.Count) { $want -join ', ' } else { 'nothing' }))" {
+    $r -and $r.notes.vcruntime -and
+    @($want | Where-Object { $missing -notcontains $_ }).Count -eq 0 -and
+    @($missing | Where-Object { $want -notcontains $_ }).Count -eq 0
+  }
 } else {
   Bad 'the window did not come up for the Visual C++ check'
   if ($v1.Process -and -not $v1.Process.HasExited) { Stop-Process -Id $v1.Process.Id -Force }
@@ -812,7 +831,13 @@ Check 'the index, settings and logs are kept' {
   (Test-Path -LiteralPath (Join-Path $Data 'index')) -and (Test-Path -LiteralPath (Join-Path $Data 'studio.env')) -and (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log'))
 }
 Check 'the documents are kept' { (Test-Path -LiteralPath (Join-Path $Corpus 'cake.txt')) -and (Test-Path -LiteralPath (Join-Path $Second 'orchid notes.txt')) }
-Check 'no socket or lock of the window''s is left in the temporary folder' { @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'activate-studio-*.sock' -ErrorAction SilentlyContinue).Count -eq 0 }
+# A Unix-domain socket's name is not a file system entry on Windows (the
+# window listens on one in the temporary folder), so there is no socket file
+# to look for. The window's own state in its run folder is what can be seen:
+# the lock file, which stays for the next launch, and no pid file.
+Check 'the window left its lock in the run folder, no pid file, and its port is free' {
+  (Test-Path -LiteralPath (Join-Path $Data 'run\shell.lock')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) -and -not (Listening $Port)
+}
 if (Wait-Gone) { Ok 'nothing of the Studio''s is running' } else { Bad 'still running:'; Show-Remaining }
 Note "in the data folder: $((Get-ChildItem -LiteralPath $Data -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ' ')"
 if (-not $DocsBefore -and (Test-Path -LiteralPath $DefaultDocs)) { Bad "the app made $DefaultDocs though studio.env names the documents folder" }

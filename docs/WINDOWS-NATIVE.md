@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window now (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script. The window is built and its logic tested on Linux, and the windows-app workflow installs it on a Windows runner and uses it there as a person would ([Testing it on Windows](#testing-it-on-windows)). What a release still needs is listed under [Still to do](#still-to-do-for-a-release); the point of this work is that Windows no longer goes through WSL.
+*Status:* in development, with no release. The server runs natively on Windows 11 (x64) and has been tested in a virtual machine. These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window now (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script. The window is built and its logic tested on Linux, and the windows-app workflow installs it on a Windows runner and uses it there as a person would; a green run of that workflow is still to come ([Testing it on Windows](#testing-it-on-windows)). What a release still needs is listed under [Still to do](#still-to-do-for-a-release); the point of this work is that Windows no longer goes through WSL.
 
 ## What it runs
 
@@ -91,6 +91,8 @@ The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requ
 - the Visual C++ check: what it finds on the runner (which has the runtime), and its offer, declined and remembered, when told to look for a DLL no Windows has (`STUDIO_SHELL_TEST_VCRUNTIME`, read only in the self test);
 - uninstall as Settings runs it: the app, shortcut and entry gone, the index, settings, logs and documents kept.
 
+The script runs as one user and cannot start a process as another, so one case is checked by hand rather than there: with another user's `ACTIVATE Studio.exe` running (their copy, whose path this user cannot read), `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied". It is on the list under [Still to do](#still-to-do-for-a-release).
+
 The screenshots of the window are in the run's `windows-window-shots` artifact, and the log and the window's reports in `windows-install-log`. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip, as the user who would install the app:
 
 ```
@@ -113,6 +115,7 @@ These hold for every change to the server:
 ## Still to do for a release
 
 - A green windows-app run, and `test_install.ps1` by hand on a Windows 10 and a Windows 11 PC (a laptop's scaled display, a Documents folder in OneDrive, SmartScreen on the first launch of a downloaded copy).
+- The multi-user case by hand, which the test cannot stage: with another user's `ACTIVATE Studio.exe` running, `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied".
 - An installer program (MSI or similar) and the updater, with a release job in windows-app that signs the programs and publishes the zip. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
 - Tesseract built from the pinned sources as on the other platforms, and the Cygwin DLLs' license texts in full.
 - The window's size and place, the title bar in the page's color, and the system proxy, as the Mac app has them.

@@ -26,6 +26,7 @@ on:
   pull_request:
     paths:
       - deploy/windows/**
+      - deploy/common/**
       - desktop/wails/**
       - server-go/**
       - .github/workflows/windows-app.yml
