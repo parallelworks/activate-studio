@@ -156,12 +156,15 @@ const stagingDir = ".studio-staging"
 // a day, when no export can still be running. One holding an old export's
 // files (replacedDir), or whose replacedDir cannot be listed, is left for a
 // person: they may be its only copy. Only what is in stagingDir is ever
-// removed, and stagingDir must be a folder of its own, not a link.
+// removed, and stagingDir must be a folder of its own, not a link. dir, and
+// every folder above it up to the mount point, must be one no other account
+// can write in (exportDirSafe); dir itself may be a link to such a folder.
 func makeStaging(dir string) (string, error) {
-	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", dir)
-	} else if !exportDirOwned(st) {
-		return "", fmt.Errorf("%s is not a folder no other account can write in, so an export there cannot be kept", dir)
+	}
+	if err := exportDirSafe(dir); err != nil {
+		return "", err
 	}
 	root := filepath.Join(dir, stagingDir)
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -406,7 +409,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	defer exporting.Delete(lock)
 	pieces := plan.Raw && o.Format == gufi.ExportText
 	// A name is taken when either form is there: the file itself, or the files
-	// a thread of SQL of your own.
+	// a thread of SQL of your own. This look and the links publish makes are
+	// not one step: an export of the name started in between could take it,
+	// and the link then refuses it (a 409) rather than replace it.
 	if !o.Overwrite && len(ExportFiles(file, pieces))+len(ExportFiles(file, !pieces)) > 0 {
 		return nil, exportExists(o.Name, dir)
 	}
