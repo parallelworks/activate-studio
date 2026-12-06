@@ -173,6 +173,72 @@ function LogText({ text }: { text: string }) {
   )
 }
 
+/**
+ * One library's lines of the index log, from its recent builds and syncs,
+ * newest last (GET /api/libraries/{id}/log); Copy the log copies them
+ * alone. Copy for support shows the library's text for support first, to
+ * read, then copies it: the Studio's version and this computer's system,
+ * what the library is and how it is built, what it leaves out, how its
+ * last build went, and these lines.
+ */
+export function LibraryLogDialog({ id, label, open, onClose }: { id: string; label: string; open: boolean; onClose: () => void }) {
+  const [text, setText] = useState<string | null>(null)
+  const [support, setSupport] = useState<string | null>(null)
+  const [view, setView] = useState<'log' | 'support'>('log')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) return
+    setView('log'); setSupport(null); setError('')
+    let live = true
+    const load = () => api.libraryLog(id).then(t => { if (live) { setText(t); setError('') } }).catch(e => { if (live) setError(errText(e)) })
+    void load()
+    const stop = shownInterval(() => void load(), 3000)
+    return () => { live = false; stop() }
+  }, [open, id])
+  const forSupport = async () => {
+    setView('support'); setSupport(null); setError('')
+    try { setSupport(await api.librarySupport(id)) } catch (e) { setError(errText(e)) }
+  }
+  return (
+    <Modal open={open} onClose={onClose} size="xl" title={view === 'log' ? `Index log of ${label}` : `${label}, for support`}
+      description={view === 'log'
+        ? 'Its lines from its recent builds and syncs, newest last.'
+        : 'Read it before you copy it. It has the Studio\'s version and this computer\'s system, the library\'s folder and settings, how its last build went, and its log lines. It has no keys, tokens or passwords.'}
+      footer={view === 'log' ? (
+        <>
+          <Button variant="ghost" onClick={() => void forSupport()}>Copy for support…</Button>
+          <a className="ix-log-full" href="/api/index/log?full=1" target="_blank" rel="noopener noreferrer">Open the full log</a>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </>
+      ) : (
+        <>
+          <Button variant="ghost" onClick={() => setView('log')}>Back to the log</Button>
+          {support !== null && <CopyButton text={support} label="the text for support" showLabel variant="primary" />}
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </>
+      )}>
+      {error && <Callout tone="error">{error}</Callout>}
+      {view === 'support'
+        ? support === null ? !error && <p className="muted">Loading…</p>
+          : <div className="ix-log"><pre tabIndex={0} aria-label="The text for support">{support}</pre></div>
+        : text === null ? !error && <p className="muted">Loading…</p>
+          : text.trim() ? <LogText text={text} />
+            : <p className="muted">Nothing about {label} is in the log yet. Its lines are there from its next build or sync.</p>}
+    </Modal>
+  )
+}
+
+/** View log, on a library's card: its own lines of the index log. */
+export function LibraryLogButton({ id, label }: { id: string; label: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="ghost" size="sm" aria-label={`View the log of ${label}`} onClick={() => setOpen(true)}>View log</Button>
+      <LibraryLogDialog id={id} label={label} open={open} onClose={() => setOpen(false)} />
+    </>
+  )
+}
+
 export function IndexLogButton({ size = 'sm', variant = 'ghost', label = 'View log' }: { size?: 'xs' | 'sm'; variant?: 'ghost' | 'secondary'; label?: string }) {
   const [open, setOpen] = useState(false)
   const show = () => {

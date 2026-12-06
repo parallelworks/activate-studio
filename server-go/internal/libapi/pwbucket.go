@@ -719,7 +719,7 @@ func (b *builds) libLog(id, what string, why error) {
 	if why != nil {
 		msg += ": " + why.Error()
 	}
-	b.log(msg)
+	b.logLib(id, msg)
 }
 
 // jobAllowed is whether a request may see an index job: a job of a person's

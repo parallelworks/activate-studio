@@ -479,6 +479,27 @@ export interface PlatformSignIn {
 import { failure } from './requestErrors'
 export { failure, NO_ANSWER, NoAnswer, statusOf } from './requestErrors'
 
+/** The error a route answered, or what was asked for and its status. */
+async function errorOf(res: Response, what: string): Promise<string> {
+  const data = await res.json().catch(() => ({})) as { error?: string }
+  return data.error ?? `Could not read ${what}: ${res.status}`
+}
+
+/** What is left out of every library the Studio builds that has no lists
+ *  of its own, and of the main folder: folder names, and file types whose
+ *  files keep their names but are not read. */
+export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
+
+/** What one library leaves out, and whether each list is its own or the
+ *  list for all, which it follows. */
+export interface SkipLists {
+  dirs: string[]
+  types: string[]
+  ownDirs: boolean
+  ownTypes: boolean
+  all: { dirs: string[]; types: string[] }
+}
+
 async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
@@ -1126,6 +1147,26 @@ export const api = {
     return res.text()
   },
   revealIndexLog: () => postJson<{ opened: string }>('/api/index/log/reveal', {}),
+  /** The lists for all libraries of what is left out (GET /api/index/skip). */
+  indexSkip: () => getJson<AllSkipLists>('/api/index/skip'),
+  saveIndexSkip: (lists: { dirs?: string[]; types?: string[] }) => sendJson<AllSkipLists>('PUT', '/api/index/skip', lists),
+  /** What one library the Studio builds leaves out. */
+  librarySkip: (id: string) => getJson<SkipLists>(`/api/libraries/${encodeURIComponent(id)}/skip`),
+  /** Lists of its own ({dirs}, {types}), or {follow: true} for the lists for all. */
+  saveLibrarySkip: (id: string, change: { dirs?: string[]; types?: string[]; follow?: true }) =>
+    sendJson<SkipLists>('PUT', `/api/libraries/${encodeURIComponent(id)}/skip`, change),
+  /** The index log's lines about one library, newest last. */
+  libraryLog: async (id: string) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/log`)
+    if (!res.ok) throw new Error(await errorOf(res, 'the library\'s log'))
+    return res.text()
+  },
+  /** One library's text for support: version, system, settings, last build, log lines. */
+  librarySupport: async (id: string) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/support`)
+    if (!res.ok) throw new Error(await errorOf(res, 'the text for support'))
+    return res.text()
+  },
   indexSettings: () => getJson<IndexSettingsInfo>('/api/index/settings'),
   /** The name the person gives a library, or null for the one it had. Its
    *  id, index and everything kept under them stay. */
