@@ -2,12 +2,12 @@ package workflows
 
 import (
 	"context"
-	"net/http"
 	"strconv"
 	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 var current atomic.Pointer[Routes]
@@ -18,7 +18,7 @@ func Current() *Routes { return current.Load() }
 
 // Register serves the workflow routes and reattaches the run watcher to
 // every unfinished run at start.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Routes {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) *Routes {
 	r := NewRoutes(a, p)
 	r.Runs.Go = a.Go
 	r.register(mux)

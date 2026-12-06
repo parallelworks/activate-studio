@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Core holds the routes' state (the remote icon cache).
@@ -38,9 +39,9 @@ type Core struct {
 
 // Register registers the core routes on mux and the core's start-up work
 // on a (seeding the starter extensions).
-func Register(mux *http.ServeMux, a *app.App) { register(mux, a) }
+func Register(mux route.Mux, a *app.App) { register(mux, a) }
 
-func register(mux *http.ServeMux, a *app.App) *Core {
+func register(mux route.Mux, a *app.App) *Core {
 	c := &Core{a: a, log: a.Log, icons: newIconCache(), exts: extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)}
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.Handle(pattern, apierr.Handler(a.Log, fn))

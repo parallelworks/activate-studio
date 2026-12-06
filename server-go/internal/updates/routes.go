@@ -11,13 +11,14 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
 
 // Register makes the updater of a server, registers its routes on mux,
 // and runs its background check through a.Go, as main.ts's startUpdates
 // and updateRoutes do. It returns the updater, for tests.
-func Register(mux *http.ServeMux, a *app.App) *Updater {
+func Register(mux route.Mux, a *app.App) *Updater {
 	root := a.Cfg.ProjectRoot
 	u := New(Options{
 		ProjectRoot: root,
@@ -42,7 +43,7 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 }
 
 // Routes registers the six routes on mux.
-func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
+func Routes(u *Updater, mux route.Mux, log *slog.Logger) {
 	h := func(fn func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
 		return apierr.Handler(log, fn)
 	}

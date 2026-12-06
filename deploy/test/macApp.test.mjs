@@ -28,6 +28,10 @@ const envOf = file => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n
 // The server's helpers the launcher runs (studio-server detach,
 // library-index-dirs and json-string, in cmd/studio-server), done as the
 // server does them, ahead of each stand-in's own behavior.
+//
+// They call the host's python3, which every test machine has, so a
+// regression in the launcher's pyrun (deploy/mac/launcher.sh) would pass
+// here unnoticed: nothing checks which interpreter the launcher ran.
 const helpers = `case "$1" in
 detach) shift; exec python3 -c 'import os, signal, sys
 os.setsid()

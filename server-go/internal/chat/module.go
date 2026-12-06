@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
@@ -299,7 +300,7 @@ func pwAPIKey() string {
 /* ---- registration ---- */
 
 // Register adds the track's routes and providers.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := New(a)
 	Default = m
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {

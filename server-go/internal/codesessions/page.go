@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -59,7 +60,7 @@ var modeRank = map[string]int{"read-only": 0, "accept-edits": 1, "auto": 2, "byp
 // permissions.DefaultRemoteCeiling).
 const defaultCeiling = "accept-edits"
 
-func registerPage(mux *http.ServeMux, s *routes) {
+func registerPage(mux route.Mux, s *routes) {
 	mux.HandleFunc("GET "+pagePrefix+"/sessions", s.pageListing)
 	mux.HandleFunc("GET "+pagePrefix+"/machines/{machine}/directories", s.pageDirectories)
 	mux.HandleFunc("POST "+pagePrefix+"/machines/{machine}/sessions", s.pageCreate)

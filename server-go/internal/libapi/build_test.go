@@ -210,7 +210,14 @@ func TestLibraryBuild(t *testing.T) {
 			t.Fatalf("%v: %v", body, r)
 		}
 	}
-	fail(map[string]any{"sourceRoot": papers, "indexRoot": filepath.Join(papers, "idx")}, "inside the folder being indexed")
+	// Through a link, so the check resolves the index folder's nearest
+	// existing ancestor on every platform: a Mac's temp folder already runs
+	// through /var, but a Linux one does not.
+	linked := filepath.Join(f.dir, "papers-link")
+	if err := os.Symlink(papers, linked); err != nil {
+		t.Fatal(err)
+	}
+	fail(map[string]any{"sourceRoot": linked, "indexRoot": filepath.Join(linked, "idx")}, "inside the folder being indexed")
 	fail(map[string]any{"sourceRoot": f.kb}, "is the main folder")
 	fail(map[string]any{"sourceRoot": filepath.Join(f.base, "x")}, "Studio's own data")
 	put(t, filepath.Join(f.dir, "busy", "other.txt"), "x")

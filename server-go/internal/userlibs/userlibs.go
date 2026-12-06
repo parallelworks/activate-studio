@@ -3,8 +3,7 @@
 // after a connection test; an index the Studio builds there runs as a
 // process of its own on that system, followed here as an index job; on a
 // platform-hosted Studio the index workflow builds one on a cluster. The
-// /api/user-libraries routes, and GET /api/whoami where the Go front does
-// not verify identity itself (whoami.go).
+// /api/user-libraries routes.
 //
 // Browsing and searching a library on another system (remoteTarget,
 // remoteQuery, remoteTree, remoteFile) belong to the libraries track; this
@@ -35,6 +34,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
@@ -514,7 +514,7 @@ func intOf(p *int) int {
 // ---- the routes ----
 
 // Register registers the routes on mux.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := Of(a)
 	m.Routes(mux, a.Log)
 	kb.SpaceFiles = m.SpaceFiles()
@@ -544,8 +544,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 }
 
-// Routes registers the fifteen /api/user-libraries routes.
-func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
+// Routes registers the twenty-three /api/user-libraries routes.
+func (m *Module) Routes(mux route.Mux, log *slog.Logger) {
 	h := func(read bool, fn func(r *http.Request, w who, body *jsonv.Object) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(rw http.ResponseWriter, r *http.Request) (any, error) {
 			// Fastify parses a body on every route, so a malformed one fails

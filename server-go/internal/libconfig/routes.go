@@ -11,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
@@ -20,7 +21,7 @@ import (
 // routes the Add a library forms use (POST /api/libraries, /api/libraries/
 // build, /api/user-libraries/ssh, /pw and their /build), so nothing here
 // adds a library.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	s := &service{a: a}
 	h := func(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 		return apierr.Handler(a.Log, fn)

@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // SessionRun is the run that opened a session.
@@ -266,7 +267,7 @@ type Routes struct {
 type workspaceStarter func(key string)
 
 // Register registers the sessions, run pane and relay routes.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Routes {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) *Routes {
 	s := &Routes{p: p, a: a, run: map[string]time.Time{}}
 	s.pw = s.startWorkspace
 	s.viewer = p.ViewerOf

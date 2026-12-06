@@ -10,10 +10,11 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Register is the track's one line in internal/server/tracks.go.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	p := platform.Of(a)
 	a.Providers.PlatformAvailable = func(r *http.Request, viewer string) bool {
 		v, err := p.ViewerOf(r)

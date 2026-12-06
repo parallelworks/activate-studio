@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Module is the files track's state: one per server.
@@ -108,7 +109,7 @@ var Default *Module
 
 // Register registers the KB file, upload and label routes on mux, sets the
 // ApplyLabels provider, and the label overlay's recovery at start.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := New(a)
 	Default = m
 	m.Routes(mux)
@@ -137,7 +138,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 }
 
 // Routes registers the handlers.
-func (m *Module) Routes(mux *http.ServeMux) {
+func (m *Module) Routes(mux route.Mux) {
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.Handle(pattern, apierr.Handler(m.A.Log, fn))
 	}

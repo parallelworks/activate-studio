@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Routes serves accessRoutes.ts's routes.
@@ -39,7 +40,7 @@ type account struct {
 }
 
 // Register registers the eleven access routes (Settings, Accounts and Model access).
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Routes {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) *Routes {
 	s := &Routes{p: p, a: a, accounts: map[string]account{}}
 	h := func(f func(w http.ResponseWriter, r *http.Request) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, f)

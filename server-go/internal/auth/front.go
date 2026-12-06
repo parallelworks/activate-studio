@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Front is auth.ts's onRequest hook as the Go server runs it: it decides
@@ -67,7 +68,7 @@ func (f *Front) Enabled() bool { return f.proxy != nil || f.OIDC != nil }
 func (f *Front) required() bool { return f.cfg.Auth.Required }
 
 // Routes registers /api/auth/* and /api/whoami on mux.
-func (f *Front) Routes(mux *http.ServeMux) {
+func (f *Front) Routes(mux route.Mux) {
 	if f.OIDC != nil {
 		mux.HandleFunc("GET "+LoginPath, f.OIDC.Login)
 		mux.HandleFunc("GET "+CallbackPath, f.OIDC.Callback)

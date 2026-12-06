@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/runs"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/wfparser"
 	"github.com/parallelworks/activate-studio/server-go/internal/workspace"
@@ -624,7 +625,7 @@ func (r *Routes) fresh(h func(w http.ResponseWriter, req *http.Request) (any, er
 	})
 }
 
-func (r *Routes) register(mux *http.ServeMux) {
+func (r *Routes) register(mux route.Mux) {
 	mux.HandleFunc("GET /api/workflows/catalog", r.fresh(r.catalog))
 	mux.HandleFunc("GET /api/workflows/collection", r.fresh(r.collection))
 	mux.HandleFunc("GET /api/workflows/item/icon", r.fresh(r.icon))

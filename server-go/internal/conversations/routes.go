@@ -8,6 +8,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Who is the request's person as the routes need it.
@@ -129,7 +130,7 @@ func Summary(c *Conversation, own bool) *jsonobj.Object {
 }
 
 // Register adds the seven routes.
-func (rt *Routes) Register(mux *http.ServeMux, h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+func (rt *Routes) Register(mux route.Mux, h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	h("GET /api/chat/conversations", rt.list)
 	h("GET /api/chat/conversations/{id}", rt.get)
 	h("POST /api/chat/conversations", rt.create)

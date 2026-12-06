@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
@@ -174,13 +175,13 @@ func viewerOf(a *app.App, r *http.Request) (libraries.Viewer, error) {
 	return libraries.ViewerOf(""), nil
 }
 
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := Of(a)
 	m.Routes(mux, a.Log)
 }
 
 // Routes registers the nine routes of semanticMapRoutes.
-func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
+func (m *Module) Routes(mux route.Mux, log *slog.Logger) {
 	h := func(fn func(r *http.Request, viewer libraries.Viewer) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(w http.ResponseWriter, r *http.Request) (any, error) {
 			v := libraries.ViewerOf("")

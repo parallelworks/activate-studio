@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
@@ -28,7 +29,7 @@ import (
 // Register serves the index's routes (indexRoutes.ts) and the history
 // routes (history.ts), sets the index providers, and runs the background
 // sync where this process holds the index lock.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	ix := Of(a)
 	ix.Hooks.RequireWritable = ix.defaultRequireWritable
 	ix.Hooks.RequireAddable = ix.defaultRequireAddable
@@ -279,7 +280,7 @@ func realPath(p string) string {
 	return a
 }
 
-func (ix *Indexer) register(mux *http.ServeMux) {
+func (ix *Indexer) register(mux route.Mux) {
 	var log = ix.App.Log
 	wrap := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc { return apierr.Handler(log, h) }
 	// with the request's body read once, and the library it names checked.

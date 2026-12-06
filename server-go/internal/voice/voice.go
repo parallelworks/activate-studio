@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
@@ -44,7 +45,7 @@ type Module struct {
 }
 
 // Register adds the voice routes.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := &Module{
 		log:         a.Log,
 		settings:    a.Settings.Effective,
@@ -55,7 +56,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 }
 
 // Routes registers the two routes.
-func (m *Module) Routes(mux *http.ServeMux) {
+func (m *Module) Routes(mux route.Mux) {
 	mux.HandleFunc("GET /api/voice/ws", m.socket)
 	mux.HandleFunc("GET /api/voice/status", m.status)
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
@@ -305,7 +306,7 @@ const AdminOnly = "On a Studio with sign-in, only its administrators start or st
 // Register serves the three routes, fills the StopRagEndpoint provider,
 // auto-starts at start where this process owns the track's jobs, and
 // stops the child with the server.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Endpoint {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) *Endpoint {
 	e := New(a, p)
 	h := func(f func() Status) http.HandlerFunc {
 		return platform.Handler(a.Log, func(http.ResponseWriter, *http.Request) (any, error) { return f().json(), nil })

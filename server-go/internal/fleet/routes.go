@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Template is a starting point for a new agent.
@@ -45,7 +46,7 @@ var Default *Fleet
 
 // Register serves /api/fleet over f, and runs its scheduler where this
 // process owns the platform's jobs.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, f *Fleet) {
+func Register(mux route.Mux, a *app.App, p *platform.Platform, f *Fleet) {
 	Default = f
 	h := func(fn func(w http.ResponseWriter, r *http.Request) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, fn)

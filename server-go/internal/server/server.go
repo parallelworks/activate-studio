@@ -5,6 +5,7 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,11 +24,32 @@ import (
 // name. Every other path outside /api/ is the web app's.
 var apiOnly = []string{"/v1/", "/internal/", "/manifest.webmanifest"}
 
+// routeMux is the mux the tracks register on: an *http.ServeMux that
+// records each pattern exactly as it is registered. The inventory test
+// compares that set with inventory.go, so a literal route shadowed by a
+// wildcard, a handler never inventoried, or a renamed route fails it.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func newRouteMux() *routeMux { return &routeMux{ServeMux: http.NewServeMux()} }
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h http.HandlerFunc) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.HandleFunc(pattern, h)
+}
+
 // Server routes each request to a handler or the web app.
 type Server struct {
 	cfg    config.Config
 	log    *slog.Logger
-	routes *http.ServeMux
+	routes *routeMux
 	static *compressCache
 	// front verifies identity (the session proxy's JWT, OIDC sign-in).
 	front *auth.Front
@@ -44,7 +66,7 @@ func New(cfg config.Config, log *slog.Logger, front *auth.Front) *Server {
 
 // NewWithApp makes the handler for an App made by the caller (main.go).
 func NewWithApp(cfg config.Config, log *slog.Logger, a *app.App, front *auth.Front) *Server {
-	s := &Server{cfg: cfg, log: log, routes: http.NewServeMux(), static: newCompressCache(), front: front, App: a}
+	s := &Server{cfg: cfg, log: log, routes: newRouteMux(), static: newCompressCache(), front: front, App: a}
 	go s.static.warm(cfg.WebDist)
 	s.register()
 	return s
@@ -103,36 +125,10 @@ func (s *Server) Served() []string {
 	return out
 }
 
-// Serves reports whether a handler answers method on a path the pattern
-// stands for (each {name} filled with a sample value).
+// Serves reports whether a handler is registered for exactly method and
+// pattern, as the inventory writes it.
 func (s *Server) Serves(method, pattern string) bool {
-	p := samplePath(pattern)
-	r, err := http.NewRequest(method, p, nil)
-	if err != nil {
-		return false
-	}
-	_, got := s.routes.Handler(r)
-	return got != ""
-}
-
-// samplePath fills a pattern's wildcards: {rest...} with a/b, {x} with x1.
-func samplePath(pattern string) string {
-	var b strings.Builder
-	for i := 0; i < len(pattern); i++ {
-		if pattern[i] != '{' {
-			b.WriteByte(pattern[i])
-			continue
-		}
-		j := strings.IndexByte(pattern[i:], '}')
-		name := pattern[i+1 : i+j]
-		if strings.HasSuffix(name, "...") {
-			b.WriteString("a/b")
-		} else {
-			b.WriteString(name + "1")
-		}
-		i += j
-	}
-	return b.String()
+	return slices.Contains(s.routes.patterns, method+" "+pattern)
 }
 
 // healthz answers as routes.ts does: {ok, gufi}.

@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Service resolves the folders instructions go into and the templates
@@ -191,7 +192,7 @@ func wrap(err error) error {
 //	GET  /api/agents-md?library=&folder=   what the Studio has put there
 //	POST /api/agents-md/apply              {library, folder, instructions, skills}
 //	POST /api/agents-md/remove             {library, folder, instructions, skills}
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	s := New(a)
 	Default = s
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {

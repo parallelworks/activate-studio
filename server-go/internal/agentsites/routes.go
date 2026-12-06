@@ -13,10 +13,11 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Register serves the nine /api/agent-sites routes.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, d *pwcode.Service) *Sites {
+func Register(mux route.Mux, a *app.App, p *platform.Platform, d *pwcode.Service) *Sites {
 	s := &Sites{P: p, Daemon: d, Owned: a.Providers.SessionsOf}
 	// Read when asked: the module that fills it may register later.
 	s.CloudWhere = func(ctx context.Context, site, key string) *cloudhome.Where {
@@ -56,7 +57,7 @@ func (s *Sites) viewerKey(r *http.Request) (string, bool, error) {
 }
 
 // Routes registers the routes on mux.
-func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
+func (s *Sites) Routes(mux route.Mux, a *app.App) {
 	h := func(fn func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, func(w http.ResponseWriter, r *http.Request) (any, error) {
 			key, auth, err := s.viewerKey(r)
