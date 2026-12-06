@@ -365,7 +365,7 @@ print(json.dumps([sorted(bad), len(cut)]))`)
 // own sqlite3, which carries the extension.
 const sqlite3Bin = path.join(config.GUFI_BIN, 'gufi_sqlite3')
 const hasVec = (() => {
-  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8' }).trim().length > 0 } catch { return false }
+  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8', timeout: 30_000 }).trim().length > 0 } catch { return false }
 })()
 // Unit vectors mostly along `axis`, leaning toward `toward` by `lean`.
 const vecHex = (axis, toward = axis, lean = 0) => {
@@ -390,7 +390,7 @@ const vecFolder = (folder, model, files) => {
     cid++
     sql.push(`INSERT INTO gchunks VALUES (${cid}, '1', '${fname}', ${cid}, 'text of ${fname}', 'h${cid}');`, `INSERT INTO gvec (cid, fp384) VALUES (${cid}, ${hex});`)
   }
-  execFileSync(sqlite3Bin, [path.join(d, 'db.db')], { input: sql.join('\n') })
+  execFileSync(sqlite3Bin, [path.join(d, 'db.db')], { input: sql.join('\n'), timeout: 120_000 })
 }
 
 test('a file\'s nearest files by meaning: the mean of its passages, across folders, one model, with their places', { skip: !hasVec ? 'needs GUFI\'s sqlite3 with sqlite-vec' : noMap }, async () => {

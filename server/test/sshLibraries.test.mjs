@@ -46,8 +46,8 @@ write(path.join(home, 'holder', 'sub', 'db.db'), '')
 fs.mkdirSync(path.join(home, 'idx'), { recursive: true })
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 const index = path.join(home, 'idx', 'proj')
 

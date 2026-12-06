@@ -42,7 +42,7 @@ function library(name, files, { text = {}, vectors = {} } = {}) {
   for (const f of files) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x') }
   const ix = path.join(dir, `${name}-ix`)
   fs.mkdirSync(ix)
-  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore' })
+  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore', timeout: 120_000 })
   const root = path.join(ix, name)
   const vec = Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, b.toString('hex')]))
   const script = execFileSync('python3', ['-c', `
@@ -73,7 +73,7 @@ for d, _, names in os.walk(root):
     db.commit()
 print('\\n'.join(out))
 `, root, JSON.stringify(text), JSON.stringify(vec)], { timeout: 60_000 }).toString()
-  if (script.trim()) execFileSync(path.join(realGufi, 'gufi_sqlite3'), [], { input: script })
+  if (script.trim()) execFileSync(path.join(realGufi, 'gufi_sqlite3'), [], { input: script, timeout: 120_000 })
   return root
 }
 

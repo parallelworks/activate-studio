@@ -48,8 +48,8 @@ const forcedLog = path.join(dir, 'forced.log')
 const odd = ['with space.md', "it's.md", 'café ☕.md', '-dash.md', '$(touch pwned).md']
 
 if (!skip) {
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')])
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')])
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')], { timeout: 30_000 })
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')], { timeout: 30_000 })
   fs.copyFileSync(path.join(dir, 'id.pub'), path.join(dir, 'authorized_keys'))
   fs.chmodSync(path.join(dir, 'authorized_keys'), 0o600)
   exe(path.join(dir, 'fake-gufi', 'gufi_query'), `#!/usr/bin/env python3
