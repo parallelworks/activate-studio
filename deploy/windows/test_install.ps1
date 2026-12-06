@@ -252,7 +252,14 @@ function Invoke-Script([string]$Script, [string]$Arguments, [string]$LogName, [h
     foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
   }
   $null = $p.Handle
-  if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; return -1 }
+  # Ten minutes: a virtual machine under TCG can take minutes to copy the app
+  # or replace it, where a desktop takes seconds.
+  if (-not $p.WaitForExit(600000)) {
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Note "$LogName did not finish in 10 minutes; stopped it. Its output:"
+    Indent ((LogOf $LogName) -split "`r?`n" | Where-Object { $_.Trim() })
+    return -1
+  }
   return $p.ExitCode
 }
 function LogOf([string]$LogName) {
@@ -835,7 +842,10 @@ if ($entry) {
   $p = Start-Process -FilePath 'cmd.exe' -ArgumentList "/d /c $($entry.QuietUninstallString)" -WorkingDirectory ([IO.Path]::GetTempPath()) -PassThru `
     -RedirectStandardOutput (Join-Path $Out 'uninstall.log') -RedirectStandardError (Join-Path $Out 'uninstall-err.log')
   $null = $p.Handle
-  $done = $p.WaitForExit(120000)
+  # Ten minutes, as install.ps1 gets above: removing the folder can be slow on
+  # a virtual machine under TCG.
+  $done = $p.WaitForExit(600000)
+  if (-not $done) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Note 'the quiet uninstall did not finish in 10 minutes; stopped it' }
   Check 'its quiet uninstall command finished' { $done -and $p.ExitCode -eq 0 }
   Indent ((LogOf 'uninstall') -split "`r?`n" | Where-Object { $_.Trim() })
 } else {

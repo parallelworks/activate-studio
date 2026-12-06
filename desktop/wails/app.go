@@ -203,7 +203,7 @@ func (a *App) onServerEvent(e ServerEvent) {
 		switch {
 		case moved != nil && moved.port == e.Port:
 			a.showStudio(moved.hash)
-		case e.Reason == "launch" || e.Reason == "retry":
+		case e.Reason == "launch" || e.Reason == "retry" || e.Reason == "startup-retry":
 			// The start page is showing; it sees "ready" and opens the
 			// Studio itself. Opening it from here too would load the page
 			// twice.

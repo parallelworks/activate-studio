@@ -8,6 +8,7 @@ package main
 // an indexer would, and exits with the status written to <data>/trigger.
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -45,8 +46,17 @@ func fakeServer() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(9)
 	}
+	// STUDIO_FAKE_ANSWER=no: bound but never ready, for the startup deadline
+	// and retry tests.
+	status := http.StatusOK
+	if os.Getenv("STUDIO_FAKE_ANSWER") == "no" {
+		status = http.StatusServiceUnavailable
+	}
 	go func() {
-		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"version":"fake"}`) }))
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"version":"fake"}`)
+		}))
 	}()
 	trigger := filepath.Join(data, "trigger")
 	for {
@@ -66,7 +76,11 @@ type harness struct {
 	events chan ServerEvent
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
+
+// newHarnessWith: newHarness, with tune (when not nil) run on the supervisor
+// before its loop starts, for a shortened startup deadline.
+func newHarnessWith(t *testing.T, tune func(*Supervisor)) *harness {
 	t.Helper()
 	data := t.TempDir()
 	script := filepath.Join(t.TempDir(), "studio-run.sh")
@@ -85,6 +99,9 @@ exec env STUDIO_FAKE_SERVER=1 STUDIO_DATA_DIR="$2" %q
 	}
 	h := &harness{t: t, data: data, events: make(chan ServerEvent, 64)}
 	h.sup = &Supervisor{RunScript: script, DataDir: data, Pause: 100 * time.Millisecond, Events: func(e ServerEvent) { h.events <- e }}
+	if tune != nil {
+		tune(h.sup)
+	}
 	go h.sup.Run()
 	t.Cleanup(h.sup.Stop)
 	return h
@@ -190,6 +207,88 @@ func TestOtherExitFailsUntilRetry(t *testing.T) {
 	h.sup.Retry()
 	if e := h.next("ready"); e.Reason != "retry" {
 		t.Errorf("reason %q after Try Again", e.Reason)
+	}
+}
+
+// A launch that does not answer is tried once more before the failure is
+// shown, on the same port, and the log names each attempt.
+func TestRetriesAStartupOnceThenFails(t *testing.T) {
+	t.Setenv("STUDIO_FAKE_ANSWER", "no")
+	h := newHarnessWith(t, func(s *Supervisor) { s.StartupDeadline = 300 * time.Millisecond })
+	first := h.next("starting")
+	if first.Reason != "launch" {
+		t.Errorf("first start reason %q, want launch", first.Reason)
+	}
+	second := h.next("starting")
+	if second.Reason != "startup-retry" {
+		t.Errorf("second start reason %q, want startup-retry", second.Reason)
+	}
+	if second.Port != first.Port {
+		t.Errorf("the retry used port %d, the first start %d", second.Port, first.Port)
+	}
+	f := h.next("failed")
+	if !strings.Contains(f.Message, "did not answer") {
+		t.Errorf("failed message %q", f.Message)
+	}
+	log, _ := os.ReadFile(filepath.Join(h.data, "logs", "studio.log"))
+	if strings.Count(string(log), "shell: starting the server") != 2 {
+		t.Errorf("the log does not name both attempts:\n%s", log)
+	}
+}
+
+func TestStartupDeadlineDefaultsToFiveMinutes(t *testing.T) {
+	if got := (&Supervisor{}).startupDeadline(); got != 5*time.Minute {
+		t.Errorf("default startup deadline %v, want 5m", got)
+	}
+	if got := (&Supervisor{StartupDeadline: 250 * time.Millisecond}).startupDeadline(); got != 250*time.Millisecond {
+		t.Errorf("shortened startup deadline %v", got)
+	}
+}
+
+// A server that binds at once but takes a while to answer its first request is
+// still starting, not gone: the request timeout must not abandon an answer
+// that is coming. A launch that took 73 s on a virtual machine was lost to
+// the first 2 s timeout.
+func TestWaitForServerWaitsForASlowFirstAnswer(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(2500 * time.Millisecond)
+			fmt.Fprint(w, `{"version":"slow"}`)
+		}))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := waitForServer(ctx, l.Addr().(*net.TCPAddr).Port, nil); err != nil {
+		t.Fatalf("a slow first answer was taken for a dead server: %v", err)
+	}
+}
+
+// The deadline ends a request in flight, rather than the request's own
+// timeout stretching the wait past it.
+func TestWaitForServerGivesUpAtTheDeadline(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	go func() {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := waitForServer(ctx, l.Addr().(*net.TCPAddr).Port, nil); err == nil {
+		t.Fatal("a server that never answers was reported ready")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("the deadline took %v to end the request, want about 200 ms", d)
 	}
 }
 

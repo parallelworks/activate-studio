@@ -52,6 +52,8 @@ Run `ACTIVATE Studio.exe` (or the Start menu entry `install.ps1` makes). The dat
 | System proxy | read from System Settings | not read: set `HTTPS_PROXY` in `studio.env` |
 | Updates, reopen after an update, rollback | yes | not yet (no Windows updater) |
 
+Starting the server has a budget rather than a deadline to beat. A virtual machine under TCG (the one this is tested in) has taken 95 s from the start of `studio-server.exe` to `/api/version` answering, where a desktop takes about a second; the first 90 s deadline killed launches that were still initializing. Each launch now gets five minutes, and if it does not answer it is started once more the same way, in the same Job Object, with a line for each attempt in `logs\studio.log`. A single health request waits 10 s instead of 2, so a first answer that a slow machine delays is not abandoned. The server stays on loopback: the window sets `HOST=127.0.0.1` for it after `studio.env` is applied and deliberately does not take `HOST` from the file, as on Linux and macOS, so no setting opens it to the network.
+
 ## Building it
 
 GUFI and tesseract are built on Windows, in Cygwin, with the packages listed in `build_gufi.sh` plus `tesseract-ocr`:

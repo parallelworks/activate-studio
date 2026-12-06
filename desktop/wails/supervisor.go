@@ -45,13 +45,25 @@ import (
 const (
 	exitRestart  = 75 // a setting changed; start again (deploy/mac/studio-run.sh)
 	exitRelaunch = 76 // an update replaced the app; start again and reload
+
+	// startupAttempts is how many launches one start gets: the first, then
+	// one more after it did not answer. A virtual machine under TCG has taken
+	// 95 s to start the server, where a desktop takes about a second, so a
+	// slow machine should not turn one lost start into a failed window.
+	startupAttempts = 2
+
+	// healthTimeout is one /api/version request's limit. A server that has
+	// bound its port may still be starting Node and the index behind it; the
+	// request is also canceled by the startup deadline, so a shorter timeout
+	// only abandons answers that were coming.
+	healthTimeout = 10 * time.Second
 )
 
 // ServerEvent is what the supervisor tells the window.
 type ServerEvent struct {
 	Kind    string // "starting", "ready", "failed"
 	Port    int
-	Reason  string // why it (re)started: "launch", "exit-75", "exit-76", "relaunch", "retry"
+	Reason  string // why it (re)started: "launch", "exit-75", "exit-76", "relaunch", "retry", "startup-retry"
 	Message string // for "failed": the end of the server's log
 }
 
@@ -70,6 +82,11 @@ type Supervisor struct {
 	KBRoot      string // the documents folder
 	Events      func(ServerEvent)
 	Pause       time.Duration // the wait before starting again after an update's stop (default 2 s; tests shorten it)
+	// StartupDeadline is how long a launch may take to answer /api/version
+	// before it is stopped and tried again (default 5 min; tests shorten it).
+	// A virtual machine under TCG has taken 95 s, where a desktop takes about
+	// a second.
+	StartupDeadline time.Duration
 
 	mu       sync.Mutex
 	child    *serverProcess
@@ -91,10 +108,11 @@ func (s *Supervisor) Run() {
 	s.retry = make(chan string, 1)
 	s.mu.Unlock()
 	reason := "launch"
+	attempts := 0 // launches since the server last answered
 	for {
 		s.recoverTree()
 		startedAt := time.Now()
-		code, err := s.runOnce(reason)
+		code, ready, err := s.runOnce(reason)
 		s.mu.Lock()
 		stopping := s.stopping
 		asked := s.restart
@@ -103,13 +121,27 @@ func (s *Supervisor) Run() {
 		if stopping {
 			return
 		}
+		if ready {
+			attempts = 0
+		} else {
+			attempts++
+		}
 		switch {
 		case asked != "":
 			reason = asked
+			attempts = 0
 		case err == nil && code == exitRestart:
 			reason = "exit-75"
+			attempts = 0
 		case err == nil && code == exitRelaunch:
 			reason = "exit-76"
+			attempts = 0
+		case !ready && attempts < startupAttempts:
+			// The launch did not answer. On a slow machine that can be the
+			// machine rather than the server, so try it once more the same
+			// way before showing the failure.
+			reason = "startup-retry"
+			continue
 		case s.RunScript != "" && err == nil && code != exitRestart && s.pendingUpdate():
 			// Just after an update (updates/pending.json, written by the
 			// server when it swaps the new payload in): as the run loop
@@ -263,14 +295,26 @@ func (s *Supervisor) emit(e ServerEvent) {
 
 func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", "studio.log") }
 
-// runOnce starts one server, reports it ready, and waits for it to exit.
-func (s *Supervisor) runOnce(reason string) (int, error) {
+// startupDeadline: five minutes, since a slow virtual machine has taken 95 s
+// to start the server where a desktop takes about a second, unless a test
+// shortened it.
+func (s *Supervisor) startupDeadline() time.Duration {
+	if s.StartupDeadline > 0 {
+		return s.StartupDeadline
+	}
+	return 5 * time.Minute
+}
+
+// runOnce starts one server, reports it ready, and waits for it to exit. ready
+// is false when the server did not answer before the deadline or exited
+// first; Run starts it once more in that case.
+func (s *Supervisor) runOnce(reason string) (code int, ready bool, err error) {
 	settings := readSettings(filepath.Join(s.DataDir, "studio.env"))
 	port := s.choosePort(settings)
 	s.emit(ServerEvent{Kind: "starting", Port: port, Reason: reason})
 
 	if err := os.MkdirAll(filepath.Join(s.DataDir, "logs"), 0o755); err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	if s.payload() {
 		// The run script keeps one previous log; here the shell does.
@@ -278,7 +322,7 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	}
 	log, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	defer log.Close()
 	fmt.Fprintf(log, "%s shell: starting the server on http://127.0.0.1:%d/ (%s)\n", time.Now().Format(time.RFC3339), port, reason)
@@ -288,7 +332,7 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	cmd.Stderr = log
 	child, err := startServerProcess(cmd)
 	if err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	s.mu.Lock()
 	s.child = child
@@ -299,7 +343,7 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	var waitErr error
 	go func() { waitErr = cmd.Wait(); child.exited() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.startupDeadline())
 	readyErr := waitForServer(ctx, port, child.done)
 	cancel()
 	if readyErr == nil {
@@ -317,16 +361,16 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	s.child = nil
 	s.mu.Unlock()
 
-	code := cmd.ProcessState.ExitCode()
+	code = cmd.ProcessState.ExitCode()
 	fmt.Fprintf(log, "%s shell: the server exited with status %d\n", time.Now().Format(time.RFC3339), code)
 	if readyErr != nil && code == 0 {
-		return -1, readyErr
+		return -1, false, readyErr
 	}
 	var exitErr *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exitErr) {
-		return code, waitErr
+		return code, readyErr == nil, waitErr
 	}
-	return code, nil
+	return code, readyErr == nil, nil
 }
 
 // command is the process that runs the server on port: the payload's run
@@ -571,12 +615,19 @@ func readSettings(file string) map[string]string {
 }
 
 // waitForServer polls GET /api/version until it answers 200, the server
-// exits, or the context ends.
+// exits, or the context ends. A request is bound to the context, so the
+// deadline ends the wait even while one is in flight, and healthTimeout gives
+// a first answer that a slow machine delays time to arrive instead of
+// abandoning it.
 func waitForServer(ctx context.Context, port int, exited <-chan struct{}) error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/api/version", port)
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: healthTimeout}
 	for {
-		if res, err := client.Get(url); err == nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		if res, err := client.Do(req); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
 				return nil
