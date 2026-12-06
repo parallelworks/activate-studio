@@ -3,6 +3,7 @@
 package search
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -208,7 +209,21 @@ func (f fakeInfo) Size() int64        { return 0 }
 func (f fakeInfo) Mode() os.FileMode  { return f.mode }
 func (f fakeInfo) ModTime() time.Time { return time.Time{} }
 func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
-func (f fakeInfo) Sys() any           { return &syscall.Stat_t{Uid: f.uid, Dev: f.dev} }
+
+// Sys gives the owner the checks read. It leaves Dev out, since that field is
+// int32 on darwin and uint64 on Linux; sameFS compares fakeInfo.dev instead.
+func (f fakeInfo) Sys() any { return &syscall.Stat_t{Uid: f.uid} }
+
+// sameFS tells the fake folders' devices apart, so a test can place a mount
+// point without root.
+func (f fakeFS) sameFS(a, b fs.FileInfo) (bool, error) {
+	fa, aok := a.(fakeInfo)
+	fb, bok := b.(fakeInfo)
+	if !aok || !bok {
+		return false, errors.New("a fake filesystem was asked about a real file")
+	}
+	return fa.dev == fb.dev, nil
+}
 
 func (f fakeFS) lookup(path string) (fs.FileInfo, error) {
 	p := filepath.Clean(path)
@@ -222,7 +237,7 @@ func (f fakeFS) lookup(path string) (fs.FileInfo, error) {
 // checks gives the path checks this filesystem. The walk stats only paths it
 // has already resolved, so stat and lstat read the same table.
 func (f fakeFS) checks() pathChecks {
-	c := pathChecks{sameFS: sameFS}
+	c := pathChecks{sameFS: f.sameFS}
 	c.stat = f.lookup
 	c.lstat = f.lookup
 	c.readlink = func(path string) (string, error) {
