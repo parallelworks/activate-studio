@@ -8,5 +8,5 @@ import "net/http"
 // Mux is the registration half of *http.ServeMux.
 type Mux interface {
 	Handle(pattern string, handler http.Handler)
-	HandleFunc(pattern string, handler http.HandlerFunc)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
