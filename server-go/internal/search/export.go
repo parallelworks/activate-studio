@@ -157,8 +157,8 @@ const stagingDir = ".studio-staging"
 // files (replacedDir), or whose replacedDir cannot be listed, is left for a
 // person: they may be its only copy. Only what is in stagingDir is ever
 // removed, and stagingDir must be a folder of its own, not a link. dir, and
-// every folder above it up to the mount point, must be one no other account
-// can write in (exportDirSafe); dir itself may be a link to such a folder.
+// every folder above it, must be one no other account can write in
+// (exportDirSafe); dir itself may be a link to such a folder.
 func makeStaging(dir string) (string, error) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", dir)
