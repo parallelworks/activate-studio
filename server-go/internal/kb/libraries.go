@@ -169,9 +169,16 @@ func fromDef(d libraryDef, pinned bool) Library {
 	}
 	if b := strings.TrimSpace(string(d.Bucket)); b != "" && b != "null" {
 		lib.Bucket = true
+		if BucketWritable != nil {
+			lib.Writable, lib.ReadOnlyWhy = BucketWritable(d.ID)
+		}
 	}
 	return lib
 }
+
+// BucketWritable says whether the Library may write in a bucket library
+// of this host, and why not (internal/libapi); nil, and none may be.
+var BucketWritable func(id string) (bool, string)
 
 // List is listLibraries without the viewer's own: the main library first,
 // then the pinned, then those added in Settings, each id once.
@@ -248,7 +255,7 @@ func RequireWritable(lib Library) error {
 	if lib.ReadOnlyWhy != "" {
 		return Error(403, "%s", lib.ReadOnlyWhy)
 	}
-	if !lib.Writable || lib.Site != "" || lib.Space || lib.Mine {
+	if !lib.Writable || lib.Site != "" || lib.Space || lib.Mine || lib.Bucket {
 		return Error(403, "%s is read only", lib.Label)
 	}
 	return nil
@@ -268,3 +275,24 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 // through SpaceFiles (a space, a folder shared with them, or one of their
 // own libraries on another system).
 func (l Library) AsViewer() bool { return l.Space || l.Mine }
+
+// WrittenThrough: the Library writes the library's files through a SpaceFS
+// as the viewer: AsViewer, or the viewer's own bucket library, written in
+// its bucket with their own sign-in (BucketFiles).
+func (l Library) WrittenThrough() bool { return l.AsViewer() || l.Bucket && l.Writable }
+
+// FilesOf is the SpaceFS a library's writes go through, nil when none.
+func FilesOf(l Library) SpaceFS {
+	if l.Bucket {
+		return BucketFiles
+	}
+	return SpaceFiles
+}
+
+// TextOf is the TextFS a library's text is edited through, nil when none.
+func TextOf(l Library) TextFS {
+	if l.Bucket {
+		return BucketText
+	}
+	return SpaceText
+}

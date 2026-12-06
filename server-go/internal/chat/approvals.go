@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
@@ -422,14 +424,18 @@ const attachContextCap = 6000
 
 // attachmentContext is attachments.ts's: each attached file's text for the
 // prompt, up to eight files.
-func (m *Module) attachmentContext(ids []string) string {
+func (m *Module) attachmentContext(r *http.Request, ids []string) string {
 	if len(ids) > 8 {
 		ids = ids[:8]
 	}
 	var blocks []string
 	for _, id := range ids {
-		rel, err := decodeAttachID(id)
+		lib, rel, err := decodeAttachID(id)
 		if err != nil {
+			continue
+		}
+		if lib != "" {
+			blocks = append(blocks, m.spaceAttachmentContext(r, id, lib, rel))
 			continue
 		}
 		fc, err := readFileContent(m, rel)
@@ -454,4 +460,27 @@ func (m *Module) attachmentContext(ids []string) string {
 
 func readFileContent(m *Module, rel string) (*kb.Obj, error) {
 	return kb.ReadFileContent(rel, m.A.Cfg.KBRoot, kb.RootsFrom(m.A.Cfg).ExtractCache())
+}
+
+// spaceAttachmentContext is an attachment in the person's space for the
+// prompt: where it is, and its text where it is text. Its library reads
+// anything else (read_kb_file, read_original).
+func (m *Module) spaceAttachmentContext(r *http.Request, id, lib, rel string) string {
+	l, err := spaceNamed(r, lib)
+	b := m.attachmentBytes(r, lib, rel, attachContextCap*4)
+	if err != nil || b == nil {
+		return "[Attachment not found: " + id + "]"
+	}
+	head := "[Attached file: " + filepath.Base(rel) + "; stored in " + l.Label + " at " + rel + "]"
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return head + "\n(Not text; use read_kb_file or read_original on that path in " + l.Label + " if needed.)"
+	}
+	text := string(b)
+	if jsTrim(text) == "" {
+		return head + "\n(Empty.)"
+	}
+	if jsval.Len(text) > attachContextCap {
+		text = jsval.Slice(text, attachContextCap) + "\n…(truncated; read_kb_file can fetch more)"
+	}
+	return head + "\n" + text
 }

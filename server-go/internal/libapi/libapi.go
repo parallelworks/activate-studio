@@ -66,6 +66,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
+	kb.BucketFiles, kb.BucketText = bucketFiles{s}, bucketFiles{s}
+	kb.BucketWritable = func(id string) (bool, string) {
+		if d := s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
+			return s.bucketWritable(*d)
+		}
+		return false, ""
+	}
 	kb.MainWriter = func(r *http.Request) (bool, string) { return mainlib.Request(a, r) }
 	kb.MainAdmin = func(r *http.Request) (bool, string) { return mainlib.AdminRequest(a, r) }
 	kb.MainAdder = func(r *http.Request) (bool, string) {
@@ -135,6 +142,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
 		mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
 		mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
+		mux.HandleFunc("GET /api/libraries/{id}/skip", h(s.skipGet))
+		mux.HandleFunc("PUT /api/libraries/{id}/skip", h(s.skipPut))
+		mux.HandleFunc("GET /api/libraries/{id}/log", h(s.libraryLog))
+		mux.HandleFunc("GET /api/libraries/{id}/support", h(s.librarySupport))
 		mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
 		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
 		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
@@ -143,6 +154,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
 		mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
 		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
+		mux.HandleFunc("GET /api/libraries/{id}/bucket/count", h(s.bucketCount))
 		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
 		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
 		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))

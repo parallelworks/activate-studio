@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -63,6 +66,9 @@ type WordsOptions struct {
 	// Skip: no words are read from a folder with one of these names in its
 	// path; the index's skip file. Nil is excludeDirs.
 	Skip map[string]bool
+	// SkipTypes: no words are read from a file of one of these types
+	// (skipfile.CleanTypes); it keeps its name in the index alone.
+	SkipTypes []string
 	// Previous is the live index a sync's tree at Index replaces: each
 	// folder's rows whose file and text are unchanged are kept from there.
 	Previous string
@@ -96,6 +102,11 @@ type WordsResult struct {
 	Documents map[string]*DocCount
 	// Kept counts the files whose rows were kept from Previous.
 	Kept int
+	// Missing counts the documents in scope the extract cache holds text
+	// for (the documents pass read them) that got no row here; Absent
+	// names the first extract.UnreadMax of them, with why (notIndexed).
+	Missing int
+	Absent  []extract.Unread
 }
 
 // DocCount is one document type's count.
@@ -128,6 +139,8 @@ type wordDir struct {
 	rel      string
 	files    []wordFile
 	nameOnly int
+	// listed: its source folder was listed.
+	listed bool
 }
 
 // WriteWords writes the words tables under opts.Index.
@@ -189,8 +202,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		}
 		wd := wordDir{db: dbfile, rel: rel}
 		src := filepath.Join(o.KBRoot, rel)
-		if st, err := os.Stat(src); err == nil && st.IsDir() && !excludedRel(rel, skip) {
-			wd.files, wd.nameOnly = listWordFiles(src, st, rel, cacheable, o, fileLevel, warn)
+		if st, err := os.Stat(src); err != nil {
+			warn(fmt.Sprintf("  cannot list %s: %s", src, pyErr(err)))
+		} else if st.IsDir() && !excludedRel(rel, skip) {
+			wd.files, wd.nameOnly, wd.listed = listWordFiles(src, st, rel, cacheable, o, fileLevel, warn)
 		}
 		dirs = append(dirs, wd)
 		return nil
@@ -204,6 +219,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	}
 	var mu sync.Mutex
 	done := 0
+	texted := map[string]bool{}
 	if o.Progress != nil {
 		o.Progress(0, len(dirs))
 	}
@@ -220,9 +236,12 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			n, kept, seen, err := writeDir(wd, o, sem)
+			n, kept, seen, names, err := writeDir(wd, o, sem)
 			mu.Lock()
 			defer mu.Unlock()
+			for _, name := range names {
+				texted[filepath.ToSlash(filepath.Join(wd.rel, name))] = true
+			}
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", wd.db, err)
 			}
@@ -247,7 +266,92 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
+	if firstErr == nil {
+		res.Missing, res.Absent = notIndexed(o, dirs, texted, cacheable, skip, fileLevel)
+	}
 	return res, firstErr
+}
+
+// notIndexed are the documents in scope that the extract cache holds text
+// for, so the documents pass read them, but that got no row: a folder
+// left out of the index, one that could not be listed, or an entry that
+// could not be read back. Each comes with why, so a pass that read a
+// document and indexed none of its text says so. Files left out on
+// purpose are not counted: those in a skipped folder, gone since, kept
+// online only, or (fileLevel) with narrower permissions than their folder.
+func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[string]bool, fileLevel bool) (int, []extract.Unread) {
+	if o.Cache == "" {
+		return 0, nil
+	}
+	byRel := make(map[string]*wordDir, len(dirs))
+	for i := range dirs {
+		byRel[filepath.ToSlash(dirs[i].rel)] = &dirs[i]
+	}
+	root := o.Cache
+	if o.Subdir != "" {
+		root = filepath.Join(o.Cache, o.Subdir)
+	}
+	online := !o.Download && dataless.Possible()
+	n := 0
+	var out []extract.Unread
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if o.NoRecurse && p != root {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name, ok := strings.CutSuffix(d.Name(), ".txt")
+		if !ok {
+			return nil
+		}
+		suffix := pySuffix(name)
+		if !cacheable[suffix] || extract.ImageSuffixes[suffix] || extract.TextSuffixes[suffix] || skipfile.TypeOf(name, o.SkipTypes) {
+			return nil
+		}
+		r, err := filepath.Rel(o.Cache, p)
+		if err != nil {
+			return nil
+		}
+		rel := strings.TrimSuffix(filepath.ToSlash(r), ".txt")
+		if texted[rel] {
+			return nil
+		}
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		if excludedRel(dir, skip) {
+			return nil
+		}
+		abs := filepath.Join(o.KBRoot, filepath.FromSlash(rel))
+		st, err := os.Stat(abs)
+		if err != nil || !st.Mode().IsRegular() || ownfile.At(abs) || online && dataless.Is(abs, st) {
+			return nil
+		}
+		var why string
+		switch wd := byRel[dir]; {
+		case wd == nil:
+			why = "its folder is not in the index"
+		case !wd.listed:
+			why = "its folder could not be listed"
+		case slices.ContainsFunc(wd.files, func(f wordFile) bool { return f.name == path.Base(rel) }):
+			why = "its text could not be read back"
+		case fileLevel:
+			return nil
+		default:
+			why = "its folder's listing did not name it"
+		}
+		n++
+		if len(out) < extract.UnreadMax {
+			out = append(out, extract.Unread{Path: rel, Reason: why})
+		}
+		return nil
+	})
+	return n, out
 }
 
 func excludedRel(rel string, skip map[string]bool) bool {
@@ -266,13 +370,11 @@ func excludedRel(rel string, skip map[string]bool) bool {
 // sorted by name, with their inodes (enrich.py's plan). With fileLevel, a
 // file that not everyone who can enter the folder may read is left out
 // and counted: its folder's db.db is readable by all of them.
-func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[string]bool, o WordsOptions, fileLevel bool, warn func(string)) ([]wordFile, int) {
+func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[string]bool, o WordsOptions, fileLevel bool, warn func(string)) ([]wordFile, int, bool) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			warn(fmt.Sprintf("  cannot list %s: %s", src, pyErr(err)))
-		}
-		return nil, 0
+		warn(fmt.Sprintf("  cannot list %s: %s", src, pyErr(err)))
+		return nil, 0, false
 	}
 	nameOnly := 0
 	// Online only files are left unread: reading one downloads it.
@@ -292,7 +394,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			}
 			continue
 		}
-		if !st.Mode().IsRegular() {
+		if !st.Mode().IsRegular() || skipfile.TypeOf(e.Name(), o.SkipTypes) {
 			continue
 		}
 		suffix := pySuffix(e.Name())
@@ -316,13 +418,13 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		}
 		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText})
 	}
-	return out, nameOnly
+	return out, nameOnly, true
 }
 
 // pyErr is the message Python's PermissionError prints.
 func pyErr(err error) string {
 	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if errors.As(err, &pe) && errors.Is(err, fs.ErrPermission) {
 		return fmt.Sprintf("[Errno 13] Permission denied: '%s'", pe.Path)
 	}
 	return err.Error()
@@ -333,7 +435,7 @@ type wordRow struct{ ino, name, text string }
 // wordsTable is the words fts5 table's definition.
 const wordsTable = "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"
 
-func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen map[string]*DocCount, err error) {
+func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen map[string]*DocCount, texted []string, err error) {
 	var clone *previousClone
 	if o.Previous != "" && len(wd.files) > 0 {
 		clone = o.ahead.take(wd.db)
@@ -367,56 +469,59 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 			continue
 		}
 		rows = append(rows, wordRow{fmt.Sprint(f.ino), f.name, text})
+		if document {
+			texted = append(texted, f.name)
+		}
 	}
 	if len(rows) > 0 && clone != nil {
 		if k, ok := keepWords(wd.db, clone, rows, o.KeepVectors); ok {
-			return len(rows), k, seen, nil
+			return len(rows), k, seen, texted, nil
 		}
 	}
 	db, err := sql.Open("sqlite", sqliteuri.File(wd.db, "_pragma=busy_timeout(60000)"))
 	if err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	// The index is rebuilt from the files at will: no waiting for the disk.
 	if _, err := db.Exec("PRAGMA synchronous=OFF"); err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	tx, err := db.Begin()
 	if err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec("DROP TABLE IF EXISTS words"); err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	// A folder rewritten in place (a change of depth) keeps its passages
 	// for search until the meaning phase writes them again.
 	if err := embed.ForgetAllPassages(tx); err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	if len(rows) == 0 {
 		if _, err := tx.Exec(WordsStub); err != nil {
-			return 0, 0, seen, err
+			return 0, 0, seen, nil, err
 		}
-		return 0, 0, seen, tx.Commit()
+		return 0, 0, seen, nil, tx.Commit()
 	}
 	if _, err := tx.Exec(wordsTable); err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	st, err := tx.Prepare("INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)")
 	if err != nil {
-		return 0, 0, seen, err
+		return 0, 0, seen, nil, err
 	}
 	for _, r := range rows {
 		if _, err := st.Exec(r.ino, r.name, r.text); err != nil {
 			st.Close()
-			return 0, 0, seen, err
+			return 0, 0, seen, nil, err
 		}
 	}
 	st.Close()
-	return len(rows), 0, seen, tx.Commit()
+	return len(rows), 0, seen, texted, tx.Commit()
 }
 
 // readWordText is f's text as its words row holds it; ok is false where

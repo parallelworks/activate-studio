@@ -448,8 +448,8 @@ export function createStudioAdapter(): ChatAdapter {
         fd.append('file', file, file.name)
         const res = await fetch('/api/chat/attachments', { method: 'POST', body: fd })
         if (!res.ok) {
-          // The Studio's reason when it gives one: on a shared Studio,
-          // attachments go into the main library, read only for most people.
+          // The Studio's reason when it gives one, such as a person with no
+          // My library on a Studio with sign-in, where theirs go.
           const text = await res.text()
           let why = ''
           try { why = (JSON.parse(text) as { error?: unknown }).error as string } catch { /* not JSON */ }

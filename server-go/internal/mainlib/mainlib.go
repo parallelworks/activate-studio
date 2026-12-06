@@ -44,9 +44,11 @@ const AddsOnly = "On a Studio with sign-in, you can add files and folders to the
 // does not administer the Studio.
 const Settings = "On a Studio with sign-in, the deployment's libraries are indexed as its administrators set them. Set the depth of a library of your own instead."
 
-// Attach is the refusal of a chat attachment: attachments are kept in the
-// main library, where everyone who signs in could read them.
-const Attach = "On a Studio with sign-in, chat attachments would go into the main library, where everyone who signs in can read them. Put the file in My library and ask about it there."
+// Attach is the refusal of a chat attachment from a person with no My
+// library on a Studio with sign-in: theirs go there, as them, and the main
+// library, which everyone who signs in reads, takes only its
+// administrators'.
+const Attach = "Attachments go into your My library, which you have not added yet. To add it, open Library, click the arrow beside + Add, then Add a library."
 
 // Index is the refusal of a change to the main library's index (build,
 // rebuild, delete, cancel, its snapshots) by a signed-in person who does
@@ -310,6 +312,20 @@ var Record func(at time.Time, account, action, path, to string)
 func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
+	}
+	Touch()
+}
+
+// Touched, when set, is told that files in a library may have changed:
+// the pages that show them read them again at once (internal/live)
+// rather than at their next look. Each change Changed records tells it,
+// as does a write to a person's own library.
+var Touched func()
+
+// Touch tells Touched.
+func Touch() {
+	if Touched != nil {
+		Touched()
 	}
 }
 

@@ -2,6 +2,38 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.226 (2026-12-05)
+
+### Writes answer before the re-index, and chat attachments go into My library (#1120)
+
+A delete, rename, move, copy or file from a web address in the main library now answers once the files have changed, and the re-index of what they touched runs after as a job that the panel below the tree follows. Before, a delete on a large main library waited for the re-index, the platform's session proxy gave up with an empty 503, and a second Delete said "not found". A delete of a file that is already gone now counts as done, and a 502, 503 or 504 from a proxy says "The Studio did not answer in time. The change may have been made." and reads the folder again. On a Studio with sign-in, a person's chat attachments go into their My library under `uploads/chat`, written as them and readable by them alone, so people who are not administrators can attach files. With no My library the refusal says how to add one.
+
+### Write in ACTIVATE bucket libraries as the person (#1121)
+
+A bucket library added from ACTIVATE was read only in the Library. New folder, New file, Upload files and Upload a folder, Edit and save, Rename, Move, Copy and Delete now work there, each run with the person's own ACTIVATE sign-in (the short-term credential from `pw buckets get-token`, never stored, with `pw buckets cp` and `pw buckets rm` as the fallback), never with the Studio's own account. A save checks for someone else's change, a delete of a folder or several items says how many objects it removes first, and the library's index takes each write at once. When the store or the platform refuses a write, the action says so in one line and the library turns read only with that reason until it is listed again in Settings. The assistant's write tools and save to library work in a bucket library the same way. Azure and Oracle buckets write through the pw CLI, which cannot make an empty folder, and New folder says so.
+
+### Library viewer: Reload, and the open file and its folder follow changes (#1122)
+
+A Reload button in the viewer's header reads the file again for every kind the viewer shows, and the previews' addresses carry a fresh version so a rewrite within the same second is not served from the browser's cache. The open file also follows changes made elsewhere, by the assistant's write tools, another person, a sync or on disk. The viewer checks the new `GET /api/kb/stat` every 10 seconds while the page shows, and the Studio's own writes to a library make it look at once over the live socket. A change under an edit shows one line above the editor and keeps the text typed. The folder that holds the open file follows its listing the same way.
+
+### Edit CSV and TSV files as tables, new tables, and Markdown task boxes (#1123)
+
+Where a person may edit the file, Edit on the Table tab of a CSV or TSV opens a table editor. Cells can be typed over or edited in place, a block pasted from a spreadsheet goes over the selection, rows and columns can be inserted, deleted and renamed, and undo, redo and Edit as text work as expected. Saving shares the text editor's path, with its version check and choices. Rows that were not changed keep their original text, quoting, delimiter, BOM and line endings, and new values are quoted only where they need it. A file over 10,000 rows, 256 columns or 300,000 values opens read only in the grid. New file offers Table (CSV), which takes the column names and opens in the table editor. On a Markdown file's Rendered tab, `- [ ]` and `- [x]` boxes can be ticked and are saved over the version shown. `.xlsx` stays read only.
+
+## v1.225 (2026-12-04)
+
+### A scoped chat stays inside the libraries chosen (#1117)
+
+A chat scoped to some libraries now holds every tool to them, enforced on the server for the Studio's own loop, later turns and pw code chats through /api/mcp. "All" or no library means the chosen libraries, a library outside the scope is not searched or read and the tool result says so in one line, and list_libraries lists only the chosen ones. Before, the model could pass "all" or name another library and search every library.
+
+### New libraries join every list when built, and read documents missing from the index are named (#1118)
+
+A library added with Index a folder, Connect or the setup step shows in the left Library list, the pickers, Settings and the chat scope as soon as its first build finishes, without a restart. After the text pass, any document that was read but whose text is not in the index is named in the index log with why, and the card says so in one line. Each phase's note is logged as it ends, and a file the account cannot open reads "no permission to open it".
+
+### Indexing time for Meaning on whole files (#1115)
+
+The index depth help, the rebuild prompt and the user guide no longer quote a fixed multiplier for Meaning on whole files, and recommend Meaning on all files for libraries with many long files.
+
 ## v1.224 (2026-12-04)
 
 ### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)

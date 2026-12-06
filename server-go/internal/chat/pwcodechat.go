@@ -981,7 +981,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
 		after = int64(n)
 	}
-	images, note := m.pwcodeAttachments(ctx, t.client, link.Session, attached, jsonv.Path(d, "history"))
+	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
 	text := scopeNote + carried + withAttachments(content, images, note) + told
 
 	// The turn runs on past the request, so its reply is recorded when the

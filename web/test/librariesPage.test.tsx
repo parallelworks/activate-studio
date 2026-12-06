@@ -111,6 +111,8 @@ function stubServer(s: Server) {
     s.calls.push({ method, url, body })
     const path = url.split('?')[0]
     if (s.fail?.[`${method} ${path}`]) return reply({ error: s.fail[`${method} ${path}`] }, 400)
+    const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
+    if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
       return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: s.libs.map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
@@ -933,6 +935,25 @@ describe('Settings, Indexing, Libraries', () => {
     expect(list.children[0].textContent).toBe('Reports/r00.docx: password protected')
     expect(list.children[1].textContent).toBe('Q3 plan.pdf: could not be downloaded from the provider')
     expect(row.textContent).toContain('And 3 more; the index log names them.')
+  })
+
+  it('says in one line when documents were read but their text is not in the index', async () => {
+    // A share read file by file, whose folders the index then left out:
+    // Ready, yet nothing it read would be found by its words.
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null, share: 'smbfs' }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 1, unreadFiles: [{ path: 'Budgets/q4.xlsx', reason: 'no permission to open it' }], notIndexed: 3 } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents were read, but their text is not in the index; the index log says why.')
+    expect(within(row).getByText('1 document could not be read')).toBeInTheDocument()
+  })
+
+  it('a library built here says what it leaves out, and opens its own log', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: ready }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(row.textContent).toContain('2 folder names, 1 file type, its own file types'))
+    expect(within(row).getByRole('button', { name: 'Change what Papers leaves out' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'View the log of Papers' })).toBeInTheDocument()
   })
 
   it('a built library rebuilds from its row', async () => {
