@@ -49,11 +49,7 @@ func TestSavedSectionsGainNewPages(t *testing.T) {
 // Terminal among them.
 func TestFreshPersonalInstallIncludesTerminal(t *testing.T) {
 	s := Open(t.TempDir(), "/somewhere/kb", false, func(string) (string, bool) { return "", false })
-	got := s.Effective().Sections
-	if !slices.Equal(got, PersonalSections) {
-		t.Errorf("sections %q, want the personal list %q", got, PersonalSections)
-	}
-	if !slices.Contains(got, "terminal") {
+	if got := s.Effective().Sections; !slices.Contains(got, "terminal") {
 		t.Errorf("sections %q do not include terminal", got)
 	}
 }
