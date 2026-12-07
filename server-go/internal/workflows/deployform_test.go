@@ -204,7 +204,8 @@ func runAppScript(t *testing.T, source string, values map[string]string) (work, 
 func TestDeployFormReachesTheLoginNodeServer(t *testing.T) {
 	needBash(t)
 	work, home := runAppScript(t, "github", nil)
-	stub(t, filepath.Join(work, "payload/app/bin/studio-server"), `env -0 > "$PWD/server.env"; exec sleep 30`+"\n")
+	// Written whole and then moved, since waitFile returns at the first bytes.
+	stub(t, filepath.Join(work, "payload/app/bin/studio-server"), `env -0 > "$PWD/server.env.part" && mv "$PWD/server.env.part" "$PWD/server.env"; exec sleep 30`+"\n")
 	bash(t, work, "bash run/run_app.sh", "HOME="+home)
 	pid, _ := strconv.Atoi(strings.TrimSpace(waitFile(t, filepath.Join(work, "serve.pid"))))
 	t.Cleanup(func() {
