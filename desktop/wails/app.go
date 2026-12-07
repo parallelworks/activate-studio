@@ -104,6 +104,7 @@ func NewApp(cfg Config) *App {
 	}
 	a.sup = &Supervisor{
 		RunScript:   cfg.RunScript,
+		Tree:        cfg.Tree,
 		Node:        cfg.Node,
 		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
 		GoServer:    cfg.GoServer,
