@@ -28,7 +28,7 @@
     "@novnc/novnc": "1.7.0",
     "@parallelworks/code": "0.6.0",
     "@parallelworks/problem": "^0.6.1",
-    "@parallelworks/ui": "0.151.1",
+    "@parallelworks/ui": "0.159.0",
     "@parallelworks/workflow-parser": "^0.8.0",
     "monaco-editor": "^0.57.0",
     "openapi-fetch": "^0.17.0",
