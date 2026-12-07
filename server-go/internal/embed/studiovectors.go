@@ -44,10 +44,11 @@ func EndpointHash(model, text string) string {
 // endpointPass embeds every folder's passages with the library's endpoint
 // model and writes them into its studio_vectors table. It runs after the
 // offline pass has written gchunks and gvec, and never in their place.
-// Errors are per folder: one that cannot be embedded is reported and its
-// previous vectors left alone, as the offline pass reports a folder whose
-// vector table could not be written. used collects the cache keys the pass
-// read or wrote, so a prune keeps them as it keeps the offline model's.
+// Errors are per folder: one that cannot be embedded is reported, and its
+// table is dropped so nothing stale is read against its passages, as the
+// offline pass drops a folder's vectors when it cannot write them. used
+// collects the cache keys the pass read or wrote, so a prune keeps them as
+// it keeps the offline model's.
 func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath string, used map[string]bool) (int, []string, error) {
 	cache, err := OpenCache(cachePath)
 	if err != nil {
@@ -99,7 +100,9 @@ type endpointPart struct {
 // endpointFolder writes one folder's vectors for o.EmbedModel. A folder
 // with no gchunks has no passages to embed (an older index, or one whose
 // meaning depth never reached here), and its table, if any, is stale. It
-// returns the cache keys of the passages it covered.
+// returns the cache keys of the passages it covered. A failure drops the
+// folder's table first: its rows were written for other text (or another
+// model), and the pass reports the failure so the next sync tries again.
 func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *sql.DB, file string) (int, []string, error) {
 	db, err := openDB(file, false)
 	if err != nil {
@@ -118,6 +121,7 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 	}
 	rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
 	if err != nil {
+		dropStudioVectors(db)
 		return 0, nil, err
 	}
 	var parts []endpointPart
@@ -126,6 +130,7 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		var text sql.NullString
 		if err := rows.Scan(&cid, &text); err != nil {
 			rows.Close()
+			dropStudioVectors(db)
 			return 0, nil, err
 		}
 		if text.String == "" {
@@ -135,6 +140,7 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		dropStudioVectors(db)
 		return 0, nil, err
 	}
 	if len(parts) == 0 {
@@ -144,11 +150,17 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 	for i, p := range parts {
 		hs[i] = p.h
 	}
+	// fail drops the folder's rows before reporting: none of them may be
+	// read against the passages this pass could not embed.
+	fail := func(err error) (int, []string, error) {
+		dropStudioVectors(db)
+		return 0, hs, err
+	}
 	blobs := make([][]byte, len(parts))
 	var missing []int
 	st, err := cache.Prepare("SELECT v FROM emb WHERE h = ?")
 	if err != nil {
-		return 0, hs, err
+		return fail(err)
 	}
 	for i, p := range parts {
 		var v []byte
@@ -167,7 +179,7 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		dims := 0
 		for lo := 0; lo < len(missing); lo += batch {
 			if err := ctx.Err(); err != nil {
-				return 0, hs, err
+				return fail(err)
 			}
 			hi := min(lo+batch, len(missing))
 			texts := make([]string, hi-lo)
@@ -176,32 +188,35 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 			}
 			res, err := client.EmbedTexts(ctx, texts)
 			if err != nil {
-				return 0, hs, err
+				return fail(err)
 			}
 			if res.Dims == 0 {
-				return 0, hs, fmt.Errorf("embed: %s answered no dimensions", o.EmbedModel)
+				return fail(fmt.Errorf("embed: %s answered no dimensions", o.EmbedModel))
 			}
 			if dims == 0 {
 				dims = res.Dims
 			} else if res.Dims != dims {
-				return 0, hs, fmt.Errorf("embed: %s answered %d dimensions, then %d", o.EmbedModel, dims, res.Dims)
+				return fail(fmt.Errorf("embed: %s answered %d dimensions, then %d", o.EmbedModel, dims, res.Dims))
 			}
 			insert := make([][2]any, hi-lo)
 			for j := lo; j < hi; j++ {
 				v := res.Vectors[j-lo]
 				if len(v) != dims*4 {
-					return 0, hs, fmt.Errorf("embed: %s answered %d bytes for %d dimensions", o.EmbedModel, len(v), dims)
+					return fail(fmt.Errorf("embed: %s answered %d bytes for %d dimensions", o.EmbedModel, len(v), dims))
 				}
 				blobs[missing[j]] = v
 				insert[j-lo] = [2]any{parts[missing[j]].h, v}
 			}
 			if err := insertRows(cache, insert); err != nil {
-				return 0, hs, err
+				return fail(err)
 			}
 		}
 	}
 	n, err := writeStudioVectors(db, o.EmbedModel, parts, blobs)
-	return n, hs, err
+	if err != nil {
+		return fail(err)
+	}
+	return n, hs, nil
 }
 
 // writeStudioVectors replaces a folder's rows in one transaction, so a
@@ -254,4 +269,55 @@ func writeStudioVectors(db *sql.DB, model string, parts []endpointPart, blobs []
 func dropStudioVectors(db *sql.DB) error {
 	_, err := db.Exec("DROP TABLE IF EXISTS studio_vectors")
 	return err
+}
+
+// clearStudioVectors drops each folder's endpoint vectors, for a library
+// whose setting no longer selects an endpoint model: the rows name a model
+// the walk is not configured for and only grow stale. A folder without the
+// table is not opened for writing, so a library that never used an endpoint
+// model leaves its indexes as they were.
+func clearStudioVectors(ctx context.Context, dbs []string) (int, []string) {
+	sem := make(chan struct{}, 4)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	cleared := 0
+	var errs []string
+	for _, f := range dbs {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(f string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			db, err := openDB(f, false)
+			if err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Sprintf("%s: %v", f, err))
+				mu.Unlock()
+				return
+			}
+			defer db.Close()
+			var one int
+			err = db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return
+			}
+			if err == nil {
+				err = dropStudioVectors(db)
+			}
+			if err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Sprintf("%s: %v", f, err))
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			cleared++
+			mu.Unlock()
+		}(f)
+	}
+	wg.Wait()
+	return cleared, errs
 }

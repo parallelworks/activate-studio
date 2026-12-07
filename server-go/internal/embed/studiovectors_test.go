@@ -1,11 +1,13 @@
 package embed
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -207,6 +209,116 @@ func TestEndpointPassDropsStaleVectors(t *testing.T) {
 	db.Close()
 	if _, errs, err := endpointPass(context.Background(), o, []string{old}, filepath.Join(t.TempDir(), "cache.db"), map[string]bool{}); err != nil || len(errs) != 0 {
 		t.Fatalf("a folder without the table: errs=%v err=%v", errs, err)
+	}
+}
+
+// A folder the endpoint model cannot be embedded into loses the vectors it
+// had: its gchunks were rewritten since, so the old rows name other text,
+// and the pass reports the folder as an error so the sync that asked for a
+// model change does not record it as applied.
+func TestEndpointPassDropsVectorsOnFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no such model", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	file := studioDB(t, t.TempDir(), "the first passage", "the second passage")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		studioVectorsTable,
+		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'old-model', 3, X'000000000000000000000000')",
+		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (2, 'old-model', 3, X'000000000000000000000000')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	o := PassOptions{EmbedModel: "new-model", Endpoint: srv.URL, Jobs: 1}
+	n, errs, err := endpointPass(context.Background(), o, []string{file}, filepath.Join(t.TempDir(), "cache.db"), map[string]bool{})
+	if err != nil || len(errs) != 1 || n != 0 {
+		t.Fatalf("n=%d errs=%v err=%v", n, errs, err)
+	}
+	db, err = sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var one int
+	if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&one) == nil {
+		t.Error("a folder whose endpoint pass failed kept its studio_vectors")
+	}
+	if err := db.QueryRow("SELECT count(*) FROM gchunks").Scan(&one); err != nil || one != 2 {
+		t.Errorf("gchunks = %d, %v, want the passages untouched", one, err)
+	}
+}
+
+// A folder whose db cannot be probed is reported, not passed over: its
+// vectors, if it has any, cannot be checked against its passages.
+func TestEndpointPassReportsAProbeError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "db.db")
+	if err := os.WriteFile(file, []byte("not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := PassOptions{EmbedModel: "m", Endpoint: "http://127.0.0.1:1", Jobs: 1}
+	n, errs, err := endpointPass(context.Background(), o, []string{file}, filepath.Join(t.TempDir(), "cache.db"), map[string]bool{})
+	if err != nil || len(errs) != 1 || n != 0 {
+		t.Fatalf("n=%d errs=%v err=%v", n, errs, err)
+	}
+	if !strings.Contains(errs[0], file) {
+		t.Errorf("errs = %v, want the folder named", errs)
+	}
+}
+
+// Clearing drops each folder's table and nothing else, and a folder that
+// never had one is not written to: a library that never selected an
+// endpoint model keeps its indexes as they were.
+func TestClearStudioVectors(t *testing.T) {
+	with := studioDB(t, t.TempDir(), "the first passage")
+	db, err := sql.Open("sqlite", with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		studioVectorsTable,
+		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'm', 3, X'000000000000000000000000')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	plain := studioDB(t, t.TempDir(), "another passage")
+	before, err := os.ReadFile(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, errs := clearStudioVectors(context.Background(), []string{with, plain})
+	if len(errs) != 0 || cleared != 1 {
+		t.Fatalf("cleared=%d errs=%v", cleared, errs)
+	}
+	for _, file := range []string{with, plain} {
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var one int
+		if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&one) == nil {
+			t.Errorf("%s kept studio_vectors", file)
+		}
+		if err := db.QueryRow("SELECT count(*) FROM gchunks").Scan(&one); err != nil || one != 1 {
+			t.Errorf("%s: gchunks = %d, %v, want the passage untouched", file, one, err)
+		}
+		db.Close()
+	}
+	after, err := os.ReadFile(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("clearing wrote to a folder that never had endpoint vectors")
 	}
 }
 

@@ -42,8 +42,13 @@ index was built with, so the sync applies it where no file changed. The
 folder's table holds only the selected model's rows; a change from one
 model to another replaces them, since the table is keyed by passage and
 the passages are numbered afresh on every write. Clearing the setting
-stops new embedding, but the rows stay, and are still searched while the
-model remains in `STUDIO_EMBED_MODELS`.
+stops the endpoint pass, and the next one drops each folder's table: its
+rows name passages the folder has since numbered afresh, so keeping them
+would attach one model's vectors to another's text. A folder the model
+cannot be embedded into (an endpoint error, or vectors of the wrong size)
+loses its table the same way, and the pass exits non-zero, so the sync
+that asked for the change does not record it and the next sync tries
+again.
 
 The endpoint is deployment-wide:
 

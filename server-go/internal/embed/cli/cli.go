@@ -126,6 +126,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	if res.EndpointErrors > 0 {
+		// The library's endpoint vectors could not be written for some
+		// folders (or their old ones could not be dropped). The folders'
+		// tables are gone, and the non-zero status keeps the sync that
+		// asked for a model change from recording it as applied, so the
+		// next sync tries again.
+		return 1
+	}
 	return 0
 }
 

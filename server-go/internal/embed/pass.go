@@ -144,6 +144,13 @@ type PassResult struct {
 	Tables  int    `json:"-"`
 	// Updated counts the folders updated in place.
 	Updated int `json:"-"`
+	// EndpointErrors counts the folders the library's endpoint model could
+	// not be written for (or, on the offline model, whose old endpoint
+	// vectors could not be dropped). The pass reports them and exits
+	// non-zero, so the sync that asked for a model change is not recorded
+	// as applied and the next one tries again; the folders' rows are
+	// dropped first, so none are read meanwhile.
+	EndpointErrors int `json:"endpointErrors,omitempty"`
 }
 
 func prefixOK(name string, suffixes []string) bool {
@@ -1083,7 +1090,11 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 
 	// The library's endpoint model, beside the offline model: its vectors
 	// go into each folder's studio_vectors, which the walk reads per
-	// configured model. A folder it cannot embed keeps the vectors it had.
+	// configured model. A folder it cannot embed loses the vectors it had,
+	// so nothing stale is read, and the pass fails so the next sync tries
+	// again. On the offline model, a folder that still has endpoint vectors
+	// (the setting was cleared) loses them.
+	endpointErrors := 0
 	if o.EmbedModel != "" {
 		prog.start("endpoint", len(dbs))
 		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, used)
@@ -1093,11 +1104,27 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		if perr != nil {
 			addErr(perr.Error())
 		}
+		endpointErrors = len(perrs)
+		if perr != nil {
+			endpointErrors++
+		}
 		if err := ctx.Err(); err != nil {
 			return PassResult{}, err
 		}
 		fmt.Fprintf(o.Out, "endpoint: %d passages with %s\n", n, o.EmbedModel)
 		prog.add(len(dbs))
+	} else {
+		dropped, cerrs := clearStudioVectors(ctx, dbs)
+		for _, e := range cerrs {
+			addErr(e)
+		}
+		endpointErrors = len(cerrs)
+		if err := ctx.Err(); err != nil {
+			return PassResult{}, err
+		}
+		if dropped > 0 {
+			fmt.Fprintf(o.Out, "endpoint: cleared %d folders\n", dropped)
+		}
 	}
 
 	if o.Prune && o.Cache != "" && o.Subdir == "" && !o.NoRecurse {
@@ -1123,7 +1150,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	if o.PreviousVectors {
 		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
 	}
-	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated}
+	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated, EndpointErrors: endpointErrors}
 	if len(errs) > 0 {
 		res.First = headRunes(errs[0], 300)
 	}
