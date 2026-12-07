@@ -275,9 +275,24 @@ func TesseractAvailable() bool {
 	return tessFound
 }
 
-// DepthRecordOf is the record for settings an index was built with now.
+// EmbedModelServed reports whether the deployment can embed with model: it
+// is one of STUDIO_EMBED_MODELS and an endpoint is configured. A library
+// set to a model the deployment no longer serves has no vectors for it, so
+// the depth record must not claim it: once it is served again the record
+// differs from the settings and the sync re-embeds.
+func EmbedModelServed(model string) bool {
+	return model != "" && os.Getenv("STUDIO_EMBED_ENDPOINT") != "" && EndpointModelListed(model)
+}
+
+// DepthRecordOf is the record for settings an index was built with now. A
+// model the deployment does not serve is left out: the pass cannot write
+// its vectors, so the index is not at it.
 func DepthRecordOf(s Settings) DepthRecord {
-	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: s.EmbedModel}
+	model := s.EmbedModel
+	if model != "" && !EmbedModelServed(model) {
+		model = ""
+	}
+	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model}
 }
 
 // ReadDepthRecord reads a record; nil when there is none. A record from

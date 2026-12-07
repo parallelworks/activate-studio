@@ -27,9 +27,20 @@ export interface DepthRecord { depth: IndexDepth; ocr: boolean; meaningSpeed: Me
  *  (the depth went down, which search follows with nothing re-indexed). */
 export interface DepthChange { text: boolean; meaning: boolean; label: string }
 
+/** Whether the deployment can embed with model: it is one of
+ *  STUDIO_EMBED_MODELS and an endpoint is configured. A library set to a
+ *  model the deployment no longer serves has no vectors for it, so the
+ *  record must not claim it: once it is served again the record differs
+ *  from the settings and the sync re-embeds. */
+export function embedModelServed(model: string): boolean {
+  if (!model || !process.env.STUDIO_EMBED_ENDPOINT) return false
+  return (process.env.STUDIO_EMBED_MODELS ?? '').split(',').map((m) => m.trim()).includes(model)
+}
+
 /** The record for settings an index was built with now. */
 export function depthRecordOf(s: IndexSettings): DepthRecord {
-  return { depth: s.depth, ocr: s.ocr && tesseractAvailable(), meaningSpeed: s.meaningSpeed, embedModel: s.embedModel ?? '' }
+  const model = s.embedModel ?? ''
+  return { depth: s.depth, ocr: s.ocr && tesseractAvailable(), meaningSpeed: s.meaningSpeed, embedModel: embedModelServed(model) ? model : '' }
 }
 
 export function readDepthRecord(file: string): DepthRecord | null {

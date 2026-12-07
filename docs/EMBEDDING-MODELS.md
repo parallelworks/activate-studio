@@ -48,7 +48,10 @@ would attach one model's vectors to another's text. A folder the model
 cannot be embedded into (an endpoint error, or vectors of the wrong size)
 loses its table the same way, and the pass exits non-zero, so the sync
 that asked for the change does not record it and the next sync tries
-again.
+again. A model the deployment stops serving (taken out of
+`STUDIO_EMBED_MODELS`, or with no endpoint configured) is left out of the
+depth record: the pass drops the tables it wrote, and when the model is
+served again the record differs from the settings, so the sync re-embeds.
 
 The endpoint is deployment-wide:
 

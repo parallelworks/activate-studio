@@ -65,3 +65,25 @@ func TestCheckEmbedModel(t *testing.T) {
 		t.Errorf("CheckEmbedModel(MINILM) = %q, %v", got, err)
 	}
 }
+
+// A model the deployment no longer serves is left out of the record: the
+// pass cannot write its vectors, so the index is not at it, and the record
+// must not claim it or restoring the model would not re-embed.
+func TestDepthRecordOfLeavesOutAnUnservedModel(t *testing.T) {
+	s := Defaults()
+	s.EmbedModel = "BAAI/bge-small-en-v1.5"
+	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5")
+	t.Setenv("STUDIO_EMBED_ENDPOINT", "http://127.0.0.1:8000/v1")
+	if got := DepthRecordOf(s).EmbedModel; got != s.EmbedModel {
+		t.Errorf("a served model: record %q, want %q", got, s.EmbedModel)
+	}
+	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-base-en-v1.5")
+	if got := DepthRecordOf(s).EmbedModel; got != "" {
+		t.Errorf("an unlisted model: record %q, want none", got)
+	}
+	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5")
+	t.Setenv("STUDIO_EMBED_ENDPOINT", "")
+	if got := DepthRecordOf(s).EmbedModel; got != "" {
+		t.Errorf("no endpoint: record %q, want none", got)
+	}
+}

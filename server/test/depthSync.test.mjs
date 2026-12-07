@@ -200,6 +200,7 @@ test('a change of the endpoint model runs the meaning phase over the whole folde
   // asks for a sync soon, and that sync re-embeds over the whole folder,
   // which writes the model's vectors.
   process.env.STUDIO_EMBED_MODELS = 'test-endpoint-model'
+  process.env.STUDIO_EMBED_ENDPOINT = 'http://127.0.0.1:1/v1'
   try {
     assert.equal((await j('PUT', '/api/index/settings', { embedModel: 'test-endpoint-model' })).status, 200)
     fs.writeFileSync(CALLS, '')
@@ -214,6 +215,7 @@ test('a change of the endpoint model runs the meaning phase over the whole folde
     assert.equal(record().embedModel, 'test-endpoint-model')
   } finally {
     delete process.env.STUDIO_EMBED_MODELS
+    delete process.env.STUDIO_EMBED_ENDPOINT
   }
 })
 

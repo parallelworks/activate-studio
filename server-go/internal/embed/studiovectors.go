@@ -117,6 +117,9 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		// reached here. Its table, if any, names passages that are gone.
 		return 0, nil, dropStudioVectors(db)
 	case err != nil:
+		// The probe failed; the drop may fail too, and then the error
+		// that matters is the probe's.
+		dropStudioVectors(db)
 		return 0, nil, err
 	}
 	rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
@@ -274,8 +277,8 @@ func dropStudioVectors(db *sql.DB) error {
 // clearStudioVectors drops each folder's endpoint vectors, for a library
 // whose setting no longer selects an endpoint model: the rows name a model
 // the walk is not configured for and only grow stale. A folder without the
-// table is not opened for writing, so a library that never used an endpoint
-// model leaves its indexes as they were.
+// table is not written to, so a library that never used an endpoint model
+// leaves its indexes as they were.
 func clearStudioVectors(ctx context.Context, dbs []string) (int, []string) {
 	sem := make(chan struct{}, 4)
 	var mu sync.Mutex
