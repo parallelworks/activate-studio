@@ -399,6 +399,12 @@ A session on another machine has the Studio's search tools once its pw code has 
 - **When a session there cannot reach the Studio:** pw code there says why. The machine may be unable to resolve the address you open the Studio at (DNS), its connection may be refused or time out (a firewall, or a proxy the machine needs), or the machine may not complete TLS with the Studio's host (curl there does not trust its certificate, its curl or OpenSSL is too old, or the host asks for a client certificate), which `openssl s_client -connect` with that host and port shows. The message ends with curl's own error and exit code and the curl used, and pw code's log has the same line. The machine must reach that address over HTTPS, as your browser does.
 - The tools that only read run without asking on that machine in turns you type; a turn sent from a chat or PW Code on the web asks, and in read-only or plan mode does not run them. **Remove** takes out the entry and these rules and leaves the rest. A project with its own `.mcp.json` needs the Studio added there too.
 
+## Terminal
+
+Terminal opens a shell in the Studio. Pick a target and press **Open**: **This computer**, a host over ssh (from your libraries, `~/.ssh/config`, or a `user@host` you type), or a cluster over `pw ssh`. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Leaving the page, or **Close**, ends the shell.
+
+With sign-in on, **This computer** is not offered: that shell would run as the Studio's own account, which no person may borrow. Use a host or a cluster instead. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
+
 # More
 
 ## Getting around
