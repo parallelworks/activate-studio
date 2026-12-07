@@ -18,8 +18,9 @@ import (
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
-// Studio's own tables in each db.db (words, gchunks, gvec, gvecmodel) to
-// GUFI's common external database schema: the shards beside each db.db, a
+// Studio's own tables in each db.db (words, gchunks, gvec, gvecmodel, the
+// endpoint models' studio_vectors) to GUFI's common external database
+// schema: the shards beside each db.db, a
 // spread tree and an artifact in a folder of the library's own, and a
 // record. Only what the index holds is read: no file is opened. The Studio's
 // tables are dropped only once gufi_query there has read what was written,
@@ -150,10 +151,10 @@ func LeftNote(n int) string {
 }
 
 // studioTables are the Studio's own text and vector tables in a db.db.
-var studioTables = map[string]bool{"words": true, "gchunks": true, "gvec": true, "gvecmodel": true}
+var studioTables = map[string]bool{"words": true, "gchunks": true, "gvec": true, "gvecmodel": true, "studio_vectors": true}
 
 // StudioTables are the Studio's own text and vector tables in a db.db
-// (words, gchunks, gvec, gvecmodel), as a set.
+// (words, gchunks, gvec, gvecmodel, studio_vectors), as a set.
 func StudioTables(dbFile string) (map[string]bool, error) { return ownTables(dbFile) }
 
 // ownTables is a db.db's Studio tables.
@@ -306,7 +307,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	// moved; but not in a folder with text the export could not put.
 	drop := []string{"words"}
 	if moveVecs {
-		drop = append(drop, "gvec", "gvecmodel", "gchunks")
+		drop = append(drop, "gvec", "gvecmodel", "gchunks", "studio_vectors")
 	}
 	rep.Left, rep.Kept = ex.Left, ex.Kept
 	dirs := make([]string, len(owns))

@@ -5,7 +5,7 @@
 //	studio-server embed --index DIR [--model GGUF] [--onnx DIR] [--backend auto|onnx|lembed]
 //	  [--max-tokens 128|256] [--gufi-sqlite3 PATH] [--subdir REL] [--no-recurse] [--jobs N]
 //	  [--cache FILE] [--prune] [--max-chunks N] [--documents-only] [--progress] [--report FILE]
-//	  [--wait-for-go]
+//	  [--embed-model NAME] [--embed-endpoint URL] [--embed-models LIST] [--wait-for-go]
 //
 // is indexer/embed.py, with its arguments, output lines and exit codes
 // (--wait-for-go is the Studio's own: load, then wait for a line "go" on
@@ -61,6 +61,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.IntVar(&o.MaxChunks, "max-chunks", embed.MaxChunks, "passages embedded per file, from its start")
 	fs.BoolVar(&o.DocumentsOnly, "documents-only", false, "embed documents and images only")
 	fs.BoolVar(&o.PreviousVectors, "previous-vectors", false, "update the vector tables a sync's folders kept from the previous index in place where they match")
+	fs.StringVar(&o.EmbedModel, "embed-model", "", "endpoint embedding model the library selects (index.Settings.EmbedModel)")
+	fs.StringVar(&o.Endpoint, "embed-endpoint", os.Getenv("STUDIO_EMBED_ENDPOINT"), "OpenAI-compatible embeddings API root (STUDIO_EMBED_ENDPOINT)")
+	fs.StringVar(&o.EndpointKey, "embed-api-key", os.Getenv("STUDIO_EMBED_API_KEY"), "bearer token for the embeddings endpoint (STUDIO_EMBED_API_KEY)")
+	fs.IntVar(&o.EndpointBatch, "embed-batch", 0, "passages per embeddings request (default 32)")
+	models := fs.String("embed-models", os.Getenv("STUDIO_EMBED_MODELS"), "comma-separated models the search embeds queries with (STUDIO_EMBED_MODELS)")
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "write what was embedded to this JSON file")
 	wait := fs.Bool("wait-for-go", false, "load, then wait for a line \"go\" on stdin before reading the index")
@@ -81,6 +86,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "embed: --max-tokens must be 128 or 256")
 		return 2
 	}
+	// The library's endpoint model must be one the deployment's search
+	// embeds queries with, or its vectors would never be matched; the pass
+	// reports the mismatch (the offline pass still runs) rather than write
+	// vectors nothing searches.
+	o.EndpointModels = splitModels(*models)
 	o.Scratch = os.Getenv("STUDIO_TMP")
 	var mu sync.Mutex
 	out := &lockedWriter{w: stdout, mu: &mu}
@@ -190,6 +200,17 @@ func QueryMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		send(map[string]any{"id": req.ID, "vectors": vecs})
 	}
 	return 0
+}
+
+// splitModels is a comma-separated model list, trimmed, without empties.
+func splitModels(models string) []string {
+	out := []string{}
+	for _, m := range strings.Split(models, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func trimSpace(b []byte) []byte {

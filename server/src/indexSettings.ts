@@ -273,6 +273,11 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
       if (name === '' || name.toLowerCase() === 'minilm') delete next.embedModel
       else {
         if (name.length > 200 || /[\x00-\x1f\x7f]/.test(name)) throw new KbError(400, 'embedModel: a model name, without control characters')
+        // The search embeds its queries with the deployment's endpoint
+        // models (STUDIO_EMBED_MODELS); a model not among them would be
+        // embedded at index time and never matched, so it is refused.
+        const models = String(process.env.STUDIO_EMBED_MODELS ?? '').split(',').map((m) => m.trim()).filter(Boolean)
+        if (!models.includes(name)) throw new KbError(400, `embedModel: "${name}" is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)`)
         next.embedModel = name
       }
     }

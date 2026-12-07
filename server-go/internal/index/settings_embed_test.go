@@ -3,6 +3,7 @@ package index
 import "testing"
 
 func TestEmbedModelSetting(t *testing.T) {
+	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5, x")
 	s := NewSettingsStore(t.TempDir())
 	if got := s.Get("kb").EmbedModel; got != "" {
 		t.Fatalf("default embedModel = %q, want the offline MiniLM", got)
@@ -13,7 +14,13 @@ func TestEmbedModelSetting(t *testing.T) {
 	if got := s.Get("kb").EmbedModel; got != "BAAI/bge-small-en-v1.5" {
 		t.Errorf("embedModel = %q", got)
 	}
-	// Naming the offline model explicitly clears the setting.
+	// A model the deployment's search does not embed queries with would be
+	// written and never matched, so it is refused.
+	if _, err := s.Save("kb", map[string]any{"embedModel": "BAAI/bge-base-en-v1.5"}); err == nil {
+		t.Error("a model not in STUDIO_EMBED_MODELS was saved")
+	}
+	// Naming the offline model explicitly clears the setting, whatever the
+	// deployment lists.
 	if _, err := s.Save("kb", map[string]any{"embedModel": "minilm"}); err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +35,19 @@ func TestEmbedModelSetting(t *testing.T) {
 	}
 	if got := s.Get("kb").EmbedModel; got != "" {
 		t.Errorf("embedModel = %q after null, want empty", got)
+	}
+}
+
+// With no endpoint model configured, the offline MiniLM is the only
+// choice: any endpoint name is refused.
+func TestEmbedModelNeedsADeploymentModel(t *testing.T) {
+	t.Setenv("STUDIO_EMBED_MODELS", "")
+	s := NewSettingsStore(t.TempDir())
+	if _, err := s.Save("kb", map[string]any{"embedModel": "BAAI/bge-small-en-v1.5"}); err == nil {
+		t.Error("an endpoint model was saved with none configured")
+	}
+	if _, err := s.Save("kb", map[string]any{"embedModel": "minilm"}); err != nil {
+		t.Errorf("the offline model was refused: %v", err)
 	}
 }
 

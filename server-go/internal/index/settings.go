@@ -118,7 +118,9 @@ func IsMiniLM(v string) bool {
 
 // CheckEmbedModel is what a client may save as a library's embedModel: ""
 // or "minilm" for the offline model, else a model name the embedding
-// endpoint serves (1 to 200 printable characters).
+// endpoint serves (1 to 200 printable characters). It checks the name's
+// shape alone; SettingsStore.Save also requires it to be one the
+// deployment's search embeds queries with.
 func CheckEmbedModel(v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if IsMiniLM(v) {
@@ -133,6 +135,24 @@ func CheckEmbedModel(v string) (string, error) {
 		}
 	}
 	return v, nil
+}
+
+// EndpointModels are the deployment's endpoint embedding models
+// (STUDIO_EMBED_MODELS, comma-separated): the models a search embeds its
+// queries with, and so the only ones a library may select.
+func EndpointModels() []string {
+	var out []string
+	for _, m := range strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// EndpointModelListed reports whether name is one of EndpointModels.
+func EndpointModelListed(name string) bool {
+	return slices.Contains(EndpointModels(), name)
 }
 
 // SettingsStore is indexing.json.
@@ -466,6 +486,9 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 			if name == "" {
 				del("embedModel")
 			} else {
+				if !EndpointModelListed(name) {
+					return Settings{}, apierr.New(400, "embedModel: %q is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)", name)
+				}
 				set("embedModel", name)
 			}
 		}

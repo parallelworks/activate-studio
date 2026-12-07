@@ -1,0 +1,231 @@
+package embed
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// endpointServer answers each input with a vector of three dimensions, a
+// different direction per input and not unit length: the client must
+// normalize, as it does for extdb's whole-chunk vectors.
+func endpointServer(t *testing.T, calls *int32) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(calls, 1)
+		var req struct {
+			Model string   `json:"model"`
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		var data []map[string]any
+		for i := range req.Input {
+			data = append(data, map[string]any{"index": i, "embedding": []float64{float64(i + 1), 1, 0}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+}
+
+func studioDB(t *testing.T, dir string, chunks ...string) string {
+	t.Helper()
+	file := filepath.Join(dir, "db.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(gchunksTable); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range chunks {
+		if _, err := db.Exec("INSERT INTO gchunks (cid, tinode, fname, seq, ctext, h) VALUES (?, '1', 'a.txt', ?, ?, ?)",
+			i+1, i, c, "h"+string(rune('0'+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return file
+}
+
+// The pass writes a folder's passages with the library's endpoint model,
+// into studio_vectors, named by the model at its own dimensions; a second
+// pass reads the same vectors from the cache and calls the endpoint not at
+// all.
+func TestEndpointPassWritesStudioVectors(t *testing.T) {
+	var calls int32
+	srv := endpointServer(t, &calls)
+	defer srv.Close()
+	file := studioDB(t, t.TempDir(), "the first passage", "the second passage")
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	o := PassOptions{EmbedModel: "BAAI/bge-small-en-v1.5", Endpoint: srv.URL, Jobs: 2, EndpointBatch: 2}
+	n, errs, err := endpointPass(context.Background(), o, []string{file}, cache, map[string]bool{})
+	if err != nil || len(errs) != 0 || n != 2 {
+		t.Fatalf("n=%d errs=%v err=%v", n, errs, err)
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var cols []string
+	rows, err := db.Query("SELECT name FROM pragma_table_info('studio_vectors')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var c string
+		rows.Scan(&c)
+		cols = append(cols, c)
+	}
+	rows.Close()
+	if strings.Join(cols, ",") != "cid,model,dims,v" {
+		t.Errorf("studio_vectors columns = %v", cols)
+	}
+	type row struct {
+		cid  int64
+		mdl  string
+		dims int
+		size int
+	}
+	got, err := db.Query("SELECT cid, model, dims, length(v) FROM studio_vectors ORDER BY cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Close()
+	var list []row
+	for got.Next() {
+		var r row
+		if err := got.Scan(&r.cid, &r.mdl, &r.dims, &r.size); err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, r)
+	}
+	if len(list) != 2 || list[0].cid != 1 || list[1].cid != 2 {
+		t.Fatalf("rows = %+v", list)
+	}
+	for _, r := range list {
+		if r.mdl != "BAAI/bge-small-en-v1.5" || r.dims != 3 || r.size != 12 {
+			t.Errorf("row = %+v, want the model, 3 dimensions, 12 bytes", r)
+		}
+	}
+	// The second pass finds every vector in the cache.
+	atomic.StoreInt32(&calls, 0)
+	if n, errs, err := endpointPass(context.Background(), o, []string{file}, cache, map[string]bool{}); err != nil || len(errs) != 0 || n != 2 {
+		t.Fatalf("second pass: n=%d errs=%v err=%v", n, errs, err)
+	}
+	if c := atomic.LoadInt32(&calls); c != 0 {
+		t.Errorf("the second pass called the endpoint %d times, want the cache", c)
+	}
+}
+
+// A folder whose passages are gone keeps no endpoint vectors: the table
+// named passages that no longer exist. One that never had them is left
+// alone, as an older index is.
+func TestEndpointPassDropsStaleVectors(t *testing.T) {
+	var calls int32
+	srv := endpointServer(t, &calls)
+	defer srv.Close()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "db.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		studioVectorsTable,
+		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'old', 3, X'000000')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	o := PassOptions{EmbedModel: "m", Endpoint: srv.URL, Jobs: 1}
+	if _, errs, err := endpointPass(context.Background(), o, []string{file}, filepath.Join(t.TempDir(), "cache.db"), map[string]bool{}); err != nil || len(errs) != 0 {
+		t.Fatalf("errs=%v err=%v", errs, err)
+	}
+	db, err = sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var one int
+	if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&one) == nil {
+		t.Error("a folder with no passages kept its studio_vectors")
+	}
+	// A folder that never had the table is passed over, not an error.
+	old := filepath.Join(t.TempDir(), "db.db")
+	db, err = sql.Open("sqlite", old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec("CREATE TABLE entries (inode TEXT)")
+	db.Close()
+	if _, errs, err := endpointPass(context.Background(), o, []string{old}, filepath.Join(t.TempDir(), "cache.db"), map[string]bool{}); err != nil || len(errs) != 0 {
+		t.Fatalf("a folder without the table: errs=%v err=%v", errs, err)
+	}
+}
+
+// EndpointHash keeps every character of the text, where ChunkHash keeps
+// only the first embedCap: two passages that differ past that cut must not
+// share a cached vector.
+func TestEndpointHashKeepsTheWholeChunk(t *testing.T) {
+	a := strings.Repeat("a", embedCap) + " first"
+	b := strings.Repeat("a", embedCap) + " second"
+	if EndpointHash("m", a) == EndpointHash("m", b) {
+		t.Fatal("two passages past the offline cut share a hash")
+	}
+	if EndpointHash("m", a) == EndpointHash("other", a) {
+		t.Fatal("two models share a hash for one text")
+	}
+}
+
+// A library's endpoint model that the deployment's search does not embed
+// queries with is reported, and the offline pass runs alone: vectors
+// nothing could match are not written.
+func TestPassReportsAnUnlistedEndpointModel(t *testing.T) {
+	idx := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(idx, "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec("CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT)")
+	db.Close()
+	var out, errb strings.Builder
+	_, err = Pass(context.Background(), PassOptions{
+		Index: idx, NoRecurse: true, Backend: "onnx", ONNX: "/nonexistent",
+		Out: &out, Err: &errb, Scratch: t.TempDir(), Cache: filepath.Join(t.TempDir(), "cache.db"),
+		EmbedModel: "BAAI/bge-small-en-v1.5", Endpoint: "http://127.0.0.1:1",
+		EndpointModels: []string{"BAAI/bge-base-en-v1.5"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "ONNX backend cannot run") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(errb.String(), "not one of the deployment's embedding models") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
+// Likewise with no endpoint configured.
+func TestPassReportsAMissingEndpoint(t *testing.T) {
+	var out, errb strings.Builder
+	_, err := Pass(context.Background(), PassOptions{
+		Index: t.TempDir(), NoRecurse: true, Backend: "onnx", ONNX: "/nonexistent",
+		Out: &out, Err: &errb, Scratch: t.TempDir(), Cache: filepath.Join(t.TempDir(), "cache.db"),
+		EmbedModel: "m",
+	})
+	if err == nil || !strings.Contains(err.Error(), "ONNX backend cannot run") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(errb.String(), "no embeddings endpoint is configured") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}

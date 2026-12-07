@@ -1,0 +1,247 @@
+package embed
+
+import (
+	"context"
+	"crypto/sha1"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"sync"
+)
+
+// An endpoint model's vectors, beside the offline model's gvec. A library
+// that selects a model served by an OpenAI-compatible endpoint
+// (index.Settings.EmbedModel) has its passages embedded with that model as
+// well as the offline one; its vectors go into the folder's studio_vectors
+// table, keyed by the model's name and native dimensions. The walk reads
+// them per configured model (gufi.OnePassStages), so a folder keeps its
+// text and its offline vectors and only gains the new model's rank.
+
+// studioVectorsTable is a folder's table: one row per passage and model.
+// The primary key lets a pass replace one model's vectors and leave another
+// model's, from an earlier choice, where they are; the walk matches a
+// model by name and dimensions, so it never compares two models' distances.
+const studioVectorsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (
+	cid INTEGER NOT NULL,
+	model TEXT NOT NULL,
+	dims INTEGER NOT NULL,
+	v BLOB NOT NULL,
+	PRIMARY KEY (cid, model))`
+
+// EndpointHash is the cache key of a passage embedded whole with an
+// endpoint model: the model and every character of the text. ChunkHash
+// keeps the first embedCap characters, which is what the offline model
+// reads; an endpoint model is asked for the whole chunk, so its key must
+// tell two passages that differ only past that cut apart.
+func EndpointHash(model, text string) string {
+	h := sha1.Sum([]byte("endpoint\x00" + model + "\x00" + text))
+	return hex.EncodeToString(h[:])
+}
+
+// endpointPass embeds every folder's passages with the library's endpoint
+// model and writes them into its studio_vectors table. It runs after the
+// offline pass has written gchunks and gvec, and never in their place.
+// Errors are per folder: one that cannot be embedded is reported and its
+// previous vectors left alone, as the offline pass reports a folder whose
+// vector table could not be written. used collects the cache keys the pass
+// read or wrote, so a prune keeps them as it keeps the offline model's.
+func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath string, used map[string]bool) (int, []string, error) {
+	cache, err := OpenCache(cachePath)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer cache.Close()
+	client := &OpenAI{
+		BaseURL: o.Endpoint, APIKey: o.EndpointKey, Model: o.EmbedModel,
+		Batch: o.EndpointBatch,
+	}
+	sem := make(chan struct{}, max(1, min(o.Jobs, 4)))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	total := 0
+	var errs []string
+	for _, f := range dbs {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(f string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			n, hs, err := endpointFolder(ctx, o, client, cache, f)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, h := range hs {
+				used[h] = true
+			}
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", f, err))
+				return
+			}
+			total += n
+		}(f)
+	}
+	wg.Wait()
+	return total, errs, nil
+}
+
+// endpointPart is one of a folder's passages and its cache key.
+type endpointPart struct {
+	cid  int64
+	text string
+	h    string
+}
+
+// endpointFolder writes one folder's vectors for o.EmbedModel. A folder
+// with no gchunks has no passages to embed (an older index, or one whose
+// meaning depth never reached here), and its table, if any, is stale. It
+// returns the cache keys of the passages it covered.
+func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *sql.DB, file string) (int, []string, error) {
+	db, err := openDB(file, false)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer db.Close()
+	var one int
+	if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gchunks'").Scan(&one) != nil {
+		return 0, nil, dropStudioVectors(db)
+	}
+	rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
+	if err != nil {
+		return 0, nil, err
+	}
+	var parts []endpointPart
+	for rows.Next() {
+		var cid int64
+		var text sql.NullString
+		if err := rows.Scan(&cid, &text); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		if text.String == "" {
+			continue
+		}
+		parts = append(parts, endpointPart{cid: cid, text: text.String, h: EndpointHash(o.EmbedModel, text.String)})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	if len(parts) == 0 {
+		return 0, nil, dropStudioVectors(db)
+	}
+	hs := make([]string, len(parts))
+	for i, p := range parts {
+		hs[i] = p.h
+	}
+	blobs := make([][]byte, len(parts))
+	var missing []int
+	st, err := cache.Prepare("SELECT v FROM emb WHERE h = ?")
+	if err != nil {
+		return 0, hs, err
+	}
+	for i, p := range parts {
+		var v []byte
+		if err := st.QueryRow(p.h).Scan(&v); err == nil && len(v) > 0 {
+			blobs[i] = v
+			continue
+		}
+		missing = append(missing, i)
+	}
+	st.Close()
+	if len(missing) > 0 {
+		batch := o.EndpointBatch
+		if batch <= 0 {
+			batch = 32
+		}
+		dims := 0
+		for lo := 0; lo < len(missing); lo += batch {
+			if err := ctx.Err(); err != nil {
+				return 0, hs, err
+			}
+			hi := min(lo+batch, len(missing))
+			texts := make([]string, hi-lo)
+			for j := lo; j < hi; j++ {
+				texts[j-lo] = parts[missing[j]].text
+			}
+			res, err := client.EmbedTexts(ctx, texts)
+			if err != nil {
+				return 0, hs, err
+			}
+			if res.Dims == 0 {
+				return 0, hs, fmt.Errorf("embed: %s answered no dimensions", o.EmbedModel)
+			}
+			if dims == 0 {
+				dims = res.Dims
+			} else if res.Dims != dims {
+				return 0, hs, fmt.Errorf("embed: %s answered %d dimensions, then %d", o.EmbedModel, dims, res.Dims)
+			}
+			insert := make([][2]any, hi-lo)
+			for j := lo; j < hi; j++ {
+				v := res.Vectors[j-lo]
+				if len(v) != dims*4 {
+					return 0, hs, fmt.Errorf("embed: %s answered %d bytes for %d dimensions", o.EmbedModel, len(v), dims)
+				}
+				blobs[missing[j]] = v
+				insert[j-lo] = [2]any{parts[missing[j]].h, v}
+			}
+			if err := insertRows(cache, insert); err != nil {
+				return 0, hs, err
+			}
+		}
+	}
+	n, err := writeStudioVectors(db, o.EmbedModel, parts, blobs)
+	return n, hs, err
+}
+
+// writeStudioVectors replaces one model's rows for a folder in one
+// transaction, so a reader sees the old vectors or the new ones, never a
+// folder without its model.
+func writeStudioVectors(db *sql.DB, model string, parts []endpointPart, blobs [][]byte) (int, error) {
+	dims := 0
+	for _, v := range blobs {
+		if dims == 0 {
+			dims = len(v) / 4
+		}
+		if len(v) != dims*4 {
+			return 0, fmt.Errorf("embed: %s vectors of %d and %d bytes in one folder", model, dims*4, len(v))
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(studioVectorsTable); err != nil {
+		tx.Rollback()
+		return 0, err
+	}
+	if _, err := tx.Exec("DELETE FROM studio_vectors WHERE model = ?", model); err != nil {
+		tx.Rollback()
+		return 0, err
+	}
+	st, err := tx.Prepare("INSERT INTO studio_vectors (cid, model, dims, v) VALUES (?, ?, ?, ?)")
+	if err != nil {
+		tx.Rollback()
+		return 0, err
+	}
+	for i, p := range parts {
+		if _, err := st.Exec(p.cid, model, dims, blobs[i]); err != nil {
+			st.Close()
+			tx.Rollback()
+			return 0, err
+		}
+	}
+	st.Close()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(parts), nil
+}
+
+// dropStudioVectors removes a folder's endpoint vectors, for a folder whose
+// passages are gone: the vectors named a passage that no longer exists.
+func dropStudioVectors(db *sql.DB) error {
+	_, err := db.Exec("DROP TABLE IF EXISTS studio_vectors")
+	return err
+}

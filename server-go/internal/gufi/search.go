@@ -640,6 +640,11 @@ type WalkLimits struct {
 const (
 	HasWordsSQL = "SELECT 1 FROM tree.sqlite_master WHERE name = 'words';"
 	HasGvecSQL  = "SELECT 1 FROM (SELECT count(DISTINCT name) AS n FROM tree.sqlite_master WHERE name IN ('gvec', 'gchunks', 'gvecmodel')) WHERE n = 3;"
+	// HasStudioVectorsSQL tests a folder for the endpoint models' vectors,
+	// which the meaning pass writes beside gvec (embed/studiovectors.go). A
+	// guarded walk reads them only where the table is; an older GUFI fails
+	// that statement alone, as it does for gvec.
+	HasStudioVectorsSQL = "SELECT 1 FROM tree.sqlite_master WHERE name = 'studio_vectors';"
 )
 
 // QueryVector is a query embedding for the models a LIKE pattern names.
@@ -723,11 +728,17 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	combined, per := splitVectors(vecs)
 	studioWords := lim.StudioText && expr != ""
 	studioVecs := lim.StudioVectors && len(combined) > 0
+	// studioModels: the library's own endpoint-model vectors, which rank
+	// per model like the external databases' (one statement each, below).
+	// They are read even where the offline model's shared vector is not
+	// here, so a deployment whose queries are all endpoint embeddings still
+	// walks its folders.
+	studioModels := lim.StudioVectors && len(per) > 0
 	external := ""
 	if lim.External != nil && *lim.External != "" && (expr != "" || len(vecs) > 0) {
 		external = *lim.External
 	}
-	if nWhere == "0" && pWhere == "0" && !studioWords && !studioVecs && external == "" {
+	if nWhere == "0" && pWhere == "0" && !studioWords && !studioVecs && !studioModels && external == "" {
 		return nil
 	}
 	const cols = "k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT"
@@ -830,6 +841,18 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				chunkSnippet+" "+
 				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH %s ORDER BY distance LIMIT %d) k ", qe, lim.VectorsPerDir)+
 				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
+		}
+	}
+	if studioModels {
+		// The library's own endpoint-model vectors, one statement per model
+		// and its rank, from each folder's studio_vectors. The model is
+		// matched by its exact name and its dimensions, so a row another
+		// model wrote is never measured against this model's query.
+		for _, m := range per {
+			w := len(m.qv.Hex) / 2
+			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+				chunkSnippet+" "+
+				fmt.Sprintf("FROM studio_vectors s JOIN gchunks g ON g.cid = s.cid JOIN %s e ON e.inode = g.tinode WHERE s.model = %s AND s.dims * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", entries, q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",

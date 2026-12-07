@@ -108,6 +108,27 @@ type PassOptions struct {
 	// and vectors are updated in place; elsewhere they are written whole,
 	// and a folder with no passages loses them, as a fresh write has none.
 	PreviousVectors bool
+	// EmbedModel is the endpoint embedding model the library selects
+	// (index.Settings.EmbedModel), e.g. "BAAI/bge-small-en-v1.5". When set,
+	// the pass embeds each passage with it as well as the offline model and
+	// writes the vectors into each folder's studio_vectors table, named by
+	// the model at its own dimensions; the offline pass is unchanged, so a
+	// folder keeps its gvec and only gains the model's rank. Empty: the
+	// offline model alone, and the tables are as before.
+	EmbedModel string
+	// Endpoint is the OpenAI-compatible API root the model is served at
+	// (STUDIO_EMBED_ENDPOINT); EndpointKey is its bearer token, if any
+	// (STUDIO_EMBED_API_KEY).
+	Endpoint, EndpointKey string
+	// EndpointModels is the deployment's endpoint models
+	// (STUDIO_EMBED_MODELS). When non-nil, EmbedModel must be one of them:
+	// the search embeds queries with these names alone, so a model not
+	// listed would be embedded and never matched. Such a mismatch is
+	// reported and the offline model's vectors alone are written.
+	EndpointModels []string
+	// EndpointBatch is how many passages go per endpoint request (default
+	// 32).
+	EndpointBatch int
 }
 
 // ErrCalledOff is a pass that Wait ended before it began.
@@ -537,6 +558,20 @@ func Pass(ctx context.Context, o PassOptions) (PassResult, error) {
 	o.MaxChunks = max(1, o.MaxChunks)
 	if o.Backend == "" {
 		o.Backend = "auto"
+	}
+	// A library set to an endpoint model that the deployment's search does
+	// not embed queries with, or with no endpoint configured, would write
+	// nothing a search could match; say so and write the offline model's
+	// vectors alone, as a pass without the setting does.
+	if o.EmbedModel != "" {
+		switch {
+		case o.EndpointModels != nil && !slices.Contains(o.EndpointModels, o.EmbedModel):
+			fmt.Fprintf(o.Err, "embed error: %s is the library's embedding model, but it is not one of the deployment's embedding models (STUDIO_EMBED_MODELS); the offline model's vectors alone are written\n", o.EmbedModel)
+			o.EmbedModel = ""
+		case o.Endpoint == "":
+			fmt.Fprintf(o.Err, "embed error: %s is the library's embedding model, but no embeddings endpoint is configured (STUDIO_EMBED_ENDPOINT); the offline model's vectors alone are written\n", o.EmbedModel)
+			o.EmbedModel = ""
+		}
 	}
 	// Choosing the backend loads the ONNX Runtime library (tens of ms), so
 	// it runs while the folders' texts are read and cut into passages;
@@ -1044,6 +1079,25 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	gw.Wait()
 	if err := ctx.Err(); err != nil {
 		return PassResult{}, err
+	}
+
+	// The library's endpoint model, beside the offline model: its vectors
+	// go into each folder's studio_vectors, which the walk reads per
+	// configured model. A folder it cannot embed keeps the vectors it had.
+	if o.EmbedModel != "" {
+		prog.start("endpoint", len(dbs))
+		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, used)
+		for _, e := range perrs {
+			addErr(e)
+		}
+		if perr != nil {
+			addErr(perr.Error())
+		}
+		if err := ctx.Err(); err != nil {
+			return PassResult{}, err
+		}
+		fmt.Fprintf(o.Out, "endpoint: %d passages with %s\n", n, o.EmbedModel)
+		prog.add(len(dbs))
 	}
 
 	if o.Prune && o.Cache != "" && o.Subdir == "" && !o.NoRecurse {

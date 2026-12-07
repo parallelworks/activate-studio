@@ -21,10 +21,23 @@ A library's index settings carry `embedModel` (`indexing.json`):
 
 `PUT /api/index/settings` accepts `{"embedModel": "..."}`; `null` or
 `"minilm"` clears it. The name is the `vector_model_name` the model's
-vectors will carry, so once the meaning pass embeds with that model, the
-query embedded by it matches them. Nothing reads the setting yet (see
-"What is wired and what is not"): until the pass is wired, a library set
-to an endpoint model keeps its MiniLM vectors and is not re-embedded.
+vectors carry, so the query embedded by it matches them. It must be one of
+the deployment's `STUDIO_EMBED_MODELS`: a search embeds its query with
+those names alone, so a model not listed would be embedded at index time
+and never matched. A save naming one is refused, and a build whose library
+holds one (the deployment's list changed after the save) reports the
+mismatch as a warning and writes the offline model's vectors alone.
+
+The meaning pass embeds a folder's passages with the library's endpoint
+model beside the offline one and writes them into the folder's own
+`studio_vectors` table (see below). The folder keeps its text, `gchunks`
+and MiniLM `gvec`: selecting an endpoint model adds its rank, it does not
+convert the library. A built library takes the main folder's settings
+(`builtLibrarySettings`), `embedModel` among them, with its own depth, as
+it does for the other index settings. A library changed from one endpoint
+model to another is embedded with the new one on its next meaning pass;
+the previous model's rows stay, and a search that still lists the previous
+model can still match them.
 
 The endpoint is deployment-wide:
 
@@ -45,8 +58,9 @@ timeout and no retries, and the models are embedded together.
 The offline MiniLM cuts each passage to its 256-token context, so only
 about the first 800 characters of a 1,000-character passage are embedded.
 An endpoint model is asked for the whole chunk, as read, with no
-truncation (`extdb.Embedder` with `Endpoint` set, `MaxChars` 0). Set
-`MaxChars` only for a model whose context is shorter than a passage.
+truncation, by the meaning pass as by `extdb.Embedder` with `Endpoint` set
+(`MaxChars` 0). Set `MaxChars` only for a model whose context is shorter
+than a passage.
 
 ## Query vectors, per-model K and rank fusion
 
@@ -130,30 +144,57 @@ How to read them:
 - Queries go over as written: the harness has no per-model query prefix,
   so bge and nomic, which ask for one, are measured below their best.
 
-## What is wired and what is not
+## Where the vectors live
+
+Each folder's index (`db.db`) keeps its text (`words`), its passages
+(`gchunks`) and the offline model's vectors (`gvec`, 384 dimensions) as
+before. When a library selects an endpoint model, the meaning pass also
+writes `studio_vectors` in the same `db.db`:
+
+```sql
+CREATE TABLE studio_vectors (
+  cid INTEGER NOT NULL, model TEXT NOT NULL, dims INTEGER NOT NULL, v BLOB NOT NULL,
+  PRIMARY KEY (cid, model))
+```
+
+One row per passage and model, `cid` naming the `gchunks` row, `dims` the
+model's native dimensions. The pass embeds the whole passage (no 800-
+character cut) and reuses the embedding cache, keyed by the model and the
+whole text. It replaces the selected model's rows for each folder it
+passes and leaves another model's rows where they are, so a partial sync
+never loses vectors of a model the deployment still lists.
+
+The walk reads `studio_vectors` per configured model: one statement per
+model, matched by exact name and dimensions, its distance fused by rank
+with the others. A folder without the table (an index from before this
+pass, or a library on the offline model alone) is passed over by a guarded
+walk, and on a GUFI before `--internal-copy` fails that statement alone, as
+it does for `gvec`. There is no migration and no conversion: an absent
+table is simply no rows, and the text never leaves `db.db`.
+
+## What is wired
 
 In this branch:
 
 - `embed.OpenAI`: the OpenAI-compatible client (batched, retries 429 and
   5xx, normalizes, reports usage).
+- The live index pass (`studio-server embed`): `--embed-model` names the
+  library's endpoint model, and the pass embeds each folder's passages
+  with it into `studio_vectors`, beside the offline `gvec`. The endpoint
+  comes from `STUDIO_EMBED_ENDPOINT` (or `--embed-endpoint`), the token
+  from `STUDIO_EMBED_API_KEY`, and the model list from
+  `STUDIO_EMBED_MODELS` (or `--embed-models`).
+- `index.Settings.EmbedModel` and the TypeScript settings: the per-library
+  choice, validated against `STUDIO_EMBED_MODELS` and persisted.
+- `search.QueryVectors` embeds the query with every configured endpoint
+  model; the walk keeps each model's rank and `gufi.FuseRows` fuses them.
 - `extdb.Embedder` with `Endpoint`: writes whole-chunk vectors at the
   model's own dimensions into an artifact's `studio_vectors`, with the
   model's name and provenance. `VecShards` turns those into the `ext_*`
-  vector shards the walk reads.
-- `index.Settings.EmbedModel` and the TypeScript settings: the per-library
-  choice, validated and persisted. Nothing reads it yet: the index pass
-  does not consult it, and the query side embeds the deployment's
-  `STUDIO_EMBED_MODELS` list, not the library's choice, so setting it
-  changes no search today.
-- `search.QueryVectors` embeds the query with every configured endpoint
-  model; the walk keeps each model's rank and `gufi.FuseRows` fuses them.
+  vector shards a converted library's walk reads. This is the external
+  database preview's path, independent of the per-folder table above.
 
-Not yet wired: the live index pass (`studio-server embed`) still writes
-the offline MiniLM's `gvec` table only, and no command constructs an
-endpoint embedder. `extdb.Embedder` with `Endpoint` can write a model's
-whole-chunk vectors into an artifact's `studio_vectors` (and `VecShards`
-turns them into the `ext_*` shards the walk reads), but the main-folder
-pass does not call it yet. Until it does, a library set to an endpoint
-model keeps its MiniLM vectors and the endpoint models only add ranks a
-library has no vectors for; the query side and the K/RRF contract above
-are ready for the pass.
+An endpoint-only deployment (no offline MiniLM model installed) still
+skips the meaning pass, as it did before: the pass writes `gvec` and
+chunks its text with the offline model, and the endpoint model rides
+beside it.

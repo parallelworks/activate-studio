@@ -963,6 +963,14 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	}
 	args := append(pre, "--index", o.index, "--model", ix.P.EmbedModel, "--gufi-sqlite3", sqlite3, "--jobs", strconv.Itoa(c.threads),
 		"--cache", ix.P.EmbedCache, "--progress")
+	// The library's endpoint model, embedded beside the offline one: the
+	// pass writes its vectors into each folder's studio_vectors table. The
+	// endpoint, key and model list reach the child in its environment
+	// (STUDIO_EMBED_ENDPOINT, STUDIO_EMBED_API_KEY, STUDIO_EMBED_MODELS),
+	// which gufiEnv inherits; the child reports a model not in the list.
+	if c.settings.EmbedModel != "" {
+		args = append(args, "--embed-model", c.settings.EmbedModel)
+	}
 	args = append(args, level...)
 	if o.noRecurse {
 		args = append(args, "--no-recurse")

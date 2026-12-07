@@ -560,7 +560,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	drop := []string{"words"}
 	vectorsMoved := opts.GufiSqlite3 != "" && sh.VectorError == ""
 	if vectorsMoved {
-		drop = append(drop, "gvec", "gvecmodel", "gchunks")
+		drop = append(drop, "gvec", "gvecmodel", "gchunks", "studio_vectors")
 	}
 	// A folder with text its shards do not hold keeps its tables.
 	dirs := make([]string, 0, len(owns))
