@@ -172,7 +172,10 @@ export class VoiceSession {
       const name = (e as DOMException)?.name
       return this.fail(name === 'NotAllowedError' || name === 'SecurityError'
         ? 'Microphone access was refused. Allow it for this Studio, then start again.'
-        : `No microphone is available: ${(e as Error).message ?? e}`)
+        // WebKit names a computer with no microphone an invalid constraint.
+        : name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'No microphone was found. Connect one, or open the Studio on a computer that has one, then start again.'
+          : `No microphone is available: ${(e as Error).message ?? e}`)
     }
     if (this.stopped) return this.release()
     let source: MediaStreamAudioSourceNode

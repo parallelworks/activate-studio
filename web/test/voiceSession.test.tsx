@@ -133,7 +133,7 @@ describe('VoiceSession', () => {
     expect(w.commands().filter(c => c.cmd === 'play_start').map(c => c.utt)).toEqual([7, 8])
   })
 
-  it('says why: one conversation at a time, a refused microphone, an address that does not answer', async () => {
+  it('says why: one conversation at a time, a refused or missing microphone, an address that does not answer', async () => {
     const { s, sockets } = setup()
     await s.start()
     sockets[0].open()
@@ -144,6 +144,12 @@ describe('VoiceSession', () => {
     await denied.s.start()
     expect(denied.s.view).toMatchObject({ phase: 'failed', message: expect.stringContaining('Microphone access was refused') })
     expect(denied.sockets).toHaveLength(0)
+
+    for (const name of ['NotFoundError', 'OverconstrainedError']) {
+      const none = setup(async () => { throw Object.assign(new Error('Invalid constraint'), { name }) })
+      await none.s.start()
+      expect(none.s.view).toMatchObject({ phase: 'failed', message: expect.stringContaining('No microphone was found.') })
+    }
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ service: 'http://127.0.0.1:8770', answers: false, detail: 'Nothing answers at 127.0.0.1:8770.' }))))
     const gone = setup()
