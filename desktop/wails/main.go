@@ -62,6 +62,15 @@ import (
 
 const windowTitle = "ACTIVATE Studio"
 
+// The window's size, in logical pixels, when the screen has room for it
+// (fitWindow in app.go shrinks it on smaller screens).
+const (
+	windowWidth  = 1400
+	windowHeight = 900
+	windowMinW   = 720
+	windowMinH   = 480
+)
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -121,10 +130,10 @@ func main() {
 
 	err = wails.Run(&options.App{
 		Title:     windowTitle,
-		Width:     1400,
-		Height:    900,
-		MinWidth:  720,
-		MinHeight: 480,
+		Width:     windowWidth,
+		Height:    windowHeight,
+		MinWidth:  windowMinW,
+		MinHeight: windowMinH,
 		AssetServer: &assetserver.Options{
 			Handler: app.proxy.AssetHandler(),
 		},
