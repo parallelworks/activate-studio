@@ -62,10 +62,13 @@ type Effective struct {
 	// nothing reads it now. Kept so saved settings and the legacy Node
 	// server keep their shape.
 	AgentExecution string `json:"agentExecution"`
-	// VoiceEnabled is VOICE_ENABLED=1 alone: a saved voiceEnabled is not
-	// read, since Settings no longer offers voice.
-	VoiceEnabled bool   `json:"voiceEnabled"`
-	VoiceURL     string `json:"voiceUrl"`
+	// VoicePreview is the voice conversations preview: a Voice button in
+	// the chat that talks with a voice service through this Studio's
+	// server (internal/voice). VOICE_PREVIEW=1 turns it on for a
+	// deployment. VoiceService is that service's address as this server
+	// reaches it (VOICE_SERVICE_URL), such as http://127.0.0.1:8770.
+	VoicePreview bool   `json:"voicePreview"`
+	VoiceService string `json:"voiceService"`
 	// ExtdbPreview is the GUFI common external database preview
 	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
 	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
@@ -375,10 +378,10 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 		exec = *v
 	}
 	e.AgentExecution = exec
-	// Voice is off unless the environment turns it on: a deployment that
-	// switched it on in Settings, which no longer offers it, loses it.
-	e.VoiceEnabled = env("VOICE_ENABLED") == "1"
-	e.VoiceURL = or(str("voiceUrl"), env("VOICE_URL"))
+	// The voice preview replaced one through Unmute, whose saved
+	// voiceEnabled and voiceUrl are not read.
+	e.VoicePreview = or(b("voicePreview"), env("VOICE_PREVIEW") == "1")
+	e.VoiceService = or(str("voiceService"), env("VOICE_SERVICE_URL"))
 	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"

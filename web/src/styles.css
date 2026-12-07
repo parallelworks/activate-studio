@@ -1658,6 +1658,45 @@ a.identity-btn { text-decoration: none; }
 @media (max-height: 620px) { .empty-with-brand h1::before { display: none; } }
 
 .voice-btn { margin-right: 6px; }
+/* The voice preview's card (VoicePanel): under the chat's controls, over
+   the thread's top right, while a spoken conversation runs. height:auto
+   beats .chat-canvas > * { height:100% }. */
+.voice-panel {
+  position: absolute; inset: 50px 16px auto auto; z-index: 8; width: 320px; height: auto;
+  max-height: calc(100% - 170px); display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border: 1px solid var(--pw-border); border-radius: 12px;
+  background: var(--pw-panel); color: var(--pw-text); box-shadow: var(--theme-shadow-lg);
+  font-size: 13px;
+}
+.voice-head { display: flex; align-items: center; gap: 8px; }
+.voice-phase { font-weight: 600; flex: 1; }
+.voice-preview-tag {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--pw-muted); border: 1px solid var(--pw-border); border-radius: 99px; padding: 0 7px; line-height: 17px;
+}
+.voice-meter { position: relative; height: 36px; }
+.voice-meter canvas { display: block; width: 100%; height: 100%; }
+.voice-meter-ink { position: absolute; width: 0; height: 0; overflow: hidden; color: var(--pw-navy); }
+.voice-message { margin: 0; color: var(--pw-muted); line-height: 1.45; }
+.voice-message.failed { color: var(--theme-error-text, var(--pw-text)); }
+.voice-hint { margin: 0; color: var(--pw-muted); line-height: 1.45; }
+.voice-turns { min-height: 0; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.voice-turn { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.voice-who { display: block; font-size: 11px; font-weight: 600; color: var(--pw-muted); }
+.voice-turn.hearing .voice-text { opacity: 0.7; }
+.voice-turn.cut .voice-text { color: var(--pw-muted); }
+.voice-turn.note { font-size: 12px; color: var(--pw-muted); font-style: italic; }
+.voice-activity { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--pw-border); display: flex; flex-direction: column; gap: 4px; }
+.voice-activity li { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.voice-activity-mark { flex: none; width: 14px; text-align: center; color: var(--pw-muted); }
+.voice-activity li.failed .voice-activity-mark { color: var(--theme-error-text, var(--pw-muted)); }
+.voice-activity-label { flex: none; font-weight: 500; }
+.voice-activity-detail { flex: 1; min-width: 0; color: var(--pw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-activity-ms { flex: none; color: var(--pw-muted); font-variant-numeric: tabular-nums; }
+.voice-foot { display: flex; justify-content: flex-end; gap: 6px; }
+@media (max-width: 760px) {
+  .voice-panel { inset: 48px 10px auto 10px; width: auto; }
+}
 
 /* What to type next: chips above the composer while it is empty. */
 .next-up {
@@ -2155,6 +2194,13 @@ a.identity-btn { text-decoration: none; }
   .extdb-path { grid-template-columns: minmax(0, 1fr) auto; }
   .extdb-path > span { grid-column: 1 / -1; }
 }
+/* Feature previews, voice conversations: set apart from the preview above,
+   and its address's check. */
+.voice-preview { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
+.voice-preview .access-switch { margin-bottom: 0; }
+.voice-preview .view-sub { margin: 0; }
+.voice-preview > p.muted { margin: 0; font-size: 13px; }
+.voice-preview-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mcp-snippet { margin-bottom: 6px; }
 
 /* The More button and its sheet are phone furniture; at desktop width

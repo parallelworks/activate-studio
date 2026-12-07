@@ -10,6 +10,7 @@ import { TransfersSettingsSection } from '../components/TransfersSettingsSection
 import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
+import { VoicePreview } from '../components/VoicePreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON } from '../api'
 import {
@@ -74,6 +75,10 @@ interface Effective {
   mainLibraryEditors?: 'everyone' | 'admins'
   /** Feature previews: the GUFI common external database schema. */
   extdbPreview?: boolean
+  /** Feature previews: voice conversations, through the voice service at
+   *  voiceService (server-go/internal/voice). */
+  voicePreview?: boolean
+  voiceService?: string
   ragProxyEnabled: boolean
   ragEndpointAutoStart: boolean
   ragEndpointName: string
@@ -320,6 +325,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const [form, setForm] = useState<Effective | null>(null)
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
+  const [savedVoice, setSavedVoice] = useState(false)
   // Agent mode is refused, and not listed, where people sign in.
   const agentListed = !!form?.ragAdvertiseAgentModel && !cfg.signIn
   const [deploymentCred, setDeploymentCred] = useState<boolean | null>(null)
@@ -471,7 +477,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const loadForm = () => {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
-      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -1345,6 +1351,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
+                    <VoicePreview checked={!!form.voicePreview} service={form.voiceService ?? ''} saved={savedVoice} signIn={!!cfg.signIn}
+                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })} />
                     {saveRow('previews')}
                   </>}
             </>

@@ -278,7 +278,7 @@ come from `web/icons/`.
 with the hardened runtime, a secure timestamp, and the entitlements in
 `deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
 preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
-the window's voice input; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the
@@ -302,7 +302,7 @@ The Go version (`STUDIO_SERVER=go-only`, the default of `deploy/mac/build_app.sh
 | Downloads to ~/Downloads, revealed in Finder | Same |
 | Reopen after an update that changed the window | Same: the bundle is opened again after this process ends |
 | Title bar in the page's color, light or dark ink | No title bar of its own: the page runs to the window's top edge, and the title bar is a unified toolbar row 52px tall (`TitleBarHiddenInset`, set to the unified style in `macwindow_darwin.go`) with the window controls centered in it. The shell sets `html.shell-inset`, `--shell-top` (the row's height) and `--shell-controls` (how far in the controls reach) (`shell/shim.js`, `titlebar_darwin.go`). Each column's first row is that row (`web/src/styles.css`): the sidebar's holds the controls and, at its right end, the collapse button, with the brand row under it; the page's heading, the library rail's head and the status panel's head are the row's height. The collapsed sidebar is as wide as the controls and keeps their row empty. With a classification banner the window drops its toolbar row, so the controls sit at a plain title bar's height (28px), and the banner is that strip with the controls over its left end. The page marks the banner on its html element (`data-banner`), the shim calls `SetCompactTitle`, and the switch happens live when the banner is turned on or off in Settings; the layout is kept in `run/compact-title` in the data folder, so the next launch opens in it. A press on an empty part of the row drags the window and a double click zooms it; a button, field, link or anything with a pointer cursor does not. `deploy/mac/window_shots.sh` takes screenshots of the window on a Mac (the `hardened` job uploads them as `window-shots`) |
-| Microphone permission for dictation | Same: granted to the Studio's page (127.0.0.1) after macOS asks, refused elsewhere (`macwindow_darwin.go`) |
+| Microphone permission for dictation and voice conversations | Same: granted to the Studio's page (127.0.0.1) after macOS asks, refused elsewhere (`macwindow_darwin.go`) |
 | Window size and place remembered | Same, under the Swift window's autosave name, so they carry over from it |
 | Popup windows for Studio pages | Same: a window of its own for the Studio's pages, the browser for other sites (`macwindow_darwin.go`) |
 | Install offer when run from the disk image or a translocated download, asking before it replaces an installed copy | Same (`installoffer_darwin.go`, then `launcher.sh --install`); the launcher only prints how to install when the window runs it. While the installed copy's window is open, opening the image brings that window forward instead |
