@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -17,10 +18,12 @@ import (
 // them per configured model (gufi.OnePassStages), so a folder keeps its
 // text and its offline vectors and only gains the new model's rank.
 
-// studioVectorsTable is a folder's table: one row per passage and model.
-// The primary key lets a pass replace one model's vectors and leave another
-// model's, from an earlier choice, where they are; the walk matches a
-// model by name and dimensions, so it never compares two models' distances.
+// studioVectorsTable is a folder's table: one row per passage of the
+// library's selected model. A pass replaces the table's rows whole: gchunks
+// cids are assigned 1..n in file order on every write of a folder, so a row
+// left from another model (or from before a rewrite) could name text it was
+// not computed from. The walk matches a model by name and dimensions, so it
+// never compares two models' distances.
 const studioVectorsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (
 	cid INTEGER NOT NULL,
 	model TEXT NOT NULL,
@@ -104,8 +107,14 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 	}
 	defer db.Close()
 	var one int
-	if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gchunks'").Scan(&one) != nil {
+	err = db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'gchunks'").Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// No passages: an older index, or one whose meaning depth never
+		// reached here. Its table, if any, names passages that are gone.
 		return 0, nil, dropStudioVectors(db)
+	case err != nil:
+		return 0, nil, err
 	}
 	rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
 	if err != nil {
@@ -195,9 +204,10 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 	return n, hs, err
 }
 
-// writeStudioVectors replaces one model's rows for a folder in one
-// transaction, so a reader sees the old vectors or the new ones, never a
-// folder without its model.
+// writeStudioVectors replaces a folder's rows in one transaction, so a
+// reader sees the previous vectors or the new ones, never a folder without
+// its model. All rows go, not just the model's: a row another model wrote
+// would name a cid the folder's gchunks now assign to other text.
 func writeStudioVectors(db *sql.DB, model string, parts []endpointPart, blobs [][]byte) (int, error) {
 	dims := 0
 	for _, v := range blobs {
@@ -216,7 +226,7 @@ func writeStudioVectors(db *sql.DB, model string, parts []endpointPart, blobs []
 		tx.Rollback()
 		return 0, err
 	}
-	if _, err := tx.Exec("DELETE FROM studio_vectors WHERE model = ?", model); err != nil {
+	if _, err := tx.Exec("DELETE FROM studio_vectors"); err != nil {
 		tx.Rollback()
 		return 0, err
 	}

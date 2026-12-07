@@ -34,10 +34,16 @@ model beside the offline one and writes them into the folder's own
 and MiniLM `gvec`: selecting an endpoint model adds its rank, it does not
 convert the library. A built library takes the main folder's settings
 (`builtLibrarySettings`), `embedModel` among them, with its own depth, as
-it does for the other index settings. A library changed from one endpoint
-model to another is embedded with the new one on its next meaning pass;
-the previous model's rows stay, and a search that still lists the previous
-model can still match them.
+it does for the other index settings.
+
+A change of the setting runs the meaning pass over the whole folder on
+the next sync, as a change of depth does: the model is part of what the
+index was built with, so the sync applies it where no file changed. The
+folder's table holds only the selected model's rows; a change from one
+model to another replaces them, since the table is keyed by passage and
+the passages are numbered afresh on every write. Clearing the setting
+stops new embedding, but the rows stay, and are still searched while the
+model remains in `STUDIO_EMBED_MODELS`.
 
 The endpoint is deployment-wide:
 
@@ -157,20 +163,23 @@ CREATE TABLE studio_vectors (
   PRIMARY KEY (cid, model))
 ```
 
-One row per passage and model, `cid` naming the `gchunks` row, `dims` the
-model's native dimensions. The pass embeds the whole passage (no 800-
-character cut) and reuses the embedding cache, keyed by the model and the
-whole text. It replaces the selected model's rows for each folder it
-passes and leaves another model's rows where they are, so a partial sync
-never loses vectors of a model the deployment still lists.
+One row per passage of the selected model, `cid` naming the `gchunks` row,
+`dims` the model's native dimensions. The pass embeds the whole passage
+(no 800-character cut) and reuses the embedding cache, keyed by the model
+and the whole text. It replaces the folder's rows whole: the passages are
+numbered afresh on every write of a folder, so a row left from another
+model could name text it was not computed from.
 
 The walk reads `studio_vectors` per configured model: one statement per
 model, matched by exact name and dimensions, its distance fused by rank
 with the others. A folder without the table (an index from before this
 pass, or a library on the offline model alone) is passed over by a guarded
-walk, and on a GUFI before `--internal-copy` fails that statement alone, as
-it does for `gvec`. There is no migration and no conversion: an absent
-table is simply no rows, and the text never leaves `db.db`.
+walk; on a GUFI before `--internal-copy` the missing table is reported for
+that folder, and the per-model inserts come last so the folder's other
+rows are unaffected, as with `gvec`. There is no migration and no
+conversion: an absent table is simply no rows, and the text never leaves
+`db.db`. Converting a library to GUFI's external schema drops the table
+with the other Studio vector tables; its next index writes it again.
 
 ## What is wired
 
@@ -185,7 +194,10 @@ In this branch:
   from `STUDIO_EMBED_API_KEY`, and the model list from
   `STUDIO_EMBED_MODELS` (or `--embed-models`).
 - `index.Settings.EmbedModel` and the TypeScript settings: the per-library
-  choice, validated against `STUDIO_EMBED_MODELS` and persisted.
+  choice, validated against `STUDIO_EMBED_MODELS` and persisted. The depth
+  record keeps the model the index was built with (`DepthRecord`,
+  `depthState.ts`), so a change of it runs the meaning pass over the whole
+  folder at the next sync.
 - `search.QueryVectors` embeds the query with every configured endpoint
   model; the walk keeps each model's rank and `gufi.FuseRows` fuses them.
 - `extdb.Embedder` with `Endpoint`: writes whole-chunk vectors at the

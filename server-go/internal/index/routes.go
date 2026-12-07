@@ -576,13 +576,17 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			return err
 		}
 		ForgetExtractors()
-		for _, k := range []string{"depth", "documents", "ocr", "meaning", "embeddings", "meaningSpeed"} {
+		for _, k := range []string{"depth", "documents", "ocr", "meaning", "embeddings", "meaningSpeed", "embedModel"} {
 			if _, ok := body[k]; ok {
 				ix.RequestSweep(2 * time.Second)
 				break
 			}
 		}
-		if _, ok := body["meaningSpeed"]; ok {
+		// Built libraries follow the main folder's speed and endpoint
+		// model (builtLibrarySettings), so a change of either syncs them.
+		_, speed := body["meaningSpeed"]
+		_, model := body["embedModel"]
+		if speed || model {
 			ix.Hooks.RequestAllLibrarySyncs()
 		}
 		return writeOK(w, ordered{{"settings", s}, {"threads", ix.Settings.Threads("kb")}, {"readers", ix.report()}}.Map())

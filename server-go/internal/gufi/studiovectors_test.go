@@ -131,7 +131,7 @@ func TestWalkReadsStudioVectors(t *testing.T) {
 		}
 		found := false
 		for _, r := range WalkRows(string(out.Stdout), []string{root}, []string{root}) {
-			if r.Kind == "v1" && strings.HasSuffix(r.Path, "/"+name) {
+			if r.Kind == "v1" && r.Path == name {
 				found = true
 			}
 		}

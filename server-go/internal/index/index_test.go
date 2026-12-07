@@ -410,6 +410,9 @@ func TestDepthChange(t *testing.T) {
 	r := func(d Depth, ocr bool, speed string) DepthRecord {
 		return DepthRecord{Depth: d, OCR: ocr, MeaningSpeed: speed}
 	}
+	m := func(d Depth, ocr bool, speed, model string) DepthRecord {
+		return DepthRecord{Depth: d, OCR: ocr, MeaningSpeed: speed, EmbedModel: model}
+	}
 	cases := []struct {
 		was, now DepthRecord
 		want     string
@@ -423,6 +426,13 @@ func TestDepthChange(t *testing.T) {
 		{r("meaning-documents", true, "standard"), r("meaning-full", true, "standard"), "false true search by meaning"},
 		{r("meaning-full", true, "standard"), r("meaning-whole", true, "standard"), "false true search by meaning"},
 		{r("meaning-whole", true, "standard"), r("meaning-full", true, "standard"), "false false "},
+		// The endpoint model is part of what the meaning pass reads: a
+		// change re-embeds the whole folder, and clearing it does too.
+		{m("meaning-documents", true, "standard", ""), m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), "false true search by meaning"},
+		{m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), m("meaning-documents", true, "standard", "BAAI/bge-base-en-v1.5"), "false true search by meaning"},
+		{m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), m("meaning-documents", true, "standard", ""), "false true search by meaning"},
+		// With search by meaning off, a model change runs nothing.
+		{m("text", false, "standard", "BAAI/bge-small-en-v1.5"), m("text", false, "standard", ""), "false false "},
 	}
 	for _, c := range cases {
 		ch := DepthChangeOf(c.was, c.now)

@@ -126,6 +126,42 @@ func TestEndpointPassWritesStudioVectors(t *testing.T) {
 	}
 }
 
+// A folder written with one model and then another holds only the second's
+// rows: gchunks cids are assigned afresh on every write, so the first
+// model's rows would name text they were not computed from.
+func TestEndpointPassReplacesAnotherModelsRows(t *testing.T) {
+	var calls int32
+	srv := endpointServer(t, &calls)
+	defer srv.Close()
+	file := studioDB(t, t.TempDir(), "the first passage", "the second passage")
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	for _, model := range []string{"first-model", "second-model"} {
+		o := PassOptions{EmbedModel: model, Endpoint: srv.URL, Jobs: 1}
+		if _, errs, err := endpointPass(context.Background(), o, []string{file}, cache, map[string]bool{}); err != nil || len(errs) != 0 {
+			t.Fatalf("%s: errs=%v err=%v", model, errs, err)
+		}
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT DISTINCT model FROM studio_vectors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var models []string
+	for rows.Next() {
+		var m string
+		rows.Scan(&m)
+		models = append(models, m)
+	}
+	if len(models) != 1 || models[0] != "second-model" {
+		t.Errorf("models = %v, want the second alone", models)
+	}
+}
+
 // A folder whose passages are gone keeps no endpoint vectors: the table
 // named passages that no longer exist. One that never had them is left
 // alone, as an older index is.

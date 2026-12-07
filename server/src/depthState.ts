@@ -10,14 +10,17 @@ import { tesseractAvailable } from './preextract.js'
  * the sync's look for changed folders finds nothing to do.
  *
  * The record holds the depth, whether OCR could run (the depth reads images
- * and tesseract was found), and the speed of search by meaning. The main
- * folder keeps it beside its sync state (indexing.ts), a library the Studio
- * builds in its own folder (libraryBuild.ts). An index with no record, one
- * from before this, counts as built at its settings now, so an upgrade
- * re-indexes nothing.
+ * and tesseract was found), the speed of search by meaning, and the
+ * endpoint model the passages were embedded with ('' for the offline one).
+ * The main folder keeps it beside its sync state (indexing.ts), a library
+ * the Studio builds in its own folder (libraryBuild.ts). An index with no
+ * record, one from before this, counts as built at its settings now, so an
+ * upgrade re-indexes nothing; a record from before the model was kept has
+ * none, which reads as the offline model, so a library set to an endpoint
+ * model re-embeds on its next sync.
  */
 
-export interface DepthRecord { depth: IndexDepth; ocr: boolean; meaningSpeed: MeaningSpeed }
+export interface DepthRecord { depth: IndexDepth; ocr: boolean; meaningSpeed: MeaningSpeed; embedModel: string }
 
 /** What applying a new depth runs over the whole library: the text phase
  *  (documents, then enrich.py), the meaning phase (embed.py), or neither
@@ -26,25 +29,28 @@ export interface DepthChange { text: boolean; meaning: boolean; label: string }
 
 /** The record for settings an index was built with now. */
 export function depthRecordOf(s: IndexSettings): DepthRecord {
-  return { depth: s.depth, ocr: s.ocr && tesseractAvailable(), meaningSpeed: s.meaningSpeed }
+  return { depth: s.depth, ocr: s.ocr && tesseractAvailable(), meaningSpeed: s.meaningSpeed, embedModel: s.embedModel ?? '' }
 }
 
 export function readDepthRecord(file: string): DepthRecord | null {
   try {
     const r = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DepthRecord>
     if (!isIndexDepth(r.depth)) return null
-    return { depth: r.depth, ocr: r.ocr === true, meaningSpeed: r.meaningSpeed === 'faster' ? 'faster' : 'standard' }
+    return { depth: r.depth, ocr: r.ocr === true, meaningSpeed: r.meaningSpeed === 'faster' ? 'faster' : 'standard', embedModel: typeof r.embedModel === 'string' ? r.embedModel : '' }
   } catch { return null }
 }
 
 export async function writeDepthRecord(file: string, rec: DepthRecord): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  await fsp.writeFile(tmp, JSON.stringify(rec))
+  // An empty model leaves the field out, so the record of an index on the
+  // offline model keeps the shape it had.
+  const out = rec.embedModel ? rec : { depth: rec.depth, ocr: rec.ocr, meaningSpeed: rec.meaningSpeed }
+  await fsp.writeFile(tmp, JSON.stringify(out))
   await fsp.rename(tmp, file)
 }
 
-const sameRecord = (a: DepthRecord, b: DepthRecord) => a.depth === b.depth && a.ocr === b.ocr && a.meaningSpeed === b.meaningSpeed
+const sameRecord = (a: DepthRecord, b: DepthRecord) => a.depth === b.depth && a.ocr === b.ocr && a.meaningSpeed === b.meaningSpeed && a.embedModel === b.embedModel
 
 /**
  * What going from one record to the other runs; null when they are the
@@ -52,8 +58,10 @@ const sameRecord = (a: DepthRecord, b: DepthRecord) => a.depth === b.depth && a.
  * read (from Names), OCR that never ran (images and scanned pages read
  * again, the rest from the extraction cache), and search by meaning where
  * there was none, or over more files, or at another speed; new text is
- * embedded too. Going down runs nothing: search stops at the new depth, and
- * what was read before stays in the index until its folder changes.
+ * embedded too, and so is a folder whose endpoint model changed, since the
+ * Go server's meaning pass writes that model's vectors beside gvec. Going
+ * down runs nothing: search stops at the new depth, and what was read
+ * before stays in the index until its folder changes.
  */
 export function depthChange(was: DepthRecord, now: DepthRecord): DepthChange | null {
   if (sameRecord(was, now)) return null
@@ -62,7 +70,7 @@ export function depthChange(was: DepthRecord, now: DepthRecord): DepthChange | n
   const newOcr = now.ocr && !was.ocr
   const text = newText || newOcr
   const m0 = depthParts(was.depth).meaning, m1 = depthParts(now.depth).meaning
-  const meaning = m1 !== 'off' && (MEANING_LEVELS.indexOf(m1) > MEANING_LEVELS.indexOf(m0) || was.meaningSpeed !== now.meaningSpeed || text)
+  const meaning = m1 !== 'off' && (MEANING_LEVELS.indexOf(m1) > MEANING_LEVELS.indexOf(m0) || was.meaningSpeed !== now.meaningSpeed || was.embedModel !== now.embedModel || text)
   const parts = [
     text ? (newText ? (newOcr ? 'text and OCR' : 'text') : 'OCR') : '',
     meaning ? 'search by meaning' : '',
