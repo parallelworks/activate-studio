@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
 	_ "modernc.org/sqlite"
@@ -49,8 +51,12 @@ type ExportResult struct {
 	// Warning is gufi_query's last diagnostic line, when it wrote any: a
 	// folder whose database it could not read, for one. The rows are what
 	// it gave either way; it skips a folder with no database in silence.
-	Warning string               `json:"warning,omitempty"`
-	Omitted []libraries.Omission `json:"omitted,omitempty"`
+	Warning string `json:"warning,omitempty"`
+	// FolderWarning says the export folder, or one above it, is writable by
+	// other accounts: the export went ahead, but one of them could rename the
+	// staging folder or the export folder during a run.
+	FolderWarning string               `json:"folderWarning,omitempty"`
+	Omitted       []libraries.Omission `json:"omitted,omitempty"`
 }
 
 // ExportDir is the folder exports are written in: STUDIO_EXPORT_DIR (a
@@ -156,24 +162,26 @@ const stagingDir = ".studio-staging"
 // a day, when no export can still be running. One holding an old export's
 // files (replacedDir), or whose replacedDir cannot be listed, is left for a
 // person: they may be its only copy. Only what is in stagingDir is ever
-// removed, and stagingDir must be a folder of its own, not a link. dir, and
-// every folder above it, must be one no other account can write in
-// (exportDirSafe); dir itself may be a link to such a folder.
-func makeStaging(dir string) (string, error) {
+// removed, and stagingDir must be a folder of its own, not a link. A folder
+// dir or one above it that other accounts can write in is reported as a
+// warning; one another account owns is refused (exportDirSafe). dir itself
+// may be a link to a safe folder.
+func makeStaging(dir string) (string, string, error) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("%s is not a folder", dir)
+		return "", "", fmt.Errorf("%s is not a folder", dir)
 	}
-	if err := exportDirSafe(dir); err != nil {
-		return "", err
+	warning, err := exportDirSafe(dir)
+	if err != nil {
+		return "", "", err
 	}
 	root := filepath.Join(dir, stagingDir)
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", err
+		return "", "", err
 	}
 	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("%s is not a folder", root)
+		return "", "", fmt.Errorf("%s is not a folder", root)
 	} else if !stagingOwnerOnly(st) {
-		return "", fmt.Errorf("%s is not a folder only this account can enter, so a folder of its own there cannot be kept to this account", root)
+		return "", "", fmt.Errorf("%s is not a folder only this account can enter, so a folder of its own there cannot be kept to this account", root)
 	}
 	if ents, err := readDir(root); err == nil {
 		for _, ent := range ents {
@@ -189,7 +197,8 @@ func makeStaging(dir string) (string, error) {
 			}
 		}
 	}
-	return os.MkdirTemp(root, "export-")
+	staging, err := os.MkdirTemp(root, "export-")
+	return staging, warning, err
 }
 
 func exportExists(name, dir string) error {
@@ -368,11 +377,12 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		return nil, apierr.New(400, "an export reads one library: name it with library")
 	}
 	l := libs[0]
-	if l.Remote() {
-		return nil, apierr.New(400, "%s is on another computer; an export reads a library indexed on this one", l.Label)
-	}
-	if !e.GufiInstalled() {
+	remote := l.Remote()
+	if !remote && !e.GufiInstalled() {
 		return nil, apierr.New(503, "GUFI is not installed here")
+	}
+	if remote && o.Format == gufi.ExportSQLite {
+		return nil, apierr.New(400, "%s is on another computer: its export is text (format tsv), since an SQLite database is written where the index is", l.Label)
 	}
 	p, err := e.planner(ctx, l, labelFilter(body))
 	if err != nil {
@@ -393,9 +403,14 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 		res.Omitted = []libraries.Omission{*gap}
 	}
-	scope, err := gufi.ScopePath(l.IndexRoot, plan.Subtree)
-	if err != nil {
-		return nil, err
+	// The scope is the local index's path; a remote run builds its own target
+	// from the host's index root (exportRemote).
+	scope := ""
+	if !remote {
+		scope, err = gufi.ScopePath(l.IndexRoot, plan.Subtree)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if _, err := plan.ExportArgs(o.Format, file); err != nil {
 		return nil, err
@@ -407,7 +422,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		return nil, apierr.New(409, "an export named %s is being written", o.Name)
 	}
 	defer exporting.Delete(lock)
-	pieces := plan.Raw && o.Format == gufi.ExportText
+	// A remote run prints one stream, so its export is one file; locally, SQL
+	// of your own writes a file a thread.
+	pieces := plan.Raw && o.Format == gufi.ExportText && !remote
 	// A name is taken when either form is there: the file itself, or the files
 	// a thread of SQL of your own. This look and the links publish makes are
 	// not one step: an export of the name started in between could take it,
@@ -421,7 +438,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	// gufi_query writes in a folder only this account can enter, and its
 	// files take their names in dir once whole: no link put in dir is
 	// followed, and an export being replaced is set aside until then.
-	staging, err := makeStaging(dir)
+	staging, folderWarning, err := makeStaging(dir)
 	if err != nil {
 		return nil, apierr.New(500, "the export folder cannot be written: %v", err)
 	}
@@ -432,7 +449,17 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 	}()
 	t0 := time.Now()
-	run, err := e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
+	var run gufi.Result
+	if remote {
+		// gufi_query writes its output file where the index is, so the rows
+		// are printed here and written to the staging file instead.
+		run, err = e.exportRemote(ctx, l, plan)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(staging, o.Name), run.Stdout, 0o644)
+		}
+	} else {
+		run, err = e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
+	}
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
@@ -444,7 +471,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		err = res.count(written, o.Format)
 	}
 	if err == nil && plan.Raw && res.Rows == 0 {
-		err = gufi.RawError("", run.Stderr)
+		err = gufi.RawError(string(run.Stdout), run.Stderr)
 	}
 	if err == nil {
 		res.Files, keep, err = publish(written, staging, file, pieces, o.Overwrite)
@@ -455,7 +482,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 		return nil, err
 	}
-	res.Path, res.ElapsedMS = file, time.Since(t0).Milliseconds()
+	res.Path, res.ElapsedMS, res.FolderWarning = file, time.Since(t0).Milliseconds(), folderWarning
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
@@ -466,6 +493,46 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		res.Warning = "gufi_query " + orExit(run)
 	}
 	return res, nil
+}
+
+// exportRemote runs plan's export on the library's host, since the file
+// gufi_query would write there is not this computer's. It returns what
+// gufi_query printed, which is the text -o would have written, and its
+// diagnostics for the export's warning. An older GUFI that lacks an option is
+// asked again without its --internal-copy stages, as exportRun does.
+func (e *Engine) exportRemote(ctx context.Context, l libraries.Library, plan gufi.Plan) (gufi.Result, error) {
+	t, err := e.Target(l.IndexRoot)
+	if err != nil {
+		return gufi.Result{}, err
+	}
+	sub, err := gufi.CleanSubtree(plan.Subtree)
+	if err != nil {
+		return gufi.Result{}, err
+	}
+	target := t.IndexRoot
+	if sub != "" {
+		target = path.Join(t.IndexRoot, sub)
+	}
+	for {
+		args := withThreads(plan.ExportPrintArgs(), e.Pool.Threads(ctx, t.Site, t.Key))
+		cmd := append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target)
+		r, err := e.RemoteGufi(ctx, t.Site, t.Key, cmd, GufiOpts{Timeout: ExportTimeout})
+		if err != nil {
+			return gufi.Result{}, err
+		}
+		if len(plan.Stages.C) > 0 && unknownOptionRe.MatchString(r.Stderr) {
+			plan.Stages.C = nil
+			continue
+		}
+		if r.Code != 0 {
+			why := lastLine(r.Stderr)
+			if why == "" {
+				why = strconv.Itoa(r.Code)
+			}
+			return gufi.Result{}, apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
+		}
+		return gufi.Result{Stdout: r.Raw, Stderr: r.Stderr, ExitCode: r.Code}, nil
+	}
 }
 
 // exportRun runs plan's export, again without its --internal-copy stages on

@@ -3,6 +3,9 @@ package search
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 func TestExportPathStaysInTheExportFolder(t *testing.T) {
@@ -165,11 +169,11 @@ func TestMakeStagingRefusesAFolderOtherAccountsCanEnter(t *testing.T) {
 	root := filepath.Join(dir, stagingDir)
 	os.Mkdir(root, 0o700)
 	os.Chmod(root, 0o755) // the umask may have made it stricter
-	if _, err := makeStaging(dir); err == nil {
+	if _, _, err := makeStaging(dir); err == nil {
 		t.Fatal("a staging folder other accounts can enter was used")
 	}
 	os.RemoveAll(root)
-	staging, err := makeStaging(dir)
+	staging, _, err := makeStaging(dir)
 	if err != nil || !strings.HasPrefix(filepath.Base(staging), "export-") {
 		t.Fatalf("%q %v", staging, err)
 	}
@@ -258,6 +262,75 @@ func exportEngine(t *testing.T, n int) (*Engine, string) {
 	reg.Probe(context.Background(), gufiIndex)
 	t.Cleanup(reg.CountedForTests)
 	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: gufiIndex, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}, exports
+}
+
+// exportRemoteEngine is exportEngine's library as one on another computer: a
+// user library whose index is a folder here, its gufi_query run through a
+// pool that stands in for the host with a shell here.
+func exportRemoteEngine(t *testing.T, n int) (*Engine, string) {
+	t.Helper()
+	e, exports := exportEngine(t, n)
+	h := sha256.Sum256([]byte("single"))
+	ud := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16])
+	os.MkdirAll(ud, 0o755)
+	os.WriteFile(filepath.Join(ud, "owner"), []byte("single"), 0o644)
+	def := map[string]any{"id": "u-remote", "label": "Remote", "site": "me@host", "resource": "pw://jdoe/cluster",
+		"sourceDir": "~/kb", "sourceRoot": nil, "indexRoot": e.GufiIndex, "gufiBin": e.GufiBin, "state": "ready",
+		"run": nil, "error": nil, "builtAt": nil, "directories": 10, "files": n, "scheduler": nil}
+	b, _ := json.Marshal([]any{def})
+	os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644)
+	getenv := func(k string) string {
+		switch k {
+		case "STUDIO_REMOTE_THREADS":
+			return "4"
+		case "PW_API_KEY":
+			return "deployment-key"
+		case "STUDIO_EXPORT_DIR":
+			return exports
+		}
+		return ""
+	}
+	pool := remote.New(remote.Options{Getenv: getenv, IndexBase: e.IndexBase, Spawn: func(site, key, command string) *exec.Cmd {
+		return exec.Command("bash", "-c", command)
+	}})
+	t.Cleanup(pool.Close)
+	e.Pool, e.Remote = pool, &remote.Runners{Pool: pool}
+	e.Keys = libraries.DeploymentKeys{Getenv: getenv}
+	return e, exports
+}
+
+// A library on another computer exports every row too: its gufi_query prints
+// the text an -o export would write, and the Studio writes that here. SQLite,
+// which gufi_query writes where the index is, is refused.
+func TestExportFromARemoteLibrary(t *testing.T) {
+	const n = gufi.MaxRows + 120
+	e, exports := exportRemoteEngine(t, n)
+	single := libraries.ViewerOf("")
+	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
+	ctx, commands := gufitrace.Start(context.Background(), "query")
+	res, err := e.Export(ctx, []byte(`{`+all+`,"library":"u-remote","name":"remote.tsv"}`), single, "kb")
+	cmds := commands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(exports, "remote.tsv")
+	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) || res.Rows != n || res.Format != "tsv" || res.Library != "u-remote" {
+		t.Fatalf("%+v", res)
+	}
+	b, _ := os.ReadFile(file)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != n {
+		t.Fatalf("%d lines, not %d", got, n)
+	}
+	if len(cmds) != 1 || cmds[0].Site == "" || strings.Contains(cmds[0].Command, " -o ") || !strings.Contains(cmds[0].Command, `-d $'\t'`) {
+		t.Fatalf("the trace: %+v", cmds)
+	}
+	if _, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-remote","name":"remote.db","format":"sqlite"}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("SQLite from another computer: %v", err)
+	}
+	raw, err := e.Export(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw.tsv"}`), single, "kb")
+	if err != nil || raw.Rows != n || len(raw.Files) != 1 || raw.Files[0] != filepath.Join(exports, "raw.tsv") {
+		t.Fatalf("SQL of your own from another computer: %+v %v", raw, err)
+	}
 }
 
 // A query answers gufi.MaxRows rows; its export writes every row, as text
@@ -393,6 +466,26 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
 		t.Fatal("a name climbed out of the export folder")
+	}
+}
+
+// An export folder other accounts can write in is exported to with a warning
+// naming it: the export is not limited, and its files are still this
+// account's own.
+func TestExportWarnsOfAWritableExportFolder(t *testing.T) {
+	const n = 40
+	e, exports := exportEngine(t, n)
+	os.MkdirAll(exports, 0o777)
+	os.Chmod(exports, 0o777)
+	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files"},"name":"shared.tsv"}`), libraries.ViewerOf(""), "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Rows != n || !strings.Contains(res.FolderWarning, exports) {
+		t.Fatalf("%d rows, warning %q", res.Rows, res.FolderWarning)
+	}
+	if st, err := os.Lstat(res.Path); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("the export's file: %v %v", st, err)
 	}
 }
 

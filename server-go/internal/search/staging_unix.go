@@ -20,13 +20,18 @@ func stagingOwnerOnly(st fs.FileInfo) bool {
 	return ok && sys.Uid == uint32(os.Geteuid()) && st.Mode().Perm()&0o077 == 0
 }
 
-// exportDirOwned says st is a folder no other account can write in: it is
-// this account's, and only this account has the write bit. The export folder
-// itself may be readable, but another account able to write it could rename
-// the staging folder away mid-export.
-func exportDirOwned(st fs.FileInfo) bool {
+// exportDirMine says st is this account's folder. Another account's folder
+// is refused whatever its bits: its owner can make it writable at any time.
+func exportDirMine(st fs.FileInfo) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)
-	return ok && sys.Uid == uint32(os.Geteuid()) && st.Mode().Perm()&0o022 == 0
+	return ok && sys.Uid == uint32(os.Geteuid())
+}
+
+// exportDirWritable says another account can write in st. An export folder
+// that one can write in is allowed with a warning: one could rename the
+// staging folder away mid-export.
+func exportDirWritable(st fs.FileInfo) bool {
+	return st.Mode().Perm()&0o022 != 0
 }
 
 // pathChecks are the filesystem calls the export path checks make. They are
@@ -50,54 +55,72 @@ var unixChecks = pathChecks{
 // maxLinkDepth stops a loop of links, as the system resolver does.
 const maxLinkDepth = 40
 
-// exportDirSafe refuses dir, or any folder above it up to the filesystem
-// mount point and above it, that another account can write in: one who can
-// write the folder dir is in could rename it after it is checked, and
-// gufi_query opens the paths it is given by name, so it would write in theirs.
-// A sticky folder (/tmp, for one) is allowed: another account cannot rename
-// this account's entries there. dir may be a link, and is then checked by what
-// it resolves to; every link met on the way, and the folders above both the
-// path as written and its target, are checked. Only permission bits are read,
-// not ACLs: a macOS ACL that grants write while the mode stays 0755 is not
-// seen.
-func exportDirSafe(dir string) error { return unixChecks.exportDirSafe(dir) }
+// exportDirSafe checks dir and every folder above it up to the filesystem
+// mount point and above it. It refuses a folder another account owns, since
+// its owner can make it writable at any time and rename entries there; and it
+// warns, naming the folder, about one other accounts can write in, since one
+// could rename the export folder (or its staging folder) during an export.
+// A sticky folder (/tmp, for one) is safe where the entry in it is this
+// account's or root's: another account cannot rename it. dir may be a link,
+// and is then checked by what it resolves to; every link met on the way, and
+// the folders above both the path as written and its target, are checked.
+// Only permission bits are read, not ACLs: a macOS ACL that grants write while
+// the mode stays 0755 is not seen.
+func exportDirSafe(dir string) (string, error) { return unixChecks.exportDirSafe(dir) }
 
-func (c pathChecks) exportDirSafe(dir string) error {
+func (c pathChecks) exportDirSafe(dir string) (string, error) {
 	given := dir
 	if !filepath.IsAbs(dir) {
 		abs, err := filepath.Abs(dir)
 		if err != nil {
-			return err
+			return "", err
 		}
 		dir = abs
 	}
-	real, err := c.resolve(given, dir, 0)
+	real, warnings, err := c.resolve(given, dir, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
 	st, err := c.stat(real)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !exportDirOwned(st) {
-		return fmt.Errorf("%s is not a folder no other account can write in, so an export there cannot be kept", given)
+	if !exportDirMine(st) {
+		return "", fmt.Errorf("%s belongs to another account, which can make it writable and rename what is in it, so an export there cannot be kept", given)
 	}
-	return nil
+	if exportDirWritable(st) {
+		warnings = append(warnings, fmt.Sprintf("%s is writable by other accounts, so one could rename the staging folder away during an export", given))
+	}
+	return strings.Join(unique(warnings), "; "), nil
 }
 
-// resolve follows dir one component at a time and refuses, for every folder or
+// unique keeps each warning once, in order.
+func unique(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// resolve follows dir one component at a time and reports, for every folder or
 // link on the way, a folder above it that another account could rename it
-// from. A mount point's own entry is skipped, but the walk continues through
-// it: renaming a folder that holds a mount point moves the mount path with it.
-// A link met at any depth, including one inside another link's target, is
-// checked and its target walked in turn, with the components after it carried
-// along so a ".." there applies to the resolved path rather than being cleaned
-// away. It returns the path dir resolves to.
-func (c pathChecks) resolve(exportDir, dir string, depth int) (string, error) {
+// from, and refuses one another account owns. A mount point's own entry is
+// skipped, but the walk continues through it: renaming a folder that holds a
+// mount point moves the mount path with it. A link met at any depth, including
+// one inside another link's target, is checked and its target walked in turn,
+// with the components after it carried along so a ".." there applies to the
+// resolved path rather than being cleaned away. It returns the path dir
+// resolves to, and the warnings met on the way.
+func (c pathChecks) resolve(exportDir, dir string, depth int) (string, []string, error) {
 	cur := string(filepath.Separator)
 	curSt, err := c.stat(cur)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	return c.walk(exportDir, cur, curSt, pathComponents(dir), depth)
 }
@@ -106,10 +129,11 @@ func (c pathChecks) resolve(exportDir, dir string, depth int) (string, error) {
 // target components, then the components after the link, are carried on from
 // the link's folder (or the root, for an absolute target), so a ".." there
 // applies to the path the operating system would resolve, not a cleaned one.
-func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string, depth int) (string, error) {
+func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string, depth int) (string, []string, error) {
 	if depth > maxLinkDepth {
-		return "", fmt.Errorf("too many levels of symbolic links resolving %s", exportDir)
+		return "", nil, fmt.Errorf("too many levels of symbolic links resolving %s", exportDir)
 	}
+	var warnings []string
 	for i := 0; i < len(rest); i++ {
 		name := rest[i]
 		switch name {
@@ -119,7 +143,7 @@ func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string
 			cur = filepath.Dir(cur)
 			st, err := c.stat(cur)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			curSt = st
 			continue
@@ -127,15 +151,17 @@ func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string
 		next := filepath.Join(cur, name)
 		li, err := c.lstat(next)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if li.Mode()&os.ModeSymlink != 0 {
-			if err := c.ancestorRenameSafe(exportDir, cur, next, curSt); err != nil {
-				return "", err
+			w, err := c.ancestorRenameSafe(exportDir, cur, next, curSt)
+			if err != nil {
+				return "", nil, err
 			}
+			warnings = append(warnings, w)
 			target, err := c.readlink(next)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			// Carry the target and the rest after the link, so each component
 			// is resolved in the order the operating system would take them.
@@ -144,27 +170,30 @@ func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string
 				cur = string(filepath.Separator)
 				st, err := c.stat(cur)
 				if err != nil {
-					return "", err
+					return "", nil, err
 				}
 				curSt = st
 			}
 			// A relative target is relative to the link's folder, cur.
-			return c.walk(exportDir, cur, curSt, comps, depth+1)
+			end, more, err := c.walk(exportDir, cur, curSt, comps, depth+1)
+			return end, append(warnings, more...), err
 		}
 		nextSt, err := c.stat(next)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		same, err := c.sameFS(nextSt, curSt)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if same {
 			// next is not a mount point, so another account with write in cur
 			// could rename it.
-			if err := c.ancestorRenameSafe(exportDir, cur, next, curSt); err != nil {
-				return "", err
+			w, err := c.ancestorRenameSafe(exportDir, cur, next, curSt)
+			if err != nil {
+				return "", nil, err
 			}
+			warnings = append(warnings, w)
 		}
 		// A mount point cannot be renamed while it is mounted (Linux
 		// behaviour; confirm on macOS), so its own entry is skipped. The walk
@@ -172,7 +201,7 @@ func (c pathChecks) walk(exportDir, cur string, curSt fs.FileInfo, rest []string
 		// moves the mount path with it.
 		cur, curSt = next, nextSt
 	}
-	return cur, nil
+	return cur, warnings, nil
 }
 
 // pathComponents splits a path into its names, keeping ".." for walk to apply
@@ -187,37 +216,38 @@ func pathComponents(path string) []string {
 	return out
 }
 
-// ancestorRenameSafe says another account cannot rename entry, a child of
-// parent: parent is this account's or root's (a folder's owner can always make
-// it writable and rename its entries), and it is not writable by group or
-// other, or it is sticky and entry is this account's or root's, the entries a
-// sticky folder refuses another account to rename.
-func (c pathChecks) ancestorRenameSafe(exportDir, parent, entry string, parentSt fs.FileInfo) error {
+// ancestorRenameSafe refuses entry, a child of parent, when parent belongs to
+// another account (a folder's owner can always make it writable and rename its
+// entries), and warns when parent is writable by group or other, since another
+// account there could rename entry. A sticky folder is safe where entry is
+// this account's or root's, the entries a sticky folder refuses another account
+// to rename; a foreign-owned entry there is refused.
+func (c pathChecks) ancestorRenameSafe(exportDir, parent, entry string, parentSt fs.FileInfo) (string, error) {
 	sys, ok := parentSt.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("the owner of %s cannot be read", parent)
+		return "", fmt.Errorf("the owner of %s cannot be read", parent)
 	}
 	if uid := uint32(os.Geteuid()); sys.Uid != uid && sys.Uid != 0 {
-		return fmt.Errorf("%s belongs to another account, which can make it writable and rename %s there, so an export in %s cannot be kept", parent, entry, exportDir)
+		return "", fmt.Errorf("%s belongs to another account, which can make it writable and rename %s there, so an export in %s cannot be kept", parent, entry, exportDir)
 	}
 	if parentSt.Mode().Perm()&0o022 == 0 {
-		return nil
+		return "", nil
 	}
 	if parentSt.Mode()&os.ModeSticky == 0 {
-		return fmt.Errorf("%s is writable by other accounts, so an export in %s cannot be kept: another account could rename the export folder", parent, exportDir)
+		return fmt.Sprintf("%s is writable by other accounts, so one could rename the export folder %s during an export", parent, exportDir), nil
 	}
 	li, err := c.lstat(entry)
 	if err != nil {
-		return err
+		return "", err
 	}
 	sys, ok = li.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("the owner of %s cannot be read", entry)
+		return "", fmt.Errorf("the owner of %s cannot be read", entry)
 	}
 	if uid := uint32(os.Geteuid()); sys.Uid != uid && sys.Uid != 0 {
-		return fmt.Errorf("%s, in %s, belongs to another account, which can rename it there, so an export in %s cannot be kept", entry, parent, exportDir)
+		return "", fmt.Errorf("%s, in %s, belongs to another account, which can rename it there, so an export in %s cannot be kept", entry, parent, exportDir)
 	}
-	return nil
+	return "", nil
 }
 
 // sameFS says a and b are on one filesystem, telling a mount point from the

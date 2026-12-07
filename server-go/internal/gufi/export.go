@@ -47,3 +47,11 @@ func (p Plan) ExportArgs(format, file string) ([]string, error) {
 	}
 	return nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, ExportText, ExportSQLite, format)
 }
+
+// ExportPrintArgs are gufi_query's arguments ahead of the index path that
+// print the rows ExportArgs would write to file, for an export of a library
+// on another computer, where the file is not this computer's. Text only:
+// SQLite needs -O, which writes a database on the host that has the index.
+func (p Plan) ExportPrintArgs() []string {
+	return p.args("\t", p.Stages.K, p.Stages.G)
+}

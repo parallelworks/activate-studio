@@ -50,39 +50,47 @@ func TestStagingOwnerOnly(t *testing.T) {
 		t.Fatal("a folder other accounts can enter was used")
 	}
 	// The export folder itself may be readable, but no other account may write it.
-	if !exportDirOwned(st) {
+	if !exportDirMine(st) || exportDirWritable(st) {
 		t.Fatal("an export folder no other account can write was refused")
 	}
-	if exportDirOwned(otherOwner{st, uint32(os.Geteuid() + 1)}) {
+	if exportDirMine(otherOwner{st, uint32(os.Geteuid() + 1)}) {
 		t.Fatal("an export folder another account owns was used")
 	}
 	os.Chmod(wide, 0o777)
-	if st, err = os.Lstat(wide); err != nil || exportDirOwned(st) {
-		t.Fatalf("an export folder other accounts can write was used: %v", err)
+	if st, err = os.Lstat(wide); err != nil || !exportDirWritable(st) {
+		t.Fatalf("an export folder other accounts can write was not seen: %v", err)
 	}
 }
 
-// A writable export folder is refused even before .studio-staging is made:
-// another account could rename the staging folder away over the run.
-func TestMakeStagingRefusesAWritableExportFolder(t *testing.T) {
+// A writable export folder is allowed with a warning naming it: another
+// account could rename the staging folder away over the run.
+func TestMakeStagingWarnsOfAWritableExportFolder(t *testing.T) {
 	dir, err := os.MkdirTemp("", "exports-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
 	os.Chmod(dir, 0o777)
-	if _, err := makeStaging(dir); err == nil {
-		t.Fatal("a writable export folder was used")
+	staging, warning, err := makeStaging(dir)
+	if err != nil {
+		t.Fatalf("a writable export folder was refused: %v", err)
+	}
+	os.RemoveAll(staging)
+	if !strings.Contains(warning, dir) {
+		t.Fatalf("the warning does not name the writable folder: %q", warning)
 	}
 	os.Chmod(dir, 0o755)
-	if _, err := makeStaging(dir); err != nil {
-		t.Fatalf("a folder no other account can write was refused: %v", err)
+	staging, warning, err = makeStaging(dir)
+	if err != nil || warning != "" {
+		t.Fatalf("a folder no other account can write: %q %v", warning, err)
 	}
+	os.RemoveAll(staging)
 }
 
 // A folder above the export folder that another account can write in is
-// refused, naming it: it could rename the export folder after the check.
-func TestMakeStagingRefusesAWritableAncestor(t *testing.T) {
+// allowed with a warning naming it: it could rename the export folder after
+// the check.
+func TestMakeStagingWarnsOfAWritableAncestor(t *testing.T) {
 	parent, err := os.MkdirTemp("", "exports-parent-")
 	if err != nil {
 		t.Fatal(err)
@@ -94,10 +102,13 @@ func TestMakeStagingRefusesAWritableAncestor(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(dir, 0o700)
-	if _, err := makeStaging(dir); err == nil {
-		t.Fatal("an export folder under a writable one was used")
-	} else if !strings.Contains(err.Error(), parent) {
-		t.Fatalf("the error does not name the writable ancestor: %v", err)
+	staging, warning, err := makeStaging(dir)
+	if err != nil {
+		t.Fatalf("an export folder under a writable one was refused: %v", err)
+	}
+	os.RemoveAll(staging)
+	if !strings.Contains(warning, parent) {
+		t.Fatalf("the warning does not name the writable ancestor: %q", warning)
 	}
 }
 
@@ -117,9 +128,9 @@ func TestMakeStagingAllowsAStickyAncestor(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(dir, 0o700)
-	staging, err := makeStaging(dir)
-	if err != nil {
-		t.Fatalf("an export folder in a sticky one was refused: %v", err)
+	staging, warning, err := makeStaging(dir)
+	if err != nil || warning != "" {
+		t.Fatalf("an export folder in a sticky one: %q %v", warning, err)
 	}
 	os.RemoveAll(staging)
 }
@@ -133,9 +144,9 @@ func TestMakeStagingAcceptsASafePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(dir, 0o755) // the umask may have made it stricter
-	staging, err := makeStaging(dir)
-	if err != nil {
-		t.Fatalf("a safe export folder was refused: %v", err)
+	staging, warning, err := makeStaging(dir)
+	if err != nil || warning != "" {
+		t.Fatalf("a safe export folder: %q %v", warning, err)
 	}
 	os.RemoveAll(staging)
 }
@@ -148,15 +159,17 @@ func TestMakeStagingSymlinkedExportFolder(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks are not available here: %v", err)
 	}
-	staging, err := makeStaging(link)
-	if err != nil {
-		t.Fatalf("a link to a safe folder was refused: %v", err)
+	staging, warning, err := makeStaging(link)
+	if err != nil || warning != "" {
+		t.Fatalf("a link to a safe folder: %q %v", warning, err)
 	}
 	os.RemoveAll(staging)
 	// The target is checked, not just the folder the link is in.
 	os.Chmod(target, 0o777)
-	if _, err := makeStaging(link); err == nil {
-		t.Fatal("a link to a writable folder was used")
+	if staging, warning, err := makeStaging(link); err != nil || !strings.Contains(warning, target) {
+		t.Fatalf("a link to a writable folder: %q %v", warning, err)
+	} else {
+		os.RemoveAll(staging)
 	}
 	// So are the folders above the target, which could rename it.
 	unsafeParent := t.TempDir()
@@ -170,8 +183,10 @@ func TestMakeStagingSymlinkedExportFolder(t *testing.T) {
 	if err := os.Symlink(inner, link2); err != nil {
 		t.Skipf("symlinks are not available here: %v", err)
 	}
-	if _, err := makeStaging(link2); err == nil {
-		t.Fatal("a link to a folder under a writable one was used")
+	if staging, warning, err := makeStaging(link2); err != nil || !strings.Contains(warning, unsafeParent) {
+		t.Fatalf("a link to a folder under a writable one: %q %v", warning, err)
+	} else {
+		os.RemoveAll(staging)
 	}
 }
 
@@ -260,7 +275,7 @@ func TestExportDirSafeRefusesAForeignOwnedAncestor(t *testing.T) {
 	f.dir("/home", 0o755, me+1, 1)
 	f.dir("/home/other", 0o755, me, 1)
 	f.dir("/home/other/exports", 0o700, me, 1)
-	err := f.checks().exportDirSafe("/home/other/exports")
+	_, err := f.checks().exportDirSafe("/home/other/exports")
 	if err == nil {
 		t.Fatal("an export folder under one another account owns was used")
 	}
@@ -278,7 +293,7 @@ func TestExportDirSafeRefusesAForeignOwnedStickyAncestor(t *testing.T) {
 	f.dir("/", 0o755, 0, 1)
 	f.dir("/tmp", os.ModeSticky|0o777, me+1, 1)
 	f.dir("/tmp/exports", 0o700, me, 1)
-	err := f.checks().exportDirSafe("/tmp/exports")
+	_, err := f.checks().exportDirSafe("/tmp/exports")
 	if err == nil {
 		t.Fatal("an export folder in a sticky folder another account owns was used")
 	}
@@ -294,8 +309,8 @@ func TestExportDirSafeAllowsARootOwnedStickyAncestor(t *testing.T) {
 	f.dir("/", 0o755, 0, 1)
 	f.dir("/tmp", os.ModeSticky|0o777, 0, 1)
 	f.dir("/tmp/exports", 0o700, me, 1)
-	if err := f.checks().exportDirSafe("/tmp/exports"); err != nil {
-		t.Fatalf("an export folder in a sticky root-owned folder was refused: %v", err)
+	if warning, err := f.checks().exportDirSafe("/tmp/exports"); err != nil || warning != "" {
+		t.Fatalf("an export folder in a sticky root-owned folder: %q %v", warning, err)
 	}
 }
 
@@ -309,12 +324,12 @@ func TestExportDirSafeChecksAboveAMountPoint(t *testing.T) {
 	f.dir("/srv/shared", 0o755, me, 1)
 	f.dir("/srv/shared/mnt", 0o755, me, 2) // a mount point
 	f.dir("/srv/shared/mnt/exports", 0o700, me, 2)
-	err := f.checks().exportDirSafe("/srv/shared/mnt/exports")
-	if err == nil {
-		t.Fatal("a writable folder above a mount point was not checked")
+	warning, err := f.checks().exportDirSafe("/srv/shared/mnt/exports")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "/srv") {
-		t.Fatalf("the error does not name the writable folder above the mount point: %v", err)
+	if !strings.Contains(warning, "/srv") {
+		t.Fatalf("the warning does not name the writable folder above the mount point: %q", warning)
 	}
 }
 
@@ -330,12 +345,12 @@ func TestExportDirSafeChecksASymlinkInsideALinksTarget(t *testing.T) {
 	f.link("/wide/link2", me, 1, "/safe/real")
 	f.dir("/safe", 0o755, me, 1)
 	f.dir("/safe/real", 0o700, me, 1)
-	err := f.checks().exportDirSafe("/a/link1")
-	if err == nil {
-		t.Fatal("a link inside another link's target under a writable folder was used")
+	warning, err := f.checks().exportDirSafe("/a/link1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "/wide") {
-		t.Fatalf("the error does not name the writable folder: %v", err)
+	if !strings.Contains(warning, "/wide") {
+		t.Fatalf("the warning does not name the writable folder: %q", warning)
 	}
 }
 
@@ -349,8 +364,8 @@ func TestExportDirSafeAcceptsASafeLink(t *testing.T) {
 	f.link("/tmp/link", me, 1, "/safe/real")
 	f.dir("/safe", 0o755, me, 1)
 	f.dir("/safe/real", 0o700, me, 1)
-	if err := f.checks().exportDirSafe("/tmp/link"); err != nil {
-		t.Fatalf("a safe link was refused: %v", err)
+	if warning, err := f.checks().exportDirSafe("/tmp/link"); err != nil || warning != "" {
+		t.Fatalf("a safe link: %q %v", warning, err)
 	}
 }
 
@@ -364,8 +379,8 @@ func TestExportDirSafeChecksThePathAfterALink(t *testing.T) {
 	f.link("/a/link1", me, 1, "/safe")
 	f.dir("/safe", 0o700, me, 1)
 	f.dir("/safe/exports", 0o777, me, 1) // the tail's folder, writable by other accounts
-	if err := f.checks().exportDirSafe("/a/link1/exports"); err == nil {
-		t.Fatal("the folders after a link were not checked")
+	if warning, err := f.checks().exportDirSafe("/a/link1/exports"); err != nil || warning == "" {
+		t.Fatalf("the folders after a link: %q %v", warning, err)
 	}
 }
 
@@ -383,8 +398,8 @@ func TestExportDirSafeResolvesDotDotAfterALink(t *testing.T) {
 	f.dir("/project", 0o755, me, 1)
 	f.dir("/project/releases", 0o755, me, 1)
 	f.dir("/project/out", 0o777, me, 1) // what the system resolves to, unsafe
-	if err := f.checks().exportDirSafe("/srv/exports"); err == nil {
-		t.Fatal("a .. after a link was cleaned instead of resolved")
+	if warning, err := f.checks().exportDirSafe("/srv/exports"); err != nil || warning == "" {
+		t.Fatalf("a .. after a link: %q %v", warning, err)
 	}
 }
 
@@ -401,8 +416,8 @@ func TestExportDirSafeResolvesDotDotAfterAnAbsoluteLink(t *testing.T) {
 	f.dir("/project", 0o755, me, 1)
 	f.dir("/project/releases", 0o755, me, 1)
 	f.dir("/project/out", 0o777, me, 1) // what the system resolves to, unsafe
-	if err := f.checks().exportDirSafe("/srv/exports"); err == nil {
-		t.Fatal("a .. after an absolute link was cleaned instead of resolved")
+	if warning, err := f.checks().exportDirSafe("/srv/exports"); err != nil || warning == "" {
+		t.Fatalf("a .. after an absolute link: %q %v", warning, err)
 	}
 }
 
@@ -416,8 +431,8 @@ func TestExportDirSafeSkipsAMountPointsOwnEntry(t *testing.T) {
 	f.dir("/srv/mnt", 0o775, me, 2)      // a mount point writable by group
 	f.dir("/srv/mnt/data", 0o700, me, 3) // a mount point whose own entry would be refused
 	f.dir("/srv/mnt/data/exports", 0o700, me, 3)
-	if err := f.checks().exportDirSafe("/srv/mnt/data/exports"); err != nil {
-		t.Fatalf("a mount point's own entry was checked: %v", err)
+	if warning, err := f.checks().exportDirSafe("/srv/mnt/data/exports"); err != nil || warning != "" {
+		t.Fatalf("a mount point's own entry: %q %v", warning, err)
 	}
 }
 
@@ -431,11 +446,11 @@ func TestExportDirSafeChecksBelowAMountPoint(t *testing.T) {
 	f.dir("/srv/mnt", 0o755, me, 2)      // a mount point
 	f.dir("/srv/mnt/data", 0o775, me, 2) // writable by group, inside the mount
 	f.dir("/srv/mnt/data/exports", 0o700, me, 2)
-	err := f.checks().exportDirSafe("/srv/mnt/data/exports")
-	if err == nil {
-		t.Fatal("a writable folder inside a mount point was not checked")
+	warning, err := f.checks().exportDirSafe("/srv/mnt/data/exports")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "/srv/mnt/data") {
-		t.Fatalf("the error does not name the writable folder inside the mount: %v", err)
+	if !strings.Contains(warning, "/srv/mnt/data") {
+		t.Fatalf("the warning does not name the writable folder inside the mount: %q", warning)
 	}
 }
