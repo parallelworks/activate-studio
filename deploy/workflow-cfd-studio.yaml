@@ -357,7 +357,8 @@ permissions:
             optional: true
             tooltip: |
               Comma-separated list of the sections to show, from chat, library,
-              search, query, overview, history, agents, workflows. Leave empty for all of them.
+              transfers, search, query, overview, history, workflows, agents, code,
+              terminal. Leave empty for all of them.
           workflows:
             label: Offered Workflows
             type: string
