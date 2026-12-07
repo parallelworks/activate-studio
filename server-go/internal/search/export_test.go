@@ -333,6 +333,50 @@ func TestExportFromARemoteLibrary(t *testing.T) {
 	}
 }
 
+// A host whose gufi_query prints rows and then dies mid-line keeps the rows,
+// as a local export keeps what gufi_query wrote: its exit is the warning, not
+// a 507 about a local volume that is not full.
+func TestExportKeepsARemoteExportCutMidLine(t *testing.T) {
+	e, exports := exportRemoteEngine(t, 5)
+	// The host's gufi_query prints one row without its newline and fails.
+	fake := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte("#!/bin/sh\nprintf 'a\\tb'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256([]byte("single"))
+	defs := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16], "libraries.json")
+	b, err := os.ReadFile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(b, &list); err != nil || len(list) != 1 {
+		t.Fatalf("the library: %v %v", err, list)
+	}
+	list[0]["gufiBin"] = fake
+	if b, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defs, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
+	res, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-remote","name":"cut.tsv"}`), libraries.ViewerOf(""), "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(exports, "cut.tsv")
+	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) {
+		t.Fatalf("%+v", res)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "a\tb" {
+		t.Fatalf("the rows: %q %v", b, err)
+	}
+	if !strings.Contains(res.Warning, "gufi_query") {
+		t.Fatalf("the warning: %q", res.Warning)
+	}
+}
+
 // A query answers gufi.MaxRows rows; its export writes every row, as text
 // or SQLite, with its count, into the export folder alone.
 func TestExportWritesEveryRow(t *testing.T) {

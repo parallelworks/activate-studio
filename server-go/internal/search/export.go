@@ -471,7 +471,10 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
-	if err == nil {
+	if err == nil && !remote {
+		// The remote rows were written here whole by os.WriteFile above; a host
+		// killed mid-line leaves rows to keep, its exit the warning. The
+		// newline heuristic is for gufi_query's own unchecked local writes.
 		err = cutShort(staging, written, o.Format)
 	}
 	if err == nil {
