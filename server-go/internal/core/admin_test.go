@@ -54,7 +54,8 @@ var deploymentChanges = map[string]any{
 	"sections":             []any{"chat", "library", "settings"},
 	"workflowCollection":   []any{"marketplace/hello"},
 	"extdbPreview":         true,
-	"voiceUrl":             "https://voice.example.com",
+	"voicePreview":         true,
+	"voiceService":         "http://127.0.0.1:8770",
 	"appName":              "Lab",
 	"kbMission":            "Our lab.",
 	"claudeCodeAccounts":   "on",
@@ -282,55 +283,66 @@ func TestConfigSignedOut(t *testing.T) {
 	}
 }
 
-// Voice runs on the grounded model's agent mode, which is refused where
-// people sign in: the page is offered it only on a Studio without sign-in.
-func TestVoiceIsOfferedOnlyWithoutSignIn(t *testing.T) {
-	for _, c := range []struct {
-		env  map[string]string
-		want bool
-	}{
-		{map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"}, true},
-		{map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}, false},
-	} {
-		for k, v := range c.env {
-			t.Setenv(k, v)
-		}
-		e := newEnv(t, c.env)
-		for _, who := range []string{"", "ada"} {
-			b := e.do("GET", "/api/config", nil).body
-			if who != "" {
-				b = e.doAs(who, "GET", "/api/config", nil).body
-			}
-			voice, _ := b["features"].(map[string]any)["voice"].(map[string]any)
-			if voice["enabled"] != c.want {
-				t.Errorf("%v %q: %v", c.env, who, voice)
-			}
+// voiceOn is whether /api/config offers the person the Voice button.
+func voiceOn(t *testing.T, b map[string]any) bool {
+	t.Helper()
+	voice, _ := b["features"].(map[string]any)["voice"].(map[string]any)
+	if _, ok := voice["url"]; ok {
+		t.Errorf("the page is given the voice service's address: %v", voice)
+	}
+	return voice["enabled"] == true
+}
+
+// The voice service answers from the Studio with access of its own, so
+// where people sign in only administrators are offered it; on a Studio
+// without sign-in its person is. It needs the preview and an address.
+func TestVoiceIsOfferedToAdministrators(t *testing.T) {
+	on := map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}
+	if !voiceOn(t, newEnv(t, on).do("GET", "/api/config", nil).body) {
+		t.Error("a Studio without sign-in: not offered")
+	}
+	if voiceOn(t, newEnv(t, map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": ""}).do("GET", "/api/config", nil).body) {
+		t.Error("offered with no service address")
+	}
+	if voiceOn(t, newEnv(t, map[string]string{"VOICE_PREVIEW": "", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}).do("GET", "/api/config", nil).body) {
+		t.Error("offered with the preview off")
+	}
+	for k, v := range on {
+		t.Setenv(k, v)
+	}
+	e := signedIn(t)
+	for who, want := range map[string]bool{"boss": true, "deputy": true, "ada": false} {
+		if got := voiceOn(t, e.doAs(who, "GET", "/api/config", nil).body); got != want {
+			t.Errorf("%s: offered %v", who, got)
 		}
 	}
 }
 
-// A voiceEnabled saved from Settings, which no longer offers voice, is not
-// read, and a save no longer takes it: only VOICE_ENABLED turns voice on.
-func TestSavedVoiceIsNotRead(t *testing.T) {
+// The preview is saved from Settings, Feature previews; the address loses
+// a trailing slash and must be http(s). The Unmute preview's saved
+// voiceEnabled and voiceUrl, which it replaced, are not read.
+func TestVoicePreviewSaved(t *testing.T) {
 	e := newEnv(t, nil)
 	os.MkdirAll(e.ix, 0o755)
 	os.WriteFile(filepath.Join(e.ix, "settings.json"), []byte(`{"voiceEnabled":true,"voiceUrl":"https://voice.example"}`), 0o644)
-	b := e.do("GET", "/api/config", nil).body
-	if voice, _ := b["features"].(map[string]any)["voice"].(map[string]any); voice["enabled"] != false {
-		t.Fatalf("a saved voiceEnabled turned voice on: %v", voice)
+	if voiceOn(t, e.do("GET", "/api/config", nil).body) {
+		t.Fatal("the Unmute preview's saved settings turned voice on")
 	}
-	if r := e.do("PUT", "/api/settings", map[string]any{"voiceEnabled": true}); r.status != 200 {
+	if r := e.do("PUT", "/api/settings", map[string]any{"voiceService": "ftp://voice.example"}); r.status != 400 {
+		t.Fatalf("an ftp address: %d %s", r.status, r.raw)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"voicePreview": true, "voiceService": " http://127.0.0.1:8770/ "}); r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
-	if got := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)["voiceEnabled"]; got != false {
-		t.Fatalf("voiceEnabled after a save: %v", got)
+	eff := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	if eff["voicePreview"] != true || eff["voiceService"] != "http://127.0.0.1:8770" {
+		t.Fatalf("after a save: %v %v", eff["voicePreview"], eff["voiceService"])
 	}
-
-	// VOICE_ENABLED=1 and VOICE_URL from the environment keep voice on.
-	env := newEnv(t, map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"})
-	voice, _ := env.do("GET", "/api/config", nil).body["features"].(map[string]any)["voice"].(map[string]any)
-	if voice["enabled"] != true || voice["url"] != "https://voice.example" {
-		t.Fatalf("voice from the environment: %v", voice)
+	if _, ok := eff["voiceUrl"]; ok {
+		t.Fatal("voiceUrl is still in the effective settings")
+	}
+	if !voiceOn(t, e.do("GET", "/api/config", nil).body) {
+		t.Fatal("not offered after the save")
 	}
 }
 

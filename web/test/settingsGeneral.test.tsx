@@ -22,7 +22,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', historyIntervalSec: 86400, suggestedPrompts: ['What is in my folder?'],
   visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, 
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voiceEnabled: false, voiceUrl: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
   bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: 'My own files.',
   sections: [], aiEnabled: true,
@@ -39,6 +39,10 @@ interface Server {
   extdb?: boolean
   /** /api/extdb's vectorsOn: false where the server sets EXTDB_VECTORS=0. */
   noVectors?: boolean
+  /** The voice preview saved on with this service address. */
+  voice?: string
+  /** /api/voice/status's answer. */
+  voiceStatus?: Record<string, unknown>
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -65,7 +69,8 @@ function stub(over: Partial<Server> = {}): Server {
       { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
     ] })
     if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
-    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
+    if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
+    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
     if (url === '/api/setup/port') { s.posts.push({ url, body }); return reply(s.portReply) }
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
@@ -225,14 +230,14 @@ describe('Settings, General tabs', () => {
     expect(screen.queryByText(/cannot be shown/)).toBeNull()
   })
 
-  it('Feature previews: no voice, and the GUFI switch says what it does, with its links', async () => {
+  it('Feature previews: voice off, and the GUFI switch says what it does, with its links', async () => {
     const s = stub()
     at('#view=settings:previews')
     render(<SettingsView />)
     const sw = await screen.findByRole('switch', { name: 'GUFI common external database schema' })
     expect(sw).toHaveAttribute('aria-checked', 'false')
-    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
-    expect(screen.queryByLabelText('Unmute session URL')).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByLabelText('Voice service address')).toBeNull()
     expect(screen.queryByText(/Kyutai|Unmute/)).toBeNull()
     const box = screen.getByTestId('extdb-preview')
     expect(box.textContent).toContain('--external-copy ext')
@@ -247,6 +252,32 @@ describe('Settings, General tabs', () => {
     fireEvent.click(sw)
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ extdbPreview: true }))
+  })
+
+  it('Feature previews, voice: the switch shows the address, both are saved, and a saved service is checked', async () => {
+    const s = stub()
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const sw = await screen.findByRole('switch', { name: 'Voice conversations' })
+    const box = screen.getByTestId('voice-preview')
+    expect(box.textContent).toContain("The Studio's server relays the conversation to a Speakrail")
+    expect(within(box).getByRole('link', { name: /Speakrail/ })).toHaveAttribute('href', 'https://github.com/speakrail/speakrail')
+    expect(screen.queryByTestId('voice-signin')).toBeNull()
+    fireEvent.click(sw)
+    fireEvent.change(screen.getByLabelText('Voice service address'), { target: { value: 'http://127.0.0.1:8770' } })
+    // Not saved yet: nothing to check.
+    expect(within(box).queryByRole('button', { name: 'Check' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ voicePreview: true, voiceService: 'http://127.0.0.1:8770' }))
+    cleanup()
+
+    s.voice = 'http://127.0.0.1:8770'
+    render(<SettingsView />)
+    expect(await screen.findByText('The voice service answers')).toBeInTheDocument()
+    cleanup()
+    s.voiceStatus = { service: s.voice, answers: false, detail: 'Nothing answers at 127.0.0.1:8770. Start the voice service, or check the address.' }
+    render(<SettingsView />)
+    expect(await screen.findByText(/Nothing answers at 127.0.0.1:8770/)).toBeInTheDocument()
   })
 
   it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {
@@ -316,11 +347,10 @@ describe('Settings, agent mode where people sign in', () => {
   }
   afterEach(() => cleanup())
 
-  it('offers no voice setting there', async () => {
+  it('says only administrators are offered voice there', async () => {
     await open('#view=settings:previews', true)
-    expect(await screen.findByRole('switch', { name: 'GUFI common external database schema' })).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
-    expect(screen.queryByTestId('voice-signin')).toBeNull()
+    expect(await screen.findByRole('switch', { name: 'Voice conversations' })).toBeInTheDocument()
+    expect((await screen.findByTestId('voice-signin')).textContent).toContain("only this Studio's administrators see the Voice button")
   })
 
   it('says so beside the grounded model, which keeps studio-rag', async () => {
@@ -340,7 +370,8 @@ describe('Settings, agent mode where people sign in', () => {
   it('says nothing of it on a Studio of one', async () => {
     await open('#view=settings:previews', false)
     expect(await screen.findByRole('switch', { name: 'GUFI common external database schema' })).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Voice conversations' })).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Voice conversations' })).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-signin')).toBeNull()
     cleanup()
     await open('#view=settings:rag', false)
     expect((await screen.findAllByText(/^Grounded model/)).length).toBeGreaterThan(0)

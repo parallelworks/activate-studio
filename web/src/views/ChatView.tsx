@@ -18,7 +18,8 @@ import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
 import { NextUp } from '../components/NextUp'
-import { VoiceOverlay } from '../components/VoiceOverlay'
+import { VoicePanel, startVoice } from '../components/VoicePanel'
+import type { VoiceSession } from '../voice/session'
 import { rememberHash } from '../lastLocation'
 import {
   ChatProvider, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
@@ -357,7 +358,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const credNoteRef = useRef<string | null>(null)
   credNoteRef.current = credNote
   const effectiveTheme = useEffectiveTheme()
-  const [voiceOpen, setVoiceOpen] = useState(false)
+  // A spoken conversation (the voice preview), from the Voice button's
+  // click until it is closed; leaving the chat ends it.
+  const [voice, setVoice] = useState<VoiceSession | null>(null)
+  useEffect(() => () => { voice?.stop() }, [voice])
   const vocab = useLabelVocabulary()
   const [scope, setScope] = useState<Set<string>>(new Set())
   const [chatFilter, setChatFilterState] = useState<'all' | 'mine'>(getChatListFilter())
@@ -834,10 +838,12 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <MentionPalette canvas={canvasRef} />}
           <MentionLinks canvas={canvasRef} libraries={libraries} />
           {!showAttachments && !showManage && <NextUp canvas={canvasRef} />}
-          {voiceOpen && cfg.features?.voice?.url && <VoiceOverlay url={cfg.features.voice.url} onClose={() => setVoiceOpen(false)} />}
+          {voice && !showManage && <VoicePanel session={voice} onRestart={() => setVoice(startVoice())} onClose={() => setVoice(null)} />}
           <div className="chat-controls" hidden={showManage}>
             {cfg.features?.voice?.enabled && (
-              <button className="scope-btn voice-btn" title="Talk with the assistant (feature preview)" onClick={() => setVoiceOpen(true)}>
+              <button className={voice ? 'scope-btn voice-btn active' : 'scope-btn voice-btn'} aria-pressed={!!voice}
+                title={voice ? 'End the voice conversation' : 'Talk with the assistant (feature preview)'}
+                onClick={() => setVoice(voice ? null : startVoice())}>
                 <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2M5.5 14.5h5"/></svg>
                 <span className="persona-label">Voice</span>
               </button>

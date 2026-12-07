@@ -308,16 +308,18 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("agentExecution", s)
 	}
-	// voiceEnabled is no longer taken: voice is VOICE_ENABLED's alone.
 	if v, ok := in("extdbPreview"); ok {
 		set("extdbPreview", jsval.Truthy(v))
 	}
-	if _, ok := in("voiceUrl"); ok {
-		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceUrl")), "")
+	if v, ok := in("voicePreview"); ok {
+		set("voicePreview", jsval.Truthy(v))
+	}
+	if _, ok := in("voiceService"); ok {
+		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceService")), "")
 		if u != "" && !httpRe.MatchString(u) {
-			return bad("voice URL must be http(s)")
+			return bad("the voice service address must be http(s)")
 		}
-		set("voiceUrl", orNil(u))
+		set("voiceService", orNil(u))
 	}
 	if v, ok := in("maxToolRounds"); ok {
 		n := jsval.Number(v)
