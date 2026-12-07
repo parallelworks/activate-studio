@@ -401,7 +401,7 @@ A session on another machine has the Studio's search tools once its pw code has 
 
 ## Terminal
 
-Terminal opens a shell in the Studio. Pick a target and press **Open**: **This computer**, a host over ssh (from your libraries, `~/.ssh/config`, or a `user@host` you type), or a cluster over `pw ssh`. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Leaving the page, or **Close**, ends the shell.
+Terminal opens a shell in the Studio. Pick a target and press **Open**: **This computer**, a host over ssh (from your libraries, `~/.ssh/config`, or a `user@host` you type), or a cluster over `pw ssh`. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so on a shared Studio an ssh login does not act as the person; use a cluster for that. Leaving the page, or **Close**, ends the shell.
 
 With sign-in on, **This computer** is not offered: that shell would run as the Studio's own account, which no person may borrow. Use a host or a cluster instead. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
 
