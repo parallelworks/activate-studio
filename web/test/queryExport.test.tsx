@@ -91,6 +91,17 @@ describe('exporting every row from the Query page', () => {
     expect(screen.getByRole('link', { name: 'q.db' })).toHaveAttribute('href', '/api/query/exports/q.db')
   })
 
+  it('offers TSV only for SQL of your own, which has no SQLite form', async () => {
+    render(<QueryView onOpen={() => {}} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'SQL' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    await screen.findByText('reports/q1.pdf')
+    await pick(screen.getByRole('combobox', { name: 'Export format' }), 'SQLite')
+    const button = screen.getByRole('button', { name: 'Export all rows…' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button.getAttribute('title')).toContain('TSV')
+  })
+
   it('writes the query that produced the rows, not one edited after it ran', async () => {
     render(<QueryView onOpen={() => {}} />)
     fireEvent.change(screen.getAllByRole('textbox', { name: 'Value' })[0], { target: { value: 'the run' } })

@@ -112,6 +112,24 @@ func TestMakeStagingWarnsOfAWritableAncestor(t *testing.T) {
 	}
 }
 
+// A sticky export folder is allowed without a warning: another account can
+// write in it but cannot rename this account's staging folder there.
+func TestMakeStagingAllowsAStickyExportFolder(t *testing.T) {
+	dir, err := os.MkdirTemp("", "exports-sticky-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, os.ModeSticky|0o777); err != nil {
+		t.Skipf("a sticky folder cannot be made here: %v", err)
+	}
+	staging, warning, err := makeStaging(dir)
+	if err != nil || warning != "" {
+		t.Fatalf("a sticky export folder: %q %v", warning, err)
+	}
+	os.RemoveAll(staging)
+}
+
 // A sticky folder above the export folder is allowed: another account cannot
 // rename this account's entries there.
 func TestMakeStagingAllowsAStickyAncestor(t *testing.T) {

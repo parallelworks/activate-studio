@@ -88,8 +88,8 @@ func (c pathChecks) exportDirSafe(dir string) (string, error) {
 	if !exportDirMine(st) {
 		return "", fmt.Errorf("%s belongs to another account, which can make it writable and rename what is in it, so an export there cannot be kept", given)
 	}
-	if exportDirWritable(st) {
-		warnings = append(warnings, fmt.Sprintf("%s is writable by other accounts, so one could rename the staging folder away during an export", given))
+	if exportDirWritable(st) && st.Mode()&os.ModeSticky == 0 {
+		warnings = append(warnings, fmt.Sprintf("%s is writable by other accounts, so one could rename the staging folder away during an export", real))
 	}
 	return strings.Join(unique(warnings), "; "), nil
 }

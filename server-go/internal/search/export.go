@@ -456,6 +456,13 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		run, err = e.exportRemote(ctx, l, plan)
 		if err == nil {
 			err = os.WriteFile(filepath.Join(staging, o.Name), run.Stdout, 0o644)
+			// The rows come back whole and are written here, so a full volume
+			// is the same 507 a local export answers.
+			if err != nil {
+				if free, ok := freeBytes(staging); ok && free <= 0 {
+					err = apierr.New(507, "the volume the export folder is on ran out of space as the export was written, so it was not kept: free some space there, or narrow the query, and export again")
+				}
+			}
 		}
 	} else {
 		run, err = e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
@@ -524,7 +531,10 @@ func (e *Engine) exportRemote(ctx context.Context, l libraries.Library, plan guf
 			plan.Stages.C = nil
 			continue
 		}
-		if r.Code != 0 {
+		// A GUFI that fails after printing some rows is kept, as a local
+		// export's file is, and its exit is the export's warning; with no rows
+		// there is nothing to keep.
+		if r.Code != 0 && len(r.Raw) == 0 {
 			why := lastLine(r.Stderr)
 			if why == "" {
 				why = strconv.Itoa(r.Code)

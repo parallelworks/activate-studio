@@ -148,6 +148,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // An export reads one library, and an SQLite database is written where the
   // index is, so a library on another computer exports as text.
   const remoteExport = libraries.find(l => l.id === exportLibrary)?.access?.where === 'system'
+  // SQL of your own has no SQLite form, and where people sign in only the
+  // Studio's administrators export (settingsLocked is that same test).
+  const rawExport = !!resultPayload?.sql
+  const exportAdminOnly = !!cfg.settingsLocked
   // saved
   const [saved, setSaved] = useState<SavedQuery[]>([])
   const [saveName, setSaveName] = useState('')
@@ -302,11 +306,15 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // A row's library: its own across several, else the one queried. "all"
   // is a row totalled over libraries, which is no single file or folder.
   const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
-  const exportWhy = !exportLibrary
-    ? 'Choose one library to export every row. Export CSV saves the rows shown.'
-    : remoteExport && exportFormat === 'sqlite'
-      ? 'A library on another computer exports as TSV: its SQLite database is written where the index is.'
-      : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, written on the Studio's computer`
+  const exportWhy = exportAdminOnly
+    ? "Only the Studio's administrators export query results: the files are written as its account."
+    : !exportLibrary
+      ? 'Choose one library to export every row. Export CSV saves the rows shown.'
+      : rawExport && exportFormat === 'sqlite'
+        ? 'SQL of your own exports as TSV: it has no SQLite form.'
+        : remoteExport && exportFormat === 'sqlite'
+          ? 'A library on another computer exports as TSV: its SQLite database is written where the index is.'
+          : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, written on the Studio's computer`
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
@@ -499,7 +507,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* Every row, past the 2,000-row cap: written by the server. */}
                 <Select aria-label="Export format" className="query-pick-narrow" items={EXPORT_FORMATS} value={exportFormat}
                   onValueChange={v => { if (v) setExportFormat(v) }} />
-                <Button size="sm" variant="outline" loading={exporting} disabled={!exportLibrary || (remoteExport && exportFormat === 'sqlite')}
+                <Button size="sm" variant="outline" loading={exporting} disabled={exportAdminOnly || !exportLibrary || (exportFormat === 'sqlite' && (remoteExport || rawExport))}
                   focusableWhenDisabled onClick={() => void exportAll()} title={exportWhy}>
                   Export all rows…
                 </Button>
