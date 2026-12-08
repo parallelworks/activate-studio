@@ -36,6 +36,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -586,76 +587,75 @@ func writePort(file string, p int) {
 // (its macOS parts, the system proxy and the login shell's PATH, excepted),
 // then studio.env on top.
 func (s *Supervisor) serverEnv(port int, settings map[string]string) []string {
-	env := map[string]string{}
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
-		}
-	}
-	delete(env, "KB_ROOT")
-	env["INDEX_BASE"] = filepath.Join(s.DataDir, "index")
-	env["NODE_ENV"] = "production"
-	if _, set := env["AI_ENABLED"]; !set {
-		env["AI_ENABLED"] = "0"
-	}
+	return s.serverEnvFor(runtime.GOOS, os.Environ(), port, settings)
+}
+
+// serverEnvFor is serverEnv for goos and environ, so a test can ask for
+// Windows' rules on any system. On Windows an environment's keys match
+// whatever their case: the inherited one is usually Path, and a lookup for
+// PATH in a case-sensitive map misses it, so the child would get only the
+// tree's folders and lose the inherited PATH (C:\Windows among it), which
+// tesseract and GUFI's programs are found by.
+func (s *Supervisor) serverEnvFor(goos string, environ []string, port int, settings map[string]string) []string {
+	env := newEnvList(goos, environ)
+	env.unset("KB_ROOT")
+	env.set("INDEX_BASE", filepath.Join(s.DataDir, "index"))
+	env.set("NODE_ENV", "production")
+	env.setDefault("AI_ENABLED", "0")
 	// The payload's own GUFI, tesseract and modules, as the run script gives
 	// them (a Windows tree has no run script; the shell stands in for it).
 	if s.Tree != "" {
 		tree := s.Tree
 		if dirExists(filepath.Join(tree, "gufi", "bin")) {
-			if _, set := env["STUDIO_GUFI_PREFIX"]; !set {
-				env["STUDIO_GUFI_PREFIX"] = filepath.Join(tree, "gufi")
-			}
-			if _, set := env["GUFI_BIN"]; !set {
-				env["GUFI_BIN"] = filepath.Join(tree, "gufi", "bin")
-			}
+			env.setDefault("STUDIO_GUFI_PREFIX", filepath.Join(tree, "gufi"))
+			env.setDefault("GUFI_BIN", filepath.Join(tree, "gufi", "bin"))
 		}
 		if dirExists(filepath.Join(tree, "ocr", "share", "tessdata")) {
-			if _, set := env["TESSDATA_PREFIX"]; !set {
-				env["TESSDATA_PREFIX"] = filepath.Join(tree, "ocr", "share", "tessdata")
-			}
+			env.setDefault("TESSDATA_PREFIX", filepath.Join(tree, "ocr", "share", "tessdata"))
 		}
 		if fileExists(filepath.Join(tree, "app", "occt", "occt-import-js.wasm")) {
-			if _, set := env["STUDIO_OCCT_WASM"]; !set {
-				env["STUDIO_OCCT_WASM"] = filepath.Join(tree, "app", "occt", "occt-import-js.wasm")
-			}
+			env.setDefault("STUDIO_OCCT_WASM", filepath.Join(tree, "app", "occt", "occt-import-js.wasm"))
 		}
 		var front []string
 		if s.realNode() {
 			front = append(front, filepath.Dir(s.Node))
 		}
 		front = append(front, filepath.Join(tree, "ocr", "bin"), filepath.Join(tree, "gufi", "bin"))
-		env["PATH"] = strings.Join(front, string(os.PathListSeparator)) +
-			string(os.PathListSeparator) + env["PATH"]
+		path, _ := env.get("PATH")
+		env.set("PATH", strings.Join(front, string(os.PathListSeparator))+
+			string(os.PathListSeparator)+path)
 	}
-	for k, v := range settings {
-		env[k] = v
+	// studio.env on top, in a fixed order so the child's environment is the
+	// same from one start to the next.
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		env.set(k, settings[k])
 	}
 	// The embedding models ship with the payload; the index refers to them.
 	if s.Tree != "" {
-		if base := env["INDEX_BASE"]; base != "" {
+		if base, _ := env.get("INDEX_BASE"); base != "" {
 			linkModel(filepath.Join(s.Tree, "models", "minilm-l6"), filepath.Join(base, "models", "minilm-l6"))
 			linkModel(filepath.Join(s.Tree, "models", "minilm384.gguf"), filepath.Join(base, "models", "minilm384.gguf"))
 		}
 	}
-	if env["KB_ROOT"] == "" {
-		env["KB_ROOT"] = s.KBRoot
+	if kb, _ := env.get("KB_ROOT"); kb == "" {
+		env.set("KB_ROOT", s.KBRoot)
 		_ = os.MkdirAll(s.KBRoot, 0o755)
-	} else if _, set := env["KB_STARTER_DIRS"]; !set {
+	} else if _, set := env.get("KB_STARTER_DIRS"); !set {
 		// A folder the person chose holds their own material.
-		env["KB_STARTER_DIRS"] = ""
+		env.set("KB_STARTER_DIRS", "")
 	}
 	// Not settings: loopback only, the restart and settings-file contract.
-	env["PORT"] = strconv.Itoa(port)
-	env["HOST"] = "127.0.0.1"
-	env["STUDIO_CONFIG_FILE"] = filepath.Join(s.DataDir, "studio.env")
-	env["STUDIO_RESTARTABLE"] = "1"
-	env["STUDIO_DATA_DIR"] = s.DataDir
-	out := make([]string, 0, len(env))
-	for k, v := range env {
-		out = append(out, k+"="+v)
-	}
-	return out
+	env.set("PORT", strconv.Itoa(port))
+	env.set("HOST", "127.0.0.1")
+	env.set("STUDIO_CONFIG_FILE", filepath.Join(s.DataDir, "studio.env"))
+	env.set("STUDIO_RESTARTABLE", "1")
+	env.set("STUDIO_DATA_DIR", s.DataDir)
+	return env.list()
 }
 
 // realNode reports whether the payload has a Node to run behind the Go
