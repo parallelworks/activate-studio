@@ -58,10 +58,10 @@ func TestGatewayChatMessage(t *testing.T) {
 	m := GatewayChatMessage(param400, personal)
 	has(t, "rejected parameter", m, `parameter this provider does not accept`)
 	hasNot(t, "rejected parameter", m, `(?i)expired|renew|locked`)
-	if !strings.HasPrefix(m, personal+" cannot be called right now") {
+	if !strings.HasPrefix(m, "gpt-5.6-sol cannot be called right now") {
 		t.Errorf("does not name the model first: %q", m)
 	}
-	has(t, "rejected parameter", m, `Provider said: gateway chat 400`)
+	has(t, "rejected parameter", m, `Provider said: .*Unsupported parameter: max_output_tokens`)
 	has(t, "rejected parameter", m, `Other models are unaffected`)
 
 	m = GatewayChatMessage(`gateway chat 401: {"error":"unauthorized"}`, personal)
@@ -115,11 +115,11 @@ func TestCredentialRejectionMessage(t *testing.T) {
 
 	m = CredentialRejectionMessage("deployment", nil, nil, nil, now)
 	has(t, "deployment credential", m, `deployment credential`)
-	has(t, "deployment credential", m, `Settings, Model access`)
+	has(t, "deployment credential", m, `Settings, Accounts`)
 
 	m = CredentialRejectionMessage("cli", nil, nil, llm.Str("work"), now)
 	has(t, "pw CLI sign-in", m, `pw CLI context work \(401\)`)
-	has(t, "pw CLI sign-in", m, `Sign in again under Settings, Model access`)
+	has(t, "pw CLI sign-in", m, `Sign in again under Settings, Accounts`)
 	hasNot(t, "pw CLI sign-in", m, `operator`)
 }
 
