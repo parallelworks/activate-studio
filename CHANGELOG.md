@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.229 (2026-12-08)
+
+### An embedded session or 3D model stays put while the chat redraws (#1145)
+
+An embedded session or 3D model in a chat reply reloaded every 15 seconds and lost what the person had done in it: a Design Explorer page cleared its brushing, and a 3D model went back to its first view. The chat view made the markdown tags it hands to the chat package inside its render, with the image renderer as an inline function, and the package's renderer rebuilds its tags whenever that object changes, so each redraw of the chat remounted every reply's images, frames included. The tags are now one object made once, and a test checks that an embed's frame is the same element after the chat redraws.
+
 ## v1.228 (2026-12-08)
 
 ### A 3D model shows in a chat while All libraries is open (#1139)
