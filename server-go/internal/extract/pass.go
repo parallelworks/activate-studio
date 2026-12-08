@@ -53,6 +53,9 @@ type FileResult struct {
 	// Reason is why a file that was not read was not, in plain words
 	// (ReasonFor), when Action is Failed and there is no Text.
 	Reason string
+	// keep is set where the failure was this computer's (a copy or a
+	// write), not the file's: its entry is not dropped.
+	keep bool
 }
 
 // Update brings the cache entry for one file up to date, as today's two
@@ -68,12 +71,19 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Kind = x.KindOf(name)
 	cache := CacheFile(cacheRoot, rel)
 	orig := src
+	var st os.FileInfo
 	defer func() {
 		if r.Action == Failed {
 			if r.Text == "" {
 				r.Reason = ReasonFor(orig, r.Err)
 			}
-			x.dropEntry(cache, rel)
+			// Only the text of an earlier version goes: a reader missing
+			// or failing today says nothing against an entry that still
+			// matches the file, and nothing new replaces it until the
+			// folder changes again.
+			if st != nil && !r.keep && stale(cache, st) {
+				x.dropEntry(cache, rel)
+			}
 		}
 	}()
 	st, err := os.Stat(src)
@@ -103,7 +113,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 			src, done, err = x.local(src, st)
 			defer done()
 			if err != nil {
-				r.Action, r.Err = Failed, err
+				r.Action, r.Err, r.keep = Failed, err, true
 				return r
 			}
 		}
@@ -126,7 +136,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		src, done, err = x.local(src, st)
 		defer done()
 		if err != nil {
-			r.Action, r.Err = Failed, err
+			r.Action, r.Err, r.keep = Failed, err, true
 			return r
 		}
 	}
@@ -161,7 +171,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	if err := writeEntry(cache, text, st); err != nil {
 		x.log("cache write failed %s: %v", cache, err)
-		r.Action, r.Text, r.Err = Failed, text, err
+		r.Action, r.Text, r.Err, r.keep = Failed, text, err, true
 		return r
 	}
 	r.Action = Written
@@ -203,7 +213,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache string, st os
 	}
 	if err := writeEntry(cache, entry, st); err != nil {
 		x.log("preextract: %s: %.200s", r.Rel, err)
-		r.Err = err
+		r.Err, r.keep = err, true
 		return
 	}
 	r.Action, r.Converted, r.Err = Written, true, nil
@@ -328,7 +338,7 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 	}
 	if err := writeEntry(cache, text, st); err != nil {
 		x.log("cache write failed %s: %v", cache, err)
-		r.Action, r.Text, r.Err = Failed, text, err
+		r.Action, r.Text, r.Err, r.keep = Failed, text, err, true
 		return r
 	}
 	r.Action = Written

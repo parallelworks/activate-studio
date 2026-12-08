@@ -1,7 +1,9 @@
 package extract
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,6 +135,81 @@ func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
 	if !strings.Contains(strings.Join(logged, "\n"), "budget.docx: could not be read") {
 		t.Errorf("the log does not name it: %q", logged)
 	}
+}
+
+// A file whose reader fails today (no LibreOffice, a reader timing out, a
+// caption request refused) keeps an entry that still matches it: one from
+// before stamps that is not older than the file, which an upgrade reads
+// again, and a stamped one.
+func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
+	ctx := context.Background()
+	kb, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kb, "notes.odt")
+	put(t, src, []byte("not a zip"))
+	hourAgo := time.Now().Add(-time.Hour)
+	os.Chtimes(src, hourAgo, hourAgo)
+	entry := CacheFile(cache, "notes.odt")
+	put(t, entry, []byte("the minutes name the tapir"))
+	if r := newX(t, Options{}).Update(ctx, src, "notes.odt", cache); r.Action != Failed {
+		t.Fatalf("an unreadable file: %+v", r)
+	}
+	if _, err := os.Stat(entry); err != nil {
+		t.Errorf("an entry from before stamps was dropped: %v", err)
+	}
+
+	img := filepath.Join(kb, "p.png")
+	put(t, img, bytes.Repeat([]byte{1}, MinImageBytes+1))
+	st, _ := os.Stat(img)
+	if err := writeEntry(CacheFile(cache, "p.png"), "", st); err != nil {
+		t.Fatal(err)
+	}
+	x := newX(t, Options{Vision: Vision{Model: "m", Key: "k", BaseURL: "http://127.0.0.1:1"}})
+	if r := x.Update(ctx, img, "p.png", cache); r.Action != Failed {
+		t.Fatalf("a refused caption: %+v", r)
+	}
+	if _, err := os.Stat(CacheFile(cache, "p.png")); err != nil {
+		t.Errorf("the stamped entry of an unchanged image was dropped: %v", err)
+	}
+}
+
+// A failure of this computer's, not the file's, keeps the entry: a source
+// that cannot be stat'ed (a share gone away) and an entry that cannot be
+// written (a full disk), even for a file that changed.
+func TestAStatOrWriteFailureKeepsTheEntry(t *testing.T) {
+	ctx := context.Background()
+	x := newX(t, Options{})
+	first := func(t *testing.T) (src, entry, cache string) {
+		kb, cache := t.TempDir(), t.TempDir()
+		src = filepath.Join(kb, "memo.eml")
+		put(t, src, mailOf("the first draft names the aardvark"))
+		if r := x.Update(ctx, src, "memo.eml", cache); r.Action != Written {
+			t.Fatalf("first pass: %+v", r)
+		}
+		return src, CacheFile(cache, "memo.eml"), cache
+	}
+	t.Run("stat", func(t *testing.T) {
+		src, entry, cache := first(t)
+		os.Remove(src)
+		if r := x.Update(ctx, src, "memo.eml", cache); r.Action != Failed {
+			t.Fatalf("%+v", r)
+		}
+		if got, err := os.ReadFile(entry); err != nil || !strings.Contains(string(got), "aardvark") {
+			t.Errorf("a failed stat dropped the entry: %q, %v", got, err)
+		}
+	})
+	t.Run("write", func(t *testing.T) {
+		src, entry, cache := first(t)
+		put(t, src, mailOf("the final version names the pangolin"))
+		rename = func(string, string) error { return errors.New("no space left on device") }
+		t.Cleanup(func() { rename = os.Rename })
+		r := x.Update(ctx, src, "memo.eml", cache)
+		if r.Action != Failed || !strings.Contains(r.Text, "pangolin") {
+			t.Fatalf("%+v", r)
+		}
+		if got, err := os.ReadFile(entry); err != nil || !strings.Contains(string(got), "aardvark") {
+			t.Errorf("a failed write dropped the entry: %q, %v", got, err)
+		}
+	})
 }
 
 // A document whose name is as long as a folder takes (255 bytes on APFS

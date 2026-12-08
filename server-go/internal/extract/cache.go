@@ -144,13 +144,16 @@ func writeEntry(file, text string, src os.FileInfo) error {
 	}
 	if werr == nil {
 		// CreateTemp makes the file 0600, which it keeps.
-		werr = os.Rename(name, file)
+		werr = rename(name, file)
 	}
 	if werr != nil {
 		os.Remove(name)
 	}
 	return werr
 }
+
+// rename is os.Rename, which a test makes fail as a full disk would.
+var rename = os.Rename
 
 // stampOf is the size and mtime an entry records for its source.
 func stampOf(src os.FileInfo) string {
@@ -298,4 +301,19 @@ func UnstampedFresh(file string, src os.FileInfo) bool {
 		return false
 	}
 	return !st.ModTime().Before(src.ModTime())
+}
+
+// stale reports whether an entry holds the text of an earlier version of
+// its source: its stamp is another size or mtime, or it has none and is
+// older than the source. An entry from before stamps that is not older is
+// the one an upgrade reads again, whose text is still good.
+func stale(file string, src os.FileInfo) bool {
+	st, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+	if stamp := EntryStamp(file); stamp != "" {
+		return stamp != stampOf(src)
+	}
+	return st.ModTime().Before(src.ModTime())
 }
