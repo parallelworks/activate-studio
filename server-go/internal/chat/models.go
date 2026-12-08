@@ -731,8 +731,8 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 			return apierr.New(403, "not verified")
 		}
 		return apierr.New(403, "A key is no longer shared with everyone here: each person uses their own ACTIVATE sign-in or key, under Settings, Accounts.")
-	}))
-	h("POST /api/me/model-key/unshare", guard(func(w http.ResponseWriter, r *http.Request) error {
+	})
+	h("POST /api/me/model-key/unshare", func(w http.ResponseWriter, r *http.Request) error {
 		u := user(r)
 		if u == nil {
 			return apierr.New(403, "not verified")
