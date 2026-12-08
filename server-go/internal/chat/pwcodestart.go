@@ -441,8 +441,9 @@ func personaElsewhere(persona, machine string) string {
 }
 
 // startMode is the permission mode a session on mach starts in: the one
-// asked for, refused above the machine's remote ceiling, else the Studio's
-// own for pw code, narrowed to the ceiling, else read-only.
+// asked for, refused above the machine's remote ceiling, else the default
+// (defaultStartMode), with a deployment's plan, which goes to no other
+// machine, as read-only.
 func (m *Module) startMode(mach *jsonv.Object, name, asked string) (string, error) {
 	ceiling, why := remoteCeiling(mach)
 	if asked != "" {
@@ -455,17 +456,60 @@ func (m *Module) startMode(mach *jsonv.Object, name, asked string) (string, erro
 		}
 		return asked, nil
 	}
-	mode := m.eff().PWCodePermissionMode
-	if _, ok := modeRank[mode]; !ok {
-		return "read-only", nil
-	}
-	if modeRank[mode] > modeRank[ceiling] {
-		mode = ceiling
-	}
-	if mode == "auto" && !takesMode(mach, "auto") {
-		mode = "accept-edits"
+	mode := defaultStartMode(m.eff().PWCodePermissionMode, ceiling, func(x string) bool { return takesMode(mach, x) })
+	if mode == pwcode.PlanMode {
+		mode = "read-only"
 	}
 	return mode, nil
+}
+
+// startDefault is the mode a new chat starts in where the person chose
+// none, as its composer shows it (newChatStart.ts).
+const startDefault = "auto"
+
+// defaultStartMode is the permission mode a session starts in where the
+// person chose none: the deployment's (Settings, pw code permissions),
+// else auto, held to the machine's ceiling, and accept-edits on a pw code
+// too old for auto. It is never bypass-permissions, which only a person
+// picks, even where the machine takes it. A deployment's plan has no rank
+// and is passed back as it is. takes says whether the machine's pw code
+// lists a mode.
+func defaultStartMode(deployed, ceiling string, takes func(string) bool) string {
+	mode := firstNonEmpty(deployed, startDefault)
+	if mode == pwcode.PlanMode {
+		return mode
+	}
+	rank, ok := modeRank[mode]
+	if !ok || mode == "bypass-permissions" {
+		return "read-only"
+	}
+	if c, ok := modeRank[ceiling]; !ok {
+		return "read-only"
+	} else if rank > c {
+		mode = ceiling
+	}
+	if mode == "auto" && !takes("auto") {
+		mode = "accept-edits"
+	}
+	return mode
+}
+
+// ownStartMode is the mode a session the Studio makes on its own machine
+// starts in where nobody chose one: the default, held to what that
+// machine's pw code says it takes, as the composer holds it. Where the
+// daemon has not said, the deployment's mode as it is, or "" for pw
+// code's own default.
+func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed string) string {
+	here, err := m.pwcodeHereCached(ctx, r)
+	if err != nil || here == nil || here.status == nil {
+		return deployed
+	}
+	st := jsonv.Obj(here.status)
+	if st == nil {
+		return deployed
+	}
+	ceiling, _ := remoteCeiling(st)
+	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
 }
 
 // takesMode says whether mach's pw code lists mode; one that lists none is
@@ -600,6 +644,11 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 	persona := extensions.NormalizeName(r.URL.Query().Get("persona"))
 	out := reqbody.O("available", true, "machines", machines, "sessions", recent,
 		"machine", directMachine, "folder", m.startFolder(r, persona), "remote", remote)
+	// The mode Settings starts new chats in, which the composer shows
+	// before its own default.
+	if mode := m.eff().PWCodePermissionMode; mode != "" {
+		out.SetValue("permissionMode", mode)
+	}
 	if ownOnly {
 		out.SetValue("partial", true)
 	}

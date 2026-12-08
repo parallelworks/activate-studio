@@ -554,8 +554,9 @@ const (
 //
 // pw code keeps the mode of any session, /plan's too, as the mode of every
 // later one that names none. A session the Studio makes starts as its
-// settings say, "pw code's default (asks before commands)", so one that
-// comes up in plan mode unasked is made again in pw code's own default.
+// settings say, so one that names no mode (where the machine did not say
+// what it takes) and comes up in plan mode unasked is made again in pw
+// code's own default.
 func CreateSession(ctx context.Context, c Client, req *jsonv.Object) (*jsonv.Object, error) {
 	if err := ClaudeCodeRefused(ctx, req); err != nil {
 		return nil, err

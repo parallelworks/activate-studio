@@ -429,6 +429,53 @@ def chat_continue():
     signin("cy", "oldbox", "signed")
 
 
+def own_ceiling(user, want):
+    """The ceiling the composer's listing gives user's machine on
+    teamcluster, once it says want (the Studio keeps the daemon's status a
+    minute)."""
+    got = None
+    for _ in range(80):
+        st, j, _ = call(user, "GET", "/api/chat/pwcode/start?machines=own")
+        own = next((m for m in (j or {}).get("machines", []) if m.get("id") == "studio"), {}) if isinstance(j, dict) else {}
+        got = own.get("remoteMaxPermissionMode")
+        if got == want:
+            return got
+        time.sleep(1)
+    return got
+
+
+def session_mode(user, t):
+    if not t.session:
+        return None
+    st, j = daemon_http(user, "teamcluster", "GET", f"/v1/sessions/{t.session}")
+    return j.get("permissionMode") if isinstance(j, dict) else None
+
+
+@scenario("chat-start-mode", "a new pw code chat starts in auto, or the widest mode below it the machine takes, never bypass unasked; a mode set in Settings first", fast=True)
+def chat_start_mode():
+    u = "eve"
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told teamcluster's ceiling, accept-edits", own_ceiling(u, "accept-edits") == "accept-edits")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: under an accept-edits ceiling a new chat's session starts in accept-edits", session_mode(u, t) == "accept-edits", t.said or t.raw[-300:])
+    on("teamcluster", u, "echo bypass-permissions > ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told the ceiling is now bypass-permissions", own_ceiling(u, "bypass-permissions") == "bypass-permissions")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: where the machine allows bypass a new chat's session starts in auto", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="bypass-permissions")
+    check(f"{u}: bypass-permissions when picked", session_mode(u, t) == "bypass-permissions", t.said or t.raw[-300:])
+    st, _, b = call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": "read-only"})
+    check("olivia (administrator) starts new pw code chats read-only", st == 200, b[:200])
+    st, j, _ = call(u, "GET", "/api/chat/pwcode/start?machines=own")
+    check(f"{u}: the composer is told Settings' mode", isinstance(j, dict) and j.get("permissionMode") == "read-only", j)
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: with Settings at read-only a new chat's session starts read-only", session_mode(u, t) == "read-only", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="auto")
+    check(f"{u}: a pick wins over Settings", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": ""})
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
+
+
 def paste(user, host):
     st, j, b = call(user, "GET", "/api/mcp/bridge")
     p = (j or {}).get("paste") if isinstance(j, dict) else None

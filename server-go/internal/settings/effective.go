@@ -103,7 +103,7 @@ type Effective struct {
 	// the daemon's default.
 	PWCodeModel string `json:"pwcodeModel"`
 	// PWCodePermissionMode is the permission mode they start in; "" for
-	// the daemon's default.
+	// auto, held to what the machine takes (chat.defaultStartMode).
 	PWCodePermissionMode string `json:"pwcodePermissionMode"`
 	// ClaudeCodeAccounts is whether pw code may run on Claude Code
 	// accounts here: "on", "off", or "auto" (on for a Studio of one, off
