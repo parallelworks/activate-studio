@@ -32,9 +32,12 @@ mkdir -p "$STAGING"
 
 # gufi_dir2index creates $STAGING/<basename of KB_ROOT>.
 # -x records extended attributes; thread count sized to the host.
-# The folder names left out, one a line: written only when missing, so edits stay.
+# The folder names left out, one a line: written only when missing, so edits
+# stay. skipfile.Default's list; quoted where a shell reads a name otherwise.
 SKIP_FILE="$INDEX_BASE/skip-dirs.txt"
-[ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github > "$SKIP_FILE"
+[ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github \
+  .snapshot '~snapshot' .zfs .snapshots '#snapshot' \
+  .Trash .Trashes .Spotlight-V100 .fseventsd .npm .cargo .local .config > "$SKIP_FILE"
 # nproc is GNU; macOS answers through sysctl.
 THREADS="${INDEX_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 t0=$(date +%s)

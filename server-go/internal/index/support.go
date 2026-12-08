@@ -44,11 +44,16 @@ type Scan struct {
 	Locked []Locked
 }
 
+// finderFiles are the files Finder writes in a folder it shows. Their times
+// do not move their folder's: opening a folder in Finder is no change to
+// its files, and would have the next sync read it again.
+var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
+
 // ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
 // indexes: the folders the skip file names (and the defaults skipfile.Set
 // adds) are passed over, and every other folder and file is taken, dot
 // names too, so a hidden folder or file changed is synced as the build
-// indexed it.
+// indexed it. Finder's own files (finderFiles) are counted, not timed.
 func ScanLatest(root string, skip []string) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
@@ -114,6 +119,9 @@ func ScanLatest(root string, skip []string) Scan {
 			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
 			spawn(&wg, func() {
 				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
+					if finderFiles[name] {
+						continue
+					}
 					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {
 						latest[p] = max(latest[p], msOf(st))
 						ctime[p] = max(ctime[p], ctimeMs(st))
@@ -183,9 +191,9 @@ type DepthRecord struct {
 	SkipTypes []string `json:"skipTypes,omitempty"`
 	// SkipDirs are the folder names it left out (its skip file). A record
 	// written before they were kept has none, so every name listed now
-	// counts as newly left out once: a sync looks at no folder whose name
-	// starts with a dot, and an index built before .snapshot was listed
-	// holds every snapshot.
+	// counts as newly left out once: an index built before .snapshot was
+	// listed holds every snapshot, which the first sync after the upgrade
+	// takes out.
 	SkipDirs []string `json:"skipDirs,omitempty"`
 }
 

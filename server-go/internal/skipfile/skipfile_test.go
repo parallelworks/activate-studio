@@ -1,6 +1,7 @@
 package skipfile
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ func TestEnsureWritesOnlyAMissingFile(t *testing.T) {
 		t.Fatalf("new file lists %q", got)
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n" {
+	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.Trash\n.Trashes\n.Spotlight-V100\n.fseventsd\n.npm\n.cargo\n.local\n.config\n" {
 		t.Fatalf("new file %q %v", b, err)
 	}
 	// The mode os.WriteFile gave the file before.
@@ -118,21 +119,23 @@ func TestEnsureFromAnotherAtOnce(t *testing.T) {
 }
 
 // The list for all libraries starts as Default; one an earlier Studio
-// wrote, unchanged, becomes Default, snapshot folders and all; one a
-// person changed stays as they made it.
+// wrote, unchanged, becomes Default, snapshot and system folders and all;
+// one a person changed stays as they made it.
 func TestDirsUpgradesAnUnchangedEarlierDefault(t *testing.T) {
 	dir := t.TempDir()
 	fresh := filepath.Join(dir, "fresh", DirsFile)
 	if got := Dirs(fresh); !slices.Equal(got, Default) || !slices.Contains(got, ".snapshot") {
 		t.Fatalf("new: %q", got)
 	}
-	old := filepath.Join(dir, "old", DirsFile)
-	Write(old, Earlier[0])
-	if got := Dirs(old); !slices.Equal(got, Default) {
-		t.Fatalf("earlier default: %q", got)
-	}
-	if got, _ := Read(old); !slices.Equal(got, Default) {
-		t.Fatalf("earlier default written: %q", got)
+	for i, e := range Earlier {
+		old := filepath.Join(dir, fmt.Sprint("old", i), DirsFile)
+		Write(old, e)
+		if got := Dirs(old); !slices.Equal(got, Default) || !slices.Contains(got, ".Trash") {
+			t.Fatalf("earlier default %d: %q", i, got)
+		}
+		if got, _ := Read(old); !slices.Equal(got, Default) {
+			t.Fatalf("earlier default %d written: %q", i, got)
+		}
 	}
 	edited := filepath.Join(dir, "edited", DirsFile)
 	mine := append(slices.Clone(Earlier[0][:5]), "scratch")

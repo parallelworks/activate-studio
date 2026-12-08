@@ -34,15 +34,26 @@ const (
 // in, each a read only copy of the files around it, so an index that
 // entered them would hold every file once for each snapshot: .snapshot
 // (NetApp over NFS, and PowerScale), ~snapshot (NetApp over SMB), .zfs
-// (ZFS), .snapshots (Btrfs with snapper) and #snapshot (Synology).
+// (ZFS), .snapshots (Btrfs with snapper) and #snapshot (Synology). Last
+// come the folders a library of a home folder or a whole volume holds that
+// the system and tools rewrite all the time, which would have every sync
+// read them again: .Trash and .Trashes (the macOS bin, in a home folder
+// and on a volume), .Spotlight-V100 and .fseventsd (macOS's own indexes),
+// .npm and .cargo (package caches) and .local and .config (Linux and
+// tools' data and settings). Names match whole, so a Linux volume's
+// .Trash-<uid> cannot be listed for every user; a Linux home folder's bin
+// is under .local.
 var Default = []string{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github",
-	".snapshot", "~snapshot", ".zfs", ".snapshots", "#snapshot"}
+	".snapshot", "~snapshot", ".zfs", ".snapshots", "#snapshot",
+	".Trash", ".Trashes", ".Spotlight-V100", ".fseventsd", ".npm", ".cargo", ".local", ".config"}
 
 // Earlier are the lists earlier Studios wrote as Default. A skip file that
 // lists one of them, in its order, is one no one has changed, and is
 // written again with Default.
 var Earlier = [][]string{
 	{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github"},
+	{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github",
+		".snapshot", "~snapshot", ".zfs", ".snapshots", "#snapshot"},
 }
 
 // Parse is the names b lists, read as gufi_dir2index reads its skip file:

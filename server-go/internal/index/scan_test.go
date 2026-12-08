@@ -14,7 +14,7 @@ import (
 // The scan reads folders side by side; what it answers must not depend on
 // which finished first. It takes what gufi_dir2index indexes: dot names
 // too, but not the folders the skip file names or the Studio's staging
-// folders.
+// folders. Finder's own files do not count toward a folder's time.
 func TestScanLatest(t *testing.T) {
 	root := t.TempDir()
 	base := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -45,6 +45,11 @@ func TestScanLatest(t *testing.T) {
 		{".studio-transfer-x/b.md", false, 900},
 		{"node_modules", true, 1},
 		{"node_modules/new.md", false, 900},
+		{".Trash", true, 1},
+		{".Trash/new.md", false, 900},
+		// What Finder writes as it shows a folder does not move its time.
+		{"a/.DS_Store", false, 950},
+		{"a/b/.localized", false, 950},
 		{"ro", true, 1},
 		{"ro/inner", true, 4},
 	}

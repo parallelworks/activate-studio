@@ -57,6 +57,10 @@ function stagingName(name: string): boolean {
   return n.startsWith('.studio-upload-') || n.startsWith('.studio-transfer-')
 }
 
+/** What Finder writes in a folder it shows: counted, not timed, so opening a
+ *  folder in Finder does not have the next sync read it again. */
+const FINDER_FILES = new Set(['.DS_Store', '.localized'])
+
 function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
   const out: [string, number][] = []
   const ctimes: [string, number][] = []
@@ -85,6 +89,7 @@ function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
     for (const e of entries) {
       if (e.isDirectory()) { if (!passOver.has(e.name) && !stagingName(e.name)) dirs.push(e); continue }
       count++
+      if (FINDER_FILES.has(e.name)) continue
       try {
         const s = fs.statSync(path.join(abs, e.name), { throwIfNoEntry: false })
         if (s && s.mtimeMs > latest) latest = s.mtimeMs
