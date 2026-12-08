@@ -346,7 +346,7 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
 	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
-	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel
 	if same && !types && !dirs {
 		return nil
 	}

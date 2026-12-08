@@ -492,6 +492,45 @@ func TestDepthChange(t *testing.T) {
 	}
 }
 
+// An endpoint model change is a change of what search by meaning reads,
+// even when the depth, OCR and speed are unchanged: #1126's skip-list
+// comparison must not take it for the same record.
+func TestDepthChangeEmbedModel(t *testing.T) {
+	rec := func(model string) DepthRecord {
+		return DepthRecord{Depth: DepthMeaningDocuments, OCR: true, MeaningSpeed: "standard", EmbedModel: model}
+	}
+	for _, c := range [][2]string{
+		{"", "BAAI/bge-base-en-v1.5"},
+		{"BAAI/bge-small-en-v1.5", "BAAI/bge-base-en-v1.5"},
+		{"BAAI/bge-small-en-v1.5", ""},
+	} {
+		ch := DepthChangeOf(rec(c[0]), rec(c[1]))
+		if ch == nil {
+			t.Fatalf("%q to %q: no change", c[0], c[1])
+		}
+		if ch.Text || !ch.Meaning || ch.Lists || len(ch.LeftOut) > 0 || ch.Label != "search by meaning" {
+			t.Errorf("%q to %q: %+v", c[0], c[1], ch)
+		}
+		if !ch.Work() {
+			t.Errorf("%q to %q: no work", c[0], c[1])
+		}
+	}
+	if DepthChangeOf(rec("BAAI/bge-base-en-v1.5"), rec("BAAI/bge-base-en-v1.5")) != nil {
+		t.Error("same model: a change")
+	}
+	// Alongside a folder newly left out it is not only a lists change.
+	ch := DepthChangeOf(rec("a").With(nil, nil), rec("b").With([]string{".snapshot"}, nil))
+	if !ch.Meaning || ch.Lists || !slices.Equal(ch.LeftOut, []string{".snapshot"}) || ch.Label != "the folders left out and search by meaning" {
+		t.Errorf("with a new folder left out: %+v", ch)
+	}
+	// The record keeps the model beside the skip lists.
+	file := filepath.Join(t.TempDir(), "depth.json")
+	WriteDepthRecord(file, rec("a").With([]string{".git"}, []string{".iso"}))
+	if got := ReadDepthRecord(file); got == nil || got.EmbedModel != "a" || !slices.Equal(got.SkipDirs, []string{".git"}) || !slices.Equal(got.SkipTypes, []string{".iso"}) {
+		t.Errorf("read back: %+v", got)
+	}
+}
+
 func TestMeaningArgs(t *testing.T) {
 	cases := map[MeaningLevel]string{
 		"off":       "[]",
