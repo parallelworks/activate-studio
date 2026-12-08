@@ -1720,7 +1720,12 @@ entry for a user's library over ssh or pw ssh. A library named in
 "root": "/path"}` in its entry; Settings shows it and does not change it.
 
 The viewer uses the same places in the same order for a file's text
-(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). The
+(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). A PDF,
+an Office document or an image read through the other host has no text of
+its own there, so its **Indexed text** is the text the library's index holds
+for it, read from the index as for a file opened at the library's own
+location (the folder's words table, or its external databases in GUFI's
+common schema). The
 original-file previews that read the file from this computer (images in the
 page, PDF pages, Office rendering) are not offered for a file that exists
 only on the other host.
