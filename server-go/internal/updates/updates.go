@@ -114,6 +114,9 @@ type Options struct {
 	// InUse, when set, stands for the processes running from a folder
 	// (tests); else read from /proc on Linux and lsof on macOS.
 	InUse func(dir string) []int
+	// SelfExe, when set, stands for this server's own program (tests); else
+	// os.Executable, which names the path the program has now.
+	SelfExe func() string
 	// LastNodeRelease is the newest release that runs the Node server
 	// (versions.go's LastNodeRelease unless set here or, for tests that run
 	// the server as a process, in STUDIO_LAST_NODE_RELEASE). Install a
@@ -144,6 +147,10 @@ type Updater struct {
 	stop       chan struct{}
 	idleStop   chan struct{}
 	changelogs changelogCache
+
+	// ownCopyNoted: the log has said once that this server runs from the
+	// copy kept beside the app, so it is kept.
+	ownCopyNoted bool
 
 	sysOnce sync.Once
 	sysVer  string
@@ -1918,6 +1925,11 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 	if !readable && (!restoreState || snap == nil) {
 		return refuse("%s cannot read the state here, and no snapshot it reads was chosen.", p.Version)
 	}
+	// A server whose restart after an earlier update has not happened yet
+	// still runs from that copy; removing it would remove its own program.
+	if u.runsFrom(prev) {
+		return refuse("This server still runs from the copy an earlier update replaced, so nothing was changed. Restart the Studio, then install again.")
+	}
 	reason := "before an update"
 	if p.Older {
 		reason = "before installing an older version"
@@ -2291,7 +2303,7 @@ func (u *Updater) Start() {
 			_ = setKey(u.inUpdates("rolled-back.json"), "noted", true)
 		}
 		// Up for a minute after an update: the run loop no longer rolls back.
-		if exists(u.inUpdates("pending.json")) {
+		if mark, err := os.ReadFile(u.inUpdates("pending.json")); err == nil {
 			healthy := u.o.Timings.Healthy
 			u.spawn(func() {
 				select {
@@ -2299,8 +2311,15 @@ func (u *Updater) Start() {
 					return
 				case <-time.After(healthy):
 				}
+				// Only the mark this start found is cleared. One an update
+				// installed since wrote is that version's, cleared by its own
+				// first clean start; cleared here, the copy this server runs
+				// from would count as no longer needed.
+				if now, err := os.ReadFile(u.inUpdates("pending.json")); err == nil && !bytes.Equal(now, mark) {
+					return
+				}
 				var p struct{ From, To string }
-				readJSON(u.inUpdates("pending.json"), &p)
+				_ = json.Unmarshal(mark, &p)
 				os.Remove(u.inUpdates("pending.json"))
 				// Roll back offers no Node release, so the line names one
 				// only when the version before was a Go release.
