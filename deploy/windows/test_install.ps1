@@ -719,15 +719,22 @@ if (Wait-Ready $h1) {
   # around it take a moment to leave the process table, and the first
   # server may be mid-restart behind the scenes. Sample until the state
   # settles rather than at one instant, and on failure say which part
-  # drifted, so a real second window or server names itself.
+  # drifted, so a real second window or server names itself. The server
+  # is the one the window started: a pass the server runs (extract, embed)
+  # is a studio-server.exe too, whose command line CIM can report as empty
+  # while it starts or ends, so the no-arguments rule alone counts it.
   $one = Wait-Until 10 {
-    -not $h1.Process.HasExited -and @(Get-Process -Name $Name -ErrorAction SilentlyContinue).Count -eq 1 -and (ServerProcesses).Count -eq 1
+    -not $h1.Process.HasExited -and @(Get-Process -Name $Name -ErrorAction SilentlyContinue).Count -eq 1 -and
+      @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $h1.Process.Id }).Count -eq 1
   }
   $winNames = @(Get-Process -Name $Name -ErrorAction SilentlyContinue)
   $srvNames = @(ServerProcesses)
+  $ownSrv = @($srvNames | Where-Object { $_.ParentProcessId -eq $h1.Process.Id })
   Note ("after the second launch: first window exited=" + $h1.Process.HasExited +
     ", windows=" + $winNames.Count + " (" + (($winNames | ForEach-Object { $_.Id }) -join ',') + ")" +
-    ", servers=" + $srvNames.Count + " (" + (($srvNames | ForEach-Object { $_.ProcessId }) -join ',') + ")")
+    ", servers=" + $srvNames.Count + " (" + (($srvNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
+    ", the window's own=" + $ownSrv.Count + " (" + (($ownSrv | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
+    ", their parents=" + (($srvNames | ForEach-Object { $_.ParentProcessId }) -join ',') + ")")
   Check 'the first is still running, the one window and the one server' { $one }
   # Both scripts enumerate every process and read its path inside a try, so
   # another user's process (the case that used to stop them with "Access is
