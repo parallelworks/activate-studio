@@ -310,7 +310,7 @@ func isTree(dir string) bool {
 	if !fileExists(filepath.Join(dir, "manifest.json")) {
 		return false
 	}
-	return fileExists(filepath.Join(dir, "app", "bin", binName("studio-server")))
+	return fileExists(filepath.Join(dir, "app", "bin", binName(runtime.GOOS, "studio-server")))
 }
 
 // nodeInTree is the tree's node binary, when it has a real one (a Go-only
