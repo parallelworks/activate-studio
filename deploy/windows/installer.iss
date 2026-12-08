@@ -68,13 +68,12 @@ var WvV: String;
 begin
   WvV := WV2Version;
 
-  DepsPage := CreateCustomPage(wpWelcome, 'Required components',
-    'The Visual C++ runtime is placed inside the app folder only when the system does not already have it.');
+  DepsPage := CreateCustomPage(wpWelcome, 'Required components', '');
   WVCheck := TNewCheckBox.Create(DepsPage);
   WVCheck.Parent := DepsPage.Surface;
   WVCheck.Left := ScaleX(0);
   WVCheck.Top := ScaleY(8);
   WVCheck.Width := DepsPage.SurfaceWidth;
-  WVCheck.Caption := 'Microsoft Edge WebView2 runtime (needed for the Studio window)';
+  WVCheck.Caption := 'Microsoft Edge WebView2 runtime (auto-selected if not detected)';
   WVCheck.Checked := (WvV = '');
 end;
