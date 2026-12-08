@@ -83,6 +83,12 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 	for k, v := range env {
 		base[k] = v
 	}
+	// A Parallel Works host sets these, which would make the test Studio a
+	// deployed one (PersonalInstall false) where a test means one person's
+	// own; a test that wants one sets it in env.
+	t.Setenv("PW_PLATFORM_HOST", "")
+	t.Setenv("STUDIO_APP_BUNDLE", "")
+	t.Setenv("STUDIO_PAYLOAD_ROOT", "")
 	for k, v := range base {
 		t.Setenv(k, v)
 	}

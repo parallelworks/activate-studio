@@ -17,6 +17,12 @@ import (
 // newTestApp is an App for a clone at root.
 func newTestApp(t *testing.T, root string) *app.App {
 	t.Helper()
+	// The host's environment must not choose the mode: a Parallel Works
+	// host sets PW_PLATFORM_HOST, which would make /api/updates hosted (403),
+	// and the app bundle and payload variables would make it app or package.
+	t.Setenv("PW_PLATFORM_HOST", "")
+	t.Setenv("STUDIO_APP_BUNDLE", "")
+	t.Setenv("STUDIO_PAYLOAD_ROOT", "")
 	cfg := config.Config{ProjectRoot: root, IndexBase: t.TempDir(), KBRoot: t.TempDir(), Port: 6031}
 	return app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 }
