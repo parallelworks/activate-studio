@@ -96,7 +96,7 @@ func IndexText(text string) string {
 		if nl < 0 {
 			return ""
 		}
-		return text[nl+1:]
+		return strings.TrimLeft(text[nl+1:], "\n")
 	}
 	return text
 }

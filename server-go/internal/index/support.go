@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // ---- dirScan.ts ----
@@ -96,7 +97,9 @@ func ScanLatest(root string, skip []string) Scan {
 		var dirs, files []string
 		for _, e := range entries {
 			if e.IsDir() {
-				if !passOver[e.Name()] {
+				// The Studio's own in-progress folders are not listed, read
+				// or indexed (staging.Name).
+				if !passOver[e.Name()] && !staging.Name(e.Name()) {
 					dirs = append(dirs, e.Name())
 				}
 				continue

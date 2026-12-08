@@ -384,8 +384,8 @@ func (m *Module) headText(t labelTarget, rel string) string {
 	if !t.primary() && kb.Default != nil {
 		return jsval.Slice(m.libraryHead(t, rel), labelHeadChars)
 	}
-	if b, err := os.ReadFile(kb.RootsFrom(m.A.Cfg).ExtractPath(rel)); err == nil && jsTrim(string(b)) != "" {
-		return jsval.Slice(string(b), labelHeadChars)
+	if content, _, _, ok := kb.CachedText(rel, kb.RootsFrom(m.A.Cfg).ExtractCache()); ok {
+		return jsval.Slice(content, labelHeadChars)
 	}
 	fc, err := readFileContent(m, rel)
 	if err != nil || fc == nil {

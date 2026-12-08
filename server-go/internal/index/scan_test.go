@@ -13,7 +13,8 @@ import (
 
 // The scan reads folders side by side; what it answers must not depend on
 // which finished first. It takes what gufi_dir2index indexes: dot names
-// too, but not the folders the skip file names.
+// too, but not the folders the skip file names or the Studio's staging
+// folders.
 func TestScanLatest(t *testing.T) {
 	root := t.TempDir()
 	base := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -36,6 +37,12 @@ func TestScanLatest(t *testing.T) {
 		{".hidden/new.md", false, 900},
 		{".claude", true, 1},
 		{".claude/new.md", false, 900},
+		// The Studio's own in-progress folders, as new as can be: never
+		// listed or read.
+		{".studio-upload-1", true, 1},
+		{".studio-upload-1/part", false, 900},
+		{".studio-transfer-x", true, 1},
+		{".studio-transfer-x/b.md", false, 900},
 		{"node_modules", true, 1},
 		{"node_modules/new.md", false, 900},
 		{"ro", true, 1},

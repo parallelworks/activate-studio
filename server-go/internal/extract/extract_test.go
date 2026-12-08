@@ -298,6 +298,24 @@ func TestThinPDFRecheck(t *testing.T) {
 	}
 }
 
+// The stamp line is metadata: a PDF whose text layer is thin only until
+// the stamp is counted is still read as ink.
+func TestAStampLineDoesNotThickenAThinPDF(t *testing.T) {
+	dir := t.TempDir()
+	pdf := filepath.Join(dir, "thin.pdf")
+	put(t, pdf, pdfDoc(strings.Repeat("a", 100)))
+	st, err := os.Stat(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := newX(t, Options{})
+	text := stampLine(stampOf(st)) + "\n" + strings.Repeat("a", 100)
+	pages, thin := x.thinText(context.Background(), pdf, text)
+	if pages != 1 || !thin {
+		t.Fatalf("thinText: %d pages, thin=%v", pages, thin)
+	}
+}
+
 func TestPDFPageCount(t *testing.T) {
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "three.pdf"), pdfDoc("a", "b", "c"))

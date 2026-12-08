@@ -98,6 +98,10 @@ func TestAnEntryCarriesItsStampAndNothingBesideIt(t *testing.T) {
 			if !strings.Contains(indexed, "tapir") {
 				t.Errorf("the indexed text lacks the document: %q", indexed)
 			}
+			shown, _, _, ok := kb.CachedText(tc.name, cache)
+			if !ok || strings.Contains(shown, stamp) || strings.Contains(shown, kb.StampPrefix) || !strings.Contains(shown, "tapir") {
+				t.Errorf("the reader shows %q", shown)
+			}
 		})
 	}
 }

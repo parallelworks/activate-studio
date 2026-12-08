@@ -118,8 +118,10 @@ func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) string {
 }
 
 // thinText reports whether ocrIfThin reads a PDF with OCR, and its page
-// count when it does.
+// count when it does. The provenance and stamp lines are metadata, not
+// text: an entry is no thicker for carrying them.
 func (x *Extractor) thinText(ctx context.Context, path, text string) (pages int, thin bool) {
+	text = IndexText(text)
 	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
 		return 0, false
 	}
