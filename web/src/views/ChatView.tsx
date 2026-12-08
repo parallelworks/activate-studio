@@ -38,8 +38,7 @@ import type { Scope } from '../scope'
 import { useLabelVocabulary } from '../labelVocabulary'
 import { PersonaIcon } from '../components/PersonaIcon'
 import { ConversationScrubber } from '../components/ConversationScrubber'
-import { LibraryImage, isLibrarySource } from '../components/LibraryImage'
-import { EmbedFrame } from '../components/EmbedFrame'
+import { CHAT_MARKDOWN } from '../chatMarkdown'
 import { SideViewHost } from '../components/RunPane'
 import { PanelToggle } from '../components/StatusPanel'
 import { modelLabel, share } from '../statusShare'
@@ -56,8 +55,7 @@ import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/code'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
-import { ChatMarkdownLink } from '../chatLinks'
-import { CitedPaths, citedMarkdown } from '../citedPaths'
+import { CitedPaths } from '../citedPaths'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { prefetchChat } from '../chatRecord'
 import { setFrontChat } from '../notices'
@@ -701,22 +699,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         // Same-origin /?embed= image sources render as live viewers (DAGs,
         // 3D models) instead of broken images; the server emits them in
         // chat replies. Formerly a dist patch, now the supported hook.
-        markdownComponents: {
-          // Inline code and text, with the library files they name as links.
-          ...citedMarkdown,
-          // A link to a place in the Studio opens in this tab, and says so.
-          a: ChatMarkdownLink,
-          img: ({ node: _node, ...props }) =>
-            typeof props.src === 'string' && props.src.startsWith('/?embed=') ? (
-              <EmbedFrame src={props.src} title={String(props.alt ?? 'embedded viewer')} />
-            ) : isLibrarySource(props.src) ? (
-              // A file of the library, which may be gone by the time the
-              // reply is read again.
-              <LibraryImage {...props} />
-            ) : (
-              <img {...props} />
-            ),
-        },
+        markdownComponents: CHAT_MARKDOWN,
         // A call that changes something on the platform waits for the
         // user's answer; the Studio draws the package's approval block with
         // the alternative the server allows beside it.
