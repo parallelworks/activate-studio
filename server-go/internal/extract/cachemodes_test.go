@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func perm(t *testing.T, p string) os.FileMode {
@@ -37,13 +36,15 @@ func TestOpenCacheFoldersAreClosed(t *testing.T) {
 	for _, d := range []string{root, filepath.Dir(old), filepath.Dir(newer)} {
 		os.Chmod(d, 0o755)
 	}
-	if _, _, exists := fresh(old, time.Time{}); !exists {
+	st, err := os.Stat(old)
+	if err != nil {
 		t.Fatal("entry not found")
 	}
+	fresh(old, st) // closes the entry and its folder as it is met
 	if p := perm(t, filepath.Dir(old)); p != 0o700 {
 		t.Fatalf("an old entry's folder stayed %v", p)
 	}
-	if err := writeEntry(newer, "text"); err != nil {
+	if err := writeEntry(newer, "text", nil); err != nil {
 		t.Fatal(err)
 	}
 	if p := perm(t, filepath.Dir(newer)); p != 0o700 {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
-	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // A document whose name is as long as a folder takes (255 bytes) is
@@ -26,11 +25,14 @@ func TestADocumentWithALongNameIsIndexedByItsText(t *testing.T) {
 		t.Fatalf("the build indexed it as %q", got)
 	}
 	entry := extract.CacheFile(f.ix.P.ExtractCache, "alpha/"+name)
-	cached := []string{entry, kb.ExtractStamp(entry)}
+	cached := []string{entry}
 	for _, p := range cached {
 		if !exists(p) {
 			t.Fatalf("%s is not cached", filepath.Base(p))
 		}
+	}
+	if extract.EntryStamp(entry) == "" {
+		t.Fatalf("the entry of a %d-byte name carries no stamp", len(name))
 	}
 
 	time.Sleep(20 * time.Millisecond)

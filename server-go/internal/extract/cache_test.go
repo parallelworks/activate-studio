@@ -18,26 +18,87 @@ func mailOf(body string) []byte {
 
 // A document replaced by a copy that keeps an older mtime (cp -p, rsync
 // -a, a restore) is read again, not kept as the text of the one it
-// replaced.
+// replaced, whether its entry is downmark's or another reader's.
 func TestAnOlderCopyOverADocumentIsReadAgain(t *testing.T) {
-	kb, cache := t.TempDir(), t.TempDir()
-	src := filepath.Join(kb, "memo.eml")
-	put(t, src, mailOf("the first draft names the aardvark"))
-	x := newX(t, Options{})
-	if r := x.Update(context.Background(), src, "memo.eml", cache); r.Action != Written {
-		t.Fatalf("first pass: %+v", r)
+	for _, tc := range []struct {
+		name string
+		doc  func(string) []byte
+	}{
+		{"memo.eml", func(s string) []byte { return mailOf(s) }},
+		{"memo.docx", func(s string) []byte { return docx(t, s) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kb, cache := t.TempDir(), t.TempDir()
+			src := filepath.Join(kb, tc.name)
+			put(t, src, tc.doc("the first draft names the aardvark"))
+			x := newX(t, Options{})
+			if r := x.Update(context.Background(), src, tc.name, cache); r.Action != Written {
+				t.Fatalf("first pass: %+v", r)
+			}
+			put(t, src, tc.doc("the final version names the pangolin"))
+			hourAgo := time.Now().Add(-time.Hour)
+			os.Chtimes(src, hourAgo, hourAgo)
+			if r := x.Update(context.Background(), src, tc.name, cache); r.Action != Written {
+				t.Fatalf("second pass: %+v", r)
+			}
+			entry := CacheFile(cache, tc.name)
+			if got := read(t, entry); !strings.Contains(got, "pangolin") {
+				t.Fatalf("the entry holds %q", got)
+			}
+			if EntryStamp(entry) == "" {
+				t.Fatalf("the entry carries no stamp")
+			}
+			if r := x.Update(context.Background(), src, tc.name, cache); r.Action != Reused {
+				t.Fatalf("third pass: %+v", r)
+			}
+		})
 	}
-	put(t, src, mailOf("the final version names the pangolin"))
-	hourAgo := time.Now().Add(-time.Hour)
-	os.Chtimes(src, hourAgo, hourAgo)
-	if r := x.Update(context.Background(), src, "memo.eml", cache); r.Action != Written {
-		t.Fatalf("second pass: %+v", r)
-	}
-	if got := read(t, CacheFile(cache, "memo.eml")); !strings.Contains(got, "pangolin") {
-		t.Fatalf("the entry holds %q", got)
-	}
-	if r := x.Update(context.Background(), src, "memo.eml", cache); r.Action != Reused {
-		t.Fatalf("third pass: %+v", r)
+}
+
+// A cache entry carries its source's size and mtime in its own first line:
+// the folder holds the entry and nothing beside it, and the stamp is
+// neither searched nor shown.
+func TestAnEntryCarriesItsStampAndNothingBesideIt(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		doc  func() []byte
+	}{
+		{"memo.eml", func() []byte { return mailOf("the minutes name the tapir") }},
+		{"memo.docx", func() []byte { return docx(t, "the minutes name the tapir") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			src := filepath.Join(dir, tc.name)
+			put(t, src, tc.doc())
+			x := newX(t, Options{})
+			if r := x.Update(context.Background(), src, tc.name, cache); r.Action != Written {
+				t.Fatalf("%+v", r)
+			}
+			entry := CacheFile(cache, tc.name)
+			names, err := os.ReadDir(filepath.Dir(entry))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(names) != 1 || names[0].Name() != filepath.Base(entry) {
+				t.Fatalf("the cache folder holds %v, want just %s", names, filepath.Base(entry))
+			}
+			stamp := EntryStamp(entry)
+			if stamp == "" {
+				t.Fatal("the entry carries no stamp")
+			}
+			text := read(t, entry)
+			if !strings.Contains(text, stamp) {
+				t.Fatalf("the entry does not hold its stamp %q: %q", stamp, text)
+			}
+			indexed := IndexText(text)
+			if strings.Contains(indexed, stamp) || strings.Contains(indexed, kb.StampPrefix) {
+				t.Errorf("the stamp is in the indexed text: %q", indexed)
+			}
+			if !strings.Contains(indexed, "tapir") {
+				t.Errorf("the indexed text lacks the document: %q", indexed)
+			}
+		})
 	}
 }
 
@@ -58,10 +119,12 @@ func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
 	if r := x.Update(context.Background(), src, "budget.docx", cache); r.Action != Failed {
 		t.Fatalf("second pass: %+v", r)
 	}
-	for _, f := range []string{CacheFile(cache, "budget.docx"), CacheFile(cache, "budget.docx") + ".src"} {
-		if _, err := os.Stat(f); err == nil {
-			t.Errorf("%s is left", filepath.Base(f))
-		}
+	entry := CacheFile(cache, "budget.docx")
+	if _, err := os.Stat(entry); err == nil {
+		t.Errorf("%s is left", filepath.Base(entry))
+	}
+	if names, _ := os.ReadDir(filepath.Dir(entry)); len(names) != 0 {
+		t.Errorf("the cache folder holds %v", names)
 	}
 	if !strings.Contains(strings.Join(logged, "\n"), "budget.docx: could not be read") {
 		t.Errorf("the log does not name it: %q", logged)
@@ -69,31 +132,39 @@ func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
 }
 
 // A document whose name is as long as a folder takes (255 bytes on APFS
-// and ext4) gets an entry and its stamp, each a name that fits, which the
-// viewer reads and the next pass reuses.
+// and ext4) gets an entry that fits, cut short with a hash where it would
+// not, which the viewer reads and the next pass reuses.
 func TestADocumentWithALongNameIsCached(t *testing.T) {
-	dir, cache := t.TempDir(), t.TempDir()
+	dir := t.TempDir()
 	x := newX(t, Options{})
 	for _, name := range []string{
 		strings.Repeat("n", 236) + ".eml",
+		strings.Repeat("n", 247) + ".eml",
 		strings.Repeat("n", 251) + ".eml",
 		"n" + strings.Repeat("é", 125) + ".eml",
 	} {
+		cache := t.TempDir()
 		src := filepath.Join(dir, name)
 		put(t, src, mailOf("the minutes name the tapir"))
 		if r := x.Update(context.Background(), src, name, cache); r.Action != Written {
 			t.Fatalf("a document with a %d-byte name: %s, %v", len(name), r.Action, r.Err)
 		}
 		entry := CacheFile(cache, name)
+		base := filepath.Base(entry)
+		if len(base) > 255 || !utf8.ValidString(base) {
+			t.Errorf("the entry of a %d-byte name is %q (%d bytes)", len(name), base, len(base))
+		}
 		if got := read(t, entry); !strings.Contains(got, "tapir") {
 			t.Errorf("the entry of a %d-byte name holds %q", len(name), got)
 		}
 		if got, _, _, ok := kb.CachedText(name, cache); !ok || !strings.Contains(got, "tapir") {
 			t.Errorf("the viewer reads the entry of a %d-byte name as %q", len(name), got)
 		}
-		stamp := filepath.Base(kb.ExtractStamp(entry))
-		if _, err := os.Stat(kb.ExtractStamp(entry)); err != nil || len(stamp) > 255 || !utf8.ValidString(stamp) {
-			t.Errorf("the stamp of a %d-byte name: %q (%d bytes), %v", len(name), stamp, len(stamp), err)
+		if EntryStamp(entry) == "" {
+			t.Errorf("the entry of a %d-byte name carries no stamp", len(name))
+		}
+		if names, _ := os.ReadDir(filepath.Dir(entry)); len(names) != 1 {
+			t.Errorf("the cache folder of a %d-byte name holds %v", len(name), names)
 		}
 		if r := x.Update(context.Background(), src, name, cache); r.Action != Reused {
 			t.Errorf("a document with a %d-byte name is read again: %s, %v", len(name), r.Action, r.Err)

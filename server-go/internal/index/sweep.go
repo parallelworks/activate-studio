@@ -89,8 +89,6 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
 				keep = hasSource(e.Name())
-			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"+kb.ExtractStampSuffix):
-				keep = hasSource(strings.TrimSuffix(e.Name(), kb.ExtractStampSuffix))
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

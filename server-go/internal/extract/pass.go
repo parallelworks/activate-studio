@@ -18,7 +18,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
-	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -176,7 +175,6 @@ func (x *Extractor) dropEntry(cache, rel string) {
 	if os.Remove(cache) == nil {
 		x.log("%s: could not be read; the text of its earlier version is dropped", rel)
 	}
-	os.Remove(kb.ExtractStamp(cache))
 }
 
 // updateDownmark is preextract.ts's step for one document.

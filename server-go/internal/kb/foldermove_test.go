@@ -6,9 +6,10 @@ import (
 	"testing"
 )
 
-// A folder renamed, then moved, carries the cached text (with its stamps),
-// the renderings and the model caches of the files in it, as a file
-// carries its own, so indexing it at its new path reads none of them again.
+// A folder renamed, then moved, carries the cached text (with the source
+// stamps in the entries), the renderings and the model caches of the files
+// in it, as a file carries its own, so indexing it at its new path reads
+// none of them again.
 func TestAFolderRenamedOrMovedCarriesTheCachesOfItsFiles(t *testing.T) {
 	kbRoot, base := t.TempDir(), t.TempDir()
 	r := Roots{KBRoot: kbRoot, IndexBase: base, IndexDir: base}
@@ -26,7 +27,6 @@ func TestAFolderRenamedOrMovedCarriesTheCachesOfItsFiles(t *testing.T) {
 		pdf, pages := f.Previews.PreviewPaths(folder + "/deep/memo.docx")
 		return []string{
 			r.ExtractPath(folder + "/scan.pdf"),
-			ExtractStamp(r.ExtractPath(folder + "/scan.pdf")),
 			r.ExtractPath(folder + "/deep/memo.docx"),
 			pdf,
 			filepath.Join(pages, "1.png"),

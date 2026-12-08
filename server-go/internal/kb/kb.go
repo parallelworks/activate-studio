@@ -57,33 +57,24 @@ func ExtractRel(rel string) string {
 const nameMax = 255
 
 // ExtractName is the name of a file's extract cache entry: <name>.txt, or,
-// where that and its stamp would not fit a directory entry, the name cut
-// short with a hash of the whole of it.
+// where that would not fit a directory entry, the name cut short with a
+// hash of the whole of it.
 func ExtractName(name string) string {
-	if len(name)+len(".txt"+ExtractStampSuffix) <= nameMax {
+	if len(name)+len(".txt") <= nameMax {
 		return name + ".txt"
 	}
 	sum := sha256.Sum256([]byte(name))
 	tail := "~" + hex.EncodeToString(sum[:8]) + ".txt"
-	cut := nameMax - len(tail+ExtractStampSuffix)
+	cut := nameMax - len(tail)
 	for cut > 0 && !utf8.RuneStart(name[cut]) {
 		cut--
 	}
 	return name[:cut] + tail
 }
 
-// ExtractStampSuffix ends the file beside an extract cache entry that
-// records the size and mtime its source had when the entry was read.
-const ExtractStampSuffix = ".src"
-
-// ExtractStamp is an extract cache entry's stamp file.
-func ExtractStamp(entry string) string { return entry + ExtractStampSuffix }
-
 // DropExtract removes a KB-relative path's extract cache entry.
 func (r Roots) DropExtract(rel string) {
-	entry := r.ExtractPath(rel)
-	os.Remove(entry)
-	os.Remove(ExtractStamp(entry))
+	os.Remove(r.ExtractPath(rel))
 }
 
 // PDFCache is where office documents rendered as PDF are kept. Node keeps
@@ -126,6 +117,16 @@ const MaxPreviewBytes = 512 * 1024
 // ProvenancePrefix opens extracted text that downmark converted
 // (preextract.ts).
 const ProvenancePrefix = "<!-- extracted by downmark "
+
+// StampPrefix opens the line an extract cache entry carries naming the
+// size and mtime its source had when the entry was read, so a copy that
+// keeps an older mtime is still a change. A downmark entry carries it on
+// its provenance line; another entry carries it as its first line, and
+// the readers skip that line as they skip a provenance line.
+const StampPrefix = "<!-- studio source "
+
+// StampEnd closes the stamp line.
+const StampEnd = " -->"
 
 func set(v ...string) map[string]bool {
 	m := make(map[string]bool, len(v))

@@ -14,11 +14,17 @@ import (
 // The extract cache holds one entry per document, <cache>/<rel>.txt, the
 // text of <kb>/<rel> (a name too long for that is cut short with a hash,
 // kb.ExtractName). An entry is current while its source has the size
-// and mtime it had when the entry was read, which <cache>/<rel>.txt.src
-// records (kb.ExtractStamp): a copy that keeps an older mtime (cp -p,
-// rsync -a, a restore) is a change too. An entry with no stamp, as Node
-// and Python wrote them, is read again. An entry downmark wrote names it
-// on its first line,
+// and mtime it had when the entry was read, which the entry itself
+// records (stampOf): a copy that keeps an older mtime (cp -p, rsync -a, a
+// restore) is a change too. An entry with no stamp, as Node and Python
+// wrote them, is read again. The stamp is the line
+//
+//	<!-- studio source 12345 1700000000000000000 -->
+//
+// after downmark's provenance line when the entry has one (so the
+// readers that skip that line skip the stamp too), or on a line of its
+// own before plain text. An entry downmark wrote names it on its first
+// line,
 //
 //	<!-- extracted by downmark 0.10.0 -->
 //
@@ -74,8 +80,8 @@ func ReadEntry(file string) (string, error) {
 }
 
 // IndexText is a cache entry's text as it is indexed: without the
-// provenance line, so it is neither searched nor shown in a snippet
-// (enrich.py's index_text). "\r\n" counts as "\n".
+// provenance line and the source stamp, so neither is searched nor shown
+// in a snippet (enrich.py's index_text). "\r\n" counts as "\n".
 func IndexText(text string) string {
 	text = pytext.Newlines(text)
 	if strings.HasPrefix(text, ProvenancePrefix) {
@@ -84,6 +90,13 @@ func IndexText(text string) string {
 			return ""
 		}
 		return strings.TrimLeft(text[nl+1:], "\n")
+	}
+	if strings.HasPrefix(text, kb.StampPrefix) {
+		nl := strings.IndexByte(text, '\n')
+		if nl < 0 {
+			return ""
+		}
+		return text[nl+1:]
 	}
 	return text
 }
@@ -99,12 +112,22 @@ func CacheFile(cacheRoot, rel string) string {
 // temporary name ends in .tmp, which the server's cache prune sweeps when
 // a killed pass leaves one behind, and is short, so the longest name an
 // entry has still leaves it room. src, the source's stat from before it
-// was read, is stamped after the entry is in place; nil keeps the stamp.
+// was read, is stamped into the entry; nil keeps the stamp the text
+// already carries (a recheck rewriting a current entry).
 //
 // An entry is the text of a file that may be private, so it is the
 // builder's alone (0600, in folders of 0700) whoever else can reach the
 // index: only the account that builds the index reads it back.
 func writeEntry(file, text string, src os.FileInfo) error {
+	stamp := ""
+	if src != nil {
+		stamp = stampOf(src)
+	}
+	text, was := stripStamp(text)
+	if stamp == "" {
+		stamp = was
+	}
+	text = withStamp(text, stamp)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -125,20 +148,107 @@ func writeEntry(file, text string, src os.FileInfo) error {
 	}
 	if werr != nil {
 		os.Remove(name)
-		return werr
 	}
-	if src == nil {
-		return nil
-	}
-	return os.WriteFile(kb.ExtractStamp(file), []byte(stampOf(src)), 0o644)
+	return werr
 }
 
+// stampOf is the size and mtime an entry records for its source.
 func stampOf(src os.FileInfo) string {
-	return strconv.FormatInt(src.Size(), 10) + " " + strconv.FormatInt(src.ModTime().UnixNano(), 10) + "\n"
+	return strconv.FormatInt(src.Size(), 10) + " " + strconv.FormatInt(src.ModTime().UnixNano(), 10)
+}
+
+// stampLine is the line an entry records its stamp on.
+func stampLine(stamp string) string { return kb.StampPrefix + stamp + kb.StampEnd }
+
+// stampFromHead is the stamp in an entry's first line, "" when it has none.
+// head is the entry's start, at least its first line.
+func stampFromHead(head string) string {
+	line := head
+	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+		line = line[:nl]
+	}
+	if !strings.HasPrefix(line, ProvenancePrefix) && !strings.HasPrefix(line, kb.StampPrefix) {
+		return ""
+	}
+	i := strings.Index(line, kb.StampPrefix)
+	if i < 0 {
+		return ""
+	}
+	rest := line[i+len(kb.StampPrefix):]
+	end := strings.Index(rest, kb.StampEnd)
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
+// readHead is the first n bytes of a file, "" when it cannot be read.
+func readHead(file string, n int) string {
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf := make([]byte, n)
+	k, _ := f.Read(buf)
+	return string(buf[:k])
+}
+
+// EntryStamp is the size and mtime an entry records for its source, as
+// stampOf writes them, or "" when it records none.
+func EntryStamp(file string) string {
+	return stampFromHead(readHead(file, 256))
+}
+
+// withStamp puts the stamp in an entry's first line: after downmark's
+// provenance line where the text has one, so the readers that skip that
+// line skip the stamp too; otherwise on a line of its own before the text.
+func withStamp(text, stamp string) string {
+	if stamp == "" {
+		return text
+	}
+	line := stampLine(stamp)
+	if strings.HasPrefix(text, ProvenancePrefix) {
+		nl := strings.IndexByte(text, '\n')
+		if nl < 0 {
+			return text + " " + line
+		}
+		first, cr := text[:nl], ""
+		if strings.HasSuffix(first, "\r") {
+			first, cr = first[:len(first)-1], "\r"
+		}
+		return first + " " + line + cr + text[nl:]
+	}
+	return line + "\n" + text
+}
+
+// stripStamp takes the stamp out of an entry's text and returns it, so a
+// rewritten entry carries exactly one.
+func stripStamp(text string) (string, string) {
+	stamp := stampFromHead(text)
+	if stamp == "" {
+		return text, ""
+	}
+	nl := strings.IndexByte(text, '\n')
+	if strings.HasPrefix(text, ProvenancePrefix) {
+		if nl < 0 {
+			return "", stamp
+		}
+		first := text[:nl]
+		if i := strings.Index(first, kb.StampPrefix); i >= 0 {
+			first = strings.TrimRight(first[:i], " ")
+		}
+		return first + text[nl:], stamp
+	}
+	if nl < 0 {
+		return "", stamp
+	}
+	return text[nl+1:], stamp
 }
 
 // fresh reports whether an entry is current for its source's stat src,
-// with the entry's size.
+// with the entry's size. The stamp line a plain entry leads with is not
+// text, so it does not count: an empty entry stays empty.
 func fresh(file string, src os.FileInfo) (ok bool, size int64) {
 	st, err := os.Stat(file)
 	if err != nil {
@@ -151,8 +261,17 @@ func fresh(file string, src os.FileInfo) (ok bool, size int64) {
 		os.Chmod(file, st.Mode().Perm()&0o700)
 	}
 	closeDir(filepath.Dir(file))
-	b, err := os.ReadFile(kb.ExtractStamp(file))
-	return err == nil && string(b) == stampOf(src), st.Size()
+	head := readHead(file, 256)
+	if stampFromHead(head) != stampOf(src) {
+		return false, 0
+	}
+	size = st.Size()
+	if strings.HasPrefix(head, kb.StampPrefix) {
+		if nl := strings.IndexByte(head, '\n'); nl >= 0 {
+			size -= int64(nl + 1)
+		}
+	}
+	return true, size
 }
 
 // Current reports whether an entry is current for its source's stat src.
@@ -174,9 +293,9 @@ func closeDir(dir string) {
 // reads again, such as an image with OCR and vision off: the entry cannot be
 // current by a stamp it never had, and its age is all there is to judge it by.
 func UnstampedFresh(file string, src os.FileInfo) bool {
-	if _, err := os.Stat(kb.ExtractStamp(file)); err == nil {
+	st, err := os.Stat(file)
+	if err != nil || EntryStamp(file) != "" {
 		return false
 	}
-	st, err := os.Stat(file)
-	return err == nil && !st.ModTime().Before(src.ModTime())
+	return !st.ModTime().Before(src.ModTime())
 }

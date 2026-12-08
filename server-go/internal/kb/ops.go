@@ -101,9 +101,9 @@ func caseOnly(fromRel, toRel, fromAbs, toAbs string) bool {
 }
 
 // moveCaches carries the path-keyed caches of a file, or of the files in a
-// folder, to its new path: the extracted text and its stamp, the PDF
-// rendering, the page images, the model cache. A cache that is not there,
-// or across devices, is rebuilt later.
+// folder, to its new path: the extracted text (with the stamp in it), the
+// PDF rendering, the page images, the model cache. A cache that is not
+// there, or across devices, is rebuilt later.
 func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 	mv := func(a, b string) {
 		os.MkdirAll(filepath.Dir(b), 0o777)
@@ -119,7 +119,6 @@ func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 		return
 	}
 	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
-	mv(ExtractStamp(f.Roots.ExtractPath(from)), ExtractStamp(f.Roots.ExtractPath(to)))
 	ff, fp := f.Previews.PreviewPaths(from)
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)
