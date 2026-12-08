@@ -58,6 +58,24 @@ if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
 # before running each program that has it.
 Get-ChildItem -LiteralPath $Dest -Recurse -File | Unblock-File
 
+# The WebView2 runtime, fixed version, ships in the folder: unpacked beside
+# the executable, the window needs neither a system runtime nor a network
+# connection, which a fresh Windows Server image has neither of. The shell
+# uses this copy before the system's.
+$sys = [Environment]::SystemDirectory
+$cab = Join-Path $Dest 'webview2.cab'
+$wv = Join-Path $Dest 'webview2'
+if (Test-Path -LiteralPath $cab) {
+  Write-Host 'Unpacking the Microsoft Edge WebView2 runtime...'
+  New-Item -ItemType Directory -Path $wv -Force | Out-Null
+  & (Join-Path $sys 'expand.exe') $cab '-F:*' $wv | Out-Null
+  # Windows 10 with fixed version 120 and later runs the renderer in an app
+  # container, which needs these two groups to read the runtime folder.
+  & (Join-Path $sys 'icacls.exe') $wv /grant '*S-1-15-2-1:(OI)(CI)(RX)' /T /Q | Out-Null
+  & (Join-Path $sys 'icacls.exe') $wv /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | Out-Null
+  Remove-Item -LiteralPath $cab -Force
+}
+
 # The Start menu shortcut.
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$Name.lnk"
 $shell = New-Object -ComObject WScript.Shell
@@ -82,15 +100,15 @@ foreach ($k in $values.Keys) { Set-ItemProperty -Path $key -Name $k -Value $valu
 Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
 
-# What the app needs from Windows. The window offers to install WebView2 when
-# it is missing; search by meaning needs the Visual C++ runtime.
+# What the app needs from Windows: the WebView2 runtime in the app folder
+# (unpacked above), and search by meaning needs the Visual C++ runtime.
 $webview = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$hasWebView = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$webview",
-  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$webview") | Where-Object { Test-Path $_ }
+$hasWebView = (Get-ChildItem -LiteralPath $wv -Recurse -Filter 'msedgewebview2.exe' -ErrorAction SilentlyContinue | Select-Object -First 1) -or
+  (@("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$webview",
+    "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$webview") | Where-Object { Test-Path $_ })
 if (-not $hasWebView) {
-  Write-Warning "The Microsoft Edge WebView2 Runtime was not found; $Name offers to install it when it opens."
+  Write-Warning "No Microsoft Edge WebView2 runtime was found in $Dest or on this computer; the window will not open."
 }
-$sys = [Environment]::SystemDirectory
 $noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path (Join-Path $sys $_)) }
 if ($noVC) {
   Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this computer lacks ($($noVC -join ', ')). " +

@@ -23,57 +23,38 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Files]
-Source: "C:\build\payload\ACTIVATE Studio\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "C:\build\payload\ACTIVATE Studio\*"; DestDir: "{app}"; Excludes: "webview2.cab"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The WebView2 runtime, fixed version: already compressed, so no second pass.
+Source: "C:\build\payload\ACTIVATE Studio\webview2.cab"; DestDir: "{app}"; Flags: nocompression
 Source: "C:\build\vcdlls\*.dll"; DestDir: "{app}"; Flags: onlyifdoesntexist; Check: NeedsVC
 Source: "C:\build\vcdlls\*.dll"; DestDir: "{app}\app\bin"; Flags: onlyifdoesntexist; Check: NeedsVC
-Source: "C:\build\deps\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: WantWV
+
+[Dirs]
+; expand.exe writes into an existing folder.
+Name: "{app}\webview2"
 
 [Icons]
 Name: "{group}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"
 Name: "{userdesktop}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2..."; Check: WantWV; Flags: waituntilterminated runhidden
+; The window's whole UI renders in WebView2. Unpacking it here means the app
+; needs no system runtime and no network, which a fresh Server image has
+; neither of. The shell uses this copy before the system's.
+Filename: "{sys}\expand.exe"; Parameters: """{app}\webview2.cab"" -F:* ""{app}\webview2"""; StatusMsg: "Unpacking the Microsoft Edge WebView2 runtime..."; Flags: runhidden waituntilterminated
+; Windows 10 with fixed version 120 and later runs the renderer in an app
+; container, which needs these two groups to read the runtime folder.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}\webview2"" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q"; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{app}\webview2"" /grant *S-1-15-2-2:(OI)(CI)(RX) /T /Q"; Flags: runhidden waituntilterminated
+Filename: "{sys}\cmd.exe"; Parameters: "/c del ""{app}\webview2.cab"""; Flags: runhidden waituntilterminated
 Filename: "{app}\ACTIVATE Studio.exe"; Description: "Launch ACTIVATE Studio"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+; The runtime was unpacked here, so the uninstaller does not know its files.
+Type: filesandordirs; Name: "{app}\webview2"
+
 [Code]
-const
-  WV2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
-
-var
-  DepsPage: TWizardPage;
-  WVCheck: TNewCheckBox;
-
-function WV2Version: String;
-var V: String;
-begin
-  V := '';
-  if not RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\' + WV2Guid, 'pv', V) then
-    RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\' + WV2Guid, 'pv', V);
-  Result := V;
-end;
-
 function NeedsVC: Boolean;
 begin
   Result := (not FileExists(ExpandConstant('{sys}\msvcp140.dll'))) or (not FileExists(ExpandConstant('{sys}\vcruntime140.dll')));
-end;
-
-function WantWV: Boolean;
-begin
-  Result := (WVCheck <> nil) and WVCheck.Checked;
-end;
-
-procedure InitializeWizard;
-var WvV: String;
-begin
-  WvV := WV2Version;
-
-  DepsPage := CreateCustomPage(wpWelcome, 'Required components', '');
-  WVCheck := TNewCheckBox.Create(DepsPage);
-  WVCheck.Parent := DepsPage.Surface;
-  WVCheck.Left := ScaleX(0);
-  WVCheck.Top := ScaleY(8);
-  WVCheck.Width := DepsPage.SurfaceWidth;
-  WVCheck.Caption := 'Microsoft Edge WebView2 runtime (auto-selected if not detected)';
-  WVCheck.Checked := (WvV = '');
 end;
