@@ -1,6 +1,7 @@
 package embedendpoint
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,23 @@ func TestSummaryNeverCarriesTheKey(t *testing.T) {
 	}
 	if strings.Contains(got.BaseURL, "sk-") {
 		t.Error("summary carries the key")
+	}
+}
+
+func TestShortKeyIsNotShown(t *testing.T) {
+	s := Of(t.TempDir())
+	if _, err := s.Save("http://127.0.0.1:8000/v1", "abc", []string{"m"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Summary().Last4; got != "" {
+		t.Errorf("last4 %q for a three-character key, want none", got)
+	}
+}
+
+func TestTestRefusesANonHTTPURL(t *testing.T) {
+	s := Of(t.TempDir())
+	if _, err := s.Test(context.Background(), "file:///etc/passwd", "", "m"); err == nil {
+		t.Error("a non-http URL was tested")
 	}
 }
 

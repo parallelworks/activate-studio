@@ -187,6 +187,11 @@ type DepthRecord struct {
 	// meaning pass over the whole folder, which writes the new model's
 	// vectors beside gvec.
 	EmbedModel string `json:"embedModel,omitempty"`
+	// EmbedEndpoint is the base URL of the endpoint EmbedModel was embedded
+	// with. A change of endpoint with the same model name re-runs the pass
+	// too: two providers' vectors of one model name are different spaces,
+	// and comparing them would rank by the wrong distances.
+	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
 }
 
 // With is r for an index that leaves out the folders named dirs and does
@@ -293,11 +298,17 @@ func EmbedModelServed(indexBase, model string) bool {
 // model the deployment does not serve is left out: the pass cannot write
 // its vectors, so the index is not at it.
 func DepthRecordOf(s Settings, indexBase string) DepthRecord {
-	model := s.EmbedModel
-	if model != "" && !EmbedModelServed(indexBase, model) {
-		model = ""
+	model, endpoint := s.EmbedModel, ""
+	if model != "" {
+		e := embedendpoint.Of(indexBase)
+		c := e.Resolve()
+		if c.BaseURL == "" || !e.Listed(model) {
+			model = ""
+		} else {
+			endpoint = c.BaseURL
+		}
 	}
-	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model}
+	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model, EmbedEndpoint: endpoint}
 }
 
 // ReadDepthRecord reads a record; nil when there is none. A record from
@@ -351,7 +362,7 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
 	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
-	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel && was.EmbedEndpoint == now.EmbedEndpoint
 	if same && !types && !dirs {
 		return nil
 	}
@@ -369,7 +380,7 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	text := newText || newOCR || types
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
-	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || text)
+	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || was.EmbedEndpoint != now.EmbedEndpoint || text)
 	var parts []string
 	if newText || newOCR {
 		switch {

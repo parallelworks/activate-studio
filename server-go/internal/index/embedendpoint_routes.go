@@ -60,6 +60,9 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	mux.HandleFunc("POST /api/embed/endpoint/clear", wrap(clear))
 
 	mux.HandleFunc("POST /api/embed/endpoint/models", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if err := ix.requireAdmin(r); err != nil {
+			return err
+		}
 		body := readBody(r)
 		baseURL, _ := body["baseUrl"].(string)
 		key, _ := body["key"].(string)
@@ -71,6 +74,9 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	}))
 
 	mux.HandleFunc("POST /api/embed/endpoint/test", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if err := ix.requireAdmin(r); err != nil {
+			return err
+		}
 		body := readBody(r)
 		baseURL, _ := body["baseUrl"].(string)
 		key, _ := body["key"].(string)

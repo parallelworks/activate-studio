@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Callout, Checkbox, Field, Input, Loader } from '@parallelworks/ui'
+import { Button, Callout, Checkbox, ConfirmModal, Field, Input, Loader } from '@parallelworks/ui'
 import { api, type EmbedEndpoint } from '../api'
 import { IndexGroup } from './IndexGroup'
 import { errText } from './PrimaryFolder'
@@ -26,6 +26,7 @@ export function EmbeddingEndpointSection() {
   const [available, setAvailable] = useState<string[] | null>(null)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [loaded, setLoaded] = useState(false)
@@ -122,7 +123,7 @@ export function EmbeddingEndpointSection() {
 
       {stored && (
         <Callout tone="success" title={`Endpoint: ${summary.baseUrl}`}
-          action={<Button variant="danger" size="sm" loading={busy === 'remove'} disabled={!!busy} onClick={() => void remove()}>Remove</Button>}>
+          action={<Button variant="danger" size="sm" loading={busy === 'remove'} disabled={!!busy} onClick={() => setConfirming(true)}>Remove</Button>}>
           <p className="key-note">
             Its key is saved{summary.last4 ? ` (ending ${summary.last4})` : ''}. It serves {summary.models.length} model
             {summary.models.length === 1 ? '' : 's'} for the libraries here.
@@ -187,7 +188,7 @@ export function EmbeddingEndpointSection() {
           <div className="key-row access-actions">
             <Button variant="primary" loading={busy === 'save'} disabled={!canSave} onClick={() => void save()}>Save endpoint</Button>
             <Button variant="secondary" loading={busy === 'test'} disabled={!baseUrl.trim() || !!busy} onClick={() => void test()}>Test</Button>
-            {stored && <Button variant="danger" loading={busy === 'remove'} disabled={!!busy} onClick={() => void remove()}>Remove</Button>}
+            {stored && <Button variant="danger" loading={busy === 'remove'} disabled={!!busy} onClick={() => setConfirming(true)}>Remove</Button>}
           </div>
           <p className="muted key-note">
             Saving an endpoint replaces the environment variables above for every embedding the Studio makes. Removing
@@ -198,6 +199,15 @@ export function EmbeddingEndpointSection() {
           {error && <Callout tone="error" live>{error}</Callout>}
         </IndexGroup>
       </div>
+      <ConfirmModal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title="Remove the embedding endpoint?"
+        description="Libraries go back to the Studio's own model, and their endpoint vectors are cleared or replaced on their next sync."
+        confirmLabel={busy === 'remove' ? 'Removing…' : 'Remove'}
+        destructive
+        onConfirm={() => { setConfirming(false); void remove() }}
+      />
     </>
   )
 }

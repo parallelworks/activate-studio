@@ -92,6 +92,30 @@ func TestDepthRecordOfLeavesOutAnUnservedModel(t *testing.T) {
 	}
 }
 
+// The same model name at another endpoint is another vector space: the
+// record carries the base URL, so changing it re-embeds.
+func TestDepthRecordKeepsTheEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STUDIO_EMBED_MODELS", "m")
+	t.Setenv("STUDIO_EMBED_ENDPOINT", "https://one.example/v1")
+	s := Defaults()
+	s.Depth = DepthMeaningDocuments
+	s.EmbedModel = "m"
+	was := DepthRecordOf(s, dir)
+	if was.EmbedModel != "m" || was.EmbedEndpoint != "https://one.example/v1" {
+		t.Fatalf("record %+v, want the model and its endpoint", was)
+	}
+	if ch := DepthChangeOf(was, DepthRecordOf(s, dir)); ch != nil {
+		t.Errorf("the same endpoint and model changed the record: %+v", ch)
+	}
+	t.Setenv("STUDIO_EMBED_ENDPOINT", "https://two.example/v1")
+	now := DepthRecordOf(s, dir)
+	ch := DepthChangeOf(was, now)
+	if ch == nil || !ch.Meaning {
+		t.Errorf("another endpoint with the same model did not re-embed: %+v", ch)
+	}
+}
+
 // An endpoint set up in Settings wins over the deployment's variables: its
 // models are the ones a library may choose, and its key and base URL are
 // what the search and the pass use.

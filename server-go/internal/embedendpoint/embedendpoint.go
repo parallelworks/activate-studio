@@ -310,6 +310,10 @@ func (s *Store) ListModels(ctx context.Context, baseURL, key string) ([]string, 
 // Test embeds one short string with model and returns its dimensions.
 func (s *Store) Test(ctx context.Context, baseURL, key, model string) (int, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	u, err := url.Parse(baseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return 0, fmt.Errorf("%q is not an http(s) URL", baseURL)
+	}
 	key = strings.TrimSpace(key)
 	if key == "" {
 		s.mu.Lock()
@@ -345,10 +349,12 @@ func isLocal(baseURL string) bool {
 
 func last4(key string) string {
 	r := []rune(strings.TrimSpace(key))
-	if len(r) > 4 {
-		r = r[len(r)-4:]
+	if len(r) <= 4 {
+		// A short key is not partly shown: four characters or fewer would
+		// be the whole key.
+		return ""
 	}
-	return string(r)
+	return string(r[len(r)-4:])
 }
 
 // clean trims, drops empties and duplicates, and keeps the order.
