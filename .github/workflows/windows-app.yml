@@ -9,17 +9,27 @@
 # window (by word, by meaning, by text OCR read), a library added, a Query,
 # the View menu's zoom, a second launch bringing the first window forward,
 # closing the window and killing it ending the server, the Visual C++
-# runtime offer, and uninstall.ps1 keeping the data. Screenshots of the
-# window are in the windows-window-shots artifact.
+# runtime offer, and uninstall.ps1 keeping the data. The same test then runs
+# from the setup exe: deploy/windows/installer.iss compiled by Inno Setup 7
+# (deploy/windows/build_installer.ps1), installed silently per-user and used
+# the same way, so CI proves the exe a release ships works. Screenshots of the
+# window and the installer's wizard are in the windows-window-shots and
+# windows-installer-shots artifacts.
 #
 # GUFI and tesseract are built here in Cygwin (deploy/windows/build_gufi.sh,
 # build_ocr.sh); the rest of the app, Go and the web build, is built on
-# Linux by deploy/windows/build_app.sh, as a release would build it. Nothing
-# is published: the zip is a workflow artifact for 30 days.
+# Linux by deploy/windows/build_app.sh, as a release would build it. The zip
+# and the setup exe are workflow artifacts for 30 days; asked to for a
+# published release (the release input), the release job attaches them to it.
 name: windows-app
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: A published release (such as v1.204) to attach the Windows app to; blank to build and check only
+        required: false
+        default: ''
   # A change to the app, its build or the window, or to the Go server the
   # window runs, is built and installed on Windows. The web client is only
   # bundled, not exercised there, so it is left to CI.
@@ -188,14 +198,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The zip installed, used and uninstalled on Windows as a person would, in
-  # Windows PowerShell 5.1, the one every Windows has
+  # The zip and the setup exe installed, used and uninstalled on Windows as a
+  # person would, in Windows PowerShell 5.1, the one every Windows has
   # (deploy/windows/test_install.ps1, which runs by hand on any Windows 10 or
   # 11 too).
   install:
     needs: app
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -204,11 +214,45 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             deploy/windows/test_install.ps1
+            deploy/windows/build_installer.ps1
+            deploy/windows/installer.iss
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: activate-studio-windows-x64
           path: ${{ runner.temp }}/in
+      # Inno Setup 7 compiles installer.iss into the setup exe a release
+      # ships. The version and its hash are pinned here: the download is run,
+      # so what runs must be the file that was checked.
+      - name: Inno Setup 7
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
+          $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          if ($got -ne $sha) { throw "innosetup-7.1.1-x64.exe is $got, not $sha" }
+          Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait
+          $iscc = 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "no $iscc after installing Inno Setup" }
+          (Split-Path -Parent $iscc) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: build the setup exe
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload = Join-Path $env:RUNNER_TEMP 'payload'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\in\activate-studio-windows-x64.zip" -DestinationPath $payload
+          & deploy/windows/build_installer.ps1 -Payload $payload -Out "$env:RUNNER_TEMP\setup"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: activate-studio-windows-x64-setup
+          path: |
+            ${{ runner.temp }}/setup/ACTIVATE-Studio-Setup.exe
+            ${{ runner.temp }}/setup/ACTIVATE-Studio-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
       # The runner's desktop is 1024x768; a laptop's is larger. Not every
       # runner image can change it, which the test's first line records.
       - name: the screen
@@ -217,10 +261,15 @@ jobs:
           if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
             try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Output "the screen stays as it is: $_" }
           }
-      - name: install, use and uninstall it
+      - name: install, use and uninstall it from the zip
         shell: powershell
         run: |
           & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-x64.zip" -Out "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+      - name: install, use and uninstall it from the setup exe
+        shell: powershell
+        run: |
+          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Out "$env:RUNNER_TEMP\out-setup"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: shots
@@ -231,27 +280,88 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: setup-shots
+        if: always()
+        with:
+          name: windows-installer-shots
+          path: ${{ runner.temp }}/out-setup/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-install-log
-          path: ${{ runner.temp }}/out
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/out-setup
           retention-days: 30
       - name: summary
         if: always()
         shell: powershell
         env:
           SHOTS_URL: ${{ steps.shots.outputs.artifact-url }}
+          SETUP_SHOTS_URL: ${{ steps.setup-shots.outputs.artifact-url }}
         run: |
-          $log = Join-Path $env:RUNNER_TEMP 'out\test.log'
-          $lines = @('### Installed and used on Windows', '```')
-          if (Test-Path -LiteralPath $log) {
-            $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
-          } else {
-            $lines += 'the test wrote no log'
-          }
-          $lines += '```'
-          $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'out') -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-          if ($shots.Count -gt 0 -and $env:SHOTS_URL) {
-            $lines += "Screenshots of the window ($($shots -join ', ')): [windows-window-shots]($env:SHOTS_URL)"
+          $lines = @('### Installed and used on Windows')
+          foreach ($run in @(@{ Name = 'from the zip'; Dir = 'out' }, @{ Name = 'from the setup exe'; Dir = 'out-setup' })) {
+            $lines += "#### $($run.Name)"
+            $lines += '```'
+            $log = Join-Path $env:RUNNER_TEMP (Join-Path $run.Dir 'test.log')
+            if (Test-Path -LiteralPath $log) {
+              $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
+            } else {
+              $lines += 'the test wrote no log'
+            }
+            $lines += '```'
+            $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP $run.Dir) -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            $url = if ($run.Dir -eq 'out') { $env:SHOTS_URL } else { $env:SETUP_SHOTS_URL }
+            if ($shots.Count -gt 0 -and $url) {
+              $lines += "Screenshots ($($shots -join ', ')): [$(if ($run.Dir -eq 'out') { 'windows-window-shots' } else { 'windows-installer-shots' })]($url)"
+            }
           }
           [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+
+  # Attach the zip and the setup exe to a published release, as mac-app's
+  # release job attaches the macOS app: asked to only for a workflow_dispatch
+  # naming a release, and only when the build and both install tests passed.
+  # The only job that can write, and it runs no build code.
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.release != ''
+      && needs.app.result == 'success' && needs.install.result == 'success'
+    needs: [app, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            uploads.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-x64
+          path: ${{ runner.temp }}/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-x64-setup
+          path: ${{ runner.temp }}/setup
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/out/activate-studio-windows-x64.zip" \
+            "$RUNNER_TEMP/out/activate-studio-windows-x64.zip.sha256" \
+            "$RUNNER_TEMP/setup/ACTIVATE-Studio-Setup.exe" \
+            "$RUNNER_TEMP/setup/ACTIVATE-Studio-Setup.exe.sha256"

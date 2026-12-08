@@ -1,14 +1,16 @@
-# Install ACTIVATE Studio from its zip the way a person does, use it, and
-# uninstall it, on Windows 10 or 11 (or Windows Server 2022 or 2025), as this
-# user and with no administrator rights. The Windows counterpart of
-# desktop/linux/test_install.sh (Linux, in a container) and
-# deploy/mac/check_app.sh --launch (macOS). The windows-app workflow runs it on
-# a runner; by hand it runs the same way, from the zip a build made:
+# Install ACTIVATE Studio the way a person does, use it, and uninstall it, on
+# Windows 10 or 11 (or Windows Server 2022 or 2025), as this user and with no
+# administrator rights. The Windows counterpart of desktop/linux/test_install.sh
+# (Linux, in a container) and deploy/mac/check_app.sh --launch (macOS). The
+# windows-app workflow runs it on a runner, from the zip a build made and again
+# from the setup exe build_installer.ps1 made; by hand it runs the same way:
 #
-#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
+#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE | -Setup FILE] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
 #
 #   -Zip      activate-studio-windows-x64.zip (default: the one beside this
 #             script, else in Downloads); the .sha256 beside it is checked
+#   -Setup    ACTIVATE-Studio-Setup.exe (instead of -Zip): run silently, as
+#             Settings, Apps or a script can; the .sha256 beside it is checked
 #   -Out      where test.log, the screenshots and the window's reports go
 #             (default: activate-studio-test in the current folder)
 #   -DataDir  a new folder for the app's data, on a computer where
@@ -18,8 +20,10 @@
 # Each step is reported as ok, FAIL or note, as on the other systems:
 #   - the zip, marked as downloaded from the internet, is unpacked into a
 #     folder with a space in its name and its programs marked as Explorer's
-#     Extract All marks them;
-#   - install.ps1 runs as the install note says; the app it opens runs its
+#     Extract All marks them; with -Setup the setup exe, marked the same way,
+#     is run silently and its wizard is captured first for the screenshots;
+#   - install.ps1 runs as the install note says (with -Setup, the installer
+#     does the install); the app it opens runs its
 #     self test (desktop/wails/selftest.go): the Studio draws in WebView2, the
 #     folder chooser's bridge answers, an index build finds a word and a
 #     search returns it, a relaunch restarts the server, a port changed in
@@ -41,6 +45,7 @@
 # running, and where the data folder it would use already exists.
 param(
   [string]$Zip = '',
+  [string]$Setup = '',
   [string]$Out = '',
   [string]$DataDir = '',
   [switch]$Keep
@@ -162,14 +167,20 @@ public static class StudioWin {
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, System.IO.Compression.FileSystem
 
 # --- where things are --------------------------------------------------------
-if (-not $Zip) {
-  foreach ($c in @((Join-Path $PSScriptRoot 'activate-studio-windows-x64.zip'),
-      (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\activate-studio-windows-x64.zip'))) {
-    if (Test-Path -LiteralPath $c) { $Zip = $c; break }
+if ($Setup) {
+  if ($Zip) { Say 'Give -Zip or -Setup, not both'; exit 2 }
+  if (-not (Test-Path -LiteralPath $Setup)) { Say 'No setup exe: give -Setup path\to\ACTIVATE-Studio-Setup.exe'; exit 2 }
+  $Setup = (Resolve-Path -LiteralPath $Setup).ProviderPath
+} else {
+  if (-not $Zip) {
+    foreach ($c in @((Join-Path $PSScriptRoot 'activate-studio-windows-x64.zip'),
+        (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\activate-studio-windows-x64.zip'))) {
+      if (Test-Path -LiteralPath $c) { $Zip = $c; break }
+    }
   }
+  if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) { Say 'No zip: give -Zip path\to\activate-studio-windows-x64.zip'; exit 2 }
+  $Zip = (Resolve-Path -LiteralPath $Zip).ProviderPath
 }
-if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) { Say 'No zip: give -Zip path\to\activate-studio-windows-x64.zip'; exit 2 }
-$Zip = (Resolve-Path -LiteralPath $Zip).ProviderPath
 $Dest = Join-Path $env:LOCALAPPDATA "Programs\$Name"
 $Exe = Join-Path $Dest "$Name.exe"
 $Server = Join-Path $Dest 'app\bin\studio-server.exe'
@@ -486,51 +497,106 @@ function Save-Evidence($S) {
   }
 }
 function Same([double]$A, [double]$B, [double]$Within) { [math]::Abs($A - $B) -le $Within }
+# The PE header's machine and subsystem, for "a 64-bit program with a window".
+function PEOf([string]$File) {
+  try {
+    $fs = [IO.File]::OpenRead($File)
+    $head = New-Object byte[] 4096
+    [void]$fs.Read($head, 0, $head.Length)
+    $fs.Dispose()
+    $at = [BitConverter]::ToInt32($head, 0x3C)
+    return @{ Machine = [BitConverter]::ToUInt16($head, $at + 4); Subsystem = [BitConverter]::ToUInt16($head, $at + 24 + 68) }
+  } catch { return $null }
+}
 
 # --- install -------------------------------------------------------------------
-Section 'Install from the zip, as this user'
 $Downloads = Join-Path $T 'Downloads\Studio test'
 New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
-$ZipCopy = Join-Path $Downloads (Split-Path -Leaf $Zip)
-Copy-Item -LiteralPath $Zip -Destination $ZipCopy
-if (Test-Path -LiteralPath "$Zip.sha256") {
-  $want = ((Get-Content -Raw -LiteralPath "$Zip.sha256").Trim() -split '\s+')[0]
-  Check 'the zip matches its .sha256' { (Get-FileHash -LiteralPath $ZipCopy -Algorithm SHA256).Hash -eq $want }
+if ($Zip) {
+  Section 'Install from the zip, as this user'
+  $ZipCopy = Join-Path $Downloads (Split-Path -Leaf $Zip)
+  Copy-Item -LiteralPath $Zip -Destination $ZipCopy
+  if (Test-Path -LiteralPath "$Zip.sha256") {
+    $want = ((Get-Content -Raw -LiteralPath "$Zip.sha256").Trim() -split '\s+')[0]
+    Check 'the zip matches its .sha256' { (Get-FileHash -LiteralPath $ZipCopy -Algorithm SHA256).Hash -eq $want }
+  } else {
+    Note "no $(Split-Path -Leaf $Zip).sha256 beside the zip, so its hash is not checked"
+  }
+  # As a browser leaves a download, and Extract All the files it unpacks from
+  # it (here the programs and scripts, which are what Windows asks about).
+  Mark $ZipCopy
+  [IO.Compression.ZipFile]::ExtractToDirectory($ZipCopy, $Downloads)
+  $Unpacked = Join-Path $Downloads $Name
+  $marked = 0
+  foreach ($f in @(Get-ChildItem -LiteralPath $Unpacked -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' })) { Mark $f.FullName; $marked++ }
+  Check "unpacked into a folder with a space in its name; $marked programs and scripts carry the mark of the web" { (Test-Path -LiteralPath (Join-Path $Unpacked "$Name.exe")) -and (Marked (Join-Path $Unpacked "$Name.exe")) }
+  $pe = PEOf (Join-Path $Unpacked "$Name.exe")
+  Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
 } else {
-  Note "no $(Split-Path -Leaf $Zip).sha256 beside the zip, so its hash is not checked"
+  Section 'Install from the setup exe, as this user, silently'
+  $SetupCopy = Join-Path $Downloads (Split-Path -Leaf $Setup)
+  Copy-Item -LiteralPath $Setup -Destination $SetupCopy
+  if (Test-Path -LiteralPath "$Setup.sha256") {
+    $want = ((Get-Content -Raw -LiteralPath "$Setup.sha256").Trim() -split '\s+')[0].ToLowerInvariant()
+    Check 'the setup exe matches its .sha256' { (Get-FileHash -LiteralPath $SetupCopy -Algorithm SHA256).Hash.ToLowerInvariant() -eq $want }
+  } else {
+    Note "no $(Split-Path -Leaf $Setup).sha256 beside it, so its hash is not checked"
+  }
+  Mark $SetupCopy
+  # The wizard a person first sees: launched, captured, then ended without
+  # installing anything, so the silent run below starts from nothing.
+  $wiz = Start-Process -FilePath $SetupCopy -PassThru
+  $null = $wiz.Handle
+  $script:wizWindow = [IntPtr]::Zero
+  [void](Wait-Until 90 {
+      $script:wizWindow = @([StudioWin]::Windows([uint32]$wiz.Id)) | Where-Object { [StudioWin]::Class($_) -eq '#32770' } | Select-Object -First 1
+      $null -ne $script:wizWindow
+    })
+  if ($script:wizWindow -ne [IntPtr]::Zero) {
+    Start-Sleep -Seconds 1
+    Shot $script:wizWindow 'installer-wizard'
+  } else {
+    Note 'the installer wizard showed no window to capture'
+  }
+  if ($wiz -and -not $wiz.HasExited) { Stop-Process -Id $wiz.Id -Force -ErrorAction SilentlyContinue; [void]$wiz.WaitForExit(30000) }
+  [void](Wait-Until 10 { -not (Get-Process -Id $wiz.Id -ErrorAction SilentlyContinue) })
+  # Silently, as Settings, Apps or a script runs it: no questions.
+  $setupLog = Join-Path $Out 'setup.log'
+  $sp = Start-Process -FilePath $SetupCopy -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog" -PassThru
+  $null = $sp.Handle
+  $done = $sp.WaitForExit(600000)
+  if (-not $done) { Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue }
+  Check 'the setup exe installed silently (exit status 0)' { $done -and $sp.ExitCode -eq 0 }
+  if (Test-Path -LiteralPath $setupLog) { Indent (Get-Content -LiteralPath $setupLog -Tail 8) }
+  Check "$Name.exe is in $Dest" { Test-Path -LiteralPath $Exe }
+  $pe = PEOf $Exe
+  Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
+  # The installer's own Settings, Apps entry, which its uninstaller reads.
+  $key = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {
+      (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).DisplayName -eq $Name }) | Select-Object -First 1
+  if ($key) { $UninstallKey = $key.PSPath }
+  Check 'Settings, Apps lists it with the installer''s uninstall command' { $key -and (Get-ItemProperty -Path $key.PSPath).UninstallString -match 'unins[0-9]+\.exe' }
 }
-# As a browser leaves a download, and Extract All the files it unpacks from
-# it (here the programs and scripts, which are what Windows asks about).
-Mark $ZipCopy
-[IO.Compression.ZipFile]::ExtractToDirectory($ZipCopy, $Downloads)
-$Unpacked = Join-Path $Downloads $Name
-$marked = 0
-foreach ($f in @(Get-ChildItem -LiteralPath $Unpacked -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' })) { Mark $f.FullName; $marked++ }
-Check "unpacked into a folder with a space in its name; $marked programs and scripts carry the mark of the web" { (Test-Path -LiteralPath (Join-Path $Unpacked "$Name.exe")) -and (Marked (Join-Path $Unpacked "$Name.exe")) }
-$pe = $null
-try {
-  $fs = [IO.File]::OpenRead((Join-Path $Unpacked "$Name.exe"))
-  $head = New-Object byte[] 4096
-  [void]$fs.Read($head, 0, $head.Length)
-  $fs.Dispose()
-  $at = [BitConverter]::ToInt32($head, 0x3C)
-  $pe = @{ Machine = [BitConverter]::ToUInt16($head, $at + 4); Subsystem = [BitConverter]::ToUInt16($head, $at + 24 + 68) }
-} catch { $pe = $null }
-Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
 
 # install.ps1 opens the app when it is done; that launch runs the self test's
-# install plan and closes itself.
+# install plan and closes itself. The silent installer does not launch it, so
+# the test opens it the same way, with the same plan.
 $Run1 = [pscustomobject]@{ Name = 'run1'; Dir = (Join-Path $T 'run1'); Process = $null }
 New-Item -ItemType Directory -Force -Path $Run1.Dir | Out-Null
-$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '' 'install' (TestVars $Run1.Dir 'install' @{ STUDIO_SHELL_TEST_SEARCH = 'lemon:cake.txt' })
-Check 'install.ps1 finished (powershell -ExecutionPolicy Bypass -File install.ps1)' { $code -eq 0 }
-Indent ((LogOf 'install') -split "`r?`n" | Where-Object { $_.Trim() })
-$script:app = $null
-[void](Wait-Until 30 {
-    $script:app = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Select-Object -First 1
-    $null -ne $script:app
-  })
-$Run1.Process = $script:app
+if ($Zip) {
+  $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '' 'install' (TestVars $Run1.Dir 'install' @{ STUDIO_SHELL_TEST_SEARCH = 'lemon:cake.txt' })
+  Check 'install.ps1 finished (powershell -ExecutionPolicy Bypass -File install.ps1)' { $code -eq 0 }
+  Indent ((LogOf 'install') -split "`r?`n" | Where-Object { $_.Trim() })
+  $script:app = $null
+  [void](Wait-Until 30 {
+      $script:app = Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Select-Object -First 1
+      $null -ne $script:app
+    })
+  $Run1.Process = $script:app
+} else {
+  $Run1 = Open-Studio 'run1' 'install' @{ STUDIO_SHELL_TEST_SEARCH = 'lemon:cake.txt' }
+  Check 'the setup exe installed the app and it opened' { $null -ne $Run1.Process }
+}
 if ($Run1.Process) { $null = $Run1.Process.Handle }
 Check "and opened $Name from where it put it" { $null -ne $Run1.Process }
 Check "the app is in $Dest, a folder of its own" { (Test-Path -LiteralPath $Exe) -and -not ((Get-Item -LiteralPath $Dest).Attributes -band [IO.FileAttributes]::ReparsePoint) }
@@ -544,15 +610,28 @@ if ($manifest) {
 }
 Check "its version resource names $Name" { (Get-Item -LiteralPath $Exe).VersionInfo.ProductName -eq $Name }
 Note "signature: $((Get-AuthenticodeSignature -LiteralPath $Exe).Status)"
-Check 'install.ps1 took the mark of the web off the programs and scripts' {
-  @(Get-ChildItem -LiteralPath $Dest -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' -and (Marked $_.FullName) }).Count -eq 0
+if ($Zip) {
+  Check 'install.ps1 took the mark of the web off the programs and scripts' {
+    @(Get-ChildItem -LiteralPath $Dest -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' -and (Marked $_.FullName) }).Count -eq 0
+  }
+} else {
+  Check 'the installer wrote the programs and scripts without the mark of the web' {
+    @(Get-ChildItem -LiteralPath $Dest -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' -and (Marked $_.FullName) }).Count -eq 0
+  }
 }
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
 Check "the Start menu shortcut opens $Name.exe in its folder" { (Test-Path -LiteralPath $Lnk) -and $sc.TargetPath -eq $Exe -and $sc.WorkingDirectory -eq $Dest }
 $entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
-Check 'Settings, Apps lists it with its version, folder and uninstall commands' {
-  $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
-  $entry.UninstallString.Contains("$Dest\uninstall.ps1") -and $entry.QuietUninstallString.EndsWith(' -Quiet')
+if ($Zip) {
+  Check 'Settings, Apps lists it with its version, folder and uninstall commands' {
+    $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
+    $entry.UninstallString.Contains("$Dest\uninstall.ps1") -and $entry.QuietUninstallString.EndsWith(' -Quiet')
+  }
+} else {
+  Check 'Settings, Apps lists it with its version, folder and uninstall command' {
+    $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
+    $entry.UninstallString -match 'unins[0-9]+\.exe'
+  }
 }
 Check 'nothing was written outside this user (Program Files, HKLM)' {
   -not (Test-Path -LiteralPath (Join-Path $env:ProgramFiles $Name)) -and -not (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio')
@@ -583,26 +662,38 @@ Check 'the server moved to another port and the window followed it' { $Sum.moved
 Check 'the check did not run out of time' { $Sum.timeout -eq $false }
 if (Wait-Gone) { Ok 'after the window closed nothing of the Studio''s was left running' } else { Bad 'left running after the window closed:'; Show-Remaining }
 Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
-$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
-Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
+if ($Zip) {
+  $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
+  Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
+} else {
+  $again = Start-Process -FilePath $SetupCopy -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+  $null = $again.Handle
+  $done = $again.WaitForExit(600000)
+  if (-not $done) { Stop-Process -Id $again.Id -Force -ErrorAction SilentlyContinue }
+  Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
+}
 Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
 
 # --- a program started by hand ----------------------------------------------
-# The window is not the only program that holds the folder's files: a server
-# or semantic map started from it by hand does too, and the scripts find it by
-# its path. A copy of ping.exe stands in, since it stays running until stopped.
-$holdExe = Join-Path $Dest 'app\bin\studio-test-hold.exe'
-Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'ping.exe') -Destination $holdExe -Force
-$hold = Start-Process -FilePath $holdExe -ArgumentList '-n', '60', '127.0.0.1' -PassThru `
-  -RedirectStandardOutput (Join-Path $Out 'hold-stdout.log') -RedirectStandardError (Join-Path $Out 'hold-stderr.log')
-$null = $hold.Handle
-Check 'a program started from the app''s folder runs' { $hold -and -not $hold.HasExited }
-$code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-from-folder'
-Check 'install.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'install-from-folder') -match 'is running' }
-$code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-from-folder'
-Check 'uninstall.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'uninstall-from-folder') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
-if ($hold) { Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue; [void]$hold.WaitForExit(10000) }
-Remove-Item -LiteralPath $holdExe -Force -ErrorAction SilentlyContinue
+if ($Zip) {
+  # The window is not the only program that holds the folder's files: a server
+  # or semantic map started from it by hand does too, and the scripts find it by
+  # its path. A copy of ping.exe stands in, since it stays running until stopped.
+  $holdExe = Join-Path $Dest 'app\bin\studio-test-hold.exe'
+  Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'ping.exe') -Destination $holdExe -Force
+  $hold = Start-Process -FilePath $holdExe -ArgumentList '-n', '60', '127.0.0.1' -PassThru `
+    -RedirectStandardOutput (Join-Path $Out 'hold-stdout.log') -RedirectStandardError (Join-Path $Out 'hold-stderr.log')
+  $null = $hold.Handle
+  Check 'a program started from the app''s folder runs' { $hold -and -not $hold.HasExited }
+  $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-from-folder'
+  Check 'install.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'install-from-folder') -match 'is running' }
+  $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-from-folder'
+  Check 'uninstall.ps1 refuses while a program from the folder runs' { $code -ne 0 -and (LogOf 'uninstall-from-folder') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+  if ($hold) { Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue; [void]$hold.WaitForExit(10000) }
+  Remove-Item -LiteralPath $holdExe -Force -ErrorAction SilentlyContinue
+} else {
+  Note 'the setup exe does not run install.ps1, so the scripts'' refusal checks are not staged here'
+}
 
 # --- held open --------------------------------------------------------------
 Section 'Opened from the Start menu: the server, the window, its menus, the page'
@@ -722,10 +813,12 @@ if (Wait-Ready $h1) {
   # process as another, so the multi-user case (another user's window of the
   # same name running) is not staged here; it is checked by hand
   # (docs/WINDOWS-NATIVE.md, Testing it on Windows).
-  $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-running'
-  Check 'install.ps1 refuses to replace the app while it runs' { $code -ne 0 -and (LogOf 'install-running') -match 'is running' }
-  $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-running'
-  Check 'uninstall.ps1 refuses while it runs' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+  if ($Zip) {
+    $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-running'
+    Check 'install.ps1 refuses to replace the app while it runs' { $code -ne 0 -and (LogOf 'install-running') -match 'is running' }
+    $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-running'
+    Check 'uninstall.ps1 refuses while it runs' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+  }
 
   $closed = Close-Studio $h1
   Check 'closing the window (WM_CLOSE, as its X button sends) ends it with exit status 0' { $closed -and $h1.Process.ExitCode -eq 0 }

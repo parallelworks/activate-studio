@@ -71,6 +71,16 @@ GUFI_DIR=path/to/out/gufi OCR_DIR=path/to/out/ocr deploy/windows/build_app.sh
 
 (`GUFI_ZIP` and `OCR_ZIP` take zips holding `gufi/` and `ocr/` instead; without OCR the app has none.) It writes `deploy/windows/out/ACTIVATE Studio` and `activate-studio-windows-x64.zip` with its `.sha256`, and checks the folder with `deploy/windows/check_app.sh`: the files the window and the server look for, and, with `pe_check.go`, that every DLL a program or DLL in it imports is in its folder, from Windows, or the Visual C++ runtime, and that only the window is a GUI program.
 
+## Building the installer
+
+[`deploy/windows/build_installer.ps1`](../deploy/windows/build_installer.ps1) compiles [`deploy/windows/installer.iss`](../deploy/windows/installer.iss) with Inno Setup 7 (7.1.1 in CI) into `ACTIVATE-Studio-Setup.exe` and its `.sha256`:
+
+```
+powershell -ExecutionPolicy Bypass -File deploy/windows/build_installer.ps1 -Payload deploy/windows/out
+```
+
+`-Out` names the folder the exe goes in (default: a `setup` folder beside the payload), `-VcDlls` a folder of the Visual C++ runtime DLLs to ship with it, and `-ISCC` ISCC.exe when it is not in Inno Setup 7's usual folder. The exe installs for the current user with no administrator rights, to the same `%LOCALAPPDATA%\Programs\ACTIVATE Studio` as `install.ps1`, with the same Start menu shortcut and a Settings, Apps entry whose uninstaller removes the app and leaves the documents and data. `/VERYSILENT` installs it without questions.
+
 ## Installing it
 
 Unpack the zip, then in PowerShell:
@@ -85,7 +95,7 @@ The server alone still runs without the window from a folder laid out by hand, w
 
 ## Testing it on Windows
 
-The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `deploy/common` (the build scripts it shares), `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it builds GUFI and tesseract in Cygwin and runs the window's Go tests; on Linux it builds the app with `build_app.sh`; then a Windows runner installs and uses the zip with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
+The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `deploy/common` (the build scripts it shares), `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it builds GUFI and tesseract in Cygwin and runs the window's Go tests; on Linux it builds the app with `build_app.sh`; then a Windows runner installs Inno Setup 7 (7.1.1, its SHA-256 checked), builds the setup exe with `build_installer.ps1`, and installs and uses the zip and then the exe with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
 
 - the zip, marked as downloaded, unpacked into a folder with a space, and `install.ps1` run as above: the install's folder, shortcut, Settings entry and version, the mark of the web cleared, nothing outside the user;
 - the launch `install.ps1` makes runs the window's self test (`desktop/wails/selftest.go`, which the Linux test drives too): the Studio draws in WebView2, the folder chooser's bridge answers, an index build and a search, a relaunch, a port changed in Settings and followed;
@@ -95,10 +105,11 @@ The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requ
 
 The script runs as one user and cannot start a process as another, so one case is checked by hand rather than there: with another user's `ACTIVATE Studio.exe` running (their copy, whose path this user cannot read), `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied". It is on the list under [Still to do](#still-to-do-for-a-release).
 
-The screenshots of the window are in the run's `windows-window-shots` artifact, and the log and the window's reports in `windows-install-log`. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip, as the user who would install the app:
+The workflow runs the same script a second time with `-Setup`, against the setup exe: it captures the installer's wizard as `installer-wizard.png`, installs silently per-user with `/VERYSILENT`, and runs the same checks (the installed folder, shortcut, Settings entry and version, the launch and the window, the page, the zoom, closing and killing it, and the uninstaller keeping the data). The screenshots of the window are in the run's `windows-window-shots` artifact, the installer's wizard in `windows-installer-shots`, and the logs and the window's reports in `windows-install-log`. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip or the setup exe, as the user who would install the app:
 
 ```
 powershell -ExecutionPolicy Bypass -File test_install.ps1 -Zip activate-studio-windows-x64.zip
+powershell -ExecutionPolicy Bypass -File test_install.ps1 -Setup ACTIVATE-Studio-Setup.exe
 ```
 
 It refuses to run where the app is installed for that user or is running, or where the data folder it would use exists (`-DataDir` names a new one), and removes what it made when it ends (`-Keep` leaves it). [`deploy/windows/lint.ps1`](../deploy/windows/lint.ps1) parses the PowerShell scripts, checks that they are ASCII (Windows PowerShell reads a script without a byte order mark in the computer's code page) and runs PSScriptAnalyzer.
@@ -118,7 +129,7 @@ These hold for every change to the server:
 
 - A green windows-app run, and `test_install.ps1` by hand on a Windows 10 and a Windows 11 PC (a laptop's scaled display, a Documents folder in OneDrive, SmartScreen on the first launch of a downloaded copy).
 - The multi-user case by hand, which the test cannot stage: with another user's `ACTIVATE Studio.exe` running, `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied".
-- An installer program (MSI or similar) and the updater, with a release job in windows-app that signs the programs and publishes the zip. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
+- Signing the programs, and the updater. The installer and its release job are here: `build_installer.ps1` makes the per-user setup exe, and windows-app's release job (a `workflow_dispatch` naming a release) attaches the zip and the setup exe to it. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
 - Tesseract built from the pinned sources as on the other platforms, and the Cygwin DLLs' license texts in full.
 - The window's size and place, the title bar in the page's color, and the system proxy, as the Mac app has them.
 - The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.
