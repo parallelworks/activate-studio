@@ -455,9 +455,11 @@ next:
 	return out
 }
 
-// binName is a payload program's file name on this platform.
-func binName(name string) string {
-	if runtime.GOOS == "windows" {
+// binName is a payload program's file name on goos. The host system is not
+// enough: a test on a Windows runner asks for the Linux rules, and the
+// names must follow the system asked for.
+func binName(goos, name string) string {
+	if goos == "windows" {
 		return name + ".exe"
 	}
 	return name
@@ -497,14 +499,14 @@ func goServerPathsFor(goos string, getenv func(string) string, tree, appDir stri
 func serverPrograms(goos string, getenv func(string) string, dir string) (server, semanticMap string) {
 	server = getenv("STUDIO_GO_SERVER_BIN")
 	if server == "" {
-		server = filepath.Join(dir, binName("studio-server"))
+		server = filepath.Join(dir, binName(goos, "studio-server"))
 	}
 	if server = programFile(goos, server); server == "" {
 		return "", ""
 	}
 	semanticMap = getenv("STUDIO_SEMANTIC_MAP_BIN")
 	if semanticMap == "" {
-		semanticMap = filepath.Join(dir, binName("semantic-map"))
+		semanticMap = filepath.Join(dir, binName(goos, "semantic-map"))
 	}
 	return server, programFile(goos, semanticMap)
 }
