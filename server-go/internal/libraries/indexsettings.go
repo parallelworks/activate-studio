@@ -188,6 +188,22 @@ func (s *FileIndexSettings) Depth(library string) string {
 // Meaning is indexSettings(library).meaning.
 func (s *FileIndexSettings) Meaning(library string) string { return MeaningOfDepth(s.Depth(library)) }
 
+// EmbedModel is indexSettings(library).embedModel: the endpoint model the
+// library's vectors are made with, "" for the Studio's own. A library
+// built here takes the main folder's, as index.SettingsStore.Built does.
+func (s *FileIndexSettings) EmbedModel(library string) string {
+	if s.Store != nil {
+		return s.Store.Built(library).EmbedModel
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	if v, ok := str(s.data["kb"], "embedModel"); ok && !index.IsMiniLM(v) {
+		return v
+	}
+	return ""
+}
+
 // MeaningSpeed is indexSettings(library).meaningSpeed.
 func (s *FileIndexSettings) MeaningSpeed(library string) string {
 	if s.Store != nil {

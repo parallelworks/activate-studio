@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -39,18 +41,37 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 	fsid := fs.String("fsid", "", "the records' extra_info where the folder has no record yet")
 	bin := fs.String("gufi-bin", "", "the folder of gufi_query and gufi_sqlite3")
 	vectors := fs.Bool("vectors", false, "move the index's vectors into ext_vectors too")
+	embedModel := fs.String("embed-model", "", "the library's embedding endpoint model (empty for the Studio's own)")
+	endpoint := fs.String("embed-endpoint", os.Getenv("STUDIO_EMBED_ENDPOINT"), "the OpenAI-compatible embeddings endpoint (STUDIO_EMBED_ENDPOINT)")
+	apiKey := fs.String("embed-api-key", os.Getenv("STUDIO_EMBED_API_KEY"), "the endpoint's key (STUDIO_EMBED_API_KEY)")
+	models := fs.String("embed-models", os.Getenv("STUDIO_EMBED_MODELS"), "the models the endpoint serves (STUDIO_EMBED_MODELS)")
+	embedChars := fs.Int("embed-chars", 0, "the most characters of a chunk the endpoint embeds (0 is 800)")
 	report := fs.String("report", "", "write what was done to this JSON file")
 	manifest := fs.String("manifest", "", "a build's .studio-index.json to note it in")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *tree == "" || *dir == "" || *bin == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: studio-remote extdb --index TREE --dir DIR --gufi-bin DIR [--source DIR] [--fsid ID] [--vectors] [--report FILE] [--manifest FILE]")
+		fmt.Fprintln(stderr, "usage: studio-remote extdb --index TREE --dir DIR --gufi-bin DIR [--source DIR] [--fsid ID] [--vectors] [--embed-model NAME] [--report FILE] [--manifest FILE]")
 		return 2
+	}
+	// A library whose embedding model is the endpoint's needs the endpoint
+	// here: without it its vectors would silently be the Studio's model's,
+	// which the query's endpoint vector never matches. Without --vectors no
+	// vectors are written, so the model is not the conversion's.
+	model := ""
+	if *vectors {
+		model = strings.TrimSpace(*embedModel)
+	}
+	client, err := endpointClient(model, *endpoint, *apiKey, *models)
+	if err != nil {
+		fmt.Fprintln(stderr, "extdb: "+err.Error())
+		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	rep, err := extdb.ConvertTree(ctx, *tree, extdb.ConvertOptions{Dir: *dir, Source: *source, Fsid: *fsid, GufiBin: *bin, Vectors: *vectors, Route: RouteOf})
+	rep, err := extdb.ConvertTree(ctx, *tree, extdb.ConvertOptions{Dir: *dir, Source: *source, Fsid: *fsid, GufiBin: *bin, Vectors: *vectors,
+		Endpoint: client, EmbedModel: model, EmbedChars: *embedChars, Route: RouteOf})
 	b, _ := json.MarshalIndent(rep, "", "  ")
 	if *report != "" {
 		if werr := os.WriteFile(*report, append(b, '\n'), 0o600); werr != nil && err == nil {
@@ -113,6 +134,38 @@ func noteInManifest(file string, report []byte) error {
 		return err
 	}
 	return os.Rename(tmp, file)
+}
+
+// endpointClient is the embeddings endpoint a library's model is served
+// by, or nil for the Studio's own model. A model with no endpoint, or one
+// the endpoint does not serve, is an error: the conversion would otherwise
+// write the Studio's model's vectors under the endpoint model's name.
+func endpointClient(model, endpoint, apiKey, models string) (*embed.OpenAI, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil, nil
+	}
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if endpoint == "" {
+		return nil, fmt.Errorf("%s is the library's embedding model, but no embeddings endpoint is configured (STUDIO_EMBED_ENDPOINT)", model)
+	}
+	if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%q is not an embeddings endpoint URL (STUDIO_EMBED_ENDPOINT)", endpoint)
+	}
+	listed := strings.Split(models, ",")
+	any := false
+	for _, m := range listed {
+		if m = strings.TrimSpace(m); m != "" {
+			any = true
+			if m == model {
+				return &embed.OpenAI{BaseURL: endpoint, APIKey: apiKey, Model: model}, nil
+			}
+		}
+	}
+	if any {
+		return nil, fmt.Errorf("%s is the library's embedding model, but the endpoint does not serve it (STUDIO_EMBED_MODELS: %s)", model, strings.TrimSpace(models))
+	}
+	return &embed.OpenAI{BaseURL: endpoint, APIKey: apiKey, Model: model}, nil
 }
 
 // RouteOf is a file's asset_route by its kind, as the Studio gives it to

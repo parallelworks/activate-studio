@@ -3,7 +3,11 @@ uname -n > "$s/host" 2>/dev/null
 echo $$ > "$s/pid"
 phase() { printf '%s\n' "$1" > "$s/phase"; }
 fail() { printf '%s\n' "$1" > "$s/error"; exit 1; }
-trap 'echo $? > "$s/exit"' EXIT
+trap 'echo $? > "$s/exit"; rm -f "$s/embed.env"' EXIT
+# The embedding endpoint the Studio set up for this library's model, where
+# it has one: written 0600 before the build started and removed when it
+# ends, so the key is never on a command line or in a log here.
+[ -f "$s/embed.env" ] && . "$s/embed.env"
 export PATH="$bin:$PATH"
 [ "$(uname -s)" = Darwin ] && export DYLD_FALLBACK_LIBRARY_PATH="${bin%/*}/lib:/usr/local/lib:/usr/lib"
 phase prepare
@@ -17,6 +21,15 @@ src=$(cd "$src" && pwd -P) || fail "$src cannot be read."
 mkdir -p "$idx" || fail "$idx could not be created."
 idx=$(cd "$idx" && pwd -P)
 base=${src##*/}; tree="$idx/$base"; stage="$idx/.build"
+# Whether this build writes GUFI's common external database schema, whose
+# shards alone search reads: the Studio's own tables are dropped then.
+exton=false
+if [ "$ext" = 1 ] || grep -q '"format": *"ext"' "$idx/.extdb/extdb.json" 2>/dev/null; then exton=true; fi
+# The library's endpoint model, where the vectors stay in the Studio's own
+# tables (studio_vectors in each db.db); the conversion makes them in its
+# artifact instead, so it alone gets the model there.
+embedmodel=
+[ -n "$STUDIO_EMBED_MODEL" ] && [ "$exton" = false ] && embedmodel=$STUDIO_EMBED_MODEL
 rmtree "$stage"
 phase index
 dir2index() { "$bin/gufi_dir2index" -n "$threads" -x "$src" "$stage" > "$s/dir2index.log" 2>&1 || fail "gufi_dir2index failed: $(tail -n 3 "$s/dir2index.log" | tr '\n' ' ')"; }
@@ -75,7 +88,7 @@ if [ "$reads" = 1 ] && [ -z "$textwhy" ]; then
     if [ -n "$onnxdir" ] || [ -n "$model" ]; then
       # The ONNX model when its kit is there, else the GGUF one.
       # shellcheck disable=SC2086
-      STUDIO_ORT_LIB=${onnxdir:+$(ls "$onnxdir"/libonnxruntime.* 2>/dev/null | head -n 1)} "$helper" embed --index "$new" ${model:+--model "$model"} ${onnxdir:+--onnx "$onnxdir"} --gufi-sqlite3 "$bin/gufi_sqlite3" --cache "$idx/.embed-cache.db" --prune --report "$s/embed.json" $meaning > "$s/embed.log" 2>&1 && vectors=true
+      STUDIO_ORT_LIB=${onnxdir:+$(ls "$onnxdir"/libonnxruntime.* 2>/dev/null | head -n 1)} "$helper" embed --index "$new" ${model:+--model "$model"} ${onnxdir:+--onnx "$onnxdir"} --gufi-sqlite3 "$bin/gufi_sqlite3" --cache "$idx/.embed-cache.db" --prune --report "$s/embed.json" ${embedmodel:+--embed-model "$embedmodel"} $meaning > "$s/embed.log" 2>&1 && vectors=true
       [ "$vectors" = true ] || vecwhy="the embedding pass stopped: $(tail -n 1 "$s/embed.log")"
     else
       vecwhy="the embedding model could not be installed: $(tail -n 1 "$s/onnx.log" 2>/dev/null)"
@@ -99,7 +112,7 @@ vectorrows=$(sumq 'SELECT count(*) FROM gvec_rowids;')
 # manifest says why in one line.
 extwhy= extdone=
 rm -f "$s/extdb.json"
-if [ "$ext" = 1 ] || grep -q '"format": *"ext"' "$idx/.extdb/extdb.json" 2>/dev/null; then
+if [ "$exton" = true ]; then
   if [ "$reads" != 1 ]; then extdone='{"format": "ext", "files": 0, "shards": 0, "vectors": 0, "chunks": 0, "dropped": 0}'
   elif [ "$fulltext" != true ]; then extwhy="there is no text to write"
   elif [ -z "$tools" ]; then extwhy="the Studio has no helper for this system ($(uname -s) $(uname -m))"
@@ -107,7 +120,7 @@ if [ "$ext" = 1 ] || grep -q '"format": *"ext"' "$idx/.extdb/extdb.json" 2>/dev/
   else
     phase extdb
     # shellcheck disable=SC2086
-    "$helper" extdb --index "$new" --dir "$idx/.extdb" --source "$src" ${fsid:+--fsid "$fsid"} --gufi-bin "$bin" ${extvec:+--vectors} --report "$s/extdb.json" > "$s/extdb.log" 2>&1 || extwhy=$(tail -n 1 "$s/extdb.log")
+    "$helper" extdb --index "$new" --dir "$idx/.extdb" --source "$src" ${fsid:+--fsid "$fsid"} --gufi-bin "$bin" ${extvec:+--vectors} ${STUDIO_EMBED_MODEL:+--embed-model "$STUDIO_EMBED_MODEL"} --report "$s/extdb.json" > "$s/extdb.log" 2>&1 || extwhy=$(tail -n 1 "$s/extdb.log")
   fi
   [ -n "$extwhy" ] && [ ! -s "$s/extdb.json" ] && extdone=$(printf '{"format": "studio", "why": %s}' "$(json "$extwhy")")
 fi

@@ -61,6 +61,17 @@ The endpoint is deployment-wide:
 | `STUDIO_EMBED_API_KEY` | the bearer token, if the endpoint needs one |
 | `STUDIO_EMBED_MODELS` | comma-separated model names the search may embed queries with |
 
+The same endpoint can be set up in the Studio itself, under Settings,
+Indexing, Embedding model (`PUT /api/embed/endpoint`): the base URL, the
+key and the models, with a Test button that embeds one short string. It is
+stored in the Studio's data folder with the key sealed, and no answer, log
+or page carries the key (only its last four characters). A saved endpoint
+wins over the variables above for every embedding the Studio makes; a
+model the saved endpoint does not serve is treated as unserved. Removing
+it puts the variables back in force. A build on another system embeds with
+the main folder's model and the same endpoint, written to the build's
+folder there (mode 0600) over the session, never on a command line.
+
 The list is deployment-wide: a search embeds its query with every listed
 model, whatever `embedModel` the library holds, and a library with none of
 a model's vectors simply matches nothing for that rank. Duplicates are
@@ -212,7 +223,14 @@ In this branch:
   model's own dimensions into an artifact's `studio_vectors`, with the
   model's name and provenance. `VecShards` turns those into the `ext_*`
   vector shards a converted library's walk reads. This is the external
-  database preview's path, independent of the per-folder table above.
+  database preview's path, independent of the per-folder table above: a
+  converted library's vectors are made with its endpoint model here, and
+  the conversion's record keeps the model and the endpoint, so choosing
+  another model or removing the endpoint drops the old vectors from the
+  artifact and the spread tree and rewrites every shard. `studio-remote
+  extdb --embed-model` and a build on another system pass the same
+  endpoint through, so a library converted there holds its model's
+  vectors too.
 
 An endpoint-only deployment (no offline MiniLM model installed) still
 skips the meaning pass, as it did before: the pass writes `gvec` and

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
@@ -51,6 +53,12 @@ type Record struct {
 	Vectors int    `json:"vectors"`
 	Chunks  int    `json:"chunks,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// EmbedModel and EmbedEndpoint name the endpoint model the artifact's
+	// vectors were last made with, and where: a change to either replaces
+	// them, so a query vector of the new model is never compared with
+	// passages of the old one.
+	EmbedModel    string `json:"embedModel,omitempty"`
+	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
 }
 
 // ReadRecord is the record in dir; the zero one where there is none.
@@ -91,6 +99,17 @@ type ConvertOptions struct {
 	// Vectors moves the index's vectors (gvec) into ext_vectors; without
 	// it they stay in the Studio's own tables and only the text moves.
 	Vectors bool
+	// Endpoint, when set, makes the vectors of EmbedModel in the artifact
+	// with an OpenAI-compatible embeddings endpoint. The index's own tables
+	// hold only the Studio's GGUF model, so a library whose embedding model
+	// is the endpoint's gets its vectors here, before the spread tree and
+	// the shards, and so in ext_vectors. Vectors moves them too.
+	Endpoint *embed.OpenAI
+	// EmbedModel is the endpoint model's name (vector_model_name); it must
+	// equal Endpoint.Model. EmbedChars is the most characters of a chunk
+	// embedded (0 is 800).
+	EmbedModel string
+	EmbedChars int
 	// Route is a file's asset_route by its name; nil gives "document".
 	Route func(name string) string
 	// Threads is gufi_query's -n; 0 is 4.
@@ -118,6 +137,11 @@ type ConvertReport struct {
 	// VectorsKept: the index's vectors stayed in its own tables (gvec),
 	// since Vectors was not asked for.
 	VectorsKept bool `json:"vectorsKept,omitempty"`
+	// EmbedModel is the endpoint model the artifact's vectors were made
+	// with, Embedded the vectors the artifact holds for it after this
+	// conversion.
+	EmbedModel string `json:"embedModel,omitempty"`
+	Embedded   int    `json:"embedded,omitempty"`
 	// Left counts the files whose text stays in their folders' own
 	// tables, since no record in GUFI's format can key them; Kept names
 	// the first of them, with why (ExportStats).
@@ -230,13 +254,6 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if !executable(query) {
 		return fail(fmt.Errorf("there is no gufi_query in %s to read GUFI's format", o.GufiBin))
 	}
-	moveVecs := o.Vectors && gvec
-	note := ""
-	if moveVecs && !executable(sqlite3) {
-		// The text moves; the vectors stay where search reads them.
-		moveVecs = false
-		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
-	}
 	rec := ReadRecord(o.Dir)
 	fsid := rec.Fsid
 	if fsid == "" {
@@ -255,11 +272,43 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	artifact := filepath.Join(o.Dir, ArtifactFile)
 	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid)}
+	// An earlier conversion's vectors are in the artifact, not in the
+	// index's own tables: they must be written to the shards again, or
+	// dropped, even where no table holds them now.
+	artifactVecs := artifactVectors(artifact)
+	endpointing := o.Endpoint != nil && o.EmbedModel != ""
+	moveVecs := o.Vectors && (gvec || endpointing || artifactVecs > 0)
+	note := ""
+	if moveVecs && !executable(sqlite3) {
+		// The text moves; the vectors stay where search reads them.
+		moveVecs = false
+		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
+	}
+	base := endpointBase(o.Endpoint)
+	// A model the library no longer uses, or the same one at another
+	// endpoint, leaves vectors no query of the current model matches: they
+	// go before the artifact is written again, so the shards are made
+	// without them.
+	if prev := rec.EmbedModel; prev != "" && (prev != o.EmbedModel || rec.EmbedEndpoint != base) {
+		if _, err := DropModelVectors(ctx, artifact, spread, prev); err != nil {
+			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
+		}
+	}
 	ex, err := ExportTree(ctx, tree, artifact, ExportOptions{Fsid: fsid, Route: o.Route, Vectors: moveVecs})
 	if err != nil {
 		return fail(err)
 	}
-	if ex.Put > 0 {
+	if moveVecs && endpointing {
+		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars}
+		st, err := e.EmbedArtifact(ctx, artifact)
+		if err != nil {
+			return fail(fmt.Errorf("the embedding endpoint %s (%s): %w", o.Endpoint.BaseURL, o.EmbedModel, err))
+		}
+		rep.EmbedModel, rep.Embedded = o.EmbedModel, st.Chunks
+	}
+	// The endpoint's vectors of files the export passed by are new in the
+	// artifact too, so they are loaded as well.
+	if ex.Put > 0 || (moveVecs && endpointing) {
 		if _, err := LoadSpreadSince(spread, artifact, ex.Since); err != nil {
 			return fail(err)
 		}
@@ -334,6 +383,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	rec.Format, rec.Fsid, rec.WrittenAt, rec.Error = Prefix, fsid, rep.WrittenAt, rep.Error
 	rec.Files, rec.Shards, rec.Vectors, rec.Chunks = rep.Files, rep.Shards, rep.Vectors, rep.Chunks
+	if moveVecs && endpointing {
+		rec.EmbedModel, rec.EmbedEndpoint = o.EmbedModel, base
+	} else {
+		// The shards hold no endpoint model's vectors: the next conversion
+		// makes them afresh.
+		rec.EmbedModel, rec.EmbedEndpoint = "", ""
+	}
 	if err := WriteRecord(o.Dir, rec); err != nil && rep.Error == "" {
 		rep.Error = oneLine(err.Error())
 	}

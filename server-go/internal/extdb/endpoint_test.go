@@ -87,6 +87,75 @@ func TestEmbedEndpointWritesWholeChunks(t *testing.T) {
 	}
 }
 
+func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "a.db")
+	a, err := Create(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ins := "INSERT INTO studio_vectors (" + vecRowCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, NULL)"
+	for _, m := range []string{"m1", "m2"} {
+		if _, err := a.db.Exec(ins, "a", "u", 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Close()
+	s := Spread{Top: filepath.Join(dir, "spread"), Prefix: Prefix, Fsid: "f"}
+	db, err := openShard(s.Path(1), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := begin(db, s.Path(1), Prefix, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"m1", "m2"} {
+		if _, err := tx.Exec(ins, "a", "u", 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	n, err := DropModelVectors(context.Background(), artifact, s, "m1")
+	if err != nil || n != 2 {
+		t.Fatalf("dropped %d %v, want 2", n, err)
+	}
+	a, err = Create(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var models []string
+	rows, err := a.db.Query("SELECT vector_model_name FROM studio_vectors ORDER BY vector_model_name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var m string
+		rows.Scan(&m)
+		models = append(models, m)
+	}
+	rows.Close()
+	a.Close()
+	if len(models) != 1 || models[0] != "m2" {
+		t.Errorf("artifact models after: %v", models)
+	}
+	db, err = openShard(s.Path(1), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var left int
+	if err := db.QueryRow("SELECT count(*) FROM studio_vectors WHERE vector_model_name = 'm1'").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Errorf("the spread tree keeps %d rows of m1", left)
+	}
+}
+
 func TestEmbedEndpointDoesNotTruncateByDefault(t *testing.T) {
 	var saw int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

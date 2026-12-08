@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
 )
@@ -218,6 +222,75 @@ func TestConvertTree(t *testing.T) {
 	again, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: "/elsewhere", GufiBin: bin, Vectors: true})
 	if err != nil || again.Format != Prefix || again.Dropped != 0 || again.Files != 4 || again.Fsid != rep.Fsid {
 		t.Errorf("again: %+v %v", again, err)
+	}
+}
+
+// vec2 is a unit 2-float vector, as bytes.
+func vec2(a, b float32) []byte {
+	buf := make([]byte, 8)
+	binary.LittleEndian.PutUint32(buf[0:], math.Float32bits(a))
+	binary.LittleEndian.PutUint32(buf[4:], math.Float32bits(b))
+	return buf
+}
+
+// A library whose embedding model is an endpoint's: the conversion makes
+// its vectors with the endpoint and writes them in the shards' ext_vectors
+// under the model's name, so a query that model embeds finds the right
+// file; a conversion after the model is removed drops them.
+func TestConvertTreeEndpointModel(t *testing.T) {
+	bin := convertBin(t)
+	files := map[string]string{
+		"heron.txt":   "the heron colony nests by the river",
+		"kestrel.txt": "kestrel survey of the moor",
+	}
+	src, tree := studioTree(t, bin, files, nil, nil)
+	// The endpoint's "meaning": passages about the heron one way, the rest
+	// the other.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i, in := range req.Input {
+			v := []float64{1, 0}
+			if strings.Contains(strings.ToLower(in), "heron") {
+				v = []float64{0, 1}
+			}
+			data[i] = map[string]any{"index": i, "embedding": v}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data, "usage": map[string]int{"prompt_tokens": len(req.Input), "total_tokens": len(req.Input)}})
+	}))
+	defer srv.Close()
+	const model = "test/bge"
+	client := &embed.OpenAI{BaseURL: srv.URL, Model: model, Client: srv.Client()}
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	rep, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true, Endpoint: client, EmbedModel: model})
+	if err != nil {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded != 2 || rep.Chunks != 2 {
+		t.Fatalf("report %+v", rep)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != srv.URL {
+		t.Errorf("record %+v", rec)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: model, Hex: strings.ToUpper(hex.EncodeToString(vec2(0, 1)))}}
+	got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector")
+	if len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("meaning with the endpoint model: %v", got)
+	}
+	// The model removed: its vectors go, and a query of it finds nothing.
+	rep2, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true})
+	if err != nil || rep2.EmbedModel != "" {
+		t.Fatalf("removed: %+v %v", rep2, err)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != "" || rec.EmbedEndpoint != "" {
+		t.Errorf("record after removal %+v", rec)
+	}
+	if got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector"); len(got) != 0 {
+		t.Errorf("meaning after removal: %v", got)
 	}
 }
 
