@@ -16,7 +16,7 @@ for f in "ACTIVATE Studio.exe" manifest.json install.ps1 uninstall.ps1 LICENSE N
   app/bin/studio-server.exe app/bin/semantic-map.exe app/bin/onnxruntime.dll app/bin/onnxruntime_providers_shared.dll \
   app/bin/remote/linux-amd64/studio-remote app/web/dist/index.html app/occt/occt-import-js.wasm app/occt/occt-import-js.noeh.wasm \
   app/build-info.json app/indexer/embed_deps.json app/deploy/gufi-index.yaml \
-  models/minilm-l6/model.onnx models/minilm-l6/tokenizer.json webview2.cab \
+  models/minilm-l6/model.onnx models/minilm-l6/tokenizer.json \
   gufi/bin/gufi_query.exe gufi/bin/gufi_dir2index.exe gufi/bin/gufi_sqlite3.exe gufi/bin/cygwin1.dll \
   gufi/bin/getfattr.exe gufi/bin/setfattr.exe gufi/licenses/GUFI-LICENSE.txt \
   licenses/onnxruntime-LICENSE.txt licenses/occt-LICENSE.txt; do

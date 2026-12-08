@@ -167,10 +167,9 @@ func main() {
 		Menu: appMenu(app),
 		Mac:  macOptions(app.compactTitle),
 		Windows: &windows.Options{
-			// The WebView2 runtime the installer unpacked beside the
-			// executable, so the window works on a machine with no
-			// WebView2 and no network; "" uses the system's (webview_windows.go).
-			WebviewBrowserPath: fixedWebviewPath(),
+			// The installed WebView2 runtime, or Microsoft Edge's own copy
+			// on a machine without one (webview_windows.go).
+			WebviewBrowserPath: webviewBrowserPath(),
 			// The web view's own data (local storage, cache) with the
 			// Studio's, not beside the executable.
 			WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),

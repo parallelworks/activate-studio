@@ -55,13 +55,6 @@ ASSET=activate-studio-windows-x64
 # carries the DLLs (runtimes/win-x64/native).
 ORT_VERSION=1.31.0
 ORT_NUPKG_SHA256=7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
-# The WebView2 runtime, fixed version. The window renders its whole UI in it,
-# and a fresh Windows Server image (or any machine with no network) has none.
-# The installer unpacks this cab into webview2\ beside the executable, and the
-# shell uses that copy before the system's (desktop/wails/webview_windows.go).
-WV2_FIXED_VERSION=158.0.4370.61
-WV2_FIXED_SHA256=46f5d06fa2d0709513f0e92df5ece1d95acd22b2748bb17385bd35e8b0514567
-WV2_FIXED_URL="https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fb04cb1e-4719-4b6d-adbd-c0733f160944/Microsoft.WebView2.FixedVersionRuntime.$WV2_FIXED_VERSION.x64.cab"
 GUFI_LICENSE_SHA256=9e40647012a77d1fdcac90a9b7241843900cb589631b5c7f7cbad793a91828aa
 # go-winres writes the window's icon, version and manifest as a resource file.
 WINRES=github.com/tc-hib/go-winres@v0.3.3
@@ -149,11 +142,6 @@ for src, dst in (('runtimes/win-x64/native/onnxruntime.dll', sys.argv[2] + '/onn
     with z.open(src) as i, open(dst, 'wb') as o:
         o.write(i.read())
 PY
-
-echo "The WebView2 runtime $WV2_FIXED_VERSION (fixed version), for the installer to unpack..."
-WV2_CAB="$CACHE_DIR/Microsoft.WebView2.FixedVersionRuntime.$WV2_FIXED_VERSION.x64.cab"
-fetch "$WV2_FIXED_URL" "$WV2_CAB" "$WV2_FIXED_SHA256"
-cp "$WV2_CAB" "$APP/webview2.cab"
 
 # unpack_into DEST DIR ZIP TOP: DIR copied to DEST, or TOP/ out of ZIP.
 unpack_into() {
