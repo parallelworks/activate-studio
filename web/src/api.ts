@@ -870,6 +870,18 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
   return data as T
 }
 
+async function putJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  noticeRefusal(res.status, (data as { error?: string }).error)
+  if (!res.ok) throw failure(res.status, data, url)
+  return data as T
+}
+
 /** A request of an upload that failed: `status` is 0 when it got no answer. */
 export class UploadError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
@@ -1203,7 +1215,7 @@ export const api = {
   /** The embedding endpoint search by meaning uses. */
   embedEndpoint: () => getJson<EmbedEndpoint>('/api/embed/endpoint'),
   saveEmbedEndpoint: (body: { baseUrl: string; key?: string; models: string[] }) =>
-    postJson<EmbedEndpoint>('/api/embed/endpoint', body, true),
+    putJson<EmbedEndpoint>('/api/embed/endpoint', body),
   clearEmbedEndpoint: () => postJson<EmbedEndpoint>('/api/embed/endpoint/clear', {}, true),
   embedEndpointModels: (body: { baseUrl: string; key?: string }) =>
     postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
