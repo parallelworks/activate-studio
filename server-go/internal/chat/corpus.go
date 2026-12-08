@@ -1,8 +1,6 @@
 package chat
 
 import (
-	"path/filepath"
-
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
