@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 )
 
 // SingleOwner is credentials.ts's SINGLE_OWNER.
@@ -129,6 +130,15 @@ func (p *Platform) ViewerOf(r *http.Request) (*Viewer, error) {
 				v.Endpoint = ep
 			}
 		}
+	}
+	// What Node's viewer carried as keyStatus: Settings, Accounts names
+	// the key by its kind and last four characters.
+	if v.KeyStatus == nil && v.Cred != nil {
+		mode := "session"
+		if !v.AuthEnabled && v.UserID() == "" {
+			mode = "stored"
+		}
+		v.KeyStatus, _ = json.Marshal(map[string]string{"mode": mode, "last4": modelkeys.Last4(v.Cred.Key), "kind": modelkeys.KindOf(v.Cred.Key)})
 	}
 	*r = *r.WithContext(context.WithValue(r.Context(), viewerKey{}, v))
 	return v, nil
