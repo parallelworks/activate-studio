@@ -1122,7 +1122,10 @@ jobs:
             pid=
             [ "$stopping" = 1 ] && break
             now=$(date +%s)
-            if [ -f "$UPD/pending.json" ] && [ $((now - started)) -gt 60 ]; then
+            # A server up a minute clears the mark, unless it stopped to hand
+            # over to an update it just installed (76): the mark is then the
+            # new version's, which the rollback below needs.
+            if [ -f "$UPD/pending.json" ] && [ "$code" != 76 ] && [ $((now - started)) -gt 60 ]; then
               rm -f "$UPD/pending.json"; fails=
             elif [ -f "$UPD/pending.json" ] && [ "$code" != 75 ] && [ "$code" != 76 ]; then
               recent= n=0
