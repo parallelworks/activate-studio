@@ -146,10 +146,14 @@ func TestDefaultsAndEnvironmentSwitches(t *testing.T) {
 	if personal.MaxToolRounds != 50 || open(map[string]string{"STUDIO_MAX_TOOL_ROUNDS": "80"}).MaxToolRounds != 80 {
 		t.Errorf("tool rounds: %v by default", personal.MaxToolRounds)
 	}
-	if personal.VoiceEnabled || personal.VoiceURL != "" {
-		t.Errorf("voice on by default: %v %q", personal.VoiceEnabled, personal.VoiceURL)
+	if personal.VoicePreview || personal.VoiceService != "" {
+		t.Errorf("voice on by default: %v %q", personal.VoicePreview, personal.VoiceService)
 	}
-	if v := open(map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://unmute.example"}); !v.VoiceEnabled || v.VoiceURL != "https://unmute.example" {
-		t.Errorf("VOICE_ENABLED=1: %v %q", v.VoiceEnabled, v.VoiceURL)
+	if v := open(map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}); !v.VoicePreview || v.VoiceService != "http://127.0.0.1:8770" {
+		t.Errorf("VOICE_PREVIEW=1: %v %q", v.VoicePreview, v.VoiceService)
+	}
+	// The Unmute voice the preview replaced is not read.
+	if v := open(map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://unmute.example"}); v.VoicePreview || v.VoiceService != "" {
+		t.Errorf("VOICE_ENABLED=1 turned the voice preview on: %v %q", v.VoicePreview, v.VoiceService)
 	}
 }
