@@ -474,12 +474,25 @@ function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, 
   })
 }
 
+const DEFAULT_SKIP = [...EXCLUDE_DIRS, '.claude', '.github']
+
 function ensureSkipFile(): string {
   if (!fs.existsSync(SKIP_FILE)) {
     fs.mkdirSync(INDEX_BASE, { recursive: true })
-    fs.writeFileSync(SKIP_FILE, [...EXCLUDE_DIRS, '.claude', '.github'].join('\n') + '\n')
+    fs.writeFileSync(SKIP_FILE, DEFAULT_SKIP.join('\n') + '\n')
   }
   return SKIP_FILE
+}
+
+/** The skip file's names, or the defaults where it cannot be written or
+ *  read, as Go's skipfile.Ensure answers: one bad file must not stop the
+ *  sweep. */
+function skipNames(): string[] {
+  try {
+    return fs.readFileSync(ensureSkipFile(), 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  } catch {
+    return DEFAULT_SKIP
+  }
 }
 
 /** Folders under a directory that indexing enters, for the names count,
@@ -1010,7 +1023,7 @@ async function scanKbDirs(): Promise<Map<string, DirScan>> {
   // The same names gufi_dir2index passes over, the skip file's as written;
   // a dot folder the build skips (.claude, .github) must not move its
   // folder's time here, or the sweep re-indexes a folder nothing changed in.
-  const skip = fs.readFileSync(ensureSkipFile(), 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const skip = skipNames()
   const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS, skip)
   for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
