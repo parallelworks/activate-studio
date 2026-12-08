@@ -26,6 +26,12 @@ type reply struct {
 	frames []any
 	body   any
 	whole  bool
+	// fn, when set, makes the reply from the request's body, as a model
+	// answering the prompt it was sent would.
+	fn func(req []byte) reply
+	// wait, when set, holds the reply after its first frame until it is
+	// closed (or the request goes).
+	wait <-chan struct{}
 }
 
 type fakeGateway struct {
@@ -35,12 +41,18 @@ type fakeGateway struct {
 	// api answers platform API paths (with the query) on the gateway's
 	// origin, as the platform serves them.
 	api map[string]string
+	// models is the /models listing, when not the one test model.
+	models string
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/models"):
 		w.Header().Set("Content-Type", "application/json")
+		if g.models != "" {
+			io.WriteString(w, g.models)
+			break
+		}
 		io.WriteString(w, `{"data":[{"id":"test-model","object":"model"}]}`)
 	case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 		b, _ := io.ReadAll(r.Body)
@@ -53,6 +65,9 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rp = reply{frames: []any{delta(map[string]any{"content": "(script ran out)"}), finish("stop")}}
 		}
 		g.mu.Unlock()
+		if rp.fn != nil {
+			rp = rp.fn(b)
+		}
 		if rp.status != 0 || rp.whole {
 			w.Header().Set("Content-Type", "application/json")
 			if rp.status != 0 {
@@ -62,9 +77,17 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, f := range rp.frames {
+		for i, f := range rp.frames {
 			b, _ := json.Marshal(f)
 			fmt.Fprintf(w, "data: %s\n\n", b)
+			if i == 0 && rp.wait != nil {
+				w.(http.Flusher).Flush()
+				select {
+				case <-rp.wait:
+				case <-r.Context().Done():
+					return
+				}
+			}
 		}
 		io.WriteString(w, "data: [DONE]\n\n")
 	default:
@@ -217,4 +240,40 @@ func normal(s string) string {
 	s = substrRe.ReplaceAllString(s, "substr(rpath(sname, sroll), N)")
 	// Last: the order of a trace compares the normalized commands.
 	return sortGufi(refRe.ReplaceAllString(s, "(ref R)"))
+}
+
+// fakeMCPServer is an attached MCP server with two tools.
+func fakeMCPServer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID     any             `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	b, _ := io.ReadAll(r.Body)
+	json.Unmarshal(b, &req)
+	var result any
+	switch req.Method {
+	case "initialize":
+		w.Header().Set("Mcp-Session-Id", "s1")
+		result = map[string]any{}
+	case "tools/list":
+		result = map[string]any{"tools": []any{
+			map[string]any{"name": "find.deals", "description": "Find deals by text", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}}},
+			map[string]any{"name": "fail"},
+		}}
+	case "tools/call":
+		var p struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		json.Unmarshal(req.Params, &p)
+		if p.Name == "fail" {
+			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"message": "the CRM is down"}})
+			w.Write(out)
+			return
+		}
+		result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "2 deals for " + string(p.Arguments)}}}
+	}
+	out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	w.Write(out)
 }

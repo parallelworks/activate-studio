@@ -3,6 +3,8 @@ package chat
 import (
 	"encoding/json"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -30,18 +32,19 @@ func commandsModule(t *testing.T) *Module {
 // people guess at matter as much as the ones that were designed.
 func TestSlashCommands(t *testing.T) {
 	m := commandsModule(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/chat/stream", nil)
 	for _, name := range []string{"help", "commands", "skills", "tools", "agents", "personas", "list", "Help"} {
-		if _, listing := m.expandSlashCommand("/" + name); listing == nil || !strings.Contains(*listing, "Slash commands resolve before the model sees the message") {
+		if _, listing := m.expandSlashCommand(req, "/"+name); listing == nil || !strings.Contains(*listing, "Slash commands resolve before the model sees the message") {
 			t.Errorf("/%s does not list the commands", name)
 		}
 	}
 
-	text, listing := m.expandSlashCommand("/search_kb federation strategy")
+	text, listing := m.expandSlashCommand(req, "/search_kb federation strategy")
 	if listing != nil || !strings.Contains(text, "Call the search_kb tool now with arguments derived from: federation strategy") {
 		t.Errorf("a built-in tool by name: %q %v", text, listing)
 	}
 
-	if _, listing := m.expandSlashCommand("/nosuchthing"); listing == nil || !strings.Contains(*listing, "There is no /nosuchthing command") ||
+	if _, listing := m.expandSlashCommand(req, "/nosuchthing"); listing == nil || !strings.Contains(*listing, "There is no /nosuchthing command") ||
 		!strings.Contains(*listing, "Slash commands resolve before the model sees the message") {
 		t.Errorf("an unknown bare command: %v", listing)
 	}
@@ -50,7 +53,7 @@ func TestSlashCommands(t *testing.T) {
 	// anything with more after it reaches the model unchanged.
 	for _, msg := range []string{"/shared/corpus/notes.md", "/etc/hosts is the file", "/shared/corpus/file.md is where it lives",
 		"what is in this knowledge base?", "use 3/4 of the nodes", "plain text"} {
-		if text, listing := m.expandSlashCommand(msg); text != "" || listing != nil {
+		if text, listing := m.expandSlashCommand(req, msg); text != "" || listing != nil {
 			t.Errorf("%q was taken as a command: %q %v", msg, text, listing)
 		}
 	}
