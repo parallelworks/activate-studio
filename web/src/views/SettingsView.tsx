@@ -3,6 +3,7 @@ import { mainLibraryAccess, mainLibrarySettings, type MainLibraryAccess } from '
 import { LibrariesSection } from '../components/LibrariesSection'
 import { ModelAccessSection } from '../components/ModelAccessSection'
 import { AccountsSection } from '../components/AccountsSection'
+import { EmbeddingEndpointSection } from '../components/EmbeddingEndpointSection'
 import { IndexBuildSettings, IndexStorageSettings } from '../components/IndexingSection'
 import { IndexGroup } from '../components/IndexGroup'
 import { WorkflowsSection } from '../components/WorkflowsSection'
@@ -215,6 +216,7 @@ export const INDEXING_TABS = [
   { value: 'libraries', label: 'Libraries' },
   { value: 'sync-search', label: 'Sync and search' },
   { value: 'building', label: 'Building' },
+  { value: 'embedding', label: 'Embedding model' },
   { value: 'storage', label: 'Storage and logs' },
 ] as const
 export type IndexingTab = typeof INDEXING_TABS[number]['value']
@@ -921,6 +923,10 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   {/* How the main folder's index is built: threads, depth,
                       readers, embeddings (IndexingSection). Saves as it changes. */}
                   <IndexBuildSettings visionModel={form.visionModel} deploymentCred={deploymentCred} />
+                </TabPanel>
+
+                <TabPanel value="embedding">
+                  <EmbeddingEndpointSection />
                 </TabPanel>
 
                 <TabPanel value="storage">

@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
@@ -49,27 +49,29 @@ func Of(a *app.App) *Engine {
 	if kb.Default != nil {
 		e.Tags = kb.Default.Tags
 	}
-	// Endpoint embedding models: a deployment names the endpoint
-	// (STUDIO_EMBED_ENDPOINT, an OpenAI-compatible API root) and the
-	// models libraries may choose (STUDIO_EMBED_MODELS, comma-separated).
-	// Every query is embedded with each; a library that holds none of a
+	// Endpoint embedding models: the endpoint set up in Settings
+	// (Settings, Indexing, Embedding model), or, with none, the
+	// deployment's STUDIO_EMBED_ENDPOINT and STUDIO_EMBED_MODELS. Every
+	// query is embedded with each model; a library that holds none of a
 	// model's vectors matches nothing for it, so listing a model costs a
-	// query embedding, not wrong hits. The query call is on the request
-	// path: it gets a short timeout and no retries, and the models are
-	// embedded together (QueryVectors).
-	if base := os.Getenv("STUDIO_EMBED_ENDPOINT"); base != "" {
+	// query embedding, not wrong hits. It is read on every search, so an
+	// endpoint or model change applies without a restart. The query call is
+	// on the request path: it gets a short timeout and no retries, and the
+	// models are embedded together (QueryVectors).
+	e.QueryModelsFor = func() []QueryModel {
+		c := embedendpoint.Of(cfg.IndexBase).Resolve()
+		if c.BaseURL == "" || len(c.Models) == 0 {
+			return nil
+		}
 		client := &embed.OpenAI{
-			BaseURL: base, APIKey: os.Getenv("STUDIO_EMBED_API_KEY"),
+			BaseURL: c.BaseURL, APIKey: c.Key,
 			Client: &http.Client{Timeout: 20 * time.Second}, Retries: -1,
 		}
-		seen := map[string]bool{}
-		for _, name := range strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",") {
-			name = strings.TrimSpace(name)
-			if name != "" && !seen[name] {
-				seen[name] = true
-				e.QueryModels = append(e.QueryModels, QueryModel{Name: name, Client: client})
-			}
+		out := make([]QueryModel, 0, len(c.Models))
+		for _, name := range c.Models {
+			out = append(out, QueryModel{Name: name, Client: client})
 		}
+		return out
 	}
 	// A change to the main folder's index ("dbList": a re-index after a
 	// transfer or an upload, a sweep, a build) makes the counts Library

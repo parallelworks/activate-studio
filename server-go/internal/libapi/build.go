@@ -1206,7 +1206,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := index.LoadCtimes(b.stateFile(id)).Save(sc, nil); err != nil {
 			return err
 		}
-		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
+		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
 			return err
 		}
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
@@ -1312,7 +1312,7 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 // nil when there is nothing to run; a depth that only went down, or a
 // library with no record yet, is recorded here.
 func (b *builds) pendingDepthChange(id string, s index.Settings) *index.DepthChange {
-	now := index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))
+	now := index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(id), b.skipTypes(id))
 	was := index.ReadDepthRecord(b.depthFile(id))
 	var ch *index.DepthChange
 	if was != nil {
@@ -1348,7 +1348,7 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 			return err
 		}
 	}
-	return index.WriteDepthRecord(b.depthFile(d.ID), index.DepthRecordOf(s).With(b.skipDirs(d.ID), b.skipTypes(d.ID)))
+	return index.WriteDepthRecord(b.depthFile(d.ID), index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(d.ID), b.skipTypes(d.ID)))
 }
 
 // sync brings a ready library's index up to its folder: folders whose

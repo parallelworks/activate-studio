@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -325,6 +326,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		apierr.JSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
+	ix.registerEmbedEndpoint(mux, wrap)
 	jobID := func(r *http.Request) int {
 		f := jsNum(r.PathValue("id"))
 		if f != math.Trunc(f) || math.IsNaN(f) {
@@ -554,6 +556,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			{"threads", ix.Settings.Threads("kb")},
 			{"readers", ix.report()},
 			{"ai", ordered{{"enabled", aiOn}, {"visionModel", vm}}.Map()},
+			{"embed", embedendpoint.Of(ix.P.IndexBase).Summary()},
 			{"location", ordered{
 				{"current", ix.P.IndexDir}, {"default", ix.P.IndexBase}, {"folder", ix.P.KBRoot},
 				{"canChange", !ix.authEnabled() && launcher}, {"saved", saved},

@@ -51,6 +51,10 @@ type Engine struct {
 	// have embedded with (search.QueryModel). The query is embedded with
 	// each, and its walk adds that model's vector rank.
 	QueryModels []QueryModel
+	// QueryModelsFor, when set, is read on every search in place of
+	// QueryModels: the endpoint set up in Settings can change without a
+	// restart.
+	QueryModelsFor func() []QueryModel
 	// Tags are the files track's labels (internal/kb), beside each hit.
 	Tags   *kb.Tags
 	Getenv func(string) string

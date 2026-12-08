@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
@@ -968,6 +969,13 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// endpoint, key and model list reach the child in its environment
 	// (STUDIO_EMBED_ENDPOINT, STUDIO_EMBED_API_KEY, STUDIO_EMBED_MODELS),
 	// which gufiEnv inherits; the child reports a model not in the list.
+	// An endpoint set up in Settings replaces the deployment's variables.
+	extra := map[string]string{"STUDIO_TMP": ix.P.IndexDir}
+	if e := embedendpoint.Of(ix.P.IndexBase).Resolve(); e.BaseURL != "" {
+		extra["STUDIO_EMBED_ENDPOINT"] = e.BaseURL
+		extra["STUDIO_EMBED_API_KEY"] = e.Key
+		extra["STUDIO_EMBED_MODELS"] = strings.Join(e.Models, ",")
+	}
 	if c.settings.EmbedModel != "" {
 		args = append(args, "--embed-model", c.settings.EmbedModel)
 	}
@@ -981,7 +989,7 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	if o.previous {
 		args = append(args, "--previous-vectors")
 	}
-	return tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(map[string]string{"STUDIO_TMP": ix.P.IndexDir}, true)}, "", nil
+	return tool{name: "embed", cmd: cmd, args: args, env: ix.gufiEnv(extra, true)}, "", nil
 }
 
 // earlyEmbedder is a sync's embedder started while its documents and text
@@ -1605,7 +1613,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
-	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
+	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 // StartBuild is startBuild: the whole main folder, as one job; a second

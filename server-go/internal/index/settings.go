@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 )
 
 // How a library's index is built (indexSettings.ts): threads, readers and
@@ -137,22 +138,22 @@ func CheckEmbedModel(v string) (string, error) {
 	return v, nil
 }
 
-// EndpointModels are the deployment's endpoint embedding models
-// (STUDIO_EMBED_MODELS, comma-separated): the models a search embeds its
-// queries with, and so the only ones a library may select.
-func EndpointModels() []string {
-	var out []string
-	for _, m := range strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",") {
-		if m = strings.TrimSpace(m); m != "" {
-			out = append(out, m)
-		}
-	}
-	return out
+// EndpointModels are the deployment's endpoint embedding models: those of
+// the endpoint set up in Settings, or, with none, STUDIO_EMBED_MODELS. They
+// are the models a search embeds its queries with, and so the only ones a
+// library may select.
+func EndpointModels(indexBase string) []string {
+	return embedendpoint.Of(indexBase).Models()
 }
 
 // EndpointModelListed reports whether name is one of EndpointModels.
-func EndpointModelListed(name string) bool {
-	return slices.Contains(EndpointModels(), name)
+func EndpointModelListed(indexBase, name string) bool {
+	return slices.Contains(EndpointModels(indexBase), name)
+}
+
+// endpointModelListed is EndpointModelListed for this store's index base.
+func (s *SettingsStore) endpointModelListed(name string) bool {
+	return embedendpoint.Of(filepath.Dir(s.file)).Listed(name)
 }
 
 // SettingsStore is indexing.json.
@@ -486,8 +487,8 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 			if name == "" {
 				del("embedModel")
 			} else {
-				if !EndpointModelListed(name) {
-					return Settings{}, apierr.New(400, "embedModel: %q is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)", name)
+				if !s.endpointModelListed(name) {
+					return Settings{}, apierr.New(400, "embedModel: %q is not one of this Studio's embedding models", name)
 				}
 				set("embedModel", name)
 			}
@@ -509,6 +510,29 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 	s.cache = nextAll
 	s.stamp = settingsStamp(s.file)
 	return s.get(library), nil
+}
+
+// ReconcileEmbedModels clears the endpoint model of every library whose
+// model offered no longer lists (nil: every library), so a removed endpoint
+// or model falls back to the offline one and the next sync clears the
+// vectors nothing can match. It returns how many libraries changed.
+func (s *SettingsStore) ReconcileEmbedModels(offered []string) int {
+	keep := map[string]bool{}
+	for _, m := range offered {
+		keep[m] = true
+	}
+	s.mu.Lock()
+	var drop []string
+	for lib, saved := range s.load() {
+		if v, ok := saved["embedModel"].(string); ok && v != "" && !keep[v] {
+			drop = append(drop, lib)
+		}
+	}
+	s.mu.Unlock()
+	for _, lib := range drop {
+		_, _ = s.Save(lib, map[string]any{"embedModel": nil})
+	}
+	return len(drop)
 }
 
 func atLeast(d, floor Depth) Depth {

@@ -79,9 +79,13 @@ func (e *Engine) QueryVectors(ctx context.Context, text string) []gufi.QueryVect
 		qv gufi.QueryVector
 		ok bool
 	}
-	got := make([]embedded, len(e.QueryModels))
+	models := e.QueryModels
+	if e.QueryModelsFor != nil {
+		models = e.QueryModelsFor()
+	}
+	got := make([]embedded, len(models))
 	var wg sync.WaitGroup
-	for i, m := range e.QueryModels {
+	for i, m := range models {
 		if m.Client == nil || m.Name == "" {
 			continue
 		}

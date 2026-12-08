@@ -813,6 +813,19 @@ export interface IndexSettings {
   meaning: MeaningLevel
   /** Standard embeds the first 256 tokens of each passage, faster the first 128. */
   meaningSpeed: 'standard' | 'faster'
+  /** The endpoint model search by meaning embeds with; absent or empty is
+   *  the Studio's own offline MiniLM. */
+  embedModel?: string
+}
+/** The embedding endpoint set up under Settings, Indexing, Embedding model
+ *  (GET /api/embed/endpoint). The key never comes back, only its last four. */
+export interface EmbedEndpoint {
+  baseUrl: string
+  models: string[]
+  last4?: string
+  hasKey: boolean
+  source: 'stored' | 'env' | 'none'
+  addedAt?: string
 }
 export interface IndexSettingsInfo {
   settings: IndexSettings
@@ -822,6 +835,8 @@ export interface IndexSettingsInfo {
   threads: number
   readers: ReadersReport
   ai: { enabled: boolean; visionModel: string }
+  /** The endpoint in force, and the models a library may choose. */
+  embed?: EmbedEndpoint
   location: { current: string; default: string; folder: string; canChange: boolean; saved: string
     /** The index is under home on the cloud cluster the Studio runs on, with
      *  the shared storage mounted there. */
@@ -1185,6 +1200,15 @@ export const api = {
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { settings: IndexSettings; threads: number; readers: ReadersReport }
   },
+  /** The embedding endpoint search by meaning uses. */
+  embedEndpoint: () => getJson<EmbedEndpoint>('/api/embed/endpoint'),
+  saveEmbedEndpoint: (body: { baseUrl: string; key?: string; models: string[] }) =>
+    postJson<EmbedEndpoint>('/api/embed/endpoint', body, true),
+  clearEmbedEndpoint: () => postJson<EmbedEndpoint>('/api/embed/endpoint/clear', {}, true),
+  embedEndpointModels: (body: { baseUrl: string; key?: string }) =>
+    postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
+  testEmbedEndpoint: (body: { baseUrl: string; key?: string; model?: string }) =>
+    postJson<{ ok: boolean; model: string; dims: number }>('/api/embed/endpoint/test', body, true),
   moveIndex: (path: string) => postJson<{ moved: boolean; restarting: boolean; note?: string; job?: IndexJob }>('/api/index/location', { path }),
 
   // In All mode the folder's prefix names its library, and a library's top

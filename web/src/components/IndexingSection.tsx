@@ -19,6 +19,22 @@ const MEANING_SPEED_HELP: Record<IndexSettings['meaningSpeed'], string> = {
   faster: 'Embeds the first 128 tokens of each passage, in well under half the time, with slightly lower ranking. Changing it embeds each index again, once, in the background. Libraries built here follow it too.',
 }
 
+/** The embedding-model choices: the Studio's own model, the endpoint's
+ *  models, and a stored one the endpoint no longer offers. */
+function embedItems(current: string | undefined, models: string[]): SelectItem<string>[] {
+  const items: SelectItem<string>[] = [{ value: '', label: 'The Studio\'s own model (MiniLM, offline)' }]
+  for (const m of models) items.push({ value: m, label: m })
+  if (current && !models.includes(current)) items.push({ value: current, label: `${current} (no longer offered)` })
+  return items
+}
+
+/** What the embedding-model picker's note says for each source. */
+function embedHelp(source: string | undefined, count: number): string {
+  if (source === 'stored') return `One of the ${count} model${count === 1 ? '' : 's'} offered by the endpoint set up under Embedding model. Built libraries follow this choice.`
+  if (source === 'env') return `One of the ${count} model${count === 1 ? '' : 's'} in the Studio's environment. Set up an endpoint under Embedding model to choose from it here.`
+  return 'The Studio\'s own model, unless you set up an embedding endpoint under Embedding model.'
+}
+
 /**
  * Settings, Indexing: how the main folder's index is built and where it is
  * kept, in two parts for two tabs. IndexBuildSettings (Building)
@@ -186,6 +202,11 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
             description={MEANING_SPEED_HELP[s.meaningSpeed]}>
             <SegmentedControl options={MEANING_SPEED_OPTIONS} value={s.meaningSpeed} disabled={!!locked || saving !== null || s.meaning === 'off'}
               onValueChange={v => { if (v) void save({ meaningSpeed: v as IndexSettings['meaningSpeed'] }, 'meaningSpeed') }} />
+          </Field>
+          <Field label="Embedding model" description={embedHelp(info.embed?.source, info.embed?.models.length ?? 0)}>
+            <Select items={embedItems(s.embedModel, info.embed?.models ?? [])} value={s.embedModel ?? ''}
+              disabled={!!locked || saving !== null || s.meaning === 'off'}
+              onValueChange={v => { if (v !== null) void save({ embedModel: v }, 'embedModel') }} />
           </Field>
         </IndexGroup>
 

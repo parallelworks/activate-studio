@@ -1,6 +1,10 @@
 package index
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
+)
 
 func TestEmbedModelSetting(t *testing.T) {
 	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5, x")
@@ -74,16 +78,57 @@ func TestDepthRecordOfLeavesOutAnUnservedModel(t *testing.T) {
 	s.EmbedModel = "BAAI/bge-small-en-v1.5"
 	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5")
 	t.Setenv("STUDIO_EMBED_ENDPOINT", "http://127.0.0.1:8000/v1")
-	if got := DepthRecordOf(s).EmbedModel; got != s.EmbedModel {
+	if got := DepthRecordOf(s, t.TempDir()).EmbedModel; got != s.EmbedModel {
 		t.Errorf("a served model: record %q, want %q", got, s.EmbedModel)
 	}
 	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-base-en-v1.5")
-	if got := DepthRecordOf(s).EmbedModel; got != "" {
+	if got := DepthRecordOf(s, t.TempDir()).EmbedModel; got != "" {
 		t.Errorf("an unlisted model: record %q, want none", got)
 	}
 	t.Setenv("STUDIO_EMBED_MODELS", "BAAI/bge-small-en-v1.5")
 	t.Setenv("STUDIO_EMBED_ENDPOINT", "")
-	if got := DepthRecordOf(s).EmbedModel; got != "" {
+	if got := DepthRecordOf(s, t.TempDir()).EmbedModel; got != "" {
 		t.Errorf("no endpoint: record %q, want none", got)
+	}
+}
+
+// An endpoint set up in Settings wins over the deployment's variables: its
+// models are the ones a library may choose, and its key and base URL are
+// what the search and the pass use.
+func TestStoredEmbedEndpointWinsOverEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STUDIO_EMBED_ENDPOINT", "http://127.0.0.1:9/v1")
+	t.Setenv("STUDIO_EMBED_API_KEY", "env-key")
+	t.Setenv("STUDIO_EMBED_MODELS", "env-model")
+	es := embedendpoint.Of(dir)
+	if _, err := es.Save("https://openrouter.ai/api/v1", "sk-test-1234", []string{"baai/bge-base-en-v1.5"}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSettingsStore(dir)
+	if _, err := s.Save("kb", map[string]any{"embedModel": "env-model"}); err == nil {
+		t.Error("the environment's model was accepted while a stored endpoint is set")
+	}
+	if _, err := s.Save("kb", map[string]any{"embedModel": "baai/bge-base-en-v1.5"}); err != nil {
+		t.Errorf("the stored endpoint's model was refused: %v", err)
+	}
+	if got := DepthRecordOf(s.Get("kb"), dir).EmbedModel; got != "baai/bge-base-en-v1.5" {
+		t.Errorf("record model %q, want the stored endpoint's", got)
+	}
+	if got := es.Summary(); got.Last4 != "1234" || !got.HasKey || got.Source != embedendpoint.SourceStored {
+		t.Errorf("summary %+v", got)
+	}
+	// Removing the endpoint puts the environment back in force and clears
+	// the library's model, which it can no longer serve.
+	if err := es.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.ReconcileEmbedModels(es.Models()); n != 1 {
+		t.Errorf("cleared %d libraries, want 1", n)
+	}
+	if got := s.Get("kb").EmbedModel; got != "" {
+		t.Errorf("embedModel %q after the endpoint was removed, want the offline model", got)
+	}
+	if got := es.Resolve().Source; got != embedendpoint.SourceEnv {
+		t.Errorf("source %q, want env", got)
 	}
 }
