@@ -224,13 +224,17 @@ foreach ($d in @($Corpus, (Join-Path $Corpus 'notes'), (Join-Path $Corpus 'paper
 [IO.File]::WriteAllText((Join-Path $Corpus 'notes\design.md'), "# Design`n`nThe index is a tree of per-directory databases.`n", $Utf8)
 [IO.File]::WriteAllText((Join-Path $Corpus 'papers\drag.txt'), "Drag measurements of a cylinder in a wind tunnel.`r`n", $Utf8)
 [IO.File]::WriteAllText((Join-Path $Second 'orchid notes.txt'), "Quillwort grows at the edge of shallow ponds.`r`n", $Utf8)
-# A picture holding a word, for OCR.
-$bmp = New-Object Drawing.Bitmap 1400, 360
+# A picture holding a sentence, for OCR, the same text as the Mac and Linux
+# tests' ocr-sample.png: a single word would never be indexed, since OCR text
+# of 20 characters or less is dropped as a fragment.
+$bmp = New-Object Drawing.Bitmap 1400, 420
 $g = [Drawing.Graphics]::FromImage($bmp)
 $g.Clear([Drawing.Color]::White)
 $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-$font = New-Object Drawing.Font 'Arial', 96
-$g.DrawString('heliotrope', $font, [Drawing.Brushes]::Black, 40, 90)
+$font = New-Object Drawing.Font 'Arial', 40
+$g.DrawString('Pump station inspection, March 2026', $font, [Drawing.Brushes]::Black, 40, 60)
+$g.DrawString('Station Heliotrope passed every valve check.', $font, [Drawing.Brushes]::Black, 40, 160)
+$g.DrawString('Pressure held at 410 kPa for one hour.', $font, [Drawing.Brushes]::Black, 40, 260)
 $g.Dispose(); $font.Dispose()
 $bmp.Save((Join-Path $Corpus 'ocr-sample.png'), [Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
@@ -337,7 +341,10 @@ function Close-Studio($S, [int]$Seconds = 30) {
   if ($h -ne [IntPtr]::Zero) { [void][StudioWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
   return $S.Process.WaitForExit($Seconds * 1000)
 }
-function ServerProcesses { @(Get-CimInstance Win32_Process -Filter "Name='studio-server.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $Server }) }
+# The server the window started, not a pass it runs: `studio-server.exe
+# extract` reads a folder's documents as a child process of the same program
+# name, and a sync may be running one.
+function ServerProcesses { @(Get-CimInstance Win32_Process -Filter "Name='studio-server.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $Server -and $_.CommandLine -notmatch '\.exe"?\s+\S' }) }
 function Listening([int]$Port) { $null -ne (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) }
 # Anything of the Studio's still running: the window, the server and the
 # programs it starts (all from the app's folder), and WebView2's processes for
@@ -699,12 +706,14 @@ if (Wait-Ready $h1) {
   # A second launch while it runs, minimized.
   [void][StudioWin]::ShowWindow($hw, 6)
   $wasMin = Wait-Until 5 { [StudioWin]::IsIconic($hw) }
-  $second = Open-Studio 'second' -Plain
-  $exited2 = $second.Process.WaitForExit(30000)
+  # Not $second: PowerShell's names ignore case, and $Second above is the
+  # folder the second library is built from.
+  $again = Open-Studio 'second' -Plain
+  $exited2 = $again.Process.WaitForExit(30000)
   $errLog = Join-Path $Out 'second-stderr.log'
   [void](Wait-Until 5 { (Get-Content -Raw -LiteralPath $errLog -ErrorAction SilentlyContinue) -match 'already running' })
   $err = Get-Content -Raw -LiteralPath $errLog -ErrorAction SilentlyContinue
-  Check 'a second launch exits at once and says the first was brought forward' { $exited2 -and $second.Process.ExitCode -eq 0 -and $err -match 'already running' }
+  Check 'a second launch exits at once and says the first was brought forward' { $exited2 -and $again.Process.ExitCode -eq 0 -and $err -match 'already running' }
   Check 'the first window, minimized, is shown again' { $wasMin -and (Wait-Until 10 { -not [StudioWin]::IsIconic($hw) }) }
   Check 'the first is still running, the one window and the one server' { -not $h1.Process.HasExited -and @(Get-Process -Name $Name).Count -eq 1 -and (ServerProcesses).Count -eq 1 }
   # Both scripts enumerate every process and read its path inside a try, so
