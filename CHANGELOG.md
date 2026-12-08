@@ -2,6 +2,16 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.230 (2026-12-08)
+
+### A file read through another host shows its indexed text (#1148)
+
+A library whose files are read through another host (Settings, Indexing, Libraries, **Originals via**) opened a PDF, Office file or image from that host and showed no **Indexed text**, saying the index held none, although search and the Query page found the file's text in the library's index. The read-through branch of the file view returned the host's answer as it was, and only the library's own location asked the index for a document's text. That step is now shared (`WithIndexedText`), so a file read through the other host gets the index's text, for an index on another system and for one here. A test puts a GUFI index with a PDF's text in `ext_bm25` on a host whose login runs only `gufi_query` and reads the originals through a second host; HELP and LIBRARIES say what Indexed text shows in that case.
+
+### New pw code chats start in auto, or the widest mode the machine allows (#1146)
+
+New pw code chats used to start read-only unless the person picked another mode. With nothing picked, a new chat now starts in the mode set under Settings, External access, **pw code permissions**, or in `auto` when that is empty, held to the machine: `accept-edits` under an accept-edits ceiling or a pw code older than auto, `read-only` under a read-only ceiling. It never starts in bypass unless the person picks it, and a person's pick for a chat is kept. The composer shows auto until it knows the machine's limits and sends no mode, and the server applies the same rule; a mode above another machine's ceiling is still refused. Settings labels the empty choice "Default: auto, or the most the machine allows". The Studio's built-in chat engine has no permission modes and is unchanged.
+
 ## v1.229 (2026-12-08)
 
 ### An embedded session or 3D model stays put while the chat redraws (#1145)
