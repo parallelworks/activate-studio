@@ -476,7 +476,12 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	b.markExt(l.ID, fsid, sh)
 	defer func() {
+		// Search and the library's map read the shards the write just made:
+		// the capabilities are refreshed here, not by a probe that lands
+		// after the next search has gone out without vectors (as a build's
+		// and a bucket text pass's are).
 		b.s.Reg.StaleProbe(l.Index)
+		b.s.Reg.Probe(b.ctx, l.Index)
 		search.InvalidateDbList()
 	}()
 	if len(owns) == 0 || b.stopping.Load() {
@@ -548,7 +553,11 @@ func (b *builds) extWriteBucket(l extLib) error {
 	if l.Bucket.Fsid == "" {
 		b.markExt(l.ID, "", sh)
 	}
+	// Search and the library's map read the shards the write just made: the
+	// capabilities are refreshed here, not by a probe that lands after the
+	// next search has gone out without vectors.
 	b.s.Reg.StaleProbe(l.Index)
+	b.s.Reg.Probe(b.ctx, l.Index)
 	search.InvalidateDbList()
 	return nil
 }
