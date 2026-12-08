@@ -70,11 +70,8 @@ type ServerEvent struct {
 }
 
 type Supervisor struct {
-	RunScript string // the payload's studio-run.sh; when set the server starts through it
-	// Tree, without a RunScript: a payload tree with no run script to start
-	// it (Windows), whose Go server the supervisor starts as studio-run.sh
-	// would (payload.go).
-	Tree        string
+	RunScript   string // the payload's studio-run.sh; when set the server starts through it
+	Tree        string // the payload tree (Windows has no run script; the shell sets its environment)
 	Node        string // the node binary (no RunScript)
 	Script      string // server/dist/main.js (no RunScript)
 	GoServer    string // studio-server, the Go front server; empty: Node alone
@@ -420,8 +417,17 @@ func (s *Supervisor) command(port int, settings map[string]string) *exec.Cmd {
 	if s.GoServer != "" {
 		cmd := exec.Command(s.GoServer)
 		cmd.Dir = s.AppDir
-		cmd.Env = append(s.serverEnv(port, settings),
-			"STUDIO_NODE_SPAWN=1", "STUDIO_NODE_BIN="+s.Node, "STUDIO_NODE_MAIN="+s.Script, "STUDIO_PROJECT_ROOT="+s.AppDir)
+		env := append(s.serverEnv(port, settings), "STUDIO_PROJECT_ROOT="+s.AppDir)
+		// As the payload's run script does: Node behind the Go server when
+		// the tree has a real one, and STUDIO_NODE=off when it has none (a
+		// Go-only payload), so the server neither spawns Node nor expects it.
+		if s.realNode() {
+			env = append(env, "STUDIO_NODE_SPAWN=1", "STUDIO_NODE_BIN="+s.Node,
+				"STUDIO_NODE_MAIN="+s.Script)
+		} else {
+			env = append(env, "STUDIO_NODE=off")
+		}
+		cmd.Env = env
 		if s.SemanticMap != "" {
 			cmd.Env = append(envWithout(cmd.Env, "STUDIO_SEMANTIC_MAP_BIN"), "STUDIO_SEMANTIC_MAP_BIN="+s.SemanticMap)
 		}
@@ -446,6 +452,14 @@ next:
 		out = append(out, kv)
 	}
 	return out
+}
+
+// binName is a payload program's file name on this platform.
+func binName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
 
 // goServerPaths: the Go front server and the Go semantic map, from the tree
@@ -482,14 +496,14 @@ func goServerPathsFor(goos string, getenv func(string) string, tree, appDir stri
 func serverPrograms(goos string, getenv func(string) string, dir string) (server, semanticMap string) {
 	server = getenv("STUDIO_GO_SERVER_BIN")
 	if server == "" {
-		server = filepath.Join(dir, "studio-server")
+		server = filepath.Join(dir, binName("studio-server"))
 	}
 	if server = programFile(goos, server); server == "" {
 		return "", ""
 	}
 	semanticMap = getenv("STUDIO_SEMANTIC_MAP_BIN")
 	if semanticMap == "" {
-		semanticMap = filepath.Join(dir, "semantic-map")
+		semanticMap = filepath.Join(dir, binName("semantic-map"))
 	}
 	return server, programFile(goos, semanticMap)
 }
@@ -568,9 +582,9 @@ func writePort(file string, p int) {
 	_ = os.WriteFile(file, []byte(strconv.Itoa(p)+"\n"), 0o644)
 }
 
-// serverEnv is the environment deploy/mac/studio-run.sh gives the server,
-// without the macOS parts (bundled Python, GUFI and OCR are out of scope
-// here), then studio.env on top.
+// serverEnv is the environment deploy/mac/studio-run.sh gives the server
+// (its macOS parts, the system proxy and the login shell's PATH, excepted),
+// then studio.env on top.
 func (s *Supervisor) serverEnv(port int, settings map[string]string) []string {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
@@ -584,8 +598,45 @@ func (s *Supervisor) serverEnv(port int, settings map[string]string) []string {
 	if _, set := env["AI_ENABLED"]; !set {
 		env["AI_ENABLED"] = "0"
 	}
+	// The payload's own GUFI, tesseract and modules, as the run script gives
+	// them (a Windows tree has no run script; the shell stands in for it).
+	if s.Tree != "" {
+		tree := s.Tree
+		if dirExists(filepath.Join(tree, "gufi", "bin")) {
+			if _, set := env["STUDIO_GUFI_PREFIX"]; !set {
+				env["STUDIO_GUFI_PREFIX"] = filepath.Join(tree, "gufi")
+			}
+			if _, set := env["GUFI_BIN"]; !set {
+				env["GUFI_BIN"] = filepath.Join(tree, "gufi", "bin")
+			}
+		}
+		if dirExists(filepath.Join(tree, "ocr", "share", "tessdata")) {
+			if _, set := env["TESSDATA_PREFIX"]; !set {
+				env["TESSDATA_PREFIX"] = filepath.Join(tree, "ocr", "share", "tessdata")
+			}
+		}
+		if fileExists(filepath.Join(tree, "app", "occt", "occt-import-js.wasm")) {
+			if _, set := env["STUDIO_OCCT_WASM"]; !set {
+				env["STUDIO_OCCT_WASM"] = filepath.Join(tree, "app", "occt", "occt-import-js.wasm")
+			}
+		}
+		var front []string
+		if s.realNode() {
+			front = append(front, filepath.Dir(s.Node))
+		}
+		front = append(front, filepath.Join(tree, "ocr", "bin"), filepath.Join(tree, "gufi", "bin"))
+		env["PATH"] = strings.Join(front, string(os.PathListSeparator)) +
+			string(os.PathListSeparator) + env["PATH"]
+	}
 	for k, v := range settings {
 		env[k] = v
+	}
+	// The embedding models ship with the payload; the index refers to them.
+	if s.Tree != "" {
+		if base := env["INDEX_BASE"]; base != "" {
+			linkModel(filepath.Join(s.Tree, "models", "minilm-l6"), filepath.Join(base, "models", "minilm-l6"))
+			linkModel(filepath.Join(s.Tree, "models", "minilm384.gguf"), filepath.Join(base, "models", "minilm384.gguf"))
+		}
 	}
 	if env["KB_ROOT"] == "" {
 		env["KB_ROOT"] = s.KBRoot
@@ -605,6 +656,48 @@ func (s *Supervisor) serverEnv(port int, settings map[string]string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// realNode reports whether the payload has a Node to run behind the Go
+// server: a Go-only tree has node/PLACEHOLDER and no server/dist/main.js.
+func (s *Supervisor) realNode() bool {
+	if s.Node == "" || s.Script == "" {
+		return false
+	}
+	// A checkout's node and script are given by the environment and the
+	// checkout, as before.
+	if s.Tree == "" {
+		return true
+	}
+	if fileExists(filepath.Join(s.Tree, "node", "PLACEHOLDER")) {
+		return false
+	}
+	return fileExists(s.Node) && fileExists(s.Script)
+}
+
+// dirExists and linkModel stand in for the run script's mkdir and ln.
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// linkModel points the index's models at the payload's copy, when the index
+// has none there yet (an existing folder or link is left alone).
+func linkModel(src, dst string) {
+	if _, err := os.Stat(src); err != nil {
+		return
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return
+	}
+	if err := os.Symlink(src, dst); err != nil && runtime.GOOS == "windows" {
+		if st, err := os.Stat(src); err == nil && st.IsDir() {
+			_ = exec.Command("cmd", "/c", "mklink", "/J", dst, src).Run()
+		}
+	}
 }
 
 // readSettings reads studio.env: KEY='value' lines, single-quoted as
