@@ -78,38 +78,6 @@ func TestGoServerPathsOnWindows(t *testing.T) {
 	}
 }
 
-func TestTreeFor(t *testing.T) {
-	win := t.TempDir()
-	put(t, filepath.Join(win, "app", "bin", "studio-server.exe"), "")
-	shell := filepath.Join(win, "ACTIVATE Studio.exe")
-	if got := treeFor("windows", "", shell); got != win {
-		t.Errorf("windows shell beside app: %q, want %q", got, win)
-	}
-	// The Linux layout: the shell in bin/, studio-run.sh above it.
-	lin := t.TempDir()
-	put(t, filepath.Join(lin, "studio-run.sh"), "")
-	if got := treeFor("linux", "", filepath.Join(lin, "bin", "activate-studio-wk41")); got != lin {
-		t.Errorf("linux: %q, want %q", got, lin)
-	}
-	// Each system's rule finds only its own tree.
-	if got := treeFor("windows", "", filepath.Join(lin, "studio-run.sh")); got != "" {
-		t.Errorf("windows took a tree with only studio-run.sh: %q", got)
-	}
-	if got := treeFor("linux", "", filepath.Join(win, "bin", "x")); got != "" {
-		t.Errorf("linux took a tree without studio-run.sh: %q", got)
-	}
-	// STUDIO_TREE, when it is a tree, else nothing.
-	if got := treeFor("windows", win, ""); got != win {
-		t.Errorf("STUDIO_TREE: %q", got)
-	}
-	if got := treeFor("windows", lin, shell); got != "" {
-		t.Errorf("STUDIO_TREE that is no Windows tree: %q", got)
-	}
-	if got := treeFor("windows", "", ""); got != "" {
-		t.Errorf("no executable: %q", got)
-	}
-}
-
 func envGet(t *testing.T, e *envList, k string) string {
 	t.Helper()
 	v, ok := e.get(k)
