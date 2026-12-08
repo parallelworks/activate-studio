@@ -150,6 +150,12 @@ func (a *App) startup(ctx context.Context) {
 // screen, and the window looks fullscreen and cannot be moved back. The
 // margins leave the title bar and the taskbar or dock visible.
 func (a *App) fitWindow() {
+	if a.test != nil {
+		// The self test's screenshots compare against fixed positions (the
+		// zoom check's menu, the title bar's controls); leave the window at
+		// the size the test expects.
+		return
+	}
 	screens, err := wruntime.ScreenGetAll(a.ctx)
 	if err != nil || len(screens) == 0 {
 		return
