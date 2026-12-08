@@ -37,7 +37,7 @@ The stand-ins are in `server-go/internal/pwstand` (`server-go/cmd/pw-stand`):
 
 - *The platform* holds the keys, the machines and who each is shared with. It serves the model API, the Code page's machine list (a machine is connected while pw there is signed in as its owner) and the relay to a machine's pw code daemon.
 - *pw on a machine* is `pw auth` (`whoami`, `token --print`, `--with-api-key`, `logout`), `pw ssh` and `pw code` (`daemon start|stop|status|proxy`, `mcp add|get|remove|list`). It keeps its sign-in in `~/.config/pw/credentials`, as pw does.
-- *pw code's daemon* serves its socket as pw code's does: sessions, their events over WebSocket, turns, interrupts and MCP servers (http and stdio). A session holds the sign-in the machine had when it started or when the daemon loaded it. A daemon started again loads its sessions not live.
+- *pw code's daemon* serves its socket as pw code's does: sessions, their events over WebSocket, turns, interrupts and MCP servers (http and stdio). Its remote permission ceiling is accept-edits, pw code's own, unless `~/.pw-remote-ceiling` names another. A session holds the sign-in the machine had when it started or when the daemon loaded it. A daemon started again loads its sessions not live.
 
 What pw 7.141.1 says in each sign-in state was captured from the real CLI and daemon, and the stand-in says it byte for byte; `daemon_test.go` holds the texts. With no sign-in, pw code retries ten times, about three minutes in all, with `Connection interrupted (executing request: Post "/api/openai/v1/chat/completions": unsupported protocol scheme "")`, then ends the turn with `stream error: …`. With an expired one it says `authentication expired or invalid (run /auth to sign in again): API error 401 …`. The bed waits 2% of pw code's retry time (`RETRY_SCALE`), or pw code's own time for a person whose `~/.pw-retry-scale` says 1.
 
@@ -66,6 +66,7 @@ Each scenario runs as the people it names, after `setup` (keys, MCP access, ever
 | chat-after-stop | yes | the turn after `pw code daemon stop`, in the same chat and a new one |
 | chat-reopen | yes | ada reopens a chat with a new Studio sign-in and goes on; bob cannot open or send to it |
 | chat-continue-elsewhere | yes | ada continues a session from ada-box; bob cannot; cy's unsigned oldbox is offered nothing, with why |
+| chat-start-mode | yes | eve's new chats on teamcluster, with no mode picked, start in accept-edits under pw code's ceiling there (accept-edits), and in auto once `~/.pw-remote-ceiling` says bypass-permissions, which a chat starts in only when picked; with Settings at read-only one starts read-only, and a pick wins over it |
 | tools-paste | yes | the paste command on each host and login shell, each TLS mode from oldbox and ada-box, and with pw signed out and expired |
 | tools-setup | yes | Set up for me on ada-box, and on oldbox behind a client-certificate proxy and signed out; nothing used sudo |
 | tools-call | yes | a Studio tool called from a chat on teamcluster, from a session on ada-box, and from oldbox behind a client-certificate proxy |

@@ -160,7 +160,7 @@ const CHAT_ENGINES: SelectItem<Effective['chatEngine']>[] = [
 ]
 
 const PWCODE_MODES: SelectItem<Effective['pwcodePermissionMode']>[] = [
-  { value: '', label: "pw code's default (asks before commands)" },
+  { value: '', label: 'Default: auto, or the most the machine allows' },
   { value: 'read-only', label: 'Read only: no edits or commands' },
   { value: 'accept-edits', label: 'Accept edits, ask before commands' },
   { value: 'auto', label: 'Auto: pw code decides what to ask' },

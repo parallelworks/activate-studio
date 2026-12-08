@@ -663,6 +663,13 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	}
 	m.studioSection(ctx, r, t, tools)
 	prompt := m.pwcodePrompt(tools, m.folderKind(r, t), true) + m.pickedPersonaPrompt(t)
+	// Where nobody chose a mode, the Studio's own machine starts in the
+	// default its composer shows; another machine holds a session to its
+	// own ceiling.
+	mode := e.PWCodePermissionMode
+	if !t.relay && t.start.mode == "" && !planning {
+		mode = m.ownStartMode(ctx, r, mode)
+	}
 	var tried []string
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
 		agents := jsonv.NewObject("studio", jsonv.NewObject(
@@ -677,8 +684,8 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			return nil, false, err
 		}
 		req := jsonv.NewObject("workspace", t.workspace, "remoteControl", true, "agent", "studio", "agentsJson", string(agentsJSON), "allowedTools", allowed)
-		if e.PWCodePermissionMode != "" {
-			req.Set("permissionMode", e.PWCodePermissionMode)
+		if mode != "" {
+			req.Set("permissionMode", mode)
 		}
 		if planning {
 			req.Set("permissionMode", pwcode.PlanMode)
