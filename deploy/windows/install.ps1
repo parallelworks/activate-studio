@@ -116,10 +116,23 @@ $hasEdge = (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{
 if (-not $hasRuntime -and -not $hasEdge) {
   Write-Warning 'No WebView2 runtime and no Microsoft Edge were found on this computer; the window will not open.'
 }
-$noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path (Join-Path $sys $_)) }
+# The Visual C++ runtime the app carries (vcdlls, deploy/windows/build_vc.ps1):
+# beside the programs that load it, which Windows looks in first, so the app
+# does not depend on the redistributable being installed. Both places: the
+# window's program is in the app's folder, the server in app\bin.
+$vcDir = Join-Path $Dest 'vcdlls'
+if (Test-Path -LiteralPath $vcDir) {
+  foreach ($f in @(Get-ChildItem -LiteralPath $vcDir -Filter '*.dll' -File)) {
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Dest $f.Name) -Force
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path (Join-Path $Dest 'app\bin') $f.Name) -Force
+  }
+}
+$noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') |
+  Where-Object { -not (Test-Path (Join-Path $sys $_)) -and -not (Test-Path (Join-Path $Dest $_)) }
 if ($noVC) {
-  Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this computer lacks ($($noVC -join ', ')). " +
-    'Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe')
+  $vcRedist = if ($runtimeArch -eq 'arm64') { 'vc_redist.arm64.exe' } else { 'vc_redist.x64.exe' }
+  Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this copy does not carry and this computer lacks ($($noVC -join ', ')). " +
+    "Install it from https://aka.ms/vs/17/release/$vcRedist")
 }
 
 Write-Host "Installed: $Exe"

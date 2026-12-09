@@ -1,9 +1,9 @@
 ; The per-user installer for the Windows app, compiled by build_installer.ps1
 ; (Inno Setup 7's ISCC.exe). The build passes the payload folder, the
-; installer's output folder, the app's version and, when a build ships them,
-; the Visual C++ runtime DLLs. A person building by hand runs the script,
-; which passes the same values; the defaults below let ISCC read this file on
-; its own.
+; installer's output folder, the app's version, its architecture and, when a
+; build ships them, the Visual C++ runtime DLLs. A person building by hand
+; runs the script, which passes the same values; the defaults below let ISCC
+; read this file on its own.
 #ifndef AppVersion
   #define AppVersion "dev"
 #endif
@@ -15,6 +15,12 @@
 #endif
 #ifndef OutDir
   #define OutDir "C:\build\out"
+#endif
+; x64 for the x64 app, arm64 for the ARM64 one: an installer for one does not
+; run on the other (Windows 11 on ARM runs x64 programs, but an x64 app
+; installed there would run emulated, so each build keeps to its own).
+#ifndef Architectures
+  #define Architectures "x64"
 #endif
 
 [Setup]
@@ -35,18 +41,20 @@ WizardStyle=modern
 SetupLogging=yes
 UninstallDisplayName=ACTIVATE Studio
 UninstallDisplayIcon={app}\ACTIVATE Studio.exe
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#Architectures}
+ArchitecturesInstallIn64BitMode={#Architectures}
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Files]
 Source: "{#PayloadDir}\ACTIVATE Studio\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-; Only when the build put the runtime DLLs beside the payload: a computer
-; without them gets a copy with the app, which the ONNX embedder loads.
-Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}"; Flags: onlyifdoesntexist skipifsourcedoesntexist; Check: NeedsVC
-Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}\app\bin"; Flags: onlyifdoesntexist skipifsourcedoesntexist; Check: NeedsVC
+; The Visual C++ runtime the build ships, beside the programs that load it
+; (the window in the app's folder, the server in app\bin): Windows looks in
+; the program's folder first, so the app does not depend on the
+; redistributable being installed. Nothing to do for a build without it.
+Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}"; Flags: skipifsourcedoesntexist
+Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}\app\bin"; Flags: skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"
@@ -54,9 +62,3 @@ Name: "{userdesktop}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; Ta
 
 [Run]
 Filename: "{app}\ACTIVATE Studio.exe"; Description: "Launch ACTIVATE Studio"; Flags: nowait postinstall skipifsilent
-
-[Code]
-function NeedsVC: Boolean;
-begin
-  Result := (not FileExists(ExpandConstant('{sys}\msvcp140.dll'))) or (not FileExists(ExpandConstant('{sys}\vcruntime140.dll')));
-end;

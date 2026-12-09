@@ -292,6 +292,15 @@ func (a *App) onServerEvent(e ServerEvent) {
 			// loads again from the server now answering.
 			a.reloadStudio()
 		}
+	case "relaunch":
+		// The Windows updater put the new version beside the app and left a
+		// helper waiting for this window to end; it swaps the folders and
+		// opens the new copy. Quit so it can.
+		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			wruntime.Quit(a.ctx)
+		}()
 	case "failed":
 		a.proxy.SetServer(e.Port, false)
 		a.setState(ShellState{Phase: "failed", Message: e.Message})

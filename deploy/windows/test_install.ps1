@@ -54,6 +54,9 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $Name = 'ACTIVATE Studio'
 $Utf8 = New-Object Text.UTF8Encoding $false
+# The machine the programs are for: the runner's own (windows-11-arm's is ARM64).
+$WantMachine = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 0xAA64 } else { 0x8664 }
+$Platform = if ($WantMachine -eq 0xAA64) { 'windows-arm64' } else { 'windows-x64' }
 
 if (-not $Out) { $Out = Join-Path (Get-Location).ProviderPath 'activate-studio-test' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
@@ -173,12 +176,12 @@ if ($Setup) {
   $Setup = (Resolve-Path -LiteralPath $Setup).ProviderPath
 } else {
   if (-not $Zip) {
-    foreach ($c in @((Join-Path $PSScriptRoot 'activate-studio-windows-x64.zip'),
-        (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\activate-studio-windows-x64.zip'))) {
+    foreach ($c in @((Join-Path $PSScriptRoot "activate-studio-$Platform.zip"),
+        (Join-Path ([Environment]::GetFolderPath('UserProfile')) "Downloads\activate-studio-$Platform.zip"))) {
       if (Test-Path -LiteralPath $c) { $Zip = $c; break }
     }
   }
-  if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) { Say 'No zip: give -Zip path\to\activate-studio-windows-x64.zip'; exit 2 }
+  if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) { Say "No zip: give -Zip path\to\activate-studio-$Platform.zip"; exit 2 }
   $Zip = (Resolve-Path -LiteralPath $Zip).ProviderPath
 }
 $Dest = Join-Path $env:LOCALAPPDATA "Programs\$Name"
@@ -531,7 +534,7 @@ if ($Zip) {
   foreach ($f in @(Get-ChildItem -LiteralPath $Unpacked -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' })) { Mark $f.FullName; $marked++ }
   Check "unpacked into a folder with a space in its name; $marked programs and scripts carry the mark of the web" { (Test-Path -LiteralPath (Join-Path $Unpacked "$Name.exe")) -and (Marked (Join-Path $Unpacked "$Name.exe")) }
   $pe = PEOf (Join-Path $Unpacked "$Name.exe")
-  Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
+  Check "$Name.exe is a 64-bit Windows program for $Platform with a window, not a console" { $pe -and $pe.Machine -eq $WantMachine -and $pe.Subsystem -eq 2 }
 } else {
   Section 'Install from the setup exe, as this user, silently'
   $SetupCopy = Join-Path $Downloads (Split-Path -Leaf $Setup)
@@ -570,7 +573,7 @@ if ($Zip) {
   if (Test-Path -LiteralPath $setupLog) { Indent (Get-Content -LiteralPath $setupLog -Tail 8) }
   Check "$Name.exe is in $Dest" { Test-Path -LiteralPath $Exe }
   $pe = PEOf $Exe
-  Check "$Name.exe is a 64-bit Windows program with a window, not a console" { $pe -and $pe.Machine -eq 0x8664 -and $pe.Subsystem -eq 2 }
+  Check "$Name.exe is a 64-bit Windows program for $Platform with a window, not a console" { $pe -and $pe.Machine -eq $WantMachine -and $pe.Subsystem -eq 2 }
   # The installer's own Settings, Apps entry, which its uninstaller reads.
   $key = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {
       (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).DisplayName -eq $Name }) | Select-Object -First 1
@@ -602,7 +605,7 @@ Check "and opened $Name from where it put it" { $null -ne $Run1.Process }
 Check "the app is in $Dest, a folder of its own" { (Test-Path -LiteralPath $Exe) -and -not ((Get-Item -LiteralPath $Dest).Attributes -band [IO.FileAttributes]::ReparsePoint) }
 $manifest = $null
 try { $manifest = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $manifest = $null }
-Check 'manifest.json names the app, windows-x64 and the Go server' { $manifest.name -eq $Name -and $manifest.platform -eq 'windows-x64' -and $manifest.server -eq 'go' }
+Check "manifest.json names the app, $Platform and the Go server" { $manifest.name -eq $Name -and $manifest.platform -eq $Platform -and $manifest.server -eq 'go' }
 if ($manifest) {
   $tess = 'none'
   if ($manifest.components.tesseract) { $tess = $manifest.components.tesseract.from }
@@ -610,6 +613,10 @@ if ($manifest) {
 }
 Check "its version resource names $Name" { (Get-Item -LiteralPath $Exe).VersionInfo.ProductName -eq $Name }
 Note "signature: $((Get-AuthenticodeSignature -LiteralPath $Exe).Status)"
+$vcPayload = @($VCDlls | Where-Object { Test-Path -LiteralPath (Join-Path $Dest "vcdlls\$_") })
+Check 'the app carries the Visual C++ runtime it ships (vcdlls)' { $vcPayload.Count -eq $VCDlls.Count }
+$vcBin = @($VCDlls | Where-Object { Test-Path -LiteralPath (Join-Path $Dest "app\bin\$_") })
+Check 'and put it beside the server, where Windows looks first' { $vcBin.Count -eq $VCDlls.Count }
 if ($Zip) {
   Check 'install.ps1 took the mark of the web off the programs and scripts' {
     @(Get-ChildItem -LiteralPath $Dest -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.ps1' -and (Marked $_.FullName) }).Count -eq 0
@@ -750,6 +757,17 @@ if (Wait-Ready $h1) {
   $script:hits = ''
   $ok = Wait-Until 90 { $script:hits = Search $h1 'which dessert uses citrus fruit'; $script:hits -match '\["cake\.txt","vector"\]' }
   if ($ok) { Ok 'search by meaning finds the document (ONNX Runtime and its Visual C++ runtime loaded)' } else { Bad "search by meaning did not find it: $($script:hits)" }
+  # The embedder loaded ONNX Runtime, and with it the runtime DLLs; the ones
+  # it loaded are the app's own, beside the server, not the system's, so the
+  # app works on a computer without the redistributable.
+  $srvNow = @(ServerProcesses)
+  $loaded = ''
+  if ($srvNow.Count -ge 1) {
+    try { $loaded = @((Get-Process -Id $srvNow[0].ProcessId).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' } | Select-Object -First 1).FileName } catch { $loaded = '' }
+  }
+  Check "the server loaded the Visual C++ runtime the app ships ($loaded)" {
+    $loaded -and $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
+  }
   if (Test-Path -LiteralPath (Join-Path $Dest 'ocr\bin\tesseract.exe')) {
     $ex = Ask $h1 "fetch('/api/index/extractors').then(r=>r.json()).then(d=>JSON.stringify((d.extractors||[]).filter(e=>e.name==='tesseract')))"
     Check 'the server finds the app''s tesseract' { $ex -match '"available":\s*true' }
@@ -955,6 +973,125 @@ if (Wait-Ready $v3) {
 Save-Evidence $v3
 Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
 [void](Wait-Gone)
+
+# --- the update check -------------------------------------------------------------
+Section 'Check for Updates: a newer version is downloaded, the app replaces itself and opens again'
+$UpdateHelper = Join-Path $PSScriptRoot 'update_e2e.go'
+$GoExe = Get-Command 'go' -ErrorAction SilentlyContinue
+if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
+  Note 'no Go toolchain or update_e2e.go beside this script: the update check is not staged'
+} else {
+  $Upd = Join-Path $T 'update'
+  $Keys = Join-Path $Upd 'keys'
+  $Feed = Join-Path $Upd 'feed'
+  $Stage = Join-Path $Upd 'stage'
+  New-Item -ItemType Directory -Force -Path $Keys, $Feed, $Stage | Out-Null
+  # Built once: the feed is a program of its own, so stopping it frees its
+  # port for the next run of this script.
+  $FeedExe = Join-Path $Upd 'update_e2e.exe'
+  $built = & go build -o $FeedExe $UpdateHelper 2>&1
+  foreach ($l in @($built)) { Say "        $l" }
+  Check 'the update check''s helper was built' { $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $FeedExe) }
+  function Invoke-UpdateHelper([string[]]$HelperArgs) {
+    $helperOut = & $FeedExe @HelperArgs 2>&1
+    foreach ($l in @($helperOut)) { Say "        $l" }
+    return $LASTEXITCODE
+  }
+  $code = Invoke-UpdateHelper @('keygen', $Keys)
+  Check 'a throwaway signing key was made' { $code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Keys 'update.key')) }
+  # The next version: the running one's minor plus one (dev: any release).
+  $m = [regex]::Match("$($manifest.version)", '^v?(\d+)\.(\d+)')
+  $Next = if ($m.Success) { 'v' + $m.Groups[1].Value + '.' + ([int]$m.Groups[2].Value + 1) } else { 'v1.999' }
+  $Asset = "activate-studio-$Platform.zip"
+  $StageApp = Join-Path $Stage $Name
+  Copy-Item -LiteralPath $Dest -Destination $StageApp -Recurse -Force
+  [void](Invoke-UpdateHelper @('stamp', $StageApp, $Next, (Join-Path $Keys 'update.pub')))
+  $NewZip = Join-Path $Stage $Asset
+  $code = Invoke-UpdateHelper @('zip', $StageApp, $NewZip)
+  Check "the next version ($Next) was stamped, zipped and signed as $Asset" { $code -eq 0 -and (Test-Path -LiteralPath $NewZip) }
+  # The app verifies updates with this key, as a released copy carries the
+  # release key; the test's is throwaway, as the macOS test's.
+  Copy-Item -LiteralPath (Join-Path $Keys 'update.pub') -Destination (Join-Path $Dest 'update-signing.pub') -Force
+  $FeedPort = 8731
+  $env:RELAUNCH = '1'
+  try { $code = Invoke-UpdateHelper @('release', $Feed, "$FeedPort", $Next, $NewZip, (Join-Path $Keys 'update.key')) }
+  finally { Remove-Item Env:RELAUNCH -ErrorAction SilentlyContinue }
+  Check 'a stand-in release server offers it, with its signed manifest' { $code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Feed "files\$Next\$Asset")) }
+  $feedProc = Start-Process -FilePath $FeedExe -ArgumentList @('serve', $Feed, "$FeedPort") -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $Out 'update-feed.log') -RedirectStandardError (Join-Path $Out 'update-feed-err.log')
+  $null = $feedProc.Handle
+  $feedUp = Wait-Until 60 {
+    try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$FeedPort/repos/parallelworks/activate-studio/releases").StatusCode -eq 200 } catch { $false }
+  }
+  Check 'the stand-in release server answers' { $feedUp }
+  # The app's own update address, as a release build has GitHub's.
+  [IO.File]::AppendAllText((Join-Path $Data 'studio.env'), "STUDIO_UPDATE_URL='http://127.0.0.1:$FeedPort'`n", $Utf8)
+
+  $u1 = Open-Studio 'update1'
+  if (Wait-Ready $u1) {
+    $st = Ask $u1 "fetch('/api/updates/check',{method:'POST'}).then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,available:d.available,canInstall:d.canInstall,latest:d.latest&&d.latest.version,reason:d.reason}))"
+    Note "Check for Updates: $st"
+    $stj = $null
+    try { $stj = $st | ConvertFrom-Json } catch { $stj = $null }
+    Check "it finds $Next, and the app can install it" { $stj -and $stj.mode -eq 'app' -and $stj.available -eq $true -and $stj.canInstall -eq $true -and $stj.latest -eq $Next }
+    # Update now: the server downloads and verifies the release, then quits
+    # with the window, so the helper can replace the folder.
+    [void](Ask $u1 "fetch('/api/updates/install',{method:'POST'}).then(r=>r.text()).catch(e=>'the server stopped')" 20)
+    $quit = $u1.Process.WaitForExit(180000)
+    Check 'the window and its server quit to install it' { $quit }
+    $script:newApp = $null
+    [void](Wait-Until 120 {
+        $script:newApp = Get-Process -Name $Name -ErrorAction SilentlyContinue |
+          Where-Object { $_.Path -eq $Exe -and $_.Id -ne $u1.Process.Id } | Select-Object -First 1
+        $null -ne $script:newApp
+      })
+    Check 'the new version was opened again' { $null -ne $script:newApp }
+    if ($script:newApp) {
+      $null = $script:newApp.Handle
+      # The window's own proxy answers for the server it started.
+      $windowPort = 0
+      [void](Wait-Until 30 {
+          try { $windowPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-port')).Trim()) } catch { $windowPort = 0 }
+          $windowPort -gt 0
+        })
+      $version = ''
+      $ok = Wait-Until 180 {
+        try { $version = (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$windowPort/api/version").version } catch { $version = '' }
+        $version -eq $Next
+      }
+      Check "the app that opened is $Next, through its window's own server ($version)" { $ok }
+      $m2 = $null
+      try { $m2 = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $m2 = $null }
+      Check "the app's folder is the new version on disk ($($m2.version))" { $m2 -and $m2.version -eq $Next }
+      Check 'the unpacked copy it was made from is gone' { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.new")) }
+      # The copy the swap moved aside is kept until the new version has run a
+      # minute, then removed with a record of what it held (retire.go).
+      Check 'the copy it replaced is removed once the new version has run a minute' {
+        Wait-Until 240 { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.previous")) }
+      }
+      $prevRec = $null
+      try { $prevRec = Get-Content -Raw -LiteralPath (Join-Path $Data 'updates\previous.json') | ConvertFrom-Json } catch { $prevRec = $null }
+      Check "and Roll back names the version it replaced ($($prevRec.version))" { $prevRec -and $prevRec.version -eq $manifest.version }
+      $log = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
+      Check 'the server logged the update it installed' { $log -match "update: .* replaced by $([regex]::Escape($Next))" }
+      Check 'and the new version logged that it is running' { $log -match "update: $([regex]::Escape($Next)) is running" }
+      $hw = MainWindow $script:newApp
+      Check 'the new window is open' { $hw -ne [IntPtr]::Zero }
+      if ($hw -ne [IntPtr]::Zero) { Shot $hw 'updated-window' }
+      [void](Close-Studio ([pscustomobject]@{ Name = 'updated'; Dir = (Join-Path $T 'updated'); Process = $script:newApp }))
+      Check 'closing it ends its server' { Wait-Until 30 { (ServerProcesses).Count -eq 0 } }
+      if (Wait-Gone) { Ok 'nothing of the Studio''s is left running after the update' } else { Bad 'left running after the update:'; Show-Remaining }
+    } else {
+      Indent (Get-Content -LiteralPath (Join-Path $Data 'logs\studio.log') -Tail 15 -ErrorAction SilentlyContinue)
+      Indent (Get-Content -LiteralPath (Join-Path $Out 'update-feed-err.log') -Tail 10 -ErrorAction SilentlyContinue)
+    }
+  } else {
+    Bad 'the window did not come up for the update check'
+    if ($u1.Process -and -not $u1.Process.HasExited) { Stop-Process -Id $u1.Process.Id -Force }
+  }
+  if ($feedProc -and -not $feedProc.HasExited) { Stop-Process -Id $feedProc.Id -Force -ErrorAction SilentlyContinue }
+  [void](Wait-Gone)
+}
 
 # --- uninstall --------------------------------------------------------------------
 Section 'Uninstall, as Settings, Apps runs it'

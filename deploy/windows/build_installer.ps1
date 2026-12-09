@@ -26,6 +26,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $App "$Name.exe"))) {
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $App 'manifest.json') | ConvertFrom-Json
 $version = $manifest.version
 if (-not $version) { throw "$App\manifest.json names no version" }
+$architectures = switch ("$($manifest.platform)") {
+  'windows-x64' { 'x64' }
+  'windows-arm64' { 'arm64' }
+  default { throw "$App\manifest.json names platform $($manifest.platform), not windows-x64 or windows-arm64" }
+}
+# The payload's own vcdlls (build_app.sh's), unless the caller names another.
+if (-not $VcDlls -and (Test-Path -LiteralPath (Join-Path $App 'vcdlls'))) { $VcDlls = Join-Path $App 'vcdlls' }
 if (-not $Out) { $Out = Join-Path $Payload 'setup' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -41,7 +48,7 @@ if (-not $ISCC) {
 if (-not $ISCC -or -not (Test-Path -LiteralPath $ISCC)) {
   throw 'ISCC.exe not found: install Inno Setup 7 (https://jrsoftware.org/isdl.php) or give -ISCC.'
 }
-$defines = @("/DAppVersion=$version", "/DPayloadDir=$Payload", "/DOutDir=$Out")
+$defines = @("/DAppVersion=$version", "/DPayloadDir=$Payload", "/DOutDir=$Out", "/DArchitectures=$architectures")
 if ($VcDlls) {
   $VcDlls = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VcDlls).TrimEnd('\')
   $defines += "/DVcDllsDir=$VcDlls"
@@ -53,6 +60,7 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
 $setup = Join-Path $Out 'ACTIVATE-Studio-Setup.exe'
 if (-not (Test-Path -LiteralPath $setup)) { throw "ISCC wrote no $setup" }
 $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText("$setup.sha256", "$sha  ACTIVATE-Studio-Setup.exe`r`n", (New-Object Text.UTF8Encoding $false))
+# LF, as the other platforms' .sha256 files, which sha256sum -c reads.
+[IO.File]::WriteAllText("$setup.sha256", "$sha  ACTIVATE-Studio-Setup.exe`n", (New-Object Text.UTF8Encoding $false))
 Write-Output "Setup: $setup ($([math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)) MB)"
 Write-Output "SHA-256: $sha"

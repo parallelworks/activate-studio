@@ -23,18 +23,35 @@ for f in "ACTIVATE Studio.exe" manifest.json install.ps1 uninstall.ps1 LICENSE N
   [ -f "$APP/$f" ] || bad "missing $f"
 done
 # The window finds its tree by this file, and runs the Go server it names.
-python3 -I - "$APP/manifest.json" <<'PY' || fail=1
+PLATFORM="$(python3 -I - "$APP/manifest.json" <<'PY' || fail=1
 import json, sys
 m = json.load(open(sys.argv[1]))
-if m.get('server') != 'go' or m.get('platform') != 'windows-x64':
+if m.get('server') != 'go' or m.get('platform') not in ('windows-x64', 'windows-arm64'):
     sys.exit(f"check_app: manifest.json says server {m.get('server')!r}, platform {m.get('platform')!r}")
+print(m['platform'])
 PY
+)"
+X64=()
+case "$PLATFORM" in
+  windows-x64) MACHINE=amd64 ;;
+  windows-arm64) MACHINE=arm64; X64=(-x64 gufi) ;; # Cygwin has no ARM64 port
+  *) bad "manifest.json names no platform"; MACHINE=amd64 ;;
+esac
+# A computer without Microsoft's Visual C++ runtime loads the embedder's
+# ONNX Runtime only with these beside it.
+if [ -d "$APP/vcdlls" ]; then
+  for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
+    [ -f "$APP/vcdlls/$f" ] || bad "missing vcdlls/$f"
+  done
+else
+  echo "check_app: no vcdlls; a computer without the Visual C++ runtime cannot load the embedder"
+fi
 if [ -n "$(find "$APP" -type l)" ]; then
   bad "links in the tree: $(find "$APP" -type l | head -n 5 | tr '\n' ' ')"
 fi
 # The shell is a GUI program, with no console window; everything else that
 # the server and GUFI start is a console program. gufi\extras\sh.exe loads
 # the Cygwin DLLs of gufi\bin, which is first on the PATH of what GUFI runs.
-(cd "$HERE" && go run pe_check.go -gui "ACTIVATE Studio.exe" -search gufi/extras=gufi/bin "$APP") || fail=1
+(cd "$HERE" && go run pe_check.go -machine "$MACHINE" "${X64[@]+"${X64[@]}"}" -gui "ACTIVATE Studio.exe" -search gufi/extras=gufi/bin "$APP") || fail=1
 [ "$fail" = 0 ] && echo "check_app: ok"
 exit "$fail"
