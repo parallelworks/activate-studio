@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
@@ -159,13 +160,13 @@ func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
 // EmbedChars 0 is the documented 800, the same cut the Studio's own model
 // reads; every caller leaves it at 0.
 func TestEmbedEndpointCutsAtTheDocumentedDefault(t *testing.T) {
-	var saw int
+	var saw, runes int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Input []string `json:"input"`
 		}
 		json.NewDecoder(r.Body).Decode(&req)
-		saw = len(req.Input[0])
+		saw, runes = len(req.Input[0]), utf8.RuneCountInString(req.Input[0])
 		json.NewEncoder(w).Encode(map[string]any{
 			"data":  []any{map[string]any{"index": 0, "embedding": []float64{1, 0}}},
 			"usage": map[string]int{"prompt_tokens": 1, "total_tokens": 1},
@@ -177,7 +178,8 @@ func TestEmbedEndpointCutsAtTheDocumentedDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := strings.Repeat("x", 5000)
+	// 900 characters, 1,800 bytes: the cut counts characters.
+	long := strings.Repeat("é", 900)
 	if _, err := a.db.Exec(`INSERT INTO ext_assets(inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json) VALUES (1, 2, '', 'u', 'a', 'file', '{}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func TestEmbedEndpointCutsAtTheDocumentedDefault(t *testing.T) {
 	if _, err := e.EmbedArtifact(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
-	if saw != 800 {
-		t.Errorf("the endpoint saw %d characters, want the documented 800", saw)
+	if saw != 1600 || runes != 800 {
+		t.Errorf("the endpoint saw %d bytes, %d characters, want 1,600 bytes of the documented 800 characters", saw, runes)
 	}
 }
