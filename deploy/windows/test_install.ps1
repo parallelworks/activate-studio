@@ -760,33 +760,36 @@ if (Wait-Ready $h1) {
   $script:hits = ''
   $ok = Wait-Until 90 { $script:hits = Search $h1 'which dessert uses citrus fruit'; $script:hits -match '\["cake\.txt","vector"\]' }
   if ($ok) { Ok 'search by meaning finds the document (ONNX Runtime and its Visual C++ runtime loaded)' } else { Bad "search by meaning did not find it: $($script:hits)" }
-  # The embedder loaded ONNX Runtime, and with it the runtime DLLs; the ones
-  # it loaded are the app's own, beside the server, not the system's, so the
-  # app works on a computer without the redistributable.
-  # Sampled: the module is loaded with the first embedding, and the server
-  # may have restarted just before; ask the one the window started.
+  # The meaning search runs in the server's "embed-query" child, and that is
+  # the process that loads ONNX Runtime and with it the Visual C++ runtime.
+  # The copy it loads must be the app's own, from beside the programs, not
+  # System32's, so the app works on a computer without the redistributable.
+  function EmbedderProcesses {
+    @(Get-CimInstance Win32_Process -Filter "Name='studio-server.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ExecutablePath -eq $Server -and $_.CommandLine -match 'embed-query' })
+  }
   $loaded = ''
   $found = Wait-Until 30 {
-    $srvNow = @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $shellPid }) + @(ServerProcesses)
-    foreach ($sp in $srvNow) {
+    foreach ($ep in (EmbedderProcesses)) {
       try {
-        $m = @((Get-Process -Id $sp.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
+        $m = @((Get-Process -Id $ep.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
         if ($m -and $m.FileName) { $script:loaded = $m.FileName; return $true }
       } catch { continue }
     }
     $false
   }
   $loaded = $script:loaded
-  Check "the server loaded the Visual C++ runtime the app ships ($loaded)" {
+  Check "the meaning search's embedder loaded the Visual C++ runtime the app ships ($loaded)" {
     $found -and $loaded -and $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
   }
   if (-not $loaded -or -not $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    # Which copy the server has, if any: System32's, the app's, or none.
-    $mods = @(ServerProcesses | ForEach-Object {
+    # Which copy each of the server's programs has, if any: the app's,
+    # System32's, or none.
+    $mods = @(@(ServerProcesses) + @(EmbedderProcesses) | ForEach-Object {
         try {
           $x = @((Get-Process -Id $_.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
-          if ($x) { "server $($_.ProcessId): $($x.FileName)" } else { "server $($_.ProcessId): no msvcp140.dll loaded" }
-        } catch { "server $($_.ProcessId): $($_.Exception.Message)" }
+          if ($x) { "process $($_.ProcessId): $($x.FileName)" } else { "process $($_.ProcessId): no msvcp140.dll loaded" }
+        } catch { "process $($_.ProcessId): $($_.Exception.Message)" }
       })
     Note ("msvcp140.dll in the server's processes: " + ($mods -join '; '))
   }
@@ -1133,6 +1136,21 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       Indent (Get-Content -LiteralPath (Join-Path $Data 'logs\studio.log') -Tail 15 -ErrorAction SilentlyContinue)
       Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.log') -Tail 20 -ErrorAction SilentlyContinue)
       Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.err') -Tail 20 -ErrorAction SilentlyContinue)
+      # Whether the helper is alive and doing anything, or gone.
+      $helpers = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+          Where-Object { $_.CommandLine -and $_.CommandLine -match 'swap\.ps1' })
+      if ($helpers.Count -eq 0) { Indent 'the swap helper is not running' }
+      foreach ($hp in $helpers) {
+        try {
+          $hs = Get-Process -Id $hp.ProcessId -ErrorAction Stop
+          Indent ("the swap helper $($hp.ProcessId) is running: cpu $([math]::Round($hs.CPU, 1))s, $($hs.Threads.Count) threads, started $($hs.StartTime.ToString('HH:mm:ss.fff'))")
+        } catch { Indent "the swap helper $($hp.ProcessId) has gone" }
+      }
+      $sp1 = Join-Path $Data 'updates\swap.ps1'
+      if (Test-Path -LiteralPath $sp1) {
+        Indent ("swap.ps1: $((Get-Item -LiteralPath $sp1).Length) bytes, first lines:")
+        Indent (@(Get-Content -LiteralPath $sp1 -TotalCount 8))
+      }
       Indent (@(Get-ChildItem -LiteralPath (Split-Path $Dest) -Force | ForEach-Object { "beside it: $($_.Name)" }))
       Indent (@(Get-ChildItem -LiteralPath (Join-Path $Data 'updates') -Force -ErrorAction SilentlyContinue | ForEach-Object { "updates: $($_.Name)" }))
       Indent (Get-Content -LiteralPath (Join-Path $Out 'update-feed-err.log') -Tail 10 -ErrorAction SilentlyContinue)

@@ -22,3 +22,15 @@ func detach(cmd *exec.Cmd) {
 			windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW,
 	}
 }
+
+// detachHelper starts the update's PowerShell helper outside the job, like
+// detach, but with a console of its own, hidden: started with no console at
+// all, Windows PowerShell never runs the script it is given (it wrote neither
+// its log nor an error), and CREATE_NO_WINDOW is a hidden console rather than
+// none.
+func detachHelper(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW,
+	}
+}

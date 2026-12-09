@@ -49,9 +49,9 @@ func (u *Updater) swapWindows(p *prepared) error {
 		return err
 	}
 	cmd.Stdout, cmd.Stderr = errLog, errLog
-	// detach puts it outside this server's job object, which ends with the
-	// window; it must outlive both.
-	detach(cmd)
+	// detachHelper puts it outside this server's job object, which ends with
+	// the window; it must outlive both.
+	detachHelper(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = errLog.Close()
 		return fmt.Errorf("the update could not be finished after the app closes: %w", err)
