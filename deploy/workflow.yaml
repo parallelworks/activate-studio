@@ -411,7 +411,7 @@ permissions:
             tooltip: Platform host for identity verification, e.g. activate.parallel.works; the JWKS path is appended automatically. Ignored for the single-user posture, except by ACTIVATE sign-in under Sign-in and Sharing.
           pw_api_key:
             label: Platform API key
-            tooltip: A platform API key from your ACTIVATE account (Account, API keys), not an AI gateway or model key. The Studio's own housekeeping authenticates with it (renewing its sign-in, registering the grounded model, image descriptions while indexing, reading its workflow collection), so the host never depends on a pw login that expires. On a Studio several people use it is never used for a person's work; each person signs in with ACTIVATE under Settings, Accounts.
+            tooltip: A platform API key from your ACTIVATE account (Account, API keys), not an AI gateway or model key. The Studio's own housekeeping authenticates with it (renewing its sign-in, registering the grounded model, image descriptions while indexing, reading its workflow collection), so the host never depends on a pw login that expires. On a Studio several people use it is never used for a person's work; each person signs in with ACTIVATE under Settings, Accounts. Left empty, the Studio uses the host's pw CLI sign-in.
             type: string
             default: ''
             optional: true
@@ -928,8 +928,14 @@ jobs:
             JSON="$JSON]"
             echo "export SUGGESTED_PROMPTS='$JSON'" >> ${SCRIPT}
           fi
+          # With no key entered, the run's own PW_API_KEY is not passed on:
+          # the platform revokes it when the run completes, which for an
+          # endpoint is as soon as the page is up, and the Studio would then
+          # list no models. It uses the host's pw CLI sign-in instead.
           if [ -n "${{ inputs.model_settings.pw_api_key }}" ]; then
             echo "export PW_API_KEY='${{ inputs.model_settings.pw_api_key }}'" >> ${SCRIPT}
+          else
+            echo "unset PW_API_KEY" >> ${SCRIPT}
           fi
           if [ -n "${{ inputs.model_settings.gateway_url }}" ]; then
             echo "export PW_GATEWAY_URL='${{ inputs.model_settings.gateway_url }}'" >> ${SCRIPT}
