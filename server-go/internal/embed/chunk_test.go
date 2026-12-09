@@ -60,6 +60,11 @@ func TestTheModelsWindows(t *testing.T) {
 	if w := WindowForTokens(128); w.Cap != 400 || w.Step >= w.Cap || w.Step <= 0 {
 		t.Fatalf("128-token window = %+v", w)
 	}
+	// The model reads no more than its 256 tokens: a larger request keeps
+	// the offline window, so the embedded head still covers the step.
+	if w := WindowForTokens(512); w != OfflineWindow() {
+		t.Fatalf("512-token window = %+v, want the offline window", w)
+	}
 	if w := EndpointWindow(0); w.Cap != DefaultEndpointChars || w.Step != DefaultEndpointChars-chunkOverlap {
 		t.Fatalf("default endpoint window = %+v", w)
 	}

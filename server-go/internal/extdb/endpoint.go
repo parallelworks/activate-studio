@@ -49,6 +49,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 		res, err := e.Endpoint.EmbedTexts(ctx, texts)
 		var done []embedPart
 		var vecs [][]byte
+		var refused []embedPart
 		if err == nil && res != nil && len(res.Vectors) == len(part) && res.Dims > 0 {
 			done, vecs = part, res.Vectors
 			if dims == 0 {
@@ -67,6 +68,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 				}
 				r, e2 := e.Endpoint.EmbedTexts(ctx, []string{p.text})
 				if e2 != nil {
+					refused = append(refused, p)
 					st.Failed++
 					if st.FirstError == "" {
 						st.FirstError = e2.Error()
@@ -74,6 +76,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 					continue
 				}
 				if r == nil || r.Dims == 0 || len(r.Vectors) != 1 || len(r.Vectors[0]) != r.Dims*4 {
+					refused = append(refused, p)
 					st.Failed++
 					if st.FirstError == "" {
 						st.FirstError = "the endpoint answered no vector"
@@ -89,7 +92,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 				vecs = append(vecs, r.Vectors[0])
 			}
 		}
-		if len(done) == 0 {
+		if len(done) == 0 && len(refused) == 0 {
 			continue
 		}
 		if e.Dims != 0 && dims != e.Dims {
@@ -108,7 +111,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 			"passage_step":      win.Step,
 			"endpoint":          true,
 		})
-		if err := writeEmbedded(a.db, e.ModelName, string(prov), done, vecs, dims); err != nil {
+		if err := writeEmbedded(a.db, e.ModelName, string(prov), done, refused, vecs, dims); err != nil {
 			return st, err
 		}
 		st.Chunks += len(done)

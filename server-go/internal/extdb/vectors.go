@@ -237,8 +237,10 @@ func writeParts(db *sql.DB, parts []embedPart) error {
 
 // writeEmbedded stores the passages embedded and marks their assets as
 // recorded now. A passage past a chunk's cut (an older, longer window) is
-// dropped; a passage the embedder refused keeps any vector it had.
-func writeEmbedded(db *sql.DB, model, prov string, done []embedPart, vecs [][]byte, dims int) error {
+// dropped; a passage the embedder refused loses the row it had, since the
+// text around it is now cut differently and its old vector covers
+// characters this cut gives to another passage.
+func writeEmbedded(db *sql.DB, model, prov string, done, refused []embedPart, vecs [][]byte, dims int) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -255,6 +257,16 @@ func writeEmbedded(db *sql.DB, model, prov string, done []embedPart, vecs [][]by
 			tx.Rollback()
 			return err
 		}
+	}
+	for _, p := range refused {
+		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ? AND chunk_id = ? AND vector_model_name = ? AND vector_mechanism = ? AND passage = ?",
+			p.asset, p.chunk, model, Mechanism, p.passage); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	if len(done) == 0 {
+		return tx.Commit()
 	}
 	st, err := tx.Prepare("INSERT OR REPLACE INTO studio_vectors (" + vecRowCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	if err != nil {

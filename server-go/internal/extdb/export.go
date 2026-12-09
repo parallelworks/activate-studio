@@ -506,6 +506,7 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 		out, err := fn(texts)
 		var done []embedPart
 		var vecs [][]byte
+		var refused []embedPart
 		if err == nil && len(out) == len(part) {
 			done, vecs = part, out
 		} else {
@@ -517,6 +518,7 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 				}
 				o, e := fn([]string{p.text})
 				if e != nil {
+					refused = append(refused, p)
 					st.Failed++
 					if st.FirstError == "" {
 						st.FirstError = e.Error()
@@ -530,10 +532,10 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 				vecs = append(vecs, o[0])
 			}
 		}
-		if len(done) == 0 {
+		if len(done) == 0 && len(refused) == 0 {
 			continue
 		}
-		if err := writeEmbedded(a.db, modelName, string(prov), done, vecs, dims); err != nil {
+		if err := writeEmbedded(a.db, modelName, string(prov), done, refused, vecs, dims); err != nil {
 			return st, err
 		}
 		st.Chunks += len(done)

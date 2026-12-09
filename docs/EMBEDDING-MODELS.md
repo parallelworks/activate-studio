@@ -89,12 +89,15 @@ every character of the text is embedded. Stepping by the passage length
 instead would leave the last 120 characters of each window unread by any
 passage, an 80-character gap in every 880.
 
-An endpoint model reads its own window: its input limit where it reports
-one, else the offline model's 800 characters, the named default
-(`embed.DefaultEndpointChars`). The meaning pass embeds a folder's gchunk
-as passages of that window, and `extdb.Embedder` cuts a 2,000-character
-BM25 chunk the same way, so a chunk longer than the window is several
-vectors and every character has one.
+An endpoint model is read through the offline model's window, 800
+characters, the named default (`embed.DefaultEndpointChars`), or the
+window the deployment sets with `--embed-chars` (the `EmbedChars` and
+`MaxChars` options). An OpenAI-compatible endpoint's model list names its
+models but no input limit, so 800 is what a model is assumed to read.
+The meaning pass embeds a folder's gchunk as passages of that window, and
+`extdb.Embedder` cuts a 2,000-character BM25 chunk the same way, so a
+chunk longer than the window is several vectors and every character has
+one.
 
 The window is the model's, not the passage's: a chunk stays 2,000
 characters for word search, and bumping it to 3,000 changes nothing else,

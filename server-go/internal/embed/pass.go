@@ -213,7 +213,7 @@ func OfflineWindow() Window { return offlineWindow }
 // embedCap characters at the default MaxTokens, proportionally fewer at a
 // smaller cut, so the step stays inside what the model actually reads.
 func WindowForTokens(maxTokens int) Window {
-	if maxTokens <= 0 || maxTokens == MaxTokens {
+	if maxTokens <= 0 || maxTokens >= MaxTokens {
 		return offlineWindow
 	}
 	cap := maxTokens * embedCap / MaxTokens
