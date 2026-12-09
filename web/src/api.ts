@@ -1327,7 +1327,7 @@ export const api = {
 }
 
 // ---- updates ----
-// Only the macOS app installs updates; a clone is told the version and the
+// The desktop apps install updates; a clone is told the version and the
 // command, and a hosted deployment has none (its routes answer 403).
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
