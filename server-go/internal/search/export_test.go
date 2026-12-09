@@ -27,60 +27,34 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
-func TestWriteCSVQuotesFieldsAndJoinsPieces(t *testing.T) {
+func TestMergeTextJoinsPiecesInOrder(t *testing.T) {
 	dir := t.TempDir()
-	pieces := []string{filepath.Join(dir, "r.csv.0"), filepath.Join(dir, "r.csv.1")}
-	os.WriteFile(pieces[0], []byte("a\t1\nsay \"hi\", then go\t-5\n"), 0o644)
-	os.WriteFile(pieces[1], []byte("plain\t2\n"), 0o644)
-	files, rows, err := writeCSV(dir, "r.csv", pieces, []string{"path", "size"})
+	pieces := []string{filepath.Join(dir, "r.tsv.0"), filepath.Join(dir, "r.tsv.1")}
+	os.WriteFile(pieces[0], []byte("a\t1\n"), 0o644)
+	os.WriteFile(pieces[1], []byte("b\t2\nsay \"hi\", then go\t-5\n"), 0o644)
+	files, err := mergeText(dir, "r.tsv", pieces)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(dir, "r.csv")
-	if !reflect.DeepEqual(files, []string{dst}) || rows != 3 {
-		t.Fatalf("%q %d", files, rows)
+	dst := filepath.Join(dir, "r.tsv")
+	if !reflect.DeepEqual(files, []string{dst}) {
+		t.Fatalf("%q", files)
 	}
 	b, err := os.ReadFile(dst)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "path,size\r\na,1\r\n\"say \"\"hi\"\", then go\",-5\r\nplain,2\r\n"; string(b) != want {
-		t.Fatalf("the CSV: %q", b)
+	// gufi_query's own lines, unchanged and in thread order.
+	if want := "a\t1\nb\t2\nsay \"hi\", then go\t-5\n"; string(b) != want {
+		t.Fatalf("the merged file: %q", b)
+	}
+	if st, err := os.Stat(dst); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("the file's mode: %v %v", st, err)
 	}
 	for _, p := range pieces {
 		if _, err := os.Stat(p); err == nil {
 			t.Fatalf("%s was left behind", p)
 		}
-	}
-}
-
-func TestCSVHeaderNamesStarColumns(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "r.csv.0")
-	// A narrow first row: the header must still name every cell of the
-	// widest row, as the page does.
-	os.WriteFile(src, []byte("a\nb\t2\t3\n"), 0o644)
-	width, anyRows := widestRow([]string{src})
-	if width != 3 || !anyRows {
-		t.Fatalf("%d %v", width, anyRows)
-	}
-	cols := gufi.RawColumns("SELECT * FROM vrpentries", width, anyRows)
-	if !reflect.DeepEqual(cols, []string{"col1", "col2", "col3"}) {
-		t.Fatalf("%q", cols)
-	}
-	files, rows, err := writeCSV(dir, "r.csv", []string{src}, cols)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rows != 2 || !reflect.DeepEqual(files, []string{filepath.Join(dir, "r.csv")}) {
-		t.Fatalf("%q %d", files, rows)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "r.csv"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := string(b), "col1,col2,col3\r\na\r\nb,2,3\r\n"; got != want {
-		t.Fatalf("the CSV: %q", got)
 	}
 }
 
@@ -486,30 +460,26 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 
 	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.tsv","format":"tsv"}`), single, "kb")
-	if err != nil || raw.Rows != n || len(raw.Files) != 4 || raw.Files[0] != filepath.Join(exports, "raw.tsv.0") || !reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
+	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw.tsv")}) || !reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
 		t.Fatalf("%+v %v", raw, err)
 	}
-	if _, err := os.Stat(filepath.Join(exports, "raw.tsv")); err == nil {
-		t.Fatal("raw SQL wrote one file as well as one a thread")
+	if b, _ := os.ReadFile(filepath.Join(exports, "raw.tsv")); int64(bytes.Count(b, []byte("\n"))) != n {
+		t.Fatalf("SQL of your own wrote %d lines, not %d", bytes.Count(b, []byte("\n")), n)
 	}
-	// Either form of a name is taken, so one name never holds two exports.
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
-		t.Fatalf("a file where SQL of your own is, without overwrite: %v", err)
+	if left := ExportFiles(filepath.Join(exports, "raw.tsv"), true); len(left) != 0 {
+		t.Fatalf("SQL of your own left files a thread: %q", left)
+	}
+	// A name a thread's file would have taken is a file name as any other.
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","format":"tsv"}`), single, "kb"); err != nil {
+		t.Fatalf("a file named raw.tsv.1: %v", err)
 	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","name":"all.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("SQL of your own where a file is, without overwrite: %v", err)
 	}
-	piece, _ := os.Stat(raw.Files[1])
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","format":"tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
-		t.Fatalf("a name a thread's file has: %v", err)
-	}
-	if after, err := os.Stat(raw.Files[1]); err != nil || after.Size() != piece.Size() || !after.ModTime().Equal(piece.ModTime()) {
-		t.Fatalf("the refused name's file changed: %v", err)
-	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"raw.tsv","format":"tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("a replacement that fails: %v", err)
 	}
-	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), true); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n {
+	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), false); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n {
 		t.Fatalf("a replacement that failed took the export it was to replace: %q", kept)
 	}
 
@@ -562,7 +532,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	for _, x := range ents {
 		names = append(names, x.Name())
 	}
-	if !reflect.DeepEqual(names, []string{".studio-staging", "all.db", "all.tsv", "dirs.db", "folder.tsv", "linked.tsv", "raw.tsv.0", "raw.tsv.1", "raw.tsv.2", "raw.tsv.3"}) {
+	if !reflect.DeepEqual(names, []string{".studio-staging", "all.db", "all.tsv", "dirs.db", "folder.tsv", "linked.tsv", "raw.tsv", "raw.tsv.1"}) {
 		t.Fatalf("the export folder holds %q", names)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
@@ -570,43 +540,38 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 }
 
-// A CSV export is gufi_query's text rows converted into one file with a
-// header, past the 2,000-row cap, and SQL of your own's files a thread become
-// one file too.
-func TestExportWritesCSV(t *testing.T) {
+// The default is TSV, gufi_query's own text: no header, one file for SQL of
+// your own too, every row past the 2,000-row cap.
+func TestExportDefaultsToTSVAndOneFile(t *testing.T) {
 	const n = gufi.MaxRows + 150
 	e, exports := exportEngine(t, n)
 	single := libraries.ViewerOf("")
 	ctx := context.Background()
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
 
-	res, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.csv"}`), single, "kb")
+	res, err := e.Export(ctx, []byte(`{`+all+`,"name":"all-default"}`), single, "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(exports, "all.csv")
-	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) || res.Rows != n || res.Format != "csv" || res.Library != "kb" ||
+	file := filepath.Join(exports, "all-default.tsv")
+	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) || res.Rows != n || res.Format != "tsv" || res.Library != "kb" ||
 		!reflect.DeepEqual(res.Columns, []string{"path", "bytes", "modified"}) {
 		t.Fatalf("%+v", res)
 	}
 	b, _ := os.ReadFile(file)
-	if !bytes.HasPrefix(b, []byte("path,bytes,modified\r\n")) {
-		t.Fatalf("the header: %q", b[:min(len(b), 40)])
+	if bytes.HasPrefix(b, []byte("path\tbytes\tmodified\n")) {
+		t.Fatalf("a header row: %q", b[:min(len(b), 40)])
 	}
-	if got := int64(bytes.Count(b, []byte("\r\n"))); got != n+1 {
-		t.Fatalf("%d lines, not %d", got, n+1)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != n {
+		t.Fatalf("%d lines, not %d", got, n)
 	}
 
-	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.csv"}`), single, "kb")
-	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw.csv")}) ||
+	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw-default"}`), single, "kb")
+	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw-default.tsv")}) ||
 		!reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
 		t.Fatalf("SQL of your own: %+v %v", raw, err)
 	}
-	rb, _ := os.ReadFile(filepath.Join(exports, "raw.csv"))
-	if !bytes.HasPrefix(rb, []byte("name,size\r\n")) || int64(bytes.Count(rb, []byte("\r\n"))) != n+1 {
-		t.Fatalf("SQL of your own as CSV: %q", rb[:min(len(rb), 40)])
-	}
-	if left := ExportFiles(filepath.Join(exports, "raw.csv"), true); len(left) != 0 {
+	if left := ExportFiles(filepath.Join(exports, "raw-default.tsv"), true); len(left) != 0 {
 		t.Fatalf("SQL of your own left files a thread: %q", left)
 	}
 }

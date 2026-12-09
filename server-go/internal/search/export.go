@@ -34,18 +34,13 @@ import (
 // library where a query stops at gufi.MaxRows.
 const ExportTimeout = 30 * time.Minute
 
-// formatCSV is an export written as CSV: gufi_query writes its text export
-// (tab-separated, one file or one a thread), and the Studio converts it, so a
-// value holding a comma or a quote stays one cell.
-const formatCSV = "csv"
-
 // ExportResult is what an export wrote.
 type ExportResult struct {
 	Library string `json:"library"`
 	Format  string `json:"format"`
-	// Path is the export's file. A text export of SQL of your own is a file a
-	// thread, Path with .0, .1 and on after it, which Files lists; a CSV export
-	// is one file, the threads' rows converted into it.
+	// Path is the export's file. A text export of SQL of your own is one file
+	// too: gufi_query writes a file a thread, and the Studio joins them into
+	// Path.
 	Path  string   `json:"path"`
 	Files []string `json:"files"`
 	// Table holds the rows of an SQLite export.
@@ -345,36 +340,26 @@ type exportOptions struct {
 
 // Export is POST /api/query/export: the query of body (as POST /api/query
 // takes it) on one library on this computer, every row it matches written
-// by gufi_query to a file in ExportDir, in body's format (csv, the default,
-// tsv or sqlite) under body's name (query-<time>.csv, .tsv or .db by
-// default). CSV is gufi_query's text export converted, so a value holding a
-// comma or a quote stays one cell. A file of that name is refused unless
-// body says overwrite.
+// by gufi_query to a file in ExportDir, in body's format (tsv, the default,
+// or sqlite) under body's name (query-<time>.tsv or .db by default). A file
+// of that name is refused unless body says overwrite.
 func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*ExportResult, error) {
 	var o exportOptions
 	if err := json.Unmarshal(body, &o); err != nil {
 		return nil, &apierr.Validation{Message: "name and format are strings, and overwrite is true or false"}
 	}
 	if o.Format == "" {
-		o.Format = formatCSV
+		o.Format = gufi.ExportText
 	}
 	switch o.Format {
-	case formatCSV, gufi.ExportText, gufi.ExportSQLite:
+	case gufi.ExportText, gufi.ExportSQLite:
 	default:
-		return nil, apierr.New(400, `format is "csv", "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
-	}
-	// gufi_query writes TSV or SQLite; CSV is its text export converted here.
-	gufiFormat := o.Format
-	if gufiFormat == formatCSV {
-		gufiFormat = gufi.ExportText
+		return nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
 	}
 	if o.Name == "" {
-		ext := ".csv"
-		switch o.Format {
-		case gufi.ExportSQLite:
+		ext := ".tsv"
+		if o.Format == gufi.ExportSQLite {
 			ext = ".db"
-		case gufi.ExportText:
-			ext = ".tsv"
 		}
 		o.Name = "query-" + time.Now().Format("20060102-150405") + ext
 	}
@@ -431,7 +416,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 			return nil, err
 		}
 	}
-	if _, err := plan.ExportArgs(gufiFormat, file); err != nil {
+	if _, err := plan.ExportArgs(o.Format, file); err != nil {
 		return nil, err
 	}
 	// Case apart, so two spellings of a name on a volume that ignores case
@@ -442,9 +427,8 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	}
 	defer exporting.Delete(lock)
 	// A remote run prints one stream, so its export is one file; locally, SQL
-	// of your own writes a file a thread. A CSV export is converted below, into
-	// one file whatever gufi_query wrote.
-	pieces := plan.Raw && gufiFormat == gufi.ExportText && !remote
+	// of your own writes a file a thread, joined below into one.
+	pieces := plan.Raw && o.Format == gufi.ExportText && !remote
 	// A name is taken when either form is there: the file itself, or the files
 	// a thread of SQL of your own. This look and the links publish makes are
 	// not one step: an export of the name started in between could take it,
@@ -485,7 +469,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 			}
 		}
 	} else {
-		run, err = e.exportRun(ctx, plan, gufiFormat, filepath.Join(staging, o.Name), scope)
+		run, err = e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
 	}
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
 	if err == nil && len(written) == 0 {
@@ -495,32 +479,19 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		// The remote rows were written here whole by os.WriteFile above; a host
 		// killed mid-line leaves rows to keep, its exit the warning. The
 		// newline heuristic is for gufi_query's own unchecked local writes.
-		err = cutShort(staging, written, gufiFormat)
+		err = cutShort(staging, written, o.Format)
 	}
-	if err == nil && o.Format == formatCSV {
-		// SQL of your own that selects * has no column names to tell before
-		// gufi_query runs; name them col1..colN after the widest row, as the
-		// page names them.
-		if plan.Raw && len(res.Columns) == 0 {
-			width, anyRows := widestRow(written)
-			res.Columns = gufi.RawColumns(plan.Stages.E, width, anyRows)
-		}
-		var rows int64
-		written, rows, err = writeCSV(staging, o.Name, written, res.Columns)
+	if err == nil && pieces {
+		// One Export is one file: SQL of your own wrote a file a thread, and
+		// they are joined here in thread order, as gufi_query would print them
+		// one stream.
+		written, err = mergeText(staging, o.Name, written)
 		if err == nil {
-			res.Rows = rows
 			pieces = false
-			for _, f := range written {
-				st, serr := os.Stat(f)
-				if serr != nil {
-					err = serr
-					break
-				}
-				res.Bytes += st.Size()
-			}
 		}
-	} else if err == nil {
-		err = res.count(written, gufiFormat)
+	}
+	if err == nil {
+		err = res.count(written, o.Format)
 	}
 	if err == nil && plan.Raw && res.Rows == 0 {
 		err = gufi.RawError(string(run.Stdout), run.Stderr)
@@ -620,61 +591,15 @@ func orExit(r gufi.Result) string {
 	return why
 }
 
-// csvFields is one CSV line (RFC 4180): each field quoted only when it holds
-// a comma, a quote or a line break, and a quote doubled inside quotes.
-func csvFields(fields []string) string {
-	out := make([]string, len(fields))
-	for i, f := range fields {
-		if strings.ContainsAny(f, ",\"\r\n") {
-			out[i] = `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
-		} else {
-			out[i] = f
-		}
-	}
-	return strings.Join(out, ",") + "\r\n"
-}
-
-// widestRow is the most cells any row srcs hold has, and whether they hold
-// a row: SQL of your own that selects * names its columns col1..colN after
-// the widest row, as the page names them.
-func widestRow(srcs []string) (int, bool) {
-	width, any := 0, false
-	for _, src := range srcs {
-		f, err := os.Open(src)
-		if err != nil {
-			continue
-		}
-		r := bufio.NewReaderSize(f, 1<<20)
-		for {
-			line, rerr := r.ReadString('\n')
-			if len(line) > 0 {
-				line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-				if n := len(strings.Split(line, "\t")); n > width {
-					width = n
-				}
-				any = true
-			}
-			if rerr != nil {
-				break
-			}
-		}
-		f.Close()
-	}
-	return width, any
-}
-
-// writeCSV reads the text files srcs (gufi_query's tab-separated rows: one
-// file, or a file a thread for SQL of your own) and writes them as one CSV
-// file named name in dir, with columns as its header when it knows them. It
-// returns that file and the rows written, and removes the files it read.
-// gufi_query prints its cells unescaped, so a value holding a tab or a line
-// break was already split by it, as it is for a TSV export; a comma or a
-// quote is kept whole here.
-func writeCSV(dir, name string, srcs []string, columns []string) ([]string, int64, error) {
+// mergeText joins the text files srcs (gufi_query's rows: one file a thread
+// for SQL of your own) into one file named name in dir, in order, and
+// removes the files it read. The rows are gufi_query's own tab-separated
+// lines, so nothing is rewritten but the file they sit in.
+func mergeText(dir, name string, srcs []string) ([]string, error) {
 	dst := filepath.Join(dir, name)
-	tmp, err := os.CreateTemp(dir, ".csv-")
+	tmp, err := os.CreateTemp(dir, ".merge-")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	tmpName := tmp.Name()
 	done := false
@@ -684,51 +609,30 @@ func writeCSV(dir, name string, srcs []string, columns []string) ([]string, int6
 			os.Remove(tmpName)
 		}
 	}()
-	// The text files gufi_query writes are 0644; the CSV it becomes is too.
+	// The text files gufi_query writes are 0644; the one it becomes is too.
 	if err := tmp.Chmod(0o644); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	w := bufio.NewWriter(tmp)
-	if len(columns) > 0 {
-		if _, err := w.WriteString(csvFields(columns)); err != nil {
-			return nil, 0, err
-		}
-	}
-	var rows int64
+	w := bufio.NewWriterSize(tmp, 1<<20)
 	for _, src := range srcs {
 		f, err := os.Open(src)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
-		r := bufio.NewReaderSize(f, 1<<20)
-		for {
-			line, rerr := r.ReadString('\n')
-			if len(line) > 0 {
-				line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-				if _, err := w.WriteString(csvFields(strings.Split(line, "\t"))); err != nil {
-					f.Close()
-					return nil, 0, err
-				}
-				rows++
-			}
-			if rerr == io.EOF {
-				break
-			}
-			if rerr != nil {
-				f.Close()
-				return nil, 0, rerr
-			}
+		if _, err := io.Copy(w, bufio.NewReaderSize(f, 1<<20)); err != nil {
+			f.Close()
+			return nil, err
 		}
 		f.Close()
 	}
 	if err := w.Flush(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	done = true
 	for _, src := range srcs {
@@ -736,7 +640,7 @@ func writeCSV(dir, name string, srcs []string, columns []string) ([]string, int6
 			os.Remove(src)
 		}
 	}
-	return []string{dst}, rows, nil
+	return []string{dst}, nil
 }
 
 // count sets the export's size and its rows: the table's count, or a text

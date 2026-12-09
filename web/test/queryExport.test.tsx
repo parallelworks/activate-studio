@@ -11,11 +11,11 @@ const LIBRARY = {
   access: { where: 'here', readAs: 'studio', write: true, index: 'built' },
 }
 const EXPORTED = {
-  library: 'kb', format: 'csv', path: '/data/exports/query-20261207-1200.csv', files: ['/data/exports/query-20261207-1200.csv'],
+  library: 'kb', format: 'tsv', path: '/data/exports/query-20261207-1200.tsv', files: ['/data/exports/query-20261207-1200.tsv'],
   rows: 2500, bytes: 4096, elapsedMs: 12,
   folderWarning: '/data/exports is writable by other accounts, so one could rename the staging folder away during an export',
   warning: 'gufi_query exit 0',
-  download: ['/api/query/exports/query-20261207-1200.csv'],
+  download: ['/api/query/exports/query-20261207-1200.tsv'],
 }
 
 let exports: any[] = []
@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('exporting every row from the Query page', () => {
-  it('has one Export control, which writes the query shown as CSV and shows the path, downloads and warnings', async () => {
+  it('has one Export control, which writes the query shown as TSV and shows the path, downloads and warnings', async () => {
     render(<QueryView onOpen={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
     await screen.findByText('reports/q1.pdf')
@@ -49,13 +49,13 @@ describe('exporting every row from the Query page', () => {
     expect(button).toBeEnabled()
     fireEvent.click(button)
     await waitFor(() => expect(exports).toHaveLength(1))
-    expect(exports[0].format).toBe('csv')
+    expect(exports[0].format).toBe('tsv')
     expect(exports[0].builder).toMatchObject({ source: 'files' })
     expect(exports[0].library).toBeUndefined()
     expect(await screen.findByText(/Wrote 2,500 rows to/)).toBeInTheDocument()
-    expect(screen.getByText('/data/exports/query-20261207-1200.csv')).toBeInTheDocument()
-    const link = screen.getByRole('link', { name: 'query-20261207-1200.csv' })
-    expect(link).toHaveAttribute('href', '/api/query/exports/query-20261207-1200.csv')
+    expect(screen.getByText('/data/exports/query-20261207-1200.tsv')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'query-20261207-1200.tsv' })
+    expect(link).toHaveAttribute('href', '/api/query/exports/query-20261207-1200.tsv')
     expect(screen.getByText(/writable by other accounts/)).toBeInTheDocument()
     expect(screen.getByText('gufi_query exit 0')).toBeInTheDocument()
   })
@@ -74,17 +74,17 @@ describe('exporting every row from the Query page', () => {
     await screen.findByText('reports/q1.pdf')
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitFor(() => expect(exports).toHaveLength(1))
-    expect(exports[0].format).toBe('csv')
+    expect(exports[0].format).toBe('tsv')
   })
 
-  it('exports SQL of your own as CSV as well', async () => {
+  it('exports SQL of your own as TSV as well', async () => {
     render(<QueryView onOpen={() => {}} />)
     fireEvent.click(screen.getByRole('tab', { name: 'SQL' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
     await screen.findByText('reports/q1.pdf')
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitFor(() => expect(exports).toHaveLength(1))
-    expect(exports[0].format).toBe('csv')
+    expect(exports[0].format).toBe('tsv')
     expect(exports[0].sql).toContain('SELECT')
   })
 

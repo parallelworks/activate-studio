@@ -41,7 +41,7 @@ interface QueryResult {
  *  computer, the rows in it, and any warning. */
 interface ExportedResult {
   library: string
-  format: 'csv' | 'tsv' | 'sqlite'
+  format: 'tsv' | 'sqlite'
   path: string
   files: string[]
   table?: string
@@ -221,7 +221,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         body: JSON.stringify({
           ...(resultPayload ?? currentPayload()),
           ...scopeBody(exportScope, countRef.current),
-          format: 'csv',
+          format: 'tsv',
         }),
       })
       const data = await res.json()
@@ -235,7 +235,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   }
 
   // The one Export control: every row where this person may write an export
-  // for one library, else the rows on screen, as CSV either way.
+  // for one library, else the rows on screen as CSV.
   const exportRows = (r: QueryResult) => {
     if (!exportAdminOnly && exportLibrary) void exportAll()
     else saveText(exportName('query'), toCsv(r.columns, r.rows))
@@ -307,7 +307,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     ? "Only the Studio's administrators export every row: this saves the rows shown as CSV."
     : !exportLibrary
       ? 'Choose one library to export every row: this saves the rows shown as CSV.'
-      : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, as CSV, written on the Studio's computer`
+      : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, as TSV, written on the Studio's computer`
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
