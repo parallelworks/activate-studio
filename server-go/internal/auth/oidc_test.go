@@ -799,7 +799,7 @@ func TestMissionBearerGoesOnToMCP(t *testing.T) {
 // An outside harness's model calls come with the Studio's own key and no
 // sign-in: the front lets them on to the relay, and nothing near it.
 func TestAHarnessRelayGoesPastTheFront(t *testing.T) {
-	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil, nil)
+	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil)
 	key := map[string]string{"Authorization": "Bearer k"}
 	for _, c := range []struct {
 		method, path string
