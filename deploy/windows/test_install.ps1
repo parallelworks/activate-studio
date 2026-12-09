@@ -789,6 +789,11 @@ if (Wait-Ready $h1) {
   Check "a Query across both libraries runs ($q)" { $qj -and $qj.rows -gt 0 -and -not $qj.failed -and @($qj.libraries).Count -ge 2 }
   $upd = Ask $h1 "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason,command:d.command}))"
   Note "Settings, Updates: $upd"
+  Check "Settings, Updates offers the app's own updates, not a clone's git pull ($upd)" { $upd -match '"mode":"app"' }
+  Show-View $h1 'light' 'settings'
+  [void](Page $h1 "document.getElementById('settings-updates').scrollIntoView({block:'start'})")
+  Start-Sleep -Milliseconds 800
+  Shot $hw 'settings-updates'
 
   # View, Zoom In twice: WebView2's own zoom, so the page lays out at 125%.
   $z = Zoom $h1
