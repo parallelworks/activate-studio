@@ -374,7 +374,7 @@ func TestCloneAndHosted(t *testing.T) {
 		t.Fatalf("a clone refuses to install: %d", code)
 	}
 	fx.env["PW_PLATFORM_HOST"] = "platform.example.com"
-	if code, body := call(fx, "GET", "/api/updates", nil); code != 403 || !strings.Contains(body, "updated by its deployment") {
+	if code, body := call(fx, "GET", "/api/updates", nil); code != 200 || !strings.Contains(body, `"mode":"hosted"`) || !strings.Contains(body, "runs from its source folder") {
 		t.Fatalf("hosted: %d %s", code, body)
 	}
 	if code, _ := call(fx, "GET", "/api/changelog", nil); code != 200 {

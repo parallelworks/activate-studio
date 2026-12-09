@@ -858,8 +858,10 @@ jobs:
           PAYLOAD_ENV
             # studio-serve.sh (below) starts the server again when it asks.
             echo "export STUDIO_RESTARTABLE=1" >> ${SCRIPT}
-            # A payload from a GitHub release updates itself from Settings,
-            # Updates, for the person who launched this workflow (docs/DEPLOY.md).
+            # It updates itself from Settings, Updates, for this Studio's
+            # administrators and the person who launched this workflow
+            # (docs/DEPLOY.md). A release from before STUDIO_RUN_LOOP needs
+            # STUDIO_HOSTED_UPDATES.
             if [ "${{ inputs.app_settings.source }}" = "github" ]; then
               echo "export STUDIO_HOSTED_UPDATES=1" >> ${SCRIPT}
               printf 'export STUDIO_UPDATE_OWNERS=%q\n' "${PW_USER:-}" >> ${SCRIPT}
@@ -1102,6 +1104,8 @@ jobs:
           # kept as .payload.previous, is put back, as the Linux app does.
           cat > studio-serve.sh << 'SERVE'
           cd "$(dirname "$0")"
+          # Tells the server this loop starts it again on a new payload.
+          export STUDIO_RUN_LOOP=$$
           # Where the server keeps its update marks (no STUDIO_DATA_DIR here).
           UPD="${INDEX_BASE}/updates"
           pid= stopping=0 fails= backoff=2
