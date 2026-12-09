@@ -397,8 +397,12 @@ type Conversation struct {
 	// PWCode is the pw code session this conversation runs in, when its
 	// replies come from pw code.
 	PWCode *PWCodeLink `json:"pwcode,omitempty"`
-	// Engine is what answers the conversation ("pwcode" or "studio"): the
-	// engine that answered it last, or the one the person switched it to.
+	// Harness is the session an outside harness (internal/harness) has for
+	// this conversation, when one has answered it.
+	Harness *HarnessLink `json:"harness,omitempty"`
+	// Engine is what answers the conversation ("pwcode", "studio", or an
+	// outside harness's id): the engine that answered it last, or the one
+	// the person switched it to.
 	// "" for a conversation stored before it was kept.
 	Engine string `json:"engine,omitempty"`
 	// SessionName is its pw code session's name as this chat knows it, so
@@ -419,6 +423,30 @@ type SessionName struct {
 	Rename  string `json:"rename,omitempty"`
 	Given   bool   `json:"given,omitempty"`
 	Was     string `json:"was,omitempty"`
+}
+
+// HarnessLink is the session an outside harness has for a conversation.
+type HarnessLink struct {
+	// ID is the harness, Session its session and Agent the way the person
+	// chose for it to work ("" for its first).
+	ID      string `json:"id"`
+	Session string `json:"session,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	// Folder is where it works; Path is that folder in the main library,
+	// "" for one outside it.
+	Folder string `json:"folder,omitempty"`
+	Path   string `json:"path,omitempty"`
+	// LastMessage is the id of the last reply it gave here, so a later turn
+	// tells it what came after.
+	LastMessage string `json:"lastMessage,omitempty"`
+	// Library and LabelScope are the conversation's scope as of its latest
+	// message, which its Studio tool calls run in; Tools is the kinds of
+	// tools the person left on (nil for all); ScopeNote is what it was last
+	// told of the scope.
+	Library    []string  `json:"library,omitempty"`
+	LabelScope []string  `json:"labelScope,omitempty"`
+	Tools      *[]string `json:"tools,omitempty"`
+	ScopeNote  string    `json:"scopeNote,omitempty"`
 }
 
 // PWCodeLink is a conversation's pw code session: the site whose daemon
@@ -504,7 +532,7 @@ type PWCodeOwed struct {
 
 type conversationFields Conversation
 
-var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages", "pwcode", "engine", "sessionName")
+var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
 
 // MarshalJSON writes the fields in their declared order over the stored object.
 func (c Conversation) MarshalJSON() ([]byte, error) {
@@ -529,7 +557,7 @@ func (c *Conversation) UnmarshalJSON(b []byte) error {
 // replies), or "pwcode" for a chat that continues a session; "" for a chat
 // nothing has answered yet, which a new chat's default answers.
 func (c *Conversation) AnsweredBy() string {
-	if c.Engine == "pwcode" || c.Engine == "studio" {
+	if c.Engine != "" {
 		return c.Engine
 	}
 	for i := len(c.Messages) - 1; i >= 0; i-- {
@@ -562,6 +590,10 @@ func (c *Conversation) Clone() *Conversation {
 	if c.PWCode != nil {
 		l := *c.PWCode
 		d.PWCode = &l
+	}
+	if c.Harness != nil {
+		l := *c.Harness
+		d.Harness = &l
 	}
 	if c.SessionName != nil {
 		n := *c.SessionName

@@ -1588,6 +1588,26 @@ def delete_behind_proxy():
     call("olivia", "POST", "/api/index/sweep", {})
 
 
+@scenario("updates", "Settings, Updates on a Studio people share: its administrators see the version running and why it cannot be updated from here, everyone else who may, and only administrators check or install", fast=True)
+def updates():
+    st, j, b = call("olivia", "GET", "/api/updates")
+    j = j if isinstance(j, dict) else {}
+    check("olivia (administrator): the version and, in one line, why it does not install here",
+          st == 200 and j.get("mode") == "hosted" and j.get("current", {}).get("version") and not j.get("adminsOnly") and "container image" in str(j.get("reason")),
+          f"{st} {b[:300]}")
+    st, _, b = call("olivia", "POST", "/api/updates/install", {})
+    check("olivia: an install is refused with that line", st == 409 and "container image" in b, f"{st} {b[:200]}")
+    for u in ("ada", "bob"):
+        st, j, b = call(u, "GET", "/api/updates")
+        j = j if isinstance(j, dict) else {}
+        check(f"{u}: the version, and that olivia and the other administrators install",
+              st == 200 and j.get("adminsOnly") is True and j.get("current", {}).get("version") and "olivia" in str(j.get("reason")) and f"signed in as {u}." in str(j.get("reason")),
+              f"{st} {b[:300]}")
+        for what in ("check", "install", "rollback"):
+            st, _, b = call(u, "POST", f"/api/updates/{what}", {})
+            check(f"{u}: {what} is refused", st == 403 and "administrators install updates" in b, f"{st} {b[:200]}")
+
+
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
 def together():
     tls("normal")

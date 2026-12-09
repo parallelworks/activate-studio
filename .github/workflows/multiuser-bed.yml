@@ -19,6 +19,7 @@ on:
       - server-go/internal/mainlib/**
       - server-go/internal/kb/**
       - server-go/internal/userlibs/**
+      - server-go/internal/updates/**
       - server-go/internal/extdb/**
       - server-go/internal/remotepass/**
       - server-go/cmd/studio-remote/**

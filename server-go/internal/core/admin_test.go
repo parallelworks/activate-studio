@@ -56,6 +56,8 @@ var deploymentChanges = map[string]any{
 	"extdbPreview":         true,
 	"voicePreview":         true,
 	"voiceService":         "http://127.0.0.1:8771",
+	"ursaPreview":          true,
+	"ursaDashboard":        "/opt/ursa/bin/ursa-dashboard",
 	"appName":              "Lab",
 	"kbMission":            "Our lab.",
 	"claudeCodeAccounts":   "on",
@@ -317,6 +319,31 @@ func TestVoiceIsOfferedToEveryoneWhoChats(t *testing.T) {
 	jwks := map[string]string{"VOICE_PREVIEW": "1", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}
 	if voiceOn(t, newEnv(t, jwks).do("GET", "/api/config", nil).body) {
 		t.Error("offered to someone not signed in")
+	}
+}
+
+// URSA is off until it is switched on, and its setting names no program but
+// its own.
+func TestUrsaPreviewSaved(t *testing.T) {
+	e := newEnv(t, nil)
+	effective := func() map[string]any {
+		return e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	}
+	if eff := effective(); eff["ursaPreview"] == true {
+		t.Fatal("on before anyone switched it on")
+	}
+	for _, bad := range []string{"/bin/sh", "ursa-dashboard --host 0.0.0.0", "ftp://ursa.example"} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaDashboard": bad}); r.status != 400 {
+			t.Errorf("%q: %d %s", bad, r.status, r.raw)
+		}
+	}
+	for _, good := range []string{"~/ursa/venv/bin/ursa-dashboard", "http://127.0.0.1:8765", ""} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaPreview": true, "ursaDashboard": " " + good}); r.status != 200 {
+			t.Fatalf("%q: %d %s", good, r.status, r.raw)
+		}
+		if eff := effective(); eff["ursaPreview"] != true || eff["ursaDashboard"] != good {
+			t.Errorf("after a save of %q: %v %v", good, eff["ursaPreview"], eff["ursaDashboard"])
+		}
 	}
 }
 

@@ -227,6 +227,11 @@ func TestDeployFormReachesTheLoginNodeServer(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, env[k], want)
 		}
 	}
+	// The run loop, whose process id tells the server that it is started
+	// again after an update.
+	if env["STUDIO_RUN_LOOP"] != strconv.Itoa(pid) {
+		t.Errorf("STUDIO_RUN_LOOP = %q, run loop %d", env["STUDIO_RUN_LOOP"], pid)
+	}
 	// The resource's provider, for the note on an index under home on a
 	// cloud cluster.
 	if env["STUDIO_CLUSTER_PROVIDER"] != "aws" {
