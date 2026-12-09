@@ -518,7 +518,7 @@ function ShotScreen([IntPtr]$Window, [string]$ShotName) {
 }
 # A program started directly rather than through the shell: no "open this
 # file?" dialog for a marked file, and no wait on a shell call.
-function Start-Program([string]$File, [string]$Arguments = '') {
+function Invoke-Program([string]$File, [string]$Arguments = '') {
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = $File
   $psi.Arguments = $Arguments
@@ -608,7 +608,7 @@ if ($Zip) {
   # The wizard a person first sees: launched, captured, then ended without
   # installing anything, so the silent run below starts from nothing.
   Note 'the installer wizard: starting it'
-  $wiz = Start-Program $SetupCopy
+  $wiz = Invoke-Program $SetupCopy
   Note "the installer wizard: started (pid $($wiz.Id))"
   $script:wizWindow = [IntPtr]::Zero
   [void](Wait-Until 60 {
@@ -636,7 +636,7 @@ if ($Zip) {
   # Silently, as Settings, Apps or a script runs it: no questions.
   $setupLog = Join-Path $Out 'setup.log'
   Note 'the setup exe: installing silently'
-  $sp = Start-Program $SetupCopy "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$setupLog`""
+  $sp = Invoke-Program $SetupCopy "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$setupLog`""
   $done = $sp.WaitForExit(600000)
   if (-not $done) { Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue }
   Check 'the setup exe installed silently (exit status 0)' { $done -and $sp.ExitCode -eq 0 }
@@ -743,7 +743,7 @@ if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
   Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
 } else {
-  $again = Start-Program $SetupCopy '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+  $again = Invoke-Program $SetupCopy '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
   $done = $again.WaitForExit(600000)
   if (-not $done) { Stop-Process -Id $again.Id -Force -ErrorAction SilentlyContinue }
   Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
