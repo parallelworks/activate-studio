@@ -4055,6 +4055,7 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 /* Menus opened from the terminal carry the terminal's dark surface; they are
    portaled to the page, so the tokens are set on the popup itself. */
 .terminal-menu-popup {
+  --theme-app-bg: #1c1f26;
   --theme-panel-bg: #1c1f26;
   --theme-panel-hover: #24262c;
   --theme-hover: #2b2e35;
@@ -4064,6 +4065,8 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
   --pw-panel: #1c1f26;
   --pw-border: #2b2e35;
   --pw-muted: #a6a6a2;
+  background: var(--theme-panel-bg);
+  color: var(--theme-app);
   min-width: 240px;
 }
 .terminal-menu-icon { width: 18px; height: 18px; object-fit: contain; }
