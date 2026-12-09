@@ -49,6 +49,10 @@ interface Tab {
 export function TerminalPanel() {
   const [open, setOpen] = useState(false)
   const [tabs, setTabs] = useState<Tab[]>([])
+  // The tabs as they are now, for the code that runs after an await: a tab
+  // closed while a target check is in flight must not take the new pane.
+  const tabsRef = useRef<Tab[]>(tabs)
+  tabsRef.current = tabs
   const [active, setActive] = useState<number | null>(null)
   const [maximized, setMaximized] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -110,7 +114,7 @@ export function TerminalPanel() {
     const id = ++nextPane.current
     lastPick.current = pick
     const pane: Pane = { id, pick, link, state: 'connecting', reason: null, exited: false }
-    if (tabAt !== null && tabs.some(t => t.id === tabAt)) {
+    if (tabAt !== null && tabsRef.current.some(t => t.id === tabAt)) {
       setTabs(ts => ts.map(t => (t.id === tabAt ? { ...t, panes: [...t.panes, pane], activePane: id } : t)))
       setActive(tabAt)
       watch(link, id)
@@ -348,7 +352,13 @@ export function TerminalPanel() {
       />
       <div
         className="terminal-panel-head"
-        onDoubleClick={e => { if (e.target === e.currentTarget) toggleMaximize() }}
+        onDoubleClick={e => {
+          // Anywhere on the header but its controls and tabs: ACTIVATE's
+          // header toggles on a double-click the same way.
+          const el = e.target as HTMLElement
+          if (el.closest('button, [role="tab"], [role="menu"], a, input, [data-no-maximize]')) return
+          toggleMaximize()
+        }}
       >
         <div className="terminal-panel-title">
           <TerminalIcon />

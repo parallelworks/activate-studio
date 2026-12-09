@@ -3,10 +3,11 @@
 The terminal is a panel pulled up from the bottom of any page, not a page of
 its own. The terminal icon at the top of the navigation, beside the Studio's
 mark, or Ctrl and the backquote key toggles it; it stays open as the person
-moves between pages, its top edge drags to resize, and a tab holds each
-shell. Closing the panel ends the
-shells, after a word if one is still running; a tab's **×** ends just that
-shell.
+moves between pages, its top edge drags to resize, and a tab holds the
+shells of one place. Split puts a second shell beside the first in the tab;
+**…**, unsplit, moves it into a tab of its own. Closing the panel ends every
+shell, after a word if one is still running; a tab's **×** ends the shells of
+that tab.
 
 It has three targets:
 

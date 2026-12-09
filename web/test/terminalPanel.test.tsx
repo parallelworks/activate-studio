@@ -38,7 +38,7 @@ describe('TerminalPanel', () => {
     mocks.checkTerminal.mockClear()
     mocks.openTerminal.mockClear()
     share({ authEnabled: false })
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
@@ -69,5 +69,27 @@ describe('TerminalPanel', () => {
     await act(async () => { mocks.answer(null) })
     expect(mocks.openTerminal).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('Terminal')).toBeNull()
+  })
+
+  // A split asked for in a tab that is closed while the target check runs
+  // must still leave a shell on screen: the pane would otherwise be dropped
+  // while its link stayed open.
+  it('opens the split shell in a new tab when its tab is closed meanwhile', async () => {
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    // The panel opens a shell of its own when it can; answer that check.
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(document.querySelectorAll('.terminal-tab').length).toBe(1))
+
+    const checksBefore = mocks.checkTerminal.mock.calls.length
+    act(() => { screen.getByLabelText('Split terminal').click() })
+    await waitFor(() => expect(mocks.checkTerminal.mock.calls.length).toBe(checksBefore + 1))
+    act(() => { (document.querySelector('.terminal-tab-close') as HTMLButtonElement).click() })
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(0)
+
+    await act(async () => { mocks.answer(null) })
+    // The shell is on screen, in a tab of its own: not dropped with the tab.
+    await waitFor(() => expect(document.querySelectorAll('.terminal-tab').length).toBe(1))
   })
 })
