@@ -127,8 +127,11 @@ if (Test-Path -LiteralPath $vcDir) {
     Copy-Item -LiteralPath $f.FullName -Destination (Join-Path (Join-Path $Dest 'app\bin') $f.Name) -Force
   }
 }
-$noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') |
-  Where-Object { -not (Test-Path (Join-Path $sys $_)) -and -not (Test-Path (Join-Path $Dest $_)) }
+# VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+# ARM64 ones import it from VCRUNTIME140.dll.
+$needVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
+if ($runtimeArch -eq 'x64') { $needVC += 'vcruntime140_1.dll' }
+$noVC = @($needVC | Where-Object { -not (Test-Path (Join-Path $sys $_)) -and -not (Test-Path (Join-Path $Dest $_)) })
 if ($noVC) {
   $vcRedist = if ($runtimeArch -eq 'arm64') { 'vc_redist.arm64.exe' } else { 'vc_redist.x64.exe' }
   Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this copy does not carry and this computer lacks ($($noVC -join ', ')). " +

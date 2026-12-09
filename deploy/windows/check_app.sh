@@ -40,7 +40,11 @@ esac
 # A computer without Microsoft's Visual C++ runtime loads the embedder's
 # ONNX Runtime only with these beside it.
 if [ -d "$APP/vcdlls" ]; then
-  for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
+  # VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+  # ARM64 programs import it from VCRUNTIME140.dll.
+  VCDLLS=(msvcp140.dll msvcp140_1.dll vcruntime140.dll)
+  if [ "$PLATFORM" = windows-x64 ]; then VCDLLS+=(vcruntime140_1.dll); fi
+  for f in "${VCDLLS[@]}"; do
     [ -f "$APP/vcdlls/$f" ] || bad "missing vcdlls/$f"
     [ -f "$APP/app/bin/$f" ] || bad "missing app/bin/$f, where the server loads it"
   done

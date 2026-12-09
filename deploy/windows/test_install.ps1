@@ -223,7 +223,10 @@ $os = Get-CimInstance Win32_OperatingSystem
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 Say "Windows: $($os.Caption) $($cv.DisplayVersion) (build $($cv.CurrentBuild).$($cv.UBR)), WebView2 $(WebView2Version), PowerShell $($PSVersionTable.PSVersion), screen $($screen.Width)x$($screen.Height)"
-$VCDlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+# VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+# ARM64 programs import it from VCRUNTIME140.dll.
+$VCDlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
+if ($Platform -eq 'windows-x64') { $VCDlls += 'vcruntime140_1.dll' }
 $NoVC = @($VCDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $_)) })
 
 # The test's own folder: the download, the documents, a second library.
@@ -902,7 +905,7 @@ Save-Evidence $h2
 # --- the Visual C++ runtime -------------------------------------------------------
 Section 'The Visual C++ runtime check (search by meaning loads ONNX Runtime, which needs it)'
 $declined = Join-Path $Data 'run\vcruntime-declined'
-if ($NoVC.Count -eq 0) { Note 'System32 has msvcp140, msvcp140_1, vcruntime140 and vcruntime140_1' } else { Note "System32 lacks $($NoVC -join ', ')" }
+if ($NoVC.Count -eq 0) { Note "System32 has $($VCDlls -join ', ')" } else { Note "System32 lacks $($NoVC -join ', ')" }
 $v1 = Open-Studio 'vc1' -More @{ STUDIO_SHELL_TEST_VCRUNTIME = 'default' }
 if (Wait-Ready $v1) {
   $dlg = Wait-Dialog $v1.Process 8
@@ -1076,9 +1079,8 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $m2 = $null
       try { $m2 = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $m2 = $null }
       Check "the app's folder is the new version on disk ($($m2.version))" { $m2 -and $m2.version -eq $Next }
-      $vcAfter = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll' |
-        Where-Object { Test-Path -LiteralPath (Join-Path $Dest "app\bin\$_") })
-      Check "the updated app carries the Visual C++ runtime beside the server ($($vcAfter.Count) of 4)" { $vcAfter.Count -eq 4 }
+      $vcAfter = @($VCDlls | Where-Object { Test-Path -LiteralPath (Join-Path $Dest "app\bin\$_") })
+      Check "the updated app carries the Visual C++ runtime beside the server ($($vcAfter.Count) of $($VCDlls.Count))" { $vcAfter.Count -eq $VCDlls.Count }
       # The embedder in the updated copy loads its own runtime, not a
       # System32 copy or the one the swap moved aside.
       $hits2 = ''

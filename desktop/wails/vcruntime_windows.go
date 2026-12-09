@@ -23,8 +23,18 @@ import (
 )
 
 // vcRuntimeDLLs: the Visual C++ runtime DLLs onnxruntime.dll 1.31.0 imports,
-// as deploy/windows/check_app.sh lists them for a build.
-var vcRuntimeDLLs = []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+// as deploy/windows/check_app.sh lists them for a build. The ARM64 programs
+// import the exception-handling runtime from vcruntime140.dll, not from
+// vcruntime140_1.dll, which is the x64 programs' (and which Visual Studio's
+// arm64 folder holds in its x64 build, so the app does not carry it).
+var vcRuntimeDLLs = vcRuntimeDLLsFor(runtime.GOARCH)
+
+func vcRuntimeDLLsFor(goarch string) []string {
+	if goarch == "arm64" {
+		return []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll"}
+	}
+	return []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+}
 
 // vcRuntimeURL: Microsoft's installer for this computer's architecture, as
 // deploy/windows/install.ps1 picks it.

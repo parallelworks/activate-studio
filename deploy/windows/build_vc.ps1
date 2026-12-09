@@ -16,7 +16,6 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $Out) { $Out = Join-Path $PSScriptRoot 'out\vc' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
-$VCDlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw "no vswhere at $vswhere; install Visual Studio's C++ build tools" }
@@ -47,9 +46,31 @@ if (-not $dir) {
 }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
+# The machine a program is for, from its PE header: Visual Studio 2026's
+# arm64 folder holds an x64 vcruntime140_1.dll, which no ARM64 program loads
+# (the ARM64 CRT's programs import VCRUNTIME140.dll alone).
+function Get-Machine([string]$Path) {
+  $b = [IO.File]::ReadAllBytes($Path)
+  if ($b.Length -lt 0x40 -or $b[0] -ne 0x4d -or $b[1] -ne 0x5a) { return 0 }
+  $off = [BitConverter]::ToInt32($b, 0x3c)
+  if ($off + 6 -gt $b.Length) { return 0 }
+  return [BitConverter]::ToUInt16($b, $off + 4)
+}
+$want = switch ($Arch) { 'amd64' { 0x8664 } 'arm64' { 0xAA64 } }
 $copied = @(Get-ChildItem -LiteralPath $dir.FullName -Filter '*.dll' -File)
-foreach ($f in $copied) { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out $f.Name) -Force }
-foreach ($n in $VCDlls) {
+foreach ($f in $copied) {
+  $machine = Get-Machine $f.FullName
+  if ($machine -ne $want) {
+    Write-Output ("dropped {0}: machine {1:x4}, not $dirName" -f $f.Name, $machine)
+    continue
+  }
+  Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out $f.Name) -Force
+}
+# VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+# ARM64 ones import it from VCRUNTIME140.dll.
+$need = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
+if ($Arch -eq 'amd64') { $need += 'vcruntime140_1.dll' }
+foreach ($n in $need) {
   if (-not (Test-Path -LiteralPath (Join-Path $Out $n))) { throw "the $dirName runtime has no $n in $($dir.FullName)" }
 }
 foreach ($f in @(Get-ChildItem -LiteralPath $Out -Filter '*.dll' -File | Sort-Object Name)) {

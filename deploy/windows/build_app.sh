@@ -218,7 +218,11 @@ if [ -z "$VC_DIR" ] && [ -z "${VC_ZIP:-}" ] && [ -d "$HERE/out/vc" ]; then VC_DI
 if [ -n "$VC_DIR" ] || [ -n "${VC_ZIP:-}" ]; then
   echo "The Visual C++ runtime${VC_DIR:+ from $VC_DIR}${VC_ZIP:+ from $VC_ZIP}..."
   unpack_into "$APP/vcdlls" "$VC_DIR" "${VC_ZIP:-}" vc
-  for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
+  # VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+  # ARM64 programs import it from VCRUNTIME140.dll.
+  need="msvcp140.dll msvcp140_1.dll vcruntime140.dll"
+  if [ "$ARCH" = amd64 ]; then need="$need vcruntime140_1.dll"; fi
+  for f in $need; do
     [ -f "$APP/vcdlls/$f" ] || die "the Visual C++ runtime has no $f"
   done
   # Beside the programs that load them, so the zip is whole on its own: the
