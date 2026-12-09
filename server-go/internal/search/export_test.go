@@ -54,6 +54,31 @@ func TestWriteCSVQuotesFieldsAndJoinsPieces(t *testing.T) {
 	}
 }
 
+func TestCSVHeaderNamesStarColumns(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "r.csv.0")
+	os.WriteFile(src, []byte("a\t1\nb\t2\n"), 0o644)
+	width, anyRows := firstRowWidth([]string{src})
+	if width != 2 || !anyRows {
+		t.Fatalf("%d %v", width, anyRows)
+	}
+	cols := gufi.RawColumns("SELECT * FROM vrpentries", width, anyRows)
+	files, rows, err := writeCSV(dir, "r.csv", []string{src}, cols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 || !reflect.DeepEqual(files, []string{filepath.Join(dir, "r.csv")}) {
+		t.Fatalf("%q %d", files, rows)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "r.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), "col1,col2\r\na,1\r\nb,2\r\n"; got != want {
+		t.Fatalf("the CSV: %q", got)
+	}
+}
+
 func TestExportPathStaysInTheExportFolder(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"big-files.tsv", "q1.db", "Q_2026.12.03", "a..b"} {

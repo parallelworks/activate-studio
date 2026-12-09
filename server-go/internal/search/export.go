@@ -498,6 +498,13 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		err = cutShort(staging, written, gufiFormat)
 	}
 	if err == nil && o.Format == formatCSV {
+		// SQL of your own that selects * has no column names to tell before
+		// gufi_query runs; name them col1..colN from the first row, as the
+		// page names them.
+		if plan.Raw && len(res.Columns) == 0 {
+			width, anyRows := firstRowWidth(written)
+			res.Columns = gufi.RawColumns(plan.Stages.E, width, anyRows)
+		}
 		var rows int64
 		written, rows, err = writeCSV(staging, o.Name, written, res.Columns)
 		if err == nil {
@@ -625,6 +632,32 @@ func csvFields(fields []string) string {
 		}
 	}
 	return strings.Join(out, ",") + "\r\n"
+}
+
+// firstRowWidth is the number of cells in the first row srcs hold, and
+// whether they hold one: SQL of your own that selects * names its columns
+// col1..colN after the row it writes, as the page names them.
+func firstRowWidth(srcs []string) (int, bool) {
+	for _, src := range srcs {
+		f, err := os.Open(src)
+		if err != nil {
+			continue
+		}
+		r := bufio.NewReaderSize(f, 1<<20)
+		for {
+			line, rerr := r.ReadString('\n')
+			if len(line) > 0 {
+				f.Close()
+				line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+				return len(strings.Split(line, "\t")), true
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		f.Close()
+	}
+	return 0, false
 }
 
 // writeCSV reads the text files srcs (gufi_query's tab-separated rows: one
