@@ -725,8 +725,11 @@ if ($Zip) {
     $entry.UninstallString.Contains("$Dest\uninstall.ps1") -and $entry.QuietUninstallString.EndsWith(' -Quiet')
   }
 } else {
+  # Inno writes InstallLocation with a trailing backslash
+  # (SetStringValueUnlessEmpty(..., AddBackslash(Z))); the folder is the same.
   Check 'Settings, Apps lists it with its version, folder and uninstall command' {
-    $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
+    $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and
+    $entry.InstallLocation -and $entry.InstallLocation.TrimEnd('\') -eq $Dest -and
     $entry.UninstallString -match 'unins[0-9]+\.exe'
   }
 }
