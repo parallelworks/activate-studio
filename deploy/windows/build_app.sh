@@ -67,6 +67,12 @@ ASSET="activate-studio-windows-$PLATFORM"
 ORT_VERSION=1.31.0
 ORT_NUPKG_SHA256=7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
 GUFI_LICENSE_SHA256=9e40647012a77d1fdcac90a9b7241843900cb589631b5c7f7cbad793a91828aa
+# The licenses of the programs the payload copies: Cygwin's runtime is LGPL 3,
+# attr's tools (getfattr, setfattr) LGPL 2.1, and tesseract and its trained
+# data Apache 2.0. Each is shipped as its full text.
+LGPL3_SHA256=e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118
+LGPL21_SHA256=20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95
+APACHE2_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 # go-winres writes the window's icon, version and manifest as a resource file.
 WINRES=github.com/tc-hib/go-winres@v0.3.3
 
@@ -183,16 +189,21 @@ fetch "https://raw.githubusercontent.com/mar-file-system/GUFI/$GUFI_COMMIT/LICEN
   "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$GUFI_LICENSE_SHA256"
 cp "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$APP/gufi/licenses/GUFI-LICENSE.txt"
 gcc_licenses "$APP/gufi/licenses" gcc
+fetch "https://www.gnu.org/licenses/lgpl-3.0.txt" "$CACHE_DIR/lgpl-3.0.txt" "$LGPL3_SHA256"
+fetch "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt" "$CACHE_DIR/lgpl-2.1.txt" "$LGPL21_SHA256"
+cp "$CACHE_DIR/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt"
+cp "$CACHE_DIR/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt"
 cat >"$APP/gufi/README.txt" <<README
 GUFI, the Grand Unified File Index (Los Alamos National Laboratory)
 https://github.com/mar-file-system/GUFI, commit $GUFI_COMMIT
 
 Built for Windows in Cygwin by deploy/windows/build_gufi.sh, which copies
 in every Cygwin DLL the tools load so that they run without Cygwin:
-cygwin1.dll (the Cygwin runtime, LGPL 3, https://cygwin.com), GCC's
-runtime libraries (cyggcc_s, cygstdc++, cyggomp: GPL 3 with the GCC Runtime
-Library Exception, licenses/gcc-*), and the libraries GUFI links. bin/
-also holds getfattr and setfattr (attr, LGPL 2.1), with which the Studio
+cygwin1.dll (the Cygwin runtime, LGPL 3, https://cygwin.com, the text in
+licenses/cygwin-LGPL-3.0.txt), GCC's runtime libraries (cyggcc_s,
+cygstdc++, cyggomp: GPL 3 with the GCC Runtime Library Exception,
+licenses/gcc-*), and the libraries GUFI links. bin/ also holds getfattr and
+setfattr (attr, LGPL 2.1, licenses/attr-LGPL-2.1.txt), with which the Studio
 keeps labels. extras/sh.exe is Cygwin's bash, which gufi_vt runs.
 README
 if [ "$PLATFORM" = arm64 ]; then
@@ -209,6 +220,20 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   for f in bin/tesseract.exe share/tessdata/eng.traineddata; do
     [ -f "$APP/ocr/$f" ] || die "OCR has no $f; it is not what deploy/windows/build_ocr.sh makes"
   done
+  # tesseract and its trained data are Apache 2.0; Cygwin's tesseract is a
+  # package of the upstream sources, and the package's license text is not on
+  # the build computer, so the full Apache text goes in.
+  mkdir -p "$APP/ocr/licenses"
+  fetch "https://www.apache.org/licenses/LICENSE-2.0.txt" "$CACHE_DIR/apache-2.0.txt" "$APACHE2_SHA256"
+  cp "$CACHE_DIR/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt"
+  cat >"$APP/ocr/README.txt" <<OCRREADME
+tesseract for native Windows, from Cygwin's tesseract-ocr package
+(deploy/windows/build_ocr.sh), with English from tessdata_fast.
+tesseract and tessdata_fast are Apache 2.0: the text is in
+licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr has
+the sources. The Cygwin DLLs beside it are LGPL 3; their text is in
+../gufi/licenses/cygwin-LGPL-3.0.txt.
+OCRREADME
 else
   echo "OCR: no OCR_DIR or OCR_ZIP (deploy/windows/build_ocr.sh); this app has no OCR"
 fi

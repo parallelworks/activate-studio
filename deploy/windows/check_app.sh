@@ -19,6 +19,7 @@ for f in "ACTIVATE Studio.exe" manifest.json install.ps1 uninstall.ps1 LICENSE N
   models/minilm-l6/model.onnx models/minilm-l6/tokenizer.json \
   gufi/bin/gufi_query.exe gufi/bin/gufi_dir2index.exe gufi/bin/gufi_sqlite3.exe gufi/bin/cygwin1.dll \
   gufi/bin/getfattr.exe gufi/bin/setfattr.exe gufi/licenses/GUFI-LICENSE.txt \
+  gufi/licenses/cygwin-LGPL-3.0.txt gufi/licenses/attr-LGPL-2.1.txt \
   licenses/onnxruntime-LICENSE.txt licenses/occt-LICENSE.txt; do
   [ -f "$APP/$f" ] || bad "missing $f"
 done
