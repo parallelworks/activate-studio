@@ -388,9 +388,13 @@ jobs:
           Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
           $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
           if ($got -ne $sha) { throw "innosetup-7.1.1-x64.exe is $got, not $sha" }
-          Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait
-          $iscc = 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
-          if (-not (Test-Path -LiteralPath $iscc)) { throw "no $iscc after installing Inno Setup" }
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the Inno Setup installer exited $($p.ExitCode)" }
+          # The x64 installer puts it under Program Files on a 64-bit Windows,
+          # the 32-bit one under Program Files (x86).
+          $iscc = @('C:\Program Files\Inno Setup 7\ISCC.exe', 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe') |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "no ISCC.exe after installing Inno Setup" }
           (Split-Path -Parent $iscc) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: build the setup exe
         shell: powershell
