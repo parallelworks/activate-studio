@@ -38,6 +38,12 @@
 #     window takes the server with it;
 #   - the Visual C++ runtime check: what it finds here, and its offer when a
 #     DLL it looks for is missing, declined and remembered;
+#   - the Help page's guide, as the app ships it: the Windows app is downloaded
+#     and installed from the Windows release;
+#   - Documents moved to OneDrive (the known folder, as OneDrive's backup
+#     leaves it): a launch offers its library there;
+#   - another user's copy, with a program of theirs holding a file in it open:
+#     uninstalling here leaves their folder and their program alone;
 #   - uninstall as Settings, Apps runs it: the app, its shortcut and its entry
 #     go; the index, settings, logs and documents stay.
 #
@@ -843,6 +849,13 @@ if (Wait-Ready $h1) {
   Shot $hw 'settings-light'
   Show-View $h1 'dark' 'library'
   Shot $hw 'library-dark'
+  Show-View $h1 'light' 'help'
+  Shot $hw 'help'
+  # The guide the page shows is the app's docs\HELP.md, served as /api/help.
+  $guide = Ask $h1 "fetch('/api/help').then(r=>r.text()).then(t=>t.includes('releases/tag/windows')?'yes':'no')"
+  Check 'the Help guide says the Windows app is downloaded and installed from the Windows release' { $guide -eq 'yes' }
+  $shown = Ask $h1 "document.body.innerText.includes('ACTIVATE-Studio-Setup.exe')?'yes':'no'"
+  Check 'the Help page shows it' { $shown -eq 'yes' }
   Show-View $h1 'light' 'library'
 
   # Through the window's page, as the Studio's own requests go.
@@ -1304,6 +1317,114 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
   [void](Wait-Gone)
 }
 
+# --- documents in OneDrive -----------------------------------------------------------
+Section 'Documents moved to OneDrive: the library the app offers'
+# OneDrive's backup moves Documents by pointing the known folder at
+# %USERPROFILE%\OneDrive\Documents, which is what the app reads
+# (documentsDir, windows.KnownFolderPath). The same move is made here, in the
+# registry, so a launch with no documents folder chosen sees it.
+$KfKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+$SfKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders'
+$PersonalOld = $null
+$PersonalKind = 'String'
+try {
+  $PersonalOld = (Get-ItemProperty -Path $KfKey -Name Personal -ErrorAction Stop).Personal
+  $PersonalKind = (Get-Item -Path $KfKey -ErrorAction Stop).GetValueKind('Personal')
+} catch { Note "the Documents known folder could not be read: $($_.Exception.Message)" }
+$OneDriveDocs = Join-Path $env:USERPROFILE 'OneDrive\Documents'
+$redirected = $false
+try {
+  New-Item -ItemType Directory -Force -Path $OneDriveDocs | Out-Null
+  $kind = if ($PersonalKind -eq 'ExpandString') { 'ExpandString' } else { 'String' }
+  Set-ItemProperty -Path $KfKey -Name Personal -Value $OneDriveDocs -Type $kind -ErrorAction Stop
+  Set-ItemProperty -Path $SfKey -Name Personal -Value $OneDriveDocs -ErrorAction Stop
+  $redirected = $true
+  Ok "Documents points at $OneDriveDocs, as OneDrive's backup leaves it"
+} catch {
+  Note "could not move Documents to OneDrive: $($_.Exception.Message)"
+}
+if ($redirected) {
+  $odData = Join-Path $T 'onedrive-data'
+  New-Item -ItemType Directory -Force -Path $odData | Out-Null
+  # A launch as a person makes it: no studio.env, so the app offers the
+  # documents folder it finds.
+  $env:STUDIO_DATA_DIR = $odData
+  $od = $null
+  try { $od = Open-Studio 'onedrive' -Plain } catch { Note "the OneDrive launch failed: $($_.Exception.Message)" } finally { [Environment]::SetEnvironmentVariable('STUDIO_DATA_DIR', $null, 'Process') }
+  $script:odPort = 0
+  [void](Wait-Until 180 {
+      try { $script:odPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $odData 'run\window-port')).Trim()) } catch { $script:odPort = 0 }
+      $script:odPort -gt 0
+    })
+  Check 'the window opened with a fresh data folder' { $script:odPort -gt 0 }
+  if ($script:odPort -gt 0) {
+    $script:st = $null
+    [void](Wait-Until 180 {
+        try { $script:st = Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$($script:odPort)/api/setup/status"; return $true } catch { return $false }
+      })
+    $wantDocs = Join-Path $OneDriveDocs $Name
+    Check "the library it offers is $wantDocs" { $script:st -and $script:st.primary.path -eq $wantDocs }
+    if (-not ($script:st -and $script:st.primary.path -eq $wantDocs)) {
+      Note "the library it offered: $(if ($script:st) { $script:st.primary.path } else { 'no answer from the window' })"
+    }
+  }
+  if ($od -and $od.Process) {
+    if (-not $od.Process.HasExited) { [void](Close-Studio $od) }
+    [void](Wait-Until 60 { $od.Process.HasExited })
+  }
+  if (Test-Path -LiteralPath $odData) { Remove-Item -LiteralPath $odData -Recurse -Force -ErrorAction SilentlyContinue }
+}
+try {
+  if ($PersonalOld) {
+    $kind = if ($PersonalKind -eq 'ExpandString') { 'ExpandString' } else { 'String' }
+    Set-ItemProperty -Path $KfKey -Name Personal -Value $PersonalOld -Type $kind
+    Set-ItemProperty -Path $SfKey -Name Personal -Value $PersonalOld
+  }
+} catch { Note "could not put Documents back: $($_.Exception.Message)" }
+
+# --- another user's copy -------------------------------------------------------------
+Section 'Another user''s copy: uninstalling here leaves it alone'
+# A runner has no second interactive session, so the other user's program is a
+# PowerShell that holds one of their copy's files open, which is what their
+# running app does to it; the uninstall below must leave both alone.
+$OtherUser = 'studioother'
+$OtherDir = ''
+$OtherProc = $null
+try {
+  $OtherPw = [guid]::NewGuid().ToString('N').Substring(0, 16) + 'aA1!'
+  $OtherSec = ConvertTo-SecureString $OtherPw -AsPlainText -Force
+  if (-not (Get-LocalUser -Name $OtherUser -ErrorAction SilentlyContinue)) {
+    New-LocalUser -Name $OtherUser -Password $OtherSec -PasswordNeverExpires -AccountNeverExpires -ErrorAction Stop | Out-Null
+  } else {
+    Set-LocalUser -Name $OtherUser -Password $OtherSec -ErrorAction Stop
+  }
+  $OtherCred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$OtherUser", $OtherSec)
+  # Their first logon, so Windows makes their profile before their copy goes
+  # in it.
+  $null = Start-Process -Credential $OtherCred -FilePath 'cmd.exe' -ArgumentList '/c', 'exit' -Wait -PassThru -ErrorAction Stop
+  $OtherDir = Join-Path "C:\Users\$OtherUser" "AppData\Local\Programs\$Name"
+  New-Item -ItemType Directory -Force -Path $OtherDir | Out-Null
+  Copy-Item -Path (Join-Path $Dest '*') -Destination $OtherDir -Recurse -Force -ErrorAction Stop
+  $Held = Join-Path $OtherDir 'app\bin\studio-server.exe'
+  $HoldJs = "`$f=[IO.File]::Open('$Held','Open','Read','Read'); Start-Sleep -Seconds 900"
+  $OtherProc = Start-Process -Credential $OtherCred -FilePath 'powershell.exe' `
+    -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $HoldJs -PassThru -ErrorAction Stop
+  $script:otherUp = $false
+  if ($OtherProc) {
+    [void](Wait-Until 120 {
+        $script:otherUp = ($null -ne (Get-Process -Id $OtherProc.Id -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $Held)
+        $script:otherUp
+      })
+  }
+  if ($script:otherUp) {
+    Ok "$OtherUser's copy is in $OtherDir and their program holds a file in it open"
+  } else {
+    Note "could not start $OtherUser's program holding their copy open"
+  }
+} catch {
+  Note "another user's copy not set up: $($_.Exception.Message)"
+}
+
 # --- uninstall --------------------------------------------------------------------
 Section 'Uninstall, as Settings, Apps runs it'
 $entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
@@ -1334,6 +1455,18 @@ Check 'the index, settings and logs are kept' {
   (Test-Path -LiteralPath (Join-Path $Data 'index')) -and (Test-Path -LiteralPath (Join-Path $Data 'studio.env')) -and (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log'))
 }
 Check 'the documents are kept' { (Test-Path -LiteralPath (Join-Path $Corpus 'cake.txt')) -and (Test-Path -LiteralPath (Join-Path $Second 'orchid notes.txt')) }
+if ($OtherDir) {
+  Check "uninstalling here left $OtherUser's copy in place" {
+    (Test-Path -LiteralPath (Join-Path $OtherDir "$Name.exe")) -and (Test-Path -LiteralPath (Join-Path $OtherDir 'app\bin\studio-server.exe'))
+  }
+  if ($OtherProc) {
+    Check "$OtherUser's program is still running" { $null -ne (Get-Process -Id $OtherProc.Id -ErrorAction SilentlyContinue) }
+  }
+  if ($OtherProc) { Stop-Process -Id $OtherProc.Id -Force -ErrorAction SilentlyContinue }
+  Remove-Item -LiteralPath $OtherDir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "C:\Users\$OtherUser" -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-LocalUser -Name $OtherUser -ErrorAction SilentlyContinue
+}
 # A Unix-domain socket's name is not a file system entry on Windows (the
 # window listens on one in the temporary folder), so there is no socket file
 # to look for. The window's own state in its run folder is what can be seen:

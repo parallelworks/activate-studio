@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* this is how the Studio runs on Windows: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. It has been run on Windows 11 (x64, in a virtual machine, and ARM64, on a Windows 11 ARM CI runner). The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; what a release still needs is listed under [Still to do](#still-to-do-for-a-release). Windows no longer goes through WSL.
+*Status:* this is how the Studio runs on Windows: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. The windows-app workflow installs and uses the app on Windows 11 x64 (`windows-2025`) and Windows 11 ARM64 (`windows-11-arm`), from the zip and from the setup exe. The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; what a release still needs is listed under [Still to do](#still-to-do-for-a-release). Windows no longer goes through WSL.
 
 ## What it runs
 
@@ -110,7 +110,9 @@ The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requ
 - the update check, against a stand-in release server on 127.0.0.1 ([`deploy/windows/update_e2e.go`](../deploy/windows/update_e2e.go), with throwaway keys): the next version's archive is the release zip (or, installed from the setup exe, the installed folder), stamped and signed; Check for Updates finds it, Install downloads and verifies it, the window and its server quit, the helper moves the old folder aside and opens the new version, which answers `/api/version` with the new version and searches by meaning with the runtime DLLs it carries; the copy it replaced is removed once the new version has run a minute, with its version recorded for Roll back, and the server's log names both versions;
 - uninstall as Settings runs it: the app, shortcut and entry gone, the index, settings, logs and documents kept.
 
-The script runs as one user and cannot start a process as another, so one case is checked by hand rather than there: with another user's `ACTIVATE Studio.exe` running (their copy, whose path this user cannot read), `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied". It was run by hand on a Windows 11 virtual machine ([Checked by hand](#checked-by-hand)).
+The script runs as one user; the other-user case is set up with a second local user, whose copy a
+program of theirs holds a file in open, and the uninstall must leave both alone
+([Checked by CI](#checked-by-ci)).
 
 The workflow runs the same script a second time with `-Setup`, against the setup exe: it captures the installer's wizard as `installer-wizard.png`, installs silently per-user with `/VERYSILENT`, and runs the same checks (the installed folder, shortcut, Settings entry and version, the launch and the window, the page, the zoom, the update, closing and killing it, and the uninstaller keeping the data). Both architectures run it on their own runner. The screenshots of the window are in the run's `windows-window-shots-x64` and `windows-window-shots-arm64` artifacts, the installer's wizard in `windows-installer-shots-x64` and `-arm64`, and the logs and the window's reports in `windows-install-log-x64` and `-arm64`. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip or the setup exe, as the user who would install the app (the update check needs Go on the machine, since it builds and signs the stand-in release):
 
@@ -142,31 +144,38 @@ code-signing certificate (Azure Trusted Signing, or a certificate of the organiz
 in windows-app that signs the setup exe and the app's programs would fix that; nothing in the build
 or the updater depends on it. It is the one thing left before a release.
 
-## Checked by hand
+## Checked by CI
 
-On a Windows 11 x64 virtual machine (Windows 11 Enterprise Evaluation 10.0.26300.9457) the zip's
-`install.ps1` installed the app for the user and the window opened, as on the CI runners. By hand,
-on that machine:
+The windows-app workflow's install jobs, on `windows-2025` (Windows 11 x64) and `windows-11-arm`
+(Windows 11 ARM64), run [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1)
+from the zip and again from the setup exe. Besides the install, the window and its page, the
+update and the uninstall listed above, they cover:
 
-- a display at 150% (Settings, Display, Scale): the window opens inside the working area, so the
-  fit works at a scaled display, not only at 100%;
-- the Documents folder moved into OneDrive (the user's Documents known folder pointed at
-  `%USERPROFILE%\OneDrive\Documents`): the app made its `ACTIVATE Studio` folder there, so a
-  OneDrive-redirected Documents folder is followed;
-- another user's copy of the app running (a second local user's process, whose path this user
-  cannot read): `install.ps1` and `uninstall.ps1` passed over it and carried on, not stopping with
-  "Access is denied";
+- the Help page's guide as the app ships it: the Windows app is downloaded and installed from the
+  Windows release, and the page shows it (`help` screenshot);
+- the Documents folder moved into OneDrive (the known folder pointed at
+  `%USERPROFILE%\OneDrive\Documents`, as OneDrive's backup leaves it): a launch with no documents
+  folder chosen offers its library there;
+- another user's copy, with a program of that user holding a file in the copy open: uninstalling
+  here leaves their folder and their program alone. A runner has no second interactive session, so
+  their program is a PowerShell that holds the file, not the app's window;
 - the runtime folders under `%LOCALAPPDATA%\ACTIVATE Studio\webview-runtime`: the window keeps
-  the one in use and removes the ones it built for older Edge versions (`webview_runtime_windows_test.go`).
+  the one in use and removes the ones it built for older Edge versions
+  (`webview_runtime_windows_test.go`, in the shell job).
 
 ## What has not been run, and why
 
-- Windows 10 22H2: no Windows 10 machine or runner has it. GitHub's Windows runners are Server
-  2019, 2022 and 2025, `windows-11-arm` is Windows 11, and the virtual machine is Windows 11. The
-  app is built for it; the display and Documents cases above were run on Windows 11 only.
-- ARM64 by hand: CI installs and runs the ARM64 app and setup exe on `windows-11-arm`; no ARM64 PC
-  is here for the display, Documents and second-user cases.
-- SmartScreen on a downloaded setup exe: it needs a signed build, so it comes with the certificate.
+- Windows 10 22H2: GitHub's Windows runners are Server 2019, 2022 and 2025, and `windows-11-arm`
+  is Windows 11; there is no Windows 10 runner and no Windows 10 machine here. The app is built
+  for it, and CI's Windows 11 results are what stand in for it.
+- a display at 150%: Windows applies the scale at logon, and a runner's session is at 100% and
+  cannot be signed out and back in mid-job. The window's fit to the working area is
+  `fitscreen_windows.go` and its test.
+- SmartScreen on a downloaded setup exe: it needs a signed build and a session with SmartScreen,
+  which runners do not have; it comes with the certificate.
+- a real OneDrive sync client: CI moves the Documents known folder, which is what the app reads;
+  the sync client itself is not on the runners.
+- ARM64 by hand: CI installs and runs the ARM64 app and setup exe on `windows-11-arm`.
 
 ## Known differences from the Mac app
 
