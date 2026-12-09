@@ -96,10 +96,10 @@ check_release() {
       echo "  $m.manifest.json on $VERSION is signed for Preview" >&2; bad=1
     fi
   done
-  for f in macos:activate-studio-macos-arm64 linux:activate-studio-linux-x86_64 windows:activate-studio-windows-x64; do
+  for f in macos:activate-studio-macos-arm64 linux:activate-studio-linux-x86_64 windows:activate-studio-windows-x64 windows:activate-studio-windows-arm64; do
     v="$(gh release download "${f%%:*}" -R "$REPO" -p "${f#*:}.manifest.json" -O - 2>/dev/null | manifest_version || true)"
-    if [ "$v" = "$VERSION" ]; then echo "  the ${f%%:*} release carries $VERSION"
-    else echo "  the ${f%%:*} release carries ${v:-nothing}, not $VERSION" >&2; bad=1; fi
+    if [ "$v" = "$VERSION" ]; then echo "  the ${f%%:*} release carries $VERSION (${f#*:})"
+    else echo "  the ${f%%:*} release carries ${v:-nothing}, not $VERSION (${f#*:})" >&2; bad=1; fi
   done
   for w in $WORKFLOWS; do
     set -- $(run_of "$w")
