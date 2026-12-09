@@ -22,6 +22,7 @@ import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap
 import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
 import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
+import { DEFAULT_SKIP, skipToWrite } from './skipfile.js'
 
 /**
  * Building the index, and every later change to it, as jobs that run one at
@@ -474,12 +475,23 @@ function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, 
   })
 }
 
-const DEFAULT_SKIP = [...EXCLUDE_DIRS, '.claude', '.github']
-
+/** The skip file, written with the defaults when missing, and written
+ *  again with them where it still lists an earlier Studio's defaults in
+ *  their order: a file no one has changed (skipfile.ts). */
 function ensureSkipFile(): string {
   if (!fs.existsSync(SKIP_FILE)) {
     fs.mkdirSync(INDEX_BASE, { recursive: true })
     fs.writeFileSync(SKIP_FILE, DEFAULT_SKIP.join('\n') + '\n')
+    return SKIP_FILE
+  }
+  // A file that cannot be read or rewritten is left as it is: skipNames
+  // answers the defaults, and the build passes the path on as before.
+  try {
+    const names = fs.readFileSync(SKIP_FILE, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    const write = skipToWrite(names)
+    if (write) fs.writeFileSync(SKIP_FILE, write.join('\n') + '\n')
+  } catch {
+    // read-only index, or permissions: nothing to upgrade
   }
   return SKIP_FILE
 }
