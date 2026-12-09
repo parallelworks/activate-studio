@@ -794,6 +794,7 @@ if (Wait-Ready $h1) {
   [void](Page $h1 "document.getElementById('settings-updates').scrollIntoView({block:'start'})")
   Start-Sleep -Milliseconds 800
   Shot $hw 'settings-updates'
+  Show-View $h1 'light' 'library'
 
   # View, Zoom In twice: WebView2's own zoom, so the page lays out at 125%.
   $z = Zoom $h1

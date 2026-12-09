@@ -312,8 +312,7 @@ jobs:
           SKIP_BUILD: "1"
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/native"
-          sha256sum -c "$GUFI.sha256" "$OCR.sha256" "vc-windows-$PLATFORM.zip.sha256"
+          (cd "$RUNNER_TEMP/native" && sha256sum -c "$GUFI.sha256" "$OCR.sha256" "vc-windows-$PLATFORM.zip.sha256")
           start=$(date +%s)
           GUFI_ZIP="$RUNNER_TEMP/native/$GUFI" OCR_ZIP="$RUNNER_TEMP/native/$OCR" \
             VC_ZIP="$RUNNER_TEMP/native/vc-windows-$PLATFORM.zip" ARCH="$ARCH" \
