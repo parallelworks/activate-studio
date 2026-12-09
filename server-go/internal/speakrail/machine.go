@@ -234,6 +234,27 @@ type Option struct {
 	Images bool `json:"images,omitempty"`
 }
 
+// HostFit is what fits on the host of a Studio ACTIVATE started, where the
+// speakrail workflow installs Speakrail in home. In a container the Studio
+// cannot see the host, and offers every setup.
+func HostFit(ctx context.Context, home string) Fit { return hostFit(look(ctx, host(), home)) }
+
+func hostFit(m Machine) Fit {
+	if !m.Contained {
+		return fit(m)
+	}
+	f := Fit{Options: []Option{}, Reasons: []string{}, Note: "This Studio runs in a container and cannot see its host's GPU. Choose the models that fit it."}
+	for _, s := range Setups {
+		if s.OS == m.OS && m.Arch == "amd64" {
+			f.Options = append(f.Options, Option{ID: s.ID, Label: s.Label, Download: s.ModelBytes(), Images: true})
+		}
+	}
+	if len(f.Options) == 0 {
+		f.Reasons = append(f.Reasons, "Voice needs a 64-bit Intel or AMD Linux host with an NVIDIA GPU.")
+	}
+	return f
+}
+
 // Fit is what this computer can run: the setups, the one to take first,
 // or why none.
 type Fit struct {

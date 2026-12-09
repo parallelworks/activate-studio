@@ -21,15 +21,16 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/speakrail"
 )
 
-// Local is the Speakrail the Studio sets up on this computer
-// (package speakrail); tests give their own.
+// Local is the voice service the Studio sets up: Speakrail on this computer
+// (package speakrail), or the speakrail workflow on a hosted Studio's host
+// (hosted); tests give their own.
 type Local interface {
 	State(ctx context.Context, fresh bool) speakrail.State
 	// Here is whether it is set up, or being set up.
 	Here() bool
 	Setup(ctx context.Context, id string) error
 	Cancel()
-	Start() error
+	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
 	Remove(ctx context.Context) error
 	// Ready starts it where needed and gives its address and token.
@@ -37,29 +38,49 @@ type Local interface {
 	Talking() func()
 }
 
-// notHere is why a hosted Studio does not set voice up itself: what runs
-// on a cluster is launched through ACTIVATE.
-const notHere = "On a Studio started from ACTIVATE, the speakrail workflow runs the voice service."
+// Why a Studio does not set voice up: one that several people sign in to
+// without ACTIVATE is run by others than its administrators, and one in a
+// scheduler's job may be on another node than the service.
+const (
+	notHere = "Voice is set up by whoever runs this Studio."
+	inAJob  = "This Studio runs in a scheduler's job. Start the speakrail workflow where it can reach the service, and enter the service's address."
+)
 
-// localManager is this Studio's Speakrail, run by a's lifecycle.
-func localManager(a *app.App) *speakrail.Manager {
+// localService is the voice service this Studio sets up.
+func localService(a *app.App, m *Module) Local {
+	if os.Getenv("PW_PLATFORM_HOST") != "" && os.Getenv("PW_RUN_SLUG") != "" {
+		if os.Getenv("SLURM_JOB_ID") == "" && os.Getenv("PBS_JOBID") == "" {
+			return hostedManager(a, m.defaultAnswers)
+		}
+		return localManager(a, inAJob)
+	}
+	if a.Cfg.AuthEnabled() || os.Getenv("PW_PLATFORM_HOST") != "" {
+		return localManager(a, notHere)
+	}
+	return localManager(a, "")
+}
+
+// turnVoice turns voice on or off in a's settings. On, an address saved
+// before goes, since it would be used in this service's place.
+func turnVoice(a *app.App, on bool) error {
+	if on {
+		return a.Settings.Update(map[string]any{"voicePreview": true, "voiceService": nil})
+	}
+	return a.Settings.Update(map[string]any{"voicePreview": false})
+}
+
+// localManager is this Studio's Speakrail, run by a's lifecycle, unless it
+// is elsewhere.
+func localManager(a *app.App, elsewhere string) *speakrail.Manager {
 	data := os.Getenv("STUDIO_DATA_DIR")
 	if data == "" {
 		data = a.Cfg.IndexBase
 	}
 	o := speakrail.Options{
 		Home: speakrail.Home(data), Log: a.Log,
-		Wanted: func() bool { e := a.Settings.Effective(); return e.VoicePreview && ownAddress(e) },
-		Installed: func(on bool) error {
-			if on {
-				// An address saved before would be used in its place.
-				return a.Settings.Update(map[string]any{"voicePreview": true, "voiceService": nil})
-			}
-			return a.Settings.Update(map[string]any{"voicePreview": false})
-		},
-	}
-	if a.Cfg.AuthEnabled() || os.Getenv("PW_PLATFORM_HOST") != "" {
-		o.Elsewhere = notHere
+		Wanted:    func() bool { e := a.Settings.Effective(); return e.VoicePreview && ownAddress(e) },
+		Installed: func(on bool) error { return turnVoice(a, on) },
+		Elsewhere: elsewhere,
 	}
 	m := speakrail.New(o)
 	a.OnStart("voice: stop a Speakrail left running", m.Sweep)
@@ -131,7 +152,7 @@ func (m *Module) localState(w http.ResponseWriter, r *http.Request) {
 		apierr.JSON(w, 200, speakrail.State{State: speakrail.NotSet, Elsewhere: notHere})
 		return
 	}
-	apierr.JSON(w, 200, m.local.State(r.Context(), r.URL.Query().Get("check") == "1"))
+	apierr.JSON(w, 200, m.local.State(withAsked(r.Context(), asked{req: r}), r.URL.Query().Get("check") == "1"))
 }
 
 // localAction is POST /api/voice/local/{action}: setup (with the setup to
@@ -150,13 +171,17 @@ func (m *Module) localAction(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, m.log, platform.KbError(409, notHere))
 		return
 	}
-	var body struct{ Setup string }
+	var body struct {
+		Setup, Resource string
+		Trust           bool
+	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		apierr.Write(w, m.log, platform.KbError(400, "invalid request"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
+	ctx = withAsked(ctx, asked{r, body.Resource, body.Trust})
 	var err error
 	switch r.PathValue("action") {
 	case "setup":
@@ -164,7 +189,7 @@ func (m *Module) localAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		m.local.Cancel()
 	case "start":
-		err = m.local.Start()
+		err = m.local.Start(ctx)
 	case "stop":
 		err = m.local.Stop(ctx)
 	case "remove":
@@ -176,9 +201,16 @@ func (m *Module) localAction(w http.ResponseWriter, r *http.Request) {
 	if errors.As(err, &no) {
 		err = platform.KbError(409, no.Message)
 	}
+	var ask *needsTrust
+	if errors.As(err, &ask) {
+		st := m.local.State(ctx, false)
+		st.Trust = ask.message
+		apierr.JSON(w, 200, st)
+		return
+	}
 	if err != nil {
 		apierr.Write(w, m.log, err)
 		return
 	}
-	apierr.JSON(w, 200, m.local.State(r.Context(), false))
+	apierr.JSON(w, 200, m.local.State(ctx, false))
 }

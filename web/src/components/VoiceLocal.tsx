@@ -17,10 +17,18 @@ export interface LocalVoice {
   job?: { label: string; done?: number; total?: number; started: string }
   detail?: string
   on: boolean
+  /** On a Studio ACTIVATE started, the service is a run of the speakrail
+   *  workflow on the Studio's host (server-go/internal/voice/hosted.go). */
+  hosted?: boolean
+  run?: string
+  /** The Studio's host as ACTIVATE names it, where the server knows it. */
+  resource?: string
+  /** What the person has to approve before the workflow runs. */
+  trust?: string
 }
 
-/** Whether voice is set up on this computer. */
-export const voiceIsHere = (v: LocalVoice | null) => !!v?.installed && v.state !== 'unfinished' && v.state !== 'installing'
+/** Whether voice is set up on this computer, and not at an address. */
+export const voiceIsHere = (v: LocalVoice | null) => !!v?.installed && !v.hosted && v.state !== 'unfinished' && v.state !== 'installing'
 
 /** Disk and downloads, as "15 GB". */
 const gigabytes = (n: number) => `${n >= 1e10 ? Math.round(n / 1e9) : (n / 1e9).toFixed(1)} GB`
@@ -28,8 +36,8 @@ const gigabytes = (n: number) => `${n >= 1e10 ? Math.round(n / 1e9) : (n / 1e9).
 /** What the container images add to the models' download, compressed. */
 const IMAGES_DOWNLOAD = 12e9
 
-/** The state, read once and then while `on`: often while it moves. */
-export function useLocalVoice(on: boolean): { voice: LocalVoice | null; read: (check?: boolean) => Promise<void>; set: (v: LocalVoice) => void; error: string } {
+/** The state, read again while the page shows: often while it moves. */
+export function useLocalVoice(): { voice: LocalVoice | null; read: (check?: boolean) => Promise<void>; set: (v: LocalVoice) => void; error: string } {
   const [voice, set] = useState<LocalVoice | null>(null)
   const [error, setError] = useState('')
   const read = useCallback(async (check = false) => {
@@ -45,12 +53,26 @@ export function useLocalVoice(on: boolean): { voice: LocalVoice | null; read: (c
   }, [])
   const moving = voice?.state === 'installing' || voice?.state === 'starting'
   useEffect(() => {
-    if (!on) return
     void read()
     const t = window.setInterval(() => { if (!document.hidden) void read() }, moving ? 1000 : 15000)
     return () => window.clearInterval(t)
-  }, [on, moving, read])
+  }, [moving, read])
   return { voice, read, set, error }
+}
+
+/** The hosts a hosted Studio may be on: the person's running clusters. */
+function useHosts(on: boolean): { value: string; label: string }[] {
+  const [hosts, setHosts] = useState<{ value: string; label: string }[]>([])
+  useEffect(() => {
+    if (!on) return
+    let gone = false
+    fetch('/api/platform/clusters').then(r => r.json()).then((d: { clusters?: { value: string; label: string; status: string }[] }) => {
+      if (!gone) setHosts((d.clusters ?? []).filter(c => c.status === 'active')
+        .map(c => ({ value: c.value.startsWith('pw://') ? c.value : `pw://${c.value}`, label: c.label })))
+    }).catch(() => { /* the button says what is missing */ })
+    return () => { gone = true }
+  }, [on])
+  return hosts
 }
 
 /**
@@ -72,6 +94,10 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
   const [error, setError] = useState('')
   const [pick, setPick] = useState('')
   const { confirm, dialog } = useConfirm()
+  const { hosted } = voice
+  const [host, setHost] = useState('')
+  const hosts = useHosts(!!hosted && voice.state === 'none' && !voice.resource)
+  const resource = host || voice.resource || (hosts.length === 1 ? hosts[0].value : '')
   const act = async (action: string, body?: object) => {
     setBusy(action)
     setError('')
@@ -82,7 +108,14 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
       const b = await r.json()
       if (!r.ok) throw new Error(b.error ?? `${r.status}`)
       set(b as LocalVoice)
-      if (action === 'remove') onRemoved()
+      const { trust, on } = b as LocalVoice
+      if (trust) {
+        void confirm({
+          title: "Let ACTIVATE's speakrail workflow run?", description: trust,
+          confirmLabel: 'Approve and start', onConfirm: () => act(action, { ...body, trust: true }),
+        })
+      } else if (action === 'remove') onRemoved()
+      else if (action === 'setup' && on) onInstalled()
     } catch (e) {
       setError(String((e as Error).message ?? e))
     } finally {
@@ -100,8 +133,10 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
   const options = fit?.options ?? []
   const option = options.find(o => o.id === pick) ?? options[0]
   const askRemove = () => void confirm({
-    title: 'Remove voice from this computer?',
-    description: 'Stops the voice service, deletes its software and models, and turns voice conversations off. Your chats stay as they are. Setting voice up again downloads it again.',
+    title: hosted ? "Remove voice from this Studio?" : 'Remove voice from this computer?',
+    description: hosted
+      ? "Stops the voice service and turns voice conversations off. Your chats stay as they are, and the models stay on the Studio's host for the next start."
+      : 'Stops the voice service, deletes its software and models, and turns voice conversations off. Your chats stay as they are. Setting voice up again downloads it again.',
     confirmLabel: 'Remove', destructive: true, onConfirm: () => act('remove'),
   })
   const button = (action: string, label: string, primary = false) => (
@@ -113,12 +148,21 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
     <div className="voice-local" data-testid="voice-local" data-state={state}>
       {state === 'none' && option && (
         <>
-          <p>
+          {hosted ? <p>
+            This Studio's host can run the voice service{fit!.computer && ` (${fit!.computer})`}. The Studio starts
+            it with ACTIVATE's speakrail workflow, in your account. The first start downloads its models and can take
+            half an hour. It holds the GPU's memory until you stop it here.
+          </p> : <p>
             This computer can run the voice service itself ({fit!.computer}). Setting it up downloads
             about {gigabytes(option.download + (option.images ? IMAGES_DOWNLOAD : 0))} once and takes {gigabytes(option.disk)} of
             disk. It starts when you press Voice and gives its memory back when nobody talks. Your audio stays on this
             computer; your words go to the chat's assistant, as typed ones do.
-          </p>
+          </p>}
+          {hosted && !voice.resource && hosts.length > 1 && (
+            <Field label="This Studio's host" description="The cluster or computer on ACTIVATE that this Studio runs on.">
+              <Select items={hosts} value={host || null} placeholder="Choose the host" onValueChange={v => setHost(v ?? '')} />
+            </Field>
+          )}
           {fit!.note && <Callout tone="warning">{fit!.note}</Callout>}
           {options.length > 1 && (
             <Field label="Voice models">
@@ -134,13 +178,14 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
             {option.id.startsWith('nvidia') && ' Its container images hold vLLM and NVIDIA CUDA under their own licenses.'}
           </p>
           <div className="voice-preview-check">
-            <Button loading={busy === 'setup'} disabled={!!busy} onClick={() => void act('setup', { setup: option.id })}>Set up voice</Button>
+            <Button loading={busy === 'setup'} disabled={!!busy || (hosted && !resource)}
+              onClick={() => void act('setup', { setup: option.id, ...(hosted && { resource }) })}>Set up voice</Button>
           </div>
         </>
       )}
       {state === 'none' && !option && (
         <>
-          <Callout tone="default" title="This computer cannot run the voice service itself">
+          <Callout tone="default" title={hosted ? "This Studio's host cannot run the voice service" : 'This computer cannot run the voice service itself'}>
             {(fit?.reasons ?? []).map(r => <p key={r}>{r}</p>)}
           </Callout>
           <div className="voice-preview-check">
@@ -169,16 +214,18 @@ export function VoiceLocal({ voice, read, set, readError, onInstalled, onRemoved
       {installed && state !== 'installing' && state !== 'unfinished' && (
         <>
           <p className="voice-local-state">
-            {state === 'stopped' && <StatusLabel variant="success">Voice is set up on this computer{voice.on ? ' and starts when you press Voice' : ''}</StatusLabel>}
-            {state === 'ready' && <StatusLabel variant="success">Voice runs on this computer</StatusLabel>}
+            {state === 'stopped' && (hosted
+              ? <StatusLabel variant="muted">The voice service is stopped</StatusLabel>
+              : <StatusLabel variant="success">Voice is set up on this computer{voice.on ? ' and starts when you press Voice' : ''}</StatusLabel>)}
+            {state === 'ready' && <StatusLabel variant="success">{hosted ? "The voice service runs on this Studio's host" : 'Voice runs on this computer'}</StatusLabel>}
             {state === 'asleep' && <StatusLabel variant="success">Voice runs on this computer, its models unloaded until you talk</StatusLabel>}
-            {state === 'starting' && <span><Loader inline decorative size={12} /> {detail || 'Starting voice'}…</span>}
+            {state === 'starting' && <span><Loader inline decorative size={12} /> {(detail || 'Starting voice').replace(/\.?$/, '…')}</span>}
             {state === 'failed' && <StatusLabel variant="error">{detail || 'The voice service failed.'}</StatusLabel>}
           </p>
           {!voice.on && <p className="muted">Voice conversations are off, or go to the address below.</p>}
           <div className="voice-preview-check">
             {state !== 'stopped' && state !== 'failed' ? button('stop', 'Stop')
-              : voice.on && button('start', state === 'failed' ? 'Try again' : 'Start now')}
+              : (voice.on || hosted) && button('start', state === 'failed' ? 'Try again' : hosted ? 'Start' : 'Start now')}
             {installed.update && button('setup', 'Update')}
             {remove}
             <span className="muted">{installed.label}</span>
