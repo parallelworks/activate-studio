@@ -10,7 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
-	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
@@ -28,6 +28,12 @@ func Register(mux route.Mux, a *app.App) *Updater {
 		Log:         func(m string) { a.Log.Info(m) },
 		Restart:     a.RequestRestart,
 		Busy:        a.Busy,
+		Administers: func(r *http.Request) bool {
+			p := mainlib.Of(a, r)
+			p.AuthEnabled = true // asked only where people sign in
+			ok, _ := mainlib.Administers(p)
+			return ok
+		},
 		Version: func() (string, *string) {
 			i := version.Of(root)
 			return i.Version, i.BuiltAt
@@ -47,17 +53,16 @@ func Routes(u *Updater, mux route.Mux, log *slog.Logger) {
 	h := func(fn func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
 		return apierr.Handler(log, fn)
 	}
-	// A hosted Studio is updated by its deployment; one whose deployment
-	// lets it update itself (deployment.go) is updated by the people the
-	// deployment names, and to anyone else it is as any hosted Studio.
-	refuseHosted := func(r *http.Request) error {
-		if u.Mode() == "hosted" || !u.MayUpdate(auth.UserOf(r)) {
-			return apierr.New(403, "This Studio is updated by its deployment, not from here.")
+	// Where people sign in, only its administrators update a Studio
+	// (deployment.go).
+	refuse := func(r *http.Request) error {
+		if !u.MayUpdate(r) {
+			return apierr.New(403, "%s", u.adminsOnly(r))
 		}
 		return nil
 	}
 	requireApp := func(r *http.Request) error {
-		if err := refuseHosted(r); err != nil {
+		if err := refuse(r); err != nil {
 			return err
 		}
 		if mode := u.Mode(); mode != "app" {
@@ -74,8 +79,9 @@ func Routes(u *Updater, mux route.Mux, log *slog.Logger) {
 	}
 
 	mux.HandleFunc("GET /api/updates", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := refuseHosted(r); err != nil {
-			return err
+		if !u.MayUpdate(r) {
+			apierr.JSON(w, 200, u.statusFor(r))
+			return nil
 		}
 		// The window opening after the Mac slept past a check starts it
 		// here, without waiting for the next poll.
@@ -95,7 +101,7 @@ func Routes(u *Updater, mux route.Mux, log *slog.Logger) {
 	}))
 
 	mux.HandleFunc("POST /api/updates/check", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := refuseHosted(r); err != nil {
+		if err := refuse(r); err != nil {
 			return err
 		}
 		u.mu.Lock()

@@ -858,3 +858,13 @@ func TestSessionsOutliveARestartEncrypted(t *testing.T) {
 		t.Fatal("opened with another key")
 	}
 }
+
+// The platform's session proxy names the person in sub alone, as
+// user:<username>; a platform administrator impersonating someone is that
+// person there, with nothing that says otherwise.
+func TestTheSessionProxyNamesThePersonInSub(t *testing.T) {
+	u := proxyUser(Claims{"iss": "pw-session-proxy", "sub": "user:Dana.Smith", "aud": []any{"session:abc", "session:Dana.Smith/studio"}, "groups": []any{}}, config.Auth{})
+	if u.Username != "Dana.Smith" || u.ID != "user:Dana.Smith" {
+		t.Fatalf("%+v", u)
+	}
+}

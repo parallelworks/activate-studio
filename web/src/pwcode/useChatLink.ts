@@ -34,7 +34,7 @@ export interface ChatLink {
 /** The engine stored for the chat, as its record has it ('' for nothing
  *  yet): what is shown until the Studio says what answers it. */
 function storedEngine(c: ChatRecord | null | undefined): Engine {
-  return c?.engine === 'pwcode' || c?.engine === 'studio' ? c.engine : ''
+  return typeof c?.engine === 'string' ? c.engine : ''
 }
 
 /** Whether the Studio assistant gave the chat's last reply: its pw code
@@ -123,6 +123,6 @@ export function useChatLink(conversationId: string | null): { link: ChatLink | n
       window.removeEventListener('ade:chat-answered', onChange)
     }
   }, [conversationId])
-  const shown = !!link?.session && !link.gone && chosen !== 'studio' && !cur.behind
+  const shown = !!link?.session && !link.gone && (!chosen || chosen === 'pwcode') && !cur.behind
   return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known, gone: link?.gone ?? '' }
 }
