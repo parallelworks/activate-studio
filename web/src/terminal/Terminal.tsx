@@ -40,7 +40,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       fontFamily: '"Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace',
       fontSize: 13,
       smoothScrollDuration: 0,
-      theme: readTheme(),
+      theme: readTheme(host),
     })
     termRef.current = term
     const fit = new FitAddon()
@@ -130,7 +130,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
 
   // The tokens behind the view change with the page's theme.
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = readTheme()
+    if (termRef.current) termRef.current.options.theme = readTheme(hostRef.current)
   }, [theme])
 
   // The panel shows one shell at a time; the one it shows takes the keyboard
@@ -171,10 +171,10 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   )
 }
 
-/** xterm's colors from the Studio's contract tokens, so it follows the page
- *  through light and dark. */
-function readTheme(): ITheme {
-  const css = getComputedStyle(document.documentElement)
+/** xterm's colors from the terminal's own surface: the dark tokens the panel
+ *  sets, falling back to the page's contract tokens. */
+function readTheme(host?: HTMLElement | null): ITheme {
+  const css = getComputedStyle(host ?? document.documentElement)
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
   const bg = v('--theme-panel-bg', '#1e1e1e')
   return {
