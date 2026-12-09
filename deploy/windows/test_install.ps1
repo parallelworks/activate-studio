@@ -496,6 +496,35 @@ function Shot([IntPtr]$Window, [string]$ShotName) {
     Note "screenshot $ShotName.png, ${w}x$h, from $how"
   } catch { Note "no screenshot $ShotName`: $_" }
 }
+# A screenshot of a window taken from the screen, OUT\NAME.png, after it is
+# put in front: for the installer's window, where PrintWindow can wait on a
+# window whose thread is busy, and a screen copy never does.
+function ShotScreen([IntPtr]$Window, [string]$ShotName) {
+  try {
+    $r = New-Object StudioWin+RECT
+    [void][StudioWin]::GetWindowRect($Window, [ref]$r)
+    $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+    if ($w -le 0 -or $h -le 0) { Note "no screenshot $ShotName (the window has no size)"; return }
+    [void][StudioWin]::SetForegroundWindow($Window)
+    Start-Sleep -Milliseconds 700
+    $bmp = New-Object Drawing.Bitmap $w, $h
+    $gr = [Drawing.Graphics]::FromImage($bmp)
+    $gr.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+    $gr.Dispose()
+    $bmp.Save((Join-Path $Out "$ShotName.png"), [Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Note "screenshot $ShotName.png, ${w}x$h, from the screen"
+  } catch { Note "no screenshot $ShotName`: $_" }
+}
+# A program started directly rather than through the shell: no "open this
+# file?" dialog for a marked file, and no wait on a shell call.
+function Start-Program([string]$File, [string]$Arguments = '') {
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName = $File
+  $psi.Arguments = $Arguments
+  $psi.UseShellExecute = $false
+  [Diagnostics.Process]::Start($psi)
+}
 # A frame of the whole screen, OUT\NAME.png, with the pointer drawn where it
 # is: the frames the update flow takes make a short video of it.
 function ScreenFrame([string]$Name) {
@@ -575,18 +604,30 @@ if ($Zip) {
     Note "no $(Split-Path -Leaf $Setup).sha256 beside it, so its hash is not checked"
   }
   Mark $SetupCopy
+  Note 'the setup exe: marked as downloaded'
   # The wizard a person first sees: launched, captured, then ended without
   # installing anything, so the silent run below starts from nothing.
-  $wiz = Start-Process -FilePath $SetupCopy -PassThru
-  $null = $wiz.Handle
+  Note 'the installer wizard: starting it'
+  $wiz = Start-Program $SetupCopy
+  Note "the installer wizard: started (pid $($wiz.Id))"
   $script:wizWindow = [IntPtr]::Zero
-  [void](Wait-Until 90 {
-      $script:wizWindow = @([StudioWin]::Windows([uint32]$wiz.Id)) | Where-Object { [StudioWin]::Class($_) -eq '#32770' } | Select-Object -First 1
-      $null -ne $script:wizWindow
+  [void](Wait-Until 60 {
+      $script:wizWindow = [IntPtr]::Zero
+      # Inno's wizard is a window of its own, not class #32770: the largest
+      # visible top-level window of the process is it (a small dialog may
+      # be up beside it).
+      $area = 0
+      foreach ($h in @([StudioWin]::Windows([uint32]$wiz.Id))) {
+        $r = New-Object StudioWin+RECT
+        if (-not [StudioWin]::GetWindowRect($h, [ref]$r)) { continue }
+        $a = ($r.Right - $r.Left) * ($r.Bottom - $r.Top)
+        if ($a -gt $area) { $area = $a; $script:wizWindow = $h }
+      }
+      $script:wizWindow -ne [IntPtr]::Zero
     })
   if ($script:wizWindow -ne [IntPtr]::Zero) {
-    Start-Sleep -Seconds 1
-    Shot $script:wizWindow 'installer-wizard'
+    Note ("the installer wizard showed '" + [StudioWin]::Text($script:wizWindow) + "' (" + [StudioWin]::Class($script:wizWindow) + ")")
+    ShotScreen $script:wizWindow 'installer-wizard'
   } else {
     Note 'the installer wizard showed no window to capture'
   }
@@ -594,8 +635,8 @@ if ($Zip) {
   [void](Wait-Until 10 { -not (Get-Process -Id $wiz.Id -ErrorAction SilentlyContinue) })
   # Silently, as Settings, Apps or a script runs it: no questions.
   $setupLog = Join-Path $Out 'setup.log'
-  $sp = Start-Process -FilePath $SetupCopy -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog" -PassThru
-  $null = $sp.Handle
+  Note 'the setup exe: installing silently'
+  $sp = Start-Program $SetupCopy "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$setupLog`""
   $done = $sp.WaitForExit(600000)
   if (-not $done) { Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue }
   Check 'the setup exe installed silently (exit status 0)' { $done -and $sp.ExitCode -eq 0 }
@@ -702,8 +743,7 @@ if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
   Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
 } else {
-  $again = Start-Process -FilePath $SetupCopy -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
-  $null = $again.Handle
+  $again = Start-Program $SetupCopy '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
   $done = $again.WaitForExit(600000)
   if (-not $done) { Stop-Process -Id $again.Id -Force -ErrorAction SilentlyContinue }
   Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
