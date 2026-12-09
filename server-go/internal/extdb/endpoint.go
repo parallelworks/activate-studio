@@ -92,7 +92,16 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 				vecs = append(vecs, r.Vectors[0])
 			}
 		}
-		if len(done) == 0 && len(refused) == 0 {
+		if len(done) == 0 {
+			if len(refused) == 0 {
+				continue
+			}
+			// Every passage was refused. There is no vector to check a
+			// dimension against, but the refused passages' old rows must
+			// still go; the run goes on and counts them.
+			if err := writeEmbedded(a.db, e.ModelName, "", nil, refused, nil, 0); err != nil {
+				return st, err
+			}
 			continue
 		}
 		if e.Dims != 0 && dims != e.Dims {

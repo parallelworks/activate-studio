@@ -259,8 +259,11 @@ func writeEmbedded(db *sql.DB, model, prov string, done, refused []embedPart, ve
 		}
 	}
 	for _, p := range refused {
-		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ? AND chunk_id = ? AND vector_model_name = ? AND vector_mechanism = ? AND passage = ?",
-			p.asset, p.chunk, model, Mechanism, p.passage); err != nil {
+		// The refused passage's row goes, and so does any passage past the
+		// chunk's new cut: a smaller window than before leaves rows the
+		// chunk's text no longer reaches.
+		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ? AND chunk_id = ? AND vector_model_name = ? AND vector_mechanism = ? AND (passage = ? OR passage >= ?)",
+			p.asset, p.chunk, model, Mechanism, p.passage, p.total); err != nil {
 			tx.Rollback()
 			return err
 		}
