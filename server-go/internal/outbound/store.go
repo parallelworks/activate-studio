@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // StoreName is the store's file in INDEX_BASE.
@@ -164,11 +165,11 @@ func (s *Store) Put(target *url.URL, typed string) error {
 //	PUT /api/service-credential       {url, value}; "" forgets it
 //
 // Administrators only, and the value is never sent back.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	routes(mux, a, NewStore(a.Cfg.IndexBase), func(r *http.Request) (bool, string) { return mainlib.Administers(mainlib.Of(a, r)) })
 }
 
-func routes(mux *http.ServeMux, a *app.App, s *Store, administers func(*http.Request) (bool, string)) {
+func routes(mux route.Mux, a *app.App, s *Store, administers func(*http.Request) (bool, string)) {
 	h := func(f func(r *http.Request) (string, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 			if ok, why := administers(r); !ok {
