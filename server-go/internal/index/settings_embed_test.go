@@ -1,6 +1,7 @@
 package index
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
@@ -107,6 +108,19 @@ func TestDepthRecordKeepsTheEndpoint(t *testing.T) {
 	}
 	if ch := DepthChangeOf(was, DepthRecordOf(s, dir)); ch != nil {
 		t.Errorf("the same endpoint and model changed the record: %+v", ch)
+	}
+	// The record read back keeps the endpoint, so the same settings are not
+	// taken for a new endpoint at every sync.
+	file := filepath.Join(dir, "depth.json")
+	if err := WriteDepthRecord(file, was); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadDepthRecord(file)
+	if got == nil || got.EmbedEndpoint != was.EmbedEndpoint {
+		t.Fatalf("read back %+v, want the endpoint %q", got, was.EmbedEndpoint)
+	}
+	if ch := DepthChangeOf(*got, was); ch != nil {
+		t.Errorf("the record read back differs from what was written: %+v", ch)
 	}
 	t.Setenv("STUDIO_EMBED_ENDPOINT", "https://two.example/v1")
 	now := DepthRecordOf(s, dir)

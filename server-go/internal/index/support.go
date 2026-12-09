@@ -339,6 +339,9 @@ func ReadDepthRecord(file string) *DepthRecord {
 	if v, ok := r["embedModel"].(string); ok {
 		out.EmbedModel = v
 	}
+	if v, ok := r["embedEndpoint"].(string); ok {
+		out.EmbedEndpoint = v
+	}
 	return out
 }
 
