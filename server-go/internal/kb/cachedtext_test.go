@@ -22,7 +22,7 @@ func TestAPreviewSkipsTheStampLine(t *testing.T) {
 	if !ok || content != "The paper's text.\n" || truncated || format != "text" {
 		t.Fatalf("plain entry: %q, %v, %q, %v", content, truncated, format, ok)
 	}
-	put("paper", ProvenancePrefix+"by downmark 0.9 "+stamp+"\nThe paper's text.\n")
+	put("paper", ProvenancePrefix+"0.10.0 --> "+stamp+"\nThe paper's text.\n")
 	content, truncated, format, ok = CachedText("paper", cache)
 	if !ok || content != "The paper's text.\n" || truncated || format != "markdown" {
 		t.Fatalf("downmark entry: %q, %v, %q, %v", content, truncated, format, ok)
