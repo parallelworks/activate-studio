@@ -243,8 +243,11 @@ describe('the getting-started checklist', () => {
     location.hash = '#view=notices'
     await draw(<App />, 'strict')
     const card = await screen.findByRole('region', { name: 'Getting started' })
-    expect(card.parentElement).toBe(document.querySelector('main.content'))
-    expect(card).toBe(document.querySelector('main.content')!.lastElementChild)
+    // The page content sits in .content-views so the terminal panel can pull
+    // up below it; the card is still the last thing in the page.
+    const views = document.querySelector('main.content .content-views')
+    expect(card.parentElement).toBe(views)
+    expect(card).toBe(views!.lastElementChild)
     const css = readFileSync('src/styles.css', 'utf8').match(/^\.getting-started \{[^}]*\}/m)![0]
     expect(css).not.toMatch(/position:\s*(fixed|absolute|sticky)/)
     expect(card).toHaveTextContent('0 of 4 done')

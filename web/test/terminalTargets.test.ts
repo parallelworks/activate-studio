@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest'
+import type { UserLibrary } from '../src/api'
+import { targetKey, terminalTargets } from '../src/terminal/targets'
+
+function library(over: Partial<UserLibrary>): UserLibrary {
+  return {
+    id: over.id ?? 'lib',
+    label: over.label ?? 'Library',
+    site: over.site ?? '',
+    sourceDir: '/data',
+    sourceRoot: null,
+    indexRoot: null,
+    state: 'ready',
+    run: null,
+    error: null,
+    builtAt: null,
+    directories: null,
+    files: null,
+    scheduler: null,
+    ...over,
+  } as UserLibrary
+}
+
+const cluster = { name: 'cluster-a', label: 'Cluster A', status: 'running', running: true, type: 'slurm' }
+
+describe('the shells the terminal offers', () => {
+  it('offers this computer, the libraries it already reaches, and the clusters pw lists', () => {
+    const libraries = [
+      library({ id: 'remote', label: 'Remote data', transport: 'ssh', destination: 'ada@host', port: 2222 }),
+      library({ id: 'pw', label: 'Cluster data', transport: 'pw', site: 'cluster-a' }),
+    ]
+    const picks = terminalTargets(libraries, [cluster], false)
+    // The library on cluster-a and the cluster itself are one site: offered
+    // once, under the library's name.
+    expect(picks.map(p => p.label)).toEqual(['This computer', 'Remote data', 'Cluster data'])
+    expect(picks.map(p => targetKey(p.target))).toEqual(['local', 'ssh:ada@host', 'pw:cluster-a'])
+  })
+
+  it('does not offer a host the Studio has not configured', () => {
+    const picks = terminalTargets([], [], false)
+    expect(picks.map(p => p.label)).toEqual(['This computer'])
+  })
+
+  it('leaves this computer out with sign-in on', () => {
+    const picks = terminalTargets([], [cluster], true)
+    expect(picks.map(p => p.label)).toEqual(['cluster-a'])
+  })
+
+  it('keeps one pick per site when two libraries share it', () => {
+    const libraries = [
+      library({ id: 'a', label: 'One', transport: 'ssh', destination: 'ada@host' }),
+      library({ id: 'b', label: 'Two', transport: 'ssh', destination: 'ada@host' }),
+    ]
+    const picks = terminalTargets(libraries, [], true)
+    expect(picks.map(p => p.label)).toEqual(['One'])
+  })
+
+  it('skips a library that is not on a site a shell can open', () => {
+    const picks = terminalTargets([library({ transport: undefined, destination: null, reached: null })], [], true)
+    expect(picks).toEqual([])
+  })
+})

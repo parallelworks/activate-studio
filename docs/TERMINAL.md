@@ -1,20 +1,29 @@
 # Terminal
 
-The Terminal page opens a shell in the Studio. It has three targets:
+The terminal is a panel pulled up from the bottom of any page, not a page of
+its own. **Terminal** at the foot of the navigation or Ctrl and the backquote key
+toggles it; it stays open as the person moves between pages, its top edge
+drags to resize, and a tab holds each shell. Closing the panel ends the
+shells, after a word if one is still running; a tab's **×** ends just that
+shell.
+
+It has three targets:
 
 - **This computer**: a login shell as the POSIX user the Studio runs as.
   Offered only when sign-in is off: with sign-in on that shell would act as
   the Studio's account, which no person may borrow (the rule
   `agentsites.LocalSiteAllowed` states for the Code page).
 - **A host over ssh**: a login on an `ssh://` site, through the Studio user's
-  own keys and `~/.ssh/config`. The sites come from the person's libraries,
-  the hosts in `~/.ssh/config`, or a `user@host` typed in.
+  own keys and `~/.ssh/config`. The sites come from the person's libraries:
+  the Studio only offers a host it already reaches, so a host named solely in
+  `~/.ssh/config` is not offered. If the connection still fails, the shell
+  shows ssh's own message.
 - **A cluster over pw ssh**: a login on a cluster, through the `pw` CLI. It
   runs with the viewer's own ACTIVATE credential (`PW_API_KEY`), never the
   deployment's, so people sharing one Studio act as themselves on the cluster.
   A person who has not signed in with their own credential is refused.
 
-Leaving the page, or pressing Close, ends the shell.
+The panel asks before ending a shell that is still running.
 
 ## Identity
 
