@@ -513,7 +513,7 @@ function skipNames(): string[] {
 async function surveyDirs(root: string, maxLevel: number | null): Promise<{ count: number; locked: Locked[] }> {
   let n = 0
   const locked: Locked[] = []
-  const skip = new Set([...EXCLUDE_DIRS, '.claude', '.github'])
+  const skip = new Set(DEFAULT_SKIP)
   // Root writes in an index folder whatever its mode.
   const modes = lockingUser()
   const walk = async (dir: string, rel: string, level: number): Promise<void> => {

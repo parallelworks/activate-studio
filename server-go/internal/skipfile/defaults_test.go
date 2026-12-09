@@ -85,3 +85,24 @@ func TestNodeSkipListsMatch(t *testing.T) {
 		}
 	}
 }
+
+// Both places the Node server writes a skip-dirs.txt (the main folder's
+// index and a library's) must take the list from skipfile.ts: a second
+// literal list there is how the library build kept the old 13 names and
+// scanned .ssh and .aws into a home-folder library.
+func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
+	for _, name := range []string{"indexing.ts", "libraryBuild.ts"} {
+		path := filepath.Join("..", "..", "..", "server", "src", name)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		src := string(b)
+		if !strings.Contains(src, "from './skipfile.js'") || !strings.Contains(src, "DEFAULT_SKIP") {
+			t.Errorf("server/src/%s does not write the skip list from skipfile.ts", name)
+		}
+		if strings.Contains(src, "SKIP_ALSO") {
+			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", name)
+		}
+	}
+}

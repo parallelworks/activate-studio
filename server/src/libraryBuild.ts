@@ -22,6 +22,7 @@ import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sou
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
+import { DEFAULT_SKIP } from './skipfile.js'
 import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
 
 /**
@@ -271,13 +272,13 @@ export function stopLibraryJobs(): number {
   return n
 }
 
-/** Folders gufi_dir2index passes over besides EXCLUDE_DIRS. */
-const SKIP_ALSO = ['.claude', '.github']
-
+/** The folders a library's index passes over: the same skip list as the
+ *  main folder's (skipfile.ts), so a library of a home folder keeps keys
+ *  and tokens out of search too. */
 function skipFile(id: string): string {
   const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
   fs.mkdirSync(path.dirname(f), { recursive: true })
-  fs.writeFileSync(f, [...EXCLUDE_DIRS, ...SKIP_ALSO].join('\n') + '\n')
+  fs.writeFileSync(f, DEFAULT_SKIP.join('\n') + '\n')
   return f
 }
 
@@ -318,7 +319,7 @@ function countDbs(root: string, cap = 200_000): number {
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
 async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
-  const r = await scanLatestDetail(root, EXCLUDE_DIRS, SKIP_ALSO)
+  const r = await scanLatestDetail(root, EXCLUDE_DIRS, DEFAULT_SKIP)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
   return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }
