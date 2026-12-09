@@ -1108,7 +1108,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $script:newApp = Get-Process -Name $Name -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $Exe -and $_.Id -ne $u1.Process.Id } | Select-Object -First 1
       if ($script:newApp) { break }
-      if ($uFrame -le 15 -and $uClock.Elapsed.TotalSeconds -ge $uFrame) {
+      if ($uFrame -le 20 -and $uClock.Elapsed.TotalSeconds -ge ($uFrame * 0.5)) {
         ScreenFrame ("update-frame-{0:d2}" -f $uFrame)
         $uFrame++
       }
@@ -1116,7 +1116,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     }
     if ($script:newApp) {
       # The new window, painted: the last frames of the video.
-      foreach ($f in 1..3) { Start-Sleep -Seconds 1; ScreenFrame ("update-frame-{0:d2}" -f $uFrame); $uFrame++ }
+      foreach ($f in 1..6) { Start-Sleep -Seconds 1; ScreenFrame ("update-frame-{0:d2}" -f $uFrame); $uFrame++ }
     }
     Check 'the new version was opened again' { $null -ne $script:newApp }
     if ($script:newApp) {
@@ -1146,9 +1146,11 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $ok2 = Wait-Until 90 {
         try {
           $r2 = Invoke-RestMethod -TimeoutSec 15 ("http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"'))
-          $script:hits2 = (@($r2.results) | ForEach-Object { $_.name }) -join ', '
+          # The route answers with hits, each with the name and the mode
+          # that found it; vector is search by meaning.
+          $script:hits2 = (@($r2.hits) | ForEach-Object { "$($_.name)/$($_.mode)" }) -join ', '
         } catch { $script:hits2 = '' }
-        $script:hits2 -match 'cake\.txt'
+        $script:hits2 -match 'cake\.txt/vector'
       }
       Check "search by meaning works in the updated app ($($script:hits2))" { $ok2 }
       Check 'the unpacked copy it was made from is gone' { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.new")) }
