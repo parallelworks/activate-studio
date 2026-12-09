@@ -15,7 +15,7 @@ require_go_build() { # COMMIT REF
     fail "deploy/linux/build_app.sh at $1 does not build the Go version by default"
   git show "$1:deploy/mac/build_app.sh" | grep -c 'STUDIO_SERVER:-go-only' >/dev/null ||
     fail "deploy/mac/build_app.sh at $1 does not build the Go version by default"
-  for w in linux-app mac-app; do
+  for w in linux-app mac-app windows-app; do
     git show "$2:.github/workflows/$w.yml" 2>/dev/null | grep -c '^      channel:' >/dev/null ||
       fail ".github/workflows/$w.yml at $2 has no channel input"
   done

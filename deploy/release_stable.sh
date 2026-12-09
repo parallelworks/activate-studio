@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Publish a Stable release (docs/RELEASING.md, "A Stable release"): the
 # change log pull request for VERSION has merged, and this tags the commit,
-# publishes the release as "latest", builds the macOS and Linux apps for it
-# on the stable channel, and waits until every build is attached and the
-# fixed macos and linux releases carry it.
+# publishes the release as "latest", builds the macOS, Linux and Windows apps
+# for it on the stable channel, and waits until every build is attached and
+# the fixed macos, linux and windows releases carry it.
 #
 # Steps: checks (the commit is on the branch and builds the Go version, its
 # required CI checks passed, CHANGELOG.md at the commit starts with
@@ -12,10 +12,11 @@
 # newest Stable, the signing secrets are set); an annotated tag pushed to
 # origin; the GitHub release created with --verify-tag --latest and the
 # notes file; a wait of PUBLISH_WAIT seconds (a workflow dispatched at once
-# can fail with "release not found"); mac-app and linux-app dispatched on the
-# tag with release=VERSION and channel=stable; then it watches mac-app,
-# linux-app, extractor (started by the release) and container-go (started by
-# linux-app) to success, and runs the checks of --check.
+# can fail with "release not found"); mac-app, linux-app and windows-app
+# dispatched on the tag with release=VERSION and channel=stable; then it
+# watches mac-app, linux-app, windows-app, extractor (started by the release)
+# and container-go (started by linux-app) to success, and runs the checks of
+# --check.
 #
 # Usage: deploy/release_stable.sh VERSION NOTES_FILE [COMMIT]
 #        deploy/release_stable.sh VERSION --check
@@ -25,9 +26,9 @@
 #               pull request's commit
 #   --check     check a published release only, change nothing: it is
 #               latest, not a prerelease, carries every asset, its manifests
-#               are not signed for Preview, the macos and linux releases'
-#               manifests name it, and the newest run of each of its four
-#               workflows passed
+#               are not signed for Preview, the macos, linux and windows
+#               releases' manifests name it, and the newest run of each of its
+#               five workflows passed
 # Environment:
 #   RELEASE_BRANCH  the branch the commit must be on (default main)
 #   DRY_RUN=1       print what it would do after the checks, change nothing
@@ -54,19 +55,25 @@ command -v gh >/dev/null || fail "gh is needed"
 cd "$(git rev-parse --show-toplevel)"
 . deploy/release_common.sh
 
-WORKFLOWS="mac-app linux-app extractor container-go"
+WORKFLOWS="mac-app linux-app windows-app extractor container-go"
 ASSETS="activate-studio-macos-arm64.dmg activate-studio-macos-arm64.tar.gz activate-studio-macos-arm64.tar.gz.sha256
   activate-studio-macos-arm64.manifest.json activate-studio-macos-arm64.manifest.json.sig
   activate-studio-linux-x86_64.tar.gz activate-studio-linux-x86_64.tar.gz.sha256
   activate-studio-linux-x86_64.manifest.json activate-studio-linux-x86_64.manifest.json.sig
+  activate-studio-windows-x64.zip activate-studio-windows-x64.zip.sha256
+  activate-studio-windows-x64.manifest.json activate-studio-windows-x64.manifest.json.sig
+  activate-studio-windows-arm64.zip activate-studio-windows-arm64.zip.sha256
+  activate-studio-windows-arm64.manifest.json activate-studio-windows-arm64.manifest.json.sig
+  ACTIVATE-Studio-Setup.exe ACTIVATE-Studio-Setup.exe.sha256
+  ACTIVATE-Studio-Setup-arm64.exe ACTIVATE-Studio-Setup-arm64.exe.sha256
   index-extract-linux-x86_64.tar.gz index-extract-linux-x86_64.tar.gz.sha256
   index-extract-linux-aarch64.tar.gz index-extract-linux-aarch64.tar.gz.sha256"
 
 # The version a manifest on a release names, read from stdin.
 manifest_version() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' | head -n 1; }
 
-# The newest run of a workflow for the tag (mac-app, linux-app and
-# container-go run on it, extractor on its release), as "id status
+# The newest run of a workflow for the tag (mac-app, linux-app, windows-app
+# and container-go run on it, extractor on its release), as "id status
 # conclusion"; empty while there is none.
 run_of() { # WORKFLOW
   gh run list -R "$REPO" --workflow "$1.yml" --branch "$VERSION" -L 5 --json databaseId,status,conclusion,createdAt \
@@ -84,12 +91,12 @@ check_release() {
   for a in $ASSETS; do
     grep -qx "$a" <<<"$have" || { echo "  $VERSION has no $a" >&2; bad=1; }
   done
-  for m in activate-studio-macos-arm64 activate-studio-linux-x86_64; do
+  for m in activate-studio-macos-arm64 activate-studio-linux-x86_64 activate-studio-windows-x64 activate-studio-windows-arm64; do
     if gh release download "$VERSION" -R "$REPO" -p "$m.manifest.json" -O - 2>/dev/null | grep -Eq '"channel": *"preview"'; then
       echo "  $m.manifest.json on $VERSION is signed for Preview" >&2; bad=1
     fi
   done
-  for f in macos:activate-studio-macos-arm64 linux:activate-studio-linux-x86_64; do
+  for f in macos:activate-studio-macos-arm64 linux:activate-studio-linux-x86_64 windows:activate-studio-windows-x64; do
     v="$(gh release download "${f%%:*}" -R "$REPO" -p "${f#*:}.manifest.json" -O - 2>/dev/null | manifest_version || true)"
     if [ "$v" = "$VERSION" ]; then echo "  the ${f%%:*} release carries $VERSION"
     else echo "  the ${f%%:*} release carries ${v:-nothing}, not $VERSION" >&2; bad=1; fi
@@ -100,7 +107,7 @@ check_release() {
     else echo "  $w: ${1:+run $1 }${2:-not started} ${3:-}" >&2; bad=1; fi
   done
   [ "$bad" = 0 ] || fail "$VERSION is not finished; rerun a failed run with gh run rerun ID --failed (docs/RELEASING.md, \"When a build fails\") and check again"
-  say "$VERSION is released: latest, with the macOS and Linux apps, index-extract and the container image"
+  say "$VERSION is released: latest, with the macOS, Linux and Windows apps, index-extract and the container image"
 }
 
 if [ "$2" = --check ]; then
@@ -153,18 +160,18 @@ if [ "${DRY_RUN:-0}" != 1 ]; then
   say "published; waiting ${PUBLISH_WAIT:-60} s before dispatching the builds"
   sleep "${PUBLISH_WAIT:-60}"
 fi
-for w in mac-app linux-app; do
+for w in mac-app linux-app windows-app; do
   run gh workflow run "$w.yml" -R "$REPO" --ref "$VERSION" -f release="$VERSION" -f channel=stable
 done
-say "dispatched mac-app and linux-app for $VERSION (channel stable)"
+say "dispatched mac-app, linux-app and windows-app for $VERSION (channel stable)"
 [ "${DRY_RUN:-0}" = 1 ] && exit 0
 if [ "${WAIT:-1}" != 1 ]; then
-  echo "When mac-app, linux-app, extractor and container-go have passed: deploy/release_stable.sh $VERSION --check"
+  echo "When mac-app, linux-app, windows-app, extractor and container-go have passed: deploy/release_stable.sh $VERSION --check"
   exit 0
 fi
 
 # extractor starts on the release, container-go at the end of linux-app.
-for w in mac-app linux-app extractor container-go; do
+for w in mac-app linux-app windows-app extractor container-go; do
   for _ in $(seq 1 40); do
     id="$(run_of "$w" | cut -d' ' -f1 || true)"
     [ -z "$id" ] || break
