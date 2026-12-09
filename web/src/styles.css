@@ -2219,6 +2219,11 @@ a.identity-btn { text-decoration: none; }
 .voice-preview .view-sub { margin: 0; }
 .voice-preview > p.muted { margin: 0; font-size: 13px; }
 .voice-preview-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.service-token-row { display: flex; align-items: center; gap: 8px; }
+.service-token-row > :first-child { flex: 1; min-width: 0; }
+.connect-activate { display: flex; flex-direction: column; gap: 8px; }
+.connect-activate-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.connect-activate-else { margin: 0; font-size: 12px; }
 .mcp-snippet { margin-bottom: 6px; }
 
 /* The More button and its sheet are phone furniture; at desktop width

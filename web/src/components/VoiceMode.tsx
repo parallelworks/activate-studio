@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Button, Loader, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { useAppConfig } from '../config'
+import { ConnectActivate } from './ConnectActivate'
 import { endVoiceMode, clearVoiceMode, startVoiceMode, useVoiceMode } from '../voice/mode'
 import type { VoicePhase, VoiceSession, VoiceView } from '../voice/session'
 
@@ -99,6 +100,8 @@ function Bar({ session, dock, canvas }: { session: VoiceSession; dock: { left: n
       c.style.removeProperty('--voice-bar-h')
     }
   }, [canvas])
+  const [connected, setConnected] = useState(false)
+  useEffect(() => setConnected(false), [session])
   const ph = PHASE[view.phase]
   const running = session.active
   const task = view.tasks.find(t => t.state === 'running')
@@ -127,7 +130,10 @@ function Bar({ session, dock, canvas }: { session: VoiceSession; dock: { left: n
               <Button size="sm" onClick={() => startVoiceMode()}>Start again</Button>
             </>}
       </div>
-      {view.message && <p className={view.phase === 'failed' ? 'voice-message failed' : 'voice-message'}>{view.message}</p>}
+      {view.message && !connected && <p className={view.phase === 'failed' ? 'voice-message failed' : 'voice-message'}>{view.message}</p>}
+      {connected
+        ? <p className="voice-message">ACTIVATE is connected. Press Start again to talk.</p>
+        : view.needsActivate && <ConnectActivate host={view.needsActivate.host} onConnected={() => setConnected(true)} />}
       {running && task && (
         <p className="voice-task" data-testid="voice-task">
           <Loader inline decorative size={12} />

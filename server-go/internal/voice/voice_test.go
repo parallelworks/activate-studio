@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/outbound"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
@@ -79,6 +80,7 @@ func studio(t *testing.T, eff settings.Effective, admin, talks bool, tokens ...s
 		administers: func(*http.Request) (bool, string) { return admin, "Only administrators change this." },
 		mayTalk:     func(*http.Request) bool { return talks },
 		tokens:      func(string) []string { return append(tokens, "") },
+		out:         &outbound.Outbound{},
 		transport:   newTransport(),
 	}
 	mux := http.NewServeMux()
@@ -236,7 +238,7 @@ func TestRefusals(t *testing.T) {
 func TestStatus(t *testing.T) {
 	f := newFakeService(t, "good")
 	on := settings.Effective{VoicePreview: true, VoiceService: f.srv.URL}
-	if code, body := get(t, studio(t, on, true, true, "good"), "/api/voice/status"); code != 200 || body["answers"] != true {
+	if code, body := get(t, studio(t, on, true, true, "good"), "/api/voice/status"); code != 200 || body["answers"] != true || body["detail"] != "The voice service answers, and takes its own access token." {
 		t.Errorf("answering service: %d %v", code, body)
 	}
 	if code, body := get(t, studio(t, on, true, true, "stale"), "/api/voice/status"); code != 200 || body["answers"] != false || !strings.Contains(body["detail"].(string), "access token") {
@@ -248,8 +250,13 @@ func TestStatus(t *testing.T) {
 	if code, body := get(t, studio(t, settings.Effective{VoicePreview: true, VoiceService: gone}, true, true), "/api/voice/status"); code != 200 || body["answers"] != false || !strings.Contains(body["detail"].(string), "Nothing answers") {
 		t.Errorf("stopped service: %d %v", code, body)
 	}
-	if code, _ := get(t, studio(t, on, false, true, "good"), "/api/voice/status"); code != 403 {
-		t.Errorf("not an administrator: %d", code)
+	// Someone who may talk but not change the settings is told why it does
+	// not answer, without the address.
+	if code, body := get(t, studio(t, on, false, true, "good"), "/api/voice/status"); code != 200 || body["answers"] != true || body["service"] != nil {
+		t.Errorf("not an administrator: %d %v", code, body)
+	}
+	if code, _ := get(t, studio(t, on, false, false, "good"), "/api/voice/status"); code != 403 {
+		t.Errorf("not signed in: %d", code)
 	}
 }
 
