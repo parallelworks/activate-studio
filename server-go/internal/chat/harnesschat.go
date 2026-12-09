@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness/ursa"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -64,32 +66,52 @@ func (m *Module) harnessNamed(id string) harness.Harness {
 	return nil
 }
 
-// harnessWhy says why h cannot answer here, "" when it can. One runs its
-// commands as the Studio's own account, so it answers only on a Studio one
-// person uses.
-func (m *Module) harnessWhy(h harness.Harness) string {
-	if m.A.Cfg.AuthEnabled() {
-		return h.Info().Name + " runs as this Studio's own account, so it is offered only on a Studio without sign-in."
+// harnessWhy says why h cannot answer the person u, "" when it can.
+func (m *Module) harnessWhy(u *auth.User, h harness.Harness) string {
+	if why := m.harnessBars(u, h.Info().Name); why != "" {
+		return why
 	}
 	return h.Unavailable()
 }
 
+// harnessBars says why u may not use an outside harness here, "" when they
+// may. One runs its commands as the Studio's own account, so on a Studio
+// with sign-in only the person that account is (mainlib.Owner) may.
+func (m *Module) harnessBars(u *auth.User, name string) string {
+	if !m.A.Cfg.AuthEnabled() {
+		return ""
+	}
+	if u != nil && mainlib.Owner(mainlib.Person{AuthEnabled: true, ID: u.ID, Username: u.Username}) {
+		return ""
+	}
+	owner := mainlib.RunsAs()
+	if owner == "" {
+		return name + " runs commands as this Studio's own account, so where people sign in only the person the Studio runs as may use it, and this Studio does not say who that is (PW_USER)."
+	}
+	as := "you are not signed in"
+	if u != nil {
+		as = "you are signed in as " + u.Username
+	}
+	return name + " runs commands as this Studio's own account, so only " + owner + ", whom the Studio runs as, may use it; " + as + "."
+}
+
 // harnessGone says why the outside harness that answers a chat does not
-// now, in a sentence, "" when it does.
-func (m *Module) harnessGone(id string) string {
+// now answer r's person, in a sentence, "" when it does.
+func (m *Module) harnessGone(r *http.Request, id string) string {
 	for _, e := range m.harnesses {
 		if in := e.h.Info(); in.ID == id {
 			if !e.on() {
 				return in.Name + " is switched off in [Settings, Feature previews](#view=settings:previews?" + engineNoteMark + ")."
 			}
-			return m.harnessWhy(e.h)
+			return m.harnessWhy(user(r), e.h)
 		}
 	}
 	return "What answered this chat is not on this Studio."
 }
 
-// harnessList is the outside harnesses for the chat's menu.
-func (m *Module) harnessList() []any {
+// harnessList is the outside harnesses for the chat's menu, as r's person
+// may use them.
+func (m *Module) harnessList(r *http.Request) []any {
 	out := []any{}
 	for _, e := range m.harnesses {
 		if !e.on() {
@@ -97,7 +119,7 @@ func (m *Module) harnessList() []any {
 		}
 		in := e.h.Info()
 		var reason any
-		if why := m.harnessWhy(e.h); why != "" {
+		if why := m.harnessWhy(user(r), e.h); why != "" {
 			reason = why
 		}
 		out = append(out, reqbody.O("id", in.ID, "name", in.Name, "hint", in.Hint, "agents", in.Agents, "reason", reason, "picksModel", e.h.Relays()))
@@ -123,7 +145,7 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 		if hh == nil {
 			return apierr.New(404, "this Studio offers no such harness; switch its preview on in Settings, Feature previews")
 		}
-		if why := m.harnessWhy(hh); why != "" {
+		if why := m.harnessWhy(user(r), hh); why != "" {
 			return reqbody.OK(w, reqbody.O("ok", false, "detail", why))
 		}
 		where, err := hh.Check(r.Context())
@@ -151,6 +173,11 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 // reply in the conversation.
 func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody, convID, model string, h harness.Harness) error {
 	ctx, in := r.Context(), h.Info()
+	// The engine was chosen by this rule too; here nothing gets past it.
+	if why := m.harnessBars(user(r), in.Name); why != "" {
+		res.event("error", reqbody.O("message", why, "kind", "harness"))
+		return nil
+	}
 	fail := func(msg, kind string) error {
 		res.event("error", reqbody.O("message", msg, "kind", kind))
 		return nil
@@ -185,7 +212,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 		if m.cred(r) == nil {
 			m.refreshAccess(r, 15000)
 		}
-		if m.deploymentModelsKey() == "" && m.cred(r) == nil && !m.LLM.SidecarConfigured() {
+		if cred := m.cred(r); m.personalRequired(cred) || m.deploymentModelsKey() == "" && cred == nil && !m.LLM.SidecarConfigured() {
 			return fail(m.noCredential(r), "credential")
 		}
 	}
@@ -220,7 +247,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	end := m.harnessTurns.begin(t)
 	defer end()
 
-	token, err := m.issueHarnessChatToken(convID, in.ID)
+	token, err := m.issueHarnessChatToken(user(r), convID, in.ID)
 	if err != nil {
 		return err
 	}

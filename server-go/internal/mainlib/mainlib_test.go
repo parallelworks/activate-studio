@@ -138,3 +138,32 @@ func TestChangedLogsWhoWhatWhere(t *testing.T) {
 		t.Errorf("without sign-in: %q", a)
 	}
 }
+
+// The owner is the person the Studio runs as, by user name or id, never
+// an administrator it names, and nobody where it names no one.
+func TestOwner(t *testing.T) {
+	defer func(g func(string) string) { Getenv = g }(Getenv)
+	for _, c := range []struct {
+		runsAs string
+		p      Person
+		want   bool
+	}{
+		{"Olivia.Example", Person{Username: "olivia.example"}, true},
+		{" Olivia.Example ", Person{ID: "user:Olivia.Example", Username: "sub-1"}, true},
+		{"olivia", Person{ID: "olivia"}, true},
+		{"olivia", Person{ID: "b1", Username: "bob", Email: "olivia"}, false},
+		{"olivia", Person{Username: "ada"}, false},
+		{"group:kb", Person{Username: "bob", Groups: []string{"kb"}}, false},
+		{"olivia", Person{}, false},
+		{"", Person{}, false},
+		{"", Person{ID: "user:", Username: ""}, false},
+		{" ", Person{Username: "ada"}, false},
+	} {
+		Getenv = func(k string) string {
+			return map[string]string{"PW_USER": c.runsAs, "STUDIO_ADMINS": "ada group:kb"}[k]
+		}
+		if got := Owner(c.p); got != c.want {
+			t.Errorf("PW_USER %q, %+v: %v", c.runsAs, c.p, got)
+		}
+	}
+}

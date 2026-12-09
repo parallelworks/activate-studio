@@ -152,9 +152,9 @@ func (m *Module) issueChatToken(u *auth.User, conv string) (string, error) {
 	return m.sealToken(chatToken{Kind: chatTokenKind, User: u, Conv: conv, Exp: time.Now().Add(chatTokenTTL).Unix()})
 }
 
-// issueHarnessChatToken is an outside harness's MCP bearer in conv.
-func (m *Module) issueHarnessChatToken(conv, harness string) (string, error) {
-	return m.sealToken(chatToken{Kind: chatTokenKind, Conv: conv, Harness: harness, Exp: time.Now().Add(chatTokenTTL).Unix()})
+// issueHarnessChatToken is an outside harness's MCP bearer in conv, for u.
+func (m *Module) issueHarnessChatToken(u *auth.User, conv, harness string) (string, error) {
+	return m.sealToken(chatToken{Kind: chatTokenKind, User: u, Conv: conv, Harness: harness, Exp: time.Now().Add(chatTokenTTL).Unix()})
 }
 
 func (m *Module) sealToken(t chatToken) (string, error) {
@@ -453,12 +453,12 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 		v.current = v.newChat
 		if hint == enginePWCode || hint == engineStudio {
 			v.current = hint
-		} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(h) == "" {
+		} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
 			v.current = hint
 		}
 	} else if v.current != enginePWCode && v.current != engineStudio {
 		// An outside harness's chat, where it does not answer now.
-		if gone := m.harnessGone(v.current); gone != "" {
+		if gone := m.harnessGone(r, v.current); gone != "" {
 			v.current = engineStudio
 			v.fallback = gone + " The Studio answered. [About switching](#view=help:chat?" + engineNoteMark + ")"
 		}
@@ -488,7 +488,7 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 	c := m.Conv.Get(convID)
 	engine, note := asked, ""
 	if h := m.harnessNamed(asked); h != nil {
-		if why := m.harnessWhy(h); why != "" {
+		if why := m.harnessWhy(user(r), h); why != "" {
 			return "", "", pwErr(409, why)
 		}
 	}
@@ -1480,7 +1480,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
 			"pwcode", why == "", "reason", reason, "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
-			"harnesses", m.harnessList(), "harnessAgent", agent))
+			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	// Whether a new pw code chat needs a model chosen first.
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
@@ -1511,7 +1511,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			}
 		}
 		if outside != nil {
-			if why := m.harnessWhy(outside); why != "" {
+			if why := m.harnessWhy(user(r), outside); why != "" {
 				return pwErr(409, why)
 			}
 		}
