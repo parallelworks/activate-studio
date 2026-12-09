@@ -288,6 +288,58 @@ test('a library follows the lists for all libraries, so removing a name indexes 
   assert.equal(fs.readFileSync(own, 'utf8'), mine, 'the person\'s file is not overwritten')
 })
 
+test('the scan of a library takes the skip file alone, so a removed name is seen', async () => {
+  // .git is in the defaults and in the server's own browse list; once a
+  // person takes it off the list the build indexes it, so the scan must see
+  // it change too. It passed over it before, and the sync never followed.
+  const all = path.join(dir, 'ix', 'skip-dirs.txt')
+  write(all, DEFAULT_SKIP.join('\n') + '\n')
+  const repo = path.join(dir, 'scanrepo')
+  write(path.join(repo, 'visible.md'), '# visible\n')
+  write(path.join(repo, '.git', 'old.txt'), 'x')
+  const id = 'scanlib'
+  let r = await B.scanDirsDetail(repo, id)
+  assert.equal(r.latest['.git'], undefined, 'a name on the list is passed over')
+  fs.writeFileSync(all, DEFAULT_SKIP.filter(n => n !== '.git').join('\n') + '\n')
+  r = await B.scanDirsDetail(repo, id)
+  assert.ok(r.latest['.git'] > 0, 'the scan must enter a folder the person took off the list')
+  assert.ok(r.files.get('.git') >= 1, 'and count the files in it')
+  fs.writeFileSync(all, DEFAULT_SKIP.join('\n') + '\n')
+})
+
+test('a folder the scan also held back is seen again once its name leaves the list', { skip }, async () => {
+  // .git is both in the defaults and in the server's own browse list; the
+  // list of what is left out must be the one that decides, as gufi reads it.
+  const all = path.join(dir, 'ix', 'skip-dirs.txt')
+  if (!fs.existsSync(all)) write(all, DEFAULT_SKIP.join('\n') + '\n')
+  const names = fs.readFileSync(all, 'utf8').split('\n').filter(Boolean)
+  assert.ok(names.includes('.git'))
+  const repo = path.join(dir, 'repo')
+  write(path.join(repo, 'visible.md'), '# visible\n')
+  write(path.join(repo, '.git', 'old.txt'), 'The marker word is zorblaxian.\n')
+  const r = await call('POST', '/api/libraries/build', { sourceRoot: repo, label: 'Repo', create: true })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const id = r.body.library.id
+  const card = async () => (await call('GET', '/api/libraries')).body.libraries.find(l => l.id === id)
+  const l = await waitReady(id)
+  assert.equal(l.build.files, 1, 'the defaults leave .git out')
+  // .git taken off the list: the build indexes it at the next sync.
+  fs.writeFileSync(all, names.filter(n => n !== '.git').join('\n') + '\n')
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 2, 'the folder is indexed at the next sync')
+  // A file written inside it later is seen by the next sync, not passed over.
+  write(path.join(repo, '.git', 'new.md'), 'The marker word is quibblax.\n')
+  await B.syncLibrary(id)
+  const lib = L.getLibrary(id)
+  assert.deepEqual((await G.searchFts('quibblax', 5, lib.indexRoot)).map(h => h.path), ['.git/new.md'],
+    'the scan must enter a folder the person took off the list')
+  // Added back: the folder leaves the index.
+  fs.writeFileSync(all, names.join('\n') + '\n')
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 1, 'the folder is left out again')
+  assert.equal(fs.existsSync(path.join(L.getLibrary(id).indexRoot, '.git', 'db.db')), false)
+})
+
 test('the depth is set per library the Studio builds, in Settings, Libraries', { skip }, async () => {
   const lib = id => call('GET', '/api/libraries').then(r => r.body.libraries.find(l => l.id === id))
   assert.deepEqual([(await lib('kb')).depth, (await lib('kb')).meaning], ['meaning-documents', 'documents'], 'the main folder starts at Meaning on documents')

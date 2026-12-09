@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { authEnabled } from './auth.js'
-import { EXCLUDE_DIRS, GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
+import { GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
 import { sofficeFound } from './extractors.js'
 import { invalidateDbList, treeStats, verifyTree } from './gufi.js'
 import { getIndexJob, startIndexJob, type IndexJob } from './indexing.js'
@@ -330,8 +330,10 @@ function countDbs(root: string, cap = 200_000): number {
  *  sweep records them; the folders that could not be listed for want of
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
-async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
-  const r = await scanLatestDetail(root, EXCLUDE_DIRS, libraryId ? skipNamesOf(libraryId) : DEFAULT_SKIP)
+export async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(root, [], libraryId ? skipNamesOf(libraryId) : DEFAULT_SKIP)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
   return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }

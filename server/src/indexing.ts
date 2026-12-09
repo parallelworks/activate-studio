@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import {
-  EMBED_CACHE, EXCLUDE_DIRS, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
+  EMBED_CACHE, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
   gufiEnv, indexerEnv,
 } from './config.js'
 import { invalidateDbList, verifyTree } from './gufi.js'
@@ -1036,7 +1036,9 @@ async function scanKbDirs(): Promise<Map<string, DirScan>> {
   // a dot folder the build skips (.claude, .github) must not move its
   // folder's time here, or the sweep re-indexes a folder nothing changed in.
   const skip = skipNames()
-  const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS, skip)
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(KB_ROOT, [], skip)
   for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
   // search and Query (omissions.ts), and kept as last indexed by the sweep.

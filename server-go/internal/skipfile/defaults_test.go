@@ -97,8 +97,8 @@ func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 		need []string
 	}{ // A library's file follows the list for all (skipfile.followSkip), which
 		// is mainSkipNames(INDEX_BASE); a sync scans with the library's list.
-		{"indexing.ts", []string{writes, `return DEFAULT_SKIP`, `const skip = new Set\(skipNames\(\)\)`}},
-		{"libraryBuild.ts", []string{`followSkip\(f, mainSkipNames\(INDEX_BASE\)\)`, `skipNamesOf\(libraryId\)`}},
+		{"indexing.ts", []string{writes, `return DEFAULT_SKIP`, `const skip = new Set\(skipNames\(\)\)`, `scanLatestDetail\(KB_ROOT, \[\], skip\)`}},
+		{"libraryBuild.ts", []string{`followSkip\(f, mainSkipNames\(INDEX_BASE\)\)`, `skipNamesOf\(libraryId\)`, `scanLatestDetail\(root, \[\], `}},
 	} {
 		path := filepath.Join("..", "..", "..", "server", "src", c.name)
 		b, err := os.ReadFile(path)
@@ -116,6 +116,12 @@ func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 		}
 		if c.name == "libraryBuild.ts" && strings.Contains(src, "fs.writeFileSync(f, DEFAULT_SKIP") {
 			t.Errorf("server/src/libraryBuild.ts writes the defaults into a library's skip file; it must follow the person's list")
+		}
+		// The scan must read the skip file alone, as gufi_dir2index does; a
+		// browse-only list passed beside it keeps a folder out of the sync
+		// after its name leaves the list.
+		if regexp.MustCompile(`scanLatestDetail\([^)]*EXCLUDE_DIRS`).MatchString(src) {
+			t.Errorf("server/src/%s passes EXCLUDE_DIRS to the scan; only the skip file decides what is left out", c.name)
 		}
 		if strings.Contains(src, "SKIP_ALSO") {
 			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", c.name)
