@@ -90,8 +90,8 @@ func Register(mux route.Mux, a *app.App) {
 		tokens:      serviceTokens,
 		out:         outbound.Of(a),
 		transport:   newTransport(),
-		local:       localManager(a),
 	}
+	m.local = localService(a, m)
 	m.Routes(mux)
 }
 

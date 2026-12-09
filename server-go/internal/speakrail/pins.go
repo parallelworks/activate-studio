@@ -149,3 +149,6 @@ const softwareBytes = 2 * 1_000_000_000
 func Pin() string { return pin }
 
 var pin = pinOf(asyncPatch, loopbackShim, modelsJSON)
+
+// Label names the setup id.
+func Label(id string) string { s, _ := setup(id); return s.Label }

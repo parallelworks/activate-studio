@@ -3,6 +3,7 @@ package workflows
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -321,4 +322,21 @@ func TestInstallCopiesTheOwnersRecord(t *testing.T) {
 
 func runsInput(slug, workflow string) runs.RecordInput {
 	return runs.RecordInput{Slug: slug, Workflow: workflow}
+}
+
+// Another part of the Studio launches a workflow it chose, as the person,
+// whether or not the collection has it.
+func TestLaunchForAnotherPartOfTheStudio(t *testing.T) {
+	f := tabFixture(t)
+	f.r.Curated = func() []string { return nil }
+	l, err := f.r.Launch(httptest.NewRequest("POST", "/", nil), "batch-job", jsonv.NewObject("resource", "pw://someone/gpu", "steps", 3), false)
+	if err != nil || l.Slug != "batch-job-00001" || l.NeedsTrust {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if f.r.RunState(l.Slug) != "running" || f.r.RunState("other") != "" {
+		t.Error("the run is not followed")
+	}
+	if _, err := f.r.Launch(httptest.NewRequest("POST", "/", nil), "github.com/x", nil, false); err == nil {
+		t.Error("takes what is not a workflow")
+	}
 }

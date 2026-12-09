@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openUpdates } from '../src/api'
 import { ServerSection, addressOn } from '../src/components/ServerSection'
 import { GENERAL_TABS, SettingsView, settingsTarget } from '../src/views/SettingsView'
+import { VoicePreview } from '../src/components/VoicePreview'
 import { reloadAppConfig, useAppConfig } from '../src/config'
 
 function Config() { useAppConfig(); return null }
@@ -54,6 +55,8 @@ interface Server {
   /** /api/voice/local's answers: how it stands, and after each action. */
   local?: Record<string, unknown>
   actions?: Record<string, Record<string, unknown>>
+  /** /api/platform/clusters. */
+  clusters?: Record<string, unknown>[]
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -91,6 +94,7 @@ function stub(over: Partial<Server> = {}): Server {
       return reply({ login: { host: 'platform.example', state: s.login ?? 'waiting', url: 'https://platform.example/device', code: 'AB-CD', context: null, message: null } })
     }
     if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
+    if (url === '/api/platform/clusters' && s.clusters) return reply({ clusters: s.clusters })
     if (url.startsWith('/api/voice/local/')) {
       s.posts.push({ url, body })
       const next = s.actions?.[url.split('/').pop()!]
@@ -467,6 +471,54 @@ describe('Settings, General tabs', () => {
     await screen.findByRole('switch', { name: 'Voice conversations' })
     expect(screen.queryByTestId('voice-local')).toBeNull()
     expect(screen.getByTestId('voice-preview').textContent).toContain('speakrail workflow')
+  })
+
+  it('Feature previews, voice: on a Studio ACTIVATE started, one button runs the speakrail workflow on its host', async () => {
+    const hosted = { hosted: true, on: false }
+    const s = stub({ local: { ...FITS, ...hosted, resource: 'pw://ann/gpu' }, actions: {
+      setup: { ...FITS, ...hosted, resource: 'pw://ann/gpu', trust: 'It asks for access to your account variables (*).' },
+      stop: { ...hosted, on: true, state: 'stopped', run: 'calm-otter', installed: HERE },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain("This Studio's host can run the voice service (NVIDIA RTX 4080, 16 GB)")
+    expect(box.textContent).not.toContain('This computer')
+    fireEvent.click(within(box).getByRole('button', { name: 'Set up voice' }))
+    const ask = await screen.findByRole('dialog')
+    expect(ask.textContent).toContain('account variables (*)')
+    expect(s.posts.at(-1)).toEqual({ url: '/api/voice/local/setup', body: { setup: 'nvidia-e4b-16gb', resource: 'pw://ann/gpu' } })
+    s.actions!.setup = { ...hosted, on: true, state: 'starting', run: 'calm-otter', installed: HERE, detail: 'The speakrail workflow is starting it (run calm-otter). It can take half an hour.' }
+    fireEvent.click(within(ask).getByRole('button', { name: 'Approve and start' }))
+    await waitFor(() => expect(s.posts.at(-1)!.body).toEqual({ setup: 'nvidia-e4b-16gb', resource: 'pw://ann/gpu', trust: true }))
+    expect(await within(box).findByText(/run calm-otter/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Voice conversations', hidden: true })).toHaveAttribute('aria-checked', 'true'))
+    s.local = { ...hosted, on: true, state: 'ready', run: 'calm-otter', installed: HERE }
+    expect(await within(box).findByText("The voice service runs on this Studio's host", undefined, { timeout: 3000 })).toBeInTheDocument()
+    fireEvent.click(within(box).getByRole('button', { name: 'Stop', hidden: true }))
+    expect(await within(box).findByText('The voice service is stopped')).toBeInTheDocument()
+    expect(within(box).getByRole('button', { name: 'Start', hidden: true })).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: offered to the administrator of a hosted Studio people sign in to', async () => {
+    stub({ local: { ...FITS, hosted: true, resource: 'pw://ann/gpu' } })
+    render(<VoicePreview checked={false} service="" saved="" signIn onChange={() => {}} onService={() => {}} onLocal={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'Set up voice' })).toBeEnabled()
+    expect(screen.getByTestId('voice-signin')).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: a hosted Studio that does not know its host asks which it is', async () => {
+    const s = stub({ local: { ...FITS, hosted: true }, clusters: [
+      { value: 'pw://ann/gpu', label: 'GPU box', status: 'active' }, { value: 'shared', label: 'Shared', status: 'active' }, { value: 'pw://ann/old', label: 'Old', status: 'off' },
+    ] })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    const pick = await within(box).findByRole('combobox', { name: "This Studio's host" })
+    expect(within(box).getByRole('button', { name: 'Set up voice' })).toBeDisabled()
+    fireEvent.click(pick)
+    expect((await screen.findAllByRole('option')).map(o => o.textContent)).toEqual(['GPU box', 'Shared'])
+    expect(s.posts).toEqual([])
   })
 
   it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {

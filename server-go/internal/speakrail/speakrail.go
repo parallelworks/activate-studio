@@ -111,6 +111,14 @@ type State struct {
 	Detail string `json:"detail,omitempty"`
 	// On is whether voice is on, through this Speakrail.
 	On bool `json:"on"`
+
+	// On a Studio ACTIVATE started (Hosted), the service is a run of the
+	// speakrail workflow (Run) on the Studio's host (Resource, where it is
+	// known), and Trust is what the person has to approve first.
+	Hosted   bool   `json:"hosted,omitempty"`
+	Run      string `json:"run,omitempty"`
+	Resource string `json:"resource,omitempty"`
+	Trust    string `json:"trust,omitempty"`
 }
 
 // record is <home>/studio.json: what the Studio installed. Its presence
@@ -218,7 +226,7 @@ func (m *Manager) Here() bool {
 }
 
 // Start starts the service where it does not run, without waiting.
-func (m *Manager) Start() error {
+func (m *Manager) Start(context.Context) error {
 	_, err := m.ensure()
 	return err
 }

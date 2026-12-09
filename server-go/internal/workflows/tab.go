@@ -1138,22 +1138,26 @@ func (r *Routes) run(w http.ResponseWriter, req *http.Request) (any, error) {
 	if err := r.requireReachable(ctx); err != nil {
 		return nil, err
 	}
+	return r.submit(ctx, v, e, coalesce(at(body, "inputs"), jsonv.NewObject()), truthy(at(body, "dryRun")), at(body, "trust") == true)
+}
+
+// submit runs e with values as v, or validates them with dry. trust
+// approves the access the workflow's repository asks for.
+func (r *Routes) submit(ctx context.Context, v viewerKey, e *Entry, values any, dry, trust bool) (any, error) {
 	d, err := r.definitionOf(ctx, e, v.key)
 	if err != nil {
 		return nil, err
 	}
-	values := coalesce(at(body, "inputs"), jsonv.NewObject())
 	user := ""
 	if s, ok := v.username.(string); ok {
 		user = s
 	}
 	values = ResolveStudioRefs(wfparser.PrepareSubmittableValues(d.YAML, values, user))
-	dry := truthy(at(body, "dryRun"))
 	args := []string{"workflows", "run", d.RunAs, "-i", string(jsonv.MustMarshal(values)), "-o", "json"}
 	if dry {
 		args = append(args, "--dry-run")
 	}
-	if len(d.Permissions) > 0 && at(body, "trust") == true {
+	if len(d.Permissions) > 0 && trust {
 		args = append(args, "--trust")
 	}
 	// Raw CLI errors here: the workspace runner recognizes a stopped

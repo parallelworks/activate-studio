@@ -35,7 +35,7 @@ func (f *fakeLocal) Setup(_ context.Context, id string) error {
 	return f.err
 }
 func (f *fakeLocal) Cancel()                      { f.did = append(f.did, "cancel") }
-func (f *fakeLocal) Start() error                 { f.did = append(f.did, "start"); return f.err }
+func (f *fakeLocal) Start(context.Context) error  { f.did = append(f.did, "start"); return f.err }
 func (f *fakeLocal) Stop(context.Context) error   { f.did = append(f.did, "stop"); return f.err }
 func (f *fakeLocal) Remove(context.Context) error { f.did = append(f.did, "remove"); return f.err }
 func (f *fakeLocal) Talking() func()              { f.talks.Add(1); return func() { f.talks.Add(-1) } }
