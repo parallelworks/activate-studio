@@ -78,7 +78,12 @@ func register(mux route.Mux, a *app.App) *Core {
 
 	h("GET /api/kb/model", c.model)
 
-	c.exts.Seed(func(m string) { a.Log.Info(m) })
+	// Seeding writes into the index folder, so it waits for a real start:
+	// registering the tracks also serves the routes subcommand, which must
+	// leave the machine as it found it.
+	a.OnStart("extensions: seed", func(ctx context.Context) {
+		c.exts.Seed(func(m string) { a.Log.Info(m) })
+	})
 	a.OnStart("personas: label", func(ctx context.Context) {
 		if n := c.labelPersonas(ctx, nil); n > 0 {
 			a.Log.Info("personas: labeled definitions", "n", n)
