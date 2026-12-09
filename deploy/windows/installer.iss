@@ -57,8 +57,15 @@ Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}"; Flags: skipifsourcedoesntexist
 Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}\app\bin"; Flags: skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"
-Name: "{userdesktop}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; Tasks: desktopicon
+; In Start Menu\Programs itself, where the zip's install.ps1 puts it, so the
+; two ways of installing leave one shortcut rather than a folder beside it.
+Name: "{userprograms}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\ACTIVATE Studio.exe"; Description: "Launch ACTIVATE Studio"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; The folder whole: the app updates itself by replacing it, so files the
+; installer never wrote (the updated version's) are there by uninstall time.
+Type: filesandordirs; Name: "{app}"

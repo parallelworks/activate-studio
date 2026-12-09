@@ -141,6 +141,14 @@ public static class StudioWin {
     }, IntPtr.Zero);
     return list.ToArray();
   }
+  // Every shown top-level window, of every process.
+  public static IntPtr[] All() {
+    var list = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr h, IntPtr l) { if (IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+    return list.ToArray();
+  }
+  // The process a window belongs to.
+  public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   // "class: text" of each window inside a window (a dialog's message and buttons).
   public static string[] Children(IntPtr parent) {
     var list = new List<string>();
@@ -608,16 +616,20 @@ if ($Zip) {
   # The wizard a person first sees: launched, captured, then ended without
   # installing anything, so the silent run below starts from nothing.
   Note 'the installer wizard: starting it'
+  # Inno's setup loader starts the setup that shows the wizard in a child
+  # process, so the window is looked for as one that was not there before,
+  # not as one of the started process.
+  $script:hadWindows = @{}
+  foreach ($h in @([StudioWin]::All())) { $script:hadWindows[[int64]$h] = $true }
+  $script:wizPid = 0
   $wiz = Invoke-Program $SetupCopy
   Note "the installer wizard: started (pid $($wiz.Id))"
   $script:wizWindow = [IntPtr]::Zero
-  [void](Wait-Until 60 {
+  [void](Wait-Until 120 {
       $script:wizWindow = [IntPtr]::Zero
-      # Inno's wizard is a window of its own, not class #32770: the largest
-      # visible top-level window of the process is it (a small dialog may
-      # be up beside it).
       $area = 0
-      foreach ($h in @([StudioWin]::Windows([uint32]$wiz.Id))) {
+      foreach ($h in @([StudioWin]::All())) {
+        if ($script:hadWindows.ContainsKey([int64]$h)) { continue }
         $r = New-Object StudioWin+RECT
         if (-not [StudioWin]::GetWindowRect($h, [ref]$r)) { continue }
         $a = ($r.Right - $r.Left) * ($r.Bottom - $r.Top)
@@ -626,12 +638,16 @@ if ($Zip) {
       $script:wizWindow -ne [IntPtr]::Zero
     })
   if ($script:wizWindow -ne [IntPtr]::Zero) {
-    Note ("the installer wizard showed '" + [StudioWin]::Text($script:wizWindow) + "' (" + [StudioWin]::Class($script:wizWindow) + ")")
+    $script:wizPid = [StudioWin]::PidOf($script:wizWindow)
+    Note ("the installer wizard showed '" + [StudioWin]::Text($script:wizWindow) + "' (" + [StudioWin]::Class($script:wizWindow) + ", pid $($script:wizPid))")
     ShotScreen $script:wizWindow 'installer-wizard'
   } else {
     Note 'the installer wizard showed no window to capture'
   }
-  if ($wiz -and -not $wiz.HasExited) { Stop-Process -Id $wiz.Id -Force -ErrorAction SilentlyContinue; [void]$wiz.WaitForExit(30000) }
+  foreach ($procId in @($wiz.Id, $script:wizPid) | Where-Object { $_ -and $_ -gt 0 } | Select-Object -Unique) {
+    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+  }
+  if ($wiz -and -not $wiz.HasExited) { [void]$wiz.WaitForExit(30000) }
   [void](Wait-Until 10 { -not (Get-Process -Id $wiz.Id -ErrorAction SilentlyContinue) })
   # Silently, as Settings, Apps or a script runs it: no questions.
   $setupLog = Join-Path $Out 'setup.log'
@@ -697,8 +713,12 @@ if ($Zip) {
   }
 }
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
+Note "the Start menu shortcut: $Lnk -> '$($sc.TargetPath)', working directory '$($sc.WorkingDirectory)'"
 Check "the Start menu shortcut opens $Name.exe in its folder" { (Test-Path -LiteralPath $Lnk) -and $sc.TargetPath -eq $Exe -and $sc.WorkingDirectory -eq $Dest }
 $entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
+if ($entry) {
+  Note "Settings, Apps: '$($entry.DisplayName)', version '$($entry.DisplayVersion)', folder '$($entry.InstallLocation)', '$($entry.UninstallString)'"
+}
 if ($Zip) {
   Check 'Settings, Apps lists it with its version, folder and uninstall commands' {
     $entry -and $entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $manifest.version -and $entry.InstallLocation -eq $Dest -and
