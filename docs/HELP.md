@@ -64,10 +64,11 @@ Equations in an answer are typeset, whether the model writes them as `\( \)` and
 
 ### Choose what answers: pw code or the Studio
 
-The button at the top right, **pw code** or **Studio**, names what answers the chat and changes it. Without an ACTIVATE sign-in the Studio always answers and there is no button.
+The button at the top right, **pw code** or **Studio**, names what answers the chat and changes it. Without an ACTIVATE sign-in, and with no other harness switched on, the Studio always answers and there is no button.
 
 - **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
 - **pw code** is the ACTIVATE agent harness. It answers in a pw code session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and pw code can be reached. On a Studio several people share it runs as you, once you sign in with ACTIVATE, and works in your own space.
+- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews**, on a Studio without sign-in (see **Use URSA** below).
 
 A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice, marked **default** in the menu.
 
@@ -88,6 +89,17 @@ To sign it in by hand instead (under **Or sign it in by hand**):
 3. Press **Check again**.
 
 pw code there uses that sign-in from then on: a session it starts afterwards has it with nothing restarted, and **Check again** has the chat's session on the Studio's own machine read it too. If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again: pw code starts again with the sign-in. A reply that fails for want of a sign-in shows the same steps in its place, with what pw code said under the reply's details. A reply stopped in the session's own view, in PW Code on the web, says **Stopped.**
+
+### Use URSA
+
+URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first.
+
+1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
+2. Switch on **URSA in chat**, press **Save settings**, then **Check**.
+3. In a chat, press the button at the top right, choose **URSA**, then how it works: **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize**, **Hypothesis symposium**, or plain chat, which it starts with.
+4. Choose the model under the message box and ask.
+
+URSA searches and reads the libraries the chat's **Scope** chooses, with the Studio's tools. Each tool it calls shows as it runs. Its answer comes whole at the end, with links to the files it made, which are in the `ursa` folder of **My library**. **Stop** ends the run. The next message goes on in the same folder, and you can switch to the Studio or pw code and back as in any chat.
 
 ### A pw code chat
 

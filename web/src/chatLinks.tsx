@@ -15,7 +15,7 @@ export const GOES_TO_STUDIO = 'The Studio answers this chat now, so messages you
 
 function GoesTo({ conversationId }: { conversationId: string }) {
   const { current } = useEngine(conversationId)
-  return <>{current === 'studio' ? GOES_TO_STUDIO : GOES_TO_SESSION}</>
+  return <>{current && current !== 'pwcode' ? GOES_TO_STUDIO : GOES_TO_SESSION}</>
 }
 
 /** Inside a link, whose text is not made another one (citedPaths.tsx). */

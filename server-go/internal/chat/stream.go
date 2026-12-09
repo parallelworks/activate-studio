@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -104,11 +105,15 @@ type streamBody struct {
 	// leaves it to the model (and chatTemplateKwargs).
 	Effort *string `json:"effort"`
 	// Engine is the composer's choice of what answers: "pwcode",
-	// "studio", or empty for the deployment's (pwcodechat.go).
+	// "studio", an outside harness's id, or empty for the deployment's (pwcodechat.go).
 	Engine *string `json:"engine"`
 	// NewChatEngine is the engine last chosen in this browser, which a
 	// chat nothing has answered yet starts with.
 	NewChatEngine *string `json:"newChatEngine"`
+	// HarnessAgent is the way an outside harness works in this chat, as
+	// the person chose it (harness.Info's Agents); the chat's last without
+	// it.
+	HarnessAgent *string `json:"harnessAgent"`
 	// PWCodeModel and PWCodeAllocation are the model a new pw code chat's
 	// composer chose before its first message, and the allocation that
 	// bills it: its session is made with them.
@@ -281,6 +286,8 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		}
 	}()
 
+	// The outside harness that answers, or nil (harnesschat.go).
+	var outside harness.Harness
 	// pw code answers where it is chosen or, by default, offered; a
 	// resumed Studio approval is the Studio assistant's.
 	if _, isResume := body.Resume.(map[string]any); !isResume {
@@ -295,6 +302,9 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			// is the Studio assistant's from now on).
 			body.engineNote = note
 			res.event("engine_fallback", reqbody.O("conversationId", convID, "note", note))
+		}
+		if convID != "" {
+			outside = m.harnessNamed(engine)
 		}
 		if engine == enginePWCode {
 			err := m.streamPWCode(r, res, &body, convID)
@@ -313,7 +323,12 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	return m.answerOnPast(r, res, &body, convID, model)
+	return m.answerOnPast(r, res, convID, func(r *http.Request) error {
+		if outside != nil {
+			return m.answerHarness(r, res, &body, convID, model, outside)
+		}
+		return m.answer(r, res, body, convID, model)
+	})
 }
 
 // answer writes the Studio assistant's reply to a message, and stores it

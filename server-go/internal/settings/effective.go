@@ -70,6 +70,13 @@ type Effective struct {
 	// DefaultVoiceService unless set.
 	VoicePreview bool   `json:"voicePreview"`
 	VoiceService string `json:"voiceService"`
+	// UrsaPreview is the URSA preview: URSA, an agent harness for
+	// scientific work (internal/harness/ursa), among what answers a chat.
+	// URSA_PREVIEW=1 turns it on for a deployment. UrsaDashboard is its
+	// ursa-dashboard command, or the address of one that runs already
+	// (URSA_DASHBOARD); empty finds the command.
+	UrsaPreview   bool   `json:"ursaPreview"`
+	UrsaDashboard string `json:"ursaDashboard"`
 	// ExtdbPreview is the GUFI common external database preview
 	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
 	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
@@ -393,6 +400,8 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	}
 	e.VoiceService = or(str("voiceService"), voiceService)
 	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
+	e.UrsaPreview = or(b("ursaPreview"), env("URSA_PREVIEW") == "1")
+	e.UrsaDashboard = or(str("ursaDashboard"), env("URSA_DASHBOARD"))
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {

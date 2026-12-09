@@ -13,7 +13,7 @@ import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
-import { askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
@@ -74,6 +74,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
       newChatEngine: getLastEngine() || null,
       // A chat started from the Library is pw code's, or says why not.
       ...askedEngine(req.conversationId),
+      // The way an outside harness works in this chat, where one answers.
+      ...askedAgent(req.conversationId),
       // The model a new pw code chat was set to before its first message;
       // the server uses it only when this message makes the session.
       ...firstMessagePick(req.conversationId),
@@ -98,6 +100,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
   let errorMessage: string | null = null
   // Set once pw code answers: Stop then interrupts its turn as well.
   let pwcodeSession = ''
+  // The outside harness that answers, once it does.
+  let harness = ''
   const interruptPWCode = () => {
     if (pwcodeSession && req.conversationId) {
       void fetch(`/api/chat/pwcode/${encodeURIComponent(req.conversationId)}/interrupt`, { method: 'POST' }).catch(() => {})
@@ -172,6 +176,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         if (req.conversationId) pwcodeAnswers(req.conversationId)
         window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: req.conversationId, ...payload } }))
         break
+      case 'harness':
+        // An outside harness answers: the chat is its from here on.
+        harness = String(payload.id ?? '')
+        if (req.conversationId && harness) knowEngine(req.conversationId, harness)
+        break
       case 'pwcode_first':
         // The session is there, and the message is its view's to run.
         if (req.conversationId) handFirstMessage(req.conversationId, { text: String(payload.text ?? ''), refused: String(payload.refused ?? '') })
@@ -201,8 +210,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         break
       case 'done':
         finishReason = payload.finishReason ?? 'stop'
-        // A reply pw code did not give is the Studio's.
-        if (req.conversationId && !pwcodeSession && !errorMessage) knowEngine(req.conversationId, 'studio')
+        // A reply pw code or an outside harness did not give is the Studio's.
+        if (req.conversationId && !pwcodeSession && !harness && !errorMessage) knowEngine(req.conversationId, 'studio')
         if (req.conversationId) window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: req.conversationId } }))
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
@@ -254,8 +263,9 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
   // takes the Responses API, and with the model the stream reports
   // otherwise. A reply pw code wrote is labelled with pw code's model, as
   // it is stored ("pw code · claude-code/haiku"), so the request is told
-  // it did not use the Responses API, which it never does here.
-  if (pwcodeSession && model) req.useResponses = false
+  // it did not use the Responses API, which it never does here. An
+  // outside harness's reply is labelled the same way.
+  if ((pwcodeSession || harness) && model) req.useResponses = false
 
   return {
     content,
