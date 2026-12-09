@@ -2,6 +2,12 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.231 (2026-12-09)
+
+### ONNX Runtime sends no telemetry to Microsoft (#1150)
+
+The ONNX Runtime library the Studio embeds passages and queries with (1.31.0) carries a telemetry client that reports to Microsoft. During a chat whose tools searched by meaning, the server looked up `mobile.events.data.microsoft.com`, although it already called the library's `DisableTelemetryEvents`. The library reads `ORT_DISABLE_TELEMETRY`, so the server now sets it to 1 when it starts, before the library loads, and the programs it starts inherit it; the Python embedder sets it before it imports onnxruntime. Run with only the loopback interface, a local model and a fresh library, the Studio now looks up one outside host, `api.github.com`, for the update check, which Settings, Updates can turn off. HELP and REFERENCE (Working offline) say so, and that a new Studio starts with AI off.
+
 ## v1.230 (2026-12-08)
 
 ### A file read through another host shows its indexed text (#1148)
