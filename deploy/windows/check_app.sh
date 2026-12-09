@@ -42,6 +42,7 @@ esac
 if [ -d "$APP/vcdlls" ]; then
   for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
     [ -f "$APP/vcdlls/$f" ] || bad "missing vcdlls/$f"
+    [ -f "$APP/app/bin/$f" ] || bad "missing app/bin/$f, where the server loads it"
   done
 else
   echo "check_app: no vcdlls; a computer without the Visual C++ runtime cannot load the embedder"

@@ -1009,7 +1009,14 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
   $Next = if ($m.Success) { 'v' + $m.Groups[1].Value + '.' + ([int]$m.Groups[2].Value + 1) } else { 'v1.999' }
   $Asset = "activate-studio-$Platform.zip"
   $StageApp = Join-Path $Stage $Name
-  Copy-Item -LiteralPath $Dest -Destination $StageApp -Recurse -Force
+  if ($Zip) {
+    # From the release zip, as a download would be: the update a person gets
+    # is the build's zip, not the folder an install made of it.
+    Expand-Archive -LiteralPath $Zip -DestinationPath $Stage -Force
+    Check 'the update is the release zip, as a download would be' { Test-Path -LiteralPath (Join-Path $StageApp "$Name.exe") }
+  } else {
+    Copy-Item -LiteralPath $Dest -Destination $StageApp -Recurse -Force
+  }
   [void](Invoke-UpdateHelper @('stamp', $StageApp, $Next, (Join-Path $Keys 'update.pub')))
   $NewZip = Join-Path $Stage $Asset
   $code = Invoke-UpdateHelper @('zip', $StageApp, $NewZip)
@@ -1068,6 +1075,20 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $m2 = $null
       try { $m2 = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $m2 = $null }
       Check "the app's folder is the new version on disk ($($m2.version))" { $m2 -and $m2.version -eq $Next }
+      $vcAfter = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll' |
+        Where-Object { Test-Path -LiteralPath (Join-Path $Dest "app\bin\$_") })
+      Check "the updated app carries the Visual C++ runtime beside the server ($($vcAfter.Count) of 4)" { $vcAfter.Count -eq 4 }
+      # The embedder in the updated copy loads its own runtime, not a
+      # System32 copy or the one the swap moved aside.
+      $hits2 = ''
+      $ok2 = Wait-Until 90 {
+        try {
+          $r2 = Invoke-RestMethod -TimeoutSec 15 ("http://127.0.0.1:$windowPort/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"'))
+          $hits2 = (@($r2.results) | ForEach-Object { $_.name }) -join ', '
+        } catch { $hits2 = '' }
+        $hits2 -match 'cake\.txt'
+      }
+      Check "search by meaning works in the updated app ($hits2)" { $ok2 }
       Check 'the unpacked copy it was made from is gone' { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.new")) }
       # The copy the swap moved aside is kept until the new version has run a
       # minute, then removed with a record of what it held (retire.go).

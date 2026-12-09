@@ -221,6 +221,12 @@ if [ -n "$VC_DIR" ] || [ -n "${VC_ZIP:-}" ]; then
   for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
     [ -f "$APP/vcdlls/$f" ] || die "the Visual C++ runtime has no $f"
   done
+  # Beside the programs that load them, so the zip is whole on its own: the
+  # updater replaces the folder with this zip, and Windows looks for a
+  # program's DLLs in the program's own folder, not in vcdlls.
+  for d in "$APP" "$APP/app/bin"; do
+    cp "$APP"/vcdlls/*.dll "$d/"
+  done
 else
   echo "The Visual C++ runtime: no VC_DIR or VC_ZIP (deploy/windows/build_vc.ps1); a computer without it cannot load the embedder"
 fi
