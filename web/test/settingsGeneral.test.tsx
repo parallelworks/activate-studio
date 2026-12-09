@@ -51,6 +51,9 @@ interface Server {
   token?: string
   /** How far the pw CLI's sign-in is. */
   login?: string
+  /** /api/voice/local's answers: how it stands, and after each action. */
+  local?: Record<string, unknown>
+  actions?: Record<string, Record<string, unknown>>
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -88,6 +91,14 @@ function stub(over: Partial<Server> = {}): Server {
       return reply({ login: { host: 'platform.example', state: s.login ?? 'waiting', url: 'https://platform.example/device', code: 'AB-CD', context: null, message: null } })
     }
     if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
+    if (url.startsWith('/api/voice/local/')) {
+      s.posts.push({ url, body })
+      const next = s.actions?.[url.split('/').pop()!]
+      if (next?.error) return reply(next, 409)
+      if (next) s.local = next
+      return reply(s.local)
+    }
+    if (url.startsWith('/api/voice/local') && s.local) return reply(s.local)
     if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '', ursaPreview: s.ursa !== undefined, ursaDashboard: s.ursa ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
     if (url === '/api/setup/port') { s.posts.push({ url, body }); return reply(s.portReply) }
@@ -366,6 +377,96 @@ describe('Settings, General tabs', () => {
     fireEvent.click(within(box).getByRole('button', { name: 'Forget' }))
     await waitFor(() => expect(s.puts.at(-1)).toEqual({ url: 'https://voice.example', value: '' }))
     await waitFor(() => expect(field).toHaveAttribute('placeholder', 'None'))
+  })
+
+  const FITS = { state: 'none', on: false, fit: { computer: 'NVIDIA RTX 4080, 16 GB', reasons: [], options: [
+    { id: 'nvidia-e4b-16gb', label: 'Gemma 4 E4B (16 GB GPU)', download: 16.9e9, disk: 42.1e9, images: true },
+    { id: 'nvidia-e4b-12gb', label: 'Gemma 4 E4B, smaller recognizer (12 GB GPU)', download: 14.9e9, disk: 40.1e9, images: true },
+  ] } }
+  const HERE = { setup: 'nvidia-e4b-16gb', label: 'Gemma 4 E4B (16 GB GPU)' }
+
+  it('Feature previews, voice: one button sets voice up on this computer and turns it on', async () => {
+    const s = stub({ local: FITS, actions: {
+      setup: { state: 'installing', on: false, installed: HERE, job: { label: 'Downloading the models', done: 4e9, total: 16.9e9, started: '2026-12-09T10:00:00Z' } },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain('This computer can run the voice service itself (NVIDIA RTX 4080, 16 GB)')
+    expect(box.textContent).toContain('takes 42 GB of disk')
+    expect(screen.getByTestId('voice-licenses').textContent).toContain('prohibit impersonating people')
+    expect(screen.getByTestId('voice-licenses').textContent).toContain('NVIDIA CUDA')
+    expect(screen.getByTestId('voice-preview').textContent).not.toContain('8770')
+    fireEvent.click(within(box).getByRole('button', { name: 'Set up voice' }))
+    expect(await within(box).findByText('Downloading the models')).toBeInTheDocument()
+    expect(s.posts.at(-1)).toEqual({ url: '/api/voice/local/setup', body: { setup: 'nvidia-e4b-16gb' } })
+    expect(box.textContent).toContain('4.0 GB of 17 GB')
+    // Its end turns the switch on without a save, and the address is this computer.
+    s.local = { state: 'ready', on: true, installed: HERE }
+    expect(await within(box).findByText('Voice runs on this computer', undefined, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Voice service address')).toHaveAttribute('placeholder', 'This computer')
+    expect(s.puts).toEqual([])
+  })
+
+  it('Feature previews, voice: a setup that stopped says why and goes on, and what is set up stops, updates and goes', async () => {
+    const s = stub({ voice: 'http://127.0.0.1:8770', local: { state: 'unfinished', on: false, installed: HERE, detail: 'Speakrail could not be fetched from GitHub' }, actions: {
+      setup: { error: 'Another Speakrail already runs on this computer' },
+      stop: { state: 'stopped', on: true, installed: { ...HERE, update: true } },
+      remove: { ...FITS },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(await within(box).findByText('Speakrail could not be fetched from GitHub')).toBeInTheDocument()
+    fireEvent.click(within(box).getByRole('button', { name: 'Try again' }))
+    expect(await within(box).findByText('Another Speakrail already runs on this computer')).toBeInTheDocument()
+    cleanup()
+
+    s.local = { state: 'ready', on: true, installed: HERE }
+    render(<SettingsView />)
+    const run = await screen.findByTestId('voice-local')
+    expect(within(run).queryByRole('button', { name: 'Update' })).toBeNull()
+    // It is this computer's, so there is no address to show or check.
+    expect(screen.getByLabelText('Voice service address')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Check' })).toBeNull()
+    fireEvent.click(within(run).getByRole('button', { name: 'Stop' }))
+    expect(await within(run).findByText(/starts when you press Voice/)).toBeInTheDocument()
+    expect(within(run).getByRole('button', { name: 'Update' })).toBeInTheDocument()
+    fireEvent.click(within(run).getByRole('button', { name: 'Remove' }))
+    expect(s.posts.map(p => p.url)).not.toContain('/api/voice/local/remove')
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/voice/local/remove'))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Voice conversations', hidden: true })).toHaveAttribute('aria-checked', 'false'))
+    expect(within(screen.getByTestId('voice-local')).getByRole('button', { name: 'Set up voice', hidden: true })).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: says why this computer cannot run it and keeps the address', async () => {
+    const s = stub({ local: { state: 'none', on: false, fit: { computer: 'NVIDIA GTX 1070, 8 GB', options: [], reasons: ['Voice needs a GPU with 12 GB of memory, and the NVIDIA GTX 1070 has 8 GB.'] } } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain('the NVIDIA GTX 1070 has 8 GB')
+    expect(within(box).queryByRole('button', { name: 'Set up voice' })).toBeNull()
+    expect(within(box).getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Voice conversations' }))
+    expect(screen.getByLabelText('Voice service address')).toHaveAttribute('placeholder', 'http://127.0.0.1:8770')
+    cleanup()
+
+    // Nor is it offered where a service answers at the address already, or
+    // where ACTIVATE started the Studio.
+    s.local = FITS
+    s.voice = 'http://127.0.0.1:8770'
+    render(<SettingsView />)
+    expect(await screen.findByText('The voice service answers.')).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-local')).toBeNull()
+    cleanup()
+    s.voice = undefined
+    s.local = { state: 'none', on: false, elsewhere: 'On a Studio started from ACTIVATE, the speakrail workflow runs the voice service.' }
+    render(<SettingsView />)
+    await screen.findByRole('switch', { name: 'Voice conversations' })
+    expect(screen.queryByTestId('voice-local')).toBeNull()
+    expect(screen.getByTestId('voice-preview').textContent).toContain('speakrail workflow')
   })
 
   it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {

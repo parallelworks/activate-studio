@@ -330,6 +330,8 @@ var apiRoutes = []apiRoute{
 	{"GET", "/api/user-libraries/there"},
 	{"GET", "/api/voice/status"},
 	{"GET", "/api/voice/ws"},
+	{"GET", "/api/voice/local"},
+	{"POST", "/api/voice/local/{action}"},
 	{"GET", "/apple-touch-icon.png"},
 	{"PATCH", "/api/code-page/machines/{machine}/sessions/{id}"},
 	{"PATCH", "/api/code-page/machines/{machine}/sessions/{id}/{rest...}"},

@@ -1358,7 +1358,13 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
                     <VoicePreview checked={!!form.voicePreview} service={form.voiceService ?? ''} saved={savedVoice} signIn={!!cfg.signIn}
-                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })} />
+                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })}
+                      onLocal={on => {
+                        // The server saved it, with the address back to its default.
+                        setForm(f => f && { ...f, voicePreview: on, ...(on ? { voiceService: '' } : {}) })
+                        setSavedVoice(on)
+                        reloadAppConfig()
+                      }} />
                     <UrsaPreview checked={!!form.ursaPreview} dashboard={form.ursaDashboard ?? ''} saved={savedUrsa !== null && savedUrsa === (form.ursaDashboard ?? '')} signIn={!!cfg.signIn}
                       onChange={v => setForm({ ...form, ursaPreview: v })} onDashboard={u => setForm({ ...form, ursaDashboard: u })} />
                     {saveRow('previews')}
