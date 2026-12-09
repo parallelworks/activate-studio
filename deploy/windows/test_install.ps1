@@ -504,9 +504,19 @@ function ScreenFrame([string]$Name) {
     $bmp = New-Object Drawing.Bitmap $v.Width, $v.Height
     $gr = [Drawing.Graphics]::FromImage($bmp)
     $gr.CopyFromScreen($v.Left, $v.Top, 0, 0, $bmp.Size)
+    # The screen copy has no pointer in it, so it is drawn where the
+    # pointer is: a white arrow with a black edge, as Windows draws one.
     $p = [Windows.Forms.Cursor]::Position
-    $cur = [Windows.Forms.Cursor]::Current
-    $cur.Draw($gr, [Drawing.Rectangle]::new([int]($p.X - $v.Left), [int]($p.Y - $v.Top), $cur.Size.Width, $cur.Size.Height))
+    $x = [int]($p.X - $v.Left); $y = [int]($p.Y - $v.Top)
+    $arrow = [Drawing.Point[]]@(
+      [Drawing.Point]::new($x, $y), [Drawing.Point]::new($x, $y + 18),
+      [Drawing.Point]::new($x + 5, $y + 13), [Drawing.Point]::new($x + 8, $y + 20),
+      [Drawing.Point]::new($x + 11, $y + 18), [Drawing.Point]::new($x + 8, $y + 11),
+      [Drawing.Point]::new($x + 14, $y + 11))
+    $gr.FillPolygon([Drawing.Brushes]::White, $arrow)
+    $edge = [Drawing.Pen]::new([Drawing.Color]::Black, 1.5)
+    $gr.DrawPolygon($edge, $arrow)
+    $edge.Dispose()
     $gr.Dispose()
     $bmp.Save((Join-Path $Out "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
@@ -1149,16 +1159,28 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $script:hits2 = ''
       $ok2 = Wait-Until 120 {
         try {
-          $u = "http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"')
+          # The query as the page sends it: unquoted, so it is a question
+          # and not an exact phrase (a quoted one is searched as words).
+          $u = "http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('which dessert uses citrus fruit')
           # Read the body and parse it here: the route answers with hits,
           # each with the name and the mode that found it; vector is search
           # by meaning.
           $body = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 $u).Content
           $d = $body | ConvertFrom-Json
           $script:hits2 = (@($d.hits) | ForEach-Object { "$($_.name)/$($_.mode)" }) -join ', '
-          if (-not $script:hits2) { $script:hits2 = 'no hits: ' + $body.Substring(0, [Math]::Min(200, $body.Length)) }
+          if (-not $script:hits2) {
+            # What the answer says: which libraries were searched, what was
+            # not, and the start of it.
+            $script:hits2 = "no hits; searched=$(@($d.searched) -join ',') slow=$(@($d.slow) -join '; ') omitted=$($d.omitted | ConvertTo-Json -Compress -Depth 4) body=" + $body.Substring(0, [Math]::Min(400, $body.Length))
+          }
         } catch { $script:hits2 = "error: $($_.Exception.Message)" }
         $script:hits2 -match 'cake\.txt/vector'
+      }
+      if (-not $ok2) {
+        $emb2 = @(Get-CimInstance Win32_Process -Filter "Name='studio-server.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine -match 'embed-query' })
+        $embTxt = @($emb2 | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join ' | '
+        Note "the updated app's embedders: $embTxt"
       }
       Check "search by meaning works in the updated app ($($script:hits2))" { $ok2 }
       Check 'the unpacked copy it was made from is gone' { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.new")) }
