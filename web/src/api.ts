@@ -1327,8 +1327,9 @@ export const api = {
 }
 
 // ---- updates ----
-// Only the macOS app installs updates; a clone is told the version and the
-// command, and a hosted deployment has none (its routes answer 403).
+// The app and a hosted Studio that runs where it can replace itself install
+// updates; a clone is told the version and the command, and any other hosted
+// Studio the version and why not.
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
 export type UpdateChannel = 'stable' | 'preview'
@@ -1361,7 +1362,8 @@ export interface UpdateRelease { version: string; publishedAt: string | null; ur
 export type UpdateState = 'idle' | 'checking' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'relaunch' | 'error'
 export interface UpdatesStatus {
   /** app: this copy replaces itself; clone and package: it is updated
-   *  from outside (git, or a package manager); hosted: by its deployment. */
+   *  from outside (git, or a package manager); hosted: a Studio people
+   *  share or the platform runs that cannot replace itself, as `reason` says. */
   mode: 'app' | 'clone' | 'hosted' | 'package'
   current: { version: string; builtAt: string | null }
   policy: UpdatePolicy
@@ -1395,6 +1397,9 @@ export interface UpdatesStatus {
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
   deployment?: boolean
+  /** The person may not update this Studio: `reason` says who may, and only
+   *  the version running is given. */
+  adminsOnly?: boolean
   /** The signed releases on the channel, newest first (the running one included). */
   versions?: UpdateVersion[]
   /** On Stable while running a newer Preview: the newest Stable to go back to. */
@@ -1411,8 +1416,8 @@ async function sendUpdates(url: string, method: 'POST' | 'PUT', body: unknown = 
 }
 
 export const updatesApi = {
-  /** Null where there are no updates: a hosted deployment answers 403, and a
-   *  server from before updates has no such route. */
+  /** Null where there are no updates: a server from before hosted Studios
+   *  showed them answers 403, and one from before updates has no such route. */
   status: async (): Promise<UpdatesStatus | null> => {
     const res = await fetch('/api/updates')
     if (res.status === 403 || res.status === 404) return null

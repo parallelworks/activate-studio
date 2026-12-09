@@ -503,7 +503,9 @@ pw code and other MCP clients can search this knowledge base, and any OpenAI-com
 
 ## Updates
 
-When a newer version is available, the version at the bottom of the navigation says **Update available**; click it for the **Build** panel, where **What's new** lists the changes. The macOS app, and the Linux app installed in your home folder, offer **Update now**: it downloads the release, checks its signature, installs it and restarts. A Linux package copy updates with `apt` or `dnf`, and a clone shows its commands. A hosted Studio is updated by its operator, or, when the ACTIVATE workflow launched it, by the person who launched it.
+When a newer version is available, the version at the bottom of the navigation says **Update available**; click it for the **Build** panel, where **What's new** lists the changes. The macOS app, and the Linux app installed in your home folder, offer **Update now**: it downloads the release, checks its signature, installs it and restarts. A Linux package copy updates with `apt` or `dnf`, and a clone shows its commands.
+
+On a hosted Studio, one people sign in to or that the ACTIVATE workflow launched, updates are its administrators' (the person who runs it and the others it names), since installing one restarts the Studio for everyone. They see the version running and the newest one, with **Update now** where the Studio can replace itself. Where it cannot, **Settings**, **General**, **Updates** says why in one line and what to do, such as launching it again from the current copy of its workflow. Anyone else sees the version there, and who installs updates.
 
 **Settings**, **General**, **Updates** also has **Roll back**, **Check for updates automatically**, and **Install updates automatically when idle**. Before every change of version Studio saves your settings, conversations and credentials, and puts them back if an older version cannot read them. **Channel** is **Stable** or **Preview**, which gets new versions first. If a new version fails to start three times, the app puts the earlier one back.
 

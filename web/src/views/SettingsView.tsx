@@ -844,9 +844,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 </TabPanel>
 
                 <TabPanel value="updates">
-                  <Locked why={locked}>
-                    <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
-                  </Locked>
+                  {/* Says itself who installs updates; its policy is read only here. */}
+                  <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
                 </TabPanel>
 
                 <TabPanel value="server">

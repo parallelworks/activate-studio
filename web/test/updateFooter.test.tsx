@@ -187,11 +187,11 @@ describe('a newer version, in the footer', () => {
     expect(within(box).getByRole('link', { name: 'Release page' })).toHaveAttribute('href', 'https://example.org/releases/v1.142')
   })
 
-  it('a hosted deployment, refused or reported, shows none of it, expanded or on the rail', async () => {
+  it('a hosted Studio shows none of it to those who do not administer it, expanded or on the rail', async () => {
     localStorage.setItem(SEEN_KEY, 'v1.139')
     for (const s of [
       server({ code: 403 }),
-      server({ updates: status({ mode: 'hosted', reopen: true }) }),
+      server({ updates: status({ mode: 'hosted', adminsOnly: true, reopen: true }) }),
     ]) {
       for (const collapsed of [false, true]) {
         stubServer(s)
