@@ -897,10 +897,17 @@ if (Wait-Ready $h1) {
   Note "Library, Add a library ($Second): $built"
   $ok = Wait-Until 120 { $script:hits = Search $h1 'quillwort' 'all'; $script:hits -match 'orchid notes\.txt' }
   if ($ok) { Ok 'a library added from a folder with a space in its name is built and searched' } else { Bad "the added library's file was not found: $($script:hits)" }
-  $q = Ask $h1 "fetch('/api/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({library:'all',canned:'largest',n:20})}).then(r=>r.json()).then(d=>JSON.stringify({engine:d.engine,libraries:[...new Set(d.rowLibraries||[])],rows:(d.rows||[]).length,failed:d.failed||null}))" 60
-  $qj = $null
-  try { $qj = $q | ConvertFrom-Json } catch { $qj = $null }
-  Check "a Query across both libraries runs ($q)" { $qj -and $qj.rows -gt 0 -and -not $qj.failed -and @($qj.libraries).Count -ge 2 }
+  $script:q = ''
+  $script:qj = $null
+  # The added library is in the query once its index is built, a moment after
+  # it answers a search; wait for it rather than ask once.
+  $okq = Wait-Until 120 {
+    $script:q = Ask $h1 "fetch('/api/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({library:'all',canned:'largest',n:20})}).then(r=>r.json()).then(d=>JSON.stringify({engine:d.engine,libraries:[...new Set(d.rowLibraries||[])],rows:(d.rows||[]).length,failed:d.failed||null}))" 60
+    $script:qj = $null
+    try { $script:qj = $script:q | ConvertFrom-Json } catch { $script:qj = $null }
+    $script:qj -and $script:qj.rows -gt 0 -and -not $script:qj.failed -and @($script:qj.libraries).Count -ge 2
+  }
+  Check "a Query across both libraries runs ($($script:q))" { $okq }
   $upd = Ask $h1 "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason,command:d.command}))"
   Note "Settings, Updates: $upd"
   Check "Settings, Updates offers the app's own updates, not a clone's git pull ($upd)" { $upd -match '"mode":"app"' }
