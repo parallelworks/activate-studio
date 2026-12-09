@@ -496,6 +496,22 @@ function Shot([IntPtr]$Window, [string]$ShotName) {
     Note "screenshot $ShotName.png, ${w}x$h, from $how"
   } catch { Note "no screenshot $ShotName`: $_" }
 }
+# A frame of the whole screen, OUT\NAME.png, with the pointer drawn where it
+# is: the frames the update flow takes make a short video of it.
+function ScreenFrame([string]$Name) {
+  try {
+    $v = [Windows.Forms.SystemInformation]::VirtualScreen
+    $bmp = New-Object Drawing.Bitmap $v.Width, $v.Height
+    $gr = [Drawing.Graphics]::FromImage($bmp)
+    $gr.CopyFromScreen($v.Left, $v.Top, 0, 0, $bmp.Size)
+    $p = [Windows.Forms.Cursor]::Position
+    $cur = [Windows.Forms.Cursor]::Current
+    $cur.Draw($gr, [Drawing.Rectangle]::new([int]($p.X - $v.Left), [int]($p.Y - $v.Top), $cur.Size.Width, $cur.Size.Height))
+    $gr.Dispose()
+    $bmp.Save((Join-Path $Out "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+  } catch { Note "no frame $Name`: $_" }
+}
 function Save-Evidence($S) {
   foreach ($f in @('results.json', 'selftest.log')) {
     $src = Join-Path $S.Dir $f
@@ -1073,31 +1089,52 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     try { $stj = $st | ConvertFrom-Json } catch { $stj = $null }
     Check "it finds $Next, and the app can install it" { $stj -and $stj.mode -eq 'app' -and $stj.available -eq $true -and $stj.canInstall -eq $true -and $stj.latest -eq $Next }
     # Update now: the server downloads and verifies the release, then quits
-    # with the window, so the helper can replace the folder.
+    # with the window, so the helper can replace the folder. Frames of the
+    # whole screen, with the pointer over the window, while it does.
+    $uwh = MainWindow $u1.Process
+    $wr = New-Object StudioWin+RECT
+    if ($uwh -ne [IntPtr]::Zero) {
+      [void][StudioWin]::GetWindowRect($uwh, [ref]$wr)
+      try { [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int](($wr.Left + $wr.Right) / 2), [int](($wr.Top + $wr.Bottom) / 2)) } catch { $null = $_ }
+    }
+    ScreenFrame 'update-frame-00'
     [void](Ask $u1 "fetch('/api/updates/install',{method:'POST'}).then(r=>r.text()).catch(e=>'the server stopped')" 20)
     $quit = $u1.Process.WaitForExit(180000)
     Check 'the window and its server quit to install it' { $quit }
     $script:newApp = $null
-    [void](Wait-Until 120 {
-        $script:newApp = Get-Process -Name $Name -ErrorAction SilentlyContinue |
-          Where-Object { $_.Path -eq $Exe -and $_.Id -ne $u1.Process.Id } | Select-Object -First 1
-        $null -ne $script:newApp
-      })
+    $uClock = [Diagnostics.Stopwatch]::StartNew()
+    $uFrame = 1
+    while ($uClock.Elapsed.TotalSeconds -lt 120) {
+      $script:newApp = Get-Process -Name $Name -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $Exe -and $_.Id -ne $u1.Process.Id } | Select-Object -First 1
+      if ($script:newApp) { break }
+      if ($uFrame -le 15 -and $uClock.Elapsed.TotalSeconds -ge $uFrame) {
+        ScreenFrame ("update-frame-{0:d2}" -f $uFrame)
+        $uFrame++
+      }
+      Start-Sleep -Milliseconds 250
+    }
+    if ($script:newApp) {
+      # The new window, painted: the last frames of the video.
+      foreach ($f in 1..3) { Start-Sleep -Seconds 1; ScreenFrame ("update-frame-{0:d2}" -f $uFrame); $uFrame++ }
+    }
     Check 'the new version was opened again' { $null -ne $script:newApp }
     if ($script:newApp) {
       $null = $script:newApp.Handle
-      # The window's own proxy answers for the server it started.
-      $windowPort = 0
+      # The window's own proxy answers for the server it started. A
+      # Wait-Until block runs in a scope of its own, so what it reads is kept
+      # in the script's scope, as $script:newApp above.
+      $script:windowPort = 0
       [void](Wait-Until 30 {
-          try { $windowPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-port')).Trim()) } catch { $windowPort = 0 }
-          $windowPort -gt 0
+          try { $script:windowPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-port')).Trim()) } catch { $script:windowPort = 0 }
+          $script:windowPort -gt 0
         })
-      $version = ''
+      $script:version = ''
       $ok = Wait-Until 180 {
-        try { $version = (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$windowPort/api/version").version } catch { $version = '' }
-        $version -eq $Next
+        try { $script:version = (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$($script:windowPort)/api/version").version } catch { $script:version = '' }
+        $script:version -eq $Next
       }
-      Check "the app that opened is $Next, through its window's own server ($version)" { $ok }
+      Check "the app that opened is $Next, through its window's own server ($($script:version))" { $ok }
       $m2 = $null
       try { $m2 = Get-Content -Raw -LiteralPath (Join-Path $Dest 'manifest.json') | ConvertFrom-Json } catch { $m2 = $null }
       Check "the app's folder is the new version on disk ($($m2.version))" { $m2 -and $m2.version -eq $Next }
@@ -1105,15 +1142,15 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       Check "the updated app carries the Visual C++ runtime beside the server ($($vcAfter.Count) of $($VCDlls.Count))" { $vcAfter.Count -eq $VCDlls.Count }
       # The embedder in the updated copy loads its own runtime, not a
       # System32 copy or the one the swap moved aside.
-      $hits2 = ''
+      $script:hits2 = ''
       $ok2 = Wait-Until 90 {
         try {
-          $r2 = Invoke-RestMethod -TimeoutSec 15 ("http://127.0.0.1:$windowPort/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"'))
-          $hits2 = (@($r2.results) | ForEach-Object { $_.name }) -join ', '
-        } catch { $hits2 = '' }
-        $hits2 -match 'cake\.txt'
+          $r2 = Invoke-RestMethod -TimeoutSec 15 ("http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"'))
+          $script:hits2 = (@($r2.results) | ForEach-Object { $_.name }) -join ', '
+        } catch { $script:hits2 = '' }
+        $script:hits2 -match 'cake\.txt'
       }
-      Check "search by meaning works in the updated app ($hits2)" { $ok2 }
+      Check "search by meaning works in the updated app ($($script:hits2))" { $ok2 }
       Check 'the unpacked copy it was made from is gone' { -not (Test-Path -LiteralPath (Join-Path (Split-Path $Dest) ".$Name.new")) }
       # The copy the swap moved aside is kept until the new version has run a
       # minute, then removed with a record of what it held (retire.go).
@@ -1123,9 +1160,11 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       $prevRec = $null
       try { $prevRec = Get-Content -Raw -LiteralPath (Join-Path $Data 'updates\previous.json') | ConvertFrom-Json } catch { $prevRec = $null }
       Check "and Roll back names the version it replaced ($($prevRec.version))" { $prevRec -and $prevRec.version -eq $manifest.version }
-      $log = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
-      Check 'the server logged the update it installed' { $log -match "update: .* replaced by $([regex]::Escape($Next))" }
-      Check 'and the new version logged that it is running' { $log -match "update: $([regex]::Escape($Next)) is running" }
+      # Not $log: PowerShell's names are case-insensitive, and $Log is this
+      # test's own log.
+      $studioLog = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
+      Check 'the server logged the update it installed' { $studioLog -match "update: .* replaced by $([regex]::Escape($Next))" }
+      Check 'and the new version logged that it is running' { $studioLog -match "update: $([regex]::Escape($Next)) is running" }
       $hw = MainWindow $script:newApp
       Check 'the new window is open' { $hw -ne [IntPtr]::Zero }
       if ($hw -ne [IntPtr]::Zero) { Shot $hw 'updated-window' }
