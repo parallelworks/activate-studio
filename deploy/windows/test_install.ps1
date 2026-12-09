@@ -832,6 +832,10 @@ if (Wait-Ready $h1) {
   Note "Settings, Updates: $upd"
   Check "Settings, Updates offers the app's own updates, not a clone's git pull ($upd)" { $upd -match '"mode":"app"' }
   Show-View $h1 'light' 'settings'
+  # The Updates tab, as a person opens it: the shot shows the updater.
+  $updTab = Ask $h1 "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').trim() === 'Updates'); if (!b) return 'no Updates tab'; b.click(); return 'opened' })()"
+  if ($updTab -notmatch 'opened') { Note "Settings, Updates tab: $updTab" }
+  Start-Sleep -Milliseconds 500
   [void](Page $h1 "document.getElementById('settings-updates').scrollIntoView({block:'start'})")
   Start-Sleep -Milliseconds 800
   Shot $hw 'settings-updates'
@@ -1143,13 +1147,17 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       # The embedder in the updated copy loads its own runtime, not a
       # System32 copy or the one the swap moved aside.
       $script:hits2 = ''
-      $ok2 = Wait-Until 90 {
+      $ok2 = Wait-Until 120 {
         try {
-          $r2 = Invoke-RestMethod -TimeoutSec 15 ("http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"'))
-          # The route answers with hits, each with the name and the mode
-          # that found it; vector is search by meaning.
-          $script:hits2 = (@($r2.hits) | ForEach-Object { "$($_.name)/$($_.mode)" }) -join ', '
-        } catch { $script:hits2 = '' }
+          $u = "http://127.0.0.1:$($script:windowPort)/api/search?q=" + [uri]::EscapeDataString('"which dessert uses citrus fruit"')
+          # Read the body and parse it here: the route answers with hits,
+          # each with the name and the mode that found it; vector is search
+          # by meaning.
+          $body = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 $u).Content
+          $d = $body | ConvertFrom-Json
+          $script:hits2 = (@($d.hits) | ForEach-Object { "$($_.name)/$($_.mode)" }) -join ', '
+          if (-not $script:hits2) { $script:hits2 = 'no hits: ' + $body.Substring(0, [Math]::Min(200, $body.Length)) }
+        } catch { $script:hits2 = "error: $($_.Exception.Message)" }
         $script:hits2 -match 'cake\.txt/vector'
       }
       Check "search by meaning works in the updated app ($($script:hits2))" { $ok2 }
