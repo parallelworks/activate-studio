@@ -1314,6 +1314,12 @@ if ($entry) {
 } else {
   Bad 'Settings, Apps has no entry to uninstall from'
 }
+# Inno's uninstaller runs a copy of itself from the temp folder, so its
+# command returns before the work is done; wait for the folder to go.
+[void](Wait-Until 120 { -not (Test-Path -LiteralPath $Dest) })
+if (Test-Path -LiteralPath $Dest) {
+  Note ("the app's folder after uninstall: " + ((@(Get-ChildItem -LiteralPath $Dest -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) -join ', '))
+}
 Check 'the app''s folder is gone' { -not (Test-Path -LiteralPath $Dest) }
 Check 'the Start menu shortcut is gone' { -not (Test-Path -LiteralPath $Lnk) }
 Check 'the Settings, Apps entry is gone' { -not (Test-Path -Path $UninstallKey) }
