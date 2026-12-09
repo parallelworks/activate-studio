@@ -39,8 +39,22 @@ cp "$(command -v tesseract)" "$O/bin/"
 # the ones the DLLs load included.
 ldd "$O/bin/tesseract.exe" | awk '/=> \/clangarm64\// { print $3 }' | sort -u |
   while read -r d; do cp -n "$d" "$O/bin/"; done
-objdump -f "$O/bin/tesseract.exe" | grep -q 'file format pei-aarch64' ||
-  die "the tesseract found is not an ARM64 program"
+# An ARM64 Windows program, not a stub or the x64 one: this build runs
+# natively on Windows 11 on ARM. Read from the PE header, so no objdump of
+# another architecture can answer for it.
+python3 -I - "$O/bin/tesseract.exe" <<'PY' || die "the tesseract found is not an ARM64 Windows program"
+import struct, sys
+p = sys.argv[1]
+b = open(p, 'rb').read(0x1000)
+if b[:2] != b'MZ':
+    sys.exit(f"{p} is not a Windows program: it starts {b[:8]!r}")
+off = struct.unpack_from('<I', b, 0x3c)[0]
+if off + 6 > len(b) or b[off:off+4] != b'PE\0\0':
+    sys.exit(f"{p} has no PE header at {off:#x}")
+machine = struct.unpack_from('<H', b, off + 4)[0]
+if machine != 0xAA64:
+    sys.exit(f"{p} is machine {machine:#06x}, not ARM64 (0xaa64)")
+PY
 cp "$CACHE_DIR/eng-fast-$TESSDATA_TAG.traineddata" "$O/share/tessdata/eng.traineddata"
 [ -d /clangarm64/share/tessdata/configs ] && cp -R /clangarm64/share/tessdata/configs "$O/share/tessdata/"
 echo "Done: $O ($(du -sm "$O" | cut -f1) MB, $(ls "$O"/bin/*.dll | wc -l) DLLs)"

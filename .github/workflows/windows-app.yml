@@ -475,8 +475,9 @@ jobs:
             $lines += '```'
             $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP $run.Dir) -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
             $url = if ($run.Dir -eq 'out') { $env:SHOTS_URL } else { $env:SETUP_SHOTS_URL }
+            $artifact = if ($run.Dir -eq 'out') { "windows-window-shots-$env:PLATFORM" } else { "windows-installer-shots-$env:PLATFORM" }
             if ($shots.Count -gt 0 -and $url) {
-              $lines += "Screenshots ($($shots -join ', ')): [$(if ($run.Dir -eq 'out') { 'windows-window-shots' } else { 'windows-installer-shots' })]($url)"
+              $lines += "Screenshots ($($shots -join ', ')): [$artifact]($url)"
             }
           }
           [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
