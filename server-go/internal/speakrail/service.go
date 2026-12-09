@@ -175,7 +175,7 @@ func (r *run) serve(id string) error {
 	if r.quitting() {
 		return nil
 	}
-	args, port, err := m.command(id)
+	args, port, err := m.command(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -301,7 +301,7 @@ func phase(out string) string {
 
 // command is the service's arguments, with free ports for each engine,
 // and the port it listens on.
-func (m *Manager) command(id string) ([]string, int, error) {
+func (m *Manager) command(ctx context.Context, id string) ([]string, int, error) {
 	config, err := os.ReadFile(filepath.Join(m.opts.Home, "app", "configs", id+".toml"))
 	if err != nil {
 		return nil, 0, err
@@ -348,7 +348,26 @@ func (m *Manager) command(id string) ([]string, int, error) {
 			args = append(args, "--param", fmt.Sprintf("%s:port_%s=%d", e, k, p))
 		}
 	}
+	if s, ok := setup(id); ok && s.Card > 0 {
+		if g, _ := gpu(ctx, m.sys); g != nil {
+			if share := gpuShare(string(config), engines["llm"], s.Card, g.Total); share != "" {
+				args = append(args, "--param", engines["llm"]+":gpu_share="+share)
+			}
+		}
+	}
 	return args, port, nil
+}
+
+// gpuShare is the share of a GPU of total bytes that gives the language
+// model what config gives it on one of card bytes, or "" where config's
+// own does.
+func gpuShare(config, engine string, card, total int64) string {
+	share, err := strconv.ParseFloat(tomlTable(config, `params."`+engine+`"`)["gpu_share"], 64)
+	// A card's memory is a little under or over its name's.
+	if err != nil || total <= card+gib {
+		return ""
+	}
+	return strconv.FormatFloat(share*float64(card)/float64(total), 'f', 3, 64)
 }
 
 // engines is the state of the running service's engines: Ready, Asleep,

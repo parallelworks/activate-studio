@@ -152,3 +152,26 @@ func TestAnotherSpeakrail(t *testing.T) {
 		}
 	}
 }
+
+// A configuration's share of the GPU is for the card it is written for; on
+// a larger one it is the same memory.
+func TestGPUShare(t *testing.T) {
+	config := "[params.\"llm/vllm-docker\"]\ncpu_offload_gb = \"6\"\ngpu_share = \"0.48\"       # about 5.6 GiB\n"
+	for _, c := range []struct {
+		card, total int64
+		want        string
+	}{
+		{gibs(12), 12282 << 20, ""},
+		{gibs(16), 16376 << 20, ""},
+		{gibs(24), 24576 << 20, ""},
+		{gibs(12), 24576 << 20, "0.240"},
+		{gibs(24), 81559 << 20, "0.145"},
+	} {
+		if got := gpuShare(config, "llm/vllm-docker", c.card, c.total); got != c.want {
+			t.Errorf("%d of %d: %q, not %q", c.card, c.total, got, c.want)
+		}
+	}
+	if got := gpuShare("[engines]\n", "llm/vllm-docker", gibs(12), gibs(24)); got != "" {
+		t.Errorf("no share: %q", got)
+	}
+}

@@ -97,15 +97,19 @@ type Setup struct {
 	Memory int64
 	// Peak is the memory its engines take while loaded.
 	Peak int64
+	// Card is the GPU memory its configuration is written for: it gives
+	// vLLM a share of the card, which takes more on a larger one
+	// (gpuShare). 0 on a Mac.
+	Card int64
 }
 
 // Setups are the ones offered, the preferred first: a later one is taken
 // where an earlier one does not fit.
 var Setups = []Setup{
-	{"mac-e4b", "Gemma 4 E4B on this Mac", "darwin", gibs(14.7), gibs(10.7)},
-	{"nvidia-12b-24gb-highctx", "Gemma 4 12B (24 GB GPU)", "linux", gibs(23.7), gibs(22.7)},
-	{"nvidia-e4b-16gb", "Gemma 4 E4B (16 GB GPU)", "linux", gibs(14.8), gibs(13.8)},
-	{"nvidia-e4b-12gb", "Gemma 4 E4B, smaller recognizer (12 GB GPU)", "linux", gibs(11.6), gibs(10.6)},
+	{"mac-e4b", "Gemma 4 E4B on this Mac", "darwin", gibs(14.7), gibs(10.7), 0},
+	{"nvidia-12b-24gb-highctx", "Gemma 4 12B (24 GB GPU)", "linux", gibs(23.7), gibs(22.7), gibs(24)},
+	{"nvidia-e4b-16gb", "Gemma 4 E4B (16 GB GPU)", "linux", gibs(14.8), gibs(13.8), gibs(16)},
+	{"nvidia-e4b-12gb", "Gemma 4 E4B, smaller recognizer (12 GB GPU)", "linux", gibs(11.6), gibs(10.6), gibs(12)},
 }
 
 func gibs(n float64) int64 { return int64(n * float64(gib)) }
