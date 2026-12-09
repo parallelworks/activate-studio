@@ -2226,6 +2226,9 @@ a.identity-btn { text-decoration: none; }
 .voice-preview .view-sub { margin: 0; }
 .voice-preview > p.muted { margin: 0; font-size: 13px; }
 .ursa-install { margin: 6px 0 12px; padding: 8px 12px; overflow-x: auto; background: var(--theme-muted-panel-bg); border-radius: 8px; font-size: 12px; }
+.voice-local { border: 1px solid var(--color-border); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.voice-local p { margin: 0; }
+.voice-local .voice-licenses { font-size: 12px; }
 .voice-preview-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .service-token-row { display: flex; align-items: center; gap: 8px; }
 .service-token-row > :first-child { flex: 1; min-width: 0; }
