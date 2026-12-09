@@ -72,10 +72,10 @@ function useSession(conversationId: string | null): SessionInfo {
 
 /**
  * The chat bar's choice of what answers this conversation: pw code, the
- * Studio, or an outside harness switched on in Settings. Shown where pw
- * code is offered (or chosen for the Studio and unavailable, to say why),
- * or a harness is; pw code never to someone without ACTIVATE, who with no
- * harness has one answer and nothing to choose. The links to the conversation's session
+ * Studio, or an outside harness switched on in Settings. Someone with
+ * ACTIVATE sees pw code in it always, greyed out with the reason where it
+ * cannot answer; someone without never does, and with no harness has one
+ * answer and nothing to choose. The links to the conversation's session
  * sit in its menu, and Open in Code beside it, once pw code has answered.
  */
 export function PWCodeEngine({ conversationId }: { conversationId: string | null }) {
@@ -143,7 +143,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const late = !!info && (info.pwcode || (!!info.reason && !needsActivate(info.reason))) && cfg.loaded && !hasActivate(cfg)
   useEffect(() => { if (late) reloadAppConfig() }, [late])
   const harnesses = info?.harnesses ?? []
-  const pwcode = !!info && !none && (info.pwcode || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
+  const pwcode = !!info && !none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
   const shown = pwcode || harnesses.length > 0
   const current: Exclude<Engine, ''> = engine.current || (info?.current ?? info?.default ?? 'studio')
   const codeHref = useChatSessionHref()(conversationId, session)

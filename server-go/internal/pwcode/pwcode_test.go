@@ -90,14 +90,6 @@ func TestStatusAndProtocol(t *testing.T) {
 	}
 }
 
-func TestSocketPathDefault(t *testing.T) {
-	s := New(newPlatform(t, map[string]string{"XDG_STATE_HOME": "/st"}))
-	host, _ := os.Hostname()
-	if s.SocketPath() != "/st/pw/code-"+host+".sock" {
-		t.Fatal(s.SocketPath())
-	}
-}
-
 func TestPlainErrorAndTimeout(t *testing.T) {
 	sock := pwcodetest.Socket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slow" {

@@ -64,7 +64,7 @@ Equations in an answer are typeset, whether the model writes them as `\( \)` and
 
 ### Choose what answers: pw code or the Studio
 
-The button at the top right, **pw code** or **Studio**, names what answers the chat and changes it. Without an ACTIVATE sign-in, and with no other harness switched on, the Studio always answers and there is no button.
+The button at the top right, **pw code** or **Studio**, names what answers the chat and changes it. Without an ACTIVATE sign-in, and with no other harness switched on, the Studio always answers and there is no button. With an ACTIVATE sign-in the menu always lists pw code, greyed out with the reason where it cannot answer.
 
 - **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
 - **pw code** is the ACTIVATE agent harness. It answers in a pw code session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and pw code can be reached. On a Studio several people share it runs as you, once you sign in with ACTIVATE, and works in your own space.

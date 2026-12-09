@@ -76,7 +76,7 @@ The folder is in the main library, written as the Library writes there and index
 
 ## The pw code daemon
 
-The Studio talks to this host's pw code daemon over its Unix socket (`$XDG_STATE_HOME/pw/code-<hostname>.sock`, or `PW_CODE_SOCKET`), which only the account that runs the Studio can open. When no daemon is running, the first session the Studio starts there starts one with the Studio's own platform context (`PW_CONTEXT`), since a daemon started without a context binds to whichever context is current for that account. The daemon must speak protocol 2. Delegated work at the local site, standing agents and pw code chats all use it.
+The Studio talks to this host's pw code daemon over its Unix socket (`$XDG_STATE_HOME/pw/code-<hostname>.sock`, or `PW_CODE_SOCKET`; on a Mac the pw CLI since v7.140 names it after the hardware instead, `code-mac-<hash>.sock`, and the Studio looks there first), which only the account that runs the Studio can open. When no daemon is running, the first session the Studio starts there starts one with the Studio's own platform context (`PW_CONTEXT`), since a daemon started without a context binds to whichever context is current for that account. The daemon must speak protocol 2. Delegated work at the local site, standing agents and pw code chats all use it.
 
 ## pw code agents at sites
 
