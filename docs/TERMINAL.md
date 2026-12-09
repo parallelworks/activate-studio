@@ -1,9 +1,10 @@
 # Terminal
 
 The terminal is a panel pulled up from the bottom of any page, not a page of
-its own. **Terminal** at the foot of the navigation or Ctrl and the backquote key
-toggles it; it stays open as the person moves between pages, its top edge
-drags to resize, and a tab holds each shell. Closing the panel ends the
+its own. The terminal icon at the top of the navigation, beside the Studio's
+mark, or Ctrl and the backquote key toggles it; it stays open as the person
+moves between pages, its top edge drags to resize, and a tab holds each
+shell. Closing the panel ends the
 shells, after a word if one is still running; a tab's **×** ends just that
 shell.
 
@@ -18,10 +19,16 @@ It has three targets:
   the Studio only offers a host it already reaches, so a host named solely in
   `~/.ssh/config` is not offered. If the connection still fails, the shell
   shows ssh's own message.
-- **A cluster over pw ssh**: a login on a cluster, through the `pw` CLI. It
-  runs with the viewer's own ACTIVATE credential (`PW_API_KEY`), never the
-  deployment's, so people sharing one Studio act as themselves on the cluster.
-  A person who has not signed in with their own credential is refused.
+- **A cluster over pw ssh**: a login on a cluster, through the `pw` CLI,
+  offered only while the cluster answers (its status is `active` or `on`); a
+  stopped cluster would open a dead tab. It runs with the viewer's own
+  ACTIVATE credential (`PW_API_KEY`), never the deployment's, so people
+  sharing one Studio act as themselves on the cluster. A person who has not
+  signed in with their own credential is refused.
+
+The toolbar follows ACTIVATE's: the title, the tabs, then **+** and the
+chevron beside it (where a shell starts), split, **…** (split, unsplit, clear,
+close), maximize and close. **+** opens a shell at once.
 
 The panel asks before ending a shell that is still running.
 
