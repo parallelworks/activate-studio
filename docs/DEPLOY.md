@@ -24,7 +24,7 @@ On the platform, the assistant gains workflow tools (the account's catalog, a pr
 
 ACTIVATE refuses to run a workflow file over 100 KB (102,400 bytes): `workflow YAML exceeds 100KB limit`. A test keeps `deploy/workflow.yaml` under 95,000 bytes, so its comments stay a line or two and the longer reasons are here.
 
-On the login node the jobs run in this order: `setup` and `get_ports`, `pull_software`, `build_gufi`, `index_kb`, `run_app`, `expose_session`. `build_gufi` and `index_kb` only report, since GUFI ships in the app and the server indexes once it answers. With **Submit as a Scheduler Job** on, `stage_compute` and `submit_compute` run instead ([`deploy/COMPUTE.md`](../deploy/COMPUTE.md)).
+On the login node the jobs run in this order: `setup` and `get_ports`, `pull_software`, `build_gufi`, `index_kb`, `run_app`, `expose_session`. `build_gufi` and `index_kb` only report, since GUFI ships in the app and the server indexes once it answers. With **Submit as a Scheduler Job** on, `stage_compute` and `submit_compute` run after `setup` instead ([`deploy/COMPUTE.md`](../deploy/COMPUTE.md)).
 
 - **A relaunch** stops the old deployment only in `run_app`, after the download has succeeded, so a failed download leaves the previous version serving. It stops the watchdog first, which would otherwise start what the relaunch stops, and only processes of the same work directory and session name.
 - **The platform key.** The platform revokes a run's own `PW_API_KEY` when the run completes, which for an endpoint is as soon as the page is up. With no key in the form, the Studio is started without it and uses the host's pw CLI sign-in.
@@ -40,6 +40,26 @@ In a scheduler job:
 - **A crash** restarts the Studio, until its fifth, because ending it would end the job and the model served beside it. A clean exit ends the job.
 - **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
 - **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
+
+### On a cloud cluster
+
+Home on a cloud cluster the platform provisions is on the cluster's own disks. It can be lost when the cluster's nodes are replaced, as for maintenance, and when the cluster is destroyed, and the Studio's settings, chats, libraries and knowledge base go with it. So on such a cluster, where home is not itself on shared storage, `setup` puts what is left at its default on shared storage:
+
+| Input | Default | On a cloud cluster |
+|---|---|---|
+| Work Directory | `${HOME}/studio-work` | `<shared storage>/<you>/studio-work` |
+| Knowledge Base Directory | `${HOME}/knowledge-base` | `<shared storage>/<you>/knowledge-base` |
+
+- The shared storage is the first mounted there (NFS, Lustre or another shared file system) where the launching account has a folder of its own or can make one. A bucket is not used, because the Studio's databases cannot be kept on one. The folders are made closed to other accounts.
+- An input that is filled in is used as given. One set to the default's own text counts as left alone.
+- A folder that already holds files under home stays in use, so a relaunch never splits a deployment. A work directory that stays keeps its knowledge base under home too. The run's log then warns, and names the folder to move it to.
+- With no such storage, home is used, with the same warning.
+
+To move a Studio that is under home, which Settings, Indexing, **Storage and logs** also explains with the paths filled in:
+
+1. Stop it: run the workflow with Session Method set to Cleanup.
+2. Copy the work directory to your folder on shared storage, and the knowledge base if it is under home: `mkdir -p -m 700 /shared/$USER/studio-work && cp -a ~/studio-work/. /shared/$USER/studio-work/`.
+3. Launch it with Work Directory, and Knowledge Base Directory, set to the copies. Delete the old folders once it runs from there: a launch that leaves the inputs at their defaults would use them again.
 
 ### Updates
 

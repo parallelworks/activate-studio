@@ -185,7 +185,7 @@ permissions:
             label: Work Directory
             type: string
             default: ${HOME}/studio-work
-            tooltip: Directory on the resource where the app is unpacked, built, and run.
+            tooltip: Directory on the resource where the app is unpacked and run, with its settings, chats and index unless Index Directory is set. On a cloud cluster the default is <shared storage>/<you>/studio-work where there is some, since home there can be lost.
           source:
             label: App Source
             type: dropdown
@@ -281,13 +281,13 @@ permissions:
             label: Knowledge Base Directory
             type: string
             default: ${HOME}/knowledge-base
-            tooltip: The directory to index and serve. Created if missing; point it at an existing corpus to work over it.
+            tooltip: The directory to index and serve. Created if missing; point it at an existing corpus to work over it. On a cloud cluster the default goes on shared storage, as Work Directory's does.
           index_base:
             label: Index Directory
             type: string
             default: ''
             optional: true
-            tooltip: Where the search index, settings, and credential store live. Empty keeps them in <workdir>/data/index; set an absolute path (e.g. a /shared location) to survive work-directory rebuilds. On a cloud cluster home is deleted when the cluster is destroyed, so set a folder on storage attached to the cluster to keep them.
+            tooltip: Where the search index, settings, and credential store live. Empty keeps them in <workdir>/data/index; set an absolute path (e.g. a /shared location) to survive work-directory rebuilds.
           starter_dirs:
             label: Starter Directories
             type: string
@@ -499,25 +499,60 @@ permissions:
             default: true
             tooltip: Off for a deployment holding CUI unless it needs them. A custom tool runs a command as the Studio's own account, which reads every person's chats and kept sign-ins. Off sets STUDIO_CUSTOM_TOOLS=0, which hides them in Settings and runs none; saved ones are kept.
 jobs:
+  # For both placements: where the Studio's two folders are (docs/DEPLOY.md, On a cloud cluster).
   setup:
-    if: ${{ inputs.resource_and_execution.scheduler != true }}
+    outputs:
+      WORKDIR: ${{ needs.setup.steps.dirs.outputs.WORKDIR }}
+      KB_ROOT: ${{ needs.setup.steps.dirs.outputs.KB_ROOT }}
     ssh:
       remoteHost: ${{ inputs.resource_and_execution.resource.ip }}
     steps:
       - name: Create directories
+        id: dirs
         run: |
-          mkdir -p ${{ inputs.app_settings.workdir }}
-          mkdir -p ${{ inputs.kb_settings.kb_root }}
+          RISK= MY= KEEP=
+          case "${{ inputs.resource_and_execution.resource.provider }}" in
+            aws*|google*|gcp*|azure*|oci*|openstack*)
+              # As internal/cloudhome reads mounts, less buckets, which cannot hold the databases.
+              if S="$(awk -v h="$(cd ~ && pwd -P)/" '
+                { k = $3 ~ /^(nfs[34]?|lustre|beegfs|gpfs|cifs|smb3|panfs|wekafs|ceph.*)$/; m = $2; sub(/\/*$/, "/", m) }
+                index(h, m) == 1 && length(m) >= n { n = length(m); shared = k }
+                k && m != "/" && index(m, h) != 1 && m !~ /\\|^\/(proc|sys|dev|run|boot|etc|usr|snap|var\/lib)\// && $4 !~ /(^|,)(ro|noexec)(,|$)/ { print $2 }
+                END { exit shared }' /proc/mounts)"; then
+                RISK=1
+                for m in $S; do
+                  d="$m/$(id -un)"
+                  if [ -d "$d" ]; then [ -w "$d" ]; else [ -w "$m" ]; fi && { MY="$d"; break; }
+                done
+              fi ;;
+          esac
+          place() { # $1 the input, $2 its default under home, $3 its label, $4 set where losing it loses no data
+            P="$(eval "echo ${1:-\$HOME/$2}")"
+            case "$1" in
+              ''|"\${HOME}/$2")
+                if [ -n "$MY" ] && [ -z "$KEEP" ] && [ -z "$(ls -A "$P" 2>/dev/null)" ] \
+                  && mkdir -p -m 700 "$MY" "$MY/$2" && [ -O "$MY/$2" ] && [ -w "$MY/$2" ]; then
+                  P="$MY/$2"
+                  echo "$3: $P, since home on this cloud cluster can be lost and $MY is on shared storage." >&2
+                fi ;;
+            esac
+            case "$RISK$4$P" in
+              1"$HOME"/*)
+                echo "WARNING: $3 $P is under home on this cloud cluster, on its own disks: it can be lost when its nodes are replaced, as for maintenance, and when it is destroyed." >&2
+                echo "WARNING: To keep it, stop the Studio, copy that folder to ${MY:-shared storage attached to the cluster}${MY:+/${P##*/}}, and launch with $3 set to the copy." >&2 ;;
+            esac
+            echo "$P"
+          }
+          WORKDIR="$(place '${{ inputs.app_settings.workdir }}' studio-work 'Work Directory' "${{ inputs.kb_settings.index_base }}")"
+          # A deployment that stays under home keeps its knowledge base there too.
+          [ "$WORKDIR" != "$HOME/studio-work" ] || KEEP=1
+          KB_ROOT="$(place '${{ inputs.kb_settings.kb_root }}' knowledge-base 'Knowledge Base Directory')"
+          mkdir -p "$WORKDIR" "$KB_ROOT" || exit 1
           if [ -n "${{ inputs.kb_settings.index_base }}" ]; then
             mkdir -p "${{ inputs.kb_settings.index_base }}"
           fi
-          case "${{ inputs.resource_and_execution.resource.provider }}" in
-            aws*|google*|gcp*|azure*|oci*|openstack*)
-              if [ -z "${{ inputs.kb_settings.index_base }}" ]; then
-                echo "NOTE: The Studio keeps its settings, chats and libraries in ${{ inputs.app_settings.workdir }}/data/index, under home on this cloud cluster."
-                echo "NOTE: Home on a cloud cluster is kept when the cluster is stopped and deleted when it is destroyed. To keep them, set Index Directory to a folder on storage attached to the cluster."
-              fi ;;
-          esac
+          echo "WORKDIR=$WORKDIR" >> $OUTPUTS
+          echo "KB_ROOT=$KB_ROOT" >> $OUTPUTS
   get_ports:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     outputs:
@@ -550,7 +585,7 @@ jobs:
           fi
           if [ "${{ inputs.app_settings.source }}" = "container" ]; then
             CDIR="${{ inputs.app_settings.container_dir }}"
-            [ -n "$CDIR" ] || CDIR="${{ inputs.app_settings.workdir }}"
+            [ -n "$CDIR" ] || CDIR="${{ needs.setup.outputs.WORKDIR }}"
             mkdir -p "$CDIR" || { echo "ERROR: cannot create $CDIR"; exit 1; }
             cd "$CDIR"
             IMG="${{ inputs.app_settings.image_path }}"
@@ -595,11 +630,11 @@ jobs:
                 *://*) rm -f "$IMG" ;;
               esac
             fi
-            cp .image "${{ inputs.app_settings.workdir }}/.image"
+            cp .image "${{ needs.setup.outputs.WORKDIR }}/.image"
             echo "container: $(cat .image) ($("$RUNTIME" --version))"
             exit 0
           fi
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           set -e
           # .bundle names where the app came from; a relaunch on the same one keeps it.
           ASSET=activate-studio-linux-x86_64.tar.gz
@@ -672,7 +707,7 @@ jobs:
           echo "app: $(tr -d '\n ' < payload/app/build-info.json 2>/dev/null)"
       - name: Office rendering runtime when soffice is absent
         run: |
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           RT_URI="${{ inputs.app_settings.office_runtime }}"
           if [ -z "$RT_URI" ]; then echo "No office runtime configured."; exit 0; fi
           if command -v soffice >/dev/null 2>&1; then echo "System soffice present; staged runtime not needed."; exit 0; fi
@@ -695,7 +730,7 @@ jobs:
             echo "Container mode; the image carries the model."
             exit 0
           fi
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           INDEX_BASE="${{ inputs.kb_settings.index_base }}"
           [ -n "$INDEX_BASE" ] || INDEX_BASE="$PWD/data/index"
           mkdir -p "$INDEX_BASE/models"
@@ -707,6 +742,7 @@ jobs:
   build_gufi:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     needs:
+      - setup
       - pull_software
     ssh:
       remoteHost: ${{ inputs.resource_and_execution.resource.ip }}
@@ -716,7 +752,7 @@ jobs:
           # GUFI ships built in the app (payload/gufi); nothing is built here.
           if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ]; then exit 0; fi
           if [ "${{ inputs.app_settings.source }}" = "container" ]; then echo "Container mode; GUFI ships inside the image."; exit 0; fi
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           payload/gufi/bin/gufi_query --help >/dev/null 2>&1 || payload/gufi/bin/gufi_query -h >/dev/null 2>&1 || true
           ls payload/gufi/bin/gufi_query payload/gufi/bin/gufi_dir2index
 
@@ -735,6 +771,7 @@ jobs:
   run_app:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     needs:
+      - setup
       - index_kb
       - get_ports
     ssh:
@@ -743,7 +780,7 @@ jobs:
       # After pull, build and index, so a failed one leaves the old deployment serving.
       - name: Stop dangling processes from a prior launch
         run: |
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           # The watchdog first, so it cannot restart what follows; its pid file may be stale.
           if [ -f watchdog.pid ]; then
             kill "$(cat watchdog.pid)" 2>/dev/null || true
@@ -774,7 +811,7 @@ jobs:
       - name: Generate run_app.sh
         run: |
           RUNDIR="${{ inputs.app_settings.rundir }}"
-          WORKDIR="${{ inputs.app_settings.workdir }}"
+          WORKDIR="${{ needs.setup.outputs.WORKDIR }}"
           SCRIPT="${RUNDIR}/run_app.sh"
           mkdir -p ${RUNDIR}
 
@@ -801,7 +838,7 @@ jobs:
             fi
           fi
           echo "export PORT=${{ needs.get_ports.outputs.APP_PORT }}" >> ${SCRIPT}
-          echo "export KB_ROOT=${{ inputs.kb_settings.kb_root }}" >> ${SCRIPT}
+          echo "export KB_ROOT=${{ needs.setup.outputs.KB_ROOT }}" >> ${SCRIPT}
           echo "export KB_LABEL='${{ inputs.kb_settings.kb_label }}'" >> ${SCRIPT}
           # Free text: a quoted heredoc and %q survive any quoting in it.
           KB_MISSION_TEXT=$(cat << 'MISSION_EOF'
@@ -1133,6 +1170,7 @@ jobs:
   expose_session:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     needs:
+      - setup
       - run_app
       - get_ports
     ssh:
@@ -1140,7 +1178,7 @@ jobs:
     steps:
       - name: Verify and surface the session
         run: |
-          cd ${{ inputs.app_settings.workdir }}
+          cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
           METHOD="${{ inputs.session_settings.session_method }}"
           PORT=${{ needs.get_ports.outputs.APP_PORT }}
           if [ "$METHOD" = "cleanup" ]; then
@@ -1198,6 +1236,8 @@ jobs:
 
   stage_compute:
     if: ${{ inputs.resource_and_execution.scheduler == true }}
+    needs:
+      - setup
     ssh:
       remoteHost: ${{ inputs.resource_and_execution.resource.ip }}
     steps:
@@ -1211,18 +1251,11 @@ jobs:
             echo "ERROR: scheduler placement runs the container source only; set App Source to Container."
             exit 1
           fi
-          WORKDIR="$(eval echo '${{ inputs.app_settings.workdir }}')"
+          WORKDIR="${{ needs.setup.outputs.WORKDIR }}"
           RUNDIR="$WORKDIR/compute-run"
-          KB="$(eval echo '${{ inputs.kb_settings.kb_root }}')"
+          KB="${{ needs.setup.outputs.KB_ROOT }}"
           IDX="$(eval echo '${{ inputs.kb_settings.index_base }}')"
           [ -n "$IDX" ] || IDX="$WORKDIR/studio-index"
-          case "${{ inputs.resource_and_execution.resource.provider }}" in
-            aws*|google*|gcp*|azure*|oci*|openstack*)
-              if [ -z "${{ inputs.kb_settings.index_base }}" ]; then
-                echo "NOTE: The Studio keeps its settings, chats and libraries in $IDX, under home on this cloud cluster."
-                echo "NOTE: Home on a cloud cluster is kept when the cluster is stopped and deleted when it is destroyed. To keep them, set Index Directory to a folder on storage attached to the cluster."
-              fi ;;
-          esac
           mkdir -p "$RUNDIR" "$KB" "$IDX" "$WORKDIR/containers"
           PW_BIN="$(command -v pw || echo ~/pw/pw)"
           BUNDLES="${{ inputs.kb_settings.starter_bundle }}"
@@ -1299,7 +1332,7 @@ jobs:
         run: |
           if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ]; then exit 0; fi
           if [ "${{ inputs.model_settings.serve }}" != "true" ]; then echo "Not serving a model."; exit 0; fi
-          WORKDIR="$(eval echo '${{ inputs.app_settings.workdir }}')"
+          WORKDIR="${{ needs.setup.outputs.WORKDIR }}"
           MODEL_DIR="$(eval echo '${{ inputs.model_settings.model_dir }}')"
           [ -n "$MODEL_DIR" ] || MODEL_DIR="$WORKDIR/models/$(basename '${{ inputs.model_settings.hf_model_id }}')"
           if [ -f "$MODEL_DIR/config.json" ]; then echo "Model present at $MODEL_DIR; reusing."; exit 0; fi
@@ -1312,6 +1345,7 @@ jobs:
   submit_compute:
     if: ${{ inputs.resource_and_execution.scheduler == true }}
     needs:
+      - setup
       - stage_compute
     ssh:
       remoteHost: ${{ inputs.resource_and_execution.resource.ip }}
@@ -1319,10 +1353,10 @@ jobs:
       - name: Write the job script
         run: |
           if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ]; then exit 0; fi
-          WORKDIR="$(eval echo '${{ inputs.app_settings.workdir }}')"
+          WORKDIR="${{ needs.setup.outputs.WORKDIR }}"
           RUNDIR="$WORKDIR/compute-run"
           cd "$RUNDIR"
-          KB="$(eval echo '${{ inputs.kb_settings.kb_root }}')"
+          KB="${{ needs.setup.outputs.KB_ROOT }}"
           IDX="$(eval echo '${{ inputs.kb_settings.index_base }}')"
           [ -n "$IDX" ] || IDX="$WORKDIR/studio-index"
           SSIF="$WORKDIR/containers/studio.sif"; VSIF="$WORKDIR/containers/vllm.sif"
@@ -1548,7 +1582,7 @@ jobs:
 
       - name: Submit in the resource's scheduler dialect and watch
         run: |
-          WORKDIR="$(eval echo '${{ inputs.app_settings.workdir }}')"
+          WORKDIR="${{ needs.setup.outputs.WORKDIR }}"
           RUNDIR="$WORKDIR/compute-run"
           mkdir -p "$RUNDIR"; cd "$RUNDIR"
           METHOD="${{ inputs.session_settings.session_method }}"

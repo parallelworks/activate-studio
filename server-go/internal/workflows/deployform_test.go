@@ -116,10 +116,10 @@ const (
 
 func accessValues(work string) map[string]string {
 	return map[string]string{
-		"inputs.app_settings.workdir":                     work,
+		"needs.setup.outputs.WORKDIR":                     work,
+		"needs.setup.outputs.KB_ROOT":                     filepath.Join(work, "kb"),
 		"inputs.app_settings.rundir":                      filepath.Join(work, "run"),
 		"inputs.app_settings.self_url":                    exSelf,
-		"inputs.kb_settings.kb_root":                      filepath.Join(work, "kb"),
 		"inputs.model_settings.posture":                   "multi-strict",
 		"inputs.model_settings.platform_host":             "platform.example.com",
 		"inputs.access_settings.admins":                   exAdmins,
@@ -323,25 +323,139 @@ PORT=8123 exec "$@"
 	}
 }
 
-// On a cloud cluster with no Index Directory, the run log says the
-// Studio's data is under home there, which destroying the cluster deletes.
-func TestDeployFormNotesHomeOnACloudCluster(t *testing.T) {
+// The Work Directory and Knowledge Base Directory left at their defaults
+// go on the person's shared storage on a cloud cluster whose home is not on
+// any, unless a deployment already has its data under home (docs/DEPLOY.md,
+// On a cloud cluster).
+func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
 	needBash(t)
+	if _, err := exec.LookPath("awk"); err != nil {
+		t.Skip("no awk")
+	}
+	id, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := strings.TrimSpace(string(id))
 	doc := deployDoc(t)
+	const inWork, inKB, inIndex = "inputs.app_settings.workdir", "inputs.kb_settings.kb_root", "inputs.kb_settings.index_base"
 	for _, c := range []struct {
-		provider, indexBase string
-		note                bool
-	}{{"aws", "", true}, {"google", "", true}, {"existing", "", false}, {"aws", "/shared/studio", false}} {
-		work := t.TempDir()
-		v := accessValues(work)
-		v["inputs.resource_and_execution.resource.provider"] = c.provider
-		v["inputs.kb_settings.index_base"] = c.indexBase
-		if c.indexBase != "" {
-			v["inputs.kb_settings.index_base"] = filepath.Join(work, "shared")
+		name, provider, mounts string
+		inputs                 map[string]string
+		files, dirs            []string // there before the launch
+		work, kb               string   // HOME, SHARED and ME are filled in
+		warn                   []string // the labels warned of, in order
+	}{
+		{name: "defaults left", provider: "aws", mounts: "SHARED nfs4 rw", work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "inputs left empty", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "", inKB: ""},
+			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "relaunched there", provider: "gcp", mounts: "SHARED lustre rw", files: []string{"SHARED/ME/studio-work/data/index/settings.json", "SHARED/ME/knowledge-base/a.md"},
+			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "empty folders at the home default", provider: "aws", mounts: "SHARED nfs4 rw", dirs: []string{"HOME/studio-work", "HOME/knowledge-base"},
+			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "explicit inputs", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "SHARED/mine/work", inKB: "SHARED/mine/kb"},
+			work: "SHARED/mine/work", kb: "SHARED/mine/kb"},
+		{name: "explicit inputs under home", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "${HOME}/mine", inKB: "~/kb"},
+			work: "HOME/mine", kb: "HOME/kb", warn: []string{"Work Directory", "Knowledge Base Directory"}},
+		{name: "data at the home default", provider: "aws", mounts: "SHARED nfs4 rw", files: []string{"HOME/studio-work/data/index/settings.json"},
+			work: "HOME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Work Directory", "Knowledge Base Directory"}},
+		{name: "only a corpus at the home default", provider: "aws", mounts: "SHARED nfs4 rw", files: []string{"HOME/knowledge-base/a.md"},
+			work: "SHARED/ME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Knowledge Base Directory"}},
+		{name: "data at the home default, the index elsewhere", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inIndex: "SHARED/index"},
+			files: []string{"HOME/studio-work/app.log"}, work: "HOME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Knowledge Base Directory"}},
+		{name: "no shared storage", provider: "aws", mounts: "/ ext4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base",
+			warn: []string{"Work Directory", "Knowledge Base Directory"}},
+		{name: "a bucket only", provider: "aws", mounts: "SHARED fuse.gcsfuse rw", work: "HOME/studio-work", kb: "HOME/knowledge-base",
+			warn: []string{"Work Directory", "Knowledge Base Directory"}},
+		{name: "read-only shared storage", provider: "aws", mounts: "SHARED nfs4 relatime,ro", work: "HOME/studio-work", kb: "HOME/knowledge-base",
+			warn: []string{"Work Directory", "Knowledge Base Directory"}},
+		{name: "home on shared storage", provider: "aws", mounts: "/ ext4 rw\nHOME nfs4 rw\nSHARED nfs4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+		{name: "not a cloud cluster", provider: "existing", mounts: "SHARED nfs4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Resolved, as the step resolves home (macOS's is under a link).
+			top, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			home, shared := filepath.Join(top, "home"), filepath.Join(top, "shared")
+			fill := strings.NewReplacer("HOME/", home+"/", "HOME ", home+" ", "SHARED", shared, "ME", me).Replace
+			for _, d := range append(c.dirs, "HOME/", "SHARED/") {
+				os.MkdirAll(fill(d), 0o755)
+			}
+			for _, f := range c.files {
+				os.MkdirAll(filepath.Dir(fill(f)), 0o755)
+				os.WriteFile(fill(f), []byte("x"), 0o644)
+			}
+			var mounts strings.Builder
+			for _, m := range strings.Split(c.mounts, "\n") {
+				mounts.WriteString("src " + fill(m) + " 0 0\n")
+			}
+			table, outputs := filepath.Join(top, "mounts"), filepath.Join(top, "outputs")
+			os.WriteFile(table, []byte(mounts.String()), 0o644)
+			v := map[string]string{"inputs.resource_and_execution.resource.provider": c.provider}
+			for k, x := range c.inputs {
+				v[k] = strings.ReplaceAll(x, "SHARED", shared)
+			}
+			run := strings.ReplaceAll(step(t, doc, "setup", "Create directories", v), "/proc/mounts", table)
+			log := bash(t, top, run, "HOME="+home, "OUTPUTS="+outputs)
+
+			out := waitFile(t, outputs)
+			if want := "WORKDIR=" + fill(c.work) + "\nKB_ROOT=" + fill(c.kb) + "\n"; out != want {
+				t.Errorf("outputs\n%swant\n%s", out, want)
+			}
+			for _, d := range []string{fill(c.work), fill(c.kb)} {
+				st, err := os.Stat(d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Closed to other accounts, as a folder under home is.
+				if len(c.inputs) == 0 && len(c.files) == 0 && strings.HasPrefix(d, shared) && st.Mode().Perm() != 0o700 {
+					t.Errorf("%s has mode %v", d, st.Mode())
+				}
+			}
+			if moved := strings.Contains(log, "is on shared storage"); moved != (strings.HasPrefix(c.work, "SHARED/ME") || strings.HasPrefix(c.kb, "SHARED/ME")) {
+				t.Errorf("the log says it moved: %v\n%s", moved, log)
+			}
+			var warned []string
+			for _, m := range regexp.MustCompile(`WARNING: ([A-Z][A-Za-z ]+) /`).FindAllStringSubmatch(log, -1) {
+				warned = append(warned, m[1])
+			}
+			if strings.Join(warned, "|") != strings.Join(c.warn, "|") {
+				t.Errorf("warned of %q, want %q:\n%s", warned, c.warn, log)
+			}
+			if len(c.files) > 0 && strings.HasPrefix(c.work, "HOME/studio-work") && len(c.inputs) == 0 && !strings.Contains(log, fill("copy that folder to SHARED/ME/studio-work,")) {
+				t.Errorf("the log does not name where to move it:\n%s", log)
+			}
+		})
+	}
+}
+
+// Every job takes the two folders from setup, so none can use another.
+func TestDeployFormJobsUseTheFoldersSetupChose(t *testing.T) {
+	b, err := os.ReadFile("../../../deploy/workflow.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := deployDoc(t)
+	if jsonv.Path(doc, "jobs", "setup", "if") != nil {
+		t.Error("setup does not run for every placement")
+	}
+	for _, in := range []string{"inputs.app_settings.workdir", "inputs.kb_settings.kb_root"} {
+		if n := strings.Count(string(b), in); n != 1 {
+			t.Errorf("%s is read %d times, want setup's one", in, n)
 		}
-		log := bash(t, work, step(t, doc, "setup", "Create directories", v), "HOME="+t.TempDir())
-		if got := strings.Contains(log, "deleted when it is destroyed"); got != c.note {
-			t.Errorf("%s, index base %q: note %v, want %v:\n%s", c.provider, c.indexBase, got, c.note, log)
+	}
+	for _, job := range jsonv.Obj(jsonv.Path(doc, "jobs")).Keys() {
+		uses, needs := false, false
+		for _, s := range jsonv.Arr(jsonv.Path(doc, "jobs", job, "steps")) {
+			uses = uses || strings.Contains(jsonv.Str(jsonv.Path(s, "run")), "needs.setup.outputs.")
+		}
+		for _, n := range jsonv.Arr(jsonv.Path(doc, "jobs", job, "needs")) {
+			needs = needs || n == "setup"
+		}
+		if uses && !needs {
+			t.Errorf("%s uses setup's folders and does not need setup", job)
 		}
 	}
 }
