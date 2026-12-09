@@ -260,7 +260,8 @@ describe('Settings, General tabs', () => {
     render(<SettingsView />)
     const sw = await screen.findByRole('switch', { name: 'Voice conversations' })
     const box = screen.getByTestId('voice-preview')
-    expect(box.textContent).toContain("The Studio's server relays the conversation to a Speakrail")
+    expect(box.textContent).toContain("Adds a Voice button to the chat's composer, beside send")
+    expect(box.textContent).toContain('port 8770')
     expect(within(box).getByRole('link', { name: /Speakrail/ })).toHaveAttribute('href', 'https://github.com/speakrail/speakrail')
     expect(screen.queryByTestId('voice-signin')).toBeNull()
     fireEvent.click(sw)
@@ -347,10 +348,10 @@ describe('Settings, agent mode where people sign in', () => {
   }
   afterEach(() => cleanup())
 
-  it('says only administrators are offered voice there', async () => {
+  it('says everyone who signs in is offered voice there', async () => {
     await open('#view=settings:previews', true)
     expect(await screen.findByRole('switch', { name: 'Voice conversations' })).toBeInTheDocument()
-    expect((await screen.findByTestId('voice-signin')).textContent).toContain("only this Studio's administrators see the Voice button")
+    expect((await screen.findByTestId('voice-signin')).textContent).toContain('Everyone who signs in gets the Voice button')
   })
 
   it('says so beside the grounded model, which keeps studio-rag', async () => {
