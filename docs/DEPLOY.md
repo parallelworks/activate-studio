@@ -41,19 +41,20 @@ In a scheduler job:
 - **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
 - **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
 
-### On a cloud cluster
+### Where the Studio keeps its data
 
-Home on a cloud cluster the platform provisions is on the cluster's own disks. It can be lost when the cluster's nodes are replaced, as for maintenance, and when the cluster is destroyed, and the Studio's settings, chats, libraries and knowledge base go with it. So on such a cluster, where home is not itself on shared storage, `setup` puts what is left at its default on shared storage:
+Where the resource has `/shared`, `setup` puts what is left at its default in the launching account's folder there, made if it is missing:
 
-| Input | Default | On a cloud cluster |
+| Input | Default | Where there is `/shared` |
 |---|---|---|
-| Work Directory | `${HOME}/studio-work` | `<shared storage>/<you>/studio-work` |
-| Knowledge Base Directory | `${HOME}/knowledge-base` | `<shared storage>/<you>/knowledge-base` |
+| Work Directory | `${HOME}/studio-work` | `/shared/<you>/studio-work` |
+| Knowledge Base Directory | `${HOME}/knowledge-base` | `/shared/<you>/knowledge-base` |
 
-- The shared storage is the first mounted there (NFS, Lustre or another shared file system) where the launching account has a folder of its own or can make one. A bucket is not used, because the Studio's databases cannot be kept on one. The folders are made closed to other accounts.
+- Without `/shared`, or where that folder cannot be made or written, the default is under home. The folders made under `/shared` are closed to other accounts.
 - An input that is filled in is used as given. One set to the default's own text counts as left alone.
-- A folder that already holds files under home stays in use, so a relaunch never splits a deployment. A work directory that stays keeps its knowledge base under home too. The run's log then warns, and names the folder to move it to.
-- With no such storage, home is used, with the same warning.
+- A folder that already holds files under home stays in use, so a relaunch never splits a deployment. A work directory that stays keeps its knowledge base under home too.
+
+Home on a cloud cluster the platform provisions is on the cluster's own disks. It can be lost when the cluster's nodes are replaced, as for maintenance, and when the cluster is destroyed, and the Studio's data under it goes with it. A launch that uses such a home says so in the run's log, and names the folder to move to.
 
 To move a Studio that is under home, which Settings, Indexing, **Storage and logs** also explains with the paths filled in:
 

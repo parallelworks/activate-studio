@@ -324,10 +324,10 @@ PORT=8123 exec "$@"
 }
 
 // The Work Directory and Knowledge Base Directory left at their defaults
-// go on the person's shared storage on a cloud cluster whose home is not on
-// any, unless a deployment already has its data under home (docs/DEPLOY.md,
-// On a cloud cluster).
-func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
+// go in the person's folder under /shared, where there is one, unless a
+// deployment already has its data under home (docs/DEPLOY.md, Where the
+// Studio keeps its data). A cloud cluster's home is warned of.
+func TestDeployFormPlacesTheStudio(t *testing.T) {
 	needBash(t)
 	if _, err := exec.LookPath("awk"); err != nil {
 		t.Skip("no awk")
@@ -340,37 +340,42 @@ func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
 	doc := deployDoc(t)
 	const inWork, inKB, inIndex = "inputs.app_settings.workdir", "inputs.kb_settings.kb_root", "inputs.kb_settings.index_base"
 	for _, c := range []struct {
-		name, provider, mounts string
+		name, provider, mounts string // mounts: one beside /'s, or none
+		noShared               bool
+		closed                 string // a folder closed to the person
 		inputs                 map[string]string
 		files, dirs            []string // there before the launch
 		work, kb               string   // HOME, SHARED and ME are filled in
 		warn                   []string // the labels warned of, in order
 	}{
-		{name: "defaults left", provider: "aws", mounts: "SHARED nfs4 rw", work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
-		{name: "inputs left empty", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "", inKB: ""},
+		{name: "defaults left", provider: "aws", work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "not a cloud cluster", provider: "existing", work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "home on shared storage", provider: "aws", mounts: "HOME nfs4 rw", work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "their folder is there", provider: "existing", dirs: []string{"SHARED/ME"}, work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
+		{name: "inputs left empty", provider: "aws", inputs: map[string]string{inWork: "", inKB: ""},
 			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
-		{name: "relaunched there", provider: "gcp", mounts: "SHARED lustre rw", files: []string{"SHARED/ME/studio-work/data/index/settings.json", "SHARED/ME/knowledge-base/a.md"},
+		{name: "relaunched there", provider: "gcp", files: []string{"SHARED/ME/studio-work/data/index/settings.json", "SHARED/ME/knowledge-base/a.md"},
 			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
-		{name: "empty folders at the home default", provider: "aws", mounts: "SHARED nfs4 rw", dirs: []string{"HOME/studio-work", "HOME/knowledge-base"},
+		{name: "empty folders at the home default", provider: "aws", dirs: []string{"HOME/studio-work", "HOME/knowledge-base"},
 			work: "SHARED/ME/studio-work", kb: "SHARED/ME/knowledge-base"},
-		{name: "explicit inputs", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "SHARED/mine/work", inKB: "SHARED/mine/kb"},
+		{name: "explicit inputs", provider: "aws", inputs: map[string]string{inWork: "SHARED/mine/work", inKB: "SHARED/mine/kb"},
 			work: "SHARED/mine/work", kb: "SHARED/mine/kb"},
-		{name: "explicit inputs under home", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inWork: "${HOME}/mine", inKB: "~/kb"},
+		{name: "explicit inputs under home", provider: "aws", inputs: map[string]string{inWork: "${HOME}/mine", inKB: "~/kb"},
 			work: "HOME/mine", kb: "HOME/kb", warn: []string{"Work Directory", "Knowledge Base Directory"}},
-		{name: "data at the home default", provider: "aws", mounts: "SHARED nfs4 rw", files: []string{"HOME/studio-work/data/index/settings.json"},
+		{name: "data at the home default", provider: "aws", files: []string{"HOME/studio-work/data/index/settings.json"},
 			work: "HOME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Work Directory", "Knowledge Base Directory"}},
-		{name: "only a corpus at the home default", provider: "aws", mounts: "SHARED nfs4 rw", files: []string{"HOME/knowledge-base/a.md"},
+		{name: "data at the home default, not a cloud cluster", provider: "existing", files: []string{"HOME/studio-work/data/index/settings.json"},
+			work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+		{name: "only a corpus at the home default", provider: "aws", files: []string{"HOME/knowledge-base/a.md"},
 			work: "SHARED/ME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Knowledge Base Directory"}},
-		{name: "data at the home default, the index elsewhere", provider: "aws", mounts: "SHARED nfs4 rw", inputs: map[string]string{inIndex: "SHARED/index"},
+		{name: "data at the home default, the index elsewhere", provider: "aws", inputs: map[string]string{inIndex: "SHARED/index"},
 			files: []string{"HOME/studio-work/app.log"}, work: "HOME/studio-work", kb: "HOME/knowledge-base", warn: []string{"Knowledge Base Directory"}},
-		{name: "no shared storage", provider: "aws", mounts: "/ ext4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base",
+		{name: "no /shared", provider: "aws", noShared: true, work: "HOME/studio-work", kb: "HOME/knowledge-base",
 			warn: []string{"Work Directory", "Knowledge Base Directory"}},
-		{name: "a bucket only", provider: "aws", mounts: "SHARED fuse.gcsfuse rw", work: "HOME/studio-work", kb: "HOME/knowledge-base",
-			warn: []string{"Work Directory", "Knowledge Base Directory"}},
-		{name: "read-only shared storage", provider: "aws", mounts: "SHARED nfs4 relatime,ro", work: "HOME/studio-work", kb: "HOME/knowledge-base",
-			warn: []string{"Work Directory", "Knowledge Base Directory"}},
-		{name: "home on shared storage", provider: "aws", mounts: "/ ext4 rw\nHOME nfs4 rw\nSHARED nfs4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base"},
-		{name: "not a cloud cluster", provider: "existing", mounts: "SHARED nfs4 rw", work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+		{name: "no /shared, not a cloud cluster", provider: "existing", noShared: true, work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+		{name: "a /shared they cannot write to", provider: "existing", closed: "SHARED", work: "HOME/studio-work", kb: "HOME/knowledge-base"},
+		{name: "a folder there they cannot write to", provider: "existing", dirs: []string{"SHARED/ME"}, closed: "SHARED/ME",
+			work: "HOME/studio-work", kb: "HOME/knowledge-base"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Resolved, as the step resolves home (macOS's is under a link).
@@ -380,24 +385,35 @@ func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
 			}
 			home, shared := filepath.Join(top, "home"), filepath.Join(top, "shared")
 			fill := strings.NewReplacer("HOME/", home+"/", "HOME ", home+" ", "SHARED", shared, "ME", me).Replace
-			for _, d := range append(c.dirs, "HOME/", "SHARED/") {
+			if c.closed != "" && os.Getuid() == 0 {
+				t.Skip("root writes anywhere")
+			}
+			dirs := append([]string{"HOME/", "SHARED"}, c.dirs...)
+			if c.noShared {
+				dirs = dirs[:1]
+			}
+			for _, d := range dirs {
 				os.MkdirAll(fill(d), 0o755)
+			}
+			if c.closed != "" {
+				os.Chmod(fill(c.closed), 0o555)
+				t.Cleanup(func() { os.Chmod(fill(c.closed), 0o755) })
 			}
 			for _, f := range c.files {
 				os.MkdirAll(filepath.Dir(fill(f)), 0o755)
 				os.WriteFile(fill(f), []byte("x"), 0o644)
 			}
-			var mounts strings.Builder
-			for _, m := range strings.Split(c.mounts, "\n") {
-				mounts.WriteString("src " + fill(m) + " 0 0\n")
+			mounts := "src / ext4 rw 0 0\n"
+			if c.mounts != "" {
+				mounts += "src " + fill(c.mounts) + " 0 0\n"
 			}
 			table, outputs := filepath.Join(top, "mounts"), filepath.Join(top, "outputs")
-			os.WriteFile(table, []byte(mounts.String()), 0o644)
+			os.WriteFile(table, []byte(mounts), 0o644)
 			v := map[string]string{"inputs.resource_and_execution.resource.provider": c.provider}
 			for k, x := range c.inputs {
-				v[k] = strings.ReplaceAll(x, "SHARED", shared)
+				v[k] = x
 			}
-			run := strings.ReplaceAll(step(t, doc, "setup", "Create directories", v), "/proc/mounts", table)
+			run := strings.NewReplacer("/proc/mounts", table, "/shared", shared, "SHARED", shared).Replace(step(t, doc, "setup", "Create directories", v))
 			log := bash(t, top, run, "HOME="+home, "OUTPUTS="+outputs)
 
 			out := waitFile(t, outputs)
@@ -414,7 +430,7 @@ func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
 					t.Errorf("%s has mode %v", d, st.Mode())
 				}
 			}
-			if moved := strings.Contains(log, "is on shared storage"); moved != (strings.HasPrefix(c.work, "SHARED/ME") || strings.HasPrefix(c.kb, "SHARED/ME")) {
+			if moved := strings.Contains(log, "since this computer has"); moved != (strings.HasPrefix(c.work, "SHARED/ME") || strings.HasPrefix(c.kb, "SHARED/ME")) {
 				t.Errorf("the log says it moved: %v\n%s", moved, log)
 			}
 			var warned []string
@@ -424,7 +440,7 @@ func TestDeployFormPlacesTheStudioOnACloudCluster(t *testing.T) {
 			if strings.Join(warned, "|") != strings.Join(c.warn, "|") {
 				t.Errorf("warned of %q, want %q:\n%s", warned, c.warn, log)
 			}
-			if len(c.files) > 0 && strings.HasPrefix(c.work, "HOME/studio-work") && len(c.inputs) == 0 && !strings.Contains(log, fill("copy that folder to SHARED/ME/studio-work,")) {
+			if len(c.files) > 0 && len(c.warn) > 0 && strings.HasPrefix(c.work, "HOME/studio-work") && len(c.inputs) == 0 && !strings.Contains(log, fill("copy that folder to SHARED/ME/studio-work,")) {
 				t.Errorf("the log does not name where to move it:\n%s", log)
 			}
 		})

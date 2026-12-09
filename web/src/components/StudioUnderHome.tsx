@@ -7,7 +7,7 @@ const KB = 'Knowledge Base Directory'
 
 /** The Studio's own data is under home on the cloud cluster it runs on,
  *  which can lose it: what is there, and how to move it to the account's
- *  folder on shared storage (docs/DEPLOY.md, On a cloud cluster). */
+ *  folder under /shared (docs/DEPLOY.md, Where the Studio keeps its data). */
 export function StudioUnderHome({ note }: { note: Note }) {
   const kb = note.moves.find(m => m.field === KB)
   const data = note.moves.some(m => m.field !== KB)
@@ -40,7 +40,7 @@ export function StudioUnderHome({ note }: { note: Note }) {
               </li>
             </ol>
           </>
-        ) : <p>To keep {kb && !data ? 'it' : 'them'}, attach shared storage to the cluster. This page then says how to move there.</p>}
+        ) : <p>To keep {kb && !data ? 'it' : 'them'}, mount shared storage on the cluster at <code>/shared</code>. This page then says how to move there.</p>}
       </div>
     </Callout>
   )

@@ -185,7 +185,7 @@ permissions:
             label: Work Directory
             type: string
             default: ${HOME}/studio-work
-            tooltip: Directory on the resource where the app is unpacked and run, with its settings, chats and index unless Index Directory is set. On a cloud cluster the default is <shared storage>/<you>/studio-work where there is some, since home there can be lost.
+            tooltip: Directory on the resource where the app is unpacked and run, with its settings, chats and index unless Index Directory is set. Where the resource has /shared, the default is /shared/<you>/studio-work.
           source:
             label: App Source
             type: dropdown
@@ -281,7 +281,7 @@ permissions:
             label: Knowledge Base Directory
             type: string
             default: ${HOME}/knowledge-base
-            tooltip: The directory to index and serve. Created if missing; point it at an existing corpus to work over it. On a cloud cluster the default goes on shared storage, as Work Directory's does.
+            tooltip: The directory to index and serve. Created if missing; point it at an existing corpus to work over it. Where the resource has /shared, the default is /shared/<you>/knowledge-base.
           index_base:
             label: Index Directory
             type: string
@@ -499,7 +499,7 @@ permissions:
             default: true
             tooltip: Off for a deployment holding CUI unless it needs them. A custom tool runs a command as the Studio's own account, which reads every person's chats and kept sign-ins. Off sets STUDIO_CUSTOM_TOOLS=0, which hides them in Settings and runs none; saved ones are kept.
 jobs:
-  # For both placements: where the Studio's two folders are (docs/DEPLOY.md, On a cloud cluster).
+  # For both placements: where the Studio's two folders are (docs/DEPLOY.md, Where the Studio keeps its data).
   setup:
     outputs:
       WORKDIR: ${{ needs.setup.steps.dirs.outputs.WORKDIR }}
@@ -510,30 +510,25 @@ jobs:
       - name: Create directories
         id: dirs
         run: |
-          RISK= MY= KEEP=
+          # The person's folder under /shared, where there is one or they can make it.
+          MY="/shared/$(id -un)" RISK= KEEP=
+          if [ -d "$MY" ]; then [ -w "$MY" ]; else [ -w /shared ]; fi || MY=
           case "${{ inputs.resource_and_execution.resource.provider }}" in
             aws*|google*|gcp*|azure*|oci*|openstack*)
-              # As internal/cloudhome reads mounts, less buckets, which cannot hold the databases.
-              if S="$(awk -v h="$(cd ~ && pwd -P)/" '
-                { k = $3 ~ /^(nfs[34]?|lustre|beegfs|gpfs|cifs|smb3|panfs|wekafs|ceph.*)$/; m = $2; sub(/\/*$/, "/", m) }
-                index(h, m) == 1 && length(m) >= n { n = length(m); shared = k }
-                k && m != "/" && index(m, h) != 1 && m !~ /\\|^\/(proc|sys|dev|run|boot|etc|usr|snap|var\/lib)\// && $4 !~ /(^|,)(ro|noexec)(,|$)/ { print $2 }
-                END { exit shared }' /proc/mounts)"; then
-                RISK=1
-                for m in $S; do
-                  d="$m/$(id -un)"
-                  if [ -d "$d" ]; then [ -w "$d" ]; else [ -w "$m" ]; fi && { MY="$d"; break; }
-                done
-              fi ;;
+              # RISK: home is not on shared storage, as internal/cloudhome reads the mounts.
+              awk -v h="$(cd ~ && pwd -P)/" '
+                { m = $2; sub(/\/*$/, "/", m) }
+                index(h, m) == 1 && length(m) >= n { n = length(m); shared = $3 ~ /^(nfs[34]?|lustre|beegfs|gpfs|cifs|smb3|panfs|wekafs|ceph.*)$/ }
+                END { exit shared }' /proc/mounts && RISK=1 ;;
           esac
           place() { # $1 the input, $2 its default under home, $3 its label, $4 set where losing it loses no data
             P="$(eval "echo ${1:-\$HOME/$2}")"
             case "$1" in
               ''|"\${HOME}/$2")
                 if [ -n "$MY" ] && [ -z "$KEEP" ] && [ -z "$(ls -A "$P" 2>/dev/null)" ] \
-                  && mkdir -p -m 700 "$MY" "$MY/$2" && [ -O "$MY/$2" ] && [ -w "$MY/$2" ]; then
+                  && mkdir -p -m 700 "$MY" "$MY/$2" && [ -w "$MY/$2" ]; then
                   P="$MY/$2"
-                  echo "$3: $P, since home on this cloud cluster can be lost and $MY is on shared storage." >&2
+                  echo "$3: $P, since this computer has /shared." >&2
                 fi ;;
             esac
             case "$RISK$4$P" in

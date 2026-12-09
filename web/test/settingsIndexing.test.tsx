@@ -219,7 +219,7 @@ describe('Settings, Indexing', () => {
     on('', [{ ...work, to: '' }])
     const { unmount } = render(<SettingsView />)
     box = await note()
-    expect(box).toHaveTextContent('To keep them, attach shared storage to the cluster.')
+    expect(box).toHaveTextContent('To keep them, mount shared storage on the cluster at /shared.')
     expect(within(box).queryAllByRole('listitem')).toHaveLength(0)
     unmount()
     stub()

@@ -825,7 +825,7 @@ export interface IndexSettingsInfo {
   location: { current: string; default: string; folder: string; canChange: boolean; saved: string
     /** The Studio's own folders under home on the cloud cluster it runs on:
      *  the workflow's input for each, and where to move it. storage is the
-     *  account's folder on shared storage there, '' for none. */
+     *  account's folder under /shared there, '' for none. */
     cloudHome?: { storage: string; moves: { field: string; from: string; to: string }[] } | null }
 }
 

@@ -16,8 +16,8 @@ type Move struct {
 }
 
 // Note is what Settings says where the Studio's own data is under home on
-// the cloud cluster it was started on: Storage is the account's folder on
-// shared storage there, "" for none.
+// the cloud cluster it was started on: Storage is the account's folder
+// under /shared there, "" for none.
 type Note struct {
 	Storage string `json:"storage"`
 	Moves   []Move `json:"moves"`
@@ -40,14 +40,14 @@ func StudioNote(index, kb string) *Note {
 	if u, err := user.Current(); err == nil {
 		account = u.Username
 	}
-	return studioNote(index, kb, home, account, Parse(string(b)))
+	return studioNote(index, kb, home, "/shared", account, Parse(string(b)))
 }
 
-func studioNote(index, kb, home, account string, all []Mount) *Note {
+func studioNote(index, kb, home, shared, account string, all []Mount) *Note {
 	if HomeShared(all, home) {
 		return nil
 	}
-	n := &Note{Storage: studioStorage(all, home, account)}
+	n := &Note{Storage: studioStorage(shared, account)}
 	add := func(field, from string) {
 		if from == "" || !Under(from, home) {
 			return
@@ -80,26 +80,19 @@ func studioFolder(index, home string) (field, folder string) {
 	return "Index Directory", index
 }
 
-// studioStorage is the account's own folder, there or that it can make, on
-// the first shared storage it can write to. A bucket is not one: the
-// Studio's databases cannot be kept there (deploy/workflow.yaml's setup
-// chooses the same way).
-func studioStorage(all []Mount, home, account string) string {
+// studioStorage is the account's own folder under shared, there or that it
+// can make, as deploy/workflow.yaml's setup chooses; "" for none.
+func studioStorage(shared, account string) string {
 	if account == "" {
 		return ""
 	}
-	for _, m := range Shared(all, home) {
-		if m.Kind == "bucket" {
-			continue
-		}
-		own := path.Join(m.Path, account)
-		check := m.Path
-		if st, err := os.Stat(own); err == nil && st.IsDir() {
-			check = own
-		}
-		if writable(check) {
-			return own
-		}
+	own := path.Join(shared, account)
+	check := shared
+	if st, err := os.Stat(own); err == nil && st.IsDir() {
+		check = own
 	}
-	return ""
+	if !writable(check) {
+		return ""
+	}
+	return own
 }

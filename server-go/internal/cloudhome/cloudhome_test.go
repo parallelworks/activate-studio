@@ -55,34 +55,32 @@ func TestShared(t *testing.T) {
 // which of the workflow's inputs to change, and to what.
 func TestStudioNoteMoves(t *testing.T) {
 	home, shared := t.TempDir(), t.TempDir()
-	nfs := Parse("10.0.0.5:/export " + shared + " nfs4 rw 0 0\n")
 	own := shared + "/ann"
 	moves := func(m ...Move) *Note { return &Note{own, m} }
 	kb := Move{"Knowledge Base Directory", home + "/knowledge-base", own + "/knowledge-base"}
 	work := Move{"Work Directory", home + "/studio-work", own + "/studio-work"}
 	for _, c := range []struct {
 		name, index, kb string
+		shared          string
 		mounts          []Mount
 		want            *Note
 	}{
-		{"both", home + "/studio-work/data/index", home + "/knowledge-base", nfs, moves(work, kb)},
-		{"a scheduler job", home + "/studio-work/studio-index", "/shared/kb", nfs, moves(work)},
-		{"an Index Directory", home + "/idx", "/shared/kb", nfs, moves(Move{"Index Directory", home + "/idx", own + "/idx"})},
-		{"the knowledge base only", "/shared/idx", home + "/knowledge-base", nfs, moves(kb)},
-		{"neither", "/shared/idx", "/shared/kb", nfs, nil},
-		{"no shared storage", home + "/studio-work/data/index", "/shared/kb", nil, &Note{"", []Move{{"Work Directory", home + "/studio-work", ""}}}},
-		{"a bucket only", home + "/studio-work/data/index", "/shared/kb", Parse("b " + shared + " fuse.gcsfuse rw 0 0\n"),
-			&Note{"", []Move{{"Work Directory", home + "/studio-work", ""}}}},
-		{"home on shared storage", home + "/studio-work/data/index", home + "/knowledge-base", Parse("10.0.0.5:/home " + home + " nfs4 rw 0 0\n"), nil},
+		{"both", home + "/studio-work/data/index", home + "/knowledge-base", shared, nil, moves(work, kb)},
+		{"a scheduler job", home + "/studio-work/studio-index", "/shared/kb", shared, nil, moves(work)},
+		{"an Index Directory", home + "/idx", "/shared/kb", shared, nil, moves(Move{"Index Directory", home + "/idx", own + "/idx"})},
+		{"the knowledge base only", "/shared/idx", home + "/knowledge-base", shared, nil, moves(kb)},
+		{"neither", "/shared/idx", "/shared/kb", shared, nil, nil},
+		{"no /shared", home + "/studio-work/data/index", "/shared/kb", home + "/none", nil, &Note{"", []Move{{"Work Directory", home + "/studio-work", ""}}}},
+		{"home on shared storage", home + "/studio-work/data/index", home + "/knowledge-base", shared, Parse("10.0.0.5:/home " + home + " nfs4 rw 0 0\n"), nil},
 	} {
-		if got := studioNote(c.index, c.kb, home, "ann", c.mounts); !reflect.DeepEqual(got, c.want) {
+		if got := studioNote(c.index, c.kb, home, c.shared, "ann", c.mounts); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}
 	// A folder named for the account that it cannot write to is not its own.
 	if os.Getuid() > 0 {
 		os.Mkdir(own, 0o500)
-		if n := studioNote(home+"/idx", "", home, "ann", nfs); n == nil || n.Storage != "" {
+		if n := studioNote(home+"/idx", "", home, shared, "ann", nil); n == nil || n.Storage != "" {
 			t.Errorf("a folder it cannot write to: %+v", n)
 		}
 	}
