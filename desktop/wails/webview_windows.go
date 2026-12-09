@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -165,6 +167,7 @@ func edgeRuntimeFolder(edgeDir, pv string) (string, error) {
 	base := filepath.Join(os.Getenv("LOCALAPPDATA"), "ACTIVATE Studio", "webview-runtime", pv)
 	marker := filepath.Join(base, ".edge-source")
 	if b, err := os.ReadFile(marker); err == nil && string(b) == edgeDir && webviewPayload(base) {
+		pruneRuntimeFolders(filepath.Dir(base), pv)
 		return base, nil
 	}
 	tmp := fmt.Sprintf("%s.new.%d", base, os.Getpid())
@@ -183,7 +186,70 @@ func edgeRuntimeFolder(edgeDir, pv string) (string, error) {
 		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("rename: %w", err)
 	}
+	pruneRuntimeFolders(filepath.Dir(base), pv)
 	return base, nil
+}
+
+// pruneRuntimeFolders removes the runtime folders an older Edge version left
+// under root, so one Edge update does not leave another copy of the browser on
+// the disk for good. Only a folder this package built goes: it must be named
+// like an Edge version and hold the .edge-source marker. keep is the folder in
+// use, and a .new.<pid> folder is a build under way in another process; both
+// stay. So does a folder newer than keep: Edge may have updated again under a
+// window that is already running, and that window still renders from it. A
+// folder an older window still renders from has its files open, so its removal
+// fails and the next launch tries again.
+func pruneRuntimeFolders(root, keep string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == keep || !e.IsDir() || !versionLike(name) || !olderThan(name, keep) {
+			continue
+		}
+		dir := filepath.Join(root, name)
+		if _, err := os.Stat(filepath.Join(dir, ".edge-source")); err != nil {
+			continue
+		}
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// versionLike reports whether name is an Edge version, digits and dots only:
+// the names edgeRuntimeFolder builds its folders under.
+func versionLike(name string) bool {
+	if name == "" || name[0] < '0' || name[0] > '9' {
+		return false
+	}
+	for _, r := range name {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// olderThan reports whether Edge version a comes before b, comparing the
+// dotted numbers left to right. A name that does not compare is not older,
+// so its folder stays.
+func olderThan(a, b string) bool {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		x, err := strconv.ParseUint(as[i], 10, 32)
+		if err != nil {
+			return false
+		}
+		y, err := strconv.ParseUint(bs[i], 10, 32)
+		if err != nil {
+			return false
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return len(as) < len(bs)
 }
 
 func linkTree(src, dst string) error {
