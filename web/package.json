@@ -30,6 +30,8 @@
     "@parallelworks/problem": "^0.6.1",
     "@parallelworks/ui": "0.159.0",
     "@parallelworks/workflow-parser": "^0.8.0",
+    "@streamdown/math": "^1.0.4",
+    "katex": "^0.19.1",
     "monaco-editor": "^0.57.0",
     "openapi-fetch": "^0.17.0",
     "pdfjs-dist": "6.4.299",

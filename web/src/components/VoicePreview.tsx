@@ -9,9 +9,10 @@ export const SPEAKRAIL_URL = 'https://github.com/speakrail/speakrail'
 export interface VoiceStatus { service: string; answers: boolean; detail?: string }
 
 /**
- * Feature previews, voice conversations: the switch and the voice service's
- * address (the Settings form's voicePreview and voiceService, saved with the
- * section) and, once both are saved, whether the service answers.
+ * Feature previews, voice mode: the switch and the voice service's address
+ * (the Settings form's voicePreview and voiceService, saved with the
+ * section; the server looks at http://127.0.0.1:8770 when none is saved)
+ * and, once saved, whether the service answers.
  */
 export function VoicePreview({ checked, service, saved, signIn, onChange, onService }: {
   checked: boolean
@@ -49,21 +50,22 @@ export function VoicePreview({ checked, service, saved, signIn, onChange, onServ
         <span>Voice conversations</span>
       </div>
       <p className="muted view-sub">
-        Adds a Voice button above the chat for a spoken conversation with an assistant that can look up what is in this
-        Studio's libraries while you talk. The Studio's server relays the conversation to a{' '}
-        <ExternalLink href={SPEAKRAIL_URL}>Speakrail</ExternalLink> voice service it can reach, which runs the speech
-        recognition, the conversation's model and its voice. Start one with the speakrail workflow on this Studio's host,
-        with a page port, and enter its address here. Your browser asks once for the microphone.
+        Adds a Voice button to the chat's composer, beside send. With it on, you talk in the open chat in place of
+        typing: what you say becomes your message, the chat's assistant answers it as it answers a typed one, with its
+        tools, and the answer shows in the chat and is spoken. End it and the chat goes on as before. A{' '}
+        <ExternalLink href={SPEAKRAIL_URL}>Speakrail</ExternalLink> voice service does the listening and the speaking;
+        the speakrail workflow runs one next to this Studio on port 8770, which is where the Studio looks unless an
+        address is entered here. Your browser asks once for the microphone.
       </p>
       {signIn && (
         <p className="muted" data-testid="voice-signin">
-          Where people sign in, only this Studio's administrators see the Voice button: the voice service looks things up
-          in the Studio with its own access, not each person's.
+          Everyone who signs in gets the Voice button. Their questions run in their own chats with their own access; the
+          voice service hears what they say and is told what their chat holds, and holds one conversation at a time.
         </p>
       )}
       {checked && (
         <>
-          <Field label="Voice service address" description="As this Studio's server reaches it, for example http://127.0.0.1:8770.">
+          <Field label="Voice service address" description="As this Studio's server reaches it. Empty means http://127.0.0.1:8770.">
             <Input value={service} placeholder="http://127.0.0.1:8770" onChange={e => onService(e.target.value)} aria-label="Voice service address" />
           </Field>
           {saved && (
