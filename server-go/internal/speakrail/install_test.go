@@ -62,7 +62,19 @@ func TestFakeSpeakrail(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		state, err := os.ReadFile(filepath.Join(home, "engines-state"))
+		file := filepath.Join(home, "engines-state")
+		if r.Method == "POST" && r.URL.Path == "/v1/control/load" {
+			if _, err := os.Stat(filepath.Join(home, "no-memory")); err == nil {
+				w.WriteHeader(409)
+				fmt.Fprint(w, `{"error":{"code":"not_enough_memory","message":"Not enough memory to load."}}`)
+				return
+			}
+			os.WriteFile(file, []byte("loading"), 0o600)
+			time.AfterFunc(1500*time.Millisecond, func() { os.WriteFile(file, []byte("ready"), 0o600) })
+			w.WriteHeader(202)
+			return
+		}
+		state, err := os.ReadFile(file)
 		if err != nil {
 			state = []byte("ready")
 		}
@@ -117,6 +129,19 @@ func TestServiceStartsWhenAskedAndStops(t *testing.T) {
 	write(t, filepath.Join(home, "engines-state"), "stopped", 0o644)
 	if st := m.State(t.Context(), false); st.State != Asleep {
 		t.Errorf("unloaded: %+v", st)
+	}
+	// A conversation loads them first.
+	write(t, filepath.Join(home, "no-memory"), "", 0o644)
+	if _, _, err := m.Ready(t.Context(), func(string) {}); err == nil || err.Error() != "Not enough memory to load." {
+		t.Errorf("no room to load: %v", err)
+	}
+	os.Remove(filepath.Join(home, "no-memory"))
+	said = nil
+	if next, _, err := m.Ready(t.Context(), func(s string) { said = append(said, s) }); err != nil || next != url || !slices.Contains(said, "Loading the voice models") {
+		t.Errorf("woken: %q %v %q", next, err, said)
+	}
+	if st := m.State(t.Context(), false); st.State != Ready {
+		t.Errorf("woken: %+v", st)
 	}
 	// Engines that failed come back with a new start.
 	write(t, filepath.Join(home, "engines-state"), "failed", 0o644)

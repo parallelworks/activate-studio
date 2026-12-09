@@ -60,8 +60,12 @@ func (m *Manager) Ready(ctx context.Context, say func(string)) (url, token strin
 		if err := r.wait(ctx, say); err != nil {
 			return "", "", err
 		}
+		st, err := r.wake(ctx, say)
+		if err != nil {
+			return "", "", err
+		}
 		// Engines that failed stay so until Speakrail starts again.
-		if st, _ := r.engines(ctx); st != Failed || try > 0 {
+		if st != Failed || try > 0 {
 			return r.url, r.tok, nil
 		}
 		if err := m.Stop(ctx); err != nil {
@@ -396,6 +400,63 @@ func (r *run) engines(ctx context.Context) (state, detail string) {
 		return Failed, st.Error
 	}
 	return Ready, ""
+}
+
+// wake loads the engines of the running service where they are unloaded,
+// and waits until they are in, telling say meanwhile. Speakrail would load
+// them for a conversation that opens, but it ends one that waits more than
+// 20 seconds for them.
+func (r *run) wake(ctx context.Context, say func(string)) (state string, err error) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		st, _ := r.engines(ctx)
+		switch st {
+		case Asleep:
+			if err := r.load(ctx); err != nil {
+				return st, err
+			}
+		case Starting:
+		default:
+			return st, nil
+		}
+		say("Loading the voice models")
+		select {
+		case <-r.done:
+			return st, r.err
+		case <-ctx.Done():
+			return st, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// load asks the running service to load its engines. It answers at once,
+// saying when they do not fit in the memory that is free.
+func (r *run) load(ctx context.Context) error {
+	// One that is unloading answers when it has.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", r.url+"/v1/control/load", strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.tok)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := direct.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 300 {
+		return nil
+	}
+	var no struct{ Error struct{ Message string } }
+	json.NewDecoder(res.Body).Decode(&no)
+	if no.Error.Message == "" {
+		return fmt.Errorf("the voice models could not be loaded (%d)", res.StatusCode)
+	}
+	return errors.New(no.Error.Message)
 }
 
 // direct reaches this computer's own addresses, whatever proxy is set.
