@@ -12,8 +12,9 @@ import (
 )
 
 // CachedText is kb.ts's cachedText: the text a library's extraction cache
-// holds for a document or an image, without downmark's provenance line,
-// or ok false when there is none. It reads the cache entry only.
+// holds for a document or an image, without downmark's provenance line or
+// a stamp line of its own, or ok false when there is none. It reads the
+// cache entry only.
 func CachedText(rel, cacheRoot string) (content string, truncated bool, format string, ok bool) {
 	file, err := Resolve(rel+".txt", cacheRoot)
 	if err != nil {
@@ -29,9 +30,21 @@ func CachedText(rel, cacheRoot string) (content string, truncated bool, format s
 	}
 	isMarkdown := strings.HasPrefix(raw, ProvenancePrefix)
 	text := raw
-	if isMarkdown {
+	switch {
+	case isMarkdown:
 		text = raw[strings.IndexByte(raw, '\n')+1:]
 		text = strings.TrimPrefix(text, "\n")
+	case strings.HasPrefix(raw, StampPrefix):
+		// The stamp line is metadata; an entry with nothing after it holds
+		// no text.
+		nl := strings.IndexByte(raw, '\n')
+		if nl < 0 {
+			return "", false, "", false
+		}
+		text = raw[nl+1:]
+		if JSTrim(text) == "" {
+			return "", false, "", false
+		}
 	}
 	format = "text"
 	if isMarkdown {

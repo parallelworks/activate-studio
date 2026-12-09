@@ -6,6 +6,12 @@ import {
 } from './config.js'
 import { PROVENANCE_PREFIX } from './preextract.js'
 
+/** The line an extract cache entry carries, naming the size, mtime, ctime
+ *  and SHA-256 its source had when it was read. It is metadata, not
+ *  content: a downmark entry carries it after the provenance line, so
+ *  skipping that line skips it; another entry has it as its first line. */
+const STAMP_PREFIX = '<!-- studio source '
+
 export interface KbEntry {
   name: string
   path: string // relative to KB_ROOT, '' for root
@@ -127,9 +133,14 @@ export async function cachedText(rel: string, cacheRoot: string = EXTRACT_CACHE)
     const raw = await fs.readFile(file, 'utf8')
     if (!raw.trim()) return null
     // The provenance line is metadata, not content: it decides how the
-    // text is rendered and is then dropped from what the reader sees.
+    // text is rendered and is then dropped from what the reader sees. A
+    // stamp line of the entry's own is metadata too.
     const isMarkdown = raw.startsWith(PROVENANCE_PREFIX)
-    const text = isMarkdown ? raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '') : raw
+    const text = isMarkdown
+      ? raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '')
+      : raw.startsWith(STAMP_PREFIX)
+        ? raw.slice(raw.indexOf('\n') + 1)
+        : raw
     return { content: text.slice(0, MAX_PREVIEW_BYTES), truncated: text.length > MAX_PREVIEW_BYTES, format: isMarkdown ? 'markdown' : 'text' }
   } catch { return null /* no cache entry */ }
 }
