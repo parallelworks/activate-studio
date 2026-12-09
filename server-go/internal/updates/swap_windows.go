@@ -42,12 +42,21 @@ func (u *Updater) swapWindows(p *prepared) error {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-WindowStyle", "Hidden", "-File", script)
 	cmd.Dir = u.UpdatesDir()
+	// The helper has no console, so PowerShell's own errors (a script it
+	// cannot read, a command that fails outside a try) go here.
+	errLog, err := os.Create(u.inUpdates("swap.err"))
+	if err != nil {
+		return err
+	}
+	cmd.Stdout, cmd.Stderr = errLog, errLog
 	// detach puts it outside this server's job object, which ends with the
 	// window; it must outlive both.
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
+		_ = errLog.Close()
 		return fmt.Errorf("the update could not be finished after the app closes: %w", err)
 	}
+	_ = errLog.Close()
 	u.log(fmt.Sprintf("update: the helper that swaps the app once it quits is running (pid %d)", cmd.Process.Pid))
 	go func() { _ = cmd.Wait() }()
 	return nil

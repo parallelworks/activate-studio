@@ -772,7 +772,7 @@ if (Wait-Ready $h1) {
       try {
         $m = @((Get-Process -Id $sp.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
         if ($m -and $m.FileName) { $script:loaded = $m.FileName; return $true }
-      } catch { }
+      } catch { continue }
     }
     $false
   }
@@ -1132,6 +1132,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     } else {
       Indent (Get-Content -LiteralPath (Join-Path $Data 'logs\studio.log') -Tail 15 -ErrorAction SilentlyContinue)
       Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.log') -Tail 20 -ErrorAction SilentlyContinue)
+      Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.err') -Tail 20 -ErrorAction SilentlyContinue)
       Indent (@(Get-ChildItem -LiteralPath (Split-Path $Dest) -Force | ForEach-Object { "beside it: $($_.Name)" }))
       Indent (@(Get-ChildItem -LiteralPath (Join-Path $Data 'updates') -Force -ErrorAction SilentlyContinue | ForEach-Object { "updates: $($_.Name)" }))
       Indent (Get-Content -LiteralPath (Join-Path $Out 'update-feed-err.log') -Tail 10 -ErrorAction SilentlyContinue)
