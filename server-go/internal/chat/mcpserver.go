@@ -197,11 +197,15 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		} else if chatGrant {
 			// A pw code chat's call runs as the Studio assistant's would: the
 			// conversation's scope, the person's key, the tools they left on.
-			if !slices.Contains(specNames(m.chatTools(r, grantDelegates(chat.Conv))), name) {
+			if !slices.Contains(specNames(m.mcpSpecs(r, false, chat)), name) {
 				return reqbody.OK(w, rpcError(id, -32602, "unknown tool: "+name))
 			}
 			var link *conversations.PWCodeLink
-			tc, link = m.chatToolCtx(r, chat.Conv)
+			if chat.Harness != "" {
+				tc, link = m.harnessToolCtx(r, chat)
+			} else {
+				tc, link = m.chatToolCtx(r, chat.Conv)
+			}
 			if why := m.chatToolOff(name, link); why != "" {
 				return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", why)}, "isError", true)))
 			}

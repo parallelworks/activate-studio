@@ -22,7 +22,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', historyIntervalSec: 86400, suggestedPrompts: ['What is in my folder?'],
   visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, 
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '', ursaPreview: false, ursaDashboard: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
   bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: 'My own files.',
   sections: [], aiEnabled: true,
@@ -43,6 +43,10 @@ interface Server {
   voice?: string
   /** /api/voice/status's answer. */
   voiceStatus?: Record<string, unknown>
+  /** The URSA preview saved on with this command. */
+  ursa?: string
+  /** /api/harness/ursa/check's answer. */
+  ursaCheck?: Record<string, unknown>
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -69,8 +73,9 @@ function stub(over: Partial<Server> = {}): Server {
       { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
     ] })
     if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
+    if (url === '/api/harness/ursa/check') { s.posts.push({ url, body }); return reply(s.ursaCheck ?? { ok: true, detail: '/opt/ursa-dashboard' }) }
     if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
-    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
+    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '', ursaPreview: s.ursa !== undefined, ursaDashboard: s.ursa ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
     if (url === '/api/setup/port') { s.posts.push({ url, body }); return reply(s.portReply) }
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
@@ -238,6 +243,8 @@ describe('Settings, General tabs', () => {
     expect(sw).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByLabelText('Voice service address')).toBeNull()
+    expect(screen.getByRole('switch', { name: 'URSA in chat' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByLabelText('URSA command or dashboard address')).toBeNull()
     expect(screen.queryByText(/Kyutai|Unmute/)).toBeNull()
     const box = screen.getByTestId('extdb-preview')
     expect(box.textContent).toContain('--external-copy ext')
@@ -252,6 +259,35 @@ describe('Settings, General tabs', () => {
     fireEvent.click(sw)
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ extdbPreview: true }))
+  })
+
+  it('switches URSA on, saves where it is, and says what it does on this computer', async () => {
+    at('#view=settings:previews')
+    const s = stub()
+    render(<SettingsView />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'URSA in chat' }))
+    const box = screen.getByTestId('ursa-preview')
+    expect(box.textContent).toContain('It writes files and runs commands on this computer without asking first.')
+    expect(box.textContent).toContain("pip install 'ursa-ai[dashboard]'")
+    expect(within(box).getByRole('link', { name: /URSA/ })).toHaveAttribute('href', 'https://pypi.org/project/ursa-ai/')
+    // Not saved yet, so there is nothing to check.
+    expect(within(box).queryByRole('button', { name: 'Check' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('URSA command or dashboard address'), { target: { value: '/opt/ursa/bin/ursa-dashboard' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ ursaPreview: true, ursaDashboard: '/opt/ursa/bin/ursa-dashboard' }))
+  })
+
+  it('checks that URSA starts, and says why when it does not', async () => {
+    at('#view=settings:previews')
+    const s = stub({ ursa: '' })
+    render(<SettingsView />)
+    const check = await screen.findByRole('button', { name: 'Check' })
+    fireEvent.click(check)
+    expect(await screen.findByText('URSA answers')).toBeInTheDocument()
+    expect(s.posts.at(-1)?.url).toBe('/api/harness/ursa/check')
+    s.ursaCheck = { ok: false, detail: 'URSA is not installed here.' }
+    fireEvent.click(check)
+    expect(await screen.findByText('URSA is not installed here.')).toBeInTheDocument()
   })
 
   it('Feature previews, voice: the switch shows the address, both are saved, and a saved service is checked', async () => {

@@ -1,0 +1,622 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness/ursa"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+)
+
+// What answers a chat's message is one of its engines: the Studio assistant
+// (stream.go), pw code (pwcodechat.go), or an outside harness, a program of
+// its own that the Studio drives through internal/harness. The first two
+// have paths of their own; every outside harness answers through this file,
+// which knows none of them by name but where they are listed (New).
+//
+// An outside harness gets a session for each chat, the Studio's model relay
+// (harnessmodel.go) and the Studio's tools that only read, by MCP: it asks
+// no one before it acts, so it gets none that change anything. Its turn
+// runs as the Studio assistant's reply does (liveturn.go): on past the page
+// that asked, until it ends or is stopped.
+
+// harnessEntry is an outside harness this Studio may offer.
+type harnessEntry struct {
+	h harness.Harness
+	// on: its preview is switched on. One that is off is not mentioned.
+	on func() bool
+}
+
+// outsideHarnesses are the harnesses the Studio has a driver for. Another
+// is added here, with its setting.
+func (m *Module) outsideHarnesses() []harnessEntry {
+	return []harnessEntry{{
+		h: ursa.New(filepath.Join(m.A.Cfg.IndexBase, "harness", ursa.ID), func() ursa.Config {
+			return ursa.Config{Dashboard: m.eff().UrsaDashboard, Bearer: os.Getenv("URSA_DASHBOARD_TOKEN")}
+		}, func() (string, error) { return m.issueHarnessKey(ursa.ID) }, m.A.Log),
+		on: func() bool { return m.eff().UrsaPreview },
+	}}
+}
+
+// harnessNamed is the outside harness id, where it is switched on.
+func (m *Module) harnessNamed(id string) harness.Harness {
+	for _, e := range m.harnesses {
+		if e.h.Info().ID == id && e.on() {
+			return e.h
+		}
+	}
+	return nil
+}
+
+// harnessWhy says why h cannot answer here, "" when it can. One runs its
+// commands as the Studio's own account, so it answers only on a Studio one
+// person uses.
+func (m *Module) harnessWhy(h harness.Harness) string {
+	if m.A.Cfg.AuthEnabled() {
+		return h.Info().Name + " runs as this Studio's own account, so it is offered only on a Studio without sign-in."
+	}
+	return h.Unavailable()
+}
+
+// harnessGone says why the outside harness that answers a chat does not
+// now, in a sentence, "" when it does.
+func (m *Module) harnessGone(id string) string {
+	for _, e := range m.harnesses {
+		if in := e.h.Info(); in.ID == id {
+			if !e.on() {
+				return in.Name + " is switched off in [Settings, Feature previews](#view=settings:previews?" + engineNoteMark + ")."
+			}
+			return m.harnessWhy(e.h)
+		}
+	}
+	return "What answered this chat is not on this Studio."
+}
+
+// harnessList is the outside harnesses for the chat's menu.
+func (m *Module) harnessList() []any {
+	out := []any{}
+	for _, e := range m.harnesses {
+		if !e.on() {
+			continue
+		}
+		in := e.h.Info()
+		var reason any
+		if why := m.harnessWhy(e.h); why != "" {
+			reason = why
+		}
+		out = append(out, reqbody.O("id", in.ID, "name", in.Name, "hint", in.Hint, "agents", in.Agents, "reason", reason, "picksModel", e.h.Relays()))
+	}
+	return out
+}
+
+// stopHarnesses ends what the harnesses run, all of them or those switched
+// off.
+func (m *Module) stopHarnesses(all bool) {
+	for _, e := range m.harnesses {
+		if all || !e.on() {
+			e.h.Stop()
+		}
+	}
+}
+
+// harnessRoutes: the relay, and Settings' check of a harness.
+func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+	h("POST /api/harness/{id}/v1/chat/completions", m.harnessModel)
+	h("POST /api/harness/{id}/check", func(w http.ResponseWriter, r *http.Request) error {
+		hh := m.harnessNamed(r.PathValue("id"))
+		if hh == nil {
+			return apierr.New(404, "this Studio offers no such harness; switch its preview on in Settings, Feature previews")
+		}
+		if why := m.harnessWhy(hh); why != "" {
+			return reqbody.OK(w, reqbody.O("ok", false, "detail", why))
+		}
+		where, err := hh.Check(r.Context())
+		if err != nil {
+			return reqbody.OK(w, reqbody.O("ok", false, "detail", err.Error()))
+		}
+		return reqbody.OK(w, reqbody.O("ok", true, "detail", where))
+	})
+	m.A.OnStop("outside harnesses", func() int { m.stopHarnesses(true); return 0 })
+	m.A.OnStart("outside harnesses", func(ctx context.Context) {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m.stopHarnesses(false)
+			}
+		}
+	})
+}
+
+// answerHarness answers a message with an outside harness, and stores the
+// reply in the conversation.
+func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody, convID, model string, h harness.Harness) error {
+	ctx, in := r.Context(), h.Info()
+	fail := func(msg, kind string) error {
+		res.event("error", reqbody.O("message", msg, "kind", kind))
+		return nil
+	}
+	content := ""
+	for i := len(body.Messages) - 1; i >= 0; i-- {
+		var mm struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		}
+		if json.Unmarshal(body.Messages[i], &mm) == nil && mm.Role == "user" {
+			content, _ = mm.Content.(string)
+			break
+		}
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	m.Conv.RecordUserTurn(convID, deref(body.UserMessageID), content, body.ParentMessageID, owner)
+	if strings.TrimSpace(content) == "" {
+		return fail("There is no message for "+in.Name+" to answer.", "harness")
+	}
+	c := m.Conv.Get(convID)
+	if c == nil {
+		return fail("The conversation is gone.", "harness")
+	}
+	if h.Relays() {
+		if strings.TrimSpace(model) == "" {
+			return fail("Choose a model under the message box: "+in.Name+" runs on it.", "harness")
+		}
+		if m.cred(r) == nil {
+			m.refreshAccess(r, 15000)
+		}
+		if m.deploymentModelsKey() == "" && m.cred(r) == nil && !m.LLM.SidecarConfigured() {
+			return fail(m.noCredential(r), "credential")
+		}
+	}
+	link := &conversations.HarnessLink{ID: in.ID}
+	if c.Harness != nil && c.Harness.ID == in.ID {
+		l := *c.Harness
+		link = &l
+	}
+	if body.HarnessAgent != nil {
+		link.Agent = *body.HarnessAgent
+	}
+	agent := in.Agents[0]
+	for _, a := range in.Agents {
+		if a.ID == link.Agent {
+			agent = a
+		}
+	}
+	link.Agent = agent.ID
+	scope := m.harnessScope(r, body, link)
+	if err := m.harnessFolder(r, in.ID, convID, content, link); err != nil {
+		return fail(in.Name+" has no folder to work in: "+err.Error(), "harness")
+	}
+	m.Conv.SetHarness(convID, link)
+	res.event("harness", reqbody.O("conversationId", convID, "id", in.ID, "name", in.Name, "agent", agent.ID))
+
+	t := &harnessTurn{m: m, r: r, res: res, convID: convID, parent: body.UserMessageID, link: link, info: in, started: time.Now(),
+		model: model, effort: effortOf(body.Effort), tools: map[string]int{}}
+	t.allocation = deref(body.Allocation)
+	if body.Allocation == nil {
+		t.allocation = os.Getenv("PW_ALLOCATION")
+	}
+	end := m.harnessTurns.begin(t)
+	defer end()
+
+	token, err := m.issueHarnessChatToken(convID, in.ID)
+	if err != nil {
+		return err
+	}
+	self := m.mcpURLs(false)[0]
+	title := firstLine(content, 80)
+	if c.Title != nil && *c.Title != "" {
+		title = *c.Title
+	}
+	s, err := h.Open(ctx, harness.Spec{
+		Session: link.Session, Title: title, Workspace: link.Folder,
+		Model: harness.Model{ID: model, BaseURL: strings.TrimSuffix(self, "/api/mcp") + "/api/harness/" + convID + "/v1"},
+		Tools: harness.Tools{URL: self, Bearer: token},
+	})
+	if err != nil {
+		t.failed(ctx, err.Error())
+		t.finish(nil)
+		return nil
+	}
+	fresh := s.ID() != link.Session
+	if fresh {
+		link.Session, link.LastMessage, link.ScopeNote = s.ID(), "", ""
+	}
+	text := m.harnessText(r, c, link, scope, content, deref(body.UserMessageID), fresh)
+	link.ScopeNote = scope
+	m.Conv.SetHarness(convID, link)
+
+	before, _ := s.Files(ctx)
+	turn, err := s.Send(ctx, harness.Message{Text: text, Agent: agent.ID})
+	if err == nil {
+		halt := context.AfterFunc(ctx, func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := s.Cancel(cctx, turn); err != nil {
+				m.A.Log.Warn("an outside harness's turn could not be stopped", "harness", in.ID, "err", err.Error())
+			}
+		})
+		err = s.Follow(ctx, turn, t.handle)
+		halt()
+	}
+	if err != nil {
+		t.failed(ctx, err.Error())
+	}
+	// Also after a Stop: what it wrote by then is there.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	var made []harness.File
+	if after, err := s.Files(fctx); err == nil {
+		made = harness.Changed(before, after)
+	}
+	t.finish(made)
+	return nil
+}
+
+// harnessScope keeps the chat's libraries, labels and tools on the link,
+// and says what the harness is told of them.
+func (m *Module) harnessScope(r *http.Request, body *streamBody, link *conversations.HarnessLink) string {
+	var l conversations.PWCodeLink
+	said := m.pwScope(r, body, &l)
+	link.Library, link.LabelScope, link.Tools = l.Library, l.LabelScope, l.Tools
+	return said
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// harnessFolder gives link the folder its session works in, made where it
+// is not there: <harness>/<date>-<the message's first words> in the main
+// library, whose files the Studio opens and indexes, or, where the library
+// takes none, a folder of the Studio's own.
+func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link *conversations.HarnessLink) error {
+	if link.Folder != "" {
+		if err := os.MkdirAll(link.Folder, 0o755); err == nil {
+			return nil
+		}
+	}
+	if err := mainLibraryWritable(r); err == nil {
+		words := strings.FieldsFunc(notSlug.ReplaceAllString(strings.ToLower(message), " "), func(r rune) bool { return r == ' ' })
+		name := time.Now().Format("2006-01-02")
+		for _, w := range words[:min(len(words), 6)] {
+			if len(name)+len(w) > 56 {
+				break
+			}
+			name += "-" + w
+		}
+		root, err := filepath.Abs(m.kbRoot())
+		for n := 1; err == nil && n < 100; n++ {
+			rel := id + "/" + name
+			if n > 1 {
+				rel += "-" + strconv.Itoa(n)
+			}
+			abs := filepath.Join(root, filepath.FromSlash(rel))
+			if os.MkdirAll(filepath.Dir(abs), 0o755) != nil {
+				break
+			}
+			if err := os.Mkdir(abs, 0o755); err == nil {
+				link.Folder, link.Path = abs, rel
+				return nil
+			} else if !errors.Is(err, os.ErrExist) {
+				break
+			}
+		}
+	}
+	abs, err := filepath.Abs(filepath.Join(m.A.Cfg.IndexBase, "harness", id, "work", notSlug.ReplaceAllString(strings.ToLower(convID), "-")))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return err
+	}
+	link.Folder, link.Path = abs, ""
+	return nil
+}
+
+// harnessText is the message as the harness gets it: what the Studio is, to
+// a new session; the chat's scope where it changed; the turns it has not
+// seen; and what the person wrote.
+func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, link *conversations.HarnessLink, scope, content, msgID string, fresh bool) string {
+	var b strings.Builder
+	if fresh {
+		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
+			b.WriteString(in + "\nSave the files you make in your workspace; the person opens them in the Studio.\n\n")
+		}
+	}
+	if scope != link.ScopeNote {
+		if scope == "" {
+			scope = "The person no longer limits this conversation to some of the libraries or labels."
+		}
+		b.WriteString(scope + "\n\n")
+	}
+	before := contextBetween(c, link.LastMessage, "", msgID)
+	if before == "" && b.Len() > 0 {
+		before = "The person's message:\n\n"
+	}
+	return b.String() + before + content
+}
+
+// harnessTools are the Studio's tools an outside harness gets: those that
+// only read, less the skills, which are written for the Studio assistant.
+func (m *Module) harnessTools(r *http.Request) []ToolSpec {
+	var out []ToolSpec
+	for _, s := range m.chatTools(r, false) {
+		if chatReadTools[s.Name] && s.Name != "use_skill" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// harnessToolCtx is the context an outside harness's tool call runs in, as
+// chatToolCtx is a pw code chat's.
+func (m *Module) harnessToolCtx(r *http.Request, tok *chatToken) (ToolCtx, *conversations.PWCodeLink) {
+	tc, _ := m.chatToolCtx(r, tok.Conv)
+	tc.Library, tc.LabelScope, tc.Model = nil, nil, nil
+	link := &conversations.PWCodeLink{}
+	if c := m.Conv.Get(tok.Conv); c != nil && c.Harness != nil && c.Harness.ID == tok.Harness {
+		tc.Library, tc.LabelScope = c.Harness.Library, c.Harness.LabelScope
+		link.Tools = c.Harness.Tools
+	}
+	return tc, link
+}
+
+// harnessTurns is the turns running now, by conversation.
+type harnessTurns struct {
+	mu    sync.Mutex
+	turns map[string]*harnessTurn
+}
+
+func (l *harnessTurns) begin(t *harnessTurn) (end func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.turns == nil {
+		l.turns = map[string]*harnessTurn{}
+	}
+	l.turns[t.convID] = t
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.turns[t.convID] == t {
+			delete(l.turns, t.convID)
+		}
+	}
+}
+
+func (l *harnessTurns) get(convID string) *harnessTurn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.turns[convID]
+}
+
+// harnessTurn is one turn of an outside harness.
+type harnessTurn struct {
+	m      *Module
+	r      *http.Request
+	res    *sseWriter
+	convID string
+	parent *string
+	link   *conversations.HarnessLink
+	info   harness.Info
+	// model, allocation and effort are what the turn's model calls go out
+	// with (harnessmodel.go).
+	model, allocation, effort string
+	started                   time.Time
+
+	mu        sync.Mutex
+	content   strings.Builder
+	reasoning strings.Builder
+	parts     []conversations.Part
+	// tools is each tool call's place in parts.
+	tools map[string]int
+	// why is why it ended without an answer; stopped, that the person
+	// stopped it.
+	why     string
+	stopped bool
+}
+
+func (t *harnessTurn) handle(ev harness.Event) {
+	switch ev.Kind {
+	case harness.Text:
+		t.say(ev.Text)
+	case harness.Progress:
+		t.progress(ev.Text)
+	case harness.ToolCall:
+		t.call(ev.CallID, ev.Tool, ev.Args)
+	case harness.ToolResult:
+		t.result(ev.CallID, ev.Text, ev.Bad)
+	case harness.Failed:
+		t.failed(t.r.Context(), ev.Text)
+	}
+}
+
+func (t *harnessTurn) say(s string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.content.WriteString(s)
+	t.res.event("content", reqbody.O("text", s))
+}
+
+// progress is a line on what it is doing, shown with its reasoning.
+func (t *harnessTurn) progress(s string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.reasoning.Len() > 0 {
+		s = "\n" + s
+	}
+	t.reasoning.WriteString(s)
+	t.res.event("reasoning", reqbody.O("text", s))
+}
+
+func (t *harnessTurn) call(id, name, args string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.tools[id]; ok || id == "" {
+		return
+	}
+	t.tools[id] = len(t.parts)
+	t.parts = append(t.parts, conversations.Part{Kind: "tool_call", ID: id, Name: name, Args: args, Status: "running"})
+	t.res.event("tool", reqbody.O("phase", "call", "id", id, "name", name, "args", args))
+}
+
+// resultLead is the empty heading a command's output comes under.
+var resultLead = regexp.MustCompile(`^\s*(?:STDOUT:\s*(?:STDERR:\s*)?)`)
+
+// result settles a call the turn made, once.
+func (t *harnessTurn) result(id, text string, bad bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i, ok := t.tools[id]
+	if !ok || t.parts[i].Status != "running" {
+		return
+	}
+	p := &t.parts[i]
+	p.Status = "ok"
+	if bad {
+		p.Status = "error"
+	}
+	text = resultLead.ReplaceAllString(text, "")
+	p.Result = sp(sliceRunes(text, 4000))
+	t.res.event("tool", reqbody.O("phase", "result", "id", id, "name", p.Name, "summary", firstLine(text, 160), "error", bad))
+}
+
+// failed keeps why the turn did not finish; one whose context ended was
+// stopped.
+func (t *harnessTurn) failed(ctx context.Context, why string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		t.stopped = true
+	case ctx.Err() != nil:
+		t.why = "it ran past " + replyLimit.String()
+	case t.why == "":
+		t.why = why
+	}
+}
+
+// harnessFilesShown is how many of the files a turn made its reply links.
+const harnessFilesShown = 20
+
+// files is the end of a reply: the files the turn made, as links that open
+// them in the Library.
+func (t *harnessTurn) files(made []harness.File) string {
+	if len(made) == 0 {
+		return ""
+	}
+	slices.SortFunc(made, func(a, b harness.File) int { return strings.Compare(a.Path, b.Path) })
+	var b strings.Builder
+	b.WriteString("\n\n**Files**\n")
+	if t.link.Path == "" {
+		b.WriteString("\nIn `" + t.link.Folder + "`:\n")
+	}
+	for i, f := range made {
+		if i == harnessFilesShown {
+			fmt.Fprintf(&b, "\nand %d more.", len(made)-i)
+			break
+		}
+		if t.link.Path != "" {
+			b.WriteString("\n- " + citeLink(f.Path, t.link.Path+"/"+f.Path, "", ""))
+		} else {
+			b.WriteString("\n- `" + f.Path + "`")
+		}
+	}
+	return b.String()
+}
+
+// finish ends the reply, and stores it.
+func (t *harnessTurn) finish(made []harness.File) {
+	m := t.m
+	end := ""
+	t.mu.Lock()
+	switch said := t.content.Len() > 0; {
+	case t.stopped && !said:
+		end = "Stopped."
+	case t.why != "":
+		end = t.info.Name + " did not finish this reply: " + t.why
+		if said {
+			end = "\n\n" + end
+		}
+		m.A.Log.Warn("an outside harness's turn did not finish", "harness", t.info.ID, "conversation", t.convID, "why", t.why)
+	case !said:
+		end = t.info.Name + " ended without an answer."
+	}
+	t.mu.Unlock()
+	if end += t.files(made); end != "" {
+		t.say(end)
+	}
+	if t.link.Path != "" {
+		if len(made) > 0 && kb.Default != nil {
+			dir, ix, ctx := t.link.Path, kb.Default.Files.Indexer, context.WithoutCancel(t.r.Context())
+			go func() { _, _ = kb.ReindexForDir(ctx, ix, dir) }()
+		} else if abs, err := filepath.Abs(filepath.Join(m.kbRoot(), filepath.FromSlash(t.link.Path))); err == nil && abs == t.link.Folder {
+			// A chat that has made no files leaves no folder in the library.
+			_ = os.Remove(abs)
+			_ = os.Remove(filepath.Dir(abs))
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	calls := 0
+	for i := range t.parts {
+		if t.parts[i].Status == "running" {
+			// The turn ended with no more calls to its model, so what the
+			// last of its tools said went unseen.
+			t.parts[i].Status = "ok"
+			if t.stopped || t.why != "" {
+				t.parts[i].Status = "error"
+			}
+			t.res.event("tool", reqbody.O("phase", "result", "id", t.parts[i].ID, "name", t.parts[i].Name, "summary", "", "error", t.parts[i].Status == "error"))
+		}
+		calls++
+	}
+	shown := t.info.Name
+	if t.model != "" {
+		shown += " · " + lastSeg(t.model)
+	}
+	if t.reasoning.Len() == 0 && calls > 0 {
+		s := "s"
+		if calls == 1 {
+			s = ""
+		}
+		line := fmt.Sprintf("%s ran %d tool call%s in %ds.", t.info.Name, calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		t.reasoning.WriteString(line)
+		t.res.event("reasoning", reqbody.O("text", line))
+	}
+	took := float64(time.Since(t.started).Milliseconds())
+	reason := "stop"
+	if t.stopped {
+		reason = "stopped"
+	}
+	id := harnessReplyPrefix + strconv.FormatInt(time.Now().UnixMilli(), 10)
+	m.Conv.RecordAssistantTurn(t.convID, conversations.Message{
+		ID: id, Role: "assistant", Content: sp(t.content.String()), ParentID: t.parent, Timestamp: nowISO(),
+		Model: sp(shown), HasModel: true, Reasoning: t.reasoning.String(), ReasoningDuration: &took, Parts: t.parts, FinishReason: reason,
+	})
+	t.link.LastMessage = id
+	m.Conv.SetHarness(t.convID, t.link)
+	t.res.event("done", reqbody.O("content", t.content.String(), "finishReason", reason, "model", shown, "messageId", id))
+	t.res.end()
+}
+
+// harnessReplyPrefix starts the id of a reply an outside harness gave.
+const harnessReplyPrefix = "hns-"
