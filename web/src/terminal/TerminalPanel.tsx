@@ -48,6 +48,13 @@ export function TerminalPanel() {
   const nextId = useRef(0)
   const autoTried = useRef(false)
   const drag = useRef<{ y: number; h: number } | null>(null)
+  // The panel's open state, readable after an await. A close while the
+  // target check is in flight must not be undone by its answer.
+  const openRef = useRef(false)
+  const setPanelOpen = useCallback((v: boolean) => {
+    openRef.current = v
+    setOpen(v)
+  }, [])
 
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn), [libraries, systems, signedIn])
 
@@ -66,6 +73,9 @@ export function TerminalPanel() {
     } catch {
       // The check itself failed; the socket's own answer will say what it can.
     }
+    // The panel was closed while the check ran: opening the shell now would
+    // leave it running with nothing on screen to close it.
+    if (!openRef.current) return
     if (why) {
       setError(why)
       setChooser(true)
@@ -94,8 +104,8 @@ export function TerminalPanel() {
     setChooser(false)
     setConfirmClose(false)
     setError(null)
-    setOpen(false)
-  }, [tabs])
+    setPanelOpen(false)
+  }, [tabs, setPanelOpen])
 
   const requestClose = useCallback(() => {
     if (tabs.some(t => !t.exited)) {
@@ -107,7 +117,7 @@ export function TerminalPanel() {
 
   const toggle = useCallback(() => {
     if (!open) {
-      setOpen(true)
+      setPanelOpen(true)
       return
     }
     if (confirmClose) {
@@ -115,7 +125,7 @@ export function TerminalPanel() {
       return
     }
     requestClose()
-  }, [open, confirmClose, requestClose])
+  }, [open, confirmClose, requestClose, setPanelOpen])
 
   // The app's sidebar and Ctrl+` both ask for the same toggle. Capture
   // phase, so the shell does not also receive the key.
@@ -168,12 +178,14 @@ export function TerminalPanel() {
     if (!open) autoTried.current = false
   }, [open])
   useEffect(() => {
-    if (!open || !loaded || tabs.length > 0 || autoTried.current) return
+    // Wait for the footer to say whether people sign in: until then a local
+    // shell looks offered on a Studio that would refuse it.
+    if (!open || !loaded || authOn === null || tabs.length > 0 || autoTried.current) return
     const first = targets[0]
     if (!first) return
     autoTried.current = true
     void openPick(first)
-  }, [open, loaded, tabs.length, targets, openPick])
+  }, [open, loaded, authOn, tabs.length, targets, openPick])
 
   const onGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
