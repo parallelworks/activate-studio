@@ -28,20 +28,32 @@ foreach ($vs in @(& $vswhere -products * -property installationPath)) {
   if (Test-Path -LiteralPath $candidate) { $root = $candidate; break }
 }
 if (-not $root) { throw 'no Visual Studio with the C++ redistributable files; install the C++ build tools' }
-# The newest redistributable; each holds every architecture.
-$crt = Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name -Descending | Select-Object -First 1
-$dir = Get-ChildItem -LiteralPath (Join-Path $crt.FullName $Arch) -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
-  Select-Object -First 1
-if (-not $dir) { throw "no $Arch Visual C++ runtime in $($crt.FullName)" }
+# The redistributable names the architecture x64 and arm64 (not amd64), under
+# a version folder (14.44..., or v145 in Visual Studio 2026) and then the
+# architecture; the onecore variant is not what a desktop program loads. The
+# newest folder that holds the architecture asked for, since an install can
+# carry a newer one without every architecture.
+$dirName = switch ($Arch) { 'amd64' { 'x64' } 'arm64' { 'arm64' } }
+$dir = @(Get-ChildItem -LiteralPath $root -Directory -Recurse -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+  Where-Object {
+    $_.FullName -match [regex]::Escape("\$dirName\") -and
+    $_.FullName -notmatch '\\onecore\\' -and
+    (Test-Path -LiteralPath (Join-Path $_.FullName 'msvcp140.dll'))
+  } | Sort-Object FullName -Descending) | Select-Object -First 1
+if (-not $dir) {
+  $all = @(Get-ChildItem -LiteralPath $root -Directory -Recurse -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.FullName })
+  throw "no $dirName Visual C++ runtime under $root; the runtime folders found: $($all -join '; ')"
+}
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $copied = @(Get-ChildItem -LiteralPath $dir.FullName -Filter '*.dll' -File)
 foreach ($f in $copied) { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out $f.Name) -Force }
 foreach ($n in $VCDlls) {
-  if (-not (Test-Path -LiteralPath (Join-Path $Out $n))) { throw "the $Arch runtime has no $n in $($dir.FullName)" }
+  if (-not (Test-Path -LiteralPath (Join-Path $Out $n))) { throw "the $dirName runtime has no $n in $($dir.FullName)" }
 }
 foreach ($f in @(Get-ChildItem -LiteralPath $Out -Filter '*.dll' -File | Sort-Object Name)) {
   $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Output ("{0} {1} {2}" -f $f.Name, $f.Length, $hash)
 }
-Write-Output "Visual C++ $Arch runtime: $($copied.Count) DLLs from $($dir.FullName) in $Out"
+Write-Output "Visual C++ $dirName runtime: $($copied.Count) DLLs from $($dir.FullName) in $Out"
