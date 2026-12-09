@@ -18,9 +18,7 @@ type goldenCase struct {
 
 // TestEffectiveMatchesNode compares Effective with effectiveSettings() of
 // the Node server on the same cases (testdata/effective.golden.json,
-// written by scripts/golden/settings.mjs). The golden also names the pages
-// only the Go server serves (Transfers, Terminal), added by hand: the
-// retired Node server has neither, so regenerating it would drop them.
+// written by scripts/golden/settings.mjs).
 func TestEffectiveMatchesNode(t *testing.T) {
 	var cases []goldenCase
 	readJSON(t, "testdata/cases.json", &cases)
