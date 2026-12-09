@@ -93,6 +93,11 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		if ct.User == nil && cfg.AuthEnabled() {
 			return reqbody.JSON(w, 401, reqbody.O("error", "authentication required"))
 		}
+		if ct.Harness != "" {
+			if why := m.harnessBars(ct.User, "This harness"); why != "" {
+				return reqbody.JSON(w, 403, reqbody.O("error", why))
+			}
+		}
 		if ct.User != nil {
 			r = auth.WithUser(r, ct.User)
 		}
