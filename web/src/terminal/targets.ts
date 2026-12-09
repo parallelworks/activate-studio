@@ -7,17 +7,22 @@ export interface TerminalPick {
   label: string
   detail: string
   target: TerminalTarget
+  /** The platform resource a cluster pick opens, for its provider icon. */
+  system?: PwSystem
 }
 
 /**
  * The shells the panel offers: this computer when the Studio does not sign
  * people in, the libraries it already reaches over ssh or pw ssh, and the
- * clusters its pw CLI lists.
+ * clusters its pw CLI says are up.
  *
- * A host named only in ~/.ssh/config is not offered. The Studio has no way
- * to know that such a host answers, and a pick that dead-ends in a tab is
- * worse than one that is not there. What it does offer is a site it already
- * uses, so opening it is the same connection the Studio makes elsewhere.
+ * A cluster is offered only while it answers, the rule ACTIVATE's SSH menu
+ * goes by: one that is listed but stopped or still being made would open a
+ * tab that dead-ends. A host named only in ~/.ssh/config is not offered
+ * either; the Studio has no way to know it answers, and a pick that
+ * dead-ends is worse than one that is not there. What it does offer is a
+ * site it already uses, so opening it is the same connection the Studio
+ * makes elsewhere.
  */
 export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSystem[], signedIn: boolean): TerminalPick[] {
   const out: TerminalPick[] = []
@@ -42,9 +47,16 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
     })
   }
   for (const s of systems) {
-    add({ key: `pw:${s.name}`, label: s.name, detail: 'over pw ssh', target: { kind: 'pw', site: s.name } })
+    if (!connectable(s)) continue
+    add({ key: `pw:${s.name}`, label: s.name, detail: 'over pw ssh', target: { kind: 'pw', site: s.name }, system: s })
   }
   return out
+}
+
+/** Whether a cluster the pw CLI lists answers now. ACTIVATE counts a live
+ *  tunnel as active or on; anything else is not up. */
+function connectable(s: PwSystem): boolean {
+  return s.status === 'active' || s.status === 'on'
 }
 
 type RemoteTarget = Extract<TerminalTarget, { kind: 'ssh' }> | Extract<TerminalTarget, { kind: 'pw' }>

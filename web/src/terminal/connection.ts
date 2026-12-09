@@ -40,5 +40,8 @@ export interface TerminalProps {
   /** Forward named keys (Cmd/Ctrl+K and the like) to the page instead of
    *  the shell; foundation#362 item 11. */
   namedKeys?: boolean
+  /** A number that, when it changes, clears the view's scrollback, as the
+   *  terminal actions menu's Clear does. */
+  clearTick?: number
   className?: string
 }

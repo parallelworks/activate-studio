@@ -21,7 +21,7 @@ import type { TerminalProps } from './connection'
  * the package's colors following light and dark, and the connecting, closed
  * and reconnect states. It knows nothing of websockets or ssh.
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, className, autoFocus }: TerminalProps & { autoFocus?: boolean }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, clearTick, className, autoFocus }: TerminalProps & { autoFocus?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -138,6 +138,11 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   useEffect(() => {
     if (autoFocus) termRef.current?.focus()
   }, [autoFocus])
+
+  // The header's terminal actions menu clears this pane by moving the tick.
+  useEffect(() => {
+    if (clearTick) termRef.current?.clear()
+  }, [clearTick])
 
   const reconnect = useCallback(() => {
     setExited(undefined)

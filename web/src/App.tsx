@@ -1,5 +1,6 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { CountBadge, IconButton, SearchInput, StatusDot } from '@parallelworks/ui'
+import { TerminalIcon } from '@parallelworks/ui/icons'
 import { buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
@@ -657,12 +658,23 @@ export default function App() {
             <img className="brand-icon" src={brandIcon ?? studioMark(cfg.accent)} alt="" />
             {(cfg.loaded || cfg.brandRemembered) && <span className="brand-text"><b>{cfg.appName}</b></span>}
           </div>
+          {/* ACTIVATE puts the terminal beside the app mark at the top of
+              the sidebar; the Studio's Ctrl+` does the same. */}
           <IconButton
-            className="nav-collapse"
-            label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-            onClick={() => setNavCollapsed(c => !c)}
-            icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
+            className="nav-terminal"
+            label="Terminal (Ctrl+`)"
+            pressed={termOpen}
+            onClick={toggleTerminal}
+            icon={<TerminalIcon />}
           />
+          <div className="sidenav-head-tools">
+            <IconButton
+              className="nav-collapse"
+              label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              onClick={() => setNavCollapsed(c => !c)}
+              icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
+            />
+          </div>
         </div>
         {allowed('search') && (
           <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}>
@@ -756,7 +768,7 @@ export default function App() {
                 </button>
               ))}
               <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
-                <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2"/><path d="M8.5 10h3"/></svg>
+                <TerminalIcon />
                 <span>Terminal</span>
               </button>
               {/* A phone's installed app has no other way to reload; it fits
@@ -785,14 +797,6 @@ export default function App() {
               <span>Install app</span>
             </button>
           )}
-          <button
-            className={`sidenav-item${termOpen ? ' active' : ''}`}
-            title="Terminal (Ctrl+`)"
-            onClick={toggleTerminal}
-          >
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2"/><path d="M8.5 10h3"/></svg>
-            <span>Terminal</span>
-          </button>
           <button
             className="sidenav-item"
             title={effectiveTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}

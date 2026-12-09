@@ -401,9 +401,11 @@ A session on another machine has the Studio's search tools once its pw code has 
 
 ## Terminal
 
-The terminal is a panel pulled up from the bottom of whatever page you are on, not a page of its own. Open it with **Terminal** at the foot of the navigation, or press Ctrl and the backquote key from anywhere, and it stays open as you move between pages. Drag its top edge to make it taller or shorter. Each tab holds one shell: **+** opens another, and a tab's **×** ends that shell. Closing the panel ends all of them, after asking if one is still running.
+The terminal is a panel pulled up from the bottom of whatever page you are on, not a page of its own. Open it with the terminal icon at the top of the navigation, beside the Studio's mark, or press Ctrl and the backquote key from anywhere, and it stays open as you move between pages. Drag its top edge to make it taller or shorter.
 
-Pick a target: **This computer**, a library the Studio already reaches over ssh, or a cluster over `pw ssh`. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so on a shared Studio an ssh login does not act as the person; use a cluster for that. Only sites the Studio already has are offered; if a connection still fails, the shell shows ssh's own message.
+The toolbar works as ACTIVATE's does: **+** opens a shell, the chevron beside it picks where one runs, **split** puts a second shell beside the first, **…** holds the terminal actions (split, unsplit, clear, close), **maximize** fills the window with the terminal, and **close** ends its shells after asking if one is still running. A double-click on the toolbar also maximizes it. Each tab holds its shells and a tab's **×** ends them.
+
+Pick a target: **This computer**, a library the Studio already reaches over ssh, or a cluster over `pw ssh`. Only clusters that are up are offered; one that is stopped or still being made waits until it answers. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so on a shared Studio an ssh login does not act as the person; use a cluster for that. Only sites the Studio already has are offered; if a connection still fails, the shell shows ssh's own message.
 
 With sign-in on, **This computer** is not offered: that shell would run as the Studio's own account, which no person may borrow. Use a host or a cluster instead. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
 

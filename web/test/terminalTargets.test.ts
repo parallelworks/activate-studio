@@ -21,7 +21,7 @@ function library(over: Partial<UserLibrary>): UserLibrary {
   } as UserLibrary
 }
 
-const cluster = { name: 'cluster-a', label: 'Cluster A', status: 'running', running: true, type: 'slurm' }
+const cluster = { name: 'cluster-a', label: 'Cluster A', status: 'active', running: true, type: 'slurm' }
 
 describe('the shells the terminal offers', () => {
   it('offers this computer, the libraries it already reaches, and the clusters pw lists', () => {
@@ -34,6 +34,17 @@ describe('the shells the terminal offers', () => {
     // once, under the library's name.
     expect(picks.map(p => p.label)).toEqual(['This computer', 'Remote data', 'Cluster data'])
     expect(picks.map(p => targetKey(p.target))).toEqual(['local', 'ssh:ada@host', 'pw:cluster-a'])
+  })
+
+  it('offers only the clusters that answer now', () => {
+    const systems = [
+      { ...cluster, name: 'up-a', status: 'active' },
+      { ...cluster, name: 'up-on', status: 'on' },
+      { ...cluster, name: 'off', status: 'off' },
+      { ...cluster, name: 'starting', status: 'configuring' },
+    ]
+    const picks = terminalTargets([], systems, true)
+    expect(picks.map(p => p.label)).toEqual(['up-a', 'up-on'])
   })
 
   it('does not offer a host the Studio has not configured', () => {
