@@ -250,6 +250,20 @@ Settings, "Feature previews" turns on capabilities still in preview; each is off
 
 `server-go/internal/harness` is what the Studio asks of such a harness (open a session, send, follow, cancel, list files, describe its agents), `internal/harness/ursa` the driver, and `internal/chat/harnesschat.go` the chat's side, which knows no harness by name outside `outsideHarnesses`; another is a driver and an entry there. pw code and the Studio keep their own paths.
 
+**Voice on this computer** (`internal/speakrail`, `internal/voice/local.go`): where the Studio runs on the person's own computer, Settings, Feature previews offers to set Speakrail up there. Detection looks for Apple silicon with 16 GB of memory and the command line tools on a Mac, and on x86-64 Linux for an NVIDIA GPU (`nvidia-smi`), Docker with the NVIDIA runtime (`docker info`), git, 16 GB of memory and disk; the setups it offers are Speakrail's `mac-e4b`, `nvidia-e4b-12gb`, `nvidia-e4b-16gb` and `nvidia-12b-24gb-highctx`, the largest the GPU fits first (a smaller one, on a larger GPU, takes only the memory it would on its own size of card), and never `nvidia-12b-24gb`, whose voice may not be used commercially. It is not offered on Windows, inside a container, or while another Speakrail runs on the computer, since one that starts removes the other's containers by name. A Studio that signs people in, or that ACTIVATE started, does not offer it: there the speakrail workflow runs the service.
+
+| Route (administrators) | Does |
+|---|---|
+| `GET /api/voice/local` (`?check=1` looks at the computer again) | What fits, what is set up, the download's progress, and whether it runs |
+| `POST /api/voice/local/setup` (`{"setup": "<id>"}`) | Installs or updates it as a job, sets `voicePreview` on and `voiceService` empty, and starts it |
+| `POST /api/voice/local/cancel` | Stops a setup; a later one goes on from what came down |
+| `POST /api/voice/local/start`, `stop` | Starts or stops the service |
+| `POST /api/voice/local/remove` | Stops it, deletes its folder and the images it pulled, and sets `voicePreview` off |
+
+It is installed in `<data folder>/speakrail`, or `~/.activate-studio/speakrail` where the data folder's path has a space, as on a Mac; `SPEAKRAIL_HOME` there is this folder, and `logs/studio-setup.log` and `logs/studio-run.log` are its logs. What it holds is pinned: Speakrail's source by commit, with a patch for background client tools; uv and the model files by checksum (a setup whose files differ fails); Python packages to those published before a date; and the container images by digest. A Studio release that moves a pin shows Update. Disk: 17 to 19 GB for the models and software, and 23 GB more for the images on Linux.
+
+The service is a child of the Studio. It starts when a conversation opens (the voice socket tells the page what it loads meanwhile) and stops with Stop, when the preview is turned off, or when the Studio quits; Speakrail unloads its models after 10 minutes without a conversation on a Mac and 30 on Linux. The next conversation loads them first: Speakrail's own loading on a connection ends one that waits for more than 20 seconds. It listens on free ports of `127.0.0.1` chosen at each start; Speakrail's own interface takes its token, and its model servers, on their own ports, take none, so other people signed in to the same computer can reach those. The local service is used while it is set up and `voiceService` is empty or the default. An install without the internet is not offered: it would need uv, its Python, the packages, Speakrail's source (with audio.cpp and mlx-lm on a Mac), the models, and the images carried over.
+
 ## Setup
 
 Setup is for a single-user install, where nobody signs in. With sign-in on, `GET /api/setup/status` answers only `{firstRun: false, standalone: false, canRestart: false}` and the other setup routes, the icon routes included, refuse with 403.

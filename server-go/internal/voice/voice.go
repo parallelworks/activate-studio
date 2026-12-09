@@ -6,6 +6,9 @@
 //	GET /api/voice/ws       the conversation, in Speakrail's form of the
 //	                        GPT-Live protocol: JSON events both ways
 //	GET /api/voice/status   whether the service answers (Settings)
+//	GET /api/voice/local    the voice service this Studio can set up on its
+//	                        own computer (local.go), and
+//	POST /api/voice/local/{action}  to set it up, stop it or remove it
 //
 // The service does the speaking side: it hears the person, keeps the
 // spoken turn-taking, and speaks. What they ask for goes back to the page as
@@ -67,6 +70,8 @@ type Module struct {
 	tokens func(host string) []string
 	// out signs in at an address elsewhere.
 	out *outbound.Outbound
+	// local is the Speakrail this Studio sets up on its own computer.
+	local Local
 	// transport reaches the service; tests replace it.
 	transport http.RoundTripper
 	// dialTCP and tls are the conversation socket's; tests set them.
@@ -84,14 +89,17 @@ func Register(mux *http.ServeMux, a *app.App) {
 		tokens:      serviceTokens,
 		out:         outbound.Of(a),
 		transport:   newTransport(),
+		local:       localManager(a),
 	}
 	m.Routes(mux)
 }
 
-// Routes registers the two routes.
+// Routes registers the routes.
 func (m *Module) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/voice/ws", m.socket)
 	mux.HandleFunc("GET /api/voice/status", m.status)
+	mux.HandleFunc("GET /api/voice/local", m.localState)
+	mux.HandleFunc("POST /api/voice/local/{action}", m.localAction)
 }
 
 // signedIn is whether the person r is from may chat: everyone on a Studio
@@ -259,6 +267,10 @@ func (m *Module) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.mayTalk(r) {
 		apierr.Write(w, m.log, platform.KbError(403, "Sign in to talk with the assistant."))
+		return
+	}
+	if m.here() {
+		m.localSocket(w, r)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -466,6 +478,15 @@ func (m *Module) status(w http.ResponseWriter, r *http.Request) {
 	target, err := m.service()
 	if err != nil {
 		apierr.Write(w, m.log, err)
+		return
+	}
+	if m.here() {
+		// Whether or not it runs: it starts when someone talks.
+		st := Status{Answers: true}
+		if admin {
+			st.Service = "this computer"
+		}
+		apierr.JSON(w, 200, st)
 		return
 	}
 	var st Status
