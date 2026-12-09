@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
@@ -25,7 +26,27 @@ import (
 // page shows for a saved query. gufi_query is a stand-in that prints nothing.
 func querySQLEngine(t *testing.T) (e *Engine, bin, index string) {
 	t.Helper()
-	dir := t.TempDir()
+	// Not t.TempDir: a query starts the registry's probe of the index in
+	// the background, which can still be writing its record under ix when
+	// the test ends, and t.TempDir's removal then fails the test.
+	dir, err := os.MkdirTemp("", "querysql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("remove %s: %v", dir, err)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
 	bin = filepath.Join(dir, "bin")
 	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
 	index = filepath.Join(ix, "gufi", "kb")
