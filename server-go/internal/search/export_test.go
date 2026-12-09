@@ -27,6 +27,33 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
+func TestWriteCSVQuotesFieldsAndJoinsPieces(t *testing.T) {
+	dir := t.TempDir()
+	pieces := []string{filepath.Join(dir, "r.csv.0"), filepath.Join(dir, "r.csv.1")}
+	os.WriteFile(pieces[0], []byte("a\t1\nsay \"hi\", then go\t-5\n"), 0o644)
+	os.WriteFile(pieces[1], []byte("plain\t2\n"), 0o644)
+	files, rows, err := writeCSV(dir, "r.csv", pieces, []string{"path", "size"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "r.csv")
+	if !reflect.DeepEqual(files, []string{dst}) || rows != 3 {
+		t.Fatalf("%q %d", files, rows)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "path,size\r\na,1\r\n\"say \"\"hi\"\", then go\",-5\r\nplain,2\r\n"; string(b) != want {
+		t.Fatalf("the CSV: %q", b)
+	}
+	for _, p := range pieces {
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("%s was left behind", p)
+		}
+	}
+}
+
 func TestExportPathStaysInTheExportFolder(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"big-files.tsv", "q1.db", "Q_2026.12.03", "a..b"} {
@@ -308,7 +335,7 @@ func TestExportFromARemoteLibrary(t *testing.T) {
 	single := libraries.ViewerOf("")
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
 	ctx, commands := gufitrace.Start(context.Background(), "query")
-	res, err := e.Export(ctx, []byte(`{`+all+`,"library":"u-remote","name":"remote.tsv"}`), single, "kb")
+	res, err := e.Export(ctx, []byte(`{`+all+`,"library":"u-remote","name":"remote.tsv","format":"tsv"}`), single, "kb")
 	cmds := commands()
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +354,7 @@ func TestExportFromARemoteLibrary(t *testing.T) {
 	if _, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-remote","name":"remote.db","format":"sqlite"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("SQLite from another computer: %v", err)
 	}
-	raw, err := e.Export(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw.tsv"}`), single, "kb")
+	raw, err := e.Export(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw.tsv","format":"tsv"}`), single, "kb")
 	if err != nil || raw.Rows != n || len(raw.Files) != 1 || raw.Files[0] != filepath.Join(exports, "raw.tsv") {
 		t.Fatalf("SQL of your own from another computer: %+v %v", raw, err)
 	}
@@ -361,7 +388,7 @@ func TestExportKeepsARemoteExportCutMidLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
-	res, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-remote","name":"cut.tsv"}`), libraries.ViewerOf(""), "kb")
+	res, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-remote","name":"cut.tsv","format":"tsv"}`), libraries.ViewerOf(""), "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +419,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 
 	traced, commands := gufitrace.Start(ctx, "query")
-	tsv, err := e.Export(traced, []byte(`{`+all+`,"name":"all.tsv"}`), single, "kb")
+	tsv, err := e.Export(traced, []byte(`{`+all+`,"name":"all.tsv","format":"tsv"}`), single, "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,10 +443,10 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatalf("the largest first: %q ... %q", first, last)
 	}
 
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv"}`), single, "kb"); status(err) != 409 {
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("a second export of that name: %v", err)
 	}
-	if again, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv","overwrite":true}`), single, "kb"); err != nil || again.Rows != n {
+	if again, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.tsv","format":"tsv","overwrite":true}`), single, "kb"); err != nil || again.Rows != n {
 		t.Fatalf("overwritten: %+v %v", again, err)
 	}
 
@@ -428,7 +455,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatalf("%+v %v", db, err)
 	}
 
-	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.tsv"}`), single, "kb")
+	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.tsv","format":"tsv"}`), single, "kb")
 	if err != nil || raw.Rows != n || len(raw.Files) != 4 || raw.Files[0] != filepath.Join(exports, "raw.tsv.0") || !reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
 		t.Fatalf("%+v %v", raw, err)
 	}
@@ -436,20 +463,20 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatal("raw SQL wrote one file as well as one a thread")
 	}
 	// Either form of a name is taken, so one name never holds two exports.
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv"}`), single, "kb"); status(err) != 409 {
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("a file where SQL of your own is, without overwrite: %v", err)
 	}
-	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","name":"all.tsv"}`), single, "kb"); status(err) != 409 {
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","name":"all.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("SQL of your own where a file is, without overwrite: %v", err)
 	}
 	piece, _ := os.Stat(raw.Files[1])
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","overwrite":true}`), single, "kb"); status(err) != 400 {
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","format":"tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("a name a thread's file has: %v", err)
 	}
 	if after, err := os.Stat(raw.Files[1]); err != nil || after.Size() != piece.Size() || !after.ModTime().Equal(piece.ModTime()) {
 		t.Fatalf("the refused name's file changed: %v", err)
 	}
-	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"raw.tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"raw.tsv","format":"tsv","overwrite":true}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("a replacement that fails: %v", err)
 	}
 	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), true); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n {
@@ -459,10 +486,10 @@ func TestExportWritesEveryRow(t *testing.T) {
 	outside := filepath.Join(filepath.Dir(exports), "outside.txt")
 	os.WriteFile(outside, []byte("not an export\n"), 0o644)
 	os.Symlink(outside, filepath.Join(exports, "linked.tsv"))
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv"}`), single, "kb"); status(err) != 409 {
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("a link where the export goes: %v", err)
 	}
-	if over, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv","overwrite":true}`), single, "kb"); err != nil || over.Rows != n {
+	if over, err := e.Export(ctx, []byte(`{`+all+`,"name":"linked.tsv","format":"tsv","overwrite":true}`), single, "kb"); err != nil || over.Rows != n {
 		t.Fatalf("over a link: %+v %v", over, err)
 	}
 	if b, _ := os.ReadFile(outside); string(b) != "not an export\n" {
@@ -473,7 +500,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(exports, "folder.tsv", "kept"), 0o755)
 	for _, over := range []string{"false", "true"} {
-		if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"folder.tsv","overwrite":`+over+`}`), single, "kb"); status(err) != 409 {
+		if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"folder.tsv","format":"tsv","overwrite":`+over+`}`), single, "kb"); status(err) != 409 {
 			t.Fatalf("a folder where the export goes, overwrite %s: %v", over, err)
 		}
 	}
@@ -483,7 +510,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","format":"sqlite"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("raw SQL as SQLite: %v", err)
 	}
-	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"bad.tsv"}`), single, "kb"); status(err) != 400 {
+	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"bad.tsv","format":"tsv"}`), single, "kb"); status(err) != 400 {
 		t.Fatalf("SQL that fails: %v", err)
 	}
 	if left := ExportFiles(filepath.Join(exports, "bad.tsv"), true); len(left) != 0 {
@@ -495,7 +522,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 		t.Fatalf("totals by folder: %+v %v", grouped, err)
 	}
 
-	for _, body := range []string{`{"name":"../escape.tsv",` + all + `}`, `{"name":"a/b",` + all + `}`, `{` + all + `,"format":"csv"}`, `{` + all + `,"library":"nope"}`, `{"name":5,` + all + `}`} {
+	for _, body := range []string{`{"name":"../escape.tsv",` + all + `}`, `{"name":"a/b",` + all + `}`, `{` + all + `,"format":"parquet"}`, `{` + all + `,"library":"nope"}`, `{"name":5,` + all + `}`} {
 		if _, err := e.Export(ctx, []byte(body), single, "kb"); err == nil || status(err) == 200 {
 			t.Fatalf("%s: %v", body, err)
 		}
@@ -513,6 +540,47 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 }
 
+// A CSV export is gufi_query's text rows converted into one file with a
+// header, past the 2,000-row cap, and SQL of your own's files a thread become
+// one file too.
+func TestExportWritesCSV(t *testing.T) {
+	const n = gufi.MaxRows + 150
+	e, exports := exportEngine(t, n)
+	single := libraries.ViewerOf("")
+	ctx := context.Background()
+	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
+
+	res, err := e.Export(ctx, []byte(`{`+all+`,"name":"all.csv"}`), single, "kb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(exports, "all.csv")
+	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) || res.Rows != n || res.Format != "csv" || res.Library != "kb" ||
+		!reflect.DeepEqual(res.Columns, []string{"path", "bytes", "modified"}) {
+		t.Fatalf("%+v", res)
+	}
+	b, _ := os.ReadFile(file)
+	if !bytes.HasPrefix(b, []byte("path,bytes,modified\r\n")) {
+		t.Fatalf("the header: %q", b[:min(len(b), 40)])
+	}
+	if got := int64(bytes.Count(b, []byte("\r\n"))); got != n+1 {
+		t.Fatalf("%d lines, not %d", got, n+1)
+	}
+
+	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw.csv"}`), single, "kb")
+	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw.csv")}) ||
+		!reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
+		t.Fatalf("SQL of your own: %+v %v", raw, err)
+	}
+	rb, _ := os.ReadFile(filepath.Join(exports, "raw.csv"))
+	if !bytes.HasPrefix(rb, []byte("name,size\r\n")) || int64(bytes.Count(rb, []byte("\r\n"))) != n+1 {
+		t.Fatalf("SQL of your own as CSV: %q", rb[:min(len(rb), 40)])
+	}
+	if left := ExportFiles(filepath.Join(exports, "raw.csv"), true); len(left) != 0 {
+		t.Fatalf("SQL of your own left files a thread: %q", left)
+	}
+}
+
 // An export folder other accounts can write in is exported to with a warning
 // naming it: the export is not limited, and its files are still this
 // account's own.
@@ -521,7 +589,7 @@ func TestExportWarnsOfAWritableExportFolder(t *testing.T) {
 	e, exports := exportEngine(t, n)
 	os.MkdirAll(exports, 0o777)
 	os.Chmod(exports, 0o777)
-	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files"},"name":"shared.tsv"}`), libraries.ViewerOf(""), "kb")
+	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files"},"name":"shared.tsv","format":"tsv"}`), libraries.ViewerOf(""), "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +609,7 @@ func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.GufiIndex, "d3", "db.db"), bytes.Repeat([]byte("x"), 4096), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"most.tsv"}`), libraries.ViewerOf(""), "kb")
+	res, err := e.Export(context.Background(), []byte(`{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"most.tsv","format":"tsv"}`), libraries.ViewerOf(""), "kb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +626,7 @@ func TestExportRefusesWhatAFullVolumeCut(t *testing.T) {
 	const n = 50
 	e, exports := exportEngine(t, n)
 	ctx, single := context.Background(), libraries.ViewerOf("")
-	body := `{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"x.tsv","overwrite":true}`
+	body := `{"builder":{"source":"files","groupBy":"none","sort":"size"},"name":"x.tsv","format":"tsv","overwrite":true}`
 	first, err := e.Export(ctx, []byte(body), single, "kb")
 	if err != nil || first.Rows != n {
 		t.Fatalf("%+v %v", first, err)

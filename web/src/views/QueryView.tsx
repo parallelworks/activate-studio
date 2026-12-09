@@ -41,7 +41,7 @@ interface QueryResult {
  *  computer, the rows in it, and any warning. */
 interface ExportedResult {
   library: string
-  format: 'tsv' | 'sqlite'
+  format: 'csv' | 'tsv' | 'sqlite'
   path: string
   files: string[]
   table?: string
@@ -93,11 +93,6 @@ const ORDERS: SelectItem<'asc' | 'desc'>[] = [
   { value: 'desc', label: 'descending' },
   { value: 'asc', label: 'ascending' },
 ]
-/** The formats an export of every row can be written in. */
-const EXPORT_FORMATS: SelectItem<'tsv' | 'sqlite'>[] = [
-  { value: 'tsv', label: 'TSV' },
-  { value: 'sqlite', label: 'SQLite' },
-]
 
 /** A file's own name, for a download's label. */
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p
@@ -137,7 +132,6 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // the query the result came from even after the form or the ticks change.
   const [resultPayload, setResultPayload] = useState<any>(null)
   const [resultScope, setResultScope] = useState<Scope | null>(null)
-  const [exportFormat, setExportFormat] = useState<'tsv' | 'sqlite'>('tsv')
   const [exporting, setExporting] = useState(false)
   const [exported, setExported] = useState<ExportedResult | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
@@ -145,12 +139,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // not one from ticks changed after it ran.
   const exportScope = resultScope ?? scope
   const exportLibrary = exportScope !== 'all' && exportScope.length === 1 ? exportScope[0] : libraries.length === 1 ? libraries[0].id : ''
-  // An export reads one library, and an SQLite database is written where the
-  // index is, so a library on another computer exports as text.
-  const remoteExport = libraries.find(l => l.id === exportLibrary)?.access?.where === 'system'
-  // SQL of your own has no SQLite form, and where people sign in only the
-  // Studio's administrators export (settingsLocked is that same test).
-  const rawExport = !!resultPayload?.sql
+  // Where people sign in only the Studio's administrators export every row
+  // (settingsLocked is that same test); anyone else saves the rows shown.
   const exportAdminOnly = !!cfg.settingsLocked
   // saved
   const [saved, setSaved] = useState<SavedQuery[]>([])
@@ -231,7 +221,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         body: JSON.stringify({
           ...(resultPayload ?? currentPayload()),
           ...scopeBody(exportScope, countRef.current),
-          format: exportFormat,
+          format: 'csv',
         }),
       })
       const data = await res.json()
@@ -242,6 +232,13 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     } finally {
       setExporting(false)
     }
+  }
+
+  // The one Export control: every row where this person may write an export
+  // for one library, else the rows on screen, as CSV either way.
+  const exportRows = (r: QueryResult) => {
+    if (!exportAdminOnly && exportLibrary) void exportAll()
+    else saveText(exportName('query'), toCsv(r.columns, r.rows))
   }
 
   const saveQuery = async () => {
@@ -307,14 +304,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // is a row totalled over libraries, which is no single file or folder.
   const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
   const exportWhy = exportAdminOnly
-    ? "Only the Studio's administrators export query results: the files are written as its account."
+    ? "Only the Studio's administrators export every row: this saves the rows shown as CSV."
     : !exportLibrary
-      ? 'Choose one library to export every row. Export CSV saves the rows shown.'
-      : rawExport && exportFormat === 'sqlite'
-        ? 'SQL of your own exports as TSV: it has no SQLite form.'
-        : remoteExport && exportFormat === 'sqlite'
-          ? 'A library on another computer exports as TSV: its SQLite database is written where the index is.'
-          : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, written on the Studio's computer`
+      ? 'Choose one library to export every row: this saves the rows shown as CSV.'
+      : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, as CSV, written on the Studio's computer`
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
@@ -500,16 +493,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* The rows as returned, sizes in bytes, for a spreadsheet or a script. */}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => toTsv(result.columns, result.rows)}
                   title="Copy the rows as tab-separated text, which a spreadsheet pastes into columns" />
-                <Button size="sm" variant="outline" onClick={() => saveText(exportName('query'), toCsv(result.columns, result.rows))}
-                  title={result.truncated ? `The first ${result.rows.length.toLocaleString()} rows, as shown; the query had more` : 'Save the rows as a CSV file'}>
-                  Export CSV
-                </Button>
-                {/* Every row, past the 2,000-row cap: written by the server. */}
-                <Select aria-label="Export format" className="query-pick-narrow" items={EXPORT_FORMATS} value={exportFormat}
-                  onValueChange={v => { if (v) setExportFormat(v) }} />
-                <Button size="sm" variant="outline" loading={exporting} disabled={exportAdminOnly || !exportLibrary || (exportFormat === 'sqlite' && (remoteExport || rawExport))}
-                  focusableWhenDisabled onClick={() => void exportAll()} title={exportWhy}>
-                  Export all rows…
+                {/* One export: every row where this person may, else the rows shown, as CSV. */}
+                <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)} title={exportWhy}>
+                  Export
                 </Button>
               </span>
             </div>
