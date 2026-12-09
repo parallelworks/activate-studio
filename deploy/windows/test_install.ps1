@@ -780,6 +780,16 @@ if (Wait-Ready $h1) {
   Check "the server loaded the Visual C++ runtime the app ships ($loaded)" {
     $found -and $loaded -and $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
   }
+  if (-not $loaded -or -not $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    # Which copy the server has, if any: System32's, the app's, or none.
+    $mods = @(ServerProcesses | ForEach-Object {
+        try {
+          $x = @((Get-Process -Id $_.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
+          if ($x) { "server $($_.ProcessId): $($x.FileName)" } else { "server $($_.ProcessId): no msvcp140.dll loaded" }
+        } catch { "server $($_.ProcessId): $($_.Exception.Message)" }
+      })
+    Note ("msvcp140.dll in the server's processes: " + ($mods -join '; '))
+  }
   if (Test-Path -LiteralPath (Join-Path $Dest 'ocr\bin\tesseract.exe')) {
     $ex = Ask $h1 "fetch('/api/index/extractors').then(r=>r.json()).then(d=>JSON.stringify((d.extractors||[]).filter(e=>e.name==='tesseract')))"
     Check 'the server finds the app''s tesseract' { $ex -match '"available":\s*true' }
