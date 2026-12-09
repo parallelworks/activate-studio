@@ -115,7 +115,7 @@ esac`
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	pool, _ := remote.Shared(a, func() remote.Options {
 		return remote.Options{IndexBase: ix, Getenv: func(string) string { return "" },
 			Spawn: func(site, key, command string) *exec.Cmd {
