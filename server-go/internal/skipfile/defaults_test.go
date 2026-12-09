@@ -95,9 +95,10 @@ func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		need []string
-	}{
-		{"indexing.ts", []string{writes, `return DEFAULT_SKIP`}},
-		{"libraryBuild.ts", []string{writes, `scanLatestDetail\(root, EXCLUDE_DIRS, DEFAULT_SKIP\)`}},
+	}{ // A library's file follows the list for all (skipfile.followSkip), which
+		// is mainSkipNames(INDEX_BASE); a sync scans with the library's list.
+		{"indexing.ts", []string{writes, `return DEFAULT_SKIP`, `const skip = new Set\(skipNames\(\)\)`}},
+		{"libraryBuild.ts", []string{`followSkip\(f, mainSkipNames\(INDEX_BASE\)\)`, `skipNamesOf\(libraryId\)`}},
 	} {
 		path := filepath.Join("..", "..", "..", "server", "src", c.name)
 		b, err := os.ReadFile(path)
@@ -112,6 +113,9 @@ func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 			if !regexp.MustCompile(want).MatchString(src) {
 				t.Errorf("server/src/%s does not match %s; the skip file and scan must use DEFAULT_SKIP", c.name, want)
 			}
+		}
+		if c.name == "libraryBuild.ts" && strings.Contains(src, "fs.writeFileSync(f, DEFAULT_SKIP") {
+			t.Errorf("server/src/libraryBuild.ts writes the defaults into a library's skip file; it must follow the person's list")
 		}
 		if strings.Contains(src, "SKIP_ALSO") {
 			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", c.name)

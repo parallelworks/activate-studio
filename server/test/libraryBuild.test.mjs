@@ -41,6 +41,7 @@ const B = await import('../dist/libraryBuild.js')
 const D = await import('../dist/libraryDetails.js')
 const L = await import('../dist/libraries.js')
 const G = await import('../dist/gufi.js')
+const { DEFAULT_SKIP } = await import('../dist/skipfile.js')
 const S = await import('../dist/indexSettings.js')
 const app = Fastify()
 app.setErrorHandler(sanitizedErrorHandler(app))
@@ -60,6 +61,21 @@ const waitReady = async id => {
   }
   throw new Error('the build did not finish')
 }
+
+test("a library's list follows the list for all libraries, and a list of its own stays", async () => {
+  fs.mkdirSync(path.join(dir, 'follow'), { recursive: true })
+  assert.ok(B.librarySkipNames('follow').includes('.ssh'), 'a new library copies the list for all')
+  const all = path.join(dir, 'ix', 'skip-dirs.txt')
+  if (!fs.existsSync(all)) write(all, DEFAULT_SKIP.join('\n') + '\n')
+  const names = fs.readFileSync(all, 'utf8').split('\n').filter(Boolean)
+  fs.writeFileSync(all, names.filter(n => n !== '.ssh').join('\n') + '\n')
+  assert.ok(!B.librarySkipNames('follow').includes('.ssh'), 'the change applies at the library\'s next pass')
+  assert.ok(!fs.readFileSync(path.join(L.builtLibraryDir('follow'), 'skip-dirs.txt'), 'utf8').includes('.ssh'))
+  fs.writeFileSync(path.join(L.builtLibraryDir('follow'), 'skip-dirs.txt'), '.npm\n')
+  assert.deepEqual(B.librarySkipNames('follow'), ['.npm'], "a person's list is theirs")
+  fs.writeFileSync(all, names.join('\n') + '\n')
+  assert.deepEqual(B.librarySkipNames('follow'), ['.npm'], 'and does not follow the list for all')
+})
 
 test('the listing says libraries can be built here, with sign-in off', async () => {
   assert.equal((await call('GET', '/api/libraries')).body.canBuild, true)
@@ -231,6 +247,45 @@ test('the sync indexes a folder that changed, and drops one that is gone', { ski
   changed = await B.syncLibrary(papersId)
   assert.ok(changed.includes('extra (removed)'), JSON.stringify(changed))
   assert.equal(fs.existsSync(path.join(lib.indexRoot, 'extra')), false)
+})
+
+test('a library follows the lists for all libraries, so removing a name indexes the folder and adding it back takes it out', { skip }, async () => {
+  const all0 = path.join(dir, 'ix', 'skip-dirs.txt')
+  if (!fs.existsSync(all0)) write(all0, DEFAULT_SKIP.join('\n') + '\n')
+  const vault = path.join(dir, 'vault')
+  write(path.join(vault, 'visible.md'), '# visible\n')
+  write(path.join(vault, '.ssh', 'notes.txt'), 'The marker word is zorblaxian.\n')
+  const r = await call('POST', '/api/libraries/build', { sourceRoot: vault, label: 'Vault', create: true })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const id = r.body.library.id
+  const card = async () => (await call('GET', '/api/libraries')).body.libraries.find(l => l.id === id)
+  const l = await waitReady(id)
+  assert.equal(l.build.files, 1, 'the defaults leave .ssh out')
+  const indexOf = () => L.getLibrary(id).indexRoot
+  assert.equal(fs.existsSync(path.join(indexOf(), '.ssh', 'db.db')), false)
+  // Settings, Indexing, What is left out: .ssh removed from the list for all.
+  const all = path.join(dir, 'ix', 'skip-dirs.txt')
+  const names = fs.readFileSync(all, 'utf8').split('\n').filter(Boolean)
+  assert.ok(names.includes('.ssh'))
+  fs.writeFileSync(all, names.filter(n => n !== '.ssh').join('\n') + '\n')
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 2, 'the folder is indexed at the next sync')
+  assert.equal(fs.existsSync(path.join(indexOf(), '.ssh', 'db.db')), true)
+  // Added back: the folder leaves the index at the next sync.
+  fs.writeFileSync(all, names.join('\n') + '\n')
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 1, 'the folder is left out again')
+  assert.equal(fs.existsSync(path.join(indexOf(), '.ssh', 'db.db')), false)
+  // A list of the library's own is the person's and stays (Go's skipfile.Follow).
+  const own = path.join(L.builtLibraryDir(id), 'skip-dirs.txt')
+  const mine = names.filter(n => n !== '.ssh').join('\n') + '\n'
+  fs.writeFileSync(own, mine)
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 2, 'its own list is used')
+  fs.writeFileSync(all, names.filter(n => n !== '.ssh' && n !== '.aws').join('\n') + '\n')
+  await B.syncLibrary(id)
+  assert.equal((await card()).build.files, 2, 'its own list does not follow the change')
+  assert.equal(fs.readFileSync(own, 'utf8'), mine, 'the person\'s file is not overwritten')
 })
 
 test('the depth is set per library the Studio builds, in Settings, Libraries', { skip }, async () => {

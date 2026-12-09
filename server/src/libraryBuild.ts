@@ -22,7 +22,7 @@ import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sou
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
-import { DEFAULT_SKIP } from './skipfile.js'
+import { DEFAULT_SKIP, followSkip, mainSkipNames } from './skipfile.js'
 import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
 
 /**
@@ -272,14 +272,26 @@ export function stopLibraryJobs(): number {
   return n
 }
 
-/** The folders a library's index passes over: the same skip list as the
- *  main folder's (skipfile.ts), so a library of a home folder keeps keys
- *  and tokens out of search too. */
+/** The folders a library's index passes over: the list for all libraries
+ *  (the main folder's skip file), which this library's own file follows
+ *  until someone changes it (skipfile.followSkip), so a library of a home
+ *  folder keeps keys and tokens out of search too, and an edit to either
+ *  list applies at its next sync. */
 function skipFile(id: string): string {
   const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
   fs.mkdirSync(path.dirname(f), { recursive: true })
-  fs.writeFileSync(f, DEFAULT_SKIP.join('\n') + '\n')
+  followSkip(f, mainSkipNames(INDEX_BASE))
   return f
+}
+
+/** The names a library's skip file lists now, following the list for all
+ *  until someone changes it: what a build or sync passes to the scan. */
+export function librarySkipNames(id: string): string[] { return skipNamesOf(id) }
+
+function skipNamesOf(id: string): string[] {
+  const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
+  fs.mkdirSync(path.dirname(f), { recursive: true })
+  return followSkip(f, mainSkipNames(INDEX_BASE)).names
 }
 
 /**
@@ -319,7 +331,7 @@ function countDbs(root: string, cap = 200_000): number {
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
 async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
-  const r = await scanLatestDetail(root, EXCLUDE_DIRS, DEFAULT_SKIP)
+  const r = await scanLatestDetail(root, EXCLUDE_DIRS, libraryId ? skipNamesOf(libraryId) : DEFAULT_SKIP)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
   return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }
