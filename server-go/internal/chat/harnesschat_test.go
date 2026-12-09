@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
@@ -176,6 +177,36 @@ func TestAnOutsideHarnessAnswersAChat(t *testing.T) {
 	}
 	if f.specs[1].Session != "sess-1" || f.specs[1].Workspace != f.specs[0].Workspace || f.sent[1].Agent != "execute" || f.sent[1].Text != "And again" {
 		t.Errorf("the next message: %+v %+v", f.specs[1], f.sent[1])
+	}
+}
+
+// A model links a file by its path in the folder it works in, which the
+// Studio's links do not start at.
+func TestAnOutsideHarnesssLinksToItsFiles(t *testing.T) {
+	m, _, _ := withHarness(t, &fakeHarness{})
+	folder := filepath.Join(m.kbRoot(), "ursa", "x")
+	_ = os.MkdirAll(filepath.Join(folder, "out"), 0o755)
+	for _, f := range []string{"ursa/x/a.csv", "ursa/x/out/b c.png", "ursa/x/both.md", "both.md"} {
+		_ = os.WriteFile(filepath.Join(m.kbRoot(), filepath.FromSlash(f)), nil, 0o644)
+	}
+	turn := &harnessTurn{m: m, link: &conversations.HarnessLink{Folder: folder, Path: "ursa/x"}}
+	for in, want := range map[string]string{
+		"[a](#open=file:a.csv)":                    "[a](#open=file:ursa/x/a.csv)",
+		"[a](./a.csv), [a](" + folder + "/a.csv)":  "[a](#open=file:ursa/x/a.csv), [a](#open=file:ursa/x/a.csv)",
+		"[b](out/b%20c.png)":                       "[b](#open=file:ursa/x/out/b%20c.png)",
+		"[g](#open=file:both.md)":                  "[g](#open=file:both.md)",
+		"[a](#open=file:ursa/x/a.csv)":             "[a](#open=file:ursa/x/a.csv)",
+		"[n](#open=file:none.md) [w](https://a.b)": "[n](#open=file:none.md) [w](https://a.b)",
+		"[u](../../both.md)":                       "[u](../../both.md)",
+		"f(a.csv) and array[0](a)":                 "f(a.csv) and array[0](a)",
+	} {
+		if got := turn.ownLinks(in); got != want {
+			t.Errorf("%s\n got %s\nwant %s", in, got, want)
+		}
+	}
+	turn.link.Path = ""
+	if in := "[a](a.csv)"; turn.ownLinks(in) != in {
+		t.Error("a folder outside the library has no links into it")
 	}
 }
 

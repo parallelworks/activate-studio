@@ -94,7 +94,7 @@ pw code there uses that sign-in from then on: a session it starts afterwards has
 
 URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first.
 
-1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands.
+1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
 2. Switch on **URSA in chat**, press **Save settings**, then **Check**.
 3. In a chat, press the button at the top right, choose **URSA**, then how it works: **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize**, **Hypothesis symposium**, or plain chat, which it starts with.
 4. Choose the model under the message box and ask.

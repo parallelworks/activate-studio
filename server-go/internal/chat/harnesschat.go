@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -437,7 +438,7 @@ type harnessTurn struct {
 func (t *harnessTurn) handle(ev harness.Event) {
 	switch ev.Kind {
 	case harness.Text:
-		t.say(ev.Text)
+		t.say(t.ownLinks(ev.Text))
 	case harness.Progress:
 		t.progress(ev.Text)
 	case harness.ToolCall:
@@ -512,6 +513,39 @@ func (t *harnessTurn) failed(ctx context.Context, why string) {
 	case t.why == "":
 		t.why = why
 	}
+}
+
+// linkRe is a Markdown link to a file, through the Studio or by its path.
+var linkRe = regexp.MustCompile(`\]\(((?:#open=file:)?)([^()\s#?&]+)\)`)
+
+// ownLinks makes the links an answer gives to the files in the turn's
+// folder open them: a model names them as it knows them, by their path in
+// the folder or on this computer, and the Studio's links are paths in the
+// library.
+func (t *harnessTurn) ownLinks(s string) string {
+	if t.link.Path == "" {
+		return s
+	}
+	return linkRe.ReplaceAllStringFunc(s, func(l string) string {
+		m := linkRe.FindStringSubmatch(l)
+		p, err := url.PathUnescape(m[2])
+		if err != nil || strings.Contains(p, "://") {
+			return l
+		}
+		p = strings.TrimPrefix(strings.TrimPrefix(p, t.link.Folder+"/"), "./")
+		if !filepath.IsLocal(filepath.FromSlash(p)) {
+			return l
+		}
+		there := func(dir string) bool {
+			st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p)))
+			return err == nil && st.Mode().IsRegular()
+		}
+		// A path that is a file of the library's already says where it is.
+		if !there(t.link.Folder) || m[1] != "" && there(t.m.kbRoot()) {
+			return l
+		}
+		return "](" + OpenTarget(t.link.Path+"/"+p, "", "") + ")"
+	})
 }
 
 // harnessFilesShown is how many of the files a turn made its reply links.
