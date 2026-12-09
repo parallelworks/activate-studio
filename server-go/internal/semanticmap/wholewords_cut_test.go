@@ -1,6 +1,9 @@
 package semanticmap
 
 import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -78,6 +81,93 @@ func TestPassagesWithoutACutVersionUseTheLegacyWindow(t *testing.T) {
 	for _, w := range strings.Fields(got) {
 		if !whole[w] {
 			t.Fatalf("%q is not a word of the text", w)
+		}
+	}
+}
+
+// termsFolder writes one folder's db.db with a file's passages (h names
+// each row's hash) and their vectors, and reads its terms back.
+func termsFolder(t *testing.T, parts []string, h func(i int) string) []File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "db.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT)",
+		"CREATE TABLE gvec_rowids (rowid INTEGER PRIMARY KEY AUTOINCREMENT, id, chunk_id INTEGER, chunk_offset INTEGER)",
+		"CREATE TABLE gvec_chunks (chunk_id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, validity BLOB NOT NULL, rowids BLOB NOT NULL)",
+		"CREATE TABLE gvec_vector_chunks00 (rowid PRIMARY KEY, vectors BLOB NOT NULL)",
+		"CREATE TABLE gvecmodel (model TEXT)",
+		"INSERT INTO gvecmodel VALUES ('minilm-l6-mean-int8')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	for i, p := range parts {
+		if _, err := db.Exec("INSERT INTO gchunks VALUES (?, '1', 'a.md', ?, ?, ?)", i+1, i, p, h(i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("INSERT INTO gvec_rowids (rowid, chunk_id, chunk_offset) VALUES (?, 1, ?)", i+1, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blob := make([]byte, len(parts)*vectorBytes)
+	if _, err := db.Exec("INSERT INTO gvec_chunks VALUES (1, ?, ?, x'')", len(parts), []byte{0b11}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO gvec_vector_chunks00 VALUES (1, ?)", blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return folderVectors(path)
+}
+
+// TestReadFolderJoinsByTheStoredCut: the join's step must come from the
+// hash the pass stored, not from a size the reader keeps. The same
+// passages, cut at the window's step with "crosslinkers" where the second
+// begins, name the word twice when their hashes carry the cut and once when
+// they are bare (the legacy step finds no overlap at the cut and keeps the
+// word once, below the terms' cut-off, so it does not name the file at
+// all).
+func TestReadFolderJoinsByTheStoredCut(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("crosslinkers ")
+	for i := 0; b.Len() < 500; i++ {
+		fmt.Fprintf(&b, "z%c%c ", 'a'+i/26, 'a'+i%26)
+	}
+	text := strings.Repeat("reef ", 136) + b.String()
+	parts := embed.ChunkStep(text, embed.OfflineWindow().Step, 12)
+	if len(parts) < 2 {
+		t.Fatalf("%d passages of %d characters", len(parts), len(text))
+	}
+	if !strings.HasPrefix(parts[1], "crosslinkers ") {
+		t.Fatalf("the second passage starts %q", parts[1][:20])
+	}
+	for _, c := range []struct {
+		name string
+		h    func(i int) string
+		want int
+	}{
+		{"the window's cut", func(i int) string { return fmt.Sprintf("w800.680:h%d", i) }, 2},
+		{"a hash from before it", func(i int) string { return fmt.Sprintf("h%d", i) }, 0},
+	} {
+		files := termsFolder(t, parts, c.h)
+		if len(files) != 1 {
+			t.Fatalf("%s: %d files", c.name, len(files))
+		}
+		count := 0
+		for _, tc := range files[0].Terms {
+			if tc.Term == "crosslinkers" {
+				count = tc.Count
+			}
+		}
+		if count != c.want {
+			t.Errorf("%s: crosslinkers counted %d, want %d", c.name, count, c.want)
 		}
 	}
 }
