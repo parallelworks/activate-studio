@@ -121,6 +121,9 @@ func (f *Front) Identify(r *http.Request) (u *User, invalid bool) {
 
 var assetRe = regexp.MustCompile(`(?i)\.(m?js|css|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|webmanifest|txt)$`)
 
+// harnessRelay is an outside harness's model relay, one for each chat.
+var harnessRelay = regexp.MustCompile(`^/api/harness/[A-Za-z0-9_-]+/v1/chat/completions$`)
+
 // isAsset is a file the browser loads for the app itself; the code is
 // public, and the sign-in redirect is for the page that loads them.
 func isAsset(p string) bool { return strings.HasPrefix(p, "/assets/") || assetRe.MatchString(p) }
@@ -187,6 +190,11 @@ func (f *Front) Gate(w http.ResponseWriter, r *http.Request) *http.Request {
 		if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer ") && strings.TrimSpace(a[7:]) != "" {
 			return r
 		}
+	}
+	// An outside harness's model call in a chat, on the key the Studio gave
+	// it: the relay (internal/chat) refuses any other.
+	if r.Method == http.MethodPost && harnessRelay.MatchString(p) && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		return r
 	}
 	if !f.required() || isBrandImage(r) {
 		return r

@@ -796,6 +796,37 @@ func TestMissionBearerGoesOnToMCP(t *testing.T) {
 	}
 }
 
+// An outside harness's model calls come with the Studio's own key and no
+// sign-in: the front lets them on to the relay, and nothing near it.
+func TestAHarnessRelayGoesPastTheFront(t *testing.T) {
+	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil, nil)
+	key := map[string]string{"Authorization": "Bearer k"}
+	for _, c := range []struct {
+		method, path string
+		hdr          map[string]string
+		want         bool
+	}{
+		{"POST", "/api/harness/0b1c-9/v1/chat/completions", key, true},
+		{"POST", "/api/harness/0b1c-9/v1/chat/completions", nil, false},
+		{"GET", "/api/harness/0b1c-9/v1/chat/completions", key, false},
+		{"POST", "/api/harness/ursa/check", key, false},
+		{"POST", "/api/harness/../v1/chat/completions", key, false},
+		{"POST", "/api/harness/a/b/v1/chat/completions", key, false},
+		{"POST", "/api/harness/a%2Fb/v1/chat/completions", key, false},
+		{"POST", "/api/harness/a/v1/chat/completions/x", key, false},
+		{"POST", "/api/x/api/harness/a/v1/chat/completions", key, false},
+	} {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		if got := f.Gate(w, r) != nil; got != c.want || !got && w.Code != 401 {
+			t.Errorf("%s %s %v: let on %v, %d", c.method, c.path, c.hdr, got, w.Code)
+		}
+	}
+}
+
 func TestReturnToStaysOnThisOrigin(t *testing.T) {
 	for in, want := range map[string]string{"//evil.example.org/x": "/", `/\evil.example.org`: "/", "https://evil.example.org/": "/", "/api/auth/logout": "/", "/library?a=1#b": "/library?a=1#b", "/a\r\nb": "/"} {
 		if got := SafeReturnTo(in); got != want {

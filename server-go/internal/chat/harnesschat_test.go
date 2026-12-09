@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,9 +14,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // fakeHarness is an outside harness: run is what a turn of it does.
@@ -301,7 +304,7 @@ func mustChatToken(t *testing.T, m *Module, s harness.Spec) string {
 func TestAnOutsideHarnessGetsToolsThatOnlyRead(t *testing.T) {
 	m := parityModule(t, nil)
 	c := m.Conv.Create(nil, "")
-	tok, err := m.issueHarnessChatToken(c.ID, "ursa")
+	tok, err := m.issueHarnessChatToken(nil, c.ID, "ursa")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,8 +369,7 @@ func TestStopEndsAnOutsideHarnesssTurn(t *testing.T) {
 }
 
 // The chat's menu lists the harnesses switched on, a chat is put on one and
-// back, and one that is switched off, or on a Studio with sign-in, answers
-// nothing.
+// back, and one that is switched off answers nothing.
 func TestChoosingAnOutsideHarness(t *testing.T) {
 	f := &fakeHarness{run: says("hi"), relays: true}
 	m, base, _ := withHarness(t, f)
@@ -409,16 +411,178 @@ func TestChoosingAnOutsideHarness(t *testing.T) {
 	if f.stopped != 1 {
 		t.Errorf("stopped %d times", f.stopped)
 	}
-	// On a Studio with sign-in it is not offered.
-	on = true
+}
+
+// signInOn makes m a Studio people sign in to, which runs as owner.
+func signInOn(t *testing.T, m *Module, owner string) {
+	t.Helper()
+	was := mainlib.Getenv
+	t.Cleanup(func() { mainlib.Getenv = was })
+	mainlib.Getenv = func(k string) string { return map[string]string{"PW_USER": owner, "STUDIO_ADMINS": "ada"}[k] }
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
-	if why := m.harnessWhy(f); !strings.Contains(why, "without sign-in") {
-		t.Errorf("with sign-in: %q", why)
+}
+
+// On a Studio with sign-in an outside harness answers the person the Studio
+// runs as, and no one else: not its other administrators, nor anyone where
+// it does not say who it runs as. Every way to it holds to that.
+func TestOnlyTheOwnerUsesAnOutsideHarnessWithSignIn(t *testing.T) {
+	const signedIn, named, unnamed = "you are signed in as", "so only Olivia.Example, whom the Studio runs as, may use it", "does not say who that is (PW_USER)"
+	for _, c := range []struct {
+		name, owner, who string
+		want             []string // of the refusal; none when it answers
+	}{
+		{"its owner", "Olivia.Example", "Olivia.Example", nil},
+		{"its owner, in another case", "Olivia.Example", "olivia.example", nil},
+		{"another person", "Olivia.Example", "bob", []string{named, signedIn + " bob"}},
+		{"another administrator", "Olivia.Example", "ada", []string{named, signedIn + " ada"}},
+		{"a Studio that names no one", "", "Olivia.Example", []string{unnamed}},
+		{"an administrator of one that names no one", " ", "ada", []string{unnamed}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeHarness{run: says("hi")}
+			m, _, _ := withHarness(t, f)
+			signInOn(t, m, c.owner)
+			refused := func(what, said string) {
+				t.Helper()
+				for _, w := range c.want {
+					if !strings.Contains(said, w) {
+						t.Errorf("%s: %q does not say %q", what, said, w)
+					}
+				}
+				if len(c.want) == 0 && said != "" {
+					t.Errorf("%s: refused: %s", what, said)
+				}
+			}
+			mux := http.NewServeMux()
+			route := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+				mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+					if err := fn(w, r); err != nil {
+						http.Error(w, err.Error(), 409)
+					}
+				})
+			}
+			m.pwcodeRoutes(route)
+			m.harnessRoutes(route)
+			do := func(method, path, body string) (int, string) {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, as(c.who, method, path, body))
+				return rec.Code, rec.Body.String()
+			}
+			answered := len(c.want) == 0
+
+			l := m.harnessList(as(c.who, "GET", "/api/chat/engine", ""))
+			b, _ := json.Marshal(l)
+			var listed []struct{ Reason *string }
+			if json.Unmarshal(b, &listed) != nil || len(listed) != 1 || (listed[0].Reason == nil) != answered {
+				t.Fatalf("listed %s", b)
+			}
+			if !answered {
+				refused("the menu", *listed[0].Reason)
+			}
+
+			conv := m.Conv.CreateWith(nil, c.who, nil, nil)
+			st, out := do("PUT", "/api/chat/conversations/"+conv.ID+"/engine", `{"engine":"ursa"}`)
+			if (st == 200) != answered || (m.Conv.Get(conv.ID).Engine == "ursa") != answered {
+				t.Errorf("put on it: %d %s", st, out)
+			}
+			if !answered {
+				refused("put on it", out)
+			}
+
+			// Settings' check.
+			var check struct {
+				OK     bool
+				Detail string
+			}
+			_, out = do("POST", "/api/harness/ursa/check", "{}")
+			if json.Unmarshal([]byte(out), &check) != nil || check.OK != answered {
+				t.Errorf("check: %s", out)
+			}
+			if !answered {
+				refused("check", check.Detail)
+			}
+
+			// A message that names it, and one in a chat that is its already.
+			sse := sendAs(t, m, c.who, conv.ID, "u1", "", `"engine":"ursa",`)
+			if answered != strings.Contains(sse, `{"text":"hi"}`) {
+				t.Errorf("a message: %s", sse)
+			}
+			if !answered {
+				refused("a message", sse)
+				if !strings.Contains(sse, `"message":"URSA runs`) {
+					t.Errorf("the refusal does not begin with what it is of: %s", sse)
+				}
+			}
+			was := len(f.sent)
+			m.Conv.SetEngine(conv.ID, "ursa")
+			sendAs(t, m, c.who, conv.ID, "u2", "", "")
+			if (len(f.sent) > was) != answered {
+				t.Errorf("a message in its chat reached it %d times", len(f.sent)-was)
+			}
+			// Nothing gets past the engine's choice.
+			rec := httptest.NewRecorder()
+			was = len(f.sent)
+			body := streamBody{Messages: []json.RawMessage{json.RawMessage(`{"role":"user","content":"q"}`)}}
+			if err := m.answerHarness(as(c.who, "POST", "/api/chat/stream", "{}"), &sseWriter{w: rec}, &body, conv.ID, "m", f); err != nil {
+				t.Fatal(err)
+			}
+			if (len(f.sent) > was) != answered {
+				t.Errorf("a message put straight to it: %s", rec.Body)
+			}
+
+			// Its model calls, and the Studio's tools. Neither comes signed in.
+			key, _ := m.issueHarnessKey("ursa")
+			end := m.harnessTurns.begin(&harnessTurn{m: m, r: as(c.who, "POST", "/api/chat/stream", "{}"), convID: conv.ID, info: f.Info(), model: "test-model", tools: map[string]int{}})
+			defer end()
+			r := httptest.NewRequest("POST", "/api/harness/"+conv.ID+"/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
+			r.Header.Set("Authorization", "Bearer "+key)
+			rec = httptest.NewRecorder()
+			mux.ServeHTTP(rec, r)
+			if (rec.Code == 403) == answered || rec.Code == 401 {
+				t.Errorf("a model call: %d %s", rec.Code, rec.Body)
+			}
+			if !answered {
+				refused("a model call", rec.Body.String())
+			}
+			tok, _ := m.issueHarnessChatToken(&auth.User{ID: "user:" + c.who, Username: c.who}, conv.ID, "ursa")
+			if st, out := mcpAs(t, m, nil, map[string]string{"Authorization": "Bearer " + tok}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); (st == 200) != answered {
+				t.Errorf("its tools: %d %v", st, out)
+			}
+		})
 	}
-	b := m.Conv.CreateWith(nil, "bob", nil, nil)
-	if out := sendAs(t, m, "bob", b.ID, "u9", "", `"engine":"ursa",`); !strings.Contains(out, "without sign-in") || len(f.sent) != 0 {
-		t.Errorf("with sign-in: %s", out)
+}
+
+// With sign-in on, a harness's tool calls run as the person whose chat it
+// is, and a token that names no one runs nothing. A chat a harness answered
+// whose person may no longer use it is the Studio's, with why.
+func TestAnOutsideHarnessWithSignIn(t *testing.T) {
+	f := &fakeHarness{run: says("hi")}
+	m, _, _ := withHarness(t, f)
+	signInOn(t, m, "olivia")
+	c := m.Conv.CreateWith(nil, "olivia", nil, nil)
+	sendAs(t, m, "olivia", c.ID, "u1", "", `"engine":"ursa",`)
+	if len(f.specs) != 1 {
+		t.Fatalf("opened %d sessions", len(f.specs))
+	}
+	tok, ok := m.openChatToken(f.specs[0].Tools.Bearer)
+	if !ok || tok.User == nil || tok.User.Username != "olivia" || tok.Harness != "ursa" {
+		t.Fatalf("its token is for %+v", tok)
+	}
+	none, _ := m.issueHarnessChatToken(nil, c.ID, "ursa")
+	if st, _ := mcpAs(t, m, nil, map[string]string{"Authorization": "Bearer " + none}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); st != 401 {
+		t.Errorf("a token that names no one: %d", st)
+	}
+	r := httptest.NewRequest("GET", "/api/chat/engine", nil)
+	if why := m.harnessWhy(nil, f); !strings.Contains(why, "you are not signed in") {
+		t.Errorf("not signed in: %q", why)
+	}
+	if v := m.engineState(r, m.Conv.Get(c.ID), ""); v.current != engineStudio || !strings.Contains(v.fallback, "only olivia") {
+		t.Errorf("its chat, to someone else: %q %q", v.current, v.fallback)
+	}
+	if v := m.engineState(as("olivia", "GET", "/api/chat/engine", ""), m.Conv.Get(c.ID), ""); v.current != "ursa" || v.fallback != "" {
+		t.Errorf("its chat, to its owner: %q %q", v.current, v.fallback)
 	}
 }
 

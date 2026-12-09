@@ -56,6 +56,9 @@ func (m *Module) harnessModel(w http.ResponseWriter, r *http.Request) error {
 	if t == nil || t.info.ID != key.Harness {
 		return refuse(409, "no reply is being written in this chat")
 	}
+	if why := m.harnessBars(user(t.r), t.info.Name); why != "" {
+		return refuse(403, why)
+	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, harnessBodyLimit))
 	if err != nil {
 		return apierr.New(413, "the model call is too large")
@@ -92,6 +95,8 @@ func (m *Module) harnessModel(w http.ResponseWriter, r *http.Request) error {
 		}
 		if cred != nil {
 			apiKey, base, ep = cred.Key, cred.Base(), cred.Endpoint
+		} else if m.personalRequired(nil) {
+			return refuse(403, m.signInFirstFor(t.r))
 		} else {
 			apiKey = m.deploymentModelsKey()
 		}

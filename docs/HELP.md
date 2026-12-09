@@ -68,7 +68,7 @@ The button at the top right, **pw code** or **Studio**, names what answers the c
 
 - **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
 - **pw code** is the ACTIVATE agent harness. It answers in a pw code session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and pw code can be reached. On a Studio several people share it runs as you, once you sign in with ACTIVATE, and works in your own space.
-- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews**, on a Studio without sign-in (see **Use URSA** below).
+- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews**, (see **Use URSA** below). On a Studio with sign-in only the person the Studio runs as can choose it.
 
 A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice, marked **default** in the menu.
 
@@ -92,7 +92,7 @@ pw code there uses that sign-in from then on: a session it starts afterwards has
 
 ### Use URSA
 
-URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first.
+URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first. Those commands run as the Studio's own account, so where people sign in only the person the Studio runs as (who launched it) can use URSA, and the files it makes are in the shared library, where everyone reads them.
 
 1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
 2. Switch on **URSA in chat**, press **Save settings**, then **Check**.

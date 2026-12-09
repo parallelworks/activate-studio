@@ -435,6 +435,15 @@ describe('Settings, agent mode where people sign in', () => {
   }
   afterEach(() => cleanup())
 
+  it('says who may use URSA there', async () => {
+    await open('#view=settings:previews', true)
+    expect(await screen.findByTestId('ursa-signin')).toHaveTextContent('where people sign in only the person the Studio runs as (PW_USER, who launched it) can use it.')
+    cleanup()
+    await open('#view=settings:previews', false)
+    await screen.findByTestId('ursa-preview')
+    expect(screen.queryByTestId('ursa-signin')).toBeNull()
+  })
+
   it('says everyone who signs in is offered voice there', async () => {
     await open('#view=settings:previews', true)
     expect(await screen.findByRole('switch', { name: 'Voice conversations' })).toBeInTheDocument()

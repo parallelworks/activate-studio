@@ -289,7 +289,11 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	if _, isResume := body.Resume.(map[string]any); !isResume {
 		engine, note, err := m.engineFor(r, deref(body.Engine), deref(body.NewChatEngine), convID)
 		if err != nil {
-			res.event("error", reqbody.O("message", pwSaid(apiMessage(err)), "kind", "pwcode"))
+			said, kind := pwSaid(apiMessage(err)), "pwcode"
+			if m.harnessNamed(deref(body.Engine)) != nil {
+				said, kind = apiMessage(err), "harness"
+			}
+			res.event("error", reqbody.O("message", said, "kind", kind))
 			return nil
 		}
 		if note != "" {

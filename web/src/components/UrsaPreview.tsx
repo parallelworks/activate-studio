@@ -53,7 +53,7 @@ export function UrsaPreview({ checked, dashboard, saved, signIn, onChange, onDas
         hypothesize. It runs on the chat's model, searches these libraries with the Studio's tools, and saves the files it
         makes in a folder of the main library. It writes files and runs commands on this computer without asking first.
       </p>
-      {signIn && <p className="muted" data-testid="ursa-signin">It runs as this Studio's own account, so it is not offered on a Studio people sign in to.</p>}
+      {signIn && <p className="muted" data-testid="ursa-signin">It runs commands as this Studio's own account, so where people sign in only the person the Studio runs as (PW_USER, who launched it) can use it.</p>}
       {checked && (
         <>
           <Field label="URSA command or dashboard address" description="The path of an ursa-dashboard command on this computer. Empty looks on the PATH and in ~/ursa/venv.">
