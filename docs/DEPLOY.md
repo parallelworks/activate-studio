@@ -20,6 +20,27 @@ The session method `web` serves the Studio through a platform session that outli
 
 On the platform, the assistant gains workflow tools (the account's catalog, a preview of each workflow's steps, dry-run validation, runs on request, and run monitoring) from the pw CLI. They are hidden where the CLI is absent; the knowledge base tools work everywhere.
 
+### How the workflow runs
+
+ACTIVATE refuses to run a workflow file over 100 KB (102,400 bytes): `workflow YAML exceeds 100KB limit`. A test keeps `deploy/workflow.yaml` under 95,000 bytes, so its comments stay a line or two and the longer reasons are here.
+
+On the login node the jobs run in this order: `setup` and `get_ports`, `pull_software`, `build_gufi`, `index_kb`, `run_app`, `expose_session`. `build_gufi` and `index_kb` only report, since GUFI ships in the app and the server indexes once it answers. With **Submit as a Scheduler Job** on, `stage_compute` and `submit_compute` run instead ([`deploy/COMPUTE.md`](../deploy/COMPUTE.md)).
+
+- **A relaunch** stops the old deployment only in `run_app`, after the download has succeeded, so a failed download leaves the previous version serving. It stops the watchdog first, which would otherwise start what the relaunch stops, and only processes of the same work directory and session name.
+- **The platform key.** The platform revokes a run's own `PW_API_KEY` when the run completes, which for an endpoint is as soon as the page is up. With no key in the form, the Studio is started without it and uses the host's pw CLI sign-in.
+- **The endpoint** is started without `--keep`: a session that outlived its server would be an address that leads nowhere and would hide that the deployment is down. Once the run has ended its credential cannot register an endpoint again, so the watchdog restarts a failed server alone and leaves the endpoint's process running. It finds that process by the id the launch recorded, since matching its command line proved unreliable.
+- **The first index.** Where sign-in is required the launch cannot ask for it over HTTP, so it leaves `index-on-launch` in the Index Directory, which the server takes once as it starts.
+- **The run loop** clears the mark of an update (`updates/pending.json`) when a server that has been up a minute stops, except when it stopped with 76: the mark then belongs to the version it just installed, and the rollback needs it.
+- **A container** has no pw CLI or sign-in, so the host's `pw` is bound into it and it is given the platform host. A login node whose kernel cannot mount the image (no squashfs) runs it from a sandbox folder, expanded once for each image.
+
+In a scheduler job:
+
+- **Images.** A bucket image is cached by its destination, so a changed image in the bucket is taken only with **Load Latest Bundle** on. Several sources separated by semicolons are tried in order, so one form works on systems with and without a shared copy.
+- **The endpoint's process owns the Studio's**, so deleting the session ends the job and frees the node. `pw endpoints run` joins the command it is given into one string, which breaks a value with a space in it, so it is given only `launch-studio.sh`, which reads its values from `job.env`.
+- **A crash** restarts the Studio, until its fifth, because ending it would end the job and the model served beside it. A clean exit ends the job.
+- **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
+- **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
+
 ### Updates
 
 Settings, General, Updates always shows a hosted Studio's administrators the version running and the newest on its channel. **Update now** is there when both of these hold:

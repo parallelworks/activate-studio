@@ -1,33 +1,5 @@
-# ============================================================================
-# STUDIO — knowledge base workspace as an ACTIVATE session
-#
-# Forked from the containerized-webapp-deployment pattern (nii-ops-viewer
-# lineage): the Studio's Linux app is put on the resource, its Go server is
-# started over the knowledge base, which it indexes, and it is served as a
-# web session through a forked pw endpoint that outlives the workflow.
-# Session methods: web, e2e, cleanup.
-#
-# The app is the payload the Linux release ships
-# (activate-studio-linux-x86_64.tar.gz, deploy/linux/build_app.sh): the Go
-# server, the built web app, GUFI, tesseract, and the ONNX runtime and
-# model, with no Node and no Python. GitHub mode downloads a release's
-# payload; Bundle mode takes the same file from a bucket
-# (deploy/make_bundle.sh), so the resource needs no outbound network. It
-# runs on glibc 2.28 and later (RHEL 8, Ubuntu 22.04 and later).
-#
-# Topology (login-node placement):
-#   setup ─┬─ get_ports ─┬─ pull_software ── build_gufi ── index_kb ── run_app ── expose_session
-#   (build_gufi and index_kb only report: GUFI ships in the app, and the
-#   server indexes once it answers)
-#          └─────────────┘
-#
-# Scheduler placement: the "Submit as a Scheduler Job" toggle instead runs
-# stage_compute ── submit_compute, which package the whole stack (container
-# source only, optionally with a vLLM model serve on the node's GPUs) as one
-# batch job in the resource's scheduler dialect (Slurm or PBS, detected from
-# the resource). The job ends with the walltime; corpus, index, and session
-# names persist. Documented in deploy/COMPUTE.md.
-# ============================================================================
+# The Studio as an ACTIVATE session: docs/DEPLOY.md, How the workflow runs.
+# ACTIVATE refuses a workflow over 100 KB, so keep comments to a line or two.
 permissions:
   - '*'
 
@@ -539,8 +511,6 @@ jobs:
           if [ -n "${{ inputs.kb_settings.index_base }}" ]; then
             mkdir -p "${{ inputs.kb_settings.index_base }}"
           fi
-          # Home on a cloud cluster is on the controller's disks: kept when
-          # the cluster is stopped, deleted when it is destroyed.
           case "${{ inputs.resource_and_execution.resource.provider }}" in
             aws*|google*|gcp*|azure*|oci*|openstack*)
               if [ -z "${{ inputs.kb_settings.index_base }}" ]; then
@@ -590,12 +560,8 @@ jobs:
             RUNTIME="$(command -v apptainer || command -v singularity)"
             case "$IMG" in
               pw://*|s3://*|gs://*|az://*)
-                # Platform buckets are not something the container runtime
-                # can pull; stage through the CLI instead.
                 echo "Staging image from bucket: $IMG"
-                # The CLI draws a carriage-return progress bar, which the
-                # platform log viewer renders as one endless line; keep the
-                # transcript readable and surface only the outcome.
+                # The CLI's progress bar would fill the run log.
                 pw buckets cp "$IMG" "$PWD/studio.sif" > bucket-cp.log 2>&1 \
                   || { echo "ERROR: bucket copy failed"; tr '\r' '\n' < bucket-cp.log | tail -3; exit 1; }
                 echo "staged image: $(du -h "$PWD/studio.sif" | cut -f1)"
@@ -606,12 +572,7 @@ jobs:
                 IMG="$PWD/studio.sif" ;;
             esac
             [ -f "$IMG" ] || { echo "ERROR: container image not found: $IMG"; exit 1; }
-            # A SIF is a squashfs image, and some login nodes run kernels
-            # without squashfs (and without squashfuse or the privileges to
-            # load the module). Where the runtime cannot mount the image,
-            # expand it once into a sandbox directory and run from that;
-            # unsquashfs needs no kernel support. Cached against the image's
-            # timestamp so a rerun does not repeat the extraction.
+            # Some login nodes cannot mount a SIF (no squashfs): expand it once to a sandbox.
             if "$RUNTIME" exec "$IMG" true 2>/dev/null; then
               echo "$IMG" > .image
             else
@@ -624,15 +585,12 @@ jobs:
                 [ -n "$FS_ID" ] || { echo "ERROR: no squashfs partition found in $IMG"; exit 1; }
                 rm -rf sandbox rootfs.squash
                 "$RUNTIME" sif dump "$FS_ID" "$IMG" > rootfs.squash || { echo "ERROR: could not read the image partition"; exit 1; }
-                # -no-xattrs: the destination is often a filesystem that
-                # refuses them, and nothing in the image depends on them.
+                # -no-xattrs: the destination often refuses them.
                 unsquashfs -q -f -no-xattrs -d sandbox rootfs.squash || { echo "ERROR: sandbox expansion failed"; exit 1; }
                 rm -f rootfs.squash
                 echo "$IMG:$(stat -c %Y "$IMG")" > .sandbox-src
               fi
               echo "$PWD/sandbox" > .image
-              # The image itself is no longer needed once expanded, and on a
-              # shared filesystem it is pure cost.
               case "${{ inputs.app_settings.image_path }}" in
                 *://*) rm -f "$IMG" ;;
               esac
@@ -643,14 +601,11 @@ jobs:
           fi
           cd ${{ inputs.app_settings.workdir }}
           set -e
-          # The app is the Linux payload (activate-studio-linux-x86_64.tar.gz),
-          # from a GitHub release or the same file from a bucket. Each copy is
-          # named by where it came from, so a relaunch on the same one keeps it.
+          # .bundle names where the app came from; a relaunch on the same one keeps it.
           ASSET=activate-studio-linux-x86_64.tar.gz
           if [ "${{ inputs.app_settings.source }}" = "github" ]; then
             REF="${{ inputs.app_settings.git_ref }}"
-            # A release tag names that release; anything else, main included,
-            # is the current Stable release, the fixed "linux" release.
+            # Anything but a release tag, main included, is the current Stable release.
             case "$REF" in v[0-9]*) TAG="$REF" ;; *) TAG=linux ;; esac
             URL="$(printf '%s' "${{ inputs.app_settings.repo_url }}" | sed 's|/*$||; s|\.git$||')/releases/download/$TAG/$ASSET"
             SUM="$(curl -fsSL --retry 3 "$URL.sha256" | awk '{print $1}')" || true
@@ -660,8 +615,7 @@ jobs:
             BUNDLE="${{ inputs.app_settings.bundle_file }}"
             KEY="bundle:$BUNDLE"
           fi
-          # Following Stable, a payload the Studio updated itself to (Settings,
-          # Updates) is kept while it is not older than the Stable release.
+          # Following Stable, an app updated from the Studio is kept unless Stable is newer.
           HAVE="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' payload/app/build-info.json 2>/dev/null | head -n 1)"
           NEWER=0
           if [ "${{ inputs.app_settings.source }}" = "github" ] && [ "$TAG" = linux ] && [ -n "$HAVE" ] && [ "$(cat .bundle 2>/dev/null)" != "$KEY" ]; then
@@ -680,8 +634,7 @@ jobs:
               echo "$SUM  incoming.tar.gz" | sha256sum -c - >/dev/null || { echo "ERROR: the download does not match its checksum"; exit 1; }
             else
               echo "Pulling bundle $BUNDLE ..."
-              # Bucket inputs interpolate as objects; .uri is required (the bare
-              # form injects JSON and the copy fails silently).
+              # Bucket inputs are objects; without .uri the copy fails silently.
               pw buckets cp "${{ inputs.app_settings.bundlebucket.uri }}/$BUNDLE" ./incoming.tar.gz > bucket-cp.log 2>&1 || {
                 tr '\r' '\n' < bucket-cp.log | tail -3
                 if [ -f bundle-prestage.tar.gz ]; then
@@ -704,15 +657,12 @@ jobs:
             # The window shells and the installer are the desktop's.
             rm -rf payload.new/bin payload.new/share payload.new/install.sh payload.new/uninstall.sh
             payload.new/app/bin/studio-server routes >/dev/null || { echo "ERROR: the Studio's server does not run here (it needs glibc 2.28 or later)"; exit 1; }
-            # One previous copy is kept beside it.
             rm -rf payload.prev
             if [ -d payload ]; then mv payload payload.prev; fi
             mv payload.new payload
             echo "$KEY" > .bundle
           fi
-          # The Node version's tree goes. With no index directory set, its
-          # index, settings and credential store were app/index; they become
-          # data/index.
+          # The Node version kept its index, settings and credentials in app/index.
           if [ -d app/index ] && [ -z "${{ inputs.kb_settings.index_base }}" ] && [ ! -e data/index ]; then
             mkdir -p data
             mv app/index data/index
@@ -739,9 +689,7 @@ jobs:
           echo "Office rendering via staged runtime: $SOFFICE"
       - name: Search by meaning model
         run: |
-          # The ONNX model ships in the app; the index refers to it at
-          # INDEX_BASE/models/minilm-l6, a link, so a new app's model is the
-          # one used.
+          # A link, so a new app's model is the one used.
           if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ]; then exit 0; fi
           if [ "${{ inputs.app_settings.source }}" = "container" ]; then
             echo "Container mode; the image carries the model."
@@ -781,8 +729,7 @@ jobs:
     steps:
       - name: Index the knowledge base
         run: |
-          # The server builds the index once it answers (expose_session), and
-          # serves while it builds.
+          # The server builds the index once it answers (expose_session).
           echo "Index on launch: ${{ inputs.kb_settings.run_index }}"
 
   run_app:
@@ -793,16 +740,11 @@ jobs:
     ssh:
       remoteHost: ${{ inputs.resource_and_execution.resource.ip }}
     steps:
-      # The old deployment stays alive through the whole build: stopping it
-      # here, after pull, build, and index all succeeded, means a failed
-      # build leaves the previous version serving instead of a dead app
-      # (learned when a transient GitHub reset killed a relaunch).
+      # After pull, build and index, so a failed one leaves the old deployment serving.
       - name: Stop dangling processes from a prior launch
         run: |
           cd ${{ inputs.app_settings.workdir }}
-          # The watchdog dies first so it cannot resurrect what follows.
-          # The pid file is best effort; the sweep below catches watchdogs
-          # whose pid file is stale or was written wrong.
+          # The watchdog first, so it cannot restart what follows; its pid file may be stale.
           if [ -f watchdog.pid ]; then
             kill "$(cat watchdog.pid)" 2>/dev/null || true
             rm -f watchdog.pid
@@ -819,10 +761,7 @@ jobs:
             done < app-custom.pids
           fi
           : > app-custom.pids
-          # Sweep by pattern too, scoped so other deployments on the node
-          # survive: run loops and studio servers are matched by working
-          # directory (a loop first, or it starts its server again), the
-          # endpoint agent by this deployment's session name.
+          # By pattern too, this deployment's only; run loops before the servers they restart.
           for p in $(pgrep -f "studio-serve[.]sh" 2>/dev/null); do
             [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$PWD" ] && kill "$p" 2>/dev/null && echo "  swept stale run loop $p"
           done
@@ -846,8 +785,6 @@ jobs:
           SCRIPT_HEADER
 
           echo "pushd ${WORKDIR}" >> ${SCRIPT}
-          # The app's own server, GUFI, tesseract, ONNX runtime and STEP
-          # modules, as deploy/app-go.def sets them for the container.
           if [ "${{ inputs.app_settings.source }}" != "container" ]; then
             cat >> ${SCRIPT} << 'PAYLOAD_ENV'
           P="$PWD/payload"
@@ -856,12 +793,8 @@ jobs:
             GUFI_BIN="$P/gufi/bin" TESSDATA_PREFIX="$P/ocr/share/tessdata"
           export PATH="$P/ocr/bin:$PATH"
           PAYLOAD_ENV
-            # studio-serve.sh (below) starts the server again when it asks.
             echo "export STUDIO_RESTARTABLE=1" >> ${SCRIPT}
-            # It updates itself from Settings, Updates, for this Studio's
-            # administrators and the person who launched this workflow
-            # (docs/DEPLOY.md). A release from before STUDIO_RUN_LOOP needs
-            # STUDIO_HOSTED_UPDATES.
+            # Who installs updates; releases before STUDIO_RUN_LOOP need STUDIO_HOSTED_UPDATES.
             if [ "${{ inputs.app_settings.source }}" = "github" ]; then
               echo "export STUDIO_HOSTED_UPDATES=1" >> ${SCRIPT}
               printf 'export STUDIO_UPDATE_OWNERS=%q\n' "${PW_USER:-}" >> ${SCRIPT}
@@ -870,8 +803,7 @@ jobs:
           echo "export PORT=${{ needs.get_ports.outputs.APP_PORT }}" >> ${SCRIPT}
           echo "export KB_ROOT=${{ inputs.kb_settings.kb_root }}" >> ${SCRIPT}
           echo "export KB_LABEL='${{ inputs.kb_settings.kb_label }}'" >> ${SCRIPT}
-          # The mission is free text; a quoted heredoc plus %q survives any
-          # quoting the operator types (apostrophes included).
+          # Free text: a quoted heredoc and %q survive any quoting in it.
           KB_MISSION_TEXT=$(cat << 'MISSION_EOF'
           ${{ inputs.kb_settings.mission }}
           MISSION_EOF
@@ -885,8 +817,6 @@ jobs:
           else
             echo "export INDEX_BASE=${WORKDIR}/data/index" >> ${SCRIPT}
           fi
-          # The resource's provider ("existing", or a cloud such as aws), so
-          # Settings can say when the index is under home on a cloud cluster.
           echo "export STUDIO_CLUSTER_PROVIDER='${{ inputs.resource_and_execution.resource.provider }}'" >> ${SCRIPT}
           echo "export APP_NAME='${{ inputs.app_settings.app_name }}'" >> ${SCRIPT}
           if [ -n "${{ inputs.app_settings.banner_text }}" ]; then
@@ -928,10 +858,8 @@ jobs:
             JSON="$JSON]"
             echo "export SUGGESTED_PROMPTS='$JSON'" >> ${SCRIPT}
           fi
-          # With no key entered, the run's own PW_API_KEY is not passed on:
-          # the platform revokes it when the run completes, which for an
-          # endpoint is as soon as the page is up, and the Studio would then
-          # list no models. It uses the host's pw CLI sign-in instead.
+          # The run's own PW_API_KEY is revoked when the run completes, so with no key
+          # entered it is unset and the Studio uses the host's pw CLI sign-in.
           if [ -n "${{ inputs.model_settings.pw_api_key }}" ]; then
             echo "export PW_API_KEY='${{ inputs.model_settings.pw_api_key }}'" >> ${SCRIPT}
           else
@@ -942,20 +870,13 @@ jobs:
           fi
           POSTURE='${{ inputs.model_settings.posture }}'
           PLATFORM_HOST='${{ inputs.model_settings.platform_host }}'
-          # The pw CLI resolves a server from its stored context, and a
-          # container has none. Without this, a key entered in Settings
-          # authenticates against nothing and every platform tool fails,
-          # so pass the host the deployment already knows.
+          # A container has no pw context or binary, and the platform tools need both.
           if [ -n "$PLATFORM_HOST" ]; then
             echo "export PW_PLATFORM_HOST='${PLATFORM_HOST}'" >> ${SCRIPT}
           fi
           if [ -n "${{ inputs.app_settings.self_url }}" ]; then
             echo "export STUDIO_SELF_URL='${{ inputs.app_settings.self_url }}'" >> ${SCRIPT}
           fi
-          # A bundle deployment runs on the host and inherits its pw on
-          # PATH; a container has neither, so bind the host's binary in the
-          # way the compute path already does. Without it every platform
-          # tool in the assistant fails on a container deployment.
           PW_BIN_HOST="$(command -v pw || true)"
           if [ -n "$PW_BIN_HOST" ]; then
             echo "export PW_BIN_HOST='${PW_BIN_HOST}'" >> ${SCRIPT}
@@ -964,9 +885,7 @@ jobs:
           if [ "$POSTURE" != "single" ] && [ -n "$PLATFORM_HOST" ]; then
             echo "export AUTH_JWKS_URL='https://${PLATFORM_HOST}/api/platform/keys'" >> ${SCRIPT}
             echo "export AUTH_ISSUER='pw-session-proxy'" >> ${SCRIPT}
-            # Every request signed in: a request without the session token
-            # gets 401, not the signed-out view, so nobody reaches a person's
-            # space or the Studio's data around the session proxy.
+            # 401 without the session token, so nobody gets in around the session proxy.
             echo "export AUTH_REQUIRED=1" >> ${SCRIPT}
             AUTH_REQ=1
           fi
@@ -976,9 +895,6 @@ jobs:
           if [ "$POSTURE" = "multi-strict" ]; then
             echo "export REQUIRE_PERSONAL_KEY=1" >> ${SCRIPT}
           fi
-          # Sign-in and sharing (docs/DEPLOY.md, Sign-in): each is set only
-          # when the form gives it, so an empty field leaves the Studio's
-          # default.
           if [ -n '${{ inputs.access_settings.admins }}' ]; then
             printf 'export STUDIO_ADMINS=%q\n' '${{ inputs.access_settings.admins }}' >> ${SCRIPT}
           fi
@@ -991,9 +907,6 @@ jobs:
           if [ "${{ inputs.access_settings.custom_tools }}" = "false" ]; then
             echo "export STUDIO_CUSTOM_TOOLS=0" >> ${SCRIPT}
           fi
-          # Sign-in through ACTIVATE as an OpenID Connect provider: the
-          # issuer is the platform's, and the redirect is the Studio's fixed
-          # address, as the application was registered with it.
           if [ -n '${{ inputs.access_settings.oidc_client_id }}' ] && [ -n "$PLATFORM_HOST" ]; then
             printf 'export OIDC_ISSUER=%q\n' "https://${PLATFORM_HOST}/api/oidc" >> ${SCRIPT}
             printf 'export OIDC_CLIENT_ID=%q\n' '${{ inputs.access_settings.oidc_client_id }}' >> ${SCRIPT}
@@ -1035,14 +948,8 @@ jobs:
           IMG="$(cat .image 2>/dev/null)"
           RUNTIME="$(command -v apptainer || command -v singularity)"
           echo "Starting Studio container on port ${PORT} over ${KB_ROOT} ..."
-          # The last server's log is kept, so a relaunch does not erase the
-          # record of what the previous one did.
           [ -f app.log ] && mv -f app.log app.log.prev
-          # The corpus and all writable state stay on the host; the image is
-          # read-only. DATA_DIR holds the index, settings, and credentials.
-          # A brand icon given as a path on this node is bound into the container,
-          # read only at the same path, unless a folder bound below already holds
-          # it; otherwise the Studio inside cannot find it and shows its own mark.
+          # An icon given as a path is bound in, unless a folder bound below holds it.
           ICON_BINDS=()
           for f in "${APP_ICON:-}" "${APP_ICON_DARK:-}"; do
             case "$f" in
@@ -1093,26 +1000,19 @@ jobs:
             "$IMG" > app.log 2>&1 < /dev/null &
           CONTAINER_LAUNCH
           else
-            # With every request signed in, the launch cannot ask for its
-            # first index over HTTP (expose_session's POST /api/reindex), so
-            # it leaves a file the server takes once as it starts.
+            # Sign-in refuses the launch's POST /api/reindex; the server takes this file instead.
             if [ -n "$AUTH_REQ" ] && [ "${{ inputs.kb_settings.run_index }}" = "true" ]; then
               echo 'mkdir -p "$INDEX_BASE" && : > "$INDEX_BASE/index-on-launch"' >> ${SCRIPT}
             fi
             cat >> ${SCRIPT} << 'APP_LAUNCH'
           echo "Starting Studio server on port ${PORT} over ${KB_ROOT} ..."
           [ -f app.log ] && mv -f app.log app.log.prev
-          # The run loop: exit 75 (a restart) and 76 (an update from Settings,
-          # Updates replaced the payload) start the server again at once, any
-          # other stop after a pause. After an update (pending.json, which the
-          # server clears once it has been up a minute) a server that stops
-          # three times within two minutes is broken: the previous payload,
-          # kept as .payload.previous, is put back, as the Linux app does.
+          # Exit 75 (restart) and 76 (updated) start the server again at once. After an update,
+          # three stops within two minutes put .payload.previous back (docs/DEPLOY.md).
           cat > studio-serve.sh << 'SERVE'
           cd "$(dirname "$0")"
           # Tells the server this loop starts it again on a new payload.
           export STUDIO_RUN_LOOP=$$
-          # Where the server keeps its update marks (no STUDIO_DATA_DIR here).
           UPD="${INDEX_BASE}/updates"
           pid= stopping=0 fails= backoff=2
           trap 'stopping=1; [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null' TERM INT HUP
@@ -1132,9 +1032,7 @@ jobs:
             pid=
             [ "$stopping" = 1 ] && break
             now=$(date +%s)
-            # A server up a minute clears the mark, unless it stopped to hand
-            # over to an update it just installed (76): the mark is then the
-            # new version's, which the rollback below needs.
+            # Up a minute clears the mark, except on 76, when it is the new version's.
             if [ -f "$UPD/pending.json" ] && [ "$code" != 76 ] && [ $((now - started)) -gt 60 ]; then
               rm -f "$UPD/pending.json"; fails=
             elif [ -f "$UPD/pending.json" ] && [ "$code" != 75 ] && [ "$code" != 76 ]; then
@@ -1175,9 +1073,7 @@ jobs:
             (exec 3<>/dev/tcp/127.0.0.1/${PORT}) 2>/dev/null && { exec 3>&- 3<&-; echo "app listening after ~$(( (i-1) * 2 ))s"; break; }
             sleep 2
           done
-          # The watchdog restarts a failed server with STUDIO_APP_ONLY set and
-          # leaves the endpoint agent running: once the workflow run has
-          # ended, its credential can no longer register a new endpoint.
+          # From the watchdog: an ended run's credential cannot register an endpoint again.
           if [ -n "${STUDIO_APP_ONLY:-}" ]; then
             echo "Server restarted; the endpoint agent and watchdog keep running."
             exit 0
@@ -1192,21 +1088,12 @@ jobs:
             fi
             PW_BIN="$(command -v pw || echo pw)"
             echo "Forking web endpoint ${EP_NAME} -> localhost:${PORT}; log: $(pwd)/endpoint.log"
-            # No --keep: a session that outlives its server is a URL that
-            # resolves to nothing, and it hides from anyone reading the session
-            # list that the deployment is down. The watchdog below restarts the
-            # app and re-registers, which covers the case --keep was there for.
+            # No --keep: a session outliving its server would hide that it is down.
             setsid nohup "$PW_BIN" endpoints http -o text --name "$EP_NAME" --subdomain "$EP_NAME" "$PORT" > endpoint.log 2>&1 < /dev/null &
             echo "$!" >> app-custom.pids
             echo "$!" > agent.pid
-            # Watchdog: if the app stops answering, restart the server alone
-            # on the same port, so the endpoint keeps serving the same URL.
-            # If the endpoint agent process dies, kill what is left of this
-            # deployment (servers scoped by workdir, the agent by recorded
-            # pid) and re-run this script for a clean start. Liveness uses the app health URL and
-            # the agent pid file; matching the agent by command line proved
-            # unreliable. A workflow relaunch kills the watchdog first, so
-            # the two never fight.
+            # The watchdog restarts a server that stops answering; with the agent gone, it re-runs
+            # this script. By pid: matching the agent's command line is unreliable.
             RUN_SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
             cat > watchdog.sh << WATCHDOG
           cd "\$(dirname "\$0")"
@@ -1291,7 +1178,6 @@ jobs:
             exit 0
           fi
           [ "$up" = "1" ] || echo "WARNING: app never responded; check app.log. Continuing."
-          # The index on launch (the container's image starts its own).
           if [ "$up" = "1" ] && [ "${{ inputs.kb_settings.run_index }}" = "true" ] && [ "${{ inputs.app_settings.source }}" != "container" ] \
             && [ "${{ inputs.model_settings.posture }}" != "single" ] && [ -n "${{ inputs.model_settings.platform_host }}" ]; then
             # Sign-in is required, so run_app.sh left index-on-launch instead.
@@ -1339,9 +1225,6 @@ jobs:
           esac
           mkdir -p "$RUNDIR" "$KB" "$IDX" "$WORKDIR/containers"
           PW_BIN="$(command -v pw || echo ~/pw/pw)"
-          # An empty knowledge base seeds itself from the starter bundle, so
-          # a first launch lands with a working corpus; existing content is
-          # never touched.
           BUNDLES="${{ inputs.kb_settings.starter_bundle }}"
           if [ -n "$BUNDLES" ] && [ -z "$(ls -A "$KB" 2>/dev/null)" ]; then
             SRC=""; USED=""
@@ -1357,8 +1240,6 @@ jobs:
                   fi
                   tr '\r' '\n' < bundle-cp.log | tail -3 ;;
                 *)
-                  # A tarball already on the resource, e.g. one shared copy
-                  # every trainee reads.
                   if [ -r "$BUNDLE" ]; then SRC="$BUNDLE"; USED="$BUNDLE"; break; fi
                   echo "Not readable here, trying the next source: $BUNDLE" ;;
               esac
@@ -1372,24 +1253,8 @@ jobs:
             fi
             rm -f "$RUNDIR/starter-kb.tar.gz"
           fi
-          # Images live on the shared filesystem so the compute node sees
-          # what the login node staged; an existing file is reused, delete
-          # it to force a fresh pull.
-          # Each setting may list several sources, separated by semicolons or
-          # commas, and the first that works wins. That lets one deployment
-          # name a shared copy on its own filesystem and a bucket behind it,
-          # so the same configuration still launches on a system where that
-          # path does not exist.
-          # The bucket cache is keyed by destination path alone, so once a
-          # copy exists it is reused whatever the source now holds. That
-          # makes a bucket-hosted image impossible to update for anyone who
-          # has launched before, which is the wrong default for the one
-          # artifact that changes with every fix. Refresh Software clears
-          # the cached copy first so the next launch takes the current one.
-          # Lowercased because the form sends a real boolean ("true") while a
-          # CLI launch that fills inputs by hand can easily send the string
-          # "True", and a case-sensitive test turns that into a silent no-op:
-          # the launch reports success and quietly keeps the cached image.
+          # Any of several sources, the first that works; a cached bucket copy is kept unless
+          # refreshed. Lowercased: a CLI launch may send "True".
           REFRESH="$(printf '%s' "${{ inputs.app_settings.refresh_software }}" | tr '[:upper:]' '[:lower:]')"
           resolve() { # $1 = configured sources, $2 = cache path; prints the usable path
             SRCS="$1"; DST="$2"
@@ -1419,8 +1284,7 @@ jobs:
             return 1
           }
           cd "$RUNDIR"
-          # resolve runs in a subshell, so a failure inside it cannot end
-          # the step; the empty result is what this checks.
+          # resolve runs in a subshell, so a failure shows only as an empty result.
           SSIF="$(resolve "${{ inputs.app_settings.image_path }}" "$WORKDIR/containers/studio.sif")"
           [ -n "$SSIF" ] || { echo "ERROR: Studio image unavailable: ${{ inputs.app_settings.image_path }}"; exit 1; }
           VSIF="$WORKDIR/containers/vllm.sif"
@@ -1440,8 +1304,7 @@ jobs:
           [ -n "$MODEL_DIR" ] || MODEL_DIR="$WORKDIR/models/$(basename '${{ inputs.model_settings.hf_model_id }}')"
           if [ -f "$MODEL_DIR/config.json" ]; then echo "Model present at $MODEL_DIR; reusing."; exit 0; fi
           if [ -z "${{ inputs.model_settings.hf_model_id }}" ]; then echo "ERROR: no model directory and no model id to download."; exit 1; fi
-          # pip on the login node rather than the container: some login
-          # nodes exhaust user namespaces and refuse containers entirely.
+          # Not in the container: some login nodes refuse one.
           python3 -m pip install --user -q "huggingface_hub[cli]"
           HF_TOKEN='${{ inputs.model_settings.hf_token }}' ~/.local/bin/hf download '${{ inputs.model_settings.hf_model_id }}' --local-dir "$MODEL_DIR"
           ls "$MODEL_DIR" | head -5
@@ -1462,8 +1325,6 @@ jobs:
           KB="$(eval echo '${{ inputs.kb_settings.kb_root }}')"
           IDX="$(eval echo '${{ inputs.kb_settings.index_base }}')"
           [ -n "$IDX" ] || IDX="$WORKDIR/studio-index"
-          # Paths resolved during staging: a shared image is read where it
-          # sits, a bucket image from the per-user cache.
           SSIF="$WORKDIR/containers/studio.sif"; VSIF="$WORKDIR/containers/vllm.sif"
           [ -f "$RUNDIR/images.env" ] && . "$RUNDIR/images.env"
           MODEL_DIR="$(eval echo '${{ inputs.model_settings.model_dir }}')"
@@ -1471,15 +1332,10 @@ jobs:
           PW_BIN="$(command -v pw || echo ~/pw/pw)"
           SESSION="$(eval echo "${{ inputs.session_settings.session_name }}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
           [ -n "$SESSION" ] || SESSION="studio"
-          # Expanded and slugified like the session name, since this is an
-          # endpoint name too and several people may run the same workflow.
           MODEL_EP="$(eval echo "${{ inputs.model_settings.model_endpoint_name }}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
           [ -n "$MODEL_EP" ] || MODEL_EP="${SESSION}-model"
           ICON="$(eval echo '${{ inputs.app_settings.icon_path }}')"
           ICON_DARK="$(eval echo '${{ inputs.app_settings.icon_path_dark }}')"
-          # Free text arrives through quoted heredocs so an apostrophe, a
-          # quote, or a line break in an operator's wording cannot break the
-          # script that carries it.
           MISSION=$(cat << 'FIELD_EOF'
           ${{ inputs.kb_settings.mission }}
           FIELD_EOF
@@ -1517,14 +1373,10 @@ jobs:
           OIDC_ID='${{ inputs.access_settings.oidc_client_id }}'; OIDC_SECRET='${{ inputs.access_settings.oidc_client_secret }}'
           OIDC_ISS=""; [ -n "$OIDC_ID" ] && [ -n "${{ inputs.model_settings.platform_host }}" ] && OIDC_ISS="https://${{ inputs.model_settings.platform_host }}/api/oidc"
           [ -n "$OIDC_ISS" ] || { OIDC_ID=""; OIDC_SECRET=""; }
-          # The image tests INDEX_ON_START=1 exactly, so "true" reads as off and
-          # the corpus is served unindexed with search silently on the grep
-          # fallback. Send what the image checks for.
+          # The image tests for 1 exactly; "true" reads as off.
           INDEX_ON_START=0; [ "${{ inputs.kb_settings.run_index }}" = "true" ] && INDEX_ON_START=1
 
-          # Every launch-specific value lands here, %q-quoted, so the job
-          # script itself stays a plain readable script with no generated
-          # substitutions in its body.
+          # Every launch value, %q-quoted, so none is generated into the job script.
           {
             printf 'RUNDIR=%q\n'         "$RUNDIR"
             printf 'KB=%q\n'             "$KB"
@@ -1565,43 +1417,32 @@ jobs:
             printf 'OIDC_SECRET=%q\n'    "$OIDC_SECRET"
             printf 'INDEX_ON_START=%q\n' "$INDEX_ON_START"
           } > job.env
-          # The keys are not printed to the job's log.
           sed -E 's/^(GATEWAY_KEY|OIDC_SECRET)=.+/\1=(set)/' job.env
 
-          # The only generated line in the job script is the path to the
-          # values above; the scheduler copies the script elsewhere, so it
-          # cannot find them relative to itself.
+          # The scheduler copies the script elsewhere, so it is given job.env's path.
           printf '#!/bin/bash\nJOB_ENV=%q\n' "$RUNDIR/job.env" > job.sh
           cat >> job.sh << 'JOB'
           set -u
           . "$JOB_ENV"
           cd "$RUNDIR"
 
-          # The run directory persists across launches; stale logs from the
-          # previous job must not satisfy this launch's watchers.
+          # The previous job's logs must not satisfy this launch's watchers.
           : > endpoint.log; : > model-endpoint.log; : > vllm.out; : > studio.out
 
           RUNTIME="$(command -v apptainer || command -v singularity)"
           cleanup() {
             "$RUNTIME" instance stop studio-compute-vllm 2>/dev/null
             [ -f model-endpoint.pid ] && kill "$(cat model-endpoint.pid)" 2>/dev/null
-            # The endpoint agent deletes its own session when it exits
-            # cleanly, but a walltime kill never lets it, which leaves a
-            # record behind pointing at a node that is no longer serving.
-            # Delete both by name; a session that has already gone makes
-            # this a no-op.
+            # At the walltime the agents are killed before they delete their sessions.
             [ -n "$MODEL_EP" ] && "$PW_BIN" endpoints delete "$MODEL_EP" > /dev/null 2>&1
             [ -n "$SESSION" ] && "$PW_BIN" endpoints delete "$SESSION" > /dev/null 2>&1
             return 0
           }
-          # EXIT alone does not fire when the shell is killed by a signal,
-          # which is exactly how a job ends at its walltime.
+          # EXIT alone does not fire on a signal, which is how a walltime ends a job.
           trap cleanup EXIT INT TERM
 
           pickport() { python3 -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1]); s.close()'; }
 
-          # A model served in this job takes the node's GPUs and the Studio
-          # points at it; otherwise the Studio uses the configured gateway.
           if [ "$SERVE" = "true" ]; then
             VPORT=$(pickport)
             "$RUNTIME" instance start --nv --cleanenv --writable-tmpfs \
@@ -1620,17 +1461,7 @@ jobs:
               sleep 5
             done
             curl -s -m 5 "localhost:$VPORT/v1/models" | grep -q '"id"' || { echo "vLLM never came up:"; tail -30 vllm.out; exit 1; }
-            # The served model is given to the Studio as a second target
-            # rather than as the gateway. Replacing the gateway made this
-            # model the only one anybody could pick, which hid the platform
-            # provider models from a deployment
-            # that is otherwise entitled to them. Listed side by side, the
-            # private model on this node and the platform providers appear
-            # in one picker and either can be called in the same
-            # conversation. Where no platform credential is configured the
-            # Studio still finds one from the pw CLI store bound in below,
-            # and if there is genuinely none, the local model stands alone,
-            # which is the old behaviour.
+            # A second target, not the gateway, so the platform's models stay in the list.
             SIDECAR_URL="http://localhost:$VPORT/v1"
               # No --keep: a model session outliving its job points at nothing.
             if [ "$REGISTER_OPENAI" = "true" ]; then
@@ -1641,36 +1472,14 @@ jobs:
           fi
 
 
-          # The Studio runs under the endpoint agent rather than beside it:
-          # `endpoints run` owns the process tree and tears it down when the
-          # endpoint goes, so deleting the session releases the node instead
-          # of leaving the job to burn the rest of its walltime. The walltime
-          # remains the backstop for a session nobody deletes.
-          # The endpoint agent joins the command it is given back into one
-          # string, so a --env value containing a space arrives as separate
-          # arguments and the container is handed nonsense. Keep the whole
-          # invocation in a script and let the agent run just that; the port
-          # it assigns arrives in the environment.
-          # The launcher runs as a fresh shell, so it reads the same %q-quoted
-          # values the job script uses rather than having them pasted in: a JSON
-          # value re-parsed by a second shell loses its quoting, and the starter
-          # prompts are JSON. Only the runtime and the gateway are added here,
-          # since both are decided after job.env was written.
+          # The agent joins its command into one string, which breaks values with spaces, so
+          # it runs one script that reads job.env. Deleting the session ends the job.
           printf 'RUNTIME=%q\nGATEWAY_URL=%q\nGATEWAY_KEY=%q\nSIDECAR_URL=%q\n' \
             "$RUNTIME" "$GATEWAY_URL" "$GATEWAY_KEY" "${SIDECAR_URL:-}" >> "$JOB_ENV"
           printf '#!/bin/bash\nJOB_ENV=%q\n' "$JOB_ENV" > launch-studio.sh
           cat >> launch-studio.sh << 'LAUNCH'
           . "$JOB_ENV"
-          # Restart rather than die. The endpoint agent owns this process
-          # tree, so when the Studio exits the endpoint is removed and the
-          # job ends, taking any model serving beside it on the node with
-          # it. A crash should cost a reconnect, not the allocation. A
-          # clean exit (code 0) is a real shutdown and ends the loop; a
-          # crash is retried a few times and then allowed to fail, so a
-          # deployment that cannot start does not restart forever.
-          # A brand icon given as a path on this node is bound into the container,
-          # read only at the same path, unless a folder bound below already holds
-          # it; otherwise the Studio inside cannot find it and shows its own mark.
+          # A crash restarts the Studio: ending here would end the job and its model.
           ICON_BINDS=()
           for f in "$ICON" "$ICON_DARK"; do
             case "$f" in
@@ -1729,12 +1538,9 @@ jobs:
           done
           LAUNCH
           chmod +x launch-studio.sh
-          # The agent owns this process tree: deleting the session ends the job.
           "$PW_BIN" endpoints run --name "$SESSION" --subdomain "$SESSION" -- \
             bash "$RUNDIR/launch-studio.sh" 2>&1 | tee studio.out
 
-          # Reached when the endpoint is deleted, the Studio exits, or the
-          # walltime arrives; the trap stops the model beside it.
           echo "Studio endpoint closed; ending the job."
           JOB
           chmod +x job.sh
@@ -1768,24 +1574,17 @@ jobs:
 
           # One stack per session name: end any previous job before submitting.
           cancel_by_name
-          # A fresh output file per submission: a watcher reading a prior
-          # job's leftover output mistakes its state for this run's.
+          # A fresh file, so the watcher does not read a prior job's output.
           OUT="$RUNDIR/job-$(date +%s).out"
           ln -sf "$OUT" "$RUNDIR/job.out"
-          # CLI-supplied partial input groups arrive with unset fields empty
-          # (form defaults live only in the form), so walltime is backed by
-          # a fallback; empty partition, account, qos, and queue mean the
-          # flag is omitted and the cluster default applies.
+          # A CLI launch may leave fields empty, since the defaults live in the form.
           if [ "$STYPE" = "slurm" ]; then
             WALLTIME='${{ inputs.slurm.walltime }}'; [ -n "$WALLTIME" ] || WALLTIME='02:00:00'
             {
               echo "#SBATCH --job-name=$JOB_NAME"
               echo "#SBATCH --nodes=1"
               echo "#SBATCH --time=$WALLTIME"
-              # Ask for SIGTERM at the batch shell a minute before the
-              # walltime, so the cleanup trap has time to delete the
-              # endpoint sessions instead of being killed outright and
-              # leaving them behind as stopped records.
+              # SIGTERM a minute before the walltime, so the trap deletes the endpoint sessions.
               echo "#SBATCH --signal=B:TERM@60"
               echo "#SBATCH --output=$OUT"
               [ -n "${{ inputs.slurm.partition }}" ] && echo "#SBATCH --partition=${{ inputs.slurm.partition }}"
