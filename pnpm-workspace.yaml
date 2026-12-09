@@ -37,5 +37,9 @@ overrides:
 # latest turn gives the list back to the end, so iPad Safari does not show
 # "Jump to latest" there. Studio's own; no foundation PR
 # (test/chatTouchScroll.test.tsx).
+# Math as models write it: MarkdownImpl reads \( \), \[ \] and single-dollar
+# math through mathDelimiters.js (web/src/mathDelimiters.ts is the same code,
+# for the Library viewer). Keep it until a release has it
+# (test/chatMath.test.tsx).
 patchedDependencies:
   '@parallelworks/ui@0.159.0': patches/@parallelworks__ui@0.159.0.patch
