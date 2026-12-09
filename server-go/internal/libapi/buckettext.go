@@ -202,10 +202,11 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 	}
 	changed := rec.EmbedModel != model || rec.EmbedEndpoint != base
 	prev := rec.EmbedModel
+	sameName := client != nil && model != "" && prev == model && rec.EmbedEndpoint != base
 	since := time.Now().Unix()
 	made := true
 	if client != nil {
-		e := extdb.Embedder{Endpoint: client, ModelName: model}
+		e := extdb.Embedder{Endpoint: client, ModelName: model, Force: sameName}
 		if _, err := e.EmbedArtifact(ctx, artifact); err != nil {
 			b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
 			made = false
@@ -219,8 +220,9 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 	}
 	// The old model's vectors go only after the new ones are in: a failed
 	// switch keeps them, and the record naming them, so the search still
-	// finds the text with the old model.
-	if made && changed && prev != "" {
+	// finds the text with the old model. A same-name endpoint change keeps
+	// its rows too: they were re-embedded in place.
+	if made && changed && prev != "" && prev != model {
 		if _, err := extdb.DropModelVectors(ctx, artifact, spread, prev); err != nil {
 			b.logLib(id, fmt.Sprintf("library %s: removing the vectors of %s: %s", id, prev, err))
 		}

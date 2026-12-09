@@ -47,6 +47,11 @@ type Embedder struct {
 	// vector_model_name the endpoint's model goes by. Model and Pooling are
 	// then unused.
 	Endpoint *embed.OpenAI
+	// Force embeds every chunk again, replacing the rows of ModelName,
+	// instead of only the chunks without one. A new endpoint under the same
+	// model name answers different vectors, so its rows must be made
+	// again; the rows it replaces are the same model's, not another's.
+	Force bool
 }
 
 // DefaultModelName is the name of the vectors of the Studio's GGUF model

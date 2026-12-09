@@ -324,15 +324,19 @@ func TestClearStudioVectors(t *testing.T) {
 
 // EndpointHash keeps every character of the text, where ChunkHash keeps
 // only the first embedCap: two passages that differ past that cut must not
-// share a cached vector.
+// share a cached vector. The endpoint is part of the key: the same model
+// name at another endpoint answers different vectors.
 func TestEndpointHashKeepsTheWholeChunk(t *testing.T) {
 	a := strings.Repeat("a", embedCap) + " first"
 	b := strings.Repeat("a", embedCap) + " second"
-	if EndpointHash("m", a) == EndpointHash("m", b) {
+	if EndpointHash("https://one.example/v1", "m", a) == EndpointHash("https://one.example/v1", "m", b) {
 		t.Fatal("two passages past the offline cut share a hash")
 	}
-	if EndpointHash("m", a) == EndpointHash("other", a) {
+	if EndpointHash("https://one.example/v1", "m", a) == EndpointHash("https://one.example/v1", "other", a) {
 		t.Fatal("two models share a hash for one text")
+	}
+	if EndpointHash("https://one.example/v1", "m", a) == EndpointHash("https://two.example/v1", "m", a) {
+		t.Fatal("two endpoints share a hash for one model and text")
 	}
 }
 

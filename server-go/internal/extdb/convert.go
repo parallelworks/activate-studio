@@ -285,18 +285,21 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
 	}
 	base := endpointBase(o.Endpoint)
-	// A model the library no longer uses, or the same one at another
-	// endpoint, leaves vectors no query of the current model matches. They
-	// go only after the new model's vectors are in: a switch whose endpoint
-	// call fails keeps the old vectors, and the search with them.
+	// A model the library no longer uses leaves vectors no query of the
+	// current model matches. They go only after the new model's vectors
+	// are in: a switch whose endpoint call fails keeps the old vectors,
+	// and the search with them. The same model at another endpoint keeps
+	// its rows too: they are re-embedded in place below, since the new
+	// endpoint answers different vectors.
 	prev := rec.EmbedModel
-	stale := prev != "" && (prev != o.EmbedModel || rec.EmbedEndpoint != base)
+	stale := prev != "" && prev != o.EmbedModel
+	sameName := o.EmbedModel != "" && prev == o.EmbedModel && rec.EmbedEndpoint != base
 	ex, err := ExportTree(ctx, tree, artifact, ExportOptions{Fsid: fsid, Route: o.Route, Vectors: moveVecs})
 	if err != nil {
 		return fail(err)
 	}
 	if moveVecs && endpointing {
-		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars}
+		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars, Force: sameName}
 		st, err := e.EmbedArtifact(ctx, artifact)
 		if err != nil {
 			return fail(fmt.Errorf("the embedding endpoint %s (%s): %w", o.Endpoint.BaseURL, o.EmbedModel, err))

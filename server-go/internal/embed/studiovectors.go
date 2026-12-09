@@ -32,12 +32,14 @@ const studioVectorsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (
 	PRIMARY KEY (cid, model))`
 
 // EndpointHash is the cache key of a passage embedded whole with an
-// endpoint model: the model and every character of the text. ChunkHash
-// keeps the first embedCap characters, which is what the offline model
-// reads; an endpoint model is asked for the whole chunk, so its key must
-// tell two passages that differ only past that cut apart.
-func EndpointHash(model, text string) string {
-	h := sha1.Sum([]byte("endpoint\x00" + model + "\x00" + text))
+// endpoint model: the endpoint, the model and every character of the text.
+// The endpoint is part of it because the same model name at another
+// endpoint answers different vectors; ChunkHash keeps the first embedCap
+// characters, which is what the offline model reads, while an endpoint
+// model is asked for the whole chunk, so its key must tell two passages
+// that differ only past that cut apart.
+func EndpointHash(endpoint, model, text string) string {
+	h := sha1.Sum([]byte("endpoint\x00" + endpoint + "\x00" + model + "\x00" + text))
 	return hex.EncodeToString(h[:])
 }
 
@@ -139,7 +141,7 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		if text.String == "" {
 			continue
 		}
-		parts = append(parts, endpointPart{cid: cid, text: text.String, h: EndpointHash(o.EmbedModel, text.String)})
+		parts = append(parts, endpointPart{cid: cid, text: text.String, h: EndpointHash(o.Endpoint, o.EmbedModel, text.String)})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

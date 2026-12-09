@@ -564,14 +564,17 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	changed := rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase
 	// The old model's vectors go only after the new ones are in: a switch
-	// whose endpoint call fails keeps them, and the search with them.
+	// whose endpoint call fails keeps them, and the search with them. The
+	// same model at another endpoint keeps its rows: they are re-embedded
+	// in place, since the new endpoint answers different vectors.
 	prev := rec.EmbedModel
+	sameName := wantModel != "" && prev == wantModel && rec.EmbedEndpoint != wantBase
 	ex, err := extdb.ExportTree(b.ctx, l.Index, artifact, extdb.ExportOptions{Fsid: fsid, Route: routeOf, Stop: b.stopping.Load, Vectors: extVectors()})
 	if err != nil {
 		return err
 	}
 	if wantModel != "" {
-		e := extdb.Embedder{Endpoint: client, ModelName: model}
+		e := extdb.Embedder{Endpoint: client, ModelName: model, Force: sameName}
 		if _, err := e.EmbedArtifact(b.ctx, artifact); err != nil {
 			return fmt.Errorf("the embedding endpoint %s (%s): %w", client.BaseURL, model, err)
 		}
@@ -581,6 +584,13 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if ex.Put > 0 || wantModel != "" {
 		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
 			return err
+		}
+	}
+	// Before the shards are written, so the folders they are written from
+	// no longer hold the old model's rows.
+	if changed && prev != "" && prev != wantModel {
+		if _, err := extdb.DropModelVectors(b.ctx, artifact, spread, prev); err != nil {
+			return fmt.Errorf("removing the vectors of %s: %w", prev, err)
 		}
 	}
 	opts := b.shardOptions()
@@ -595,11 +605,6 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
 		return err
-	}
-	if changed && prev != "" {
-		if _, err := extdb.DropModelVectors(b.ctx, artifact, spread, prev); err != nil {
-			return fmt.Errorf("removing the vectors of %s: %w", prev, err)
-		}
 	}
 	b.markExt(l.ID, fsid, sh)
 	b.extKept(l.ID, ex)

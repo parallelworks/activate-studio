@@ -307,6 +307,69 @@ func TestConvertTreeEndpointModel(t *testing.T) {
 	}
 }
 
+// A model name that stays while the endpoint changes answers different
+// vectors: the library is embedded again in place, and the search with the
+// new endpoint's query vector finds the text.
+func TestSameModelAtAnotherEndpointReembeds(t *testing.T) {
+	bin := convertBin(t)
+	src, tree := studioTree(t, bin, map[string]string{
+		"heron.txt":   "the heron colony nests by the river",
+		"kestrel.txt": "kestrel survey of the moor",
+	}, nil, nil)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0, 1}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i, in := range req.Input {
+			v := []float64{0, 1}
+			if strings.Contains(strings.ToLower(in), "heron") {
+				v = []float64{1, 0}
+			}
+			data[i] = map[string]any{"index": i, "embedding": v}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer second.Close()
+	const model = "test/bge"
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	opts := ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true,
+		Endpoint: &embed.OpenAI{BaseURL: first.URL, Model: model, Client: first.Client()}, EmbedModel: model}
+	if _, err := ConvertTree(context.Background(), tree, opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Endpoint = &embed.OpenAI{BaseURL: second.URL, Model: model, Client: second.Client()}
+	rep, err := ConvertTree(context.Background(), tree, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Embedded == 0 || rep.Chunks == 0 {
+		t.Errorf("the same model at another endpoint embedded nothing: %+v", rep)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != second.URL {
+		t.Errorf("record after the endpoint change %+v, want %s at %s", rec, model, second.URL)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: model, Hex: strings.ToUpper(hex.EncodeToString(vec2(1, 0)))}}
+	got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector")
+	if len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("the new endpoint's vectors: %v", got)
+	}
+}
+
 // A switch to a model whose endpoint fails keeps the old model's vectors:
 // the record still names them, and a search with the old model's query
 // vector still finds the passage.

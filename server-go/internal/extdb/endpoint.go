@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // embedEndpoint fills an artifact's studio_vectors from an OpenAI-compatible
@@ -26,13 +27,22 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	defer a.Close()
-	rows, err := a.db.QueryContext(ctx,
-		`SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content
+	// Force is a new endpoint under the same model name: its rows answer
+	// different vectors, so all chunks are asked again and replace them.
+	sel := `SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content
 		 FROM ext_bm25 b
 		 WHERE NOT EXISTS (SELECT 1 FROM studio_vectors v
 		   WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence
-		     AND v.vector_model_name = ? AND v.vector_mechanism = ?)`,
-		e.ModelName, Mechanism)
+		     AND v.vector_model_name = ? AND v.vector_mechanism = ?)`
+	if e.Force {
+		sel = `SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content
+		 FROM ext_bm25 b`
+	}
+	qargs := []any{e.ModelName, Mechanism}
+	if e.Force {
+		qargs = nil
+	}
+	rows, err := a.db.QueryContext(ctx, sel, qargs...)
 	if err != nil {
 		return st, fmt.Errorf("extdb: %w", err)
 	}
@@ -50,8 +60,10 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 		if t.content == "" {
 			continue
 		}
-		if len(t.content) > max {
-			t.content = t.content[:max]
+		// Characters, as the offline model reads them: a cut inside a
+		// multi-byte rune would send broken text.
+		if utf8.RuneCountInString(t.content) > max {
+			t.content = string([]rune(t.content)[:max])
 		}
 		work = append(work, t)
 	}
