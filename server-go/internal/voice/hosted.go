@@ -37,7 +37,7 @@ const startGrace = 3 * time.Minute
 type launcher interface {
 	Launch(req *http.Request, entry string, inputs any, trust bool) (workflows.Launched, error)
 	CallAs(req *http.Request, args ...string) (string, error)
-	RunInput(ctx context.Context, slug string, path ...string) string
+	RunInput(req *http.Request, slug string, path ...string) string
 	RunState(slug string) string
 }
 
@@ -228,10 +228,11 @@ func (h *hosted) resource(ctx context.Context) string {
 	where := h.where
 	h.mu.Unlock()
 	l := h.launcher()
-	if where != "" || h.run == "" || l == nil {
+	a, _ := ctx.Value(askedKey{}).(asked)
+	if where != "" || h.run == "" || l == nil || a.req == nil {
 		return where
 	}
-	where = l.RunInput(ctx, h.run, "resource_and_execution", "resource")
+	where = l.RunInput(a.req, h.run, "resource_and_execution", "resource")
 	if !pwURI.MatchString(where) {
 		return ""
 	}

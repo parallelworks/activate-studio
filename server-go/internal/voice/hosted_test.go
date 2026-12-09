@@ -42,7 +42,7 @@ func (f *fakeLauncher) CallAs(_ *http.Request, args ...string) (string, error) {
 	}
 	return "", nil
 }
-func (f *fakeLauncher) RunInput(_ context.Context, slug string, _ ...string) string {
+func (f *fakeLauncher) RunInput(_ *http.Request, slug string, _ ...string) string {
 	if slug == "studio-1" {
 		return "pw://ann/gpu"
 	}

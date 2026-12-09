@@ -1,7 +1,6 @@
 package workflows
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -60,10 +59,14 @@ func (r *Routes) CallAs(req *http.Request, args ...string) (string, error) {
 	return r.Call(req.Context(), args, v.key, 60*time.Second)
 }
 
-// RunInput is one of the values run slug was started with, or "", asked
-// with the deployment's own credential.
-func (r *Routes) RunInput(ctx context.Context, slug string, path ...string) string {
-	doc, err := r.cliJSON(ctx, []string{"workflows", "runs", "view", slug, "-o", "json"}, r.p.GatewayKey(), 30*time.Second)
+// RunInput is one of the values run slug was started with, as the person
+// req is from sees it, or "".
+func (r *Routes) RunInput(req *http.Request, slug string, path ...string) string {
+	v, err := r.viewer(req)
+	if err != nil {
+		return ""
+	}
+	doc, err := r.cliJSON(req.Context(), []string{"workflows", "runs", "view", slug, "-o", "json"}, v.key, 30*time.Second)
 	if err != nil {
 		return ""
 	}

@@ -152,7 +152,7 @@ func (m *Module) localState(w http.ResponseWriter, r *http.Request) {
 		apierr.JSON(w, 200, speakrail.State{State: speakrail.NotSet, Elsewhere: notHere})
 		return
 	}
-	apierr.JSON(w, 200, m.local.State(r.Context(), r.URL.Query().Get("check") == "1"))
+	apierr.JSON(w, 200, m.local.State(withAsked(r.Context(), asked{req: r}), r.URL.Query().Get("check") == "1"))
 }
 
 // localAction is POST /api/voice/local/{action}: setup (with the setup to
@@ -203,7 +203,7 @@ func (m *Module) localAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var ask *needsTrust
 	if errors.As(err, &ask) {
-		st := m.local.State(r.Context(), false)
+		st := m.local.State(ctx, false)
 		st.Trust = ask.message
 		apierr.JSON(w, 200, st)
 		return
@@ -212,5 +212,5 @@ func (m *Module) localAction(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, m.log, err)
 		return
 	}
-	apierr.JSON(w, 200, m.local.State(r.Context(), false))
+	apierr.JSON(w, 200, m.local.State(ctx, false))
 }
