@@ -763,13 +763,22 @@ if (Wait-Ready $h1) {
   # The embedder loaded ONNX Runtime, and with it the runtime DLLs; the ones
   # it loaded are the app's own, beside the server, not the system's, so the
   # app works on a computer without the redistributable.
-  $srvNow = @(ServerProcesses)
+  # Sampled: the module is loaded with the first embedding, and the server
+  # may have restarted just before; ask the one the window started.
   $loaded = ''
-  if ($srvNow.Count -ge 1) {
-    try { $loaded = @((Get-Process -Id $srvNow[0].ProcessId).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' } | Select-Object -First 1).FileName } catch { $loaded = '' }
+  $found = Wait-Until 30 {
+    $srvNow = @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $shellPid }) + @(ServerProcesses)
+    foreach ($sp in $srvNow) {
+      try {
+        $m = @((Get-Process -Id $sp.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'msvcp140.dll' }) | Select-Object -First 1
+        if ($m -and $m.FileName) { $script:loaded = $m.FileName; return $true }
+      } catch { }
+    }
+    $false
   }
+  $loaded = $script:loaded
   Check "the server loaded the Visual C++ runtime the app ships ($loaded)" {
-    $loaded -and $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
+    $found -and $loaded -and $loaded.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
   }
   if (Test-Path -LiteralPath (Join-Path $Dest 'ocr\bin\tesseract.exe')) {
     $ex = Ask $h1 "fetch('/api/index/extractors').then(r=>r.json()).then(d=>JSON.stringify((d.extractors||[]).filter(e=>e.name==='tesseract')))"
@@ -1112,6 +1121,9 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       if (Wait-Gone) { Ok 'nothing of the Studio''s is left running after the update' } else { Bad 'left running after the update:'; Show-Remaining }
     } else {
       Indent (Get-Content -LiteralPath (Join-Path $Data 'logs\studio.log') -Tail 15 -ErrorAction SilentlyContinue)
+      Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.log') -Tail 20 -ErrorAction SilentlyContinue)
+      Indent (@(Get-ChildItem -LiteralPath (Split-Path $Dest) -Force | ForEach-Object { "beside it: $($_.Name)" }))
+      Indent (@(Get-ChildItem -LiteralPath (Join-Path $Data 'updates') -Force -ErrorAction SilentlyContinue | ForEach-Object { "updates: $($_.Name)" }))
       Indent (Get-Content -LiteralPath (Join-Path $Out 'update-feed-err.log') -Tail 10 -ErrorAction SilentlyContinue)
     }
   } else {

@@ -48,6 +48,7 @@ func (u *Updater) swapWindows(p *prepared) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("the update could not be finished after the app closes: %w", err)
 	}
+	u.log(fmt.Sprintf("update: the helper that swaps the app once it quits is running (pid %d)", cmd.Process.Pid))
 	go func() { _ = cmd.Wait() }()
 	return nil
 }
@@ -73,11 +74,18 @@ $exe = %s
 $updates = %s
 $shellPid = %d
 
+# What this helper did, for the log a person can read if the update did not
+# open: it runs with no window and no console.
+$log = Join-Path $updates 'swap.log'
+function Say($m) { Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $m) -ErrorAction SilentlyContinue }
+Say "start: $app, waiting for the window ($shellPid)"
+
 # The window, which is this server's parent; it quits once the server exits.
 for ($i = 0; $i -lt 600; $i++) {
   if (-not (Get-Process -Id $shellPid -ErrorAction SilentlyContinue)) { break }
   Start-Sleep -Milliseconds 200
 }
+Say "the window ($shellPid) has ended"
 
 # Windows can take a moment after a process ends to let go of its program.
 $swapped = $false
@@ -86,8 +94,10 @@ for ($i = 0; $i -lt 600; $i++) {
     if (Test-Path -LiteralPath $prev) { Remove-Item -LiteralPath $prev -Recurse -Force -ErrorAction Stop }
     Rename-Item -LiteralPath $app -NewName (Split-Path -Leaf $prev) -ErrorAction Stop
     $swapped = $true
+    Say "moved $app aside to $prev"
     break
   } catch {
+    if ($i -eq 0 -or $i -eq 60 -or $i -eq 300) { Say "try $($i + 1): $($_.Exception.Message)" }
     Start-Sleep -Milliseconds 500
   }
 }
@@ -102,12 +112,15 @@ function Undo {
 if (-not $swapped) {
   # Nothing changed: the app still runs from its folder, and the update is
   # tried again next time.
+  Say "the app could not be moved aside; the update is not installed"
   Undo
   exit 1
 }
 try {
   Rename-Item -LiteralPath $new -NewName (Split-Path -Leaf $app) -ErrorAction Stop
+  Say "moved $new to $app"
 } catch {
+  Say "the new copy could not be moved in: $($_.Exception.Message)"
   Rename-Item -LiteralPath $prev -NewName (Split-Path -Leaf $app) -ErrorAction SilentlyContinue
   Undo
   exit 1
@@ -122,7 +135,12 @@ Get-ChildItem env: | Where-Object { $_.Name -like 'STUDIO_SHELL_TEST*' } |
 Remove-Item -LiteralPath (Join-Path $updates 'swap.json') -Force -ErrorAction SilentlyContinue
 # The copy just moved aside stays until the new server has run a minute and
 # removes it (retire.go), as on the other platforms.
-Start-Process -FilePath $exe -WorkingDirectory $app
+try {
+  Start-Process -FilePath $exe -WorkingDirectory $app -ErrorAction Stop
+  Say "opened $exe"
+} catch {
+  Say "the new app could not be opened: $($_.Exception.Message)"
+}
 Remove-Item -LiteralPath (Join-Path $updates 'swap.ps1') -Force -ErrorAction SilentlyContinue
 `, psQuote(p.App), psQuote(p.New), psQuote(p.Prev), psQuote(p.Exe), psQuote(p.Updates), p.ShellPID)
 }
