@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -208,6 +209,36 @@ var offlineWindow = Window{Cap: embedCap, Step: embedCap - chunkOverlap}
 // OfflineWindow is the offline model's window: what the Studio's own
 // MiniLM reads, and the narrowest window any model is assumed to have.
 func OfflineWindow() Window { return offlineWindow }
+
+// PassageChars is the characters a stored passage holds: a full passage's
+// length, its last may be shorter.
+func PassageChars() int { return chunkChars }
+
+// LegacyWindow is the cut passages had before their hash carried the
+// window: passages stepping by their length less the overlap, the same
+// 120 characters neighbours share. A hash without a cut version is one of
+// those.
+func LegacyWindow() Window { return Window{Cap: embedCap, Step: chunkChars - chunkOverlap} }
+
+// CutFromHash is the window a stored passage was cut with, from the cut
+// version its gchunks hash starts with (cutVersion). ok is false for a
+// hash written before the cut version, which LegacyWindow names.
+func CutFromHash(h string) (Window, bool) {
+	c := strings.IndexByte(h, ':')
+	if c < 0 || h[0] != 'w' {
+		return Window{}, false
+	}
+	dot := strings.IndexByte(h[:c], '.')
+	if dot < 0 {
+		return Window{}, false
+	}
+	cap, err1 := strconv.Atoi(h[1:dot])
+	step, err2 := strconv.Atoi(h[dot+1 : c])
+	if err1 != nil || err2 != nil || cap <= 0 || step <= 0 || step > cap {
+		return Window{}, false
+	}
+	return Window{Cap: cap, Step: step}, true
+}
 
 // WindowForTokens is the offline model's window at maxTokens, its cut:
 // embedCap characters at the default MaxTokens, proportionally fewer at a

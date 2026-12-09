@@ -110,7 +110,7 @@ const vecDb = (dir, rows, { model, entries } = {}) => {
   const rowid = c.prepare('INSERT INTO gvec_rowids (rowid, chunk_id, chunk_offset) VALUES (?, 1, ?)')
   rows.forEach((r, i) => {
     const cid = i + 1
-    chunk.run(cid, '1', r.fname, r.seq, r.text, `h${cid}`)
+    chunk.run(cid, '1', r.fname, r.seq, r.text, r.h ?? `w800.680:h${cid}`)
     rowid.run(cid, i)
     r.v.forEach((x, k) => blob.writeFloatLE(x, (i * D + k) * 4))
     if (r.valid !== false) valid[i >> 3] |= 1 << (i & 7)
@@ -214,11 +214,12 @@ test('a library of a few files maps too: fewer files than the dimensions cluster
   assert.equal(overview.points.length, 5)
 })
 
-// embed.py's chunk(): windows of 1000 characters every 880, kept when
-// mostly letters and spaces, so a window's ends fall inside words.
+// embed.py's chunk(): windows of 1000 characters every 680, the model's
+// window (800 characters less the 120 overlap), kept when mostly letters
+// and spaces, so a window's ends fall inside words.
 const embedChunks = (text, cap) => {
   const out = []
-  for (let i = 0; i < text.length && out.length < cap; i += 1000 - 120) {
+  for (let i = 0; i < text.length && out.length < cap; i += 680) {
     const c = text.slice(i, i + 1000)
     if ([...c].filter(ch => /[A-Za-z\s]/.test(ch)).length / Math.max(c.length, 1) > 0.6) out.push(c)
   }
@@ -331,7 +332,7 @@ for n in range(400):
         words[len(words) // 2:len(words) // 2] = ['4096 0x1f 77 3.14 === 12 34'] * 30
     parts = embed.chunk(' '.join(words), 12)
     cut |= {w for w in ' '.join(parts).split() if w.isalpha() and w not in vocab}
-    bad |= {w for w in sm.whole_words(parts).split() if w.isalpha() and w not in vocab}
+    bad |= {w for w in sm.whole_words(parts, 680).split() if w.isalpha() and w not in vocab}
 print(json.dumps([sorted(bad), len(cut)]))`)
     assert.deepEqual(left[0], [], `fragments: ${left[0]}`)
     assert.ok(left[1] > 20, 'the passages as cut do split words')

@@ -89,6 +89,13 @@ every character of the text is embedded. Stepping by the passage length
 instead would leave the last 120 characters of each window unread by any
 passage, an 80-character gap in every 880.
 
+The pass cuts the passages it stores with that window, in the Go server and
+in the remote build's `indexer/embed.py` alike, and each stored passage's
+hash starts with the cut (`w800.680:`). A reader that joins a file's
+passages back — the semantic map's word join — takes the step from there, so
+a passage cut at another window, or a hash from before the cut version (the
+old 880 step), is joined by its own cut.
+
 An endpoint model is read through the offline model's window, 800
 characters, the named default (`embed.DefaultEndpointChars`), or the
 window the deployment sets with `--embed-chars` (the `EmbedChars` and
