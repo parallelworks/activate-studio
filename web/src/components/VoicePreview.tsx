@@ -1,12 +1,22 @@
 import { useEffect, useState } from 'react'
 import { Button, ExternalLink, Field, Input, StatusLabel, Switch } from '@parallelworks/ui'
 import { OWN_REQUEST } from '../ownRequest'
+import { ConnectActivate } from './ConnectActivate'
+import { ServiceToken, takesToken } from './ServiceToken'
 
 /** Speakrail, the voice service the preview talks with. */
 export const SPEAKRAIL_URL = 'https://github.com/speakrail/speakrail'
 
 /** What GET /api/voice/status says (server-go/internal/voice). */
-export interface VoiceStatus { service: string; answers: boolean; detail?: string }
+export interface VoiceStatus {
+  service?: string
+  answers: boolean
+  /** What the Studio signed in with, or what is missing, in a sentence. */
+  detail?: string
+  /** Connecting ACTIVATE would help, on this platform. */
+  needs?: 'activate'
+  platform?: string
+}
 
 /**
  * Feature previews, voice mode: the switch and the voice service's address
@@ -65,18 +75,20 @@ export function VoicePreview({ checked, service, saved, signIn, onChange, onServ
       )}
       {checked && (
         <>
-          <Field label="Voice service address" description="As this Studio's server reaches it. Empty means http://127.0.0.1:8770.">
+          <Field label="Voice service address" description="As this Studio's server reaches it. Empty means http://127.0.0.1:8770. For a service on another computer, the https address of its ACTIVATE endpoint, which this Studio opens with your ACTIVATE sign-in.">
             <Input value={service} placeholder="http://127.0.0.1:8770" onChange={e => onService(e.target.value)} aria-label="Voice service address" />
           </Field>
           {saved && (
             <div className="voice-preview-check">
               <Button variant="secondary" size="sm" disabled={checking} onClick={() => void check()}>Check</Button>
               {status && (status.answers
-                ? <StatusLabel variant="success">The voice service answers</StatusLabel>
+                ? <StatusLabel variant="success">{status.detail ?? 'The voice service answers.'}</StatusLabel>
                 : <StatusLabel variant="error">{status.detail ?? 'The voice service does not answer.'}</StatusLabel>)}
               {error && <StatusLabel variant="error">{error}</StatusLabel>}
             </div>
           )}
+          {saved && status?.needs === 'activate' && <ConnectActivate host={status.platform} onConnected={() => void check()} />}
+          {takesToken(service) && <ServiceToken address={service} onChanged={() => { if (saved) void check() }} />}
         </>
       )}
     </div>

@@ -221,6 +221,16 @@ describe('VoiceSession', () => {
     expect(s.view.turns.at(-1)).toMatchObject({ who: 'note', text: 'tts: slow' })
   })
 
+  it('says what is missing when the service is behind an ACTIVATE sign-in', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answers: false, detail: 'Connect ACTIVATE to use it.', needs: 'activate', platform: 'platform.example' })))
+    const { s, sockets } = setup()
+    await s.start()
+    sockets[0].onclose?.()
+    await vi.waitFor(() => expect(s.view.phase).toBe('failed'))
+    expect(s.view.message).toBe('Connect ACTIVATE to use it.')
+    expect(s.view.needsActivate).toEqual({ host: 'platform.example' })
+  })
+
   it('explains a refused microphone', async () => {
     const { s } = setup(undefined, async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }) })
     await s.start()

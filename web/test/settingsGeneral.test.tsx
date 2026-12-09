@@ -47,6 +47,10 @@ interface Server {
   ursa?: string
   /** /api/harness/ursa/check's answer. */
   ursaCheck?: Record<string, unknown>
+  /** The header stored for a service's address. */
+  token?: string
+  /** How far the pw CLI's sign-in is. */
+  login?: string
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -74,6 +78,15 @@ function stub(over: Partial<Server> = {}): Server {
     ] })
     if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
     if (url === '/api/harness/ursa/check') { s.posts.push({ url, body }); return reply(s.ursaCheck ?? { ok: true, detail: '/opt/ursa-dashboard' }) }
+    if (url.startsWith('/api/service-credential')) {
+      if (method === 'PUT') { s.puts.push(body); s.token = body.value ? 'X-Key' : '' }
+      return reply({ stored: !!s.token, header: s.token ?? '' })
+    }
+    if (url === '/api/access') return reply({ single: true })
+    if (url === '/api/access/cli/login') {
+      if (method === 'POST') s.posts.push({ url, body })
+      return reply({ login: { host: 'platform.example', state: s.login ?? 'waiting', url: 'https://platform.example/device', code: 'AB-CD', context: null, message: null } })
+    }
     if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
     if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '', ursaPreview: s.ursa !== undefined, ursaDashboard: s.ursa ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
@@ -310,11 +323,49 @@ describe('Settings, General tabs', () => {
 
     s.voice = 'http://127.0.0.1:8770'
     render(<SettingsView />)
-    expect(await screen.findByText('The voice service answers')).toBeInTheDocument()
+    expect(await screen.findByText('The voice service answers.')).toBeInTheDocument()
+    // Nothing is stored for a service on this computer.
+    expect(screen.queryByTestId('service-token')).toBeNull()
     cleanup()
     s.voiceStatus = { service: s.voice, answers: false, detail: 'Nothing answers at 127.0.0.1:8770. Start the voice service, or check the address.' }
     render(<SettingsView />)
     expect(await screen.findByText(/Nothing answers at 127.0.0.1:8770/)).toBeInTheDocument()
+    expect(screen.queryByTestId('connect-activate')).toBeNull()
+  })
+
+  it('Feature previews, voice at an ACTIVATE endpoint: without a sign-in, it is made in place and the service checked again', async () => {
+    const s = stub()
+    s.voice = 'https://voice.sessions.example'
+    s.voiceStatus = { service: s.voice, answers: false, detail: 'voice.sessions.example is an ACTIVATE endpoint. Connect ACTIVATE to use it.', needs: 'activate', platform: 'platform.example' }
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const connect = await screen.findByTestId('connect-activate')
+    expect(within(connect).getByRole('link', { name: 'Settings, Accounts' })).toHaveAttribute('href', '#view=settings:accounts?open=activate')
+    fireEvent.click(await within(connect).findByRole('button', { name: 'Connect ACTIVATE' }))
+    await waitFor(() => expect(s.posts.at(-1)).toEqual({ url: '/api/access/cli/login', body: { host: 'platform.example' } }))
+    expect(await within(connect).findByText('AB-CD')).toBeInTheDocument()
+    s.voiceStatus = { service: s.voice, answers: true, detail: 'The voice service answers, and takes your ACTIVATE sign-in.' }
+    s.login = 'done'
+    expect(await screen.findByText('The voice service answers, and takes your ACTIVATE sign-in.', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.queryByTestId('connect-activate')).toBeNull()
+  })
+
+  it('Feature previews, voice at another https address: an access token is stored and forgotten, and never shown', async () => {
+    const s = stub()
+    s.voice = 'https://voice.example/live'
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('service-token')
+    const field = within(box).getByLabelText('Access token')
+    expect(field).toHaveAttribute('type', 'password')
+    fireEvent.change(field, { target: { value: 'x-key: s3cret' } })
+    fireEvent.click(within(box).getByRole('button', { name: 'Store' }))
+    await waitFor(() => expect(s.puts.at(-1)).toEqual({ url: 'https://voice.example', value: 'x-key: s3cret' }))
+    await waitFor(() => expect(field).toHaveAttribute('placeholder', 'Stored (X-Key)'))
+    expect(field).toHaveValue('')
+    fireEvent.click(within(box).getByRole('button', { name: 'Forget' }))
+    await waitFor(() => expect(s.puts.at(-1)).toEqual({ url: 'https://voice.example', value: '' }))
+    await waitFor(() => expect(field).toHaveAttribute('placeholder', 'None'))
   })
 
   it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {

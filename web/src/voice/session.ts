@@ -35,6 +35,8 @@ export interface VoiceView {
   muted: boolean
   /** Why the conversation is loading, or why it failed. */
   message?: string
+  /** It failed for want of the person's ACTIVATE sign-in, on this platform. */
+  needsActivate?: { host?: string }
 }
 
 /** One request for the chat: the person's own words as heard, and the
@@ -287,8 +289,9 @@ export class VoiceSession {
     let why = 'The voice service could not be reached.'
     try {
       const r = await fetch('/api/voice/status', { headers: OWN_REQUEST })
-      const b = await r.json() as { answers?: boolean; detail?: string; error?: string }
+      const b = await r.json() as { answers?: boolean; detail?: string; needs?: string; platform?: string }
       if (b.answers === false && b.detail) why = b.detail
+      if (b.needs === 'activate') this.set({ needsActivate: { host: b.platform } })
     } catch { /* keep the plain reason */ }
     this.fail(why)
   }
