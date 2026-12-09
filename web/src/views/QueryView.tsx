@@ -493,7 +493,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* The rows as returned, sizes in bytes, for a spreadsheet or a script. */}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => toTsv(result.columns, result.rows)}
                   title="Copy the rows as tab-separated text, which a spreadsheet pastes into columns" />
-                {/* One export: every row where this person may, else the rows shown, as CSV. */}
+                {/* One export: every row where this person may, as TSV on the Studio's computer, else the rows shown as CSV. */}
                 <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)} title={exportWhy}>
                   Export
                 </Button>

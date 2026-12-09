@@ -469,9 +469,10 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if left := ExportFiles(filepath.Join(exports, "raw.tsv"), true); len(left) != 0 {
 		t.Fatalf("SQL of your own left files a thread: %q", left)
 	}
-	// A name a thread's file would have taken is a file name as any other.
-	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","format":"tsv"}`), single, "kb"); err != nil {
-		t.Fatalf("a file named raw.tsv.1: %v", err)
+	// A name a thread's file would take is refused, as before: it would be
+	// read as a piece of an export of SQL of your own.
+	if _, err := e.Export(ctx, []byte(`{`+all+`,"name":"raw.tsv.1","format":"tsv"}`), single, "kb"); status(err) != 400 {
+		t.Fatalf("a name a thread's file would take: %v", err)
 	}
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT name FROM vrpentries","name":"all.tsv","format":"tsv"}`), single, "kb"); status(err) != 409 {
 		t.Fatalf("SQL of your own where a file is, without overwrite: %v", err)
@@ -532,7 +533,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	for _, x := range ents {
 		names = append(names, x.Name())
 	}
-	if !reflect.DeepEqual(names, []string{".studio-staging", "all.db", "all.tsv", "dirs.db", "folder.tsv", "linked.tsv", "raw.tsv", "raw.tsv.1"}) {
+	if !reflect.DeepEqual(names, []string{".studio-staging", "all.db", "all.tsv", "dirs.db", "folder.tsv", "linked.tsv", "raw.tsv"}) {
 		t.Fatalf("the export folder holds %q", names)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exports), "escape.tsv")); err == nil {
