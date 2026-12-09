@@ -87,22 +87,34 @@ func TestNodeSkipListsMatch(t *testing.T) {
 }
 
 // Both places the Node server writes a skip-dirs.txt (the main folder's
-// index and a library's) must take the list from skipfile.ts: a second
-// literal list there is how the library build kept the old 13 names and
-// scanned .ssh and .aws into a home-folder library.
+// index and a library's) and both places it scans with one must take the
+// list from skipfile.ts: a literal list there is how the library build kept
+// the old 13 names and scanned .ssh and .aws into a home-folder library.
 func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
-	for _, name := range []string{"indexing.ts", "libraryBuild.ts"} {
-		path := filepath.Join("..", "..", "..", "server", "src", name)
+	const writes = `writeFileSync\([^,]+,\s*DEFAULT_SKIP\.join`
+	for _, c := range []struct {
+		name string
+		need []string
+	}{
+		{"indexing.ts", []string{writes, `return DEFAULT_SKIP`}},
+		{"libraryBuild.ts", []string{writes, `scanLatestDetail\(root, EXCLUDE_DIRS, DEFAULT_SKIP\)`}},
+	} {
+		path := filepath.Join("..", "..", "..", "server", "src", c.name)
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
 		src := string(b)
-		if !strings.Contains(src, "from './skipfile.js'") || !strings.Contains(src, "DEFAULT_SKIP") {
-			t.Errorf("server/src/%s does not write the skip list from skipfile.ts", name)
+		if !strings.Contains(src, "from './skipfile.js'") {
+			t.Errorf("server/src/%s does not import from skipfile.ts", c.name)
+		}
+		for _, want := range c.need {
+			if !regexp.MustCompile(want).MatchString(src) {
+				t.Errorf("server/src/%s does not match %s; the skip file and scan must use DEFAULT_SKIP", c.name, want)
+			}
 		}
 		if strings.Contains(src, "SKIP_ALSO") {
-			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", name)
+			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", c.name)
 		}
 	}
 }
