@@ -57,12 +57,17 @@ func TestWriteCSVQuotesFieldsAndJoinsPieces(t *testing.T) {
 func TestCSVHeaderNamesStarColumns(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "r.csv.0")
-	os.WriteFile(src, []byte("a\t1\nb\t2\n"), 0o644)
-	width, anyRows := firstRowWidth([]string{src})
-	if width != 2 || !anyRows {
+	// A narrow first row: the header must still name every cell of the
+	// widest row, as the page does.
+	os.WriteFile(src, []byte("a\nb\t2\t3\n"), 0o644)
+	width, anyRows := widestRow([]string{src})
+	if width != 3 || !anyRows {
 		t.Fatalf("%d %v", width, anyRows)
 	}
 	cols := gufi.RawColumns("SELECT * FROM vrpentries", width, anyRows)
+	if !reflect.DeepEqual(cols, []string{"col1", "col2", "col3"}) {
+		t.Fatalf("%q", cols)
+	}
 	files, rows, err := writeCSV(dir, "r.csv", []string{src}, cols)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +79,7 @@ func TestCSVHeaderNamesStarColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(b), "col1,col2\r\na,1\r\nb,2\r\n"; got != want {
+	if got, want := string(b), "col1,col2,col3\r\na\r\nb,2,3\r\n"; got != want {
 		t.Fatalf("the CSV: %q", got)
 	}
 }
