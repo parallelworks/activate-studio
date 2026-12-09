@@ -156,7 +156,9 @@ func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
 	}
 }
 
-func TestEmbedEndpointDoesNotTruncateByDefault(t *testing.T) {
+// EmbedChars 0 is the documented 800, the same cut the Studio's own model
+// reads; every caller leaves it at 0.
+func TestEmbedEndpointCutsAtTheDocumentedDefault(t *testing.T) {
 	var saw int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -187,7 +189,7 @@ func TestEmbedEndpointDoesNotTruncateByDefault(t *testing.T) {
 	if _, err := e.EmbedArtifact(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
-	if saw != len(long) {
-		t.Errorf("the endpoint saw %d characters, want the whole %d", saw, len(long))
+	if saw != 800 {
+		t.Errorf("the endpoint saw %d characters, want the documented 800", saw)
 	}
 }

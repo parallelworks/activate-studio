@@ -15,6 +15,12 @@ import (
 // name, so the search walk finds them with that model's query vector.
 func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStats, error) {
 	var st EmbedStats
+	max := e.MaxChars
+	if max <= 0 {
+		// The same 800 characters the offline model reads: ConvertOptions
+		// documents 0 as 800, and every caller leaves it at 0.
+		max = 800
+	}
 	a, err := Create(artifact)
 	if err != nil {
 		return st, err
@@ -44,8 +50,8 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 		if t.content == "" {
 			continue
 		}
-		if e.MaxChars > 0 && len(t.content) > e.MaxChars {
-			t.content = t.content[:e.MaxChars]
+		if len(t.content) > max {
+			t.content = t.content[:max]
 		}
 		work = append(work, t)
 	}
@@ -56,7 +62,6 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 	if len(work) == 0 {
 		return st, nil
 	}
-	max := e.MaxChars
 	texts := make([]string, len(work))
 	for i := range work {
 		texts[i] = work[i].content

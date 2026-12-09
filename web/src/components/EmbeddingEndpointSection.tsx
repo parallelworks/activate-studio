@@ -77,6 +77,8 @@ export function EmbeddingEndpointSection() {
     try {
       const s = await api.clearEmbedEndpoint()
       setSummary(s)
+      setBaseUrl('')
+      setKey('')
       setOffered([])
       setAvailable(null)
       setNote('Removed. Libraries go back to the Studio\'s own model, and the vectors of the removed model are cleared.')

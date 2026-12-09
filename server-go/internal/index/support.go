@@ -281,19 +281,6 @@ func TesseractAvailable() bool {
 	return tessFound
 }
 
-// EmbedModelServed reports whether the deployment can embed with model: it
-// is one of the endpoint's models and an endpoint is configured. A library
-// set to a model the deployment no longer serves has no vectors for it, so
-// the depth record must not claim it: once it is served again the record
-// differs from the settings and the sync re-embeds.
-func EmbedModelServed(indexBase, model string) bool {
-	if model == "" {
-		return false
-	}
-	e := embedendpoint.Of(indexBase)
-	return e.Resolve().BaseURL != "" && e.Listed(model)
-}
-
 // DepthRecordOf is the record for settings an index was built with now. A
 // model the deployment does not serve is left out: the pass cannot write
 // its vectors, so the index is not at it.

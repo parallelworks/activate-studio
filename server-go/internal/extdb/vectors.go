@@ -31,7 +31,8 @@ type Embedder struct {
 	Model, ModelName string
 	Dims             int
 	// MaxChars is the most characters of a chunk that are embedded: past
-	// the model's context the rest is not seen anyway.
+	// the model's context the rest is not seen anyway. 0 is 800, the cut
+	// the Studio's own model reads.
 	MaxChars int
 	// Pooling is how token states become the vector, "mean" (the
 	// default, how all-MiniLM-L6-v2 is trained) or "cls". sqlite-lembed
@@ -42,7 +43,7 @@ type Embedder struct {
 	// Endpoint, when set, makes the vectors here with an OpenAI-compatible
 	// embeddings endpoint instead of sqlite-lembed from a GGUF file. The
 	// model's own dimensions are kept (up to StoredDims), the chunk is
-	// embedded whole unless MaxChars cuts it, and ModelName is the
+	// cut at MaxChars (0 is 800), and ModelName is the
 	// vector_model_name the endpoint's model goes by. Model and Pooling are
 	// then unused.
 	Endpoint *embed.OpenAI

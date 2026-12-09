@@ -239,13 +239,16 @@ func vec2(a, b float32) []byte {
 // file; a conversion after the model is removed drops them.
 func TestConvertTreeEndpointModel(t *testing.T) {
 	bin := convertBin(t)
+	code := strings.Repeat("x = 1\n", 334) // 2,004 characters
 	files := map[string]string{
 		"heron.txt":   "the heron colony nests by the river",
 		"kestrel.txt": "kestrel survey of the moor",
+		"code.py":     code,
 	}
 	src, tree := studioTree(t, bin, files, nil, nil)
 	// The endpoint's "meaning": passages about the heron one way, the rest
-	// the other.
+	// the other. longest is the longest input it was asked to embed.
+	var longest int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Input []string `json:"input"`
@@ -253,6 +256,9 @@ func TestConvertTreeEndpointModel(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&req)
 		data := make([]map[string]any, len(req.Input))
 		for i, in := range req.Input {
+			if len(in) > longest {
+				longest = len(in)
+			}
 			v := []float64{1, 0}
 			if strings.Contains(strings.ToLower(in), "heron") {
 				v = []float64{0, 1}
@@ -269,8 +275,15 @@ func TestConvertTreeEndpointModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (%+v)", err, rep)
 	}
-	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded != 2 || rep.Chunks != 2 {
+	// The export splits the 2,004-character file, so more chunks than
+	// files; every chunk gets a vector.
+	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded != rep.Chunks || rep.Embedded < 3 {
 		t.Fatalf("report %+v", rep)
+	}
+	// EmbedChars is 0 here, the documented 800: both chunks of the
+	// 2,000-character file are cut, and no input is longer.
+	if longest != 800 {
+		t.Errorf("longest input embedded %d characters, want the 800-character cut", longest)
 	}
 	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != srv.URL {
 		t.Errorf("record %+v", rec)
@@ -291,6 +304,51 @@ func TestConvertTreeEndpointModel(t *testing.T) {
 	}
 	if got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector"); len(got) != 0 {
 		t.Errorf("meaning after removal: %v", got)
+	}
+}
+
+// A switch to a model whose endpoint fails keeps the old model's vectors:
+// the record still names them, and a search with the old model's query
+// vector still finds the passage.
+func TestFailedSwitchKeepsOldVectors(t *testing.T) {
+	bin := convertBin(t)
+	src, tree := studioTree(t, bin, map[string]string{"heron.txt": "the heron colony nests by the river"}, nil, nil)
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0, 1}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer good.Close()
+	const first = "test/one"
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	opts := ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true,
+		Endpoint: &embed.OpenAI{BaseURL: good.URL, Model: first, Client: good.Client()}, EmbedModel: first}
+	if _, err := ConvertTree(context.Background(), tree, opts); err != nil {
+		t.Fatal(err)
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "overloaded", http.StatusServiceUnavailable)
+	}))
+	defer bad.Close()
+	opts.Endpoint = &embed.OpenAI{BaseURL: bad.URL, Model: "test/two", Client: bad.Client(), Retries: -1}
+	opts.EmbedModel = "test/two"
+	if _, err := ConvertTree(context.Background(), tree, opts); err == nil {
+		t.Fatal("a failed endpoint switch converted without an error")
+	}
+	rec := ReadRecord(lib)
+	if rec.EmbedModel != first || rec.EmbedEndpoint != good.URL {
+		t.Errorf("record after the failed switch %+v, want %s at %s", rec, first, good.URL)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: first, Hex: strings.ToUpper(hex.EncodeToString(vec2(0, 1)))}}
+	if got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector"); len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("the old model's vectors after the failed switch: %v", got)
 	}
 }
 

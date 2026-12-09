@@ -201,11 +201,7 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 		spread.Fsid = d.Bucket.Fsid
 	}
 	changed := rec.EmbedModel != model || rec.EmbedEndpoint != base
-	if changed && rec.EmbedModel != "" {
-		if _, err := extdb.DropModelVectors(ctx, artifact, spread, rec.EmbedModel); err != nil {
-			b.logLib(id, fmt.Sprintf("library %s: removing the vectors of %s: %s", id, rec.EmbedModel, err))
-		}
-	}
+	prev := rec.EmbedModel
 	since := time.Now().Unix()
 	made := true
 	if client != nil {
@@ -221,6 +217,14 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 		b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
 		made = false
 	}
+	// The old model's vectors go only after the new ones are in: a failed
+	// switch keeps them, and the record naming them, so the search still
+	// finds the text with the old model.
+	if made && changed && prev != "" {
+		if _, err := extdb.DropModelVectors(ctx, artifact, spread, prev); err != nil {
+			b.logLib(id, fmt.Sprintf("library %s: removing the vectors of %s: %s", id, prev, err))
+		}
+	}
 	// The vectors go into the spread tree with their files.
 	if spread.Fsid != "" {
 		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
@@ -228,9 +232,7 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 		}
 	}
 	if !made {
-		// No vectors of the model are there to name: the next write makes
-		// them afresh.
-		model, base = "", ""
+		return
 	}
 	if rec = b.extRecordOf(id); rec.EmbedModel != model || rec.EmbedEndpoint != base {
 		rec.EmbedModel, rec.EmbedEndpoint = model, base

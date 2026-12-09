@@ -286,14 +286,11 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	base := endpointBase(o.Endpoint)
 	// A model the library no longer uses, or the same one at another
-	// endpoint, leaves vectors no query of the current model matches: they
-	// go before the artifact is written again, so the shards are made
-	// without them.
-	if prev := rec.EmbedModel; prev != "" && (prev != o.EmbedModel || rec.EmbedEndpoint != base) {
-		if _, err := DropModelVectors(ctx, artifact, spread, prev); err != nil {
-			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
-		}
-	}
+	// endpoint, leaves vectors no query of the current model matches. They
+	// go only after the new model's vectors are in: a switch whose endpoint
+	// call fails keeps the old vectors, and the search with them.
+	prev := rec.EmbedModel
+	stale := prev != "" && (prev != o.EmbedModel || rec.EmbedEndpoint != base)
 	ex, err := ExportTree(ctx, tree, artifact, ExportOptions{Fsid: fsid, Route: o.Route, Vectors: moveVecs})
 	if err != nil {
 		return fail(err)
@@ -311,6 +308,11 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if ex.Put > 0 || (moveVecs && endpointing) {
 		if _, err := LoadSpreadSince(spread, artifact, ex.Since); err != nil {
 			return fail(err)
+		}
+	}
+	if stale {
+		if _, err := DropModelVectors(ctx, artifact, spread, prev); err != nil {
+			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
 		}
 	}
 	// Shards are written only in the folders that still hold the Studio's

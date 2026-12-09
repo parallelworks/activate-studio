@@ -563,11 +563,9 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		wantModel, wantBase = model, base
 	}
 	changed := rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase
-	if changed && rec.EmbedModel != "" {
-		if _, err := extdb.DropModelVectors(b.ctx, artifact, spread, rec.EmbedModel); err != nil {
-			return fmt.Errorf("removing the vectors of %s: %w", rec.EmbedModel, err)
-		}
-	}
+	// The old model's vectors go only after the new ones are in: a switch
+	// whose endpoint call fails keeps them, and the search with them.
+	prev := rec.EmbedModel
 	ex, err := extdb.ExportTree(b.ctx, l.Index, artifact, extdb.ExportOptions{Fsid: fsid, Route: routeOf, Stop: b.stopping.Load, Vectors: extVectors()})
 	if err != nil {
 		return err
@@ -597,6 +595,11 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
 		return err
+	}
+	if changed && prev != "" {
+		if _, err := extdb.DropModelVectors(b.ctx, artifact, spread, prev); err != nil {
+			return fmt.Errorf("removing the vectors of %s: %w", prev, err)
+		}
 	}
 	b.markExt(l.ID, fsid, sh)
 	b.extKept(l.ID, ex)
