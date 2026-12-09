@@ -1,3 +1,5 @@
+//go:build unix
+
 package index
 
 import (
@@ -9,7 +11,30 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/fsctime"
 )
+
+// laterOnDisk waits until the filesystem stamps a write later than file's
+// times: its clock can tick coarser than two writes in a row, and a change
+// in the same tick would leave the ctime where it was.
+func laterOnDisk(t *testing.T, file string) {
+	t.Helper()
+	st, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := max(st.ModTime().UnixNano(), fsctime.Nanos(st))
+	probe := filepath.Join(t.TempDir(), "probe")
+	for {
+		if err := os.WriteFile(probe, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := os.Stat(probe); err == nil && fsctime.Nanos(p) > was {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
 
 // A document copied over with the same size and the old mtime kept (cp -p,
 // scp -p, touch -r) is read again, so search finds its new text and not its
@@ -28,9 +53,6 @@ func TestASameSizeCopyRefreshesSearch(t *testing.T) {
 	if err := os.WriteFile(src, mail("first draft"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The entry is stamped with the source's ctime: let the clock move
-	// past the write before the copy replaces it.
-	time.Sleep(10 * time.Millisecond)
 	x, err := extract.New(extract.Options{Tools: &extract.Tools{}, Jobs: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +90,9 @@ func TestASameSizeCopyRefreshesSearch(t *testing.T) {
 	if !found("first") || found("final") {
 		t.Fatalf("search before the copy: first %v, final %v", found("first"), found("final"))
 	}
+	// The copy's ctime is what tells it from the entry: let the
+	// filesystem stamp a write later than the entry's before it.
+	laterOnDisk(t, extract.CacheFile(cache, filepath.Join(rel, "plan.eml")))
 	st, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)

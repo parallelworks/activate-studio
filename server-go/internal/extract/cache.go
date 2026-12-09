@@ -166,6 +166,10 @@ func writeEntry(file, text, src string, st os.FileInfo) error {
 	return writeStamped(file, text, stamp)
 }
 
+// errSourceChanged is writeEntry's result for a source that changed while
+// it was read: a stamp would name a version that is not the one read, so
+// nothing is written, the old entry stands, and the next pass reads the
+// source again.
 var errSourceChanged = errors.New("the source changed while it was read")
 
 // writeStamped is writeEntry with the stamp already decided.
@@ -254,7 +258,7 @@ func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	sz, err1 := strconv.ParseInt(f[0], 10, 64)
 	mt, err2 := strconv.ParseInt(f[1], 10, 64)
 	ct, err3 := strconv.ParseInt(f[2], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || sz != st.Size() || f[3] == "-" {
+	if err1 != nil || err2 != nil || err3 != nil || sz != st.Size() {
 		return false, 0
 	}
 	if mt == st.ModTime().UnixNano() && ct == fsctime.Nanos(st) {

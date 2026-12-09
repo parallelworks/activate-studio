@@ -409,3 +409,60 @@ func TestASizeAndMtimeStampIsReplacedWhenTheSourceChanges(t *testing.T) {
 		t.Fatalf("entry: %q", got)
 	}
 }
+
+// A source that changes while it is read is not counted as failed: nothing
+// is written, the old entry and stamp stand, and the next pass reads the
+// new version.
+func TestASourceThatChangesWhileItIsReadIsLeftForTheNextPass(t *testing.T) {
+	needsCtime(t)
+	kb, cache := t.TempDir(), t.TempDir()
+	ctx := context.Background()
+	src, entry := filepath.Join(kb, "plan.eml"), CacheFile(cache, "plan.eml")
+	x := newX(t, Options{})
+	// The source moves as the pass hashes it: what a save during a sync
+	// leaves.
+	was := hashFile
+	move := func(name string) (string, error) {
+		sum, err := was(name)
+		if err != nil {
+			return sum, err
+		}
+		now := time.Now().Add(time.Second)
+		if err := os.Chtimes(name, now, now); err != nil {
+			t.Fatal(err)
+		}
+		return sum, nil
+	}
+	put(t, src, mailOf("first draft"))
+	hashFile = move
+	if r := x.Update(ctx, src, "plan.eml", cache); r.Action == Failed || r.Err != nil {
+		t.Fatalf("a new file that changed while read: %+v, want it left for the next pass", r)
+	}
+	hashFile = was
+	if _, err := os.Stat(entry); err == nil {
+		t.Fatal("an entry was written from a version that is not on disk")
+	}
+	// The pass after it, with the source still, writes the entry.
+	if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Written {
+		t.Fatalf("the next pass: %+v", r)
+	}
+	before := read(t, entry)
+	// An old entry stands as it was.
+	laterOnDisk(t, entry)
+	put(t, src, mailOf("final draft"))
+	hashFile = move
+	if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Reused || r.Err != nil {
+		t.Fatalf("a changed source over an entry: %+v, want the old entry kept", r)
+	}
+	hashFile = was
+	if after := read(t, entry); after != before {
+		t.Fatalf("the entry was rewritten while its source changed: %q", after)
+	}
+	// The pass after it reads the new version.
+	if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Written {
+		t.Fatalf("the next pass: %+v", r)
+	}
+	if got := read(t, entry); !strings.Contains(got, "final draft") {
+		t.Fatalf("entry: %q", got)
+	}
+}

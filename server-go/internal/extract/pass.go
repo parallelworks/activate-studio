@@ -157,6 +157,10 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		return r
 	}
 	if err := writeEntry(cache, text, orig, st); err != nil {
+		if errors.Is(err, errSourceChanged) {
+			x.changedDuringRead(&r, cache)
+			return r
+		}
 		x.log("cache write failed %s: %v", cache, err)
 		r.Action, r.Text, r.Err = Failed, text, err
 		return r
@@ -190,11 +194,28 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache, orig string,
 		x.log("preextract: %s: %s%s: %s", r.Rel, w.Code, loc, w.Error())
 	}
 	if err := writeEntry(cache, entry, orig, st); err != nil {
+		if errors.Is(err, errSourceChanged) {
+			x.changedDuringRead(r, cache)
+			return
+		}
 		x.log("preextract: %s: %.200s", r.Rel, err)
 		r.Err = err
 		return
 	}
 	r.Action, r.Converted, r.Err = Written, true, nil
+}
+
+// changedDuringRead records a source that changed while it was read: the
+// text read is of a version no longer on disk, so it is not cached and the
+// old entry, where there is one, stands as it was. The next pass sees the
+// source newer than the entry and reads it again, so this is not a failure.
+func (x *Extractor) changedDuringRead(r *FileResult, cache string) {
+	r.Err, r.Text = nil, ""
+	if _, err := os.Stat(cache); err == nil {
+		r.Action = Reused
+	} else {
+		r.Action = Skipped
+	}
 }
 
 // downmarkCurrent reports whether an entry is current and written by this
@@ -229,7 +250,7 @@ func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.
 	text := pytext.ReadText(b, MaxText)
 	thick := pytext.Head(x.ocrIfThin(ctx, src, text), MaxText)
 	if thick != text {
-		if err := writeEntry(cache, thick, orig, st); err != nil {
+		if err := writeEntry(cache, thick, orig, st); err != nil && !errors.Is(err, errSourceChanged) {
 			x.log("cache write failed %s: %v", cache, err)
 		}
 	}
@@ -315,6 +336,10 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 		return r
 	}
 	if err := writeEntry(cache, text, src, st); err != nil {
+		if errors.Is(err, errSourceChanged) {
+			x.changedDuringRead(&r, cache)
+			return r
+		}
 		x.log("cache write failed %s: %v", cache, err)
 		r.Action, r.Text, r.Err = Failed, text, err
 		return r

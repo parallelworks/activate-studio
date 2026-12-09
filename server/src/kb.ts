@@ -136,11 +136,16 @@ export async function cachedText(rel: string, cacheRoot: string = EXTRACT_CACHE)
     // text is rendered and is then dropped from what the reader sees. A
     // stamp line of the entry's own is metadata too.
     const isMarkdown = raw.startsWith(PROVENANCE_PREFIX)
-    const text = isMarkdown
-      ? raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '')
-      : raw.startsWith(STAMP_PREFIX)
-        ? raw.slice(raw.indexOf('\n') + 1)
-        : raw
+    let text = raw
+    if (isMarkdown) {
+      text = raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '')
+    } else if (raw.startsWith(STAMP_PREFIX)) {
+      // An entry with nothing after the stamp line holds no text.
+      const nl = raw.indexOf('\n')
+      if (nl < 0) return null
+      text = raw.slice(nl + 1)
+      if (!text.trim()) return null
+    }
     return { content: text.slice(0, MAX_PREVIEW_BYTES), truncated: text.length > MAX_PREVIEW_BYTES, format: isMarkdown ? 'markdown' : 'text' }
   } catch { return null /* no cache entry */ }
 }
