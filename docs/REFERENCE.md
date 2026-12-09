@@ -457,6 +457,8 @@ The Studio tells a network failure (`ENOTFOUND`, `EAI_AGAIN`, `ECONNRESET`, `ECO
 - Attached MCP servers are listed with a 5 second limit per step, so an unreachable one costs a chat turn a few seconds once a minute at most, and reads "Could not reach <host> (<code>)." in Settings.
 - Before a pw command, the Workflows routes ask whether the platform answers at all (a `HEAD` of its address, 4 second limit, kept 30 seconds, 10 when down). When it does not, they answer 503 with the sentence at once instead of waiting out the CLI's own timeout of a minute or more. A pw command that fails for the network answers 503 the same way.
 
+On its own, with no model, platform or MCP server set up, the Studio reaches one outside host: `api.github.com`, for the update check, which `updates.check: false` turns off. ONNX Runtime, the library that embeds passages and queries, carries a telemetry client that reports to Microsoft (`mobile.events.data.microsoft.com`): 1.31.0 on Linux looked that host up while a chat's searches ran, although the server calls the library's `DisableTelemetryEvents`. The server sets `ORT_DISABLE_TELEMETRY=1` when it starts, before the library loads, and its children (the Python embedder, `indexer/embed_onnx.py`, sets it too) inherit it, so the library sends nothing. A run with only the loopback interface, a local model and a fresh library (an index build, word and meaning search, a query, a PDF's text, and a chat that searched and read the library) looked up no other host.
+
 ## Certificates and proxies
 
 Outbound HTTPS from the server (the update check and download, model providers and gateways, the platform API, attached MCP servers) works on a network that inspects TLS with its own certificate authority, and through a proxy.

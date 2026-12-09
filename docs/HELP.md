@@ -489,7 +489,7 @@ Assistant uses your endpoint while one is saved, then your ACTIVATE sign-in, the
 
 ## Working offline
 
-With no network, browsing, search, query, statistics and adding material keep working, and chat does too with a model on this computer. Anything that needs the network says so in one line, such as **offline** in the model banner.
+With no network, browsing, search, query, statistics and adding material keep working, and chat does too with a model on this computer. Anything that needs the network says so in one line, such as **offline** in the model banner. A new Studio starts with AI off; turn it on in setup or Settings and point it at a model server on this computer. Left to itself, the Studio contacts only GitHub, to check for updates, and that check can be turned off in Settings, Updates. The search-by-meaning library's usage reports to Microsoft are switched off.
 
 ## Networks that inspect HTTPS, and proxies
 
