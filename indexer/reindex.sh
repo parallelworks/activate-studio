@@ -100,6 +100,7 @@ else
   NODE_BIN="${NODE_BIN:-node}"
   if [ -f "$PREEXTRACT" ] && command -v "$NODE_BIN" >/dev/null 2>&1; then
     "$NODE_BIN" "$PREEXTRACT" --kb-root "$KB_ROOT" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS" \
+      --skip-file "$SKIP_FILE" \
       || echo "WARNING: office pre-extraction failed; enrich.py uses its own readers"
   else
     echo "WARNING: no node or server/dist/preextract.js at $PREEXTRACT."
@@ -109,7 +110,8 @@ else
   fi
 
   "$PYTHON_BIN" "$PROJECT_ROOT/indexer/enrich.py" --kb-root "$KB_ROOT" \
-    --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS"
+    --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS" \
+    --skip-file "$SKIP_FILE"
 
   # Vector embeddings (skippable: SKIP_EMBED=1). Model fetched by setup_gufi.sh.
   if [ -z "${SKIP_EMBED:-}" ] && [ -f "$MODEL" ]; then

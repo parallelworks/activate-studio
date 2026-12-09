@@ -127,4 +127,27 @@ func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 			t.Errorf("server/src/%s keeps a skip list of its own (SKIP_ALSO); use DEFAULT_SKIP", c.name)
 		}
 	}
+	// The text readers must read the same list: gufi_dir2index and the scan
+	// index a folder whose name left the list, and the words pass has to
+	// enter it too, or its files are found by name and not by text.
+	for _, c := range []struct {
+		name string
+		path string
+		need []string
+	}{
+		{"enrich.py", filepath.Join("..", "..", "..", "indexer", "enrich.py"), []string{`--skip-file`, `part in skip for part in rel_dir.parts`}},
+		{"preextract.ts", filepath.Join("..", "..", "..", "server", "src", "preextract.ts"), []string{`--skip-file`, `opts.skipFile`}},
+		{"indexing.ts", filepath.Join("..", "..", "..", "server", "src", "indexing.ts"), []string{`'--skip-file', ensureSkipFile\(\)`}},
+	} {
+		b, err := os.ReadFile(c.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", c.path, err)
+		}
+		src := string(b)
+		for _, want := range c.need {
+			if !regexp.MustCompile(want).MatchString(src) {
+				t.Errorf("%s does not match %s; the text pass must read the list of what is left out", c.name, want)
+			}
+		}
+	}
 }

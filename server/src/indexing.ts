@@ -598,7 +598,8 @@ async function documentsPhase(ctx: JobCtx, scope: { subdir?: string; noRecurse?:
   const ph = phase(ctx, 'documents')
   if (!ctx.settings.documents) { ph.skip('the index depth is names'); return }
   ph.start()
-  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress']
+  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress',
+    '--skip-file', ensureSkipFile()]
   if (scope.subdir) args.push('--subdir', scope.subdir)
   if (scope.noRecurse) args.push('--no-recurse')
   if (!ctx.settings.ocr) args.push('--no-ocr')
@@ -633,7 +634,8 @@ async function textPhase(ctx: JobCtx, o: { kbRoot: string; index: string; cache:
   if (!depth) { ph.skip('the index depth is names'); return }
   ph.start()
   const args = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', o.kbRoot, '--index', o.index,
-    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader, ...depth]
+    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader,
+    '--skip-file', ensureSkipFile(), ...depth]
   if (o.noRecurse) args.push('--no-recurse')
   const soffice = ctx.settings.legacyOffice ? sofficeFound() : null
   if (soffice) args.push('--soffice', soffice)

@@ -88,10 +88,13 @@ test('a library is extracted and embedded under the indexing settings and its de
   try {
     const on = { ...S.INDEX_SETTINGS_DEFAULTS, pdfReader: 'pypdf' }
     let s = B.enrichSteps(def, {}, on, 3)
-    assert.deepEqual(s.documents, { kbRoot: '/src/notes', cacheRoot: '/ix/extract', jobs: 3, ocr: true })
+    assert.deepEqual(s.documents, { kbRoot: '/src/notes', cacheRoot: '/ix/extract', jobs: 3, ocr: true,
+      skipFile: path.join(L.builtLibraryDir('notes'), 'skip-dirs.txt') }, 'the folders left out are the person\'s list')
     const arg = (argv, k) => argv[argv.indexOf(k) + 1]
     assert.equal(arg(s.text, '--jobs'), '3')
     assert.equal(arg(s.text, '--pdf-reader'), 'pypdf')
+    assert.equal(arg(s.text, '--skip-file'), path.join(L.builtLibraryDir('notes'), 'skip-dirs.txt'),
+      'the text pass reads the list of what is left out, as the build and the scan do')
     assert.ok(!s.text.includes('--no-ocr') && !s.text.includes('--no-documents'))
     assert.equal(arg(s.meaning, '--jobs'), '3')
     assert.equal(arg(s.meaning, '--cache'), path.join(L.builtLibraryDir('notes'), 'embed-cache.db'))
@@ -114,7 +117,8 @@ test('a library is extracted and embedded under the indexing settings and its de
 
     const text = { ...on, ...S.depthParts('text'), legacyOffice: false }
     s = B.enrichSteps(def, { noRecurse: true }, text, 1)
-    assert.deepEqual(s.documents, { kbRoot: '/src/notes', cacheRoot: '/ix/extract', noRecurse: true, jobs: 1, ocr: false }, 'Text: documents read, no OCR')
+    assert.deepEqual(s.documents, { kbRoot: '/src/notes', cacheRoot: '/ix/extract', noRecurse: true, jobs: 1, ocr: false,
+      skipFile: path.join(L.builtLibraryDir('notes'), 'skip-dirs.txt') }, 'Text: documents read, no OCR')
     assert.ok(s.text.includes('--no-ocr') && s.text.includes('--no-recurse'))
     assert.ok(!s.text.includes('--soffice'))
     assert.equal(s.meaning, null, 'search by meaning off')

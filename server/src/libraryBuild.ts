@@ -412,8 +412,11 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
   const extra = [...(scope.subdir ? ['--subdir', scope.subdir] : []), ...(scope.noRecurse ? ['--no-recurse'] : [])]
   const depth = textArgs(s.depth)
   if (!depth) return { documents: null, text: null, meaning: null }
+  // The folders left out are the person's list, as the build and the scan
+  // read it: a name taken off it is read for text here too.
+  const skipPath = skipFile(def.id)
   const text = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', def.sourceRoot!, '--index', def.indexRoot,
-    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, ...extra, ...depth]
+    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, '--skip-file', skipPath, ...extra, ...depth]
   const soffice = s.legacyOffice ? sofficeFound() : null
   if (soffice) text.push('--soffice', soffice)
   const level = meaningArgs(s.meaning, s.meaningSpeed)
@@ -423,7 +426,7 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
         '--cache', path.join(builtLibraryDir(def.id), 'embed-cache.db'), ...extra, ...(scope.subdir || scope.noRecurse ? [] : ['--prune']), ...level]
     : null
   return {
-    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr },
+    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr, skipFile: skipPath },
     text,
     meaning,
   }
