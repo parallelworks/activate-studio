@@ -18,11 +18,8 @@ import (
 	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -99,21 +96,6 @@ func New(p *platform.Platform) *Service {
 	return s
 }
 
-// SocketPath is the daemon's socket: PW_CODE_SOCKET, else
-// $XDG_STATE_HOME/pw/code-<hostname>.sock (the CLI's path).
-func (s *Service) SocketPath() string {
-	if v := s.p.Getenv("PW_CODE_SOCKET"); v != "" {
-		return v
-	}
-	state := s.p.Getenv("XDG_STATE_HOME")
-	if state == "" {
-		home, _ := os.UserHomeDir()
-		state = filepath.Join(home, ".local", "state")
-	}
-	host, _ := os.Hostname()
-	return filepath.Join(state, "pw", "code-"+host+".sock")
-}
-
 // Local is this host's daemon.
 func (s *Service) Local() Client { return s.local }
 
@@ -125,14 +107,7 @@ type localClient struct{ s *Service }
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		DisableKeepAlives: true,
-	}}
+	client := &http.Client{Transport: l.s.transport()}
 	defer client.CloseIdleConnections()
 	return Request(ctx, client, method, route, body, timeout)
 }
@@ -363,27 +338,12 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		// The connection closes with the body.
-		DisableKeepAlives: true,
-	}}
+	client := &http.Client{Transport: l.s.transport()}
 	return RequestStream(ctx, client, route)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		DisableKeepAlives: true,
-	}}
+	client := &http.Client{Transport: l.s.transport()}
 	defer client.CloseIdleConnections()
 	return RequestBytes(ctx, client, route, max)
 }

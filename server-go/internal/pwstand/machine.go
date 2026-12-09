@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // The pw CLI on a machine of the bed, as a person runs it there (in a
@@ -187,11 +189,11 @@ func hostName() string {
 
 // DaemonSocket is the daemon's socket for an environment.
 func DaemonSocket(getenv func(string) string) string {
-	return filepath.Join(StateDir(getenv), "code-"+hostName()+".sock")
+	return filepath.Join(StateDir(getenv), "code-"+pwcode.HostKey()+".sock")
 }
 
 func daemonPidFile(getenv func(string) string) string {
-	return filepath.Join(StateDir(getenv), "code-"+hostName()+".pid")
+	return filepath.Join(StateDir(getenv), "code-"+pwcode.HostKey()+".pid")
 }
 
 func (m *Machine) running() (int, bool) {
@@ -219,7 +221,7 @@ func (m *Machine) ensure() (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	logf, err := os.OpenFile(filepath.Join(dir, "code-daemon-"+hostName()+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logf, err := os.OpenFile(filepath.Join(dir, "code-daemon-"+pwcode.HostKey()+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, false, err
 	}
