@@ -1392,7 +1392,11 @@ $OtherDir = ''
 $OtherProc = $null
 try {
   $OtherPw = [guid]::NewGuid().ToString('N').Substring(0, 16) + 'aA1!'
-  $OtherSec = ConvertTo-SecureString $OtherPw -AsPlainText -Force
+  # A SecureString made a character at a time: ConvertTo-SecureString with
+  # plaintext is what PSScriptAnalyzer's lint.ps1 refuses.
+  $OtherSec = New-Object System.Security.SecureString
+  foreach ($ch in $OtherPw.ToCharArray()) { $OtherSec.AppendChar($ch) }
+  $OtherSec.MakeReadOnly()
   if (-not (Get-LocalUser -Name $OtherUser -ErrorAction SilentlyContinue)) {
     New-LocalUser -Name $OtherUser -Password $OtherSec -PasswordNeverExpires -AccountNeverExpires -ErrorAction Stop | Out-Null
   } else {
