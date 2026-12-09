@@ -1,0 +1,123 @@
+package pwcode
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The pw CLI names its daemon's files (socket, log) after the machine, as
+// its state directory can be a home shared by a cluster's nodes. Off macOS
+// that name is the hostname. A Mac's hostname changes with the network it
+// is on, so there the CLI (its host_key.go, since v7.140) uses a hash of the
+// hardware UUID, and an older CLI the hostname. Only file names go by it:
+// the hostname a daemon reports, and the ones the platform lists, are
+// hostnames still.
+
+// HostKey is the name this machine's pw CLI gives its daemon's files,
+// resolved once per process.
+var HostKey = sync.OnceValue(func() string { return hostKey(runtime.GOOS, ioreg, hostName()) })
+
+func hostKey(goos string, ioreg func() ([]byte, error), host string) string {
+	if goos == "darwin" {
+		if out, err := ioreg(); err == nil {
+			if key, ok := hardwareKey(out); ok {
+				return key
+			}
+		}
+	}
+	return host
+}
+
+// ioreg is macOS's record of the machine, which names its hardware UUID.
+func ioreg() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+}
+
+// hardwareKey is the CLI's key for the Mac ioreg's answer is of.
+func hardwareKey(out []byte) (string, bool) {
+	_, rest, ok := bytes.Cut(out, []byte(`"IOPlatformUUID" = "`))
+	if !ok {
+		return "", false
+	}
+	uuid, _, ok := bytes.Cut(rest, []byte(`"`))
+	if !ok || len(uuid) == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256(uuid)
+	return "mac-" + hex.EncodeToString(sum[:6]), true
+}
+
+// hostName is the hostname now, "local" where there is none, as the CLI
+// has it; tests replace it.
+var hostName = func() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "local"
+	}
+	return host
+}
+
+// SocketPaths is where this host's daemon may listen: PW_CODE_SOCKET
+// alone where it is set, else $XDG_STATE_HOME/pw/code-<HostKey>.sock, then
+// the one an older CLI names after the hostname where that differs.
+func (s *Service) SocketPaths() []string {
+	if v := s.p.Getenv("PW_CODE_SOCKET"); v != "" {
+		return []string{v}
+	}
+	state := s.p.Getenv("XDG_STATE_HOME")
+	if state == "" {
+		home, _ := os.UserHomeDir()
+		state = filepath.Join(home, ".local", "state")
+	}
+	path := func(key string) string { return filepath.Join(state, "pw", "code-"+key+".sock") }
+	key, host := HostKey(), hostName()
+	if key == host {
+		return []string{path(key)}
+	}
+	return []string{path(key), path(host)}
+}
+
+// dial connects to this host's daemon: the first of SocketPaths something
+// listens on, else the error of the first, the CLI's own. A socket file a
+// daemon left behind is passed over, as the CLI does; any other failure is
+// the daemon's.
+func (s *Service) dial(ctx context.Context) (net.Conn, error) {
+	var first error
+	for _, path := range s.SocketPaths() {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		if err == nil {
+			return conn, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return nil, first
+}
+
+// transport is for requests to this host's daemon, each on a connection
+// of its own that closes with the answer's body.
+func (s *Service) transport() *http.Transport {
+	return &http.Transport{
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return s.dial(ctx) },
+		DisableKeepAlives: true,
+	}
+}

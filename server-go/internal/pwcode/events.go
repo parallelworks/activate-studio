@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strconv"
 	"time"
 
@@ -29,8 +28,7 @@ type Dialer interface {
 
 // Dial is a new connection to this host's daemon socket.
 func (l *localClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	var d net.Dialer
-	return d.DialContext(ctx, "unix", l.s.SocketPath())
+	return l.s.dial(ctx)
 }
 
 // Dial starts a `pw ssh … pw code daemon proxy --ensure` of its own and
