@@ -60,7 +60,7 @@ export function VoicePreview({ checked, service, saved, signIn, onChange, onServ
     }
   }
   useEffect(() => { if (saved) void check() }, [saved])
-  const local = useLocalVoice(!signIn)
+  const local = useLocalVoice()
   const here = voiceIsHere(local.voice)
   // A service that answers elsewhere needs none here.
   const offer = local.voice && !local.voice.elsewhere && (local.voice.state !== 'none' || !(saved && (!status || status.answers)))
