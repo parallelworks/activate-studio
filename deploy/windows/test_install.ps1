@@ -1223,7 +1223,10 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       # in the script's scope, as $script:newApp above.
       $script:windowPort = 0
       [void](Wait-Until 30 {
-          try { $script:windowPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-port')).Trim()) } catch { $script:windowPort = 0 }
+          try {
+            $portFile = Join-Path $Data 'run\window-port'
+            if (Test-Path -LiteralPath $portFile) { $script:windowPort = [int]((Get-Content -Raw -LiteralPath $portFile -ErrorAction Stop).Trim()) }
+          } catch { $script:windowPort = 0 }
           $script:windowPort -gt 0
         })
       $script:version = ''
@@ -1353,7 +1356,10 @@ if ($redirected) {
   try { $od = Open-Studio 'onedrive' -Plain } catch { Note "the OneDrive launch failed: $($_.Exception.Message)" } finally { [Environment]::SetEnvironmentVariable('STUDIO_DATA_DIR', $null, 'Process') }
   $script:odPort = 0
   [void](Wait-Until 180 {
-      try { $script:odPort = [int]((Get-Content -Raw -LiteralPath (Join-Path $odData 'run\window-port')).Trim()) } catch { $script:odPort = 0 }
+      try {
+        $odPortFile = Join-Path $odData 'run\window-port'
+        if (Test-Path -LiteralPath $odPortFile) { $script:odPort = [int]((Get-Content -Raw -LiteralPath $odPortFile -ErrorAction Stop).Trim()) }
+      } catch { $script:odPort = 0 }
       $script:odPort -gt 0
     })
   Check 'the window opened with a fresh data folder' { $script:odPort -gt 0 }
@@ -1369,8 +1375,25 @@ if ($redirected) {
     }
   }
   if ($od -and $od.Process) {
-    if (-not $od.Process.HasExited) { [void](Close-Studio $od) }
-    [void](Wait-Until 60 { $od.Process.HasExited })
+    # The window-port file and the API are there before the window is (the
+    # shell listens first), so the window itself is waited for: closing a
+    # window that does not exist yet leaves the app running.
+    $script:odWin = [IntPtr]::Zero
+    [void](Wait-Until 120 { $script:odWin = MainWindow $od.Process; $script:odWin -ne [IntPtr]::Zero })
+    if ($script:odWin -ne [IntPtr]::Zero) { Shot $script:odWin 'onedrive-window' } else { Note 'the OneDrive window was never found' }
+    $odClosed = $od.Process.HasExited
+    if (-not $odClosed) { $odClosed = [bool](Close-Studio $od) }
+    if (-not $odClosed) { [void](Wait-Until 60 { $od.Process.HasExited }); $odClosed = $od.Process.HasExited }
+    if (-not $odClosed) {
+      # A window that does not take the X button would keep the app's folder
+      # open and make the uninstall below fail for that reason instead of its
+      # own, so it is ended outright here, and said so.
+      $odTitles = @([StudioWin]::Windows([uint32]$od.Process.Id) | ForEach-Object { [StudioWin]::Text($_) }) -join ' | '
+      Note "the OneDrive window did not close (its windows: '$odTitles'); ended it outright"
+      Stop-Process -Id $od.Process.Id -Force -ErrorAction SilentlyContinue
+      [void](Wait-Until 30 { $od.Process.HasExited })
+      [void](Wait-Gone)
+    }
   }
   if (Test-Path -LiteralPath $odData) { Remove-Item -LiteralPath $odData -Recurse -Force -ErrorAction SilentlyContinue }
 }
