@@ -413,8 +413,15 @@ func TestPWCodeThatStopsAnsweringIsSaidPlainly(t *testing.T) {
 // seconds after it answers again, not minutes.
 func TestPWCodeThatDoesNotStartHereIsSaidPlainlyAndComesBack(t *testing.T) {
 	dir := t.TempDir()
-	sock := filepath.Join(dir, "pw.sock")
 	cli := filepath.Join(dir, "pw")
+	// The socket goes in a short directory of its own: a Unix socket path
+	// is limited to about 100 bytes, and a test directory's name is not.
+	sockDir, err := os.MkdirTemp("", "pwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "pw.sock")
 	os.WriteFile(cli, []byte("#!/bin/sh\necho '2026-01-01T00:00:00Z [ERROR] Get \"http://daemon/v1/status\": context deadline exceeded' >&2\nexit 1\n"), 0o755)
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
