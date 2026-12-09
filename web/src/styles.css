@@ -1657,21 +1657,46 @@ a.identity-btn { text-decoration: none; }
    composer under the bottom bar. */
 @media (max-height: 620px) { .empty-with-brand h1::before { display: none; } }
 
-.voice-btn { margin-right: 6px; }
-/* The voice preview's card (VoicePanel): under the chat's controls, over
-   the thread's top right, while a spoken conversation runs. height:auto
-   beats .chat-canvas > * { height:100% }. */
-.voice-panel {
-  position: absolute; inset: 50px 16px auto auto; z-index: 8; width: 320px; height: auto;
-  max-height: calc(100% - 170px); display: flex; flex-direction: column; gap: 8px;
-  padding: 12px 14px; border: 1px solid var(--pw-border); border-radius: 12px;
-  background: var(--pw-panel); color: var(--pw-text); box-shadow: var(--theme-shadow-lg);
-  font-size: 13px;
+/* Voice mode (components/VoiceMode.tsx). The Voice button is in the
+   composer, beside send: in the Studio's composer it comes through the
+   usage slot, whose wrapper the package hides on a narrow composer, so the
+   wrapper gives way (display: contents) and the button is ordered last,
+   before send; the effort picker beside it keeps the package's narrow rule. */
+.chat-composer div:has(> .composer-voice) { display: contents !important; }
+.composer-voice { order: 9; }
+@container (max-width: 28rem) {
+  .chat-composer div:has(> .composer-voice) > :not(.composer-voice) { display: none; }
 }
-.voice-head { display: flex; align-items: center; gap: 8px; }
-.voice-phase { font-weight: 600; flex: 1; }
+.composer-voice {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 999px; border: 0; background: transparent;
+  color: var(--pw-muted); cursor: pointer; transition: background-color 120ms, color 120ms;
+}
+.composer-voice:hover { background: var(--theme-hover); color: var(--pw-text); }
+.composer-voice:focus-visible { outline: 2px solid var(--pw-navy); outline-offset: 1px; }
+.composer-voice.on { background: var(--pw-navy); color: var(--pw-panel); }
+/* The bar over the composer while voice mode runs. The composer's dock
+   grows by the bar's height (--voice-bar-h), so the bar covers none of the
+   thread; height:auto beats .chat-canvas > * { height:100% }. */
+.chat-canvas.voice-on .chat-composer-dock { padding-top: calc(var(--voice-bar-h, 0px) + 14px); }
+/* The next-step chips are for typing; the bar takes their place. */
+.chat-canvas.voice-on .next-up { display: none; }
+.voice-bar {
+  position: absolute; z-index: 15; height: auto; left: 50%; bottom: 120px; width: min(640px, calc(100% - 32px)); transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 8px 12px;
+  border: 1px solid var(--pw-border); border-radius: 14px; background: var(--pw-panel); color: var(--pw-text);
+  box-shadow: var(--theme-shadow-lg); font-size: 13px;
+}
+.voice-bar.docked { transform: none; }
+.voice-bar { container: voice-bar / inline-size; }
+.voice-bar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.voice-phase { font-weight: 600; flex: none; }
+.voice-bar .voice-meter { flex: 1; min-width: 24px; height: 22px; }
+/* A narrow composer (pw code's, a phone) keeps the controls and drops the tag. */
+@container voice-bar (max-width: 470px) { .voice-bar .voice-preview-tag { display: none; } }
+.voice-bar-fill { flex: 1; }
 .voice-preview-tag {
-  font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--pw-muted); border: 1px solid var(--pw-border); border-radius: 99px; padding: 0 7px; line-height: 17px;
 }
 .voice-meter { position: relative; height: 36px; }
@@ -1679,24 +1704,17 @@ a.identity-btn { text-decoration: none; }
 .voice-meter-ink { position: absolute; width: 0; height: 0; overflow: hidden; color: var(--pw-navy); }
 .voice-message { margin: 0; color: var(--pw-muted); line-height: 1.45; }
 .voice-message.failed { color: var(--theme-error-text, var(--pw-text)); }
-.voice-hint { margin: 0; color: var(--pw-muted); line-height: 1.45; }
-.voice-turns { min-height: 0; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-.voice-turn { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
-.voice-who { display: block; font-size: 11px; font-weight: 600; color: var(--pw-muted); }
-.voice-turn.hearing .voice-text { opacity: 0.7; }
-.voice-turn.cut .voice-text { color: var(--pw-muted); }
-.voice-turn.note { font-size: 12px; color: var(--pw-muted); font-style: italic; }
-.voice-activity { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--pw-border); display: flex; flex-direction: column; gap: 4px; }
-.voice-activity li { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
-.voice-activity-mark { flex: none; width: 14px; text-align: center; color: var(--pw-muted); }
-.voice-activity li.failed .voice-activity-mark { color: var(--theme-error-text, var(--pw-muted)); }
-.voice-activity-label { flex: none; font-weight: 500; }
-.voice-activity-detail { flex: 1; min-width: 0; color: var(--pw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.voice-activity-ms { flex: none; color: var(--pw-muted); font-variant-numeric: tabular-nums; }
-.voice-foot { display: flex; justify-content: flex-end; gap: 6px; }
-@media (max-width: 760px) {
-  .voice-panel { inset: 48px 10px auto 10px; width: auto; }
+.voice-task { margin: 0; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.voice-task-label { flex: none; font-weight: 500; }
+.voice-task-text { flex: 1; min-width: 0; color: var(--pw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-caption {
+  margin: 0; line-height: 1.4; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+.voice-caption .voice-who { font-size: 11px; font-weight: 600; color: var(--pw-muted); margin-right: 6px; }
+.voice-caption.hearing .voice-text { opacity: 0.7; }
+.voice-caption.hint, .voice-caption.note { color: var(--pw-muted); }
+.voice-caption.note { font-size: 12px; font-style: italic; }
 
 /* What to type next: chips above the composer while it is empty. */
 .next-up {
