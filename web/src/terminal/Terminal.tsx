@@ -21,7 +21,7 @@ import type { TerminalProps } from './connection'
  * the package's colors following light and dark, and the connecting, closed
  * and reconnect states. It knows nothing of websockets or ssh.
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, className }: TerminalProps) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, className, autoFocus }: TerminalProps & { autoFocus?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -88,6 +88,10 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     })
 
     const offData = connection.onData(data => term.write(typeof data === 'string' ? data : new Uint8Array(data)))
+    // xterm owns the keyboard; every byte it encodes (a letter, Enter, an
+    // arrow key, a paste) goes to the shell. Without this the view draws the
+    // shell's output but the shell never hears what was typed.
+    const offInput = term.onData(data => connection.write(data))
     const offExit = connection.onExit(code => setExited(code ?? null))
     const offResize = term.onResize(({ cols, rows }) => connection.resize(cols, rows))
     const offTitle = term.onTitleChange(t => setShellTitle(t))
@@ -113,6 +117,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       ro.disconnect()
       window.removeEventListener('resize', refit)
       offData()
+      offInput.dispose()
       offExit()
       offResize.dispose()
       offTitle.dispose()
@@ -127,6 +132,12 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = readTheme()
   }, [theme])
+
+  // The panel shows one shell at a time; the one it shows takes the keyboard
+  // without a click, as a terminal pulled up should.
+  useEffect(() => {
+    if (autoFocus) termRef.current?.focus()
+  }, [autoFocus])
 
   const reconnect = useCallback(() => {
     setExited(undefined)
