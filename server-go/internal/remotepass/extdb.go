@@ -45,7 +45,7 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 	endpoint := fs.String("embed-endpoint", os.Getenv("STUDIO_EMBED_ENDPOINT"), "the OpenAI-compatible embeddings endpoint (STUDIO_EMBED_ENDPOINT)")
 	apiKey := fs.String("embed-api-key", os.Getenv("STUDIO_EMBED_API_KEY"), "the endpoint's key (STUDIO_EMBED_API_KEY)")
 	models := fs.String("embed-models", os.Getenv("STUDIO_EMBED_MODELS"), "the models the endpoint serves (STUDIO_EMBED_MODELS)")
-	embedChars := fs.Int("embed-chars", 0, "the most characters of a chunk the endpoint embeds (0 is 800)")
+	embedChars := fs.Int("embed-chars", 0, "the model's window: the most characters one passage of a chunk reads (0 is the offline 800); a longer chunk is embedded as several passages")
 	report := fs.String("report", "", "write what was done to this JSON file")
 	manifest := fs.String("manifest", "", "a build's .studio-index.json to note it in")
 	if err := fs.Parse(args); err != nil {

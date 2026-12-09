@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // ExportOptions are ExportTree's.
@@ -422,7 +424,7 @@ func readGvec(db *sql.DB, names map[string]bool, ft *folderText) (map[uint64][]V
 		}
 		v := append([]byte(nil), blob[start:start+width]...)
 		normalize(v)
-		out[p.inode] = append(out[p.inode], Vector{ChunkID: p.seq, ModelName: name, Dims: gvecDims, Embedding: v, Content: p.text})
+		out[p.inode] = append(out[p.inode], Vector{ChunkID: p.seq, Passage: -1, ModelName: name, Dims: gvecDims, Embedding: v, Content: p.text})
 		return nil
 	})
 	return out, err
@@ -465,51 +467,32 @@ func scan(db *sql.DB, q string, fn func(*sql.Rows) error) error {
 // each, in order.
 type EmbedFunc func(texts []string) ([][]byte, error)
 
-// EmbedArtifactWith gives each ext_bm25 chunk of an artifact with no
-// vector of this model one, made by fn from its first maxChars
-// characters, as EmbedArtifact does with gufi_sqlite3 and a GGUF model:
-// here the Studio's own embedder makes them, so no sqlite-lembed is
-// needed. The files it embedded are marked as recorded now, so a
-// LoadSpreadSince of this run carries their vectors.
+// EmbedArtifactWith gives each passage of the artifact's chunks that has no
+// vector of this model one, made by fn: each chunk cut at the model's
+// window, so a chunk longer than the window is covered whole, as
+// EmbedArtifact does with gufi_sqlite3 and a GGUF model; here the Studio's
+// own embedder makes them, so no sqlite-lembed is needed. The files it
+// embedded are marked as recorded now, so a LoadSpreadSince of this run
+// carries their vectors. A passage fn cannot embed is counted in Failed and
+// named by FirstError, and the passages around it are embedded still; it
+// keeps its text but no vector.
 func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, maxChars int, fn EmbedFunc) (EmbedStats, error) {
 	var st EmbedStats
 	if fn == nil || modelName == "" || dims <= 0 || dims > StoredDims {
 		return st, fmt.Errorf("extdb: an embedder needs a function, a model name and its dimensions")
-	}
-	if maxChars <= 0 {
-		maxChars = 800
 	}
 	a, err := Create(artifact)
 	if err != nil {
 		return st, err
 	}
 	defer a.Close()
-	type todo struct {
-		asset, uuid string
-		chunk       int
-		text        string
-	}
-	var work []todo
-	rows, err := a.db.Query("SELECT b.asset_id, b.outer_file_uuid, CAST(b.chunk_sequence AS INT), b.content FROM ext_bm25 b "+
-		"WHERE NOT EXISTS (SELECT 1 FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?)",
-		modelName, Mechanism)
+	win := embed.WindowForChars(maxChars)
+	work, err := pendingParts(a.db, modelName, win, false)
 	if err != nil {
 		return st, err
 	}
-	for rows.Next() {
-		var t todo
-		if err := rows.Scan(&t.asset, &t.uuid, &t.chunk, &t.text); err != nil {
-			rows.Close()
-			return st, err
-		}
-		if r := []rune(t.text); len(r) > maxChars {
-			t.text = string(r[:maxChars])
-		}
-		work = append(work, t)
-	}
-	rows.Close()
 	prov, _ := json.Marshal(map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
-		"normalized": true, "distance_metric": "cosine", "embedded_chars": maxChars})
+		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step})
 	const batch = 32
 	for i := 0; i < len(work); i += batch {
 		if ctx.Err() != nil {
@@ -521,46 +504,39 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 			texts[j] = t.text
 		}
 		out, err := fn(texts)
-		if err != nil {
+		var done []embedPart
+		var vecs [][]byte
+		if err == nil && len(out) == len(part) {
+			done, vecs = part, out
+		} else {
+			// The embedder refused the batch: find the passages it cannot
+			// embed one at a time, so one of them does not cost the rest.
+			for _, p := range part {
+				if ctx.Err() != nil {
+					return st, ctx.Err()
+				}
+				o, e := fn([]string{p.text})
+				if e != nil {
+					st.Failed++
+					if st.FirstError == "" {
+						st.FirstError = e.Error()
+					}
+					continue
+				}
+				if len(o) != 1 {
+					return st, fmt.Errorf("extdb: %d vectors for 1 text", len(o))
+				}
+				done = append(done, p)
+				vecs = append(vecs, o[0])
+			}
+		}
+		if len(done) == 0 {
+			continue
+		}
+		if err := writeEmbedded(a.db, modelName, string(prov), done, vecs, dims); err != nil {
 			return st, err
 		}
-		if len(out) != len(part) {
-			return st, fmt.Errorf("extdb: %d vectors for %d texts", len(out), len(part))
-		}
-		tx, err := a.db.Begin()
-		if err != nil {
-			return st, err
-		}
-		assets := map[string]bool{}
-		for j, t := range part {
-			if len(out[j]) != dims*4 {
-				tx.Rollback()
-				return st, fmt.Errorf("extdb: a vector of %d bytes, not %d", len(out[j]), dims*4)
-			}
-			v := append([]byte(nil), out[j]...)
-			normalize(v)
-			if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-				t.asset, t.uuid, t.chunk, Mechanism, modelName, dims, v); err != nil {
-				tx.Rollback()
-				return st, err
-			}
-			assets[t.asset] = true
-		}
-		for id := range assets {
-			if _, err := tx.Exec("UPDATE ext_assets SET indexing_provenance = json_set(coalesce(indexing_provenance, '{}'), '$.semantic', json(?)) WHERE asset_id = ?", string(prov), id); err != nil {
-				tx.Rollback()
-				return st, err
-			}
-			if _, err := tx.Exec("UPDATE studio_extract_files SET at = ? WHERE EXISTS (SELECT 1 FROM ext_assets x WHERE x.asset_id = ? "+
-				"AND x.inode = studio_extract_files.inode AND x.mtime = studio_extract_files.mtime AND x.extra_info IS studio_extract_files.extra_info)", time.Now().Unix(), id); err != nil {
-				tx.Rollback()
-				return st, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return st, err
-		}
-		st.Chunks += len(part)
+		st.Chunks += len(done)
 	}
 	return st, nil
 }

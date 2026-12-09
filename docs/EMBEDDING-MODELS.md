@@ -80,12 +80,33 @@ timeout and no retries, and the models are embedded together.
 
 ## Whole chunks
 
-The offline MiniLM cuts each passage to its 256-token context, so only
-about the first 800 characters of a 1,000-character passage are embedded.
-An endpoint model is asked for the whole chunk, as read, with no
-truncation, by the meaning pass as by `extdb.Embedder` with `Endpoint` set
-(`MaxChars` 0). Set `MaxChars` only for a model whose context is shorter
-than a passage.
+A model reads a passage through its embedding window: the characters from
+the passage's start it can take in. The offline MiniLM reads 256 tokens,
+about 800 characters. A passage is still 1,000 characters, so the passages
+step by the window less the overlap, 680 characters: each passage's window
+runs into the next passage's with 120 characters shared between them, and
+every character of the text is embedded. Stepping by the passage length
+instead would leave the last 120 characters of each window unread by any
+passage, an 80-character gap in every 880.
+
+An endpoint model reads its own window: its input limit where it reports
+one, else the offline model's 800 characters, the named default
+(`embed.DefaultEndpointChars`). The meaning pass embeds a folder's gchunk
+as passages of that window, and `extdb.Embedder` cuts a 2,000-character
+BM25 chunk the same way, so a chunk longer than the window is several
+vectors and every character has one.
+
+The window is the model's, not the passage's: a chunk stays 2,000
+characters for word search, and bumping it to 3,000 changes nothing else,
+because the embedding pass cuts the passages from the text it holds, with
+no file read. Switching to a model with a different window re-cuts the
+passages: a passage's cache key names its cut's shape (`w800.680`), so a
+sync cuts a file again when the window changed instead of keeping its old
+passages.
+
+`meaning-whole` cuts up to 1,000 passages, which at the 680-character step
+reaches 680,320 characters, past the 500,000-character cap the index keeps
+of a file.
 
 ## Query vectors, per-model K and rank fusion
 
@@ -137,6 +158,13 @@ A model spec is semicolon-separated `key=value`:
 
 - `kind=onnx` `dir=/folder/with/model.onnx`
 - `kind=openai` `base=URL` `model=NAME` [`keyenv=VAR`] [`price=USD-per-million-tokens`] [`dims=N`] [`batch=N`]
+
+`-chunk` and `-overlap` set the passage and its overlap; `-step` sets how
+far passages advance, and `-cap` how many characters from each passage's
+start the model reads. The defaults (1,000, 120, so a 880 step, and the
+whole passage) are the harness's earlier behaviour; measure the index's
+own window with `-step 680 -cap 800`, and its per-depth passage limits with
+`-maxchunks 4` (documents), `12` (full) and `1000` (whole).
 
 The harness knows nothing of a particular backend beyond `Vectorizer`;
 adding another is a small adapter.

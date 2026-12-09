@@ -106,8 +106,9 @@ type ConvertOptions struct {
 	// the shards, and so in ext_vectors. Vectors moves them too.
 	Endpoint *embed.OpenAI
 	// EmbedModel is the endpoint model's name (vector_model_name); it must
-	// equal Endpoint.Model. EmbedChars is the most characters of a chunk
-	// embedded (0 is 800).
+	// equal Endpoint.Model. EmbedChars is the model's window: the most
+	// characters of a chunk one passage reads (0 is the offline model's
+	// 800). A chunk longer than it is embedded as several passages.
 	EmbedModel string
 	EmbedChars int
 	// Route is a file's asset_route by its name; nil gives "document".

@@ -88,7 +88,7 @@ func TestEndpointPassWritesStudioVectors(t *testing.T) {
 		cols = append(cols, c)
 	}
 	rows.Close()
-	if strings.Join(cols, ",") != "cid,model,dims,v" {
+	if strings.Join(cols, ",") != "cid,model,part,dims,v" {
 		t.Errorf("studio_vectors columns = %v", cols)
 	}
 	type row struct {
@@ -179,7 +179,7 @@ func TestEndpointPassDropsStaleVectors(t *testing.T) {
 	}
 	for _, q := range []string{
 		studioVectorsTable,
-		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'old', 3, X'000000')",
+		"INSERT INTO studio_vectors (cid, model, part, dims, v) VALUES (1, 'old', 0, 3, X'000000')",
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -228,8 +228,8 @@ func TestEndpointPassDropsVectorsOnFailure(t *testing.T) {
 	}
 	for _, q := range []string{
 		studioVectorsTable,
-		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'old-model', 3, X'000000000000000000000000')",
-		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (2, 'old-model', 3, X'000000000000000000000000')",
+		"INSERT INTO studio_vectors (cid, model, part, dims, v) VALUES (1, 'old-model', 0, 3, X'000000000000000000000000')",
+		"INSERT INTO studio_vectors (cid, model, part, dims, v) VALUES (2, 'old-model', 0, 3, X'000000000000000000000000')",
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -283,7 +283,7 @@ func TestClearStudioVectors(t *testing.T) {
 	}
 	for _, q := range []string{
 		studioVectorsTable,
-		"INSERT INTO studio_vectors (cid, model, dims, v) VALUES (1, 'm', 3, X'000000000000000000000000')",
+		"INSERT INTO studio_vectors (cid, model, part, dims, v) VALUES (1, 'm', 0, 3, X'000000000000000000000000')",
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)

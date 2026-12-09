@@ -275,15 +275,15 @@ func TestConvertTreeEndpointModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (%+v)", err, rep)
 	}
-	// The export splits the 2,004-character file, so more chunks than
-	// files; every chunk gets a vector.
-	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded != rep.Chunks || rep.Embedded < 3 {
+	// The export splits the 2,004-character file into two chunks, and each
+	// chunk into the model window's passages: more vectors than chunks.
+	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded < rep.Chunks || rep.Embedded < 4 {
 		t.Fatalf("report %+v", rep)
 	}
-	// EmbedChars is 0 here, the documented 800: both chunks of the
-	// 2,000-character file are cut, and no input is longer.
+	// EmbedChars is 0 here, the offline window: each chunk is cut into
+	// 800-character passages, and no input is longer.
 	if longest != 800 {
-		t.Errorf("longest input embedded %d characters, want the 800-character cut", longest)
+		t.Errorf("longest input embedded %d characters, want the 800-character passage", longest)
 	}
 	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != srv.URL {
 		t.Errorf("record %+v", rec)

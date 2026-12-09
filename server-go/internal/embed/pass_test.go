@@ -50,7 +50,7 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 		t.Fatalf("chunkDB wrote %d passages, want %d (at least 4)", len(part), len(want))
 	}
 
-	texts, got, errs := pendingTexts(dbs, "m", part)
+	texts, got, errs := pendingTexts(dbs, "m", OfflineWindow(), part)
 	if len(errs) > 0 || !slices.Equal(texts, want) || !slices.Equal(got, part) {
 		t.Fatalf("pendingTexts = %d texts, %d entries, errors %v; want the %d passages chunkDB wrote", len(texts), len(got), errs, len(want))
 	}
@@ -63,7 +63,7 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	texts, got, errs = pendingTexts(dbs, "m", part)
+	texts, got, errs = pendingTexts(dbs, "m", OfflineWindow(), part)
 	n0 := len(part) - 1
 	if len(errs) != 1 || !strings.Contains(errs[0], dbs[0]) || !slices.Equal(texts, want[n0:]) || !slices.Equal(got, part[n0:]) {
 		t.Fatalf("after a passage changed: %d texts, %d entries, errors %v; want only the other folder's passage", len(texts), len(got), errs)

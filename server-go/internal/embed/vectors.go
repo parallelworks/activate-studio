@@ -215,7 +215,7 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 	var changed []int
 	hs = make([]string, n)
 	for j, c := range p.rows {
-		hs[j] = ChunkHash(model, c.text)
+		hs[j] = ChunkHash(model, p.win, c.text)
 		if j >= old {
 			redo = append(redo, int64(j+1))
 			continue
@@ -225,7 +225,7 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 		// still that of its text.
 		was := o.h.String
 		if !o.h.Valid {
-			was = ChunkHash(model, o.ctext.String)
+			was = ChunkHash(model, p.win, o.ctext.String)
 		}
 		if !o.h.Valid || o.tinode.String != c.tinode || o.fname.String != c.fname || int(o.seq.Int64) != c.seq || o.ctext.String != c.text || was != hs[j] {
 			changed = append(changed, j)

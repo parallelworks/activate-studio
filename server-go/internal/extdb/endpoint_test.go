@@ -56,8 +56,11 @@ func TestEmbedEndpointWritesWholeChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Chunks != 1 {
-		t.Fatalf("chunks = %d, want 1", got.Chunks)
+	// The chunk is longer than the model's window, so it is embedded as
+	// several passages and every character gets a vector.
+	want := len(embed.Passages(long, embed.WindowForChars(0)))
+	if got.Chunks != want {
+		t.Fatalf("chunks = %d, want %d", got.Chunks, want)
 	}
 	db, err := Create(path)
 	if err != nil {
@@ -66,8 +69,8 @@ func TestEmbedEndpointWritesWholeChunks(t *testing.T) {
 	defer db.Close()
 	var dims int
 	var blob []byte
-	var content *string
-	if err := db.db.QueryRow(`SELECT vector_native_dimensions, embedding, chunk_content FROM studio_vectors WHERE vector_model_name = ?`, e.ModelName).Scan(&dims, &blob, &content); err != nil {
+	var content string
+	if err := db.db.QueryRow(`SELECT vector_native_dimensions, embedding, chunk_content FROM studio_vectors WHERE vector_model_name = ? AND passage = 0`, e.ModelName).Scan(&dims, &blob, &content); err != nil {
 		t.Fatal(err)
 	}
 	if dims != 4 {
@@ -76,8 +79,8 @@ func TestEmbedEndpointWritesWholeChunks(t *testing.T) {
 	if len(blob) != 4*4 {
 		t.Errorf("embedding is %d bytes, want 16", len(blob))
 	}
-	if content != nil {
-		t.Errorf("chunk_content = %q, want NULL (the ext_bm25 chunk is the content)", *content)
+	if content != embed.Passages(long, embed.WindowForChars(0))[0] {
+		t.Errorf("chunk_content = %q, want the first passage", content)
 	}
 	var prov string
 	if err := db.db.QueryRow(`SELECT indexing_provenance FROM ext_assets WHERE asset_id = 'a1'`).Scan(&prov); err != nil {
@@ -95,9 +98,9 @@ func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ins := "INSERT INTO studio_vectors (" + vecRowCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, NULL)"
+	ins := "INSERT INTO studio_vectors (" + vecRowCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)"
 	for _, m := range []string{"m1", "m2"} {
-		if _, err := a.db.Exec(ins, "a", "u", 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
+		if _, err := a.db.Exec(ins, "a", "u", 0, 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +115,7 @@ func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range []string{"m1", "m2"} {
-		if _, err := tx.Exec(ins, "a", "u", 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
+		if _, err := tx.Exec(ins, "a", "u", 0, 0, Mechanism, m, 2, []byte{0, 0, 0, 0, 0, 0, 128, 63}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -166,9 +169,18 @@ func TestEmbedEndpointCutsAtTheDocumentedDefault(t *testing.T) {
 			Input []string `json:"input"`
 		}
 		json.NewDecoder(r.Body).Decode(&req)
-		saw, runes = len(req.Input[0]), utf8.RuneCountInString(req.Input[0])
+		data := make([]any, len(req.Input))
+		for i, in := range req.Input {
+			if len(in) > saw {
+				saw = len(in)
+			}
+			if n := utf8.RuneCountInString(in); n > runes {
+				runes = n
+			}
+			data[i] = map[string]any{"index": i, "embedding": []float64{1, 0}}
+		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"data":  []any{map[string]any{"index": 0, "embedding": []float64{1, 0}}},
+			"data":  data,
 			"usage": map[string]int{"prompt_tokens": 1, "total_tokens": 1},
 		})
 	}))

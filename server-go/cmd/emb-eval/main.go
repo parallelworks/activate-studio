@@ -41,6 +41,8 @@ func run(args []string) int {
 	corpus := fs.String("docs", "", "folder the manifest's paths are under (the corpus folder when empty)")
 	chunk := fs.Int("chunk", 1000, "characters per passage")
 	overlap := fs.Int("overlap", 120, "characters shared by neighbouring passages")
+	step := fs.Int("step", 0, "characters between passage starts (default chunk-overlap)")
+	embedCap := fs.Int("cap", 0, "characters from each passage's start the model reads (default whole passage)")
 	maxChunks := fs.Int("maxchunks", 12, "passages embedded per document")
 	ks := fs.String("k", "1,3,5,10", "K values to report (keep the largest below the corpus's document count)")
 	recallTarget := fs.Float64("recall-target", 0.95, "share of the best recall a K default must keep")
@@ -69,7 +71,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	c := eval.Chunking{Chars: *chunk, Overlap: *overlap, Max: *maxChunks}
+	c := eval.Chunking{Chars: *chunk, Overlap: *overlap, Step: *step, Cap: *embedCap, Max: *maxChunks}
 	var results []*eval.Result
 	for _, spec := range specs {
 		v, price, err := vectorizer(spec)

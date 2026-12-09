@@ -19,25 +19,27 @@ import (
 // text and its offline vectors and only gains the new model's rank.
 
 // studioVectorsTable is a folder's table: one row per passage of the
-// library's selected model. A pass replaces the table's rows whole: gchunks
-// cids are assigned 1..n in file order on every write of a folder, so a row
-// left from another model (or from before a rewrite) could name text it was
-// not computed from. The walk matches a model by name and dimensions, so it
-// never compares two models' distances.
-const studioVectorsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (
+// library's selected model, a passage being one window of a gchunk. A pass
+// replaces the table's rows whole: gchunks cids are assigned 1..n in file
+// order on every write of a folder, so a row left from another model (or
+// from before a rewrite) could name text it was not computed from. The walk
+// matches a model by name and dimensions, so it never compares two models'
+// distances.
+const studioVectorsTable = `CREATE TABLE studio_vectors (
 	cid INTEGER NOT NULL,
 	model TEXT NOT NULL,
+	part INTEGER NOT NULL,
 	dims INTEGER NOT NULL,
 	v BLOB NOT NULL,
-	PRIMARY KEY (cid, model))`
+	PRIMARY KEY (cid, model, part))`
 
 // EndpointHash is the cache key of a passage embedded whole with an
 // endpoint model: the endpoint, the model and every character of the text.
 // The endpoint is part of it because the same model name at another
-// endpoint answers different vectors; ChunkHash keeps the first embedCap
-// characters, which is what the offline model reads, while an endpoint
-// model is asked for the whole chunk, so its key must tell two passages
-// that differ only past that cut apart.
+// endpoint answers different vectors; ChunkHash keeps the first
+// offlineWindow.Cap characters, which is what the offline model reads,
+// while an endpoint model is asked for the whole chunk, so its key must
+// tell two passages that differ only past that cut apart.
 func EndpointHash(endpoint, model, text string) string {
 	h := sha1.Sum([]byte("endpoint\x00" + endpoint + "\x00" + model + "\x00" + text))
 	return hex.EncodeToString(h[:])
@@ -92,9 +94,10 @@ func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath st
 	return total, errs, nil
 }
 
-// endpointPart is one of a folder's passages and its cache key.
+// endpointPart is one window of a folder's gchunk and its cache key.
 type endpointPart struct {
 	cid  int64
+	part int
 	text string
 	h    string
 }
@@ -129,6 +132,9 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		dropStudioVectors(db)
 		return 0, nil, err
 	}
+	// The endpoint model's window: a gchunk longer than it is embedded as
+	// several passages, so every character gets a vector.
+	win := EndpointWindow(0)
 	var parts []endpointPart
 	for rows.Next() {
 		var cid int64
@@ -141,7 +147,9 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		if text.String == "" {
 			continue
 		}
-		parts = append(parts, endpointPart{cid: cid, text: text.String, h: EndpointHash(o.Endpoint, o.EmbedModel, text.String)})
+		for part, p := range Passages(text.String, win) {
+			parts = append(parts, endpointPart{cid: cid, part: part, text: p, h: EndpointHash(o.Endpoint, o.EmbedModel, p)})
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -242,21 +250,23 @@ func writeStudioVectors(db *sql.DB, model string, parts []endpointPart, blobs []
 	if err != nil {
 		return 0, err
 	}
+	// The table is replaced whole, so a table written before passages had
+	// a part is made again.
+	if _, err := tx.Exec("DROP TABLE IF EXISTS studio_vectors"); err != nil {
+		tx.Rollback()
+		return 0, err
+	}
 	if _, err := tx.Exec(studioVectorsTable); err != nil {
 		tx.Rollback()
 		return 0, err
 	}
-	if _, err := tx.Exec("DELETE FROM studio_vectors"); err != nil {
-		tx.Rollback()
-		return 0, err
-	}
-	st, err := tx.Prepare("INSERT INTO studio_vectors (cid, model, dims, v) VALUES (?, ?, ?, ?)")
+	st, err := tx.Prepare("INSERT INTO studio_vectors (cid, model, part, dims, v) VALUES (?, ?, ?, ?, ?)")
 	if err != nil {
 		tx.Rollback()
 		return 0, err
 	}
 	for i, p := range parts {
-		if _, err := st.Exec(p.cid, model, dims, blobs[i]); err != nil {
+		if _, err := st.Exec(p.cid, model, p.part, dims, blobs[i]); err != nil {
 			st.Close()
 			tx.Rollback()
 			return 0, err

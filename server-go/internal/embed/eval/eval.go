@@ -128,47 +128,72 @@ func Load(base, corpus string) (*Set, error) {
 }
 
 // Chunking is how documents are cut before embedding, as the index cuts
-// passages: Chars per passage, Overlap between neighbours, and at most
-// Max per document.
+// passages: Chars per passage, Overlap between neighbours, at most Max per
+// document. Step, when set, is how far passages advance; the index derives
+// it from the model's embedding window, so its heads tile the text. Cap,
+// when set, is how many characters from each passage's start the model
+// reads: the offline model's window. Both default to the passage cut
+// (Step Chars-Overlap) and the whole passage (Cap 0).
 type Chunking struct {
-	Chars, Overlap, Max int
+	Chars, Overlap, Step, Cap, Max int
 }
 
-// DefaultChunking is the Studio index's: 1,000 characters, 120 overlap,
-// 12 passages.
+// DefaultChunking is the Studio index's passages: 1,000 characters, 120
+// overlap, 12 passages, embedded whole as the harness has measured them.
 var DefaultChunking = Chunking{Chars: 1000, Overlap: 120, Max: 12}
 
 func (c Chunking) chunks(text string) []string {
 	if c.Chars <= 0 {
 		c = DefaultChunking
 	}
-	// embed.Chunk cuts at the index's fixed size (and skips a passage that
-	// is mostly not prose); it takes the number of passages, so Max is its
-	// limit. A different size is cut here with the same rule (the tail of
-	// each step overlaps the next).
-	if c.Chars == 1000 && c.Overlap == 120 {
-		limit := c.Max
-		if limit <= 0 {
-			limit = 1 << 20
-		}
-		return embed.Chunk(text, limit)
-	}
-	step := c.Chars - c.Overlap
+	step := c.Step
 	if step <= 0 {
-		step = c.Chars
+		step = c.Chars - c.Overlap
+		if step <= 0 {
+			step = c.Chars
+		}
+	}
+	limit := c.Max
+	if limit <= 0 {
+		limit = 1 << 20
 	}
 	var out []string
-	for start := 0; start < len(text); start += step {
-		end := min(start+c.Chars, len(text))
-		out = append(out, text[start:end])
-		if end == len(text) {
-			break
+	if c.Chars == 1000 {
+		// The index's passage length: cut with its own rule (a passage that
+		// is mostly not prose is passed by), at the step being measured.
+		out = embed.ChunkStep(text, step, limit)
+	} else {
+		// A different size is cut here with the same rule (the tail of each
+		// step overlaps the next).
+		for start := 0; start < len(text); start += step {
+			end := min(start+c.Chars, len(text))
+			out = append(out, text[start:end])
+			if end == len(text) {
+				break
+			}
+		}
+		if len(out) > limit {
+			out = out[:limit]
 		}
 	}
-	if c.Max > 0 && len(out) > c.Max {
-		out = out[:c.Max]
+	if c.Cap > 0 {
+		for i, p := range out {
+			out[i] = headRunes(p, c.Cap)
+		}
 	}
 	return out
+}
+
+// headRunes is the first n runes of s.
+func headRunes(s string, n int) string {
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j]
+		}
+		i++
+	}
+	return s
 }
 
 // Passage is one embedded chunk.
