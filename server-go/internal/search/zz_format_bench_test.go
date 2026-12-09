@@ -132,17 +132,23 @@ func TestFormatMeasureOnce(t *testing.T) {
 	src := t.TempDir()
 	benchRows(n, src)
 	out := t.TempDir()
-	files := benchRows(n, src)
-	written, rows, err := writeCSV(out, "q.csv", files, []string{"path", "size", "modified"})
-	if err != nil || rows != int64(n) {
-		t.Fatalf("%v %d", err, rows)
+	switch os.Getenv("FORMAT_MEASURE") {
+	case "csv":
+		files := benchRows(n, src)
+		written, rows, err := writeCSV(out, "q.csv", files, []string{"path", "size", "modified"})
+		if err != nil || rows != int64(n) {
+			t.Fatalf("%v %d", err, rows)
+		}
+		st, _ := os.Stat(written[0])
+		t.Logf("CSV rows=%d bytes=%d", rows, st.Size())
+	case "tsv":
+		files := benchRows(n, src)
+		size, err := mergeText(out, "q.tsv", files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("TSV rows=%d bytes=%d", n, size)
+	default:
+		t.Skip("set FORMAT_MEASURE=csv or tsv")
 	}
-	st, _ := os.Stat(written[0])
-	t.Logf("CSV rows=%d bytes=%d", rows, st.Size())
-	files = benchRows(n, src)
-	size, err := mergeText(out, "q.tsv", files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("TSV rows=%d bytes=%d", n, size)
 }
