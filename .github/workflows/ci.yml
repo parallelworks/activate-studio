@@ -203,10 +203,12 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
-      - name: go test
+      # The rest of the Go suite runs in the go job: several of its tests
+      # assume a Linux host and fail on a Mac.
+      - name: go test (the remote helper)
         if: matrix.part == 'server'
         working-directory: server-go
-        run: go test -p 4 ./...
+        run: go test ./cmd/studio-remote ./internal/remotepass && go test -run 'TestONNXRuntimeFromTheWheel|TestHelperPlatforms' ./internal/userlibs
       # The rsync macOS ships (2.6.9 or openrsync) run with the command
       # lines Studio builds for it: a copy on this computer and a send
       # through a stand-in remote shell, to a folder whose name holds
