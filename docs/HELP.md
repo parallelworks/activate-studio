@@ -49,6 +49,8 @@ A step that cannot apply here, such as pw code on a Studio that is not connected
 
 Ask in plain language. The assistant searches your libraries, reads the files that matter, and links each source; a link opens the file in the Library, in the library it came from. A file a reply only names, such as `reports/plan.docx` or its full path, opens the same way when it is in one of your libraries. Conversations are kept in the Studio. A chat goes into a library only when you save it, and is then searchable like any other file.
 
+Equations in an answer are typeset, whether the model writes them as `\( \)` and `\[ \]`, `$$ $$`, or single dollars such as `$x^2$`. Prices such as $5 and $10, shell variables such as `$HOME`, and code are left as written. A formula that cannot be read shows its source, dimmed; hold the pointer over it for the reason. A saved chat, and any Markdown file in the Library, shows its equations too.
+
 ### Start a chat
 
 **New chat** opens an empty one; the starters under the box are examples to click.
