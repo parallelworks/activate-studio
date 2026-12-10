@@ -58,8 +58,10 @@ func remoteFolderCheck(dir string) string {
 	return `set -u
 d=` + shQuote(dir) + `
 mkdir -p -- "$d" 2>/dev/null || { echo "cannot make the export folder" >&2; exit 3; }
-r=$(readlink -f -- "$d") || exit 3
-dev=$(stat -c %d -- "$r") || exit 3
+r=$(cd "$d" 2>/dev/null && pwd -P) || exit 3
+# The host may be Linux (GNU stat) or macOS/BSD, whose stat takes -f.
+stdev() { if stat -c %s / >/dev/null 2>&1; then stat -c %d -- "$1"; else stat -f %d -- "$1"; fi; }
+dev=$(stdev "$r") || exit 3
 cur=$r
 child=
 while :; do
@@ -78,7 +80,7 @@ while :; do
   fi
   p=$(dirname -- "$cur")
   [ "$p" = "$cur" ] && break
-  pdev=$(stat -c %d -- "$p") || exit 3
+  pdev=$(stdev "$p") || exit 3
   [ "$pdev" = "$dev" ] || break
   child=$cur
   cur=$p
@@ -169,7 +171,7 @@ exit 0
 	}
 	st, err := e.remoteSh(ctx, t, `set -u
 s=$(mktemp -d -- `+shQuote(dir)+`/.staging.XXXXXX) || exit 3
-chmod 700 -- "$s" || exit 3
+chmod 700 "$s" || exit 3
 printf '%s\n' "$s"
 `, time.Minute)
 	if err != nil {
