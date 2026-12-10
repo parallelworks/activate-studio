@@ -85,7 +85,8 @@ const exportRefused = search.ExportRefused
 // with name, format, overwrite and destination. destination "server" (the
 // default) writes every row the query matches where the query runs, on the
 // library's own host for one there (search.Engine.Export); "download" sends
-// the file to the person and keeps nothing (search.Engine.ExportDownload).
+// the file to the person: it answers a one-time link the page saves from, so
+// the download streams to disk (search.Engine.ExportDownload).
 func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r)
 	if err != nil {
@@ -131,26 +132,18 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return gufiError(w, err, cmds())
 		}
-		defer res.Cleanup()
-		name := filepath.Base(res.File)
-		ct := "text/tab-separated-values; charset=utf-8"
-		if res.Format == "sqlite" {
-			ct = "application/vnd.sqlite3"
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-		w.Header().Set("X-Export-Rows", strconv.FormatInt(res.Rows, 10))
-		w.Header().Set("X-Export-Bytes", strconv.FormatInt(res.Bytes, 10))
-		f, err := os.Open(res.File)
+		// The file waits for the page's download link, which the browser or
+		// the app window streams to disk; the page never holds the rows.
+		tok, err := keepForFetch(res, viewer)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		http.ServeContent(w, r, name, st.ModTime(), f)
+		apierr.JSON(w, 200, struct {
+			*search.ExportResult
+			Name string              `json:"name"`
+			URL  string              `json:"url"`
+			Gufi []gufitrace.Command `json:"gufi"`
+		}{res.ExportResult, filepath.Base(res.File), "/api/query/export-downloads/" + tok, cmds()})
 		return nil
 	}
 	res, err := s.Engine.Export(ctx, body, viewer, s.kbLabel(), access)

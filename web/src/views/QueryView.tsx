@@ -14,7 +14,8 @@ import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
-import { exportName, saveBlob, saveText, toTsv } from '../tableExport'
+import { exportName, saveText, toTsv } from '../tableExport'
+import { saveFromStudio } from '../libraryDownload'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
 import {
@@ -235,10 +236,12 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         throw new Error(data.message ?? data.error ?? `${res.status}`)
       }
       if (destination === 'download') {
-        const rows = Number(res.headers.get('X-Export-Rows') ?? 0)
-        const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? exportName('query', '', new Date(), 'tsv')
-        saveBlob(name, await res.blob())
-        setDownloaded({ rows, name })
+        // The Studio made the file and answers a link to it: the browser or
+        // the app window saves it as it arrives, so the page never holds the
+        // rows, however many there are.
+        const made = await res.json() as { rows: number; name: string; url: string }
+        saveFromStudio(made.url, made.name)
+        setDownloaded({ rows: made.rows, name: made.name })
       } else {
         setExported(await res.json())
       }
@@ -566,7 +569,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           )}
           {downloaded && (
             <Callout tone="success" live className="query-exported">
-              Downloaded {downloaded.rows.toLocaleString()} {downloaded.rows === 1 ? 'row' : 'rows'} to <code>{downloaded.name}</code>.
+              Downloading {downloaded.rows.toLocaleString()} {downloaded.rows === 1 ? 'row' : 'rows'} as <code>{downloaded.name}</code>. It is saved as it arrives, in your Downloads folder.
             </Callout>
           )}
           {exportError && <Callout tone="error" live className="query-export-error">{exportError}</Callout>}

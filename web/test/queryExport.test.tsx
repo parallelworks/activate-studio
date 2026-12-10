@@ -22,17 +22,19 @@ let exports: any[] = []
 let runs: any[] = []
 let blobs: Blob[] = []
 let names: string[] = []
+let hrefs: string[] = []
 beforeEach(() => {
   resetScopesForTests()
   exports = []
   runs = []
   blobs = []
   names = []
+  hrefs = []
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
   // The results table measures itself.
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => { blobs.push(b); return 'blob:x' }, revokeObjectURL: () => {} }))
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); hrefs.push(this.getAttribute('href') ?? '') })
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
     if (url === '/api/query/saved') return json([])
@@ -95,14 +97,14 @@ describe('exporting from the Query page', () => {
     expect(screen.getByText('gufi_query exit 0')).toBeInTheDocument()
   })
 
-  it('Full query, downloaded asks for a download and says how many rows came', async () => {
+  it('Full query, downloaded saves from the Studio\'s link, never holding the rows in the page', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/query/saved') return json([])
       if (url === '/api/query') { runs.push(JSON.parse(String(init?.body))); return json(ROWS) }
       if (url === '/api/query/export') {
         exports.push(JSON.parse(String(init?.body)))
-        return new Response('a\tb\n', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="query-20261207-1300.tsv"', 'X-Export-Rows': '2500' } })
+        return json({ rows: 2500, name: 'query-20261207-1300.tsv', url: '/api/query/export-downloads/abc123' })
       }
       if (url === '/api/config') return json({ appName: 'Studio', libraries: [LIBRARY] })
       return json({})
@@ -111,8 +113,10 @@ describe('exporting from the Query page', () => {
     await choose('Full query, downloaded')
     await waitFor(() => expect(exports).toHaveLength(1))
     expect(exports[0].destination).toBe('download')
-    expect(await screen.findByText(/Downloaded 2,500 rows to/)).toBeInTheDocument()
+    expect(await screen.findByText(/Downloading 2,500 rows as/)).toBeInTheDocument()
     expect(names).toContain('query-20261207-1300.tsv')
+    expect(hrefs).toContain('/api/query/export-downloads/abc123')
+    expect(blobs).toHaveLength(0)
   })
 
   it('exports SQL of your own as TSV as well', async () => {
