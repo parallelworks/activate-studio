@@ -14,7 +14,7 @@ import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
-import { exportName, saveBlob, saveText, toCsv, toTsv } from '../tableExport'
+import { exportName, saveBlob, saveText, toTsv } from '../tableExport'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
 import {
@@ -236,7 +236,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       }
       if (destination === 'download') {
         const rows = Number(res.headers.get('X-Export-Rows') ?? 0)
-        const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? exportName('query')
+        const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? exportName('query', '', new Date(), 'tsv')
         saveBlob(name, await res.blob())
         setDownloaded({ rows, name })
       } else {
@@ -249,10 +249,11 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     }
   }
 
-  // Export itself: the rows on screen, at most 2,000, as CSV to this
-  // computer. The arrow beside it has the full-query choices.
+  // Export itself: the rows on screen, at most 2,000, to this computer, as
+  // tab-separated text like the full exports. The arrow beside it has the
+  // full-query choices.
   const exportRows = (r: QueryResult) => {
-    saveText(exportName('query'), toCsv(r.columns, r.rows))
+    saveText(exportName('query', '', new Date(), 'tsv'), toTsv(r.columns, r.rows), 'text/tab-separated-values;charset=utf-8')
   }
 
   const saveQuery = async () => {
@@ -511,12 +512,12 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* The rows as returned, sizes in bytes, for a spreadsheet or a script. */}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => toTsv(result.columns, result.rows)}
                   title="Copy the rows as tab-separated text, which a spreadsheet pastes into columns" />
-                {/* Export: the rows shown, as CSV to this computer; the arrow
+                {/* Export: the rows shown, as TSV to this computer; the arrow
                     beside it has the full-query choices, kept where the query
                     runs or sent here. */}
                 <span className="export-split">
                   <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)}
-                    title="The rows shown, at most 2,000, as CSV, saved to your computer">
+                    title="The rows shown, at most 2,000, as tab-separated text, saved to your computer">
                     Export
                   </Button>
                   {exportFullOffered && (

@@ -29,7 +29,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('exporting where people sign in', () => {
-  it('Export saves the rows shown as CSV for a person who is not one of the Studio\'s administrators', async () => {
+  it('Export saves the rows shown as TSV for a person who is not one of the Studio\'s administrators', async () => {
     const blobs: Blob[] = []
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => { blobs.push(b); return 'blob:x' }, revokeObjectURL: () => {} }))
     const names: string[] = []
@@ -39,10 +39,10 @@ describe('exporting where people sign in', () => {
     await screen.findByText('reports/q1.pdf')
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitFor(() => expect(names).toHaveLength(1))
-    expect(names[0]).toMatch(/^query-\d{4}-\d\d-\d\d-\d{4}\.csv$/)
+    expect(names[0]).toMatch(/^query-\d{4}-\d\d-\d\d-\d{4}\.tsv$/)
     expect(exports).toHaveLength(0)
     const text = await new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsText(blobs[0]) })
-    expect(text).toBe('path,bytes\r\nreports/q1.pdf,1000\r\n')
+    expect(text).toBe('path\tbytes\nreports/q1.pdf\t1000\n')
   })
 
   it('offers no arrow at all to a person who may not run a full export', async () => {

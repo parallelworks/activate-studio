@@ -56,7 +56,7 @@ const choose = async (label: string) => {
 }
 
 describe('exporting from the Query page', () => {
-  it('Export saves the rows shown as CSV to this computer and asks the server for nothing', async () => {
+  it('Export saves the rows shown as TSV to this computer and asks the server for nothing', async () => {
     await run()
     expect(screen.queryByRole('button', { name: 'Export CSV' })).toBeNull()
     expect(screen.queryByRole('combobox', { name: 'Export format' })).toBeNull()
@@ -64,10 +64,10 @@ describe('exporting from the Query page', () => {
     expect(button.getAttribute('title')).toContain('rows shown')
     fireEvent.click(button)
     await waitFor(() => expect(names).toHaveLength(1))
-    expect(names[0]).toMatch(/^query-\d{4}-\d\d-\d\d-\d{4}\.csv$/)
+    expect(names[0]).toMatch(/^query-\d{4}-\d\d-\d\d-\d{4}\.tsv$/)
     expect(exports).toHaveLength(0)
     const text = await new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsText(blobs[0]) })
-    expect(text).toBe('path,bytes\r\nreports/q1.pdf,1000\r\nreports/q2.pdf,900\r\n')
+    expect(text).toBe('path\tbytes\nreports/q1.pdf\t1000\nreports/q2.pdf\t900\n')
   })
 
   it('the arrow offers the two full-query choices, each saying what it costs', async () => {

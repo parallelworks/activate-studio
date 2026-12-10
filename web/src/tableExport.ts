@@ -23,11 +23,11 @@ export function toTsv(columns: string[], rows: string[][]): string {
 
 /** A file name for an export: the kind, a few words of what it was, and the
  *  local date and time, such as search-budget-report-2026-10-27-1405.csv. */
-export function exportName(kind: string, words = '', at = new Date()): string {
+export function exportName(kind: string, words = '', at = new Date(), ext = 'csv'): string {
   const slug = words.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
   const p = (n: number) => String(n).padStart(2, '0')
   const stamp = `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}`
-  return `${[kind, slug, stamp].filter(Boolean).join('-')}.csv`
+  return `${[kind, slug, stamp].filter(Boolean).join('-')}.${ext}`
 }
 
 /** Saves text as a file: the browser's download, and in the macOS app's
