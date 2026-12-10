@@ -172,10 +172,16 @@ func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libra
 	}
 	folderWarning := remoteFolderWarning(r.Stdout)
 	// A name is taken when either form is there: the file itself, or the
-	// files a thread of SQL of your own.
+	// files a thread of SQL of your own (its number's suffix, as here: a
+	// file named otherwise is not one of them).
 	if !o.Overwrite {
 		check := `if [ -e ` + shQuote(file) + ` ]; then exit 1; fi
-if ls ` + shQuote(file) + `.* >/dev/null 2>&1; then exit 1; fi
+for f in ` + shQuote(file) + `.*; do
+  [ -e "$f" ] || continue
+  s=${f##*.}
+  case $s in ''|*[!0-9]*) continue;; esac
+  exit 1
+done
 exit 0
 `
 		r, err := e.remoteSh(ctx, t, check, time.Minute)
@@ -235,14 +241,21 @@ rm -f -- $files
 		}
 	}
 	// The name is taken in dir once whole: a link refuses one already there,
-	// a replace moves the new file over the old one.
+	// a replace moves the new file over the old one. A replace removes the
+	// old threads only after the new file has taken the name, so a move that
+	// fails leaves the old export as it was.
 	pub := `set -u
 if ` + strconv.FormatBool(o.Overwrite) + `; then
-  rm -f -- ` + shQuote(file) + `.*
   mv -f -- ` + shQuote(staged) + ` ` + shQuote(file) + ` || exit 3
+  for f in ` + shQuote(file) + `.*; do
+    [ -e "$f" ] || continue
+    s=${f##*.}
+    case $s in ''|*[!0-9]*) continue;; esac
+    rm -f -- "$f" || exit 3
+  done
 else
   ln -- ` + shQuote(staged) + ` ` + shQuote(file) + ` || exit 4
-  rm -f -- ` + shQuote(staged) + `
+  rm -f -- ` + shQuote(staged) + ` || exit 3
 fi
 `
 	r, err = e.remoteSh(ctx, t, pub, time.Minute)
@@ -482,13 +495,22 @@ rm -f -- $files
 			}
 		}
 		if err == nil {
-			cat, cerr := e.RemoteGufi(ctx, t.Site, t.Key, []string{"cat", "--", staged}, GufiOpts{Timeout: ExportTimeout})
-			if cerr != nil {
-				err = cerr
-			} else if cat.Code != 0 {
-				err = apierr.New(502, "the export on %s could not be read: %s", remote.SiteName(t.Site), lastLine(cat.Stderr))
-			} else if werr := os.WriteFile(file, cat.Raw, 0o644); werr != nil {
-				err = apierr.New(500, "the export could not be written here: %v", werr)
+			// Written here as the host sends it, so a file larger than this
+			// computer's memory is never held whole on the way.
+			f, ferr := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+			if ferr != nil {
+				err = apierr.New(500, "the export could not be written here: %v", ferr)
+			} else {
+				cat, cerr := e.RemoteGufi(ctx, t.Site, t.Key, []string{"cat", "--", staged}, GufiOpts{Timeout: ExportTimeout, To: f})
+				closeErr := f.Close()
+				switch {
+				case cerr != nil:
+					err = cerr
+				case cat.Code != 0:
+					err = apierr.New(502, "the export on %s could not be read: %s", remote.SiteName(t.Site), lastLine(cat.Stderr))
+				case closeErr != nil:
+					err = apierr.New(500, "the export could not be written here: %v", closeErr)
+				}
 			}
 		}
 	} else if o.Format == gufi.ExportSQLite {

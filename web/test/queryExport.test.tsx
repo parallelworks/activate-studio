@@ -76,7 +76,7 @@ describe('exporting from the Query page', () => {
     expect(await screen.findByText('Full query, kept on the server')).toBeInTheDocument()
     expect(screen.getByText('Full query, downloaded')).toBeInTheDocument()
     expect(screen.getByText(/written where the query runs/)).toBeInTheDocument()
-    expect(screen.getByText(/streamed to this computer/)).toBeInTheDocument()
+    expect(screen.getByText(/sent to this computer/)).toBeInTheDocument()
   })
 
   it('Full query, kept on the server writes every row as TSV and shows the path, downloads and warnings', async () => {

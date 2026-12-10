@@ -520,6 +520,23 @@ func secs(d time.Duration) int { return int(math.Round(d.Seconds())) }
 // error is ssh itself failing (exit 255 over plain ssh); a command that ran
 // and exited nonzero is a Result with its code.
 func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (Result, error) {
+	var out bytes.Buffer
+	r, err := p.runOnceTo(ctx, site, key, argv, timeout, input, &out)
+	if err == nil {
+		r.Stdout = out.String()
+		r.Raw = out.Bytes()
+	}
+	return r, err
+}
+
+// RunTo is RunOnce with the command's output written to w as it arrives,
+// for a file that must not be held whole here: the same one ssh call,
+// timeout and stderr handling, but nothing of the output is kept.
+func (p *Pool) RunTo(ctx context.Context, site, key string, argv []string, timeout time.Duration, w io.Writer) (Result, error) {
+	return p.runOnceTo(ctx, site, key, argv, timeout, nil, w)
+}
+
+func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader, w io.Writer) (Result, error) {
 	if len(argv) == 0 {
 		return Result{}, apierr.New(400, "no command")
 	}
@@ -530,9 +547,8 @@ func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, tim
 	if err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	var out bytes.Buffer
 	var errb tailBuf
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	cmd.Stdout, cmd.Stderr = w, &errb
 	if input != nil {
 		cmd.Stdin = input
 	}
@@ -566,8 +582,7 @@ func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, tim
 		}
 		return Result{}, apierr.New(502, "%s", siteSaid(site, last))
 	}
-	raw := out.Bytes()
-	return Result{Code: code, Stdout: string(raw), Raw: raw, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
+	return Result{Code: code, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
 }
 
 func lastLine(s string) string {

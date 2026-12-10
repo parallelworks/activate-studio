@@ -533,7 +533,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                         },
                         {
                           label: 'Full query, downloaded',
-                          description: 'Every matching row, streamed to this computer. Can be large or slow.',
+                          description: 'Every matching row, sent to this computer. Can be large or slow.',
                           disabled: exporting,
                           onClick: () => void exportAll('download'),
                         },
