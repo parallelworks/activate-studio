@@ -145,8 +145,8 @@ own:
 - `embed.DefaultK(name)` is the starting K: 5 for bge-small, which is the
   one measured model that keeps 98% of its recall at 5, and 10 for the
   others and for unrecognized names. On this 15-document set 10 is the
-  largest K measured, a floor rather than a measured plateau; the harness
-  reports the model's real value (`recommendedK`) as a set grows.
+  largest K measured, a floor rather than a measured plateau; a larger set may
+  want more.
 
 ## Where the vectors live
 
@@ -157,16 +157,21 @@ writes `studio_vectors` in the same `db.db`:
 
 ```sql
 CREATE TABLE studio_vectors (
-  cid INTEGER NOT NULL, model TEXT NOT NULL, dims INTEGER NOT NULL, v BLOB NOT NULL,
-  PRIMARY KEY (cid, model))
+  cid INTEGER NOT NULL, model TEXT NOT NULL, part INTEGER NOT NULL,
+  dims INTEGER NOT NULL, v BLOB NOT NULL,
+  PRIMARY KEY (cid, model, part))
 ```
 
 One row per passage of the selected model, `cid` naming the `gchunks` row,
-`dims` the model's native dimensions. The pass embeds the whole passage
-(no 800-character cut) and reuses the embedding cache, keyed by the model
-and the whole text. It replaces the folder's rows whole: the passages are
-numbered afresh on every write of a folder, so a row left from another
-model could name text it was not computed from.
+`part` its passage within the chunk, `dims` the model's native dimensions.
+A chunk longer than the model's input window is embedded as several
+passages, so every character is seen; the window comes from what the
+server reports, the limit set in Settings, the size a pass learned, or 800
+characters. The cache key names the model, the cut's shape and the passage
+(`w<cap>.<step>:<hash>`), so a window change re-embeds. The pass replaces
+the folder's rows whole: the passages are numbered afresh on every write of
+a folder, so a row left from another model could name text it was not
+computed from.
 
 The walk reads `studio_vectors` per configured model: one statement per
 model, matched by exact name and dimensions, its distance fused by rank

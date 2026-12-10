@@ -395,7 +395,7 @@ const maxInputChars = 1_000_000
 // (STUDIO_EMBED_MAX_CHARS), or 0.
 func envChars() int {
 	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("STUDIO_EMBED_MAX_CHARS")))
-	if n < 0 {
+	if n < embed.MinEndpointChars {
 		return 0
 	}
 	return n

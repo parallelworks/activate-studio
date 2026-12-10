@@ -678,3 +678,66 @@ func TestPassRecutsWhatTheEndpointRefuses(t *testing.T) {
 		t.Errorf("the log does not say the window it settled at:\n%s", errb.String())
 	}
 }
+
+// A folder the pass embeds before another one narrows the window keeps its
+// wider cut unless the whole library is cut again at the size that fits:
+// the run does that, so both folders hold vectors of one window.
+func TestTheWholeLibraryIsCutAgainAtTheWindowThatFits(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "gufi_sqlite3")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var refused, longest int32
+	srv := refusingServer(t, 700, &refused, &longest)
+	defer srv.Close()
+	root := t.TempDir()
+	a := filepath.Join(root, "a")
+	b := filepath.Join(root, "b")
+	for _, dir := range []string{a, b} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		execAll(t, filepath.Join(dir, "db.db"), "CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT)")
+	}
+	setWords(t, a, []doc{{ino: "1", name: "a.txt", text: "a short passage of text"}})
+	setWords(t, b, []doc{{ino: "2", name: "b.txt", text: paper("quokkas")}})
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	fill(t, cache, []doc{{ino: "1", name: "a.txt", text: "a short passage of text"}, {ino: "2", name: "b.txt", text: paper("quokkas")}})
+	var out, errb strings.Builder
+	res, err := Pass(context.Background(), PassOptions{
+		Index: root, Backend: "lembed", Model: "/nonexistent.gguf",
+		GufiSqlite3: stub, Cache: cache, Scratch: t.TempDir(), Out: &out, Err: &errb, Jobs: 1, MaxChunks: 4,
+		EmbedModel: "m", Endpoint: srv.URL, EndpointModels: []string{"m"}, EndpointBatch: 4,
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out.String(), errb.String())
+	}
+	if res.EndpointErrors != 0 {
+		t.Fatalf("the pass failed %d folders: %s\n%s", res.EndpointErrors, errb.String(), out.String())
+	}
+	want := WindowForChars(700)
+	for _, dir := range []string{a, b} {
+		rows, whole := vectorsAt(t, filepath.Join(dir, "db.db"), "m", want)
+		ps := passagesOf(t, filepath.Join(dir, "db.db"), want)
+		if len(ps) == 0 {
+			t.Fatalf("%s has no chunks", dir)
+		}
+		if !whole {
+			t.Errorf("%s holds a passage outside the 700-character cut", dir)
+		}
+		for cid, n := range ps {
+			if rows[cid] != n {
+				t.Errorf("%s: chunk %d has %d vectors, want %d at the 700-character cut", dir, cid, rows[cid], n)
+			}
+		}
+	}
+	if !strings.Contains(errb.String(), "cutting the whole library again at 700 characters") {
+		t.Errorf("the log does not say the library was cut again:\n%s", errb.String())
+	}
+	if atomic.LoadInt32(&refused) == 0 {
+		t.Error("the server refused nothing: the pass never asked at the wider window")
+	}
+	if n := atomic.LoadInt32(&longest); n > 700 {
+		t.Errorf("the endpoint saw %d characters, want at most 700", n)
+	}
+}

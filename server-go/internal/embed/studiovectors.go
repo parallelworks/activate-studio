@@ -176,8 +176,9 @@ func (w *endpointWindow) shrink(err error) (from, to int, ok bool) {
 }
 
 // maxEndpointRetries bounds how often one folder is cut again after a
-// refusal: each narrows the window at least to three quarters, so eight
-// reach MinEndpointChars from any window.
+// refusal: each narrows the window to three quarters of the last, so from
+// the default 800 characters eight reach 78, and the whole-library pass
+// that follows reaches MinEndpointChars if a folder is still refused.
 const maxEndpointRetries = 8
 
 // endpointPart is one window of a folder's gchunk and its cache key.

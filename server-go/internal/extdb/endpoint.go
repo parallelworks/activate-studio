@@ -173,6 +173,8 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 }
 
 // maxEmbedRetries bounds how often one conversion is cut again after a
-// refusal: each narrows the window at least to three quarters, so eight
-// reach embed.MinEndpointChars from any window.
+// refusal: each narrows the window to three quarters of the last, so from
+// the default 800 characters eight reach 78. A server whose real limit is
+// below that leaves the refused passages without vectors in the first
+// conversion; the next one starts at the learned 78 and fits.
 const maxEmbedRetries = 8

@@ -1258,7 +1258,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		// library is cut again at the size that fits, and again if that
 		// pass learns a smaller one, so no folder keeps vectors of a wider
 		// cut and none is left without them.
-		for i, last := 0, ws.cap(); i < 3; i++ {
+		for i, last := 0, ws.start; i < 3; i++ {
 			now := ws.cap()
 			if now >= last {
 				break
