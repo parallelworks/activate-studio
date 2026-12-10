@@ -1160,6 +1160,10 @@ func (t *pwTurn) sawSignIn(said string, expired, stop bool) {
 		var si pwcode.SignIn
 		if s := pwSites(); s != nil {
 			si = s.Daemon.NoteSignIn(t.cluster, t.key, t.machine, expired)
+			if t.link != nil && t.link.Site == agentsites.Local {
+				const stop = "pw code daemon stop"
+				si.Message = strings.ReplaceAll(si.Message, stop, s.Daemon.Command(t.link.Session, stop))
+			}
 		} else {
 			si = pwcode.SignIn{State: pwcode.SignedOut, Machine: t.machine, Message: pwcode.SignInMessage(t.machine, "", expired)}
 		}

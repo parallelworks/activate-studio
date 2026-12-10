@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -79,11 +80,7 @@ func (s *Service) SocketPaths() []string {
 	if v := s.p.Getenv("PW_CODE_SOCKET"); v != "" {
 		return []string{v}
 	}
-	state := s.p.Getenv("XDG_STATE_HOME")
-	if state == "" {
-		home, _ := os.UserHomeDir()
-		state = filepath.Join(home, ".local", "state")
-	}
+	state := s.stateHome()
 	path := func(key string) string { return filepath.Join(state, "pw", "code-"+key+".sock") }
 	key, host := HostKey(), hostName()
 	if key == host {
@@ -113,16 +110,30 @@ func (s *Service) dial(ctx context.Context) (net.Conn, error) {
 	return nil, first
 }
 
-// transport is for requests to this host's daemon, each on a connection
-// of its own that closes with the answer's body. Unless open, one is made
-// only to a daemon on the Studio's platform (dialChecked).
-func (s *Service) transport(open bool) *http.Transport {
-	dial := s.dialChecked
-	if open {
-		dial = s.dial
+// transport is for a request of route to this host's daemon, or with at to
+// one of the two, on a connection of its own that closes with the answer's
+// body. One that carries the person's work goes only to a daemon on the
+// Studio's platform (dialCheckedAt). used is which daemon it went to.
+func (s *Service) transport(at place, route string) (tr *http.Transport, used func() place) {
+	var went atomic.Int32
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var conn net.Conn
+		var err error
+		to := at
+		if at == routed {
+			conn, to, err = s.dialFor(ctx, sessionOf(route))
+		} else if !openRoute(route) {
+			conn, err = s.dialCheckedAt(ctx, at)
+		}
+		// What asks nothing of the daemon's platform goes to it anyway.
+		if conn == nil && openRoute(route) {
+			if at == routed {
+				to = accounts
+			}
+			conn, err = s.dialAt(ctx, to)
+		}
+		went.Store(int32(to))
+		return conn, err
 	}
-	return &http.Transport{
-		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
-		DisableKeepAlives: true,
-	}
+	return &http.Transport{DialContext: dial, DisableKeepAlives: true}, func() place { return place(went.Load()) }
 }

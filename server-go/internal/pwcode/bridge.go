@@ -100,7 +100,7 @@ func (r *remoteClient) command(ctx context.Context) (*exec.Cmd, error) {
 	if spawn != nil {
 		return spawn(r.resource, r.key), nil
 	}
-	t, err := r.s.target(ctx, daemonAt{r.resource, r.key})
+	t, err := r.s.target(ctx, daemonAt{resource: r.resource, key: r.key})
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (r *remoteClient) bridge() *bridge {
 		return b
 	}
 	b := &bridge{id: r.id, resource: r.resource, last: time.Now(), spawn: r.command}
-	if at := (daemonAt{r.resource, r.key}); r.s.checksPlatform() {
+	if at := (daemonAt{resource: r.resource, key: r.key}); r.s.checksPlatform() {
 		b.allowed = func(ctx context.Context, st *jsonv.Object) error { return r.s.allowed(ctx, at, st) }
 	}
 	bs.m[r.id] = b
@@ -285,7 +285,7 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 		bs := r.s.bridges
 		host := r.s.p.StudioHost()
 		bs.mu.Lock()
-		t := bs.targets[daemonAt{r.resource, r.key}.id()+"|"+host]
+		t := bs.targets[daemonAt{resource: r.resource, key: r.key}.id()+"|"+host]
 		bs.mu.Unlock()
 		if t.other != "" {
 			return nil, &PlatformError{Site: r.resource, Daemon: t.other, Studio: host, Elsewhere: true}
@@ -588,7 +588,7 @@ func (s *Service) Sweep(now time.Time) int {
 
 // dropBridges closes the viewer's bridges to resource.
 func (s *Service) dropBridges(resource, key string) {
-	id := daemonAt{resource, key}.id()
+	id := daemonAt{resource: resource, key: key}.id()
 	for _, k := range []string{id, id + "|read"} {
 		s.bridges.mu.Lock()
 		b := s.bridges.m[k]
@@ -619,6 +619,7 @@ func (s *Service) CloseBridges() int {
 
 // Start runs the sweeper under a and closes every bridge at stop.
 func (s *Service) Start(a *app.App) {
+	s.ownLog = a.Log
 	a.Go("pw code bridge sweeper", func(ctx context.Context) {
 		t := time.NewTicker(SweepEvery)
 		defer t.Stop()
