@@ -436,6 +436,8 @@ html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; user-sel
 /* One list: every row on one line, left aligned, at the same size, its dot
    beside the text. A row's text is cut with an ellipsis before it wraps. */
 .status-line { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--pw-muted); padding: 2px 0; min-width: 0; white-space: nowrap; }
+/* The indexing bar under the footer's index line, full width of the footer. */
+.status-line.footer-progress { display: block; padding: 0 0 4px; }
 /* The dots keep their size; only text gives way. */
 .status-line > span:first-child:not(.identity-text), .identity-btn > span:first-child { flex-shrink: 0; }
 /* Reserves the footer's height while its first read is in flight. */

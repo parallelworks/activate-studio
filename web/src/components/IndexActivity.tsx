@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { shownInterval } from '../live'
 import { Button, Callout, ConfirmModal, CopyButton, Modal, ProgressBar, StatusDot, Table, toast, type BadgeVariant } from '@parallelworks/ui'
-import { api, type IndexJob, type IndexPhase, type IndexStatus } from '../api'
+import { api, type IndexJob, type IndexPhase, type IndexScan, type IndexStatus } from '../api'
 import { elapsed, fmtDuration, jobPercent, kickIndexStatus, phaseTimes, useIndexStatus } from '../indexActivity'
 
 /**
@@ -58,6 +58,17 @@ export function IndexPhaseList({ job }: { job: IndexJob }) {
         )
       })}
     </ol>
+  )
+}
+
+/** The look for changes a build or sync makes before its job starts: how
+ *  many folders it has checked. Its total is not known until it ends. */
+export function IndexScanView({ scan }: { scan: IndexScan }) {
+  return (
+    <div className="ix-job" aria-live="polite">
+      <ProgressBar label="Looking for changes" value={null} max={1}
+        detail={`${n(scan.folders)} folders checked so far`} />
+    </div>
   )
 }
 

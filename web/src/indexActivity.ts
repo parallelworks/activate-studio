@@ -96,6 +96,9 @@ export interface IndexSummary {
 
 const SHORT: Record<IndexPhase['id'], string> = { names: 'names', documents: 'documents', text: 'text', meaning: 'meaning' }
 
+/** What each phase is doing, in the words a person reads in the footer. */
+const STAGE: Record<IndexPhase['id'], string> = { names: 'file names', documents: 'finding documents', text: 'reading file contents', meaning: 'search by meaning' }
+
 /** The phase a job is in now, if any. */
 export function currentPhase(job: IndexJob | null | undefined): IndexPhase | null {
   return job?.phases?.find(p => p.state === 'running') ?? null
@@ -131,12 +134,14 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const ph = currentPhase(job)
     const pct = jobPercent(job)
     const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
+    // The whole job's share, so the number never drops back as a phase ends,
+    // then what it is doing now.
     const text = ph
-      ? `${what}: ${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ph.done > 0 ? ` ${ph.done.toLocaleString()} ${ph.unit} so far` : ''}`
-      : `${what}…`
+      ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
+      : `${what}${pct != null ? ` ${pct}%` : '…'}`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
-  if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Scanning: ${s.scan.folders.toLocaleString()} folders so far`, detail: 'Looking for what changed since the last sync.', running: true }
+  if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked`, detail: 'Looking for what changed since the last sync.', running: true }
   if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
   if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
   if (s.incomplete) {
