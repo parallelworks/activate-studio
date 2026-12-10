@@ -24,32 +24,33 @@ import (
 // chat through the platform), which keeps asking.
 
 // machineRules are the tools of names the Studio allows on a machine, as
-// pw code's rules, each tool by name (a wildcard is not matched), sorted.
-func machineRules(names []string) []string {
+// pw code's rules for its entry there, each tool by name (a wildcard is not
+// matched), sorted.
+func machineRules(entry string, names []string) []string {
 	out := []string{}
 	for _, n := range names {
 		if chatReadTools[n] {
-			out = append(out, studioToolPrefix+n)
+			out = append(out, entryPrefix(entry)+n)
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// machineRulesAll are every rule the Studio may have written, which Remove
-// takes back.
-func machineRulesAll() []string {
+// machineRulesAll are every rule the Studio may have written for its entry,
+// which Remove takes back.
+func machineRulesAll(entry string) []string {
 	names := make([]string, 0, len(chatReadTools))
 	for n := range chatReadTools {
 		names = append(names, n)
 	}
-	return machineRules(names)
+	return machineRules(entry, names)
 }
 
 // bridgeAllows is the tools r's person would have allowed on a machine, for
 // the card that asks, without pw code's prefix.
 func (m *Module) bridgeAllows(r *http.Request) []string {
-	rules := machineRules(specNames(m.personTools(r, m.personCtx(r))))
+	rules := machineRules(studioMCPName, specNames(m.personTools(r, m.personCtx(r))))
 	for i, s := range rules {
 		rules[i] = strings.TrimPrefix(s, studioToolPrefix)
 	}
@@ -248,8 +249,8 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer done()
-	run, ctx, who, machine := m.bridgeRun(), r.Context(), userID(r), firstNonEmpty(mach.Name, mach.ID)
-	look, err := m.bridgeLookAt(r, site, key, machine)
+	run, ctx, who, machine := m.bridgeRun(), r.Context(), m.toolsWho(r), firstNonEmpty(mach.Name, mach.ID)
+	look, err := m.bridgeLookAt(r, site, key, machine, url)
 	if err != nil {
 		return err
 	}
@@ -257,16 +258,16 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 	if look.entry != nil {
 		at, _, _ := look.entry.target()
 		if at != url {
-			return pwErr(409, "The studio entry in pw code on "+machine+" is for "+at+", not this Studio, so it was left as it is.")
+			return pwErr(409, "The "+toolsEntry(url)+" entry in pw code on "+machine+" is for "+entryFor(at)+", not this Studio, so it was left as it is.")
 		}
 		entry = true
 	}
-	rules, rulesWhy := bridgeRulesRun(ctx, run, site, key, "remove", machineRulesAll())
+	rules, rulesWhy := bridgeRulesRun(ctx, run, site, key, "remove", machineRulesAll(toolsEntry(url)))
 	if rulesWhy != "" {
 		return pwErr(502, "The Studio could not take its rules back on "+machine+": "+rulesWhy+". Nothing was removed.")
 	}
 	if entry {
-		res, err := run(ctx, site, key, []string{look.pw, "code", "mcp", "remove", "--scope", "user", studioMCPName}, 90*time.Second)
+		res, err := run(ctx, site, key, []string{look.pw, "code", "mcp", "remove", "--scope", "user", toolsEntry(url)}, 90*time.Second)
 		if err != nil {
 			return bridgeUnreached(machine, site, err)
 		}
@@ -274,6 +275,7 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 			return pwErr(502, "pw code on "+machine+" did not remove the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
 		}
 	}
+	m.toolsRelayDrop(who, mach.ID)
 	m.bridgePrefs().set(who, mach.ID, bridgePref{Declined: true})
 	m.A.Log.Info("mcp setup: the Studio's tools removed from pw code", "user", who, "machine", machine, "entry", entry, "rules", rules)
 	return reqbody.OK(w, reqbody.O("removed", entry, "rules", rules, "machine", machine))

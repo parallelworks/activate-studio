@@ -30,7 +30,7 @@ STAND = os.environ.get("STAND", "pw-stand")
 SET = os.environ.get("SET", "all")
 # olivia's login shell on teamcluster in extdb-remote: tcsh or bash.
 ADMIN_SHELL = os.environ.get("ADMIN_SHELL", "tcsh")
-HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
+HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "bob-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
 KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006"}
 MODEL = "stand/model-a"
 SITE = "pw://olivia/teamcluster"
@@ -528,13 +528,17 @@ def tools_setup():
     check("ada on ada-box: the entry is in her pw code", "studio" in on("ada-box", "ada", "pw code mcp list")[1])
     for mode in ("mtls12", "mtls"):
         tls(mode)
-        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+        # (A file where the relay's folder goes, so the tools cannot come
+        # over pw ssh either.)
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; mkdir -p ~/.local/state && rm -rf ~/.local/state/studio-mcp && touch ~/.local/state/studio-mcp")
         st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
         why = ((j or {}).get("why") or (j or {}).get("error") or "") if isinstance(j, dict) else b
         check(f"cy on oldbox, {mode}: not reported as working", st != 200 or not (j or {}).get("worked"), b[:300])
         check(f"cy on oldbox, {mode}: told it is TLS", "TLS" in why, why)
         check(f"cy on oldbox, {mode}: told a client certificate is one likely cause", CLIENT_CERT in why, why)
         check(f"cy on oldbox, {mode}: told the curl it used and its TLS library", "The curl used: /usr/bin/curl, OpenSSL/1.1.1" in why, why)
+        check(f"cy on oldbox, {mode}: told why they cannot come over pw ssh", "carry its tools there over pw ssh: " in why, why)
+        on("oldbox", "cy", "rm -f ~/.local/state/studio-mcp")
     tls("normal")
     signin("cy", "oldbox", "none")
     st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
@@ -577,6 +581,69 @@ def tools_call():
         summary = " ".join(d.get("summary", "") for d in res)
         check("cy on oldbox, client certificate asked: the tool call fails, and says it is TLS", res and res[-1].get("error") and "TLS" in summary, (res, t.said))
     tls("normal")
+
+
+def relay_session(user, machine, host):
+    """A session on user's machine continued in a chat of the Studio's, as
+    its conversation's id."""
+    s = platform(user, "POST", f"/api/code/machines/{machine}/sessions", {"workspace": f"/home/{user}", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call(user, "POST", "/api/chat/pwcode/continue", {"machine": machine, "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    check(f"{user}: a session on {host} continued in a chat", rid, b[:300])
+    return rid
+
+
+def relay_call(user, rid, name):
+    t = send(user, rid, 'use tool list_libraries {}')
+    res = [d for d in t.tools if d.get("phase") == "result"]
+    check(name, res and not res[-1].get("error"), (res, t.said))
+
+
+@scenario("tools-relay", "the Studio's tools over pw ssh, where the machine cannot reach its address", fast=True)
+def tools_relay():
+    tls("mtls12")
+    # bob's own machine: a tcsh login whose .cshrc puts an old curl first.
+    signin("bob", "bob-box", "signed")
+    on("bob-box", "bob", "mkdir -p ~/conda/bin && cat > ~/conda/bin/curl && chmod 755 ~/conda/bin/curl && rm -f ~/conda/curl.log", input=OLD_CURL, shell="/bin/sh")
+    on("bob-box", "bob", "echo 'setenv PATH $HOME/conda/bin:$PATH' >> ~/.cshrc; pw code daemon stop >/dev/null 2>&1; true", shell="/bin/sh")
+    try:
+        for user, host, login in (("cy", "oldbox", "bash"), ("bob", "bob-box", "tcsh, an old curl first on the PATH")):
+            machine = "m-" + host
+            on(host, user, "pw code mcp remove studio >/dev/null 2>&1; true", shell="/bin/sh")
+            st, j, b = call(user, "POST", "/api/mcp/bridge/setup", {"machineId": machine, "check": True})
+            check(f"{user} on {host} ({login}): set up over pw ssh, and tried", st == 200 and isinstance(j, dict) and j.get("worked") and j.get("relay") and j.get("tools"), b[:400])
+            ent = on(host, user, "pw code mcp get studio", shell="/bin/sh")[1]
+            check(f"{user} on {host}: the entry takes the tools from the relay", "relay:" in ent and URL in ent, ent[-300:])
+            _, modes, _ = on(host, user, "cd ~/.local/state/studio-mcp && stat -c '%a %F %U' . * */in", shell="/bin/sh")
+            check(f"{user} on {host}: its folders and FIFO are theirs alone", sorted(modes.split("\n")[:-1]) == sorted([f"700 directory {user}"] * 2 + [f"600 fifo {user}"]), modes)
+            rid = relay_session(user, machine, host)
+            if not rid:
+                continue
+            relay_call(user, rid, f"{user} on {host}: a Studio tool is called, and answers")
+            # Every pw ssh the Studio holds to the machine dropped.
+            n = root("teamcluster", f"""for p in /proc/[0-9]*; do a=$(tr '\\0' ' ' <$p/cmdline 2>/dev/null); case "$a" in *"pw-stand ssh "*"pw://{user}/{host} "*) kill -9 ${{p#/proc/}} && echo x ;; esac; done""")[1].count("x")
+            check(f"{user} on {host}: the Studio's pw ssh there dropped", n > 0, n)
+            relay_call(user, rid, f"{user} on {host}: the next call in the same chat answers")
+        used = on("bob-box", "bob", "cat ~/conda/curl.log 2>/dev/null", shell="/bin/sh")[1].strip()
+        check("bob: the old curl was never used", not used, used)
+        # Nobody else's: ada, on the same machine as bob, cannot read it.
+        out = on("ada-box", "ada", "ls /home/bob/.local/state/studio-mcp 2>&1; true")[1]
+        check("ada, on the machine bob's relay is on: cannot list it", "Permission denied" in out, out)
+        # Taken off again: the entry goes, and the relay with it.
+        st, j, b = call("bob", "POST", "/api/mcp/bridge/remove", {"machineId": "m-bob-box"})
+        check("bob: the tools taken off his machine", st == 200 and isinstance(j, dict) and j.get("removed"), b[:300])
+        ended = False
+        for _ in range(20):
+            ended = on("bob-box", "bob", "test -e ~/.local/state/studio-mcp/*/alive", shell="/bin/sh")[0] != 0
+            if ended:
+                break
+            time.sleep(0.5)
+        check("bob: and his relay ended there", ended)
+    finally:
+        tls("normal")
+        on("bob-box", "bob", "rm -rf ~/conda ~/.cshrc; pw code daemon stop >/dev/null 2>&1; true", shell="/bin/sh")
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
 
 
 # An old curl first on a tcsh login's PATH (an old Anaconda's, on OpenSSL

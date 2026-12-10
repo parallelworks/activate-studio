@@ -28,7 +28,7 @@ Three hosts on a Docker network of their own:
 | Host | Image | Accounts | What it is |
 |---|---|---|---|
 | teamcluster | ubuntu:24.04 | olivia, ada (sudo), bob (tcsh), cy, dan, eve | where the Studio runs as olivia; shared with everyone |
-| ada-box | ubuntu:24.04 | ada (sudo) | ada's own machine, OpenSSL 3 |
+| ada-box | ubuntu:24.04 | ada (sudo), bob (tcsh) | ada's own machine, OpenSSL 3; as bob-box, bob's |
 | oldbox | rockylinux:8 | cy | cy's own machine: curl 7.61 and OpenSSL 1.1.1, no sudo |
 
 The Studio runs with `AUTH_REQUIRED=1` and `REQUIRE_PERSONAL_KEY=1`: each person signs in with a token the run mints and keeps a personal key, and pw code runs as them. In front of it, as on the platform, are a session proxy (`/me/session/olivia/studio`, which takes a person's platform key or sign-in) and a TLS front at `https://studio.bed:8443`, signed by the run's CA, which every host trusts.
@@ -68,8 +68,9 @@ Each scenario runs as the people it names, after `setup` (keys, MCP access, ever
 | chat-continue-elsewhere | yes | ada continues a session from ada-box; bob cannot; cy's unsigned oldbox is offered nothing, with why |
 | chat-start-mode | yes | eve's new chats on teamcluster, with no mode picked, start in accept-edits under pw code's ceiling there (accept-edits), and in auto once `~/.pw-remote-ceiling` says bypass-permissions, which a chat starts in only when picked; with Settings at read-only one starts read-only, and a pick wins over it |
 | tools-paste | yes | the paste command on each host and login shell, each TLS mode from oldbox and ada-box, and with pw signed out and expired |
-| tools-setup | yes | Set up for me on ada-box, and on oldbox behind a client-certificate proxy and signed out; nothing used sudo |
+| tools-setup | yes | Set up for me on ada-box, and on oldbox signed out, and behind a client-certificate proxy where the tools cannot come over pw ssh either; nothing used sudo |
 | tools-call | yes | a Studio tool called from a chat on teamcluster, from a session on ada-box, and from oldbox behind a client-certificate proxy |
+| tools-relay | yes | the Studio's address behind a client-certificate proxy, so neither cy on oldbox nor bob on bob-box (tcsh, with an old curl first on the PATH) reaches it: Set up for me adds the tools over a pw ssh the Studio holds, in a folder only they can read; a session there continued in a chat calls a Studio tool, and again once every pw ssh to the machine is killed; the old curl is never used, and taking the tools off ends the relay there |
 | tools-old-curl | yes | bob (tcsh) with an old curl (a stand-in for an Anaconda curl on OpenSSL 1.0.2 that fails every handshake) first on the PATH from his `.cshrc`: the paste adds the tools and a Studio tool answers through the shim his own pw code daemon runs, with /usr/bin/curl; behind a client-certificate proxy both name /usr/bin/curl, its TLS library and the curl passed over |
 | libraries | no | everyone finds the shared library's file; ada's My library, which only she finds; a folder shared with bob, found by him and not eve, then taken back |
 | make-folder | yes | a folder to index under root's `/lab/projects` on teamcluster: for ada (sudo without a password) the check says it is made with sudo, owned by her, makes nothing, and refuses until she confirms; then it is hers, mode 700, and sudo ran only `mkdir -p`, `chown` and `chmod 700` of it, and the library is built. For cy (no sudo) one plain line says her account cannot write there, and sudo is asked once, not at each check. A part one or two letters off (`/lab/projcets`) is offered as the folder it likely is, for cy and bob (tcsh). With `CLUSTER_PROVIDER=aws` the form knows teamcluster is a cloud cluster |
