@@ -427,6 +427,60 @@ exit 1
 	}
 }
 
+// SQL of your own downloaded from a library on another computer: the host's
+// gufi_query writes a file a thread, the host joins them into one, and that
+// one file comes back whole.
+func TestExportDownloadOfRawSQLFromARemoteLibrary(t *testing.T) {
+	e, _ := exportRemoteEngine(t, 2)
+	fake := t.TempDir()
+	fakeQuery := `#!/bin/sh
+out=
+prev=
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out=$a
+  prev=$a
+done
+printf 'a\t1\n' > "$out.0"
+printf 'b\t2\n' > "$out.1"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256([]byte("single"))
+	defs := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16], "libraries.json")
+	b, err := os.ReadFile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(b, &list); err != nil || len(list) != 1 {
+		t.Fatalf("the library: %v %v", err, list)
+	}
+	list[0]["gufiBin"] = fake
+	if b, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defs, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.ExportDownload(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw-dl.tsv","format":"tsv","destination":"download"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Cleanup()
+	if res.Rows != 2 || res.Remote {
+		t.Fatalf("%+v", res)
+	}
+	got, err := os.ReadFile(res.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "a\t1\nb\t2\n" {
+		t.Fatalf("the rows: %q", got)
+	}
+}
+
 // A query answers gufi.MaxRows rows; its export writes every row, as text
 // or SQLite, with its count, into the export folder alone.
 func TestExportWritesEveryRow(t *testing.T) {
@@ -928,5 +982,22 @@ func TestExportDownloadFromARemoteLibrary(t *testing.T) {
 	}
 	if got := int64(bytes.Count(b, []byte("\n"))); got != 25 {
 		t.Fatalf("%d lines, not 25", got)
+	}
+	// SQL of your own too: its threads are joined on the host, and the one
+	// file comes back whole.
+	raw, err := e.ExportDownload(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw-dl.tsv","format":"tsv","destination":"download"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Cleanup()
+	if raw.Rows != 25 || raw.Remote {
+		t.Fatalf("raw: %+v", raw)
+	}
+	b, err = os.ReadFile(raw.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int64(bytes.Count(b, []byte("\n"))); got != 25 {
+		t.Fatalf("raw: %d lines, not 25", got)
 	}
 }

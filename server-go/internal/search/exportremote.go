@@ -505,12 +505,11 @@ rm -f -- $files
 			}
 		}
 	}
-	written := ExportFiles(file, pieces)
+	// One file here: what the host wrote (its threads joined there) or the
+	// rows it printed, whatever the query was.
+	written := ExportFiles(file, false)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(gufi.Result{Stdout: []byte(run.Stdout), Stderr: run.Stderr, ExitCode: run.Code}))
-	}
-	if err == nil && pieces {
-		written, err = mergeText(dir, o.Name, written)
 	}
 	if err == nil {
 		err = cutShort(dir, written, o.Format)
