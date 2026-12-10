@@ -149,6 +149,9 @@ var wantAccess = map[string]string{
 	"REQUIRE_PERSONAL_KEY":          "1",
 }
 
+// stopStep stops what an earlier launch of the session left running.
+const stopStep = "Stop dangling processes from a prior launch"
+
 func needBash(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -197,7 +200,18 @@ func runAppScript(t *testing.T, source string, values map[string]string) (work, 
 	}
 	v["inputs.app_settings.source"] = source
 	v["needs.get_ports.outputs.APP_PORT"] = listen(t)
-	bash(t, work, step(t, deployDoc(t), "run_app", "Generate run_app.sh", v), "HOME="+home)
+	doc := deployDoc(t)
+	// The step before it, which writes studio-procs.sh. It sees no process.
+	stub(t, filepath.Join(home, "bin/pgrep"), "exit 1\n")
+	bash(t, work, step(t, doc, "run_app", stopStep, v), "HOME="+home, "PATH="+filepath.Join(home, "bin")+":"+os.Getenv("PATH"))
+	bash(t, work, step(t, doc, "run_app", "Generate run_app.sh", v), "HOME="+home)
+	// The watchdog the script starts would outlive the test.
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(filepath.Join(work, "watchdog.pid"))
+		if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 1 {
+			syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
 	return work, home
 }
 
