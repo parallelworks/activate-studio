@@ -274,7 +274,12 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		n := len(d.sessions)
 		d.mu.Unlock()
-		send(w, map[string]any{"protocolVersion": 2, "version": "v0.0.0-stand", "pid": os.Getpid(), "hostname": hostName(), "os": "linux", "sessions": n,
+		// The platform of the machine's sign-in, as the daemon has it now.
+		host := ""
+		if id := ReadIdentity(d.getenv); id != nil {
+			host = id.Server
+		}
+		send(w, map[string]any{"platformHost": host, "protocolVersion": 2, "version": "v0.0.0-stand", "pid": os.Getpid(), "hostname": hostName(), "os": "linux", "sessions": n,
 			"remoteStart": true, "remoteMaxPermissionMode": d.ceiling(), "permissionModes": []string{"read-only", "accept-edits", "auto", "bypass-permissions", "plan"},
 			"machineId": d.machine, "directories": true})
 		return

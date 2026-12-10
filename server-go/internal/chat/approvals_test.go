@@ -24,6 +24,9 @@ func (s stubPlatform) Origin() string                { return s.origin }
 func (s stubPlatform) PlatformGateway() bool         { return s.origin != "" }
 func (s stubPlatform) CredentialContextName() string { return "" }
 func (s stubPlatform) CLI() string                   { return "/bin/false" }
+func (s stubPlatform) EnvironAsDeployment(map[string]string) []string {
+	return nil
+}
 
 // TestHeldCallsAskThenRunOnce holds a stop_cluster call, refuses the
 // answers that may not run it, and runs the alternative the user chose

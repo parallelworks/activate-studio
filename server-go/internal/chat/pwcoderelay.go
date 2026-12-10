@@ -30,7 +30,9 @@ func (m *Module) relayClient(r *http.Request, machine string) (*pwcode.RelayClie
 	if err != nil {
 		return nil, err
 	}
-	return pwcode.Relay(m.pf.Origin(), key, machine), nil
+	c := pwcode.Relay(m.pf.Origin(), key, machine)
+	c.Check = func(ctx context.Context) error { return m.relayPlatform(ctx, r, machine, key) }
+	return c, nil
 }
 
 // relayUnavailable says why sessions on other machines cannot be driven

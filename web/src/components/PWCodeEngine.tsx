@@ -8,6 +8,7 @@ import { useChatSessionHref } from '../code/chatSession'
 import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
 import { sessionToolsSaid } from './studioTools'
 import { liveModel, onModel } from '../pwcode/liveModel'
+import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
@@ -262,6 +263,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           )}
         </div>
       ))}
+      {pwcode && info.platform && <p className="engine-tools engine-tools-off"><RestartPWCode platform={info.platform} conversationId={conversationId} /></p>}
       {running && <p className="engine-tools engine-tools-off">A reply is being written; switch what answers when it ends.</p>}
       {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}
       {(tools || session.continued) && current === 'pwcode' && (() => {

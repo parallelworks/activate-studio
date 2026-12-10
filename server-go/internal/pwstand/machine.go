@@ -89,7 +89,9 @@ func (m *Machine) Run(args []string) int {
 		return m.status()
 	case a == "code daemon stop":
 		return m.stop()
-	case a == "code daemon start":
+	case args[0] == "context":
+		return m.contexts()
+	case strings.HasPrefix(a, "code daemon start"):
 		pid, started, err := m.ensure()
 		if err != nil {
 			return m.fail(err.Error())
@@ -106,6 +108,17 @@ func (m *Machine) Run(args []string) int {
 		return m.mcp(args[2], args[3:])
 	}
 	return m.fail(fmt.Sprintf("unknown command %q for \"pw\"", args[0]))
+}
+
+// contexts is pw context ls -o json: the one sign-in there may be.
+func (m *Machine) contexts() int {
+	list := []any{}
+	if id := ReadIdentity(m.Getenv); id != nil {
+		list = append(list, map[string]any{"name": "stand", "server": id.Server, "isCurrent": true})
+	}
+	b, _ := json.Marshal(list)
+	fmt.Fprintln(m.Out, string(b))
+	return 0
 }
 
 func (m *Machine) whoami() int {

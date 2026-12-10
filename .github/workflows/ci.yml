@@ -219,10 +219,10 @@ jobs:
         run: go test -v -run 'TestSystemRsync|TestRsync|TestRemotePathThroughShell' ./internal/transfers
       # Where the pw CLI's daemon listens on a Mac, which the CLI names after
       # the hardware (ioreg).
-      - name: go test (the pw code daemon's socket)
+      - name: go test (the pw code daemon's socket and process)
         if: matrix.part == 'server'
         working-directory: server-go
-        run: go test -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket' ./internal/pwcode
+        run: go test -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess' ./internal/pwcode
       - run: pnpm install --frozen-lockfile
       - name: pnpm build
         if: matrix.part == 'server'

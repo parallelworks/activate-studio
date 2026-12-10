@@ -105,6 +105,9 @@ type Options struct {
 	// GatewayBase is the model gateway's URL, whose host pw ssh is pointed
 	// at (--platform-host); nil: PW_GATEWAY_URL or OPENAI_BASE_URL.
 	GatewayBase func() string
+	// Context is the pw CLI context a pw ssh without a person's credential
+	// signs in with; nil, or "", leaves it to the CLI.
+	Context func() string
 	// Spawn starts a session or a direct call; nil: ssh or pw ssh. Tests
 	// replace it (remoteExec.ts setRemoteSpawn). STUDIO_REMOTE_SPAWN names
 	// a program run as `<program> <site> <command>` with PW_API_KEY set,
@@ -353,16 +356,28 @@ func (p *Pool) spawn(site, key, command string) (*exec.Cmd, error) {
 		}
 		return exec.Command("ssh", argv...), nil
 	}
-	args := []string{"ssh"}
-	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
-		args = append(args, "--platform-host", u.Hostname())
-	}
+	args := append([]string{"ssh"}, p.pwTarget(key)...)
 	cmd := exec.Command(p.o.PwCLI(), append(args, site, command)...)
 	// Without a key of its own the CLI uses its own sign-in.
 	if key != "" {
 		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
 	}
 	return cmd, nil
+}
+
+// pwTarget is the flags that point pw ssh at the Studio's platform, signed
+// in to it: never the CLI's current context, which can be another's.
+func (p *Pool) pwTarget(key string) []string {
+	var args []string
+	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
+		args = append(args, "--platform-host", u.Hostname())
+	}
+	if key == "" && p.o.Context != nil {
+		if c := p.o.Context(); c != "" {
+			args = append(args, "--context", c)
+		}
+	}
+	return args
 }
 
 // Command is argv on the site as one ssh (or pw ssh) call, not started,
@@ -413,10 +428,7 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 		}
 		return append([]string{"ssh"}, b...), nil, nil
 	}
-	args := []string{p.o.PwCLI(), "ssh"}
-	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
-		args = append(args, "--platform-host", u.Hostname())
-	}
+	args := append([]string{p.o.PwCLI(), "ssh"}, p.pwTarget(key)...)
 	if key != "" {
 		env = append([]string{"PW_API_KEY=" + key}, pwhome.Env(key)...)
 	}

@@ -82,6 +82,9 @@ type pwState struct {
 	// sections: what the Studio's section of AGENTS.md was last written as, by
 	// person, machine and folder.
 	sections map[string]string
+	// relays is which cluster each machine the relay reaches is, and what
+	// its pw code was refused for last (pwcodeplatform.go).
+	relays map[string]*relayMachineSeen
 	// held is when each chat's session was last checked for another pw
 	// code holding it (holderCheck).
 	held map[string]time.Time
@@ -302,6 +305,10 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 		if userlibs.HomeCluster() == "" {
 			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.", true, time.Minute
 		}
+		// Its daemon is not asked; what it said last is kept.
+		if pe := s.Daemon.LastRefused(s.Daemon.Remote(m.pwSite(), m.viewerPlatformKey(r))); pe != nil {
+			return pe.Error(), false, platformWhyTTL
+		}
 		return "", false, time.Minute
 	}
 	needs := "pw code needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
@@ -324,6 +331,9 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 	defer cancel()
 	st, err := s.Daemon.EnsureDaemon(cctx)
 	if err != nil {
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			return pe.Error(), false, platformWhyTTL
+		}
 		if _, ok := unreached(err); ok || cctx.Err() != nil {
 			m.A.Log.Warn("pw code chat: pw code did not start here", "err", err.Error())
 			// Asked by a page that went away, nothing was learned: it is
@@ -371,6 +381,11 @@ func conversationEngine(c *conversations.Conversation) string {
 func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (string, bool) {
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
 		why := m.relayUnavailable(r)
+		if why == "" {
+			if pe := m.relayRefused(r, c.PWCode.Machine); pe != nil {
+				return pe.Error(), false
+			}
+		}
 		return why, why != ""
 	}
 	return m.pwcodeAvailability(r.Context(), r)
@@ -504,9 +519,11 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 		if m.harnessNamed(engine) == nil {
 			engine = engineStudio
 		}
-	} else if why != "" {
+	} else if why != "" && m.platformRefused(r, c, why) == nil {
 		return "", "", pwErr(409, why)
 	}
+	// (A refusal for pw code's platform is only what it said last: the
+	// message asks it again, and goes nowhere where it is still so.)
 	// A chat the Studio assistant answers in pw code's place is kept as
 	// the Studio assistant's once that reply is stored (answer), so one it
 	// could not answer either is still pw code's.
@@ -893,6 +910,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", signIn.si.Message, "kind", "pwcode", "signIn", signIn.si))
 			return nil
 		}
+		// pw code there runs on another ACTIVATE platform: nothing went.
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			m.forgetPWCodeAvailability(userID(r))
+			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", pe.JSON()))
+			return nil
+		}
 		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
 		return nil
 	}
@@ -967,7 +990,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		if errors.As(err, &down) {
 			return err
 		}
-		return fail(err)
+		return fail(m.signedOutFirst(ctx, r, t, err))
 	}
 	if c = m.Conv.Get(convID); c == nil {
 		return fail(errors.New("the conversation is gone"))
@@ -1479,9 +1502,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
+	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
 	// Whether a new pw code chat needs a model chosen first.
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, reqbody.O("needed", m.pwcodeNeedsModel(r)))
