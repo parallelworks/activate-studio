@@ -155,13 +155,13 @@ describe('a new pw code chat, before its first message', () => {
     const show = (id: string) => render(<ComposerEngineSlot conversationId={id} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     const chip = () => screen.findByLabelText(/what the agent may do/i)
 
-    it('is picked beside the effort, on the Studio\'s own machine too, and starts at the most restrictive', async () => {
+    it('is picked beside the effort, on the Studio\'s own machine too, and starts at auto', async () => {
       act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'auto', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'] }]))
       show('c20')
       const picker = await chip()
       expect(screen.getByTestId('pwcode-new-model')).toContainElement(picker)
-      expect(picker).toHaveTextContent(/read only/i)
-      expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'read-only' })
+      expect(picker).toHaveTextContent(/auto/i)
+      expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'auto' })
       // Up to the machine's remote permission ceiling, and no further.
       const u = userEvent.setup()
       await u.click(picker)
@@ -172,7 +172,7 @@ describe('a new pw code chat, before its first message', () => {
       await waitFor(() => expect(modeOf('c20')).toBe('accept-edits'))
       expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'accept-edits' })
     })
-    it('is held to the ceiling of the machine the chat moves to, and read-only where that is not known', async () => {
+    it('is held to the ceiling of the machine the chat moves to, and left to the server where that is not known', async () => {
       act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }, { id: 'm2', remoteMaxPermissionMode: 'read-only' }]))
       show('c21')
       await chip()
@@ -181,11 +181,14 @@ describe('a new pw code chat, before its first message', () => {
       act(() => setStart('c21', { machine: { id: 'm2' } }))
       expect(modeOf('c21')).toBe('read-only')
       await waitFor(async () => expect(await chip()).toHaveTextContent(/read only/i))
-      // A machine the start's listing has not described: no picker, and
-      // nothing wider than read-only is sent.
+      // A machine the start's listing has not described: no picker, and no
+      // mode is sent, so the server holds the session to what it takes.
       act(() => setStart('c21', { machine: { id: 'm9' } }))
       await waitFor(() => expect(screen.queryByTestId('pwcode-new-mode')).toBeNull())
-      expect(firstMessageStart('c21')).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm9' })
+      expect(modeOf('c21')).toBe('auto')
+      const sent = firstMessageStart('c21')
+      expect(sent).toMatchObject({ pwcodeMachine: 'm9' })
+      expect(sent.pwcodeMode).toBeUndefined()
     })
   })
   it('is sent with the chat\'s first message to the Studio', async () => {

@@ -110,6 +110,17 @@ func (u *Updater) retirePrevious() bool {
 		u.mu.Unlock()
 		return false
 	}
+	// inUse leaves this server out; it keeps the copy too when its own
+	// program is there, as after an update whose restart has not happened.
+	if u.runsFrom(prev) {
+		noted := u.ownCopyNoted
+		u.ownCopyNoted = true
+		u.mu.Unlock()
+		if !noted {
+			u.log("update: the copy kept beside the app stays while this server runs from it; the next start removes it")
+		}
+		return false
+	}
 	v := u.versionOf(prev)
 	if _, ok := ParseVersion(v); ok && !sameVersion(v, u.running().Version) {
 		_ = writeJSON(u.inUpdates(previousRecord), prevRecord{Version: v, At: state.ISO(time.Now())})
@@ -201,6 +212,28 @@ func (u *Updater) inUse(dir string) []int {
 		return lsofUnder(dir)
 	}
 	return nil
+}
+
+// runsFrom: this server's own program is in dir, by the path it has now.
+func (u *Updater) runsFrom(dir string) bool {
+	exe := ""
+	if u.o.SelfExe != nil {
+		exe = u.o.SelfExe()
+	} else if p, err := os.Executable(); err == nil {
+		exe = p
+	}
+	if exe == "" {
+		return false
+	}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(exe)); err == nil {
+		exe = filepath.Join(r, filepath.Base(exe))
+	}
+	return under(dir, exe)
 }
 
 func under(dir, p string) bool {

@@ -20,6 +20,7 @@ Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
 (the pw-stand binary), SET, RESULTS (a JSON file for the results).
 """
+import base64
 import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
@@ -426,6 +427,53 @@ def chat_continue():
     row = next((m for m in (j or {}).get("machines", []) if m.get("machineId") == "m-oldbox"), {}) if isinstance(j, dict) else {}
     check("cy: oldbox, whose pw is not signed in, is offered nothing, with why", row and not row.get("available") and row.get("why"), row)
     signin("cy", "oldbox", "signed")
+
+
+def own_ceiling(user, want):
+    """The ceiling the composer's listing gives user's machine on
+    teamcluster, once it says want (the Studio keeps the daemon's status a
+    minute)."""
+    got = None
+    for _ in range(80):
+        st, j, _ = call(user, "GET", "/api/chat/pwcode/start?machines=own")
+        own = next((m for m in (j or {}).get("machines", []) if m.get("id") == "studio"), {}) if isinstance(j, dict) else {}
+        got = own.get("remoteMaxPermissionMode")
+        if got == want:
+            return got
+        time.sleep(1)
+    return got
+
+
+def session_mode(user, t):
+    if not t.session:
+        return None
+    st, j = daemon_http(user, "teamcluster", "GET", f"/v1/sessions/{t.session}")
+    return j.get("permissionMode") if isinstance(j, dict) else None
+
+
+@scenario("chat-start-mode", "a new pw code chat starts in auto, or the widest mode below it the machine takes, never bypass unasked; a mode set in Settings first", fast=True)
+def chat_start_mode():
+    u = "eve"
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told teamcluster's ceiling, accept-edits", own_ceiling(u, "accept-edits") == "accept-edits")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: under an accept-edits ceiling a new chat's session starts in accept-edits", session_mode(u, t) == "accept-edits", t.said or t.raw[-300:])
+    on("teamcluster", u, "echo bypass-permissions > ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told the ceiling is now bypass-permissions", own_ceiling(u, "bypass-permissions") == "bypass-permissions")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: where the machine allows bypass a new chat's session starts in auto", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="bypass-permissions")
+    check(f"{u}: bypass-permissions when picked", session_mode(u, t) == "bypass-permissions", t.said or t.raw[-300:])
+    st, _, b = call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": "read-only"})
+    check("olivia (administrator) starts new pw code chats read-only", st == 200, b[:200])
+    st, j, _ = call(u, "GET", "/api/chat/pwcode/start?machines=own")
+    check(f"{u}: the composer is told Settings' mode", isinstance(j, dict) and j.get("permissionMode") == "read-only", j)
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: with Settings at read-only a new chat's session starts read-only", session_mode(u, t) == "read-only", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="auto")
+    check(f"{u}: a pick wins over Settings", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": ""})
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
 
 
 def paste(user, host):
@@ -1417,6 +1465,147 @@ def main_library_write():
     st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "everyone"})
     check("olivia: everyone changes it again", st == 200, b[:200])
     root("teamcluster", "rm -rf /srv/studio/kb/sw")
+
+
+def proxied(u, method, path, timeout=60):
+    """A request through the platform's session proxy on teamcluster, as u with their platform key, as the Studio's page sends it
+    there: (status, body, seconds it took). The proxy gives up as /run/bed/proxy-wait says (proxy_wait)."""
+    cmd = (f"curl -sS -m {timeout} -o /tmp/bed-proxied.out -w '%{{http_code}} %{{time_total}}' -X {method} -H 'Authorization: Bearer {KEYS[u]}' "
+           f"-H 'X-Studio-Request: 1' 'http://127.0.0.1:7702/me/session/olivia/studio{path}'; echo; cat /tmp/bed-proxied.out")
+    out = root("teamcluster", cmd)[1]
+    head, _, body = out.partition("\n")
+    try:
+        st, took = head.split()
+        return int(st), body, float(took)
+    except ValueError:
+        return 0, out, 0.0
+
+
+def proxy_wait(seconds):
+    """How long the session proxy waits for the Studio to begin answering; 0 for as long as it takes."""
+    root("teamcluster", f"echo {seconds} > /run/bed/proxy-wait" if seconds else "rm -f /run/bed/proxy-wait")
+
+
+def attach(u, name, text):
+    """A file attached to a chat, as u: (status, answer)."""
+    bnd = "----bed" + uuid.uuid4().hex
+    body = (f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--{bnd}--\r\n').encode()
+    req = urllib.request.Request(f"{BASE}/api/chat/attachments", data=body, method="POST",
+                                 headers={"x-pw-user-token": token(u), "Origin": BASE, "Content-Type": "multipart/form-data; boundary=" + bnd})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            b, st = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        b, st = e.read(), e.code
+    try:
+        return st, json.loads(b)
+    except ValueError:
+        return st, {"raw": b.decode("utf-8", "replace")[:300]}
+
+
+SLOW_DIRS, SLOW_FILES = 40, 5000
+
+
+@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
+def attach_my_library():
+    # Names only: what is attached does not hang on how deep My library is indexed.
+    lib = space("ada", wait=300, depth="names")
+    _, j, _ = call("ada", "GET", "/api/user-libraries")
+    if not check("ada: My library is there", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "depth")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j):
+        return
+    st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
+    rid = ref.get("id", "") if isinstance(ref, dict) else ""
+    try:
+        at = base64.urlsafe_b64decode(rid + "=" * (-len(rid) % 4)).decode()
+    except Exception:
+        at = ""
+    owner = root("teamcluster", "stat -c %U '/home/ada/studio/uploads/chat/pump notes.txt' 2>&1")[1].strip()
+    check("ada: her attachment goes into her My library, written as her", st == 200 and at == f"@{lib}/uploads/chat/pump notes.txt" and owner == "ada",
+          f"{st} {ref} {at!r} {owner!r}")
+    main = root("teamcluster", "ls -A /srv/studio/kb/uploads/chat 2>/dev/null")[1]
+    check("ada: nothing of hers in the shared library", "pump notes" not in main, main[:200])
+    st, j, b = call("ada", "GET", "/api/chat/attachments")
+    names = [a.get("filename") for a in (j or {}).get("attachments", [])] if isinstance(j, dict) else []
+    check("ada: her attachments list it", st == 200 and "pump notes.txt" in names, f"{st} {b[:300]}")
+    st, _, b = call("ada", "GET", f"/api/chat/attachments/{rid}/download")
+    check("ada: downloads it", st == 200 and "P-200 at 40 m head" in b, f"{st} {b[:200]}")
+    st, _, b = call("eve", "GET", f"/api/chat/attachments/{rid}/download")
+    check("eve: reads none of ada's", st == 404, f"{st} {b[:200]}")
+    st, j, b = call("eve", "GET", "/api/user-libraries")
+    mine = [l for l in (j or {}).get("libraries", []) if l.get("space") or l.get("kind") == "space"] if isinstance(j, dict) else []
+    if not mine:
+        st, ref = attach("eve", "x.txt", "x")
+        why = ref.get("error", "") if isinstance(ref, dict) else ""
+        check("eve, no My library: refused, saying how to add one", st == 403 and "Add a library" in why, f"{st} {ref}")
+    st, _, b = call("ada", "DELETE", f"/api/chat/attachments/{rid}")
+    gone = root("teamcluster", "ls -A /home/ada/studio/uploads/chat 2>/dev/null")[1]
+    check("ada: removes it from her My library", st == 200 and "pump notes" not in gone, f"{st} {b[:200]} {gone!r}")
+
+
+@scenario("delete-behind-proxy", "a person who administers nothing deletes in the shared library behind a proxy that waits less than the re-index takes: the answer comes once the file is gone, the re-index after it, and a second delete is done", fast=True)
+def delete_behind_proxy():
+    # A folder large enough that re-indexing it outlasts the proxy's wait.
+    root("teamcluster", f"mkdir -p /srv/studio/kb/slowdel && cd /srv/studio/kb/slowdel && for d in $(seq 1 {SLOW_DIRS}); do mkdir -p d$d "
+                        f"&& (cd d$d && seq 1 {SLOW_FILES} | sed 's/^/n/;s/$/.txt/' | xargs touch); done "
+                        "&& printf z > a.zip && printf z > b.zip && chown -R olivia:olivia /srv/studio/kb/slowdel")
+    st, j, b = call("olivia", "POST", "/api/index/dir", {"path": "slowdel"}, timeout=600)
+    first = (j or {}).get("ms", 0) if isinstance(j, dict) else 0
+    wait = 0.3
+    check("the folder takes longer to re-index than the proxy waits", st == 200 and first > wait * 1000, f"{st} {b[:200]}")
+    proxy_wait(wait)
+    try:
+        st, body, took = proxied("ada", "DELETE", "/api/kb/file?library=kb&path=slowdel/a.zip")
+        try:
+            j = json.loads(body)
+        except ValueError:
+            j = {}
+        gone = "a.zip" not in root("teamcluster", "ls -A /srv/studio/kb/slowdel")[1]
+        check("ada: the delete answers through the proxy once the file is gone", st == 200 and gone and j.get("reindexing") is True and took < wait,
+              f"{st} {took:.2f}s {body[:300]}")
+        job = j.get("job") or {}
+        done = {}
+        end = time.time() + 300
+        while job.get("id") and time.time() < end:
+            _, done, _ = call("ada", "GET", f"/api/jobs/{job['id']}")
+            if not isinstance(done, dict) or done.get("state") != "running":
+                break
+            time.sleep(1)
+        ms = (done or {}).get("ms") or 0
+        check("its re-index runs after the answer, longer than the proxy waits, and finishes", (done or {}).get("state") == "done" and ms > wait * 1000,
+              f"{str(done)[:300]}")
+        st, body, _ = proxied("ada", "DELETE", "/api/kb/file?library=kb&path=slowdel/a.zip")
+        check("ada: a second delete of the file is a 404, which the Library takes as done", st == 404, f"{st} {body[:200]}")
+    finally:
+        proxy_wait(0)
+    st, _, b = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["slowdel/b.zip", "slowdel/a.zip"]})
+    try:
+        j = json.loads(b)
+    except ValueError:
+        j = {}
+    check("ada: a bulk delete answers at once, the file already gone reported as not found", st == 200 and j.get("deleted") == ["slowdel/b.zip"]
+          and [x.get("reason") for x in j.get("skipped", [])] == ["not found"] and j.get("reindexing") is True, f"{st} {b[:300]}")
+    root("teamcluster", "rm -rf /srv/studio/kb/slowdel")
+    call("olivia", "POST", "/api/index/sweep", {})
+
+
+@scenario("updates", "Settings, Updates on a Studio people share: its administrators see the version running and why it cannot be updated from here, everyone else who may, and only administrators check or install", fast=True)
+def updates():
+    st, j, b = call("olivia", "GET", "/api/updates")
+    j = j if isinstance(j, dict) else {}
+    check("olivia (administrator): the version and, in one line, why it does not install here",
+          st == 200 and j.get("mode") == "hosted" and j.get("current", {}).get("version") and not j.get("adminsOnly") and "container image" in str(j.get("reason")),
+          f"{st} {b[:300]}")
+    st, _, b = call("olivia", "POST", "/api/updates/install", {})
+    check("olivia: an install is refused with that line", st == 409 and "container image" in b, f"{st} {b[:200]}")
+    for u in ("ada", "bob"):
+        st, j, b = call(u, "GET", "/api/updates")
+        j = j if isinstance(j, dict) else {}
+        check(f"{u}: the version, and that olivia and the other administrators install",
+              st == 200 and j.get("adminsOnly") is True and j.get("current", {}).get("version") and "olivia" in str(j.get("reason")) and f"signed in as {u}." in str(j.get("reason")),
+              f"{st} {b[:300]}")
+        for what in ("check", "install", "rollback"):
+            st, _, b = call(u, "POST", f"/api/updates/{what}", {})
+            check(f"{u}: {what} is refused", st == 403 and "administrators install updates" in b, f"{st} {b[:200]}")
 
 
 @scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)

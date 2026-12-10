@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -73,6 +75,10 @@ func TestReasonFor(t *testing.T) {
 		{nil, ReasonNoText},
 		{errors.New("downmark: conversion failed:\n  pdf: unsupported filter JBIG3"), ReasonFormat},
 		{errors.New("converter: exit status 3\n  font table is broken"), "font table is broken"},
+		// A file the share will not open for this account, or one another
+		// program holds open there.
+		{&fs.PathError{Op: "open", Path: "/Volumes/share/Budgets/q4.xlsx", Err: syscall.EACCES}, ReasonDenied},
+		{errors.New("stage: open /Volumes/share/q4.xlsx: operation not permitted"), ReasonDenied},
 	} {
 		if got := ReasonFor(plain, c.err); got != c.want {
 			t.Errorf("%v: %q, want %q", c.err, got, c.want)

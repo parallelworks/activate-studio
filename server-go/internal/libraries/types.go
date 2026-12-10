@@ -67,6 +67,10 @@ type BuildNotes struct {
 	// the first 50 of them, and the index log all.
 	Unread      int64        `json:"unread,omitempty"`
 	UnreadFiles []UnreadFile `json:"unreadFiles,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is
+	// not in the index (a folder left out of it, say); the index log names
+	// them.
+	NotIndexed int64 `json:"notIndexed,omitempty"`
 	// OnlineOnly counts the files a cloud storage provider keeps online
 	// only, whose text was not read, since reading downloads them.
 	OnlineOnly int64 `json:"onlineOnly,omitempty"`

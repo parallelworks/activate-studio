@@ -36,7 +36,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library to search: an id from list_libraries, several ids separated by commas, or \"all\" for every library; default the libraries selected in this conversation"
+      "description": "Which library to search: an id from list_libraries, several ids separated by commas, or \"all\" for every library this conversation searches; default the libraries selected in this conversation. A conversation scoped to some libraries searches only those"
      }
     },
     "required": []
@@ -676,7 +676,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library: an id from list_libraries, or \"all\" for every library (ranked answers re-ranked across them); default the libraries selected in this conversation"
+      "description": "Which library: an id from list_libraries, or \"all\" for every library this conversation searches (ranked answers re-ranked across them); default the libraries selected in this conversation. A conversation scoped to some libraries queries only those"
      }
     },
     "required": [

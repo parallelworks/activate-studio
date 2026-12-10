@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, libraryOf, type Job } from './api'
+import { statusOf } from './requestErrors'
 import { uploadBatched, type UploadItem, type UploadProgress } from './upload'
 import { libraryWritten } from './libraryCatchUp'
 
@@ -109,9 +110,21 @@ export async function startPathJob(
     current: paths[0] ?? '', failed: [], indexMs: 0, finished: false, dir,
   }
   publish([...transfers, { ...p, id }])
+  // A path a delete finds gone already is done: an earlier delete, answered
+  // too late for (NoAnswer), took it.
+  const missed = (skipped: { path: string; reason: string }[]) =>
+    kind === 'delete' ? skipped.filter(x => x.reason !== 'not found') : skipped
   try {
     for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
-      const job = await start(paths.slice(i, i + PATHS_PER_JOB))
+      let job: Job
+      try {
+        job = await start(paths.slice(i, i + PATHS_PER_JOB))
+      } catch (e) {
+        if (kind !== 'delete' || statusOf(e) !== 404) throw e
+        p.done = Math.min(paths.length, i + PATHS_PER_JOB)
+        update(id, p)
+        continue
+      }
       // A server that did the work at once answers what it did, not a job
       // to watch (an older Studio's for a person's space): taken as done.
       // An answer that is neither says why, rather than a poll of a job
@@ -121,7 +134,7 @@ export async function startPathJob(
         if (!r || (r.moved === undefined && r.copied === undefined && r.deleted === undefined)) {
           throw new Error(r?.error ?? `the ${kind} did not start`)
         }
-        const skipped = r.skipped ?? []
+        const skipped = missed(r.skipped ?? [])
         const n = Math.min(PATHS_PER_JOB, paths.length - i)
         p.failed.push(...skipped.map(x => ({ name: x.path, error: x.reason })))
         p.done = i + n - skipped.length
@@ -140,7 +153,7 @@ export async function startPathJob(
         if (p.phase === 'indexing' && !landed) { landed = true; treeChanged() }
         if (s.state === 'done') {
           const r = s.result as { skipped?: { path: string; reason: string }[]; indexMs?: number } | null
-          const skipped = r?.skipped ?? []
+          const skipped = missed(r?.skipped ?? [])
           p.failed.push(...skipped.map(x => ({ name: x.path, error: x.reason })))
           p.done = i + s.total - skipped.length
           p.indexMs += r?.indexMs ?? 0
@@ -156,6 +169,12 @@ export async function startPathJob(
   finish(id, p)
   treeChanged()
   return p
+}
+
+/** A delete the server has done, its index catching up in job: a row for
+ *  it as for any delete, which says when search has caught up. */
+export function watchDeleted(path: string, job: Job): Promise<UploadProgress> {
+  return startPathJob('delete', [path], '', () => Promise.resolve(job))
 }
 
 /** A text file was made or saved: its library is told, its index catches up

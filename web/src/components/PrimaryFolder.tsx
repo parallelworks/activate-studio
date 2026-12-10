@@ -4,7 +4,7 @@ import type { IndexJob as ApiIndexJob, PublicLibrary } from '../api'
 import { chooseFolderNatively, hasNativeFolderChooser } from '../nativeShell'
 import { kickIndexStatus } from '../indexActivity'
 import { IndexJobView, jobOutcome } from './IndexActivity'
-import { UnreadFiles } from './BuildNotes'
+import { UnreadFiles, notIndexedLine } from './BuildNotes'
 
 /**
  * The primary folder on a single-user install, shared by the setup wizard
@@ -324,10 +324,11 @@ export function IndexBuildProgress({ job, error }: { job: IndexJob | null; error
       {job?.state === 'done' && (
         <Callout tone="success">{phased ? jobOutcome(job) : `Index built${job.ms !== null ? ` in ${Math.max(1, Math.round(job.ms / 1000))} s` : ''}.`}</Callout>
       )}
-      {job?.state === 'done' && (failed.length > 0 || unreadOf(job) > 0) && (
-        <Callout tone="warning" title={failed.length ? 'Some folders could not be indexed' : 'Some files could not be read'}>
+      {job?.state === 'done' && (failed.length > 0 || unreadOf(job) > 0 || !!job.notIndexed) && (
+        <Callout tone="warning" title={failed.length ? 'Some folders could not be indexed' : unreadOf(job) > 0 ? 'Some files could not be read' : 'Some text is not in the index'}>
           {failed.map(f => <div key={f}>{f}</div>)}
           {unreadOf(job) > 0 && <UnreadFiles count={unreadOf(job)} files={job.unread ?? []} noun="file" />}
+          {!!job.notIndexed && <div>{notIndexedLine(job.notIndexed)}</div>}
         </Callout>
       )}
       {job?.state === 'cancelled' && <Callout tone="info">{jobOutcome(job)}</Callout>}

@@ -108,8 +108,9 @@ func inside(child, parent string) bool {
 
 var notNameChar = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// defaultIndexDir is where the index goes when no folder is given: under
-// the login's own ~/.activate-studio, named after the folder.
+// defaultIndexDir is where the index goes when no folder is given: in the
+// Studio's own folder under home, which is home or the person's folder in
+// /shared (indexplace.go), named after the folder indexed.
 func defaultIndexDir(home, source string) string {
 	name := basename(source)
 	if name == "" {
@@ -159,8 +160,12 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 	add := func(s step) { p.Steps = append(p.Steps, s) }
 	source := *c.expand(&spec.SourceRoot)
 	indexDir := ""
+	var place *indexPlaces
 	if e := c.expand(spec.IndexRoot); e != nil {
 		indexDir = *e
+	} else if strings.HasPrefix(source, "/") && strings.HasPrefix(c.Home, "/") {
+		at := placesFor(run, g.Bin, c.Home, source)
+		place, indexDir = &at, defaultIndexDir(at.Dir, source)
 	} else {
 		indexDir = defaultIndexDir(c.Home, source)
 	}
@@ -237,8 +242,16 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		add(step{Name: "source", Detail: detail})
 	}
 
+	leftOut := inside(idx, src) && leftOutIn(idx, src)
+	if leftOut {
+		if place == nil {
+			at := placesFor(run, g.Bin, c.Home, source)
+			place = &at
+		}
+		leftOut = place.Leaves
+	}
 	switch {
-	case inside(idx, src):
+	case inside(idx, src) && !leftOut:
 		add(step{Name: "index", Detail: fmt.Sprintf("The index folder %s is inside the folder being indexed. Choose an index folder outside it.", indexDir)})
 	case inside(src, idx):
 		add(step{Name: "index", Detail: fmt.Sprintf("%s is inside the index folder %s. Choose an index folder outside it.", source, indexDir)})
@@ -252,7 +265,7 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		}
 	case kv["index"] == "create":
 		// A folder the user named is made only once they confirm; the
-		// default is the Studio's own, under ~/.activate-studio.
+		// default is in the Studio's own folder (indexplace.go).
 		if spec.IndexRoot != nil {
 			create = append(create, indexDir)
 			n := nearFor(indexDir, true)
@@ -561,6 +574,12 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 // rebuildRemote builds a library's index again, beside the one there,
 // which is searched until the new one replaces it.
 func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	return m.rebuildAt(ctx, w, owner, d, m.placeOfLost(ctx, w, owner, d))
+}
+
+// rebuildAt is rebuildRemote with the index in another folder, to ("" for
+// the one it has), from then on.
+func (m *Module) rebuildAt(ctx context.Context, w who, owner string, d *libraries.UserDef, to string) (*libraries.UserDef, error) {
 	if d.State == "building" || d.State == "updating" {
 		return d, nil
 	}
@@ -572,6 +591,15 @@ func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libr
 		return nil, err
 	}
 	build := *d.Build
+	if to != "" {
+		build.IndexDir, build.MovedFrom = to, d.Build.IndexDir
+	}
+	// GUFI that was lost with home is put there again.
+	if bin, err := m.gufiFor(ctx, site, key, build.GufiBin, d.Space != nil); err != nil {
+		return nil, err
+	} else {
+		build.GufiBin = bin
+	}
 	// What the system has is read again: a GGUF model installed since the
 	// library was added is used.
 	if check, err := m.Pool.Run(ctx, site, key, []string{"sh", "-c", buildCheck, "_", d.Build.SourceRoot, d.Build.IndexDir}, 60*time.Second); err == nil && check.Code == 0 {
@@ -619,6 +647,16 @@ func madeDepth(depth string, m *jsonv.Object) bool {
 func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus) bool {
 	b := *d.Build
 	b.Progress = nil
+	// An index that was to move and was not built stays where it was.
+	move, folderFrom := b.Move, b.FolderFrom
+	movedIndex, movedFolder := b.IndexDir, b.SourceRoot
+	if b.MovedFrom != "" {
+		b.IndexDir = b.MovedFrom
+	}
+	if folderFrom != "" {
+		b.SourceRoot = folderFrom
+	}
+	b.Move, b.MovedFrom, b.FolderFrom = false, "", ""
 	// A conversion (Write now) ends as the build it followed.
 	convert := b.Convert
 	b.Convert = false
@@ -635,6 +673,9 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 			msg = "the build ended with status " + jsonv.FormatNumber(*st.Exit)
 		default:
 			msg = "the build wrote no index summary"
+		}
+		if move {
+			msg = notMoved + msg
 		}
 		m.update(owner, d.ID, func(x *libraries.UserDef) {
 			if convert {
@@ -655,6 +696,7 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		})
 		return false
 	}
+	b.IndexDir, b.SourceRoot = movedIndex, movedFolder
 	source := b.SourceRoot
 	if s, ok := isStr(get(mf, "source")); ok && absAny.MatchString(s) {
 		source = s
@@ -674,6 +716,13 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		x.FullText, x.Vectors = ptr(get(mf, "fullText") == true), ptr(vectorsMade(mf))
 		x.Gaps = buildGaps(mf)
 		x.Ext = extOf(mf, x.Ext, b.IndexDir)
+		if move && x.Ext != nil && x.Ext.Dir != "" {
+			x.Ext.Dir = strings.TrimRight(b.IndexDir, "/") + "/" + extDirName
+		}
+		if folderFrom != "" {
+			// Another folder: what was known of the one it was is not of it.
+			x.OldFolder, x.Pin = folderFrom, ""
+		}
 		x.Build = &b
 		if b.Depth != "" && madeDepth(b.Depth, mf) {
 			x.BuiltDepth = ptr(b.Depth)
@@ -758,11 +807,14 @@ func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.
 		}
 		misses = 0
 		if st.State == "running" {
-			phase, ok := phaseLabel[st.Phase]
+			phase, percent, ok := phaseText(st.Phase)
 			if !ok {
 				phase = "Starting"
 			}
 			pr := &libraries.BuildProgress{Phase: phase}
+			if percent >= 0 {
+				pr.Done, pr.Total = int64(percent), 100
+			}
 			current := ""
 			if st.Dirs != nil {
 				pr.Done = int64(*st.Dirs)
@@ -787,6 +839,9 @@ func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.
 				msg = *x.Error
 			}
 			return nil, errors.New(msg)
+		}
+		if b.MovedFrom != "" && b.MovedFrom != b.IndexDir {
+			m.afterMove(ctx, w, owner, d)
 		}
 		return result(), nil
 	}

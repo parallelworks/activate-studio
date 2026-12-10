@@ -13,7 +13,7 @@
 // starts of a new version: the run loop puts the previous copy back if the
 // new one keeps stopping, and the server clears the mark once it has been up
 // for a minute. A clone is told the version and how to update; a hosted
-// Studio never checks. The files on disk (state.json, pending.json,
+// Studio is deployment.go's. The files on disk (state.json, pending.json,
 // rolled-back.json, swap.json, reopen, relaunch.json, the snapshots) are
 // the Node server's, so Node and Go versions read each other's.
 package updates
@@ -114,6 +114,16 @@ type Options struct {
 	// InUse, when set, stands for the processes running from a folder
 	// (tests); else read from /proc on Linux and lsof on macOS.
 	InUse func(dir string) []int
+	// SelfExe, when set, stands for this server's own program (tests); else
+	// os.Executable, which names the path the program has now.
+	SelfExe func() string
+	// Administers: the person behind a request administers the Studio, as
+	// for its settings (mainlib.AdminRequest). Nil: nobody does.
+	Administers func(*http.Request) bool
+	// Getppid, when set, stands for the parent process's id (tests).
+	Getppid func() int
+	// Container, when set, stands for whether this is a container (tests).
+	Container func() bool
 	// LastNodeRelease is the newest release that runs the Node server
 	// (versions.go's LastNodeRelease unless set here or, for tests that run
 	// the server as a process, in STUDIO_LAST_NODE_RELEASE). Install a
@@ -144,6 +154,10 @@ type Updater struct {
 	stop       chan struct{}
 	idleStop   chan struct{}
 	changelogs changelogCache
+
+	// ownCopyNoted: the log has said once that this server runs from the
+	// copy kept beside the app, so it is kept.
+	ownCopyNoted bool
 
 	sysOnce sync.Once
 	sysVer  string
@@ -469,16 +483,11 @@ func (u *Updater) payload() *payloadInfo {
 	return &payloadInfo{root: root, marker: mk, packageName: name, kind: kind}
 }
 
-// Mode is app, clone, hosted or package. A hosted deployment that updates
+// Mode is app, clone, hosted or package. A hosted Studio that updates
 // itself (deployment.go) is app.
 func (u *Updater) Mode() string {
 	if u.hosted() {
-		if u.deployment() {
-			if p := u.payload(); p != nil && p.selfUpdates {
-				return "app"
-			}
-		}
-		return "hosted"
+		return u.hostedMode()
 	}
 	if u.appBundle() != "" {
 		if u.bundleWritable() {
@@ -825,7 +834,17 @@ func (u *Updater) hasApp(r release) bool {
 	return a && m && s
 }
 
-func (u *Updater) needsBuild() bool { m := u.Mode(); return m == "app" || m == "package" }
+// needsBuild: the latest release is the newest with this copy's build, which
+// a hosted Studio that does not update itself also runs, unless it has none.
+func (u *Updater) needsBuild() bool {
+	switch u.Mode() {
+	case "app", "package":
+		return true
+	case "hosted":
+		return u.kit() != nil
+	}
+	return false
+}
 
 func (u *Updater) latestRelease(channel string, needsApp bool) *release {
 	var best *release
@@ -918,7 +937,7 @@ func (u *Updater) packageMessage(info PackageInfo, available bool) string {
 func (u *Updater) refusal(mode string, rel *release, available bool) *string {
 	switch mode {
 	case "hosted":
-		return strp("This Studio is updated by its deployment.")
+		return strp(u.hostedReason())
 	case "package":
 		if info := u.packageInfo(); info != nil {
 			return strp(u.packageMessage(*info, available))
@@ -1042,7 +1061,10 @@ type Status struct {
 	Previous    any                   `json:"previous"`
 	Reopen      bool                  `json:"reopen"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
-	Deployment   bool            `json:"deployment,omitempty"`
+	Deployment bool `json:"deployment,omitempty"`
+	// AdminsOnly: the person asking may not update this Studio; Reason says
+	// who may, and only the version running is given.
+	AdminsOnly   bool            `json:"adminsOnly,omitempty"`
 	Versions     []UpdateVersion `json:"versions"`
 	MoveToStable *struct {
 		Version string `json:"version"`
@@ -1062,10 +1084,7 @@ func (u *Updater) status() Status {
 	mode := u.Mode()
 	pol := u.policy()
 	cur := u.running()
-	var rel *release
-	if mode != "hosted" {
-		rel = u.latestRelease(pol.Channel, u.needsBuild())
-	}
+	rel := u.latestRelease(pol.Channel, u.needsBuild())
 	available := rel != nil && IsNewer(rel.Tag, cur.Version)
 	reason := u.refusal(mode, rel, available)
 	var pkg *PackageInfo
@@ -1823,7 +1842,7 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 		return nil, err
 	}
 	if u.deployment() {
-		if err := withoutWindow(next); err != nil {
+		if err := withoutWindow(next, u.installRoot()); err != nil {
 			return nil, err
 		}
 	}
@@ -1857,7 +1876,7 @@ func (u *Updater) restart() {
 		u.st.State = "error"
 		u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Quit and reopen the app.")
 		if u.deployment() {
-			u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Launch its workflow again to start it.")
+			u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Start it again as it was started (launched by its workflow: launch the workflow again).")
 		}
 	}
 	if k := u.kit(); (k != nil && k.flavor == "linux") || u.env("STUDIO_SUPERVISOR") == "detached" {
@@ -1917,6 +1936,11 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 	readable, snap := u.stateNeeds(p.StateFormat)
 	if !readable && (!restoreState || snap == nil) {
 		return refuse("%s cannot read the state here, and no snapshot it reads was chosen.", p.Version)
+	}
+	// A server whose restart after an earlier update has not happened yet
+	// still runs from that copy; removing it would remove its own program.
+	if u.runsFrom(prev) {
+		return refuse("This server still runs from the copy an earlier update replaced, so nothing was changed. Restart the Studio, then install again.")
 	}
 	reason := "before an update"
 	if p.Older {
@@ -2246,7 +2270,7 @@ func (u *Updater) waitAfterCheck() time.Duration {
 // checkDue: that long since the last check started or succeeded, whichever
 // is later, time asleep included (the caller holds the lock).
 func (u *Updater) checkDue(now time.Time) bool {
-	if !u.policy().Check || u.Mode() == "hosted" || u.op != nil || u.inProgress() {
+	if !u.policy().Check || u.op != nil || u.inProgress() {
 		return false
 	}
 	last := u.lastTry
@@ -2260,11 +2284,14 @@ func (u *Updater) checkDue(now time.Time) bool {
 
 // Start does the bookkeeping after an update and schedules the checks: a
 // minute after start, then whenever Interval has passed by the clock,
-// looked at every Poll and when the window asks for the status.
+// looked at every Poll and when the window asks for the status. A hosted
+// Studio that does not update itself has nothing to install, so it checks
+// only when an administrator's page asks for the status.
 func (u *Updater) Start() {
 	u.mu.Lock()
 	mode := u.Mode()
 	if mode == "hosted" {
+		u.scheduled = true
 		u.mu.Unlock()
 		return
 	}
@@ -2291,7 +2318,7 @@ func (u *Updater) Start() {
 			_ = setKey(u.inUpdates("rolled-back.json"), "noted", true)
 		}
 		// Up for a minute after an update: the run loop no longer rolls back.
-		if exists(u.inUpdates("pending.json")) {
+		if mark, err := os.ReadFile(u.inUpdates("pending.json")); err == nil {
 			healthy := u.o.Timings.Healthy
 			u.spawn(func() {
 				select {
@@ -2299,8 +2326,15 @@ func (u *Updater) Start() {
 					return
 				case <-time.After(healthy):
 				}
+				// Only the mark this start found is cleared. One an update
+				// installed since wrote is that version's, cleared by its own
+				// first clean start; cleared here, the copy this server runs
+				// from would count as no longer needed.
+				if now, err := os.ReadFile(u.inUpdates("pending.json")); err == nil && !bytes.Equal(now, mark) {
+					return
+				}
 				var p struct{ From, To string }
-				readJSON(u.inUpdates("pending.json"), &p)
+				_ = json.Unmarshal(mark, &p)
 				os.Remove(u.inUpdates("pending.json"))
 				// Roll back offers no Node release, so the line names one
 				// only when the version before was a Go release.
@@ -2325,7 +2359,7 @@ func (u *Updater) Start() {
 		case <-time.After(t.FirstCheck):
 		}
 		u.mu.Lock()
-		first := u.policy().Check && u.Mode() != "hosted" && (u.lastTry.IsZero() || u.checkDue(time.Now()))
+		first := u.policy().Check && (u.lastTry.IsZero() || u.checkDue(time.Now()))
 		u.mu.Unlock()
 		if first {
 			u.Check()

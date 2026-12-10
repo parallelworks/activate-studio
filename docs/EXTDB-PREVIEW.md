@@ -44,8 +44,17 @@ A folder library on this computer, and the main library, keep their text and vec
 
 1. The text and vectors the index holds are exported to the library's artifact, loaded into its spread tree and written into the shards beside each `db.db`, as above.
 2. `gufi_query --external-copy` on this computer reads the shards back: the files in `ext_assets`, the passages in `ext_bm25` and, where vectors were written, the vectors in `ext_vectors`. Unless it reads as many files as were written, with passages (and vectors) among them, nothing is dropped: the library keeps its text in both places and Feature previews shows why (`its text stays in the Studio's tables too: …`).
-3. From each `db.db` read in step 1, the Studio drops `words`, and, where its vectors went into the shards, `gchunks`, `gvec` and `gvecmodel`. A `db.db` that a sync replaced since step 1 is passed over: its text goes at the next write. With `EXTDB_VECTORS=0`, or with no `gufi_sqlite3` (which `ext_vectors` and `gvec` need), the text moves and the vectors stay in `gvec`, still searched by meaning.
+3. A folder keeps its tables when its text did not all reach its shards: a file whose inode no record can key, or a folder whose shards hold fewer files than it has text for (see Files GUFI's format cannot key). From each other `db.db` read in step 1, the Studio drops `words`, and, where its vectors went into the shards, `gchunks`, `gvec` and `gvecmodel`. A `db.db` that a sync replaced since step 1 is passed over: its text goes at the next write. With `EXTDB_VECTORS=0`, or with no `gufi_sqlite3` (which `ext_vectors` and `gvec` need), the text moves and the vectors stay in `gvec`, still searched by meaning.
 4. The record (`extdb.json`) gains `"extOnly": true` and the number of `db.db` files dropped from, and Feature previews adds "and no copy in its index's own tables" to the library's counts. Its meaning map is made again, from `ext_vectors`.
+5. The documents the library read (its extract cache) whose text is now in neither format are named in the index log, with why, and counted on its card, as a text pass counts them (LIBRARIES.md, Documents read but not in the index). The Studio does the same at start for each folder library in GUFI's format.
+
+### Files GUFI's format cannot key
+
+A record in GUFI's common schema joins its file by inode, as a signed 64-bit integer, and GUFI's queries join it with `CAST(inode AS INT64)`, which makes every number above 2^63-1 that number. A Samba share mounted on macOS gives such inodes: smbfs shows the server's file ids, and Samba (4.12 and later, on a file system with birth times) sets their top bit. `gufi_dir2index` writes them as unsigned text, and the Studio's own tables key them the same way, so a library on such a share is searched as any other.
+
+The export cannot key those files, so it leaves their text in their folders' `words`, `gchunks` and `gvec`, and does not drop those folders' tables. Each is named in the index log (`library HPC: text kept in the index's own tables: Staffing Plans/plan.pptx: its inode number is too large for GUFI's external databases …`), the record counts them in `kept`, and Feature previews says "N files keep their text in its index's own tables". A words row whose inode is no longer its entry's (the file was replaced while it was indexed) is left the same way until the next update. Search reads such a tree as one that mixes both formats.
+
+Before this, the export skipped those files without a word, and the write dropped the tables of every folder: the library showed "0 files in 0 shards" and had no text at all. A library left so by an earlier Studio is named at start, its documents counted on its card; **Rebuild** puts their text back from what was read.
 
 **Later index updates.** A sync, a rebuild, an index job or a depth change writes the Studio's tables of the folders it indexes, as always; the write that follows it (10 seconds after the update ends) exports those folders, refills their shards, and drops their tables again. Only folders whose `db.db` has the Studio's tables again, or that have no shard yet, have their shards written; every other folder's shards are left as they are and counted as before. Until that write ends, the tree mixes both formats and is read both ways (see A tree that mixes both formats). This holds with the preview off too: a library converted stays converted.
 
@@ -76,7 +85,7 @@ A folder library on this computer, and the main library, keep their text and vec
 
 A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My library, and a folder indexed there), is written there, by the Studio's helper (`studio-remote extdb`, in `~/.activate-studio/go/<version>`), as the person who owns it, with their own key and session. Nothing needs root, and it runs under any login shell (bash, sh, zsh, csh, tcsh).
 
-**What is written, and where.** Its GUFI index is where its build puts it, `~/.activate-studio/indexes/<name>-<hash>/<folder>` unless given. In GUFI's format:
+**What is written, and where.** Its GUFI index is where its build puts it, `.activate-studio/indexes/<name>-<hash>/<folder>` in the person's folder in `/shared`, or in their home where there is none, unless given. In GUFI's format:
 
 | | Where, on that system |
 | --- | --- |

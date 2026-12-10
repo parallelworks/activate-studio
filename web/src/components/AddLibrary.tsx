@@ -12,6 +12,7 @@ import { BucketLibraryForm } from './BucketLibraryForm'
 import { ClusterLibraryForm } from './ClusterLibraryForm'
 import { FolderCheckCard, countLine, stepWarnings, type CheckWarning, type FolderPick } from './FolderCheckCard'
 import { DEFAULT_LIBRARY_DEPTH, DEFAULT_REMOTE_LIBRARY_DEPTH, DEPTHS, depthHelp, readsImages, useOcrHere } from './IndexDepth'
+import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from './LeaveOut'
 import { CreateConfirm, intoView, makeLabel, postJson, type CheckStep } from './LibraryFormParts'
 import { LibraryImport } from './LibraryImport'
 import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
@@ -25,7 +26,7 @@ import { SystemChip } from './SystemChip'
 import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName, type AddOptions, type PwBuckets, type Target } from './addLibraryTarget'
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
-import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome } from '../cloudHome'
+import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome, useMyFolder } from '../cloudHome'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -322,10 +323,12 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
     return () => { live = false }
   }, [asksStatus, statusRound])
   const signedIn = () => { setError(''); setStatusRound(n => n + 1); onSignedIn() }
-  // On a cloud cluster home is deleted with the cluster: a folder on storage
-  // attached to it is offered first for My library, and home is noted.
+  // On a cloud cluster home can be lost, and is noted. My library goes in
+  // the viewer's folder in /shared, where there is one; until that is known,
+  // and where it could not be told, no folder is named.
   const cloud = useCloudHome(cluster && !connect ? cluster : null)
-  const onStorage = cloud?.cloud && !cloud.homeShared ? cloud.suggested ?? '' : ''
+  const my = useMyFolder(signIn && cluster && !connect && status?.available ? cluster : null)
+  const onStorage = cloud?.cloud && !cloud.homeShared && my.folder.startsWith('/') ? my.folder : ''
 
   const [typedFolder, setFolder] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY)
@@ -338,6 +341,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const [access, setAccess] = useState<Access>('read')
   const [myPicked, setMy] = useState<boolean | null>(null)
   const [more, setMore] = useState(false)
+  const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -348,7 +352,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   // My library is offered for a folder only the viewer sees, where people
   // sign in, and is chosen to begin with for someone who has none.
   const mine = signIn && !!cluster && !connect && (myPicked ?? (!!status?.available && !status.spaces.length))
-  const folder = (typedFolder ?? (mine && who === 'me' ? onStorage || (status?.suggested ?? '') : '')).trim()
+  const folder = (typedFolder ?? (mine && who === 'me' ? my.folder : '')).trim()
   const sshOptions = ssh ? form.sshOptions.trim() : ''
   const sshProblem = sshOptions ? sshOptionsProblem(sshOptions) : null
   const trimmed = { indexRoot: form.indexRoot.trim(), sourceRoot: form.sourceRoot.trim(), gufiBin: form.gufiBin.trim(), id: form.id.trim() }
@@ -439,6 +443,8 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const made = isNew ? found?.steps.find(s => s.ok && (s.name === 'folder' || s.name === 'source'))?.detail : undefined
   const fate = !asIndex ? clusterDiskFate(cloud, folder) : ''
   const lasting = !fate ? '' : mine && onStorage ? onStorage : storageFolderFor(cloud, folder.replace(/\/+$/, '').split('/').pop() ?? '')
+  // Where the index goes: as the check says, or as the person chose.
+  const indexDir = form.indexRoot || found?.indexDir || ''
   const meaning = depth.startsWith('meaning')
 
   const warnings: CheckWarning[] = !passed ? [] : [
@@ -480,7 +486,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         const r = await api.addLibrary({ id: trimmed.id, label, indexRoot: folder, sourceRoot: trimmed.sourceRoot || undefined })
         onAdded(r.library, false)
       } else if (here) {
-        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made })
+        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made, ...leaveOutBody(leave) })
         reloadSuggestions()
         onAdded(r.library, true, true)
       } else if (connect) {
@@ -506,11 +512,14 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
     <>
       <Where chip={chip} naming={naming} below={below}
         folder={target && !naming && (
-          <FolderField place={target} sshOptions={sshOptions} value={folder} empty={connect ? 'Choose the index' : 'Choose a folder'}
+          <FolderField place={target} sshOptions={sshOptions} value={folder} empty={connect ? 'Choose the index' : mine && !my.asked ? 'Finding your folder…' : 'Choose a folder'}
             label={connect ? `Index on ${place}` : `Folder on ${place}`} anew={!connect} onPick={choose} />
         )} />
       {systems?.error && (
         <Callout tone="warning">Your clusters could not be listed: {systems.error.replace(/[.\s]*$/, '.')} Choose Another cluster… to name one that is running.</Callout>
+      )}
+      {mine && who === 'me' && my.asked && !my.folder && !folder && (
+        <Callout tone="info" size="sm">Choose a folder: the Studio could not find out where yours goes on {place}.</Callout>
       )}
       {statusError && <Callout tone="error">{statusError}</Callout>}
       {suggestions.length > 0 && (
@@ -540,7 +549,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
           made={made} fate={fate && !lasting ? `${fate} To keep files past that, attach storage to the cluster on the platform.` : fate} picks={picks}
           busy={check.busy} blocked={blocked} notice={notice} warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
       )}
-      {cloud && mine && onStorage && folder === onStorage && (
+      {cloud && mine && onStorage && folder === onStorage && !fate && lastingWhy(cloud) && (
         <Callout tone="info" size="sm" title="On attached storage">
           {lastingWhy(cloud)} A folder under home, such as <code>~/studio</code>, can still be chosen.
         </Callout>
@@ -591,6 +600,19 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
             )}
             {mine && !shared && !queryOnly && <p className="muted lib-add-about" data-testid="my-library-line">{noMy ?? 'It becomes My library, where your chats and the assistant\'s files are saved.'}</p>}
           </>}
+          {remote && !asIndex && folder && (!blocked || form.indexRoot) && (
+            <Field label="Index folder" layout="inline" size="sm" group description={clusterDiskFate(cloud, indexDir) || (form.indexRoot
+              ? 'An empty or new folder, outside the folder to index.' : 'Where the index is written, closed to other accounts.')}>
+              <div className="lib-review-row lib-index-folder">
+                <Input size="sm" mono spellCheck={false} aria-label="Index folder" placeholder={check.busy ? 'Finding where it goes…' : ''} value={indexDir} onChange={e => set({ indexRoot: e.target.value })} />
+                <Suspense fallback={null}>
+                  <FolderChoice place={target!} sshOptions={sshOptions} value={indexDir} label="Choose the index folder" anew onPick={p => set({ indexRoot: p })}
+                    trigger={<button type="button" className="code-chip" aria-label="Browse for the index folder"><FolderIcon aria-hidden className="code-chip-icon" />Browse</button>} />
+                </Suspense>
+                {form.indexRoot && <Button size="sm" variant="ghost" onClick={() => set({ indexRoot: '' })}>Use the default</Button>}
+              </div>
+            </Field>
+          )}
           <MoreOptions open={more} onToggle={() => { holdHeight(); setMore(m => !m) }}>
             <div className="lib-more-fields">
               {signIn && cluster && !asIndex && !shared ? (
@@ -607,10 +629,11 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                   error={sshProblem ?? undefined}
                   description="For a jump host or other settings: -J, -p, -i, -l, -F, and -o Keyword=value. Used on every ssh to this host." onChange={e => set({ sshOptions: e.target.value })} />
               ) : <></>}
-              {!asIndex ? (
-                <PathOption label="Index folder" place={target!} placeholder={here ? 'in the Studio\'s own data folder' : '~/.activate-studio/indexes/…'} value={form.indexRoot}
+              {here && !asIndex ? (
+                <PathOption label="Index folder" place={target!} placeholder="in the Studio's own data folder" value={form.indexRoot}
                   description="Where the index is written: an empty or new folder, outside the folder to index." onChange={indexRoot => set({ indexRoot })} />
               ) : <></>}
+              {here && !asIndex ? <LeaveOutFields value={leave} onChange={setLeave} disabled={busy} size="sm" /> : <></>}
               {remote ? (
                 <Input label="GUFI bin directory" hint="optional" size="sm" mono placeholder="found by the check" spellCheck={false} value={form.gufiBin}
                   description="Where GUFI's tools are there. Without it, the Studio uses its own copy, or looks for one installed there." onChange={e => set({ gufiBin: e.target.value })} />

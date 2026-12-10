@@ -91,6 +91,7 @@ type Registry struct {
 	copyRunning   func(id string) (bool, *string)
 	bucketListing func(id string) bool
 	bucketReading func(id string) bool
+	bucketWrites  func(d Def) (bool, string)
 	mapSchedule   func(id string, delay time.Duration)
 	names         namesStore
 	sharedOutFn   func(owner, id string) bool
@@ -917,6 +918,9 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
 		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
 	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+	if d.Bucket != nil && r.bucketWrites != nil {
+		l.Writable, l.ReadOnlyWhy = r.bucketWrites(d)
+	}
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -1407,6 +1411,11 @@ func (r *Registry) SetBucketText(id string, on bool) bool {
 // SetBucketReadingSource is how Settings learns whether a bucket
 // library's text is being read now.
 func (r *Registry) SetBucketReadingSource(fn func(id string) bool) { r.bucketReading = fn }
+
+// SetBucketWritesSource is how a bucket library learns whether the Library
+// may write in it, and why not: an ACTIVATE bucket is written as the
+// person whose library it is, until the store refuses (internal/libapi).
+func (r *Registry) SetBucketWritesSource(fn func(d Def) (bool, string)) { r.bucketWrites = fn }
 
 // SetBucketListingSource is how Settings learns whether a bucket library
 // is being listed now.

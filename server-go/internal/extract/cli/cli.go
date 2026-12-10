@@ -46,6 +46,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	subdir := fs.String("subdir", "", "restrict to this KB-relative folder")
 	noRecurse := fs.Bool("no-recurse", false, "read only the subdir itself, not the folders in it")
 	skipFile := fs.String("skip-file", "", "the folder names to pass over, one a line: the index's skip file (default: the built-in list)")
+	skipTypes := fs.String("skip-types-file", "", "the file types whose files are not read, one a line (\".iso\")")
 	ef := AddExtractorFlags(fs)
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "also write the summary to this JSON file")
@@ -61,7 +62,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *kb == "" || *cache == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off]")
+		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--skip-types-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off]")
 		return 2
 	}
 	var skip map[string]bool
@@ -72,6 +73,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		skip = skipfile.Set(names)
+	}
+	var types []string
+	if *skipTypes != "" {
+		names, err := skipfile.Read(*skipTypes)
+		if err != nil {
+			fmt.Fprintf(stderr, "extract: %v\n", err)
+			return 2
+		}
+		types = skipfile.CleanTypes(names)
 	}
 	x, rc := ef.Extractor(stderr)
 	if x == nil {
@@ -89,7 +99,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	var outMu sync.Mutex
 	var last time.Time
-	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip}
+	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip, SkipTypes: types}
 	if *progress {
 		// At most a few lines a second, and always the first and last.
 		opts.Progress = func(done, total int) {
