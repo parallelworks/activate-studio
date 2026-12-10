@@ -148,10 +148,12 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return gufiError(w, err, cmds())
 	}
-	// Only a file on this computer has a link here; one kept on a library's
-	// own host is where it says it is.
+	// Only a file on this computer has a link here, and only for a person who
+	// may fetch it (an export's file is the administrators' where people sign
+	// in, unless the setting opens full exports to everyone): a library's
+	// owner exports their own library, and reads the path it names.
 	var download []string
-	if !res.Remote {
+	if !res.Remote && (admin || access.Everyone) {
 		download = make([]string, len(res.Files))
 		for i, f := range res.Files {
 			download[i] = "/api/query/exports/" + url.PathEscape(filepath.Base(f))

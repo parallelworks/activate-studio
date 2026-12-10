@@ -837,6 +837,41 @@ func TestExportDestinationsAreEachOthersRefusal(t *testing.T) {
 	}
 }
 
+// A full export of a library someone owns is theirs where people sign in,
+// even though others' exports are the Studio's administrators' alone: the
+// owner passes ExportPermit, another person is refused before anything runs.
+func TestExportPermitIsTheLibrariesOwners(t *testing.T) {
+	e := noGufiEngine(t)
+	h := sha256.Sum256([]byte("single"))
+	ud := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16])
+	if err := os.MkdirAll(ud, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	def := map[string]any{"id": "u-mine", "label": "Mine", "site": "me@host", "resource": "pw://jdoe/cluster",
+		"sourceDir": "~/kb", "sourceRoot": nil, "indexRoot": e.GufiIndex, "gufiBin": e.GufiBin, "state": "ready",
+		"run": nil, "error": nil, "builtAt": nil, "directories": 1, "files": 1, "scheduler": nil}
+	b, _ := json.Marshal([]any{def})
+	if err := os.WriteFile(filepath.Join(ud, "owner"), []byte("single"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"library":"u-mine","name":"mine.tsv"}`)
+	if err := e.ExportPermit(body, libraries.ViewerOf(""), "kb", ExportAccess{}); err != nil {
+		t.Fatalf("its owner: %v", err)
+	}
+	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{}); err == nil || !strings.Contains(err.Error(), "administrators") {
+		t.Fatalf("another person: %v", err)
+	}
+	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{Admin: true}); err != nil {
+		t.Fatalf("an administrator: %v", err)
+	}
+	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{Everyone: true}); err != nil {
+		t.Fatalf("everyone by setting: %v", err)
+	}
+}
+
 // The folder check a kept export runs on the library's host is POSIX sh and
 // answers the folder it resolves, on the GNU stat of a Linux host and the BSD
 // stat of a Mac alike: a root-owned /Users or /home is trusted, as here.
