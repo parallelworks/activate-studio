@@ -404,9 +404,11 @@ exit 0
 	if err := os.Remove(first.Path); err != nil {
 		t.Fatal(err)
 	}
-	bak := filepath.Join(hostDir, "kept.tsv.bak")
-	if err := os.WriteFile(bak, []byte("another file\n"), 0o644); err != nil {
-		t.Fatal(err)
+	beside := []string{"kept.tsv.bak", "kept.tsv.01", "kept.tsv.00"}
+	for _, name := range beside {
+		if err := os.WriteFile(filepath.Join(hostDir, name), []byte("another file\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := e.Export(context.Background(), body(""), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true}); err != nil {
 		t.Fatalf("a file named beside it took the name: %v", err)
@@ -414,8 +416,10 @@ exit 0
 	if _, err := e.Export(context.Background(), body(`,"overwrite":true`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true}); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(bak); err != nil || string(b) != "another file\n" {
-		t.Fatalf("the file beside it: %q %v", b, err)
+	for _, name := range beside {
+		if b, err := os.ReadFile(filepath.Join(hostDir, name)); err != nil || string(b) != "another file\n" {
+			t.Fatalf("the file beside it, %s: %q %v", name, b, err)
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(hostDir, "kept.tsv")); err != nil || string(b) != "a\t1\nb\t2\n" {
 		t.Fatalf("the export: %q %v", b, err)

@@ -179,7 +179,7 @@ func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libra
 for f in ` + shQuote(file) + `.*; do
   [ -e "$f" ] || continue
   s=${f##*.}
-  case $s in ''|*[!0-9]*) continue;; esac
+  case $s in ''|*[!0-9]*) continue;; 0?*) continue;; esac
   exit 1
 done
 exit 0
@@ -226,7 +226,7 @@ printf '%s\n' "$s"
 	if pieces {
 		r, err := e.remoteSh(ctx, t, `set -u
 cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -V)
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | grep -E '\.(0|[1-9][0-9]*)$' | sort -V)
 [ -n "$files" ] || exit 4
 : > `+shQuote(o.Name+".tmp")+` || exit 5
 for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
@@ -250,7 +250,7 @@ if ` + strconv.FormatBool(o.Overwrite) + `; then
   for f in ` + shQuote(file) + `.*; do
     [ -e "$f" ] || continue
     s=${f##*.}
-    case $s in ''|*[!0-9]*) continue;; esac
+    case $s in ''|*[!0-9]*) continue;; 0?*) continue;; esac
     rm -f -- "$f" || exit 3
   done
 else
@@ -481,7 +481,7 @@ printf '%s\n' "$s"
 		if err == nil && pieces {
 			r, rerr := e.remoteSh(ctx, t, `set -u
 cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -V)
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | grep -E '\.(0|[1-9][0-9]*)$' | sort -V)
 [ -n "$files" ] || exit 4
 : > `+shQuote(o.Name+".tmp")+` || exit 5
 for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done

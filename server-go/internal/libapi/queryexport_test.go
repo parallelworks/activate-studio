@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
@@ -172,6 +173,53 @@ func TestQueryExportEveryoneIsAPerson(t *testing.T) {
 	eve := auth.WithUser(httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil), &auth.User{ID: "e1", Username: "eve"})
 	if w := do(eve); w.Code != 200 || w.Body.String() != "/ix/a.txt\t5\t2026-01-01 00:00:00\n" {
 		t.Fatalf("eve's download: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A saved query's payload can name the library of whoever saved it: the
+// permit is asked over the payload too, so its owner may export it.
+func TestQueryExportPermitsASavedQuerysLibrary(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
+	exports := filepath.Join(dir, "exports")
+	t.Setenv("STUDIO_EXPORT_DIR", exports)
+	os.MkdirAll(exports, 0o755)
+	ownerDir := filepath.Join(dir, "ix", "users", libraries.OwnerHash("e1"))
+	if err := os.MkdirAll(ownerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownerDir, "owner"), []byte("e1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	def := `[{"id":"u-eve","label":"Eve's papers","transport":"ssh","site":"nobody@127.0.0.1","port":1,"indexRoot":"/tmp/eve-index","gufiBin":"/bin/true"}]`
+	if err := os.WriteFile(filepath.Join(ownerDir, "libraries.json"), []byte(def), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := `[{"id":"mine","name":"Mine","createdAt":"2026-01-01T00:00:00.000Z","payload":{"library":"u-eve","sql":"SELECT name FROM vrpentries"}}]`
+	if err := os.WriteFile(filepath.Join(dir, "ix", "saved-queries.json"), []byte(saved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
+	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+	mainlib.Getenv = func(k string) string { return env[k] }
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	mux := http.NewServeMux()
+	Register(mux, a)
+	r := httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"saved":"mine","name":"eve.tsv"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r = auth.WithUser(r, &auth.User{ID: "e1", Username: "eve"})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	// The library is over ssh, which a Studio with sign-in does not offer
+	// (it has no per-person keys), so the export stops there; what matters is
+	// that the permit let it past, not refused it as another's.
+	if strings.Contains(w.Body.String(), "only its administrators") {
+		t.Fatalf("an owner's saved query was refused: %d %s", w.Code, w.Body.String())
 	}
 }
 
