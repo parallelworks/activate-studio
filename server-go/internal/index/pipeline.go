@@ -971,6 +971,13 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// which gufiEnv inherits; the child reports a model not in the list.
 	// An endpoint set up in Settings replaces the deployment's variables.
 	extra := map[string]string{"STUDIO_TMP": ix.P.IndexDir}
+	if !embedendpoint.Enabled() {
+		// The preview is off: the child inherits this server's
+		// environment, so blank the deployment's endpoint there too.
+		for _, k := range []string{"STUDIO_EMBED_ENDPOINT", "STUDIO_EMBED_API_KEY", "STUDIO_EMBED_MODELS", "STUDIO_EMBED_CHARS"} {
+			extra[k] = ""
+		}
+	}
 	if e := embedendpoint.Of(ix.P.IndexBase).Resolve(); e.BaseURL != "" {
 		extra["STUDIO_EMBED_ENDPOINT"] = e.BaseURL
 		extra["STUDIO_EMBED_API_KEY"] = e.Key
@@ -983,7 +990,7 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// kept beside the settings: the next pass starts at it, and the depth
 	// record names it so a change re-embeds the library.
 	extra["STUDIO_EMBED_WINDOW"] = filepath.Join(ix.P.IndexBase, embed.WindowFile)
-	if c.settings.EmbedModel != "" {
+	if c.settings.EmbedModel != "" && embedendpoint.Enabled() {
 		args = append(args, "--embed-model", c.settings.EmbedModel)
 	}
 	args = append(args, level...)
