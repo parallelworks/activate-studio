@@ -141,6 +141,10 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 		}
 	}
 	line := "This chat's pw code session is no longer on " + machine
+	if s := pwSites(); s != nil && t.site == agentsites.Local && s.Daemon.LeftBehind(l.Session) {
+		// The computer's pw code has it, which the Studio does not use now.
+		line = "This chat's session is in the pw code on " + machine + ", which is not known to run on this Studio's ACTIVATE platform, so the Studio uses its own"
+	}
 	if !there {
 		line += ", and its folder " + l.Workspace + " is gone"
 	}

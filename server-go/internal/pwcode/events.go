@@ -27,9 +27,18 @@ type Dialer interface {
 	Dial(ctx context.Context) (io.ReadWriteCloser, error)
 }
 
-// Dial is a new connection to this host's daemon socket.
+// Dial is a new connection to this host's daemon socket: the one the
+// session ctx is for (forSession) is in.
 func (l *localClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	return l.s.dialChecked(ctx)
+	if l.at != routed {
+		return l.s.dialCheckedAt(ctx, l.at)
+	}
+	id, _ := ctx.Value(sessionKey{}).(string)
+	conn, _, err := l.s.dialFor(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // Dial starts a `pw ssh … pw code daemon proxy --ensure` of its own and
@@ -49,7 +58,7 @@ func (r *remoteClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	defer stop()
 	st, err := statusOn(c, bufio.NewReader(c))
 	if err == nil {
-		err = r.s.allowed(ctx, daemonAt{r.resource, r.key}, st)
+		err = r.s.allowed(ctx, daemonAt{resource: r.resource, key: r.key}, st)
 	}
 	if err != nil {
 		c.Close()
@@ -93,7 +102,7 @@ func OpenEvents(ctx context.Context, c Client, id string, after int64) (*websock
 	if !ok {
 		return nil, ErrNoStream
 	}
-	conn, err := d.Dial(ctx)
+	conn, err := d.Dial(forSession(ctx, id))
 	if err != nil {
 		return nil, err
 	}
