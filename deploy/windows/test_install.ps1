@@ -908,8 +908,17 @@ if (Wait-Ready $h1) {
     ".then(r=>r.json()).then(c=>fetch('/api/libraries/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceRoot:$src,label:'Second library',create:!!(c.create&&c.create.length)})}))" +
     ".then(r=>r.text().then(t=>r.status+' '+t.slice(0,200)))") 60
   Note "Library, Add a library ($Second): $built"
+  # The build runs in the background; on a loaded runner it can take minutes,
+  # and a search is answered from the index only once it is ready, so the
+  # build's state is waited for, not the search alone.
+  $script:secondState = ''
+  $okB = Wait-Until 300 {
+    $script:secondState = Ask $h1 "fetch('/api/libraries').then(r=>r.json()).then(d=>JSON.stringify((d.libraries||[]).filter(l=>l.id==='second-library').map(l=>(l.build||{}).state)))"
+    $script:secondState -match '"ready"'
+  }
+  if (-not $okB) { Note "the added library's build did not finish ($($script:secondState))" }
   $ok = Wait-Until 120 { $script:hits = Search $h1 'quillwort' 'all'; $script:hits -match 'orchid notes\.txt' }
-  if ($ok) { Ok 'a library added from a folder with a space in its name is built and searched' } else { Bad "the added library's file was not found: $($script:hits)" }
+  if ($ok) { Ok 'a library added from a folder with a space in its name is built and searched' } else { Bad "the added library's file was not found: $($script:hits) (build $($script:secondState))" }
   $script:q = ''
   $script:qj = $null
   # The added library is in the query once its index is built, a moment after
