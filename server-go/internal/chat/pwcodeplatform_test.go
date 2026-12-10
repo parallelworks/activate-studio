@@ -60,12 +60,13 @@ func TestChatRefusesPWCodeOnAnotherPlatform(t *testing.T) {
 	f.mu.Lock()
 	f.status["platformHost"] = studio
 	f.mu.Unlock()
+	// The next message finds that out, whatever the menu last heard.
+	if sse := say(); !strings.Contains(sse, `"content":"Hello"`) || len(f.created) != 1 {
+		t.Fatalf("%s", sse)
+	}
 	m.forgetPWCodeAvailability("")
 	if out := get(t, base+"/api/chat/engine"); out["pwcode"] != true || out["platform"] != nil {
 		t.Fatalf("engine: %v", out)
-	}
-	if sse := say(); !strings.Contains(sse, `"content":"Hello"`) || len(f.created) != 1 {
-		t.Fatalf("%s", sse)
 	}
 }
 

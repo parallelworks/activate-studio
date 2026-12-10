@@ -103,6 +103,23 @@ func (m *Module) relayRefused(r *http.Request, machine string) *pwcode.PlatformE
 	return seen.wrong
 }
 
+// signedOutFirst is err, or where t's pw code did not say its platform for
+// want of any sign-in on its machine, that.
+func (m *Module) signedOutFirst(ctx context.Context, r *http.Request, t *pwTarget, err error) error {
+	pe := pwcode.OnAnotherPlatform(err)
+	if pe == nil || pe.Daemon != "" || t.relay {
+		return err
+	}
+	si := m.machineSignIn(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), true)
+	if !si.Blocks() {
+		return err
+	}
+	pwSites().Daemon.ForgetRefused(t.client)
+	m.forgetPWCodeAvailability(userID(r))
+	si.MachineID = directMachine
+	return &signInError{si}
+}
+
 // platformRefused is the platform pw code is on where that is why it
 // cannot answer c (why), for the page; nil otherwise.
 func (m *Module) platformRefused(r *http.Request, c *conversations.Conversation, why string) any {

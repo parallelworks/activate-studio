@@ -225,6 +225,18 @@ func (s *Service) LastRefused(c Client) *PlatformError {
 	return seen.wrong
 }
 
+// ForgetRefused drops LastRefused's answer for c's daemon.
+func (s *Service) ForgetRefused(c Client) {
+	at := daemonAt{}
+	if r, ok := c.(*remoteClient); ok {
+		at = daemonAt{r.resource, r.key}
+	}
+	seen := s.platforms.at(at.id())
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	seen.wrong = nil
+}
+
 // daemonHost is the platform host of the daemon whose status does not name
 // one, read from its process; "" where that does not tell.
 func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object, seen *platformSeen) string {
@@ -319,7 +331,6 @@ func (s *Service) readProcess(ctx context.Context, at daemonAt, pid int) (string
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
-	cmd.Env = s.p.EnvironAsDeployment(nil)
 	out, err := cmd.Output()
 	return string(out), err
 }

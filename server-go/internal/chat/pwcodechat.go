@@ -519,9 +519,11 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 		if m.harnessNamed(engine) == nil {
 			engine = engineStudio
 		}
-	} else if why != "" {
+	} else if why != "" && m.platformRefused(r, c, why) == nil {
 		return "", "", pwErr(409, why)
 	}
+	// (A refusal for pw code's platform is only what it said last: the
+	// message asks it again, and goes nowhere where it is still so.)
 	// A chat the Studio assistant answers in pw code's place is kept as
 	// the Studio assistant's once that reply is stored (answer), so one it
 	// could not answer either is still pw code's.
@@ -988,7 +990,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		if errors.As(err, &down) {
 			return err
 		}
-		return fail(err)
+		return fail(m.signedOutFirst(ctx, r, t, err))
 	}
 	if c = m.Conv.Get(convID); c == nil {
 		return fail(errors.New("the conversation is gone"))
