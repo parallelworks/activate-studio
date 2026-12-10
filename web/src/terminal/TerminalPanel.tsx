@@ -306,22 +306,26 @@ export function TerminalPanel() {
     window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open } }))
   }, [open])
 
-  // What the panel offers is read the first time it opens, not on every page.
+  // What the panel offers is read whenever it opens and whenever the ssh
+  // menu opens: a cluster that came up, or a pw CLI installed, since the last
+  // look must show without restarting the app.
+  const refreshTargets = useCallback(async () => {
+    const [libs, sys] = await Promise.allSettled([api.userLibraries(), api.pwSystems()])
+    if (libs.status === 'fulfilled') setLibraries(libs.value.libraries ?? [])
+    else setLibraries([])
+    if (sys.status === 'fulfilled') {
+      setPw(sys.value)
+      setSystems(sys.value.systems ?? [])
+    }
+    setLoaded(true)
+  }, [])
+
   useEffect(() => {
-    if (!open || loaded) return
-    let live = true
-    Promise.allSettled([api.userLibraries(), api.pwSystems()]).then(([libs, sys]) => {
-      if (!live) return
-      if (libs.status === 'fulfilled') setLibraries(libs.value.libraries ?? [])
-      else setLibraries([])
-      if (sys.status === 'fulfilled') {
-        setPw(sys.value)
-        setSystems(sys.value.systems ?? [])
-      }
-      setLoaded(true)
-    })
-    return () => { live = false }
-  }, [open, loaded])
+    if (!open) return
+    // A fresh read: the auto-open below waits for this one, not a stale list.
+    setLoaded(false)
+    void refreshTargets()
+  }, [open, refreshTargets])
 
   // Pulling the panel up with no shell in it opens the first one offered,
   // so it is ready to type into; if that is refused, the panel says why.
@@ -488,26 +492,31 @@ export function TerminalPanel() {
                 <AddIcon />
               </button>
             </Tooltip>
-            <ActionMenu
-              label="Start SSH session"
-              align="end"
-              side="top"
-              size="sm"
-              popupClassName="terminal-menu-popup"
-              empty="No clusters or ssh hosts"
-              trigger={
-                <button
-                  type="button"
-                  className="terminal-head-btn terminal-new-chevron"
-                  aria-label="Start SSH session"
-                  data-testid="start-ssh"
-                  disabled={!remotePicks.length}
-                >
-                  <ChevronDownIcon />
-                </button>
-              }
-              items={menuItems}
-            />
+            {/* Nothing to offer, nothing to show: a disabled chevron with no
+                reason only asks why. It appears once a cluster, an ssh host or
+                a pw CLI is there, and re-reads when the menu opens. */}
+            {remotePicks.length > 0 && (
+              <ActionMenu
+                label="Start SSH session"
+                align="end"
+                side="top"
+                size="sm"
+                popupClassName="terminal-menu-popup"
+                empty="No clusters or ssh hosts"
+                onOpenChange={o => { if (o) void refreshTargets() }}
+                trigger={
+                  <button
+                    type="button"
+                    className="terminal-head-btn terminal-new-chevron"
+                    aria-label="Start SSH session"
+                    data-testid="start-ssh"
+                  >
+                    <ChevronDownIcon />
+                  </button>
+                }
+                items={menuItems}
+              />
+            )}
           </div>
           <div className="terminal-btn-group">
             <Tooltip content="Split terminal">

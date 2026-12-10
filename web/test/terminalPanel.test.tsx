@@ -54,6 +54,57 @@ describe('TerminalPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  // The server's answer to the panel's target check, as the test wants it.
+  function stubTargets(pwUsable: boolean) {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+      const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.pathname === '/api/user-libraries') return json({ libraries: [], available: true })
+      if (url.pathname === '/api/user-libraries/pw/systems') {
+        return json(pwUsable
+          ? { usable: true, systems: [{ name: 'cluster-a', status: 'active' }], error: null }
+          : { usable: false, systems: [], error: null })
+      }
+      return json({})
+    }))
+  }
+
+  // With no cluster, no ssh library and no local shell, the chevron would
+  // only be a disabled button that asks why; it is not shown at all.
+  it('shows no ssh menu when nothing is offered', async () => {
+    share({ authEnabled: true })
+    stubTargets(false)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(screen.getByText(/Nothing to open yet/)).toBeTruthy())
+    expect(screen.queryByLabelText('Start SSH session')).toBeNull()
+  })
+
+  it('shows the ssh menu once a cluster answers', async () => {
+    share({ authEnabled: true })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
+  })
+
+  // A cluster that came up, or a pw CLI installed, since the panel last
+  // looked shows when it is reopened: the app does not need a restart.
+  it('re-reads the clusters when the panel reopens', async () => {
+    share({ authEnabled: true })
+    stubTargets(false)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(screen.getByText(/Nothing to open yet/)).toBeTruthy())
+    expect(screen.queryByLabelText('Start SSH session')).toBeNull()
+
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    expect(screen.queryByLabelText('Terminal')).toBeNull()
+    stubTargets(true)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
+  })
+
   // Closing the panel while the server is still being asked about a target
   // must not open the shell behind the closed panel: it would run with
   // nothing on screen to end it.
