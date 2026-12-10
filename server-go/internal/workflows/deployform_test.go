@@ -205,6 +205,13 @@ func runAppScript(t *testing.T, source string, values map[string]string) (work, 
 	stub(t, filepath.Join(home, "bin/pgrep"), "exit 1\n")
 	bash(t, work, step(t, doc, "run_app", stopStep, v), "HOME="+home, "PATH="+filepath.Join(home, "bin")+":"+os.Getenv("PATH"))
 	bash(t, work, step(t, doc, "run_app", "Generate run_app.sh", v), "HOME="+home)
+	// The watchdog the script starts would outlive the test.
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(filepath.Join(work, "watchdog.pid"))
+		if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 1 {
+			syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
 	return work, home
 }
 

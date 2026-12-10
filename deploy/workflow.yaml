@@ -797,6 +797,7 @@ jobs:
           # Ends this account's processes in folder $1 whose command line has $2, with signal $3.
           sweep() {
             local p dir; dir="$(cd "$1" && pwd -P)"
+            [ -d "$dir" ] || return 0 # deleted: matches no process
             for p in $(pgrep -u "$(id -u)" -f "$2"); do
               [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$dir" ] && kill "-${3:-TERM}" "$p" 2>/dev/null && echo "  stopped $p ($2)"
             done

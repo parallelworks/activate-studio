@@ -219,6 +219,22 @@ func TestDeployLeavesARecordedProcessIDThatIsAnotherProgramsNow(t *testing.T) {
 	}
 }
 
+// A folder that is gone has no path, which is not the folder of a process
+// whose own cannot be read.
+func TestDeployStopsNothingInAFolderThatIsGone(t *testing.T) {
+	b := newStopBed(t)
+	work := b.dir("work")
+	b.run(work, "tide", "web")
+	reef := b.studio(b.dir("reef"), "reef")
+	stub(t, filepath.Join(b.home, ".local/bin/readlink"), "exit 1\n")
+	stub(t, filepath.Join(b.top, "pgrep/pgrep"), fmt.Sprintf("echo %d; echo %d\n", reef.procs["run loop"].pid, reef.procs["watchdog"].pid))
+	bash(t, work, `. ./studio-procs.sh
+mkdir gone; cd gone; rmdir ../gone
+sweep . 'studio-serve[.]sh'; sweep . 'bash watchdog[.]sh' KILL
+true`, append(b.env(), "PATH="+filepath.Join(b.top, "pgrep")+":"+filepath.Join(b.home, ".local/bin")+":"+os.Getenv("PATH"))...)
+	b.wantRunning("another Studio", reef)
+}
+
 // A container's recorded process runs in / and is named for its runtime, so
 // its command line and age are what tell it.
 func TestDeployStopsAnEarlierContainer(t *testing.T) {
