@@ -98,8 +98,8 @@ URSA plans scientific work, writes and runs code, and proposes and tests explana
 
 1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
 2. Switch on **URSA in chat**, press **Save settings**, then **Check**.
-3. In a chat, press the button at the top right, choose **URSA**, then how it works: **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize**, **Hypothesis symposium**, or plain chat, which it starts with.
-4. Choose the model under the message box and ask.
+3. In a chat, press the button at the top right and choose **URSA**.
+4. Under the message box, choose the model and, beside it, the agent: plain chat, which it starts with, **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize** or **Hypothesis symposium**. Then ask. The chat keeps its agent; change it between messages, and the next message uses it.
 
 URSA searches and reads the libraries the chat's **Scope** chooses, with the Studio's tools. Each tool it calls shows as it runs. Its answer comes whole at the end, with links to the files it made, which are in the `ursa` folder of **My library**. **Stop** ends the run. The next message goes on in the same folder, and you can switch to the Studio or pw code and back as in any chat.
 
