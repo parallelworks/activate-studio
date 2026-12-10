@@ -26,13 +26,13 @@ func TestWhere(t *testing.T) {
 	if unknown.AtRisk("~/x") || unknown.Lasting("x") != "" {
 		t.Error("nothing known: nothing said")
 	}
-	if got, want := Gone("/home/ann/studio-chat", "c1", true, w), "/home/ann/studio-chat on c1 is gone. c1 is a cloud cluster: home there is deleted when the cluster is destroyed."; got != want {
+	if got, want := Gone("/home/ann/studio-chat", "c1", true, w), "/home/ann/studio-chat on c1 is gone. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."; got != want {
 		t.Errorf("Gone = %q", got)
 	}
 	if got, want := Gone("/scratch/x", "c1", false, w), "/scratch/x on c1 does not exist."; got != want {
 		t.Errorf("Gone, never known = %q", got)
 	}
-	if got, want := StoreGone(3, "c1", w), "3 pw code sessions this Studio opened are no longer on c1. c1 is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."; got != want {
+	if got, want := StoreGone(3, "c1", w), "3 pw code sessions this Studio opened are no longer on c1. c1 is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."; got != want {
 		t.Errorf("StoreGone = %q", got)
 	}
 	if got, want := StoreGone(0, "box", nil), "This pw code session is no longer on box."; got != want {

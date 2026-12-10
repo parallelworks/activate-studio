@@ -18,7 +18,7 @@ import (
 
 // A chat's pw code session can be gone from its machine: pw code keeps its
 // sessions under home (~/.local/state/pw/code-sessions), and on a cloud
-// cluster home is deleted when the cluster is destroyed, with the folders
+// cluster home can be lost (cloudhome.Fate), with the folders
 // there the sessions worked in. The Studio keeps each chat's session and
 // folder (PWCodeLink), so it can tell a session or folder that is gone from
 // one that never was, and says which in one line (docs/MULTI-USER.md,
@@ -146,7 +146,7 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 	}
 	line += "."
 	if w := m.cloudWhere(ctx, r, t.site); w != nil && w.Cloud && !w.HomeShared {
-		line += " " + machine + " is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+		line += " " + cloudhome.StoreFate(machine)
 	}
 	return line, there
 }

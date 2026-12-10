@@ -85,7 +85,7 @@ Before this, the export skipped those files without a word, and the write droppe
 
 A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My library, and a folder indexed there), is written there, by the Studio's helper (`studio-remote extdb`, in `~/.activate-studio/go/<version>`), as the person who owns it, with their own key and session. Nothing needs root, and it runs under any login shell (bash, sh, zsh, csh, tcsh).
 
-**What is written, and where.** Its GUFI index is where its build puts it, `~/.activate-studio/indexes/<name>-<hash>/<folder>` unless given. In GUFI's format:
+**What is written, and where.** Its GUFI index is where its build puts it, `.activate-studio/indexes/<name>-<hash>/<folder>` in the person's folder in `/shared`, or in their home where there is none, unless given. In GUFI's format:
 
 | | Where, on that system |
 | --- | --- |

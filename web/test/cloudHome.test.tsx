@@ -23,8 +23,8 @@ describe('home on a cloud cluster', () => {
 
   it('says what becomes of a folder on a cloud cluster\'s own disks, and offers one on its storage', () => {
     const c = { cluster: 'c1', cloud: true, home: '/home/ada', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }] }
-    expect(clusterDiskFate(c, '~/studio')).toBe('c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.')
-    expect(clusterDiskFate(c, '/sharde/ada/studio')).toBe('c1 is a cloud cluster: /sharde/ada/studio is on its own disks, which are deleted when the cluster is destroyed.')
+    expect(clusterDiskFate(c, '~/studio')).toBe('c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed.')
+    expect(clusterDiskFate(c, '/sharde/ada/studio')).toBe('c1 is a cloud cluster: /sharde/ada/studio is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed.')
     expect(clusterDiskFate(c, '/shared/ada/studio')).toBe('')
     expect(clusterDiskFate(c, '/sharedx/a')).not.toBe('')
     expect(clusterDiskFate({ ...c, homeShared: true }, '~/studio')).toBe('')
@@ -47,7 +47,7 @@ describe('home on a cloud cluster', () => {
     }))
     render(<PwCodeHomeNote />)
     expect(await screen.findByText('pw code folders are under home')).toBeInTheDocument()
-    expect(document.body.textContent).toMatch(/c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. Lustre is mounted at \/lustre\./)
+    expect(document.body.textContent).toMatch(/c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\. Lustre is mounted at \/lustre\./)
     expect(asked).toEqual(['/api/user-libraries/cloud-home'])
   })
 
@@ -56,7 +56,7 @@ describe('home on a cloud cluster', () => {
       storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }], pwcode: { chat: '/shared/ada/studio-chat', agents: '/shared/ada/studio-agents' } })))
     render(<PwCodeHomeNote />)
     expect(await screen.findByText('pw code folders are on attached storage')).toBeInTheDocument()
-    expect(document.body.textContent).toMatch(/pw code works in \/shared\/ada\/studio-chat on c2 where you have no My library there, and agents in \/shared\/ada\/studio-agents\. NFS at \/shared outlives c2, and home there is deleted when the cluster is destroyed\. A folder under home can still be chosen/)
+    expect(document.body.textContent).toMatch(/pw code works in \/shared\/ada\/studio-chat on c2 where you have no My library there, and agents in \/shared\/ada\/studio-agents\. NFS at \/shared outlives c2, and home there can be lost when its nodes are replaced, as for maintenance\. A folder under home can still be chosen/)
   })
 })
 

@@ -305,6 +305,10 @@ export interface UserLibrary {
   existing?: boolean
   /** The folder of the index the Studio built there, which Remove can delete. */
   indexFolder?: string
+  /** It is being moved to other storage, and, when done, the folder its
+   *  files were copied from, which still holds them. */
+  moving?: boolean
+  oldFolder?: string
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
@@ -383,7 +387,7 @@ export interface LibraryAccess {
 /** What GET /api/user-libraries/space says: whether a space can be made,
  *  or why not, on which cluster, and the viewer's spaces. */
 /** A cluster as the note on folders under home reads it: a cloud cluster's
- *  home is kept when it stops and deleted when it is destroyed. */
+ *  home can be lost when its nodes are replaced or it is destroyed. */
 export interface CloudHome {
   cluster: string
   cloud: boolean
@@ -402,6 +406,9 @@ export interface CloudHome {
   error?: string
 }
 
+/** Where a library would move to: its index, and its folder where that moves
+ *  too; or why it cannot now. */
+export interface MovePlan { index: string | null; folder: string | null; why: string | null }
 /** A library of the viewer's whose folder or index is gone from its system. */
 export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
@@ -419,6 +426,8 @@ export interface SpaceStatus {
 export interface SpaceCheck {
   ok: boolean; steps: { name: string; ok: boolean; detail: string; warn?: boolean; short?: string }[]
   sourceRoot: string; create: string[]; account: string; acl: boolean; fs: string
+  /** The folder the index goes in. */
+  indexDir?: string
   /** The viewer owns the folder, or will once it is made. */
   owned?: boolean
   /** Who else can change what is in it; null where nobody can. */
@@ -1220,6 +1229,12 @@ export const api = {
   },
   addUserLibrary: (body: { site: string; sourceDir: string; label?: string; scheduler?: { partition: string; account?: string } | null }) =>
     postJson<UserLibrary>('/api/user-libraries', body),
+  /** Where a library would move to, off a home that can be lost; index
+   *  null where it stays. */
+  movePlan: (id: string) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`),
+  moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
+  /** The viewer knows the folder a library moved from can be deleted. */
+  forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
@@ -1241,6 +1256,8 @@ export const api = {
    *  or why the list could not be had. */
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
   sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
+  /** The folder My library goes in by default on a cluster. */
+  spaceFolder: (cluster: string) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`),
   spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
