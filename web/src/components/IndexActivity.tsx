@@ -22,8 +22,11 @@ const PHASE_TONE: Record<IndexPhase['state'], BadgeVariant> = {
 function phaseCount(p: IndexPhase): string {
   if (p.state === 'skipped') return p.note ?? 'skipped'
   if (p.state === 'pending') return 'waiting'
-  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : null
-  if (p.state === 'running' && !p.total) return step ? `${step}…` : 'counting…'
+  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : p.step ?? null
+  if (p.state === 'running' && !p.total) {
+    if (p.done > 0) return `${n(p.done)} ${p.unit} so far${step ? `, ${step}` : ''}`
+    return step ? `${step}…` : 'counting…'
+  }
   if (p.total) return `${n(p.done)} of ${n(p.total)} ${p.unit}${p.state === 'running' && step ? `, ${step}` : ''}`
   return p.note ?? ''
 }

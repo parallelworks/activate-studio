@@ -179,3 +179,42 @@ func TestScansBounded(t *testing.T) {
 		}
 	}
 }
+
+// The walk of a big folder says how many folders it has read, so a sync can
+// show it is moving before it knows the total.
+func TestScanLatestProgressCountsFolders(t *testing.T) {
+	root := t.TempDir()
+	const n = 60
+	for i := range n {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%02d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var last atomic.Int64
+	s := ScanLatestProgress(root, skipfile.Default, func(done int) { last.Store(int64(done)) })
+	if got := last.Load(); got != int64(len(s.Order)) {
+		t.Fatalf("progress ended at %d folders, want the scan's %d", got, len(s.Order))
+	}
+	if got := last.Load(); got != n+1 {
+		t.Fatalf("progress ended at %d, want %d", got, n+1)
+	}
+}
+
+// The count the build makes before the index, with the same progress.
+func TestSurveyDirsProgressCountsFolders(t *testing.T) {
+	root := t.TempDir()
+	const n = 40
+	for i := range n {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%02d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var last atomic.Int64
+	total, _ := surveyDirsProgress(root, false, skipfile.Default, func(done int) { last.Store(int64(done)) })
+	if got := last.Load(); got != int64(total) {
+		t.Fatalf("progress ended at %d folders, want the survey's %d", got, total)
+	}
+	if total != n+1 {
+		t.Fatalf("survey counted %d, want %d", total, n+1)
+	}
+}

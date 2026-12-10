@@ -20,7 +20,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null } = { running: false, searchable: null, changes: null }
+let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean } = { running: false, searchable: null, changes: null, scan: false }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -28,7 +28,7 @@ let SLOW_MS = 15_000
 /** Tests poll faster. */
 export function setIndexPollingForTests(fastMs: number, slowMs: number): void { FAST_MS = fastMs; SLOW_MS = slowMs }
 /** Tests start from nothing read. */
-export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null } }
+export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false } }
 
 function notify(): void { for (const fn of subs) fn() }
 
@@ -39,10 +39,15 @@ function take(s: IndexStatus): void {
   // that restarted counts from 0 again.
   const counted = changes !== null && seen.changes !== null && changes !== seen.changes
   const changed = (seen.running && !s.running) || (!!searchable && searchable !== seen.searchable) || counted
-  seen = { running: s.running, searchable, changes }
+  // A scan begins between two readings of a page that was not told: read once
+  // more now, so its first count shows, and go on at the running job's pace.
+  const scanStarted = !!s.scan && !seen.scan
+  seen = { running: s.running, searchable, changes, scan: !!s.scan }
   state = s
-  watching?.every(s.running ? FAST_MS : SLOW_MS)
+  // A scan runs before the job exists; read it at the pace of a running job.
+  watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
   if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()
 }
 
@@ -62,7 +67,7 @@ export function kickIndexStatus(): void { void refreshIndexStatus() }
 
 function subscribe(fn: () => void): () => void {
   subs.add(fn)
-  watching ??= watch<IndexStatus>(PATH, state?.running ? FAST_MS : SLOW_MS, take, notify)
+  watching ??= watch<IndexStatus>(PATH, state?.running || state?.scan ? FAST_MS : SLOW_MS, take, notify)
   return () => {
     subs.delete(fn)
     if (!subs.size) { watching?.stop(); watching = null }
@@ -126,9 +131,12 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const ph = currentPhase(job)
     const pct = jobPercent(job)
     const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
-    const text = ph ? `${what}: ${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ''}` : `${what}…`
+    const text = ph
+      ? `${what}: ${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ph.done > 0 ? ` ${ph.done.toLocaleString()} ${ph.unit} so far` : ''}`
+      : `${what}…`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
+  if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Scanning: ${s.scan.folders.toLocaleString()} folders so far`, detail: 'Looking for what changed since the last sync.', running: true }
   if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
   if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
   if (s.incomplete) {

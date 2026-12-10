@@ -296,12 +296,37 @@ func (ix *Indexer) gufiEnv(extra map[string]string, noLib bool) []string {
 // surveyDirs counts the folders indexing enters, those skipNames does not
 // name, and lists those whose owner may not write them.
 func surveyDirs(root string, maxLevel0 bool, skipNames []string) (int, []Locked) {
+	return surveyDirsProgress(root, maxLevel0, skipNames, nil)
+}
+
+// surveyDirsProgress is surveyDirs, calling progress about every half second
+// with the number of folders entered so far: the count is not known until the
+// walk is over, and a big tree on a slow file system takes a while to give it.
+func surveyDirsProgress(root string, maxLevel0 bool, skipNames []string, progress func(done int)) (int, []Locked) {
 	skip := skipfile.Set(skipNames)
 	modes := lockingUser()
 	var mu sync.Mutex
 	n := 0
 	var locked []Locked
 	slots := make(sideBySide, scanWorkers())
+	stop := make(chan struct{})
+	if progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					mu.Lock()
+					done := n
+					mu.Unlock()
+					progress(done)
+				}
+			}
+		}()
+	}
 	var wg sync.WaitGroup
 	var walk func(dir, rel string, level int)
 	walk = func(dir, rel string, level int) {
@@ -340,6 +365,13 @@ func surveyDirs(root string, maxLevel0 bool, skipNames []string) (int, []Locked)
 	}
 	walk(root, "", 0)
 	wg.Wait()
+	close(stop)
+	if progress != nil {
+		mu.Lock()
+		done := n
+		mu.Unlock()
+		progress(done)
+	}
 	return n, locked
 }
 
@@ -397,7 +429,10 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := ph.start(0); err != nil {
 		return "", err
 	}
-	total, locked := surveyDirs(src, maxLevel0, ix.SkipDirs())
+	counting := "counting folders"
+	total, locked := surveyDirsProgress(src, maxLevel0, ix.SkipDirs(), func(done int) {
+		ph.progress(done, 0, &counting)
+	})
 	ph.progress(0, total, nil)
 	if err := rmTree(dest); err != nil {
 		return "", err
@@ -461,7 +496,10 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := pruneStaging(built); err != nil {
 		return "", err
 	}
-	LeaveOutOwn(built, src, c.log)
+	checking := "checking folders that keep their own index"
+	LeaveOutOwnProgress(built, src, c.log, func(done, all int) {
+		ph.progress(done, all, &checking)
+	})
 	if len(unmade) > 0 {
 		c.log(fmt.Sprintf("%d folder(s) could not be indexed and are left out: %s", len(unmade), strings.Join(first(unmade, 5), ", ")))
 		if ix.deniedTo != nil {

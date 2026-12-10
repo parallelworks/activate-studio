@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
@@ -45,6 +46,15 @@ type Scan struct {
 // are passed over, and so are the folders skip names, the skip file's that
 // gufi_dir2index passes over.
 func ScanLatest(root string, skip []string) Scan {
+	return ScanLatestProgress(root, skip, nil)
+}
+
+// ScanLatestProgress is ScanLatest, calling progress about every half
+// second with the number of folders read so far: a scan of a big tree on a
+// slow file system can run for hours, and this is what tells it is moving.
+// progress runs on a goroutine of its own and returns before ScanLatestProgress
+// does.
+func ScanLatestProgress(root string, skip []string, progress func(done int)) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -61,8 +71,25 @@ func ScanLatest(root string, skip []string) Scan {
 		kids   []*folder
 	}
 	slots := make(sideBySide, scanWorkers())
+	var read atomic.Int64
+	stop := make(chan struct{})
+	if progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					progress(int(read.Load()))
+				}
+			}
+		}()
+	}
 	var visit func(abs, rel string) *folder
 	visit = func(abs, rel string) *folder {
+		read.Add(1)
 		if scanVisit != nil {
 			scanVisit()
 		}
@@ -140,6 +167,10 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 	}
 	add(visit(root, ""))
+	close(stop)
+	if progress != nil {
+		progress(int(read.Load()))
+	}
 	return s
 }
 

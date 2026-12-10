@@ -135,3 +135,18 @@ func TestABuildLeavesOutTheStudiosOwnAgentsFile(t *testing.T) {
 		t.Errorf("the top, written in: %s", got)
 	}
 }
+
+// The walk that leaves the Studio's own files out says how far it has got
+// over the folders of the tree, which on a slow file system is slow.
+func TestLeaveOutOwnProgressCountsFolders(t *testing.T) {
+	src, built := t.TempDir(), filepath.Join(t.TempDir(), "kb")
+	write(t, filepath.Join(src, "a.md"), "a wombatfish\n")
+	for _, d := range []string{"", "one", "two"} {
+		gufiDir(t, filepath.Join(built, d), map[string][2]int64{"a.md": {1, 1}})
+	}
+	var done, total int
+	LeaveOutOwnProgress(built, src, func(s string) { t.Error(s) }, func(d, all int) { done, total = d, all })
+	if total != 3 || done != 3 {
+		t.Fatalf("progress %d of %d, want 3 of 3", done, total)
+	}
+}

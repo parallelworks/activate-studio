@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -180,6 +181,22 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		skip = excludeDirs
 	}
 	var dirs []wordDir
+	var listed atomic.Int64
+	stopListed := make(chan struct{})
+	if o.Progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stopListed:
+					return
+				case <-t.C:
+					o.Progress(int(listed.Load()), 0)
+				}
+			}
+		}()
+	}
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() && p != walkRoot {
@@ -190,6 +207,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		if !d.IsDir() {
 			return nil
 		}
+		listed.Add(1)
 		if o.NoRecurse && p != walkRoot {
 			return fs.SkipDir
 		}
@@ -211,6 +229,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		dirs = append(dirs, wd)
 		return nil
 	})
+	close(stopListed)
 	if err != nil {
 		return WordsResult{}, err
 	}

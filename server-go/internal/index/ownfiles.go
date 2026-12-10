@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
@@ -17,7 +18,36 @@ import (
 // over names it is given, and a person's AGENTS.md has the same one. One that cannot
 // be taken out stays, with a line to warn.
 func LeaveOutOwn(built, src string, warn func(string)) {
+	LeaveOutOwnProgress(built, src, warn, nil)
+}
+
+// LeaveOutOwnProgress is LeaveOutOwn, calling progress about every half
+// second with the folders walked and the folders the tree holds: the walk
+// stats the source of each folder that keeps its own index, which on a
+// network file system is slow over a big tree.
+func LeaveOutOwnProgress(built, src string, warn func(string), progress func(done, total int)) {
+	total := 0
+	if progress != nil {
+		filepath.WalkDir(built, func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				total++
+			}
+			return nil
+		})
+	}
+	done := 0
+	last := time.Now()
+	report := func() {
+		done++
+		if progress != nil && time.Since(last) >= 500*time.Millisecond {
+			last = time.Now()
+			progress(done, total)
+		}
+	}
 	filepath.WalkDir(built, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			report()
+		}
 		if err != nil {
 			if d != nil && d.IsDir() && p != built {
 				return fs.SkipDir
@@ -40,6 +70,9 @@ func LeaveOutOwn(built, src string, warn func(string)) {
 		}
 		return nil
 	})
+	if progress != nil {
+		progress(done, total)
+	}
 }
 
 // folderTotals are a folder's totals over what is in it, as gufi_dir2index

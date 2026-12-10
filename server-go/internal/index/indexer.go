@@ -161,12 +161,21 @@ type Indexer struct {
 	holdFile string
 }
 
+// sweepScan is the sync's walk of the folder, while it runs: how many
+// folders it has read. Its count is what shows the walk is moving; the
+// total is not known until it ends.
+type sweepScan struct {
+	Folders int    `json:"folders"`
+	Since   string `json:"since"`
+}
+
 type sweepStatus struct {
-	LastSweepAt      *string  `json:"lastSweepAt"`
-	LastSweepMs      *int64   `json:"lastSweepMs"`
-	LastChanges      []string `json:"lastChanges"`
-	LastError        *string  `json:"lastError"`
-	SweepIntervalSec float64  `json:"sweepIntervalSec"`
+	Scan             *sweepScan `json:"scan"`
+	LastSweepAt      *string    `json:"lastSweepAt"`
+	LastSweepMs      *int64     `json:"lastSweepMs"`
+	LastChanges      []string   `json:"lastChanges"`
+	LastError        *string    `json:"lastError"`
+	SweepIntervalSec float64    `json:"sweepIntervalSec"`
 }
 
 var (
@@ -922,6 +931,7 @@ func (ix *Indexer) Status() map[string]any {
 	changes := ix.Changes()
 	_, err := os.Stat(filepath.Join(ix.P.GufiIndex, "db.db"))
 	return ordered{
+		{"scan", st.Scan},
 		{"lastSweepAt", st.LastSweepAt}, {"lastSweepMs", st.LastSweepMs}, {"lastChanges", st.LastChanges},
 		{"lastError", st.LastError}, {"sweepIntervalSec", st.SweepIntervalSec},
 		{"running", running}, {"job", job}, {"queued", queued}, {"last", last}, {"lastBuild", lastBuild}, {"runs", runs},

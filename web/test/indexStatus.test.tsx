@@ -32,6 +32,16 @@ describe('what is said about the index', () => {
     expect(jobPercent(job({ phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(75)
   })
 
+  it('the sync walking the folder: folders read so far, before any job runs', () => {
+    const s = status({ scan: { folders: 12345, since: new Date().toISOString() } })
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Scanning: 12,345 folders so far' })
+  })
+
+  it('a phase that counts before it knows the total: what it has read so far', () => {
+    const s = status({ running: true, job: job({ phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: 'Indexing: names 12,345 items so far' })
+  })
+
   it("the main library's write in GUFI's format, an index job with no phases", () => {
     const s = status({ running: true, job: job({ kind: 'extdb', label: "Writing GUFI's format", phases: [] }) })
     expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: "Writing GUFI's format…", detail: "Writing GUFI's format" })
@@ -76,6 +86,19 @@ describe('one status for every view', () => {
     }))
   })
   afterEach(() => { vi.unstubAllGlobals() })
+
+  it('the scan before the job is read at the pace of a running job', async () => {
+    vi.resetModules()
+    const ia = await import('../src/indexActivity')
+    ia.setIndexPollingForTests(30, 60_000)
+    const { StatusFooter } = await import('../src/components/StatusFooter')
+    current = status({ scan: { folders: 100, since: new Date().toISOString() } })
+    render(<StatusFooter />)
+    expect(await screen.findByText('Scanning: 100 folders so far', {}, { timeout: 5000 })).toBeInTheDocument()
+    // A scan is not a job, but it moves: the next read must not wait the slow pace.
+    current = status({ scan: { folders: 12345, since: new Date().toISOString() } })
+    expect(await screen.findByText('Scanning: 12,345 folders so far', {}, { timeout: 5000 })).toBeInTheDocument()
+  }, 20_000)
 
   it('the footer and Statistics agree while a build runs, and both say done when it ends', async () => {
     vi.resetModules()
