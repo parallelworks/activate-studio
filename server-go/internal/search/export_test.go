@@ -817,6 +817,44 @@ func TestExportDownloadKeepsNothing(t *testing.T) {
 	}
 }
 
+// A download asked of the kept export, and a kept export asked of the
+// download, are refused with their own 400 before the library or GUFI is
+// read: the two paths are told apart, and neither reaches the other's code.
+func TestExportDestinationsAreEachOthersRefusal(t *testing.T) {
+	e := noGufiEngine(t)
+	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
+	_, err := e.Export(context.Background(), []byte(`{`+all+`,"destination":"download"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+	if err == nil || !strings.Contains(err.Error(), `destination is "server" here`) {
+		t.Fatalf("Export of a download: %v", err)
+	}
+	_, err = e.ExportDownload(context.Background(), []byte(`{`+all+`,"destination":"server"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+	if err == nil || !strings.Contains(err.Error(), `destination is "download" here`) {
+		t.Fatalf("ExportDownload of a kept export: %v", err)
+	}
+	// Its own destination, and no GUFI here: past both refusals, to the check.
+	if _, err := e.ExportDownload(context.Background(), []byte(`{`+all+`,"destination":"download"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true}); err == nil || !strings.Contains(err.Error(), "GUFI is not installed here") {
+		t.Fatalf("ExportDownload of a download: %v", err)
+	}
+}
+
+// noGufiEngine is an Engine over an empty GUFI folder: enough to say what is
+// refused before GUFI is run.
+func noGufiEngine(t *testing.T) *Engine {
+	t.Helper()
+	dir := t.TempDir()
+	bin, kb, ix := filepath.Join(dir, "bin"), filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
+	for _, d := range []string{bin, kb, filepath.Join(ix, "gufi")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getenv := func(string) string { return "" }
+	idx := filepath.Join(ix, "gufi", "kb")
+	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 1})
+	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: idx, GufiBin: bin, Getenv: getenv, Runner: local})
+	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: idx, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}
+}
+
 // A library on another computer downloads too: the export is written on
 // that host and sent back whole.
 func TestExportDownloadFromARemoteLibrary(t *testing.T) {

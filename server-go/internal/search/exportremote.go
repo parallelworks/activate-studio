@@ -341,12 +341,9 @@ func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer librari
 	if err := e.ExportPermit(body, viewer, label, access); err != nil {
 		return nil, err
 	}
-	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label)
+	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportDownload)
 	if err != nil {
 		return nil, err
-	}
-	if o.Destination != ExportDownload {
-		return nil, apierr.New(400, `destination is "download" here`)
 	}
 	if l.Remote() {
 		return e.downloadRemote(ctx, o, l, plan, res)

@@ -398,17 +398,24 @@ func (e *Engine) ExportPermit(body []byte, viewer libraries.Viewer, label string
 }
 
 // exportSetup reads body's export options and resolves the one library and
-// plan it exports, with the result it starts.
-func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*exportOptions, libraries.Library, gufi.Plan, *ExportResult, error) {
+// plan it exports, with the result it starts. want is the destination the
+// caller writes for: a body that names the other one is refused here, before
+// the library is read, so a download and a kept export each say their own.
+func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.Viewer, label, want string) (*exportOptions, libraries.Library, gufi.Plan, *ExportResult, error) {
 	var o exportOptions
 	if err := json.Unmarshal(body, &o); err != nil {
 		return nil, libraries.Library{}, gufi.Plan{}, nil, &apierr.Validation{Message: "name, format and destination are strings, and overwrite is true or false"}
 	}
 	switch o.Destination {
 	case "", ExportServer:
+		if want == ExportDownload {
+			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "download" here`)
+		}
 		o.Destination = ExportServer
 	case ExportDownload:
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "server" here: a download is its own request`)
+		if want == ExportServer {
+			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "server" here: a download is its own request`)
+		}
 	default:
 		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "%s" or "%s", not "%s"`, ExportServer, ExportDownload, o.Destination)
 	}
@@ -479,7 +486,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err := e.ExportPermit(body, viewer, label, access); err != nil {
 		return nil, err
 	}
-	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label)
+	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportServer)
 	if err != nil {
 		return nil, err
 	}
