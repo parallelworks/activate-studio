@@ -348,6 +348,7 @@ var apiRoutes = []apiRoute{
 	{"POST", "/api/chat/pwcode/continue"},
 	{"POST", "/api/chat/pwcode/names"},
 	{"POST", "/api/chat/pwcode/page/{machine}/{id}/approvals/{approval}"},
+	{"POST", "/api/chat/pwcode/restart"},
 	{"POST", "/api/chat/pwcode/signin/check"},
 	{"POST", "/api/chat/pwcode/signin/device"},
 	{"POST", "/api/chat/pwcode/signin/device/cancel"},
