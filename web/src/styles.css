@@ -2162,6 +2162,7 @@ a.identity-btn { text-decoration: none; }
 .chat-canvas > .cred-banner:not(.pwcode-approval) { left: var(--chat-main-x, 50%); width: max-content; max-width: min(680px, calc(var(--chat-main-w, 100%) - 32px)); }
 .engine-tools { margin: 8px 4px 0; font-size: 12px; color: var(--pw-muted); }
 .engine-tools-off { color: var(--pw-text); }
+.pwcode-restart { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .pwcode-approval .pwcode-command { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 .pwcode-approval .pwcode-plan { margin: 4px 0 0; white-space: pre-wrap; }
 .pwcode-approval .pwcode-plan-whole { max-height: 40vh; overflow-y: auto; }

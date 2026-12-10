@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { bindLibraryStart, startOf } from './pwcode/newChatStart'
+import type { PWCodePlatform } from './pwcode/platform'
 
 /**
  * What answers each conversation, on this page: the one place the chat's
@@ -48,6 +49,8 @@ export interface EngineInfo {
   answered?: boolean
   pwcode: boolean
   reason: string | null
+  /** Where the reason is that pw code runs on another ACTIVATE platform. */
+  platform?: PWCodePlatform | null
   toolsDown?: string | null
   /** The model Settings names for pw code. */
   model?: string

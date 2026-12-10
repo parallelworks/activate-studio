@@ -191,7 +191,7 @@ func TestEnsureDaemonStartsOne(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(calls)
-	if strings.TrimSpace(string(b)) != "code daemon start --context ctx-a" {
+	if strings.TrimSpace(string(b)) != "code daemon start --context ctx-a --platform-host activate.parallel.works" {
 		t.Fatalf("%q", b)
 	}
 	// A CLI that fails says why.
@@ -239,7 +239,8 @@ func bridgeCLI(t *testing.T, dir string) (cli, calls, log string) {
 	log = filepath.Join(dir, "daemon.log")
 	cli = filepath.Join(dir, "pw")
 	exe, _ := os.Executable()
-	script := "#!/bin/sh\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
+	// pw there has no context of its own to start a daemon with.
+	script := "#!/bin/sh\ncase \"$*\" in *'pw context ls'*) echo '[]'; exit 0;; esac\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
 		"PWC_HELPER=1 PWC_LOG=" + log + " exec " + exe + " -test.run=TestHelperStdioDaemon\n"
 	os.WriteFile(cli, []byte(script), 0o755)
 	return
@@ -268,7 +269,7 @@ func TestBridgeOneConnectionPerKeyAndMachine(t *testing.T) {
 	s.Status(ctx, s.Remote("cluster-a", "0123456789abcdefuser-key-tail"))
 	b, _ := os.ReadFile(calls)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) != 1 || lines[0] != "5 ssh --platform-host platform.test cluster-a|pw code daemon proxy --ensure|key=0123456789abcdefuser-key-tail" {
+	if len(lines) != 1 || lines[0] != "5 ssh --platform-host platform.test cluster-a|pw code daemon proxy --ensure --platform-host platform.test|key=0123456789abcdefuser-key-tail" {
 		t.Fatalf("%q", b)
 	}
 	d, _ := os.ReadFile(log)

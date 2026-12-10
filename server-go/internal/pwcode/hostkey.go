@@ -114,10 +114,15 @@ func (s *Service) dial(ctx context.Context) (net.Conn, error) {
 }
 
 // transport is for requests to this host's daemon, each on a connection
-// of its own that closes with the answer's body.
-func (s *Service) transport() *http.Transport {
+// of its own that closes with the answer's body. Unless open, one is made
+// only to a daemon on the Studio's platform (dialChecked).
+func (s *Service) transport(open bool) *http.Transport {
+	dial := s.dialChecked
+	if open {
+		dial = s.dial
+	}
 	return &http.Transport{
-		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return s.dial(ctx) },
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 		DisableKeepAlives: true,
 	}
 }

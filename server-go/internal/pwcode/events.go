@@ -1,6 +1,7 @@
 package pwcode
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -28,21 +29,33 @@ type Dialer interface {
 
 // Dial is a new connection to this host's daemon socket.
 func (l *localClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	return l.s.dial(ctx)
+	return l.s.dialChecked(ctx)
 }
 
 // Dial starts a `pw ssh … pw code daemon proxy --ensure` of its own and
 // gives its stdio as the connection.
 func (r *remoteClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	r.s.bridges.mu.Lock()
-	spawn := r.s.bridges.spawn
-	if r.read {
-		spawn = r.s.bridges.spawnRead
+	cmd, err := r.command(ctx)
+	if err != nil {
+		return nil, err
 	}
-	r.s.bridges.mu.Unlock()
 	// A bridge of its own, so its stderr is not the request bridge's.
 	b := &bridge{id: r.id + "|events", resource: r.resource}
-	return b.open(spawn(r.resource, r.key))
+	c, err := b.open(cmd)
+	if err != nil || !r.s.checksPlatform() {
+		return c, err
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	st, err := statusOn(c, bufio.NewReader(c))
+	if err == nil {
+		err = r.s.allowed(ctx, daemonAt{r.resource, r.key}, st)
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
 }
 
 // ErrNoStream is a client that cannot open an event stream.
