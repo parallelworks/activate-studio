@@ -60,23 +60,43 @@ d=` + shQuote(dir) + `
 mkdir -p -- "$d" 2>/dev/null || { echo "cannot make the export folder" >&2; exit 3; }
 r=$(cd "$d" 2>/dev/null && pwd -P) || exit 3
 # The host may be Linux (GNU stat) or macOS/BSD, whose stat takes -f.
-stdev() { if stat -c %s / >/dev/null 2>&1; then stat -c %d -- "$1"; else stat -f %d -- "$1"; fi; }
+gnu=0
+stat -c %s / >/dev/null 2>&1 && gnu=1
+field() { if [ "$gnu" = 1 ]; then stat -c "$1" -- "$2"; else stat -f "$1" -- "$2"; fi; }
+stdev() { field %d "$1"; }
+stuid() { field %u "$1"; }
+stmode() { if [ "$gnu" = 1 ]; then field %a "$1"; else field %Lp "$1"; fi; }
+me=$(id -u)
 dev=$(stdev "$r") || exit 3
 cur=$r
 child=
 while :; do
-  if [ -n "$child" ]; then
-    if [ ! -O "$cur" ]; then
-      if [ -z "$(find "$cur" -maxdepth 0 -perm -1000 2>/dev/null)" ] || [ ! -O "$child" ]; then
-        echo "other:$cur"
-        exit 4
-      fi
+  u=$(stuid "$cur") || exit 3
+  m=$(stmode "$cur") || exit 3
+  if [ -z "$child" ]; then
+    # The export folder itself is this account's, as here.
+    [ "$u" = "$me" ] || { echo "other:$cur"; exit 4; }
+    if [ $(( 0$m & 022 )) -ne 0 ] && [ $(( 0$m & 01000 )) -eq 0 ]; then
+      echo "open:$cur"
     fi
   else
-    [ -O "$cur" ] || { echo "other:$cur"; exit 4; }
-  fi
-  if [ -z "$(find "$cur" -maxdepth 0 -perm -1000 2>/dev/null)" ] && [ -n "$(find "$cur" -maxdepth 0 -perm -022 2>/dev/null)" ]; then
-    echo "open:$cur"
+    # A folder's owner can make it writable and rename what is in it: root
+    # is trusted, and a sticky folder refuses another account the rename.
+    if [ "$u" != "$me" ] && [ "$u" != 0 ]; then
+      echo "other:$cur"
+      exit 4
+    fi
+    if [ $(( 0$m & 022 )) -ne 0 ]; then
+      if [ $(( 0$m & 01000 )) -eq 0 ]; then
+        echo "open:$cur"
+      else
+        cu=$(stuid "$child") || exit 3
+        if [ "$cu" != "$me" ] && [ "$cu" != 0 ]; then
+          echo "other:$child"
+          exit 4
+        fi
+      fi
+    fi
   fi
   p=$(dirname -- "$cur")
   [ "$p" = "$cur" ] && break

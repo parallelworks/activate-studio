@@ -837,6 +837,24 @@ func TestExportDestinationsAreEachOthersRefusal(t *testing.T) {
 	}
 }
 
+// The folder check a kept export runs on the library's host is POSIX sh and
+// answers the folder it resolves, on the GNU stat of a Linux host and the BSD
+// stat of a Mac alike: a root-owned /Users or /home is trusted, as here.
+func TestRemoteFolderCheckRuns(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "exports")
+	out, err := exec.Command("sh", "-c", remoteFolderCheck(dir)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "dir:"+real {
+		t.Fatalf("%q, not %q", got, "dir:"+real)
+	}
+}
+
 // noGufiEngine is an Engine over an empty GUFI folder: enough to say what is
 // refused before GUFI is run.
 func noGufiEngine(t *testing.T) *Engine {
