@@ -188,5 +188,6 @@ func (m *Module) newRelaySession(ctx context.Context, t *pwTarget, old *conversa
 	link.Model = firstNonEmpty(jsonv.String(jsonv.Path(s, "model")), old.Model)
 	link.ModelNote, link.ModelFrom, link.ToolsError = "", "", ""
 	link.HasTools, link.Untold = has, has
+	link.Replaced = true
 	return relayStart{link: &link}
 }
