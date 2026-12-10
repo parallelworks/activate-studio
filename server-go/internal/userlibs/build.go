@@ -807,11 +807,14 @@ func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.
 		}
 		misses = 0
 		if st.State == "running" {
-			phase, ok := phaseText(st.Phase)
+			phase, percent, ok := phaseText(st.Phase)
 			if !ok {
 				phase = "Starting"
 			}
 			pr := &libraries.BuildProgress{Phase: phase}
+			if percent >= 0 {
+				pr.Done, pr.Total = int64(percent), 100
+			}
 			current := ""
 			if st.Dirs != nil {
 				pr.Done = int64(*st.Dirs)

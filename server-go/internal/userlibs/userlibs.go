@@ -916,6 +916,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	}
 	if busy := d.State == "updating"; busy && built && d.Build.Move {
 		o.Set("moving", true)
+		// Where its folder goes; its index goes in indexFolder.
+		if d.Build.FolderFrom != "" {
+			o.Set("movingTo", d.Build.SourceRoot)
+		}
 	}
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {

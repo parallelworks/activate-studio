@@ -308,6 +308,8 @@ export interface UserLibrary {
   /** It is being moved to other storage, and, when done, the folder its
    *  files were copied from, which still holds them. */
   moving?: boolean
+  /** While it is moved, the folder its files go in, where they move too. */
+  movingTo?: string
   oldFolder?: string
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
