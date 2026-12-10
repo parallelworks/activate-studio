@@ -128,7 +128,7 @@ func TestACodePageStartElsewhereBringsTheInstructions(t *testing.T) {
 		canStart(plat, nil)
 		toolsReach(m, nil)
 		if has {
-			m.bridgePrefs().set(userID(httptest.NewRequest("GET", "/", nil)), "m2", bridgePref{URL: testToolsURL})
+			m.bridgePrefs().set(m.toolsWho(httptest.NewRequest("GET", "/", nil)), "m2", bridgePref{URL: testToolsURL})
 		}
 		v, ok, err := codeStart(t, m, "m2", jsonv.NewObject("workspace", "/home/me/solver", "permissionMode", "read-only", "prompt", "Which folders are largest?"))
 		if err != nil || !ok || len(local.created) != 0 || len(remote.created) != 1 {
@@ -177,7 +177,7 @@ func TestANewChatElsewhereBringsTheInstructionsOnce(t *testing.T) {
 	m, base, plat, _ := relayModule(t, local, remote)
 	canStart(plat, nil)
 	toolsReach(m, nil)
-	m.bridgePrefs().set(userID(httptest.NewRequest("GET", "/", nil)), "m2", bridgePref{URL: testToolsURL})
+	m.bridgePrefs().set(m.toolsWho(httptest.NewRequest("GET", "/", nil)), "m2", bridgePref{URL: testToolsURL})
 	c := m.Conv.Create(nil, "")
 	startMessage(t, base, c.ID, "u1", map[string]any{"pwcodeMachine": "m2", "pwcodeFolder": "/home/me/solver"})
 	startMessage(t, base, c.ID, "u2", nil)

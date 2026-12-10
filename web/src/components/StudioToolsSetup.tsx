@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
 import { AllowsNote, RemoveTools } from './MachineToolsAllow'
-import { KEEPS_TOOLS, type MachineTools, type SetupResult, machineHasSaid, runSetup, setupSaid, takeAutoSetup } from './studioTools'
+import { KEEPS_TOOLS, type MachineTools, type SetupResult, machineHasSaid, RELAYED, relayDownSaid, runSetup, setupSaid, takeAutoSetup } from './studioTools'
 import { MachineLabel } from './MachineLabel'
 import { ToolsReach } from './ToolsReach'
 
@@ -11,6 +11,9 @@ export interface BridgeReach {
   available: boolean
   /** Why the tools cannot reach another machine from this Studio. */
   why?: string
+  /** The tools go over a connection the Studio opens to a machine, so there
+   *  is no address to give and nothing to run there by hand. */
+  relay?: boolean
   /** The Studio's MCP endpoint at its address on ACTIVATE. */
   url?: string
   /** The command the person runs once on the machine, with a key of theirs. */
@@ -48,7 +51,8 @@ async function readReach(conversationId?: string): Promise<BridgeReach | null> {
  * over pw ssh as the person, with the machine's own ACTIVATE sign-in, and
  * runs as the card opens when they asked for it as they continued the
  * session. "Do it myself" shows the command, for a machine pw ssh does not
- * reach. "Check that it worked" asks the Studio whether a session of
+ * reach; a Studio whose tools go over its own connection to the machine has
+ * none. "Check that it worked" asks the Studio whether a session of
  * theirs has reached the tools.
  */
 export function StudioToolsSetup({ machineName, conversationId, onDismiss, defaultOpen = false }: {
@@ -147,6 +151,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
     return (
       <Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
         <p>{machineHasSaid(where)}</p>
+        {reach.setup.relay && <p className="muted">{reach.setup.relayDown ? relayDownSaid(where, reach.setup.relayDown) : <>They come {RELAYED}.</>}</p>}
         {manage}
       </Callout>
     )
@@ -168,6 +173,8 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
     </p>
   </>
   const canRun = !!conversationId && !!reach.setup?.available
+  // By hand only where the machine reaches this Studio's address.
+  const byHand = reach.available && !reach.relay
   return (
     <Callout tone={failed || result ? 'warning' : 'info'} size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
       <p>
@@ -188,15 +195,14 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
       {!running && !result?.ask && (
         <p>
           {canRun && <Button variant="primary" size="sm" onClick={() => void setUp({ check: !!result || !!failed })}>{failed || result ? 'Try again' : 'Set up for me'}</Button>}{' '}
-          <button type="button" className="code-approval-more" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+          {byHand && <button type="button" className="code-approval-more" aria-expanded={open} onClick={() => setOpen(o => !o)}>
             {open ? 'Hide the steps' : canRun ? 'Do it myself' : 'Set them up once'}
-          </button>
+          </button>}
         </p>
       )}
-      {!canRun && reach.setup?.why && reach.available && <p className="muted">{reach.setup.why}</p>}
-      {open && (!reach.available
-        ? <p>{reach.why}</p>
-        : <>
+      {!reach.available && reach.why && <p>{reach.why}</p>}
+      {!canRun && reach.setup?.why && reach.available && <p className={byHand ? 'muted' : undefined}>{reach.setup.why}</p>}
+      {open && byHand && (<>
             {reach.paste
               ? <>
                   <p>1. In a terminal on {where}, paste this once. It fetches the same entry the Studio would add from this Studio with pw's own ACTIVATE sign-in there, so it needs no key (it needs curl), and allows no tool without asking:</p>
