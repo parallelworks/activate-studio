@@ -251,6 +251,32 @@ func CutFromHash(h string) (Window, bool) {
 	return Window{Cap: cap, Step: step}, true
 }
 
+// Tiling reports whether passages tile the text (the embedding endpoint
+// preview, docs/EMBEDDING-MODELS.md). Off, the offline model cuts as it
+// always did, LegacyWindow with hashes of the model and the head alone, so
+// an index made before is kept as it is. A pass learns it from
+// STUDIO_EMBED_TILE=1, which the server sets while the preview is on; the
+// server sets it from its settings.
+var Tiling = func() bool { return os.Getenv("STUDIO_EMBED_TILE") == "1" }
+
+// OfflineCut is the window the offline model's passages are cut with now:
+// WindowForTokens while passages tile, else LegacyWindow.
+func OfflineCut(maxTokens int) Window {
+	if !Tiling() {
+		return LegacyWindow()
+	}
+	return WindowForTokens(maxTokens)
+}
+
+// cutMatches reports whether stored hash h was made by window w.
+func cutMatches(h string, w Window) bool {
+	if w == LegacyWindow() {
+		_, tiled := CutFromHash(h)
+		return !tiled
+	}
+	return strings.HasPrefix(h, cutVersion(w)+":")
+}
+
 // WindowForTokens is the offline model's window at maxTokens, its cut:
 // embedCap characters at the default MaxTokens, proportionally fewer at a
 // smaller cut, so the step stays inside what the model actually reads.
@@ -395,6 +421,11 @@ func CutVersion(w Window) string { return cutVersion(w) }
 // ChunkHash is the cache key: the model, the cut's shape and the text that
 // is embedded, the window from the passage's start.
 func ChunkHash(model string, w Window, text string) string {
+	if w == LegacyWindow() {
+		// The hash an index made before the cut version holds.
+		h := sha1.Sum([]byte(model + "\x00" + headRunes(text, embedCap)))
+		return hex.EncodeToString(h[:])
+	}
 	text = headRunes(text, w.Cap)
 	h := sha1.Sum([]byte(model + "\x00" + cutVersion(w) + "\x00" + text))
 	return cutVersion(w) + ":" + hex.EncodeToString(h[:])
@@ -1008,7 +1039,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			go func() {
 				defer ewg.Done()
 				for t := range tasks {
-					texts, got, rerrs := pendingTexts(dbs, bc.model, WindowForTokens(o.MaxTokens), pending[t[0]:t[1]])
+					texts, got, rerrs := pendingTexts(dbs, bc.model, OfflineCut(o.MaxTokens), pending[t[0]:t[1]])
 					for _, m := range rerrs {
 						addErr(m)
 					}
@@ -1078,7 +1109,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		tx, _ := p.Begin()
 		st, _ := tx.Prepare("INSERT OR IGNORE INTO pending (h, t) VALUES (?, ?)")
 		for lo := 0; lo < nPending; lo += onnxTask {
-			texts, got, rerrs := pendingTexts(dbs, bc.model, WindowForTokens(o.MaxTokens), pending[lo:min(lo+onnxTask, nPending)])
+			texts, got, rerrs := pendingTexts(dbs, bc.model, OfflineCut(o.MaxTokens), pending[lo:min(lo+onnxTask, nPending)])
 			for _, m := range rerrs {
 				addErr(m)
 			}
@@ -1473,7 +1504,7 @@ func readPassages(file string, o PassOptions) (passages, error) {
 	if err != nil {
 		return passages{}, err
 	}
-	p := passages{db: db, win: WindowForTokens(o.MaxTokens)}
+	p := passages{db: db, win: OfflineCut(o.MaxTokens)}
 	if _, err := db.Exec("PRAGMA synchronous=OFF"); err != nil {
 		return p, err
 	}
@@ -1537,7 +1568,7 @@ func (p *passages) cutKept(o PassOptions) bool {
 		// A hash names the cut it was made by: one cut before this pass's
 		// window tiled the text, or with another window, is cut again.
 		if !r.tinode.Valid || !r.fname.Valid || !r.seq.Valid || !r.ctext.Valid || !r.h.Valid ||
-			!strings.HasPrefix(r.h.String, cutVersion(p.win)+":") || r.tinode.String != k.tinode {
+			!cutMatches(r.h.String, p.win) || r.tinode.String != k.tinode {
 			k.ok = false
 		}
 		seq := int(r.seq.Int64)

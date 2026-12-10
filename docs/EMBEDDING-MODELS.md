@@ -13,6 +13,13 @@ endpoint's routes other than its summary answer 404, and every library
 embeds with the offline model; an endpoint already saved is kept for when
 it is on again.
 
+The preview also brings the passage cut that gives every character a
+vector (below). Off, the offline model cuts as before: 1,000-character
+passages every 880, each embedded by its first 800 characters, and a GUFI
+format chunk by its first 800, so an index made before is kept as it is.
+Turning the preview on cuts and embeds each library again at its next sync,
+and turning it off cuts them back.
+
 ## Per-library model choice
 
 A library's index settings carry `embedModel` (`indexing.json`):

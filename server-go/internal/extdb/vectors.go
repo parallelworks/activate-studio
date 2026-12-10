@@ -159,6 +159,18 @@ type embedPart struct {
 	text           string
 }
 
+// headStep is headWindow's step: past any chunk, so a chunk is one passage.
+const headStep = 1 << 30
+
+// headWindow embeds each chunk's first maxChars characters alone (0 is
+// 800), the cut before passages tiled.
+func headWindow(maxChars int) embed.Window {
+	if maxChars <= 0 {
+		maxChars = embed.OfflineWindow().Cap
+	}
+	return embed.Window{Cap: maxChars, Step: headStep}
+}
+
 // chunkPassages cuts a chunk's text at the model's window: every passage
 // of it, so every character is embedded.
 func chunkPassages(asset, uuid string, chunk int, text string, w embed.Window) []embedPart {
@@ -209,7 +221,8 @@ func pendingParts(db *sql.DB, model string, win embed.Window, force bool) ([]emb
 		// window is not enough, since its passages hold other text. Rows
 		// written before the cut was recorded name the same window by its
 		// characters and step.
-		sameCut := cut == embed.CutVersion(win) || (cut == "" && chars == win.Cap && step == win.Step)
+		sameCut := cut == embed.CutVersion(win) || (cut == "" && chars == win.Cap && step == win.Step) ||
+			(win.Step == headStep && cut == "" && chars == win.Cap && step == 0)
 		if !force && n == len(ps) && lo == 0 && hi == len(ps)-1 && sameCut {
 			continue
 		}
@@ -351,6 +364,12 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	win := embed.WindowForChars(e.MaxChars)
+	head := !embed.Tiling()
+	if head {
+		// Passages do not tile (the preview is off): each chunk's head
+		// alone, as before, so an artifact embedded then is kept.
+		win = headWindow(e.MaxChars)
+	}
 	parts, err := pendingParts(a.db, e.ModelName, win, false)
 	if err != nil {
 		a.Close()
@@ -377,6 +396,10 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 	name, mech := quote(e.ModelName), quote(Mechanism)
 	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
 		name, e.Dims, StoredDims, win.Cap, win.Step, quote(embed.CutVersion(win)), quote(e.pooling()), quote(e.Model))
+	if head {
+		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
+			name, e.Dims, StoredDims, win.Cap, quote(e.pooling()), quote(e.Model))
+	}
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
 		"INSERT INTO temp.lembed_models (name, model) SELECT 'm', lembed_model_from_file("+quote(model)+");",
 		"BEGIN; "+

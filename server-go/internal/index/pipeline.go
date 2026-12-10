@@ -970,7 +970,11 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// (STUDIO_EMBED_ENDPOINT, STUDIO_EMBED_API_KEY, STUDIO_EMBED_MODELS),
 	// which gufiEnv inherits; the child reports a model not in the list.
 	// An endpoint set up in Settings replaces the deployment's variables.
-	extra := map[string]string{"STUDIO_TMP": ix.P.IndexDir}
+	extra := map[string]string{"STUDIO_TMP": ix.P.IndexDir, "STUDIO_EMBED_TILE": ""}
+	if embed.Tiling() {
+		// Passages tile the text only under the preview (embed.Tiling).
+		extra["STUDIO_EMBED_TILE"] = "1"
+	}
 	if !embedendpoint.Enabled() {
 		// The preview is off: the child inherits this server's
 		// environment, so blank the deployment's endpoint there too.

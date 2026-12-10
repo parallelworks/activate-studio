@@ -28,6 +28,9 @@ import (
 // is run with INDEX_TEST_CHILD=extract or embed (through a small wrapper
 // script).
 func TestMain(m *testing.M) {
+	// The tests are of the tiling cut (the embedding endpoint preview);
+	// legacy_cut_test.go turns it off where it tests the cut before.
+	os.Setenv("STUDIO_EMBED_TILE", "1")
 	switch os.Getenv("INDEX_TEST_CHILD") {
 	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))

@@ -110,11 +110,22 @@ def embeds_file(fname: str, documents_only: bool) -> bool:
     return not documents_only or low.endswith(DOCUMENT_SUFFIXES)
 
 
+# Passages tile the text only under the embedding endpoint preview, which
+# the server passes as STUDIO_EMBED_TILE=1 (Tiling in the Go pass). Off,
+# the cut is the one before: passages stepping by their length less the
+# overlap, hashed by the model and head alone.
+TILE = os.environ.get('STUDIO_EMBED_TILE') == '1'
+LEGACY_WINDOW = (EMBED_CAP, CHUNK_CHARS - CHUNK_OVERLAP)
+
+
 def window(max_tokens: int = MAX_TOKENS) -> tuple[int, int]:
     """The model's window at max_tokens (WindowForTokens): the characters it
     reads from a passage's start (cap) and how far passage starts advance
     (step), the cap less the overlap neighbours share, so no character is
-    left between one passage's vector and the next's."""
+    left between one passage's vector and the next's. Without TILE, the
+    legacy window (OfflineCut)."""
+    if not TILE:
+        return LEGACY_WINDOW
     if max_tokens <= 0 or max_tokens >= MAX_TOKENS:
         cap = EMBED_CAP
     else:
@@ -142,6 +153,8 @@ def chunk_hash(text: str, win=None) -> str:
     actually embedded (ChunkHash in the Go pass: the same key for the same
     model and text)."""
     win = win or window()
+    if tuple(win) == LEGACY_WINDOW:
+        return hashlib.sha1(f'{MODEL_ID}\0{text[:EMBED_CAP]}'.encode('utf-8', 'replace')).hexdigest()
     cut = f'w{win[0]}.{win[1]}'
     return cut + ':' + hashlib.sha1(f'{MODEL_ID}\0{cut}\0{text[:win[0]]}'.encode('utf-8', 'replace')).hexdigest()
 

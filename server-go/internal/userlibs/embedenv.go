@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 )
 
@@ -42,6 +43,11 @@ func (m *Module) buildEndpoint() (string, embedendpoint.Config, bool) {
 // stdin, not a command line.
 func (m *Module) sendEmbedEnv(ctx context.Context, site, key, id string, model string, c embedendpoint.Config, ok bool) error {
 	var b strings.Builder
+	// Passages tile only under the embedding endpoint preview
+	// (embed.Tiling); the remote pass cuts as before without it.
+	if embed.Tiling() {
+		b.WriteString("export STUDIO_EMBED_TILE=1\n")
+	}
 	if ok {
 		fmt.Fprintf(&b, "export STUDIO_EMBED_ENDPOINT=%s\n", shQuote(c.BaseURL))
 		fmt.Fprintf(&b, "export STUDIO_EMBED_API_KEY=%s\n", shQuote(c.Key))
