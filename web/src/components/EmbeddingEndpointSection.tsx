@@ -182,7 +182,7 @@ export function EmbeddingEndpointSection() {
             server's secret, never in a library's settings.
           </p>
 
-          <Field label="Input limit (characters)" description="How many characters of a passage the model reads. The limit its server reports wins over this, so leave it empty unless the server reports none. Empty is 800 characters.">
+          <Field label="Input limit (characters)" description="Leave it empty and the Studio finds the limit: the one the model's server reports, or else it starts at 800 characters and cuts smaller each time the server refuses a passage as too long. Set it only to start somewhere else; a limit the server reports wins over it.">
             <div className="key-row">
               <div className="grow">
                 <Input aria-label="Input limit in characters" inputMode="numeric" value={limit} autoComplete="off"
