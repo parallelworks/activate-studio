@@ -95,7 +95,7 @@ indexer/reindex.sh                         # indexes the folder (later: Settings
 pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
 ```
 
-On Windows, `deploy/windows/build_app.sh` builds the app folder from a clone and [`deploy/windows/run.ps1`](deploy/windows/run.ps1) runs the server; see [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
+On Windows, `deploy/windows/build_app.sh` builds the app folder from a clone, and the app is `ACTIVATE Studio.exe` in it; [`deploy/windows/run.ps1`](deploy/windows/run.ps1) runs the server from a folder laid out by hand (not the one `build_app.sh` makes); see [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
 
 ## Documentation
 

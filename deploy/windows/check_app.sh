@@ -23,6 +23,13 @@ for f in "ACTIVATE Studio.exe" manifest.json install.ps1 uninstall.ps1 LICENSE N
   licenses/onnxruntime-LICENSE.txt licenses/occt-LICENSE.txt; do
   [ -f "$APP/$f" ] || bad "missing $f"
 done
+# tesseract is Apache 2.0; when build_app.sh put it in the folder, its license
+# text and README went with it, and a release without them must not pass here.
+if [ -f "$APP/ocr/bin/tesseract.exe" ]; then
+  for f in ocr/licenses/tesseract-Apache-2.0.txt ocr/README.txt; do
+    [ -f "$APP/$f" ] || bad "missing $f"
+  done
+fi
 # The window finds its tree by this file, and runs the Go server it names.
 PLATFORM="$(python3 -I - "$APP/manifest.json" <<'PY' || fail=1
 import json, sys

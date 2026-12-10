@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* this is how the Studio runs on Windows: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. The windows-app workflow installs and uses the app on Windows 11 x64 (`windows-2025`) and Windows 11 ARM64 (`windows-11-arm`), from the zip and from the setup exe. The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; what a release still needs is listed under [Still to do](#still-to-do-for-a-release). Windows no longer goes through WSL.
+*Status:* this is how the Studio runs on Windows: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. The windows-app workflow installs and uses the app on Windows Server 2025 x64 (`windows-2025`, which shares Windows 11 24H2's code) and Windows 11 ARM64 (`windows-11-arm`), from the zip and from the setup exe. The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; what a release still needs is listed under [Still to do](#still-to-do-for-a-release). Windows no longer goes through WSL.
 
 ## What it runs
 
@@ -146,7 +146,7 @@ or the updater depends on it. It is the one thing left before a release.
 
 ## Checked by CI
 
-The windows-app workflow's install jobs, on `windows-2025` (Windows 11 x64) and `windows-11-arm`
+The windows-app workflow's install jobs, on `windows-2025` (Windows Server 2025) and `windows-11-arm`
 (Windows 11 ARM64), run [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1)
 from the zip and again from the setup exe. Besides the install, the window and its page, the
 update and the uninstall listed above, they cover:
@@ -170,7 +170,7 @@ update and the uninstall listed above, they cover:
   for it, and CI's Windows 11 results are what stand in for it.
 - a display at 150%: Windows applies the scale at logon, and a runner's session is at 100% and
   cannot be signed out and back in mid-job. The window's fit to the working area is
-  `fitscreen_windows.go` and its test.
+  `fitscreen_windows.go`; no test exercises it (the self test leaves the window at a fixed size).
 - SmartScreen on a downloaded setup exe: it needs a signed build and a session with SmartScreen,
   which runners do not have; it comes with the certificate.
 - a real OneDrive sync client: CI moves the Documents known folder, which is what the app reads;
