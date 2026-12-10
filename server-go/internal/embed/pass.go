@@ -1248,9 +1248,9 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	endpointChars := 0
 	if o.EmbedModel != "" {
 		ws := newEndpointWindow(ctx, o)
-		if o.Out != nil {
-			fmt.Fprintf(o.Out, "endpoint: %s reads at most %d characters (%s)\n", o.EmbedModel, ws.cap(), ws.why)
-		}
+		// On the error stream so the Studio's index log carries it: a
+		// build logs the child's stdout, a library's index logs its stderr.
+		fmt.Fprintf(o.Err, "endpoint: %s reads at most %d characters (%s)\n", o.EmbedModel, ws.cap(), ws.why)
 		prog.start("endpoint", len(dbs))
 		keys := map[string]bool{}
 		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, keys, ws)
@@ -1258,9 +1258,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			// The endpoint refused a passage the first window cut: the
 			// library is cut again at the window that fits, so no folder
 			// keeps vectors of the wider cut.
-			if o.Out != nil {
-				fmt.Fprintf(o.Out, "endpoint: %s refused passages longer than it reads; cutting the whole library again at %d characters\n", o.EmbedModel, now)
-			}
+			fmt.Fprintf(o.Err, "endpoint: %s refused passages longer than it reads; cutting the whole library again at %d characters\n", o.EmbedModel, now)
 			keys = map[string]bool{}
 			n, perrs, perr = endpointPass(ctx, o, dbs, cachePath, keys, ws)
 		}

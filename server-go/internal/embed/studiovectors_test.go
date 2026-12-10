@@ -546,8 +546,8 @@ func TestEndpointPassCutsToWhatTheServerReads(t *testing.T) {
 	short := studioDB(t, t.TempDir(), "a short passage of text")
 	long := studioDB(t, t.TempDir(), strings.Repeat("a passage of real text. ", 100))
 	windowFile := filepath.Join(dir, "embed-window.json")
-	var out strings.Builder
-	o := PassOptions{EmbedModel: "m", Endpoint: srv.URL, Jobs: 2, EndpointBatch: 4, WindowFile: windowFile, Out: &out}
+	var out, errb strings.Builder
+	o := PassOptions{EmbedModel: "m", Endpoint: srv.URL, Jobs: 2, EndpointBatch: 4, WindowFile: windowFile, Out: &out, Err: &errb}
 	ws := newEndpointWindow(context.Background(), o)
 	if ws.cap() != DefaultEndpointChars {
 		t.Fatalf("the window starts at %d, want the default %d", ws.cap(), DefaultEndpointChars)
@@ -601,8 +601,8 @@ func TestEndpointPassCutsToWhatTheServerReads(t *testing.T) {
 	if n := atomic.LoadInt32(&longest); n > 700 {
 		t.Errorf("the endpoint saw %d characters, want at most 700", n)
 	}
-	if !strings.Contains(out.String(), "refused a passage cut at 800 characters") {
-		t.Errorf("the log does not say it was refused:\n%s", out.String())
+	if !strings.Contains(errb.String(), "refused a passage cut at 800 characters") {
+		t.Errorf("the log does not say it was refused:\n%s", errb.String())
 	}
 	if n := ReadWindow(windowFile, srv.URL, "m"); n != 700 {
 		t.Errorf("the window file says %d, want 700", n)

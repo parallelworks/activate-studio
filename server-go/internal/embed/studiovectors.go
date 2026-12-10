@@ -295,12 +295,10 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 					// Too long for the model: cut smaller and ask again.
 					// Every other failure drops the folder's rows.
 					if from, to, ok := ws.shrink(err); ok {
-						if o.Out != nil {
-							if to < from {
-								fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; passages are cut to %d now\n", o.EmbedModel, from, to)
-							} else {
-								fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; asking again at %d\n", o.EmbedModel, from, to)
-							}
+						if to < from {
+							fmt.Fprintf(o.Err, "endpoint: %s refused a passage cut at %d characters; passages are cut to %d now\n", o.EmbedModel, from, to)
+						} else {
+							fmt.Fprintf(o.Err, "endpoint: %s refused a passage cut at %d characters; asking again at %d\n", o.EmbedModel, from, to)
 						}
 						retry = true
 						break
