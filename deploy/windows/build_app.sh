@@ -179,6 +179,18 @@ PY
   fi
 }
 
+# copy_license SRC DST SHA256: a license text from deploy/windows/licenses,
+# checked against its pin. The texts are in the repository because the FSF's
+# site is not reachable from GitHub's Windows runners (www.gnu.org timed out
+# every attempt on 2026-12-10), and they are static.
+copy_license() {
+  local src="$1" dst="$2" sum="$3" got
+  [ -f "$src" ] || die "$src is missing"
+  got="$(sha256_of "$src")"
+  [ "$got" = "$sum" ] || die "$src has SHA-256 $got, expected $sum"
+  cp "$src" "$dst"
+}
+
 echo "GUFI${GUFI_DIR:+ from $GUFI_DIR}${GUFI_ZIP:+ from $GUFI_ZIP}..."
 unpack_into "$APP/gufi" "$GUFI_DIR" "${GUFI_ZIP:-}" gufi
 for f in bin/gufi_query.exe bin/gufi_dir2index.exe bin/gufi_sqlite3.exe bin/cygwin1.dll bin/getfattr.exe bin/setfattr.exe; do
@@ -189,10 +201,8 @@ fetch "https://raw.githubusercontent.com/mar-file-system/GUFI/$GUFI_COMMIT/LICEN
   "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$GUFI_LICENSE_SHA256"
 cp "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$APP/gufi/licenses/GUFI-LICENSE.txt"
 gcc_licenses "$APP/gufi/licenses" gcc
-fetch "https://www.gnu.org/licenses/lgpl-3.0.txt" "$CACHE_DIR/lgpl-3.0.txt" "$LGPL3_SHA256"
-fetch "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt" "$CACHE_DIR/lgpl-2.1.txt" "$LGPL21_SHA256"
-cp "$CACHE_DIR/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt"
-cp "$CACHE_DIR/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt"
+copy_license "$HERE/licenses/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt" "$LGPL3_SHA256"
+copy_license "$HERE/licenses/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt" "$LGPL21_SHA256"
 cat >"$APP/gufi/README.txt" <<README
 GUFI, the Grand Unified File Index (Los Alamos National Laboratory)
 https://github.com/mar-file-system/GUFI, commit $GUFI_COMMIT
@@ -224,8 +234,7 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   # package of the upstream sources, and the package's license text is not on
   # the build computer, so the full Apache text goes in.
   mkdir -p "$APP/ocr/licenses"
-  fetch "https://www.apache.org/licenses/LICENSE-2.0.txt" "$CACHE_DIR/apache-2.0.txt" "$APACHE2_SHA256"
-  cp "$CACHE_DIR/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt"
+  copy_license "$HERE/licenses/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
   cat >"$APP/ocr/README.txt" <<OCRREADME
 tesseract for native Windows, from Cygwin's tesseract-ocr package
 (deploy/windows/build_ocr.sh), with English from tessdata_fast.
