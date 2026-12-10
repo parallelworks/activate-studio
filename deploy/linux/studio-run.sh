@@ -185,7 +185,12 @@ while [ "$stopping" = 0 ]; do
     # inside the payload (read-only when a package installed it). The
     # payload's own path is not given as STUDIO_APP_BUNDLE, which is the
     # macOS app's updater: the server finds the payload it runs from (see
-    # docs/LINUX-APP.md, Updates).
+    # docs/LINUX-APP.md, Updates). STUDIO_RUN_LOOP is this loop's process
+    # id, which tells the server that something starts it again on a new
+    # payload (the window, with --once).
+    STUDIO_RUN_LOOP="$$"
+    [ "$ONCE" = 1 ] && STUDIO_RUN_LOOP="$$ window"
+    export STUDIO_RUN_LOOP
     export HOST=127.0.0.1 STUDIO_CONFIG_FILE="$CONFIG" STUDIO_RESTARTABLE=1 \
       STUDIO_DATA_DIR="$DATA" PYTHONDONTWRITEBYTECODE=1
     # The payload's Node and tesseract come ahead of any other, with its

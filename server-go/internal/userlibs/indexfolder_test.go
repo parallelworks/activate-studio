@@ -204,7 +204,7 @@ func TestAFolderOfOnesOwnBesideMyLibrary(t *testing.T) {
 	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "gufiBin": theirs, "myLibrary": true}); r.Status != 409 {
 		t.Fatalf("My library with a GUFI others can change: %v", r.Body)
 	}
-	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "indexRoot": "~/elsewhere", "myLibrary": true}); r.Status != 409 || !strings.Contains(r.Body["error"].(string), "keeps its index in ~/.activate-studio") {
+	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "indexRoot": "~/elsewhere", "myLibrary": true}); r.Status != 409 || !strings.Contains(r.Body["error"].(string), "keeps its index in a folder only you can open") {
 		t.Fatalf("My library with its index elsewhere: %v", r.Body)
 	}
 	again := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/results", "myLibrary": false})

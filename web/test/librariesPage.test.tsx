@@ -91,6 +91,8 @@ interface Server {
   deleted?: boolean
   /** What /api/user-libraries/cloud-home says of each cluster. */
   cloud?: Record<string, Record<string, unknown>>
+  /** Where each library would move to. */
+  plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
   /** What /api/user-libraries/there says is gone. */
   gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
@@ -242,6 +244,10 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (/^\/api\/user-libraries\/[^/]+\/move$/.test(path)) {
+      return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
+    }
+    if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
     if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
@@ -1341,7 +1347,60 @@ describe('removing a library from the list', () => {
     const kept = { ...mine, id: 'u-c1-kept', label: 'Kept', space: undefined, sourceDir: '/shared/u/data', sourceRoot: '/shared/u/data', indexRoot: '/shared/u/idx/data', indexFolder: '/shared/u/idx' }
     const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [mine, kept], cloud: { c1: home } })
     await renderPage(s)
-    await waitFor(() => expect(rowOf('My library').textContent).toMatch(/Its folder and its index are under home on c1\. c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. NFS is mounted at \/shared, where \/shared\/u is yours\./))
+    await waitFor(() => expect(rowOf('My library').textContent).toMatch(/Its folder and its index are under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\. NFS is mounted at \/shared, where \/shared\/u is yours\./))
     expect(rowOf('Kept').textContent).not.toMatch(/under home/)
+    // Nowhere better for it: the warning alone.
+    expect(within(rowOf('My library')).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+  })
+
+  it('a library being moved says where it goes and how far it is, and no longer that home can be lost', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'updating', moving: true, run: null, sourceDir: '/home/u/papers', sourceRoot: '/home/u/papers', movingTo: '/shared/u/papers',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: index, builtAt: '2026-10-01T00:00:00Z', progress: { phase: 'Copying the index', done: 40, total: 100, current: null } }
+    const alone = { ...lib, id: 'u-c1-alone', label: 'Alone', sourceDir: '/shared/u/x', sourceRoot: '/shared/u/x', movingTo: undefined, progress: { phase: 'Checking the copy', done: 0, total: 0, current: null } }
+    const built = { ...lib, id: 'u-c1-built', label: 'Built', moving: undefined, movingTo: undefined, progress: { phase: 'Indexing folders', done: 5, total: 0, current: '5 folders' } }
+    await renderPage(server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, alone, built], cloud: { c1: home } }))
+    await waitFor(() => expect(rowOf('Built').textContent).toMatch(/under home on c1/))
+    expect(rowOf('Papers').textContent).toMatch(/Moving its files to \/shared\/u\/papers and its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is/)
+    expect(rowOf('Papers').textContent).not.toMatch(/under home/)
+    const bar = within(rowOf('Papers')).getByRole('progressbar')
+    expect(bar).toHaveAttribute('aria-valuenow', '40')
+    expect(rowOf('Papers').textContent).toMatch(/Copying the index.*40%/)
+    expect(rowOf('Alone').textContent).toMatch(/Moving its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is until the copy is checked\./)
+    // A check, and a build, do not say how far they are.
+    for (const name of ['Alone', 'Built']) expect(within(rowOf(name)).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
+  })
+
+  it('a card whose index or folder can be lost with home moves it to /shared at a click, saying where', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'ready', run: null, sourceDir: '/shared/u', sourceRoot: '/shared/u',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: '/home/u/.activate-studio/indexes/u-1', builtAt: '2026-10-01T00:00:00Z' }
+    const mine = { ...lib, id: 'u-c1-my', label: 'My library', space: { account: 'u', acl: true, fs: 'ext4' }, sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio' }
+    const placed = { ...lib, id: 'u-c1-placed', label: 'Placed', indexRoot: '/home/u/idx/x', indexFolder: '/home/u/idx' }
+    const failed = { ...lib, id: 'u-c1-failed', label: 'Failed', error: 'Not moved: There is not enough room on the storage of /shared/u.' }
+    const done = { ...lib, id: 'u-c1-done', label: 'Done', sourceDir: '/shared/u/runs', sourceRoot: '/shared/u/runs', indexRoot: '/shared/u/.activate-studio/indexes/runs-1/runs', indexFolder: '/shared/u/.activate-studio/indexes/runs-1', oldFolder: '/home/u/runs' }
+    const shared = { ...mine, id: 'u-c1-out', label: 'Shared out' }
+    const why = 'It is shared with others. Stop sharing it, move it, then share it again.'
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, mine, placed, failed, done, shared], cloud: { c1: home }, plans: {
+      'u-c1-papers': { index, folder: null, why: null }, 'u-c1-my': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why: null }, 'u-c1-failed': { index, folder: null, why: null },
+      'u-c1-out': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why } } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index is under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost/))
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index can be kept in \/shared\/u\/\.activate-studio\/indexes\/u-1\./))
+    expect(rowOf('My library').textContent).toMatch(/its files in \/shared\/u\/studio and its index in \/shared\/u\/\.activate-studio\/indexes\/studio-2\./)
+    // One the person placed is warned of, and left where it is.
+    expect(rowOf('Placed').textContent).toMatch(/Its index is under home on c1/)
+    for (const name of ['Placed', 'Done', 'Shared out']) expect(within(rowOf(name)).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+    expect(rowOf('Shared out').textContent).toContain(why)
+    expect(rowOf('Failed').textContent).toMatch(/Ready; not moved/)
+    expect(rowOf('Failed').textContent).toMatch(/There is not enough room/)
+    expect(rowOf('Done').textContent).toMatch(/The folder they were in, \/home\/u\/runs, still holds them, and can be deleted\./)
+    fireEvent.click(within(rowOf('Done')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-done/old-folder')).toBe(true))
+    await waitFor(() => expect(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' })).toBeEnabled())
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-papers/move')).toBe(true))
   })
 })

@@ -1157,8 +1157,9 @@ word added after a separator, such as `data2` beside `data`, is taken as
 a new folder.
 
 On a cloud cluster, the form says in the same line when the folder is
-under home or on the cluster's own disks, which are deleted when the
-cluster is destroyed, and offers a folder of the person's own on storage
+under home or on the cluster's own disks, which can be lost when its
+nodes are replaced, as for maintenance, and when the cluster is
+destroyed, and offers a folder of the person's own on storage
 attached to the cluster.
 
 ### The check before a build
@@ -1171,11 +1172,17 @@ for where the connection test looks for `gufi_query`, and if not, a plain
 message saying so and where to get it; the source folder is readable, or
 does not exist yet and can be made; the index folder is new, empty, or
 holds an index the Studio built of this folder, outside the source
-folder; and whether text extraction can run there, which needs Python
+folder or in a folder named `.activate-studio` in it; and whether text extraction can run there, which needs Python
 3.10 or later with SQLite's full-text module and only adds a note when it
 cannot. Without an index folder the index goes in
-`~/.activate-studio/indexes/<name>-<hash>` there, as the index workflow
-does, and that folder needs no confirmation. Paths are absolute or start
+`/shared/<account>/.activate-studio/indexes/<name>-<hash>` where that
+computer has a `/shared` and the person has a folder of their own in it or
+can make one and keep it to themselves, and else in
+`~/.activate-studio/indexes/<name>-<hash>`. That folder needs no
+confirmation, is mode 700, and the form shows it as **Index folder**, where
+it can be changed. Where it is inside the folder indexed, GUFI is told to
+pass over every folder named `.activate-studio` (its `--skip-file`), so an
+index never lists itself. Paths are absolute or start
 with `~`, which is resolved there. **Build the index**
 (`POST /api/user-libraries/ssh/build` or `.../pw/build`, with
 `{label?, destination | cluster, sourceRoot, indexRoot?, gufiBin?, depth?, create?}`)
@@ -1720,7 +1727,12 @@ entry for a user's library over ssh or pw ssh. A library named in
 "root": "/path"}` in its entry; Settings shows it and does not change it.
 
 The viewer uses the same places in the same order for a file's text
-(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). The
+(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). A PDF,
+an Office document or an image read through the other host has no text of
+its own there, so its **Indexed text** is the text the library's index holds
+for it, read from the index as for a file opened at the library's own
+location (the folder's words table, or its external databases in GUFI's
+common schema). The
 original-file previews that read the file from this computer (images in the
 page, PDF pages, Office rendering) are not offered for a file that exists
 only on the other host.

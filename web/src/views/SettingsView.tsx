@@ -11,6 +11,7 @@ import { TransfersSettingsSection } from '../components/TransfersSettingsSection
 import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
+import { UrsaPreview } from '../components/UrsaPreview'
 import { VoicePreview } from '../components/VoicePreview'
 import { EmbedEndpointPreview } from '../components/EmbedEndpointPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -84,6 +85,10 @@ interface Effective {
    *  voiceService (server-go/internal/voice). */
   voicePreview?: boolean
   voiceService?: string
+  /** Feature previews: URSA among what answers a chat, and its command or
+   *  dashboard address (server-go/internal/harness/ursa). */
+  ursaPreview?: boolean
+  ursaDashboard?: string
   ragProxyEnabled: boolean
   ragEndpointAutoStart: boolean
   ragEndpointName: string
@@ -165,7 +170,7 @@ const CHAT_ENGINES: SelectItem<Effective['chatEngine']>[] = [
 ]
 
 const PWCODE_MODES: SelectItem<Effective['pwcodePermissionMode']>[] = [
-  { value: '', label: "pw code's default (asks before commands)" },
+  { value: '', label: 'Default: auto, or the most the machine allows' },
   { value: 'read-only', label: 'Read only: no edits or commands' },
   { value: 'accept-edits', label: 'Accept edits, ask before commands' },
   { value: 'auto', label: 'Auto: pw code decides what to ask' },
@@ -333,6 +338,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const [savedExtdb, setSavedExtdb] = useState(false)
   const [savedEmbedPreview, setSavedEmbedPreview] = useState(false)
   const [savedVoice, setSavedVoice] = useState(false)
+  const [savedUrsa, setSavedUrsa] = useState<string | null>(null)
   // Agent mode is refused, and not listed, where people sign in.
   const agentListed = !!form?.ragAdvertiseAgentModel && !cfg.signIn
   const [deploymentCred, setDeploymentCred] = useState<boolean | null>(null)
@@ -484,6 +490,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const loadForm = () => {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
+      .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
       .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
@@ -851,9 +858,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 </TabPanel>
 
                 <TabPanel value="updates">
-                  <Locked why={locked}>
-                    <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
-                  </Locked>
+                  {/* Says itself who installs updates; its policy is read only here. */}
+                  <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
                 </TabPanel>
 
                 <TabPanel value="server">
@@ -1365,7 +1371,15 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
                     <EmbedEndpointPreview checked={!!form.embedEndpointPreview} onChange={v => setForm({ ...form, embedEndpointPreview: v })} />
                     <VoicePreview checked={!!form.voicePreview} service={form.voiceService ?? ''} saved={savedVoice} signIn={!!cfg.signIn}
-                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })} />
+                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })}
+                      onLocal={on => {
+                        // The server saved it, with the address back to its default.
+                        setForm(f => f && { ...f, voicePreview: on, ...(on ? { voiceService: '' } : {}) })
+                        setSavedVoice(on)
+                        reloadAppConfig()
+                      }} />
+                    <UrsaPreview checked={!!form.ursaPreview} dashboard={form.ursaDashboard ?? ''} saved={savedUrsa !== null && savedUrsa === (form.ursaDashboard ?? '')} signIn={!!cfg.signIn}
+                      onChange={v => setForm({ ...form, ursaPreview: v })} onDashboard={u => setForm({ ...form, ursaDashboard: u })} />
                     {saveRow('previews')}
                   </>}
             </>

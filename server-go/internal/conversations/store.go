@@ -840,8 +840,24 @@ func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	return true
 }
 
-// SetEngine keeps what answers a conversation ("pwcode" or "studio");
-// false when the conversation is gone.
+// SetHarness records the session an outside harness has for a
+// conversation; false when the conversation is gone.
+func (s *Store) SetHarness(id string, link *HarnessLink) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(id)
+	if c == nil {
+		return false
+	}
+	// A copy: a turn goes on changing its own as it runs.
+	l := *link
+	c.Harness = &l
+	s.persist()
+	return true
+}
+
+// SetEngine keeps what answers a conversation ("pwcode", "studio" or an
+// outside harness's id); false when the conversation is gone.
 func (s *Store) SetEngine(id, engine string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

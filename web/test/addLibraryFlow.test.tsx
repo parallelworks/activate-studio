@@ -284,7 +284,7 @@ describe('Add a library, step two', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
     fireEvent.click(button('More options'))
     expect(screen.getByRole('checkbox', { name: 'Use as My library' })).toBeChecked()
-    for (const l of ['Index folder', 'GUFI bin directory']) expect(screen.getByLabelText(l)).toBeInTheDocument()
+    for (const l of ['Index folder', 'GUFI bin directory']) expect(screen.getByRole('textbox', { name: new RegExp(`^${l}`) })).toBeInTheDocument()
     expect(screen.queryByText(/Build with|Workflow job/)).toBeNull()
   })
 })

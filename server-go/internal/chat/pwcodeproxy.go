@@ -67,20 +67,25 @@ var settingsFields = map[string]bool{"permissionMode": true, "model": true, "eff
 // writeProblem answers as the platform does (application/problem+json), so
 // the view's error words read it.
 func writeProblem(w http.ResponseWriter, status int, msg string) error {
+	return writeProblemWith(w, status, msg)
+}
+
+// writeProblemWith is writeProblem with more members, as NewObject has them.
+func writeProblemWith(w http.ResponseWriter, status int, msg string, more ...any) error {
 	if status < 400 {
 		status = http.StatusBadGateway
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	b, _ := jsonv.Marshal(jsonv.NewObject("title", http.StatusText(status), "status", status, "detail", msg))
+	b, _ := jsonv.Marshal(jsonv.NewObject(append([]any{"title", http.StatusText(status), "status", status, "detail", msg}, more...)...))
 	_, _ = w.Write(b)
 	return nil
 }
 
 // noPageSession is the answer for a session of the Code page's that is not
-// the viewer's to see here: there is none, or another person's chat holds
-// it.
+// the viewer's to see here: there is none, or another person's chat
+// started it.
 const noPageSession = "This Studio has no pw code session of yours with that id."
 
 // asPage is err as the Code page's session c answers it: a session the
@@ -166,6 +171,9 @@ func (m *Module) pageSession(r *http.Request) (*conversations.Conversation, *pwT
 	c := &conversations.Conversation{PWCode: link}
 	if machine == directMachine {
 		if why := m.pwcodeUnavailable(r.Context(), r); why != "" {
+			if pe := m.lastRefused(r, why); pe != nil {
+				return nil, nil, pe
+			}
 			return nil, nil, pwErr(409, why)
 		}
 		client, site, err := m.pwcodeDaemon(r)
@@ -183,12 +191,18 @@ func (m *Module) pageSession(r *http.Request) (*conversations.Conversation, *pwT
 	return c, t, m.inAnothersChat(id)
 }
 
-// inAnothersChat refuses a session that a chat here runs in, for a viewer
-// none of whose chats does. It is asked last, so the viewer who could not
-// reach the session's machine is told so as of any session there.
+// inAnothersChat refuses a session that a chat here started, for a viewer
+// none of whose chats runs in it. One a chat only continued began outside
+// the Studio, and the chat is no more its owner than the viewer is: pw code
+// there, asked as the viewer, says whether it is theirs, as of any session
+// (people who log in to a machine as one account share its sessions, and
+// the first to continue one does not take it from the others). It is asked
+// last, so the viewer who could not reach the session's machine is told so
+// as of any session there.
 func (m *Module) inAnothersChat(session string) error {
 	for _, o := range m.Conv.List() {
-		if o.PWCode != nil && o.PWCode.Session == session {
+		if l := o.PWCode; l != nil && l.Session == session && !l.BegunElsewhere() {
+			m.A.Log.Info("pw code: a session was not shown on the Code page: another person's chat started it", "session", session, "conversation", o.ID)
 			return pwErr(404, noPageSession)
 		}
 	}
@@ -1131,6 +1145,9 @@ func apiStatus(err error) int {
 // writeErr answers err as a problem.
 func writeErr(w http.ResponseWriter, err error) error {
 	status, msg := problemOf(err)
+	if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+		return writeProblemWith(w, status, msg, "platform", pe.JSON())
+	}
 	return writeProblem(w, status, msg)
 }
 

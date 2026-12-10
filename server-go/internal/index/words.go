@@ -36,11 +36,12 @@ import (
 // documents phase filled). The rows, and the table's definition, are
 // those enrich.py writes.
 
-// excludeDirs are enrich.py's EXCLUDE_DIRS: with no WordsOptions.Skip, no
-// words are read from a folder with one of these names in its path.
+// excludeDirs are enrich.py's EXCLUDE_DIRS and the Studio's own folder: with
+// no WordsOptions.Skip, no words are read from a folder with one of these
+// names in its path.
 var excludeDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, "dist": true, "build": true,
-	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true,
+	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true, ".activate-studio": true,
 }
 
 // WordsOptions are enrich.py's arguments that bear on the words.

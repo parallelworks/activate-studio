@@ -130,6 +130,10 @@ type Module struct {
 	pw pwState
 	// live is the Studio assistant's replies running now (liveturn.go).
 	live liveTurns
+	// harnesses are the outside harnesses a chat may be answered by, and
+	// harnessTurns their replies running now (harnesschat.go).
+	harnesses    []harnessEntry
+	harnessTurns harnessTurns
 }
 
 // Default is the registered module.
@@ -183,6 +187,7 @@ func New(a *app.App) *Module {
 	m.xferViewer = func(r *http.Request) (transfers.Viewer, error) { return transfers.ViewerOf(a, r) }
 	m.approved, m.noted = map[string]bool{}, map[string]bool{}
 	m.notes = newNoteQueue()
+	m.harnesses = m.outsideHarnesses()
 	return m
 }
 
@@ -363,6 +368,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.chatSaveRoutes(h)
 	m.liveRoutes(h)
 	m.pwcodeRoutes(h)
+	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)

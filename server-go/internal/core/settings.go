@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness/ursa"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
@@ -313,6 +314,18 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if v, ok := in("embedEndpointPreview"); ok {
 		set("embedEndpointPreview", jsval.Truthy(v))
+	}
+	if v, ok := in("ursaPreview"); ok {
+		set("ursaPreview", jsval.Truthy(v))
+	}
+	if _, ok := in("ursaDashboard"); ok {
+		u := jsval.Trim(str("ursaDashboard"))
+		// The Studio runs the command as itself, so it runs URSA's and no
+		// other.
+		if u != "" && !httpRe.MatchString(u) && !ursa.IsCommand(u) {
+			return bad("the URSA setting is the path of an ursa-dashboard command, or an http(s) address")
+		}
+		set("ursaDashboard", orNil(u))
 	}
 	if v, ok := in("voicePreview"); ok {
 		set("voicePreview", jsval.Truthy(v))

@@ -203,6 +203,14 @@ func (p *Platform) EnvironAsDeployment(set map[string]string) []string {
 // folder, no PW_API_KEY), so it cannot act with the deployment's.
 func (p *Platform) EnvironFor(set map[string]string, asDeployment bool) []string {
 	over := map[string]string{"PW_CONTEXT": p.PWContext()}
+	if over["PW_CONTEXT"] == "" {
+		// Never the CLI's current context, which can be another platform's.
+		over["PW_CONTEXT"] = p.StudioContext()
+	}
+	if h := p.StudioHost(); set["PW_API_KEY"] != "" && h != "" && p.httpsPlatform() {
+		// A credential that names no platform goes to the Studio's.
+		over["PW_PLATFORM_HOST"] = h
+	}
 	for k, v := range set {
 		over[k] = v
 	}

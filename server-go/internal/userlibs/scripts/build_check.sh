@@ -6,6 +6,7 @@ elif [ -e "$1" ]; then echo source=notdir
 else a=$(near "$1"); if [ -d "$a" ] && [ -w "$a" ]; then echo source=create; else echo source=nocreate; fi; echo "source_at=$a"; fi
 if [ -d "$2" ]; then
   if [ -f "$2/.studio-index.json" ]; then echo index=studio; echo "index_source=$(sed -n 's/^ *"source": *"\(.*\)", *$/\1/p' "$2/.studio-index.json" | head -n 1)"
+  elif [ -f "$2/.studio-index-of" ]; then echo index=studio; echo "index_source=$(head -n 1 "$2/.studio-index-of")"
   elif [ -n "$(ls -A "$2" 2>/dev/null)" ]; then echo index=foreign
   elif [ -w "$2" ]; then echo index=empty
   else echo index=readonly; fi
