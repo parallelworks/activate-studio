@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionMenu, Tooltip, type MenuEntry } from '@parallelworks/ui'
+import { ActionMenu, NumberInput, SegmentedControl, SettingRow, Tooltip, type MenuEntry } from '@parallelworks/ui'
 import {
-  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, MoreIcon, NodeIcon,
-  ResetIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
+  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, MinimizeIcon, MoreIcon, NodeIcon,
+  RenameIcon, ResetIcon, SettingsIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
 } from '@parallelworks/ui/icons'
 import { api, type PwSystem, type PwSystems, type UserLibrary } from '../api'
 import { systemImage } from '../code/machineIcon'
@@ -10,7 +10,7 @@ import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
 import { checkTerminal, openTerminal, type TerminalLink, type TerminalState } from './socket'
-import { terminalTargets, type TerminalPick } from './targets'
+import { terminalTargets, TUNNEL_MESSAGE, tunnelFailure, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -18,17 +18,28 @@ import { terminalTargets, type TerminalPick } from './targets'
  * between pages, so the shells inside it keep running; a tab holds one or
  * more panes, and splitting a tab puts a second shell beside the first.
  *
- * The toolbar follows ACTIVATE's terminal: `+` opens a shell, the chevron
- * beside it picks where to open one, then split, the terminal actions,
- * maximize and close. The panel is opened from the sidebar's terminal icon
- * or Ctrl+`. The panel is the only owner of its state; the sidebar asks it
- * to toggle with an `ade:toggle-terminal` event and reads
- * `ade:terminal-open` to light the icon.
+ * The toolbar follows ACTIVATE's terminal: `+` opens a shell on this
+ * computer, the chevron beside it starts an SSH session, then split, the
+ * terminal actions, maximize and the panel toggle. With one tab the tab sits
+ * in the header; more tabs, or a split, move to the list down the panel's
+ * right side, where each pane has its own row. The panel is opened from the
+ * sidebar's terminal icon or Ctrl+`. The panel is the only owner of its
+ * state; the sidebar asks it to toggle with an `ade:toggle-terminal` event
+ * and reads `ade:terminal-open` to light the icon.
  */
 
 const HEIGHT_KEY = 'ade-terminal-height'
+const SETTINGS_KEY = 'ade-terminal-settings'
 const DEFAULT_HEIGHT = 320
 const MIN_HEIGHT = 120
+const MIN_FONT = 8
+const MAX_FONT = 48
+const DEFAULT_FONT = 14
+
+interface TermSettings {
+  theme: 'dark' | 'light'
+  fontSize: number
+}
 
 interface Pane {
   id: number
@@ -38,12 +49,16 @@ interface Pane {
   reason: string | null
   /** The shell ended; the pane still shows its last output. */
   exited: boolean
+  /** The shell's own title, once it has set one. */
+  title?: string
 }
 
 interface Tab {
   id: number
   panes: Pane[]
   activePane: number
+  /** The name the person gave the tab; the first shell's title otherwise. */
+  name?: string
 }
 
 export function TerminalPanel() {
@@ -62,6 +77,9 @@ export function TerminalPanel() {
   const [pw, setPw] = useState<PwSystems | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [height, setHeight] = useState(readHeight)
+  const [settings, setSettings] = useState<TermSettings>(readSettings)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [renaming, setRenaming] = useState<{ tab: number; value: string } | null>(null)
   // Which pane the actions menu's Clear applies to, and a tick that always
   // moves forward, so the same pane can be cleared again.
   const [clear, setClear] = useState<{ pane: number; tick: number } | null>(null)
@@ -71,9 +89,11 @@ export function TerminalPanel() {
   const dark = useEffectiveTheme() === 'dark'
   const nextPane = useRef(0)
   const nextTab = useRef(0)
-  const lastPick = useRef<TerminalPick | null>(null)
   const autoTried = useRef(false)
   const drag = useRef<{ y: number; h: number } | null>(null)
+  // What each pane's shell has said, for the connection failures worth
+  // naming; capped, since only the start of the output matters.
+  const output = useRef(new Map<number, string>())
   // The panel's open state, readable after an await. A close while the
   // target check is in flight must not be undone by its answer.
   const openRef = useRef(false)
@@ -83,6 +103,8 @@ export function TerminalPanel() {
   }, [])
 
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn), [libraries, systems, signedIn])
+  const localPick = targets.find(p => p.target.kind === 'local') ?? null
+  const remotePicks = targets.filter(p => p.target.kind !== 'local')
 
   const watch = useCallback((link: TerminalLink, paneId: number) => {
     // A pane that has reconnected has a new link; the old one's late close
@@ -90,13 +112,23 @@ export function TerminalPanel() {
     const patch = (p: Pane, next: Partial<Pane>) => (p.id === paneId && p.link === link ? { ...p, ...next } : p)
     link.onState((state, reason) => setTabs(ts => ts.map(t => ({ ...t, panes: t.panes.map(p => patch(p, { state, reason })) }))))
     link.onExit(() => setTabs(ts => ts.map(t => ({ ...t, panes: t.panes.map(p => patch(p, { exited: true })) }))))
+    link.onData(chunk => {
+      const text = typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk)
+      const seen = ((output.current.get(paneId) ?? '') + text).slice(-4096)
+      output.current.set(paneId, seen)
+      if (!tunnelFailure(seen)) return
+      setTabs(ts => ts.map(t => {
+        const p = t.panes.find(x => x.id === paneId)
+        if (!p || p.link !== link || p.pick.target.kind !== 'pw' || p.reason === TUNNEL_MESSAGE) return t
+        return { ...t, panes: t.panes.map(x => (x.id === paneId ? { ...x, reason: TUNNEL_MESSAGE } : x)) }
+      }))
+    })
   }, [])
 
-  /** Opens a shell, in the active tab beside the others when `split` says
-   *  so, otherwise in a tab of its own. */
-  const openPick = useCallback(async (pick: TerminalPick, split = false) => {
+  /** Opens a shell in a tab of its own, or beside the panes of `into`. */
+  const openPick = useCallback(async (pick: TerminalPick, into: number | null = null) => {
     setError(null)
-    const tabAt = split ? active : null
+    const tabAt = into
     let why: string | null = null
     try {
       why = await checkTerminal(pick.target)
@@ -112,7 +144,7 @@ export function TerminalPanel() {
     }
     const link = openTerminal(pick.target, 80, 24)
     const id = ++nextPane.current
-    lastPick.current = pick
+    output.current.delete(id)
     const pane: Pane = { id, pick, link, state: 'connecting', reason: null, exited: false }
     if (tabAt !== null && tabsRef.current.some(t => t.id === tabAt)) {
       setTabs(ts => ts.map(t => (t.id === tabAt ? { ...t, panes: [...t.panes, pane], activePane: id } : t)))
@@ -124,22 +156,20 @@ export function TerminalPanel() {
     setTabs(ts => [...ts, { id: tabId, panes: [pane], activePane: id }])
     setActive(tabId)
     watch(link, id)
-  }, [active, tabs, watch])
+  }, [watch])
 
   const activeTab = tabs.find(t => t.id === active) ?? null
 
-  /** `+` and the chevron's This computer row: a shell of the last kind
-   *  opened, else the first offered. */
-  const newShell = useCallback(() => {
-    const again = lastPick.current && targets.find(t => t.key === lastPick.current?.key)
-    const pick = again ?? targets[0]
-    if (pick) void openPick(pick)
-  }, [targets, openPick])
+  /** `+`: a shell on this computer, as ACTIVATE's plus is. */
+  const newLocal = useCallback(() => {
+    if (localPick) void openPick(localPick)
+  }, [localPick, openPick])
 
-  /** Splitting opens another shell of the active pane's kind beside it. */
+  /** Splitting opens another shell of the pane's kind beside it. */
   const splitActive = useCallback(() => {
-    const pane = activeTab?.panes.find(p => p.id === activeTab.activePane)
-    if (pane) void openPick(pane.pick, true)
+    if (!activeTab) return
+    const pane = activeTab.panes.find(p => p.id === activeTab.activePane)
+    if (pane) void openPick(pane.pick, activeTab.id)
   }, [activeTab, openPick])
 
   /** Unsplit moves the active pane into a tab of its own, leaving the rest. */
@@ -156,11 +186,29 @@ export function TerminalPanel() {
 
   const closeTab = useCallback((tabId: number) => {
     const tab = tabs.find(t => t.id === tabId)
-    tab?.panes.forEach(p => p.link.close())
+    tab?.panes.forEach(p => { p.link.close(); output.current.delete(p.id) })
     const rest = tabs.filter(t => t.id !== tabId)
     setTabs(rest)
     setActive(a => (a === tabId ? rest.at(-1)?.id ?? null : a))
+    setRenaming(r => (r?.tab === tabId ? null : r))
   }, [tabs])
+
+  /** One pane of a split closes on its own; the tab closes with its last pane. */
+  const closePane = useCallback((tabId: number, paneId: number) => {
+    const tab = tabs.find(t => t.id === tabId)
+    if (!tab) return
+    const at = tab.panes.findIndex(p => p.id === paneId)
+    if (at < 0) return
+    tab.panes[at]!.link.close()
+    output.current.delete(paneId)
+    const panes = tab.panes.filter(p => p.id !== paneId)
+    if (panes.length === 0) {
+      closeTab(tabId)
+      return
+    }
+    const activePane = tab.activePane === paneId ? panes[Math.max(0, at - 1)]!.id : tab.activePane
+    setTabs(ts => ts.map(t => (t.id === tabId ? { ...t, panes, activePane } : t)))
+  }, [tabs, closeTab])
 
   const closeAll = useCallback(() => {
     tabs.forEach(t => t.panes.forEach(p => p.link.close()))
@@ -194,6 +242,28 @@ export function TerminalPanel() {
 
   const toggleMaximize = useCallback(() => setMaximized(m => !m), [])
 
+  const changeSettings = useCallback((next: Partial<TermSettings>) => {
+    setSettings(s => {
+      const merged = { ...s, ...next }
+      merged.fontSize = Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(merged.fontSize)))
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged)) } catch { /* private mode */ }
+      return merged
+    })
+  }, [])
+
+  const startRename = useCallback(() => {
+    if (!activeTab) return
+    setRenaming({ tab: activeTab.id, value: activeTab.name ?? tabLabel(activeTab) })
+  }, [activeTab])
+
+  const saveRename = useCallback((e: React.FormEvent) => {
+    e.preventDefault()
+    if (!renaming) return
+    const name = renaming.value.trim()
+    setTabs(ts => ts.map(t => (t.id === renaming.tab ? { ...t, name: name || undefined } : t)))
+    setRenaming(null)
+  }, [renaming])
+
   // The app's sidebar and Ctrl+` both ask for the same toggle. Capture
   // phase, so the shell does not also receive the key.
   useEffect(() => {
@@ -206,6 +276,10 @@ export function TerminalPanel() {
         e.preventDefault()
         e.stopPropagation()
         setConfirmClose(false)
+      } else if (e.key === 'Escape' && settingsOpen) {
+        e.preventDefault()
+        e.stopPropagation()
+        setSettingsOpen(false)
       }
     }
     const onToggle = () => toggle()
@@ -215,7 +289,17 @@ export function TerminalPanel() {
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('ade:toggle-terminal', onToggle)
     }
-  }, [toggle, confirmClose])
+  }, [toggle, confirmClose, settingsOpen])
+
+  // A press anywhere outside the settings closes them, as a popover does.
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.terminal-settings')) setSettingsOpen(false)
+    }
+    document.addEventListener('mousedown', onDown, true)
+    return () => document.removeEventListener('mousedown', onDown, true)
+  }, [settingsOpen])
 
   // The sidebar lights its terminal icon from this.
   useEffect(() => {
@@ -292,30 +376,24 @@ export function TerminalPanel() {
 
   const running = tabs.reduce((n, t) => n + t.panes.filter(p => !p.exited).length, 0)
   const activePane = activeTab?.panes.find(p => p.id === activeTab.activePane) ?? null
-  const localPick = targets.find(p => p.target.kind === 'local')
-  const remotePicks = targets.filter(p => p.target.kind !== 'local')
+  const showList = tabs.length > 1 || tabs.some(t => t.panes.length > 1)
 
-  // ACTIVATE's SSH menu: a section per place a shell starts, each row with
-  // the platform's provider icon where it has one.
-  const menuItems: MenuEntry[] = []
-  if (localPick) {
-    menuItems.push({
-      group: 'This computer',
-      items: [{ label: 'New shell', description: localPick.detail, icon: <TerminalIcon />, onClick: () => void openPick(localPick) }],
-    })
-  }
-  if (remotePicks.length > 0) {
-    menuItems.push({
-      group: 'Start SSH session',
-      items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-    })
-  }
+  // ACTIVATE's SSH menu: the places a shell starts on another machine, each
+  // row with the platform's provider icon where it has one. A shell on this
+  // computer is the plus, not a row here.
+  const menuItems: MenuEntry[] = remotePicks.length > 0
+    ? [{
+        group: 'Start SSH session',
+        items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
+      }]
+    : []
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },
     ...(activeTab && activeTab.panes.length > 1
       ? [{ label: 'Unsplit terminal', icon: <UnsplitIcon />, onClick: unsplitActive } satisfies MenuEntry]
       : []),
+    { label: 'Rename', icon: <RenameIcon />, disabled: !activeTab, onClick: startRename },
     {
       label: 'Clear',
       icon: <ResetIcon />,
@@ -323,6 +401,7 @@ export function TerminalPanel() {
       disabled: !activePane,
       onClick: () => { if (activePane) setClear({ pane: activePane.id, tick: ++clearSeq.current }) },
     },
+    { label: 'Terminal settings', icon: <SettingsIcon />, onClick: () => setSettingsOpen(true) },
     { divider: true },
     {
       label: 'Close terminal',
@@ -364,43 +443,47 @@ export function TerminalPanel() {
           <TerminalIcon />
           <span>Terminal</span>
         </div>
-        <div className="terminal-tabs" role="tablist" aria-label="Shells">
-          {tabs.map(t => (
-            <div
-              key={t.id}
-              className={`terminal-tab${t.id === active ? ' active' : ''}${t.panes.every(p => p.exited) ? ' ended' : ''}`}
-              role="tab"
-              aria-selected={t.id === active}
-              tabIndex={0}
-              title={t.panes[0]?.pick.detail}
-              onClick={() => setActive(t.id)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setActive(t.id)
-                }
-              }}
-            >
-              <span className="terminal-tab-label">{t.panes[0]?.pick.label}</span>
-              <button
-                type="button"
-                className="terminal-tab-close"
-                aria-label={`Close ${t.panes[0]?.pick.label ?? 'the tab'}`}
-                onClick={e => { e.stopPropagation(); closeTab(t.id) }}
-              >×</button>
-            </div>
-          ))}
-        </div>
+        {/* One tab stays in the header; more than one, or a split, moves the
+            tabs to the list beside the panes, as ACTIVATE does. */}
+        {!showList && (
+          <div className="terminal-tabs" role="tablist" aria-label="Shells">
+            {tabs.map(t => (
+              <div
+                key={t.id}
+                className={`terminal-tab${t.id === active ? ' active' : ''}${t.panes.every(p => p.exited) ? ' ended' : ''}`}
+                role="tab"
+                aria-selected={t.id === active}
+                tabIndex={0}
+                title={t.panes[0]?.pick.detail}
+                onClick={() => setActive(t.id)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setActive(t.id)
+                  }
+                }}
+              >
+                <span className="terminal-tab-label">{tabLabel(t)}</span>
+                <button
+                  type="button"
+                  className="terminal-tab-close"
+                  aria-label={`Close ${tabLabel(t)}`}
+                  onClick={e => { e.stopPropagation(); closeTab(t.id) }}
+                >×</button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="terminal-panel-actions">
           <div className="terminal-btn-group">
-            <Tooltip content="New terminal">
+            <Tooltip content={localPick ? 'New shell on this computer' : 'A shell on this computer is not offered while you are signed in'}>
               <button
                 type="button"
                 className="terminal-head-btn terminal-new"
-                aria-label="New terminal"
+                aria-label="New shell on this computer"
                 data-testid="add-terminal"
-                disabled={!targets.length}
-                onClick={newShell}
+                disabled={!localPick}
+                onClick={newLocal}
               >
                 <AddIcon />
               </button>
@@ -411,14 +494,14 @@ export function TerminalPanel() {
               side="top"
               size="sm"
               popupClassName="terminal-menu-popup"
-              empty="No connected resources available"
+              empty="No clusters or ssh hosts"
               trigger={
                 <button
                   type="button"
                   className="terminal-head-btn terminal-new-chevron"
                   aria-label="Start SSH session"
                   data-testid="start-ssh"
-                  disabled={!targets.length}
+                  disabled={!remotePicks.length}
                 >
                   <ChevronDownIcon />
                 </button>
@@ -462,15 +545,15 @@ export function TerminalPanel() {
               {maximized ? <ShrinkIcon /> : <ExpandIcon />}
             </button>
           </Tooltip>
-          <Tooltip content="Close terminal (Ctrl+`)">
+          <Tooltip content="Hide terminal (Ctrl+`)">
             <button
               type="button"
               className="terminal-head-btn"
-              aria-label="Close terminal"
-              data-testid="close-terminal"
-              onClick={requestClose}
+              aria-label="Hide terminal"
+              data-testid="hide-terminal"
+              onClick={() => { setConfirmClose(false); setSettingsOpen(false); setPanelOpen(false) }}
             >
-              <CloseIcon />
+              <MinimizeIcon />
             </button>
           </Tooltip>
         </div>
@@ -488,46 +571,187 @@ export function TerminalPanel() {
           <button type="button" onClick={() => setError(null)}>Dismiss</button>
         </div>
       )}
+      {renaming && (
+        <form className="terminal-confirm" onSubmit={saveRename}>
+          <label htmlFor="terminal-rename">Name this terminal</label>
+          <input
+            id="terminal-rename"
+            className="terminal-rename"
+            value={renaming.value}
+            autoFocus
+            onChange={e => setRenaming(r => (r ? { ...r, value: e.target.value } : r))}
+            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setRenaming(null) } }}
+          />
+          <button type="submit">Rename</button>
+          <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
+        </form>
+      )}
+      {settingsOpen && (
+        <div className="terminal-settings" role="dialog" aria-label="Terminal settings">
+          <div className="terminal-settings-head">
+            <span>Terminal settings</span>
+            <button type="button" className="terminal-head-btn" aria-label="Close terminal settings" onClick={() => setSettingsOpen(false)}>
+              <CloseIcon />
+            </button>
+          </div>
+          <SettingRow label="Terminal theme" helpText="How your terminals look.">
+            <SegmentedControl
+              label="Terminal theme"
+              size="sm"
+              options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]}
+              value={settings.theme}
+              onValueChange={v => changeSettings({ theme: v })}
+            />
+          </SettingRow>
+          <SettingRow label="Terminal font size" helpText="Font size for terminal text (8–48px).">
+            <NumberInput
+              aria-label="Terminal font size"
+              min={MIN_FONT}
+              max={MAX_FONT}
+              step={1}
+              steppers
+              size="sm"
+              className="terminal-font-size"
+              value={settings.fontSize}
+              onValueChange={v => { if (v !== null) changeSettings({ fontSize: v }) }}
+            />
+          </SettingRow>
+        </div>
+      )}
       <div className="terminal-panel-body">
-        {tabs.map(t => (
-          <div key={t.id} className={`terminal-tabpanes${t.id === active ? ' active' : ''}`}>
-            {t.panes.map(p => (
-              <div
-                key={p.id}
-                className={`terminal-pane${p.id === t.activePane ? ' active' : ''}`}
-                role="tabpanel"
-                onMouseDown={() => setTabs(ts => ts.map(x => (x.id === t.id && x.activePane !== p.id ? { ...x, activePane: p.id } : x)))}
-              >
-                <Terminal
-                  connection={p.link}
-                  title={p.pick.label}
-                  connecting={p.state === 'connecting'}
-                  closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : undefined)}
-                  clearTick={clear?.pane === p.id ? clear.tick : 0}
-                  onReconnect={() => {
-                    p.link.close()
-                    const link = openTerminal(p.pick.target, 80, 24)
-                    setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
-                    watch(link, p.id)
-                  }}
-                  autoFocus={t.id === active && p.id === t.activePane}
-                />
-              </div>
-            ))}
-          </div>
-        ))}
-        {tabs.length === 0 && (
-          <div className="terminal-chooser">
-            {!loaded && <p className="terminal-note" role="status">Looking for shells…</p>}
-            {loaded && targets.length === 0 && (
-              <p className="terminal-note">
-                Nothing to open yet. Add a library on an ssh host or a cluster under Settings, Libraries
-                {signedIn ? ', or sign in to ACTIVATE under Settings, Accounts' : ''}.
-              </p>
-            )}
-            {pw && !pw.usable && pw.why && <p className="terminal-note">{pw.why}</p>}
-            {pw?.error && <p className="terminal-note">{pw.error}</p>}
-          </div>
+        <div className="terminal-panel-main">
+          {tabs.map(t => (
+            <div key={t.id} className={`terminal-tabpanes${t.id === active ? ' active' : ''}`}>
+              {t.panes.map(p => (
+                <div
+                  key={p.id}
+                  className={`terminal-pane${p.id === t.activePane ? ' active' : ''}`}
+                  role="tabpanel"
+                  onMouseDown={() => setTabs(ts => ts.map(x => (x.id === t.id && x.activePane !== p.id ? { ...x, activePane: p.id } : x)))}
+                >
+                  <Terminal
+                    connection={p.link}
+                    title={p.pick.label}
+                    connecting={p.state === 'connecting'}
+                    closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : undefined)}
+                    clearTick={clear?.pane === p.id ? clear.tick : 0}
+                    fontSize={settings.fontSize}
+                    termTheme={settings.theme}
+                    onTitle={title => setTabs(ts => ts.map(x => ({
+                      ...x,
+                      panes: x.panes.map(y => (y.id === p.id && y.title !== title ? { ...y, title } : y)),
+                    })))}
+                    onReconnect={() => {
+                      p.link.close()
+                      output.current.delete(p.id)
+                      const link = openTerminal(p.pick.target, 80, 24)
+                      setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
+                      watch(link, p.id)
+                    }}
+                    autoFocus={t.id === active && p.id === t.activePane}
+                  />
+                </div>
+              ))}
+            </div>
+          ))}
+          {tabs.length === 0 && (
+            <div className="terminal-chooser">
+              {!loaded && <p className="terminal-note" role="status">Looking for shells…</p>}
+              {loaded && targets.length === 0 && (
+                <p className="terminal-note">
+                  Nothing to open yet. Add a library on an ssh host or a cluster under Settings, Libraries
+                  {signedIn ? ', or sign in to ACTIVATE under Settings, Accounts' : ''}.
+                </p>
+              )}
+              {pw && !pw.usable && pw.why && <p className="terminal-note">{pw.why}</p>}
+              {pw?.error && <p className="terminal-note">{pw.error}</p>}
+            </div>
+          )}
+        </div>
+        {showList && (
+          <aside className="terminal-tablist" role="tablist" aria-label="Shells">
+            {tabs.map(t => {
+              const split = t.panes.length > 1
+              const label = tabLabel(t)
+              const ended = t.panes.every(p => p.exited)
+              return (
+                <div key={t.id} className="terminal-tabgroup">
+                  <div
+                    className={`terminal-list-row terminal-list-tab${t.id === active ? ' active' : ''}${ended ? ' ended' : ''}`}
+                    role="tab"
+                    aria-selected={t.id === active}
+                    tabIndex={0}
+                    title={t.panes[0]?.pick.detail}
+                    onClick={() => setActive(t.id)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setActive(t.id)
+                      }
+                    }}
+                  >
+                    <span className="terminal-list-label">{label}</span>
+                    <span className="terminal-list-actions">
+                      <button
+                        type="button"
+                        className="terminal-list-btn"
+                        aria-label={`Split ${label}`}
+                        onClick={e => { e.stopPropagation(); if (t.panes[0]) void openPick(t.panes[0].pick, t.id) }}
+                      >
+                        <SplitIcon />
+                      </button>
+                      <button
+                        type="button"
+                        className="terminal-list-btn"
+                        aria-label={`Close ${label}`}
+                        onClick={e => { e.stopPropagation(); closeTab(t.id) }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </span>
+                  </div>
+                  {split && t.panes.map((p, i) => (
+                    <div
+                      key={p.id}
+                      className={`terminal-list-row terminal-list-pane${t.id === active && t.activePane === p.id ? ' active' : ''}${p.exited ? ' ended' : ''}`}
+                      role="tab"
+                      aria-selected={t.id === active && t.activePane === p.id}
+                      tabIndex={0}
+                      title={p.pick.detail}
+                      onClick={() => setTabs(ts => ts.map(x => (x.id === t.id ? { ...x, activePane: p.id } : x)))}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setTabs(ts => ts.map(x => (x.id === t.id ? { ...x, activePane: p.id } : x)))
+                        }
+                      }}
+                    >
+                      <span className="terminal-list-connector" aria-hidden>{i === 0 ? '┌' : i === t.panes.length - 1 ? '└' : '├'}</span>
+                      <span className="terminal-list-label">{paneLabel(p)}</span>
+                      <span className="terminal-list-actions">
+                        <button
+                          type="button"
+                          className="terminal-list-btn"
+                          aria-label={`Split ${paneLabel(p)}`}
+                          onClick={e => { e.stopPropagation(); void openPick(p.pick, t.id) }}
+                        >
+                          <SplitIcon />
+                        </button>
+                        <button
+                          type="button"
+                          className="terminal-list-btn"
+                          aria-label={`Close ${paneLabel(p)}`}
+                          onClick={e => { e.stopPropagation(); closePane(t.id, p.id) }}
+                        >
+                          <CloseIcon />
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </aside>
         )}
       </div>
     </section>
@@ -547,11 +771,36 @@ function pickIcon(p: TerminalPick, dark: boolean) {
   return p.target.kind === 'local' ? <TerminalIcon /> : <NodeIcon />
 }
 
+/** A tab's name: the one the person gave it, else its first shell's title,
+ *  else where that shell runs. */
+function tabLabel(tab: Tab): string {
+  if (tab.name) return tab.name
+  const first = tab.panes[0]
+  return first?.title || first?.pick.label || 'Terminal'
+}
+
+function paneLabel(p: Pane): string {
+  return p.title || p.pick.label
+}
+
 function readHeight(): number {
   try {
     const n = Number(localStorage.getItem(HEIGHT_KEY))
     return Number.isFinite(n) && n >= MIN_HEIGHT ? n : DEFAULT_HEIGHT
   } catch {
     return DEFAULT_HEIGHT
+  }
+}
+
+function readSettings(): TermSettings {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '') as Partial<TermSettings> | null
+    const n = Number(raw?.fontSize)
+    return {
+      theme: raw?.theme === 'light' ? 'light' : 'dark',
+      fontSize: Number.isFinite(n) ? Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(n))) : DEFAULT_FONT,
+    }
+  } catch {
+    return { theme: 'dark', fontSize: DEFAULT_FONT }
   }
 }

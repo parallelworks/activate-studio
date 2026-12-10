@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UserLibrary } from '../src/api'
-import { targetKey, terminalTargets } from '../src/terminal/targets'
+import { targetKey, terminalTargets, TUNNEL_MESSAGE, tunnelFailure } from '../src/terminal/targets'
 
 function library(over: Partial<UserLibrary>): UserLibrary {
   return {
@@ -69,5 +69,27 @@ describe('the shells the terminal offers', () => {
   it('skips a library that is not on a site a shell can open', () => {
     const picks = terminalTargets([library({ transport: undefined, destination: null, reached: null })], [], true)
     expect(picks).toEqual([])
+  })
+})
+
+describe('a cluster shell whose tunnel is down', () => {
+  // What `pw ssh` prints when the cluster is listed but its tunnel is not up.
+  const down = '\r\n[ERROR] Cluster tunnel not connected. The cluster may still be starting up.\r\n'
+
+  it('is named for what happened instead of only exited (1)', () => {
+    expect(tunnelFailure(down)).toBe(TUNNEL_MESSAGE)
+  })
+
+  it('is still found when the answer arrives in pieces', () => {
+    let seen = ''
+    for (const chunk of ['[ERROR] Cluster', ' tunnel not connected.', ' The cluster may still be starting up.']) {
+      seen += chunk
+      expect(tunnelFailure(seen)).toBe(seen.toLowerCase().includes('cluster tunnel not connected') ? TUNNEL_MESSAGE : null)
+    }
+  })
+
+  it('leaves ordinary output alone', () => {
+    expect(tunnelFailure('$ hostname\r\nnode-0042\r\n')).toBeNull()
+    expect(tunnelFailure('')).toBeNull()
   })
 })

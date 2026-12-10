@@ -72,6 +72,18 @@ function targetOf(l: UserLibrary): RemoteTarget | null {
   return null
 }
 
+// The cluster CLI's answer when a cluster is listed but its tunnel is down.
+// ACTIVATE's own libraries reach a cluster over the same `pw ssh`; when that
+// path fails, the pane says what happened instead of only "exited (1)".
+const TUNNEL_FAILURE = /Cluster tunnel not connected/i
+export const TUNNEL_MESSAGE = 'ACTIVATE could not reach the cluster: its tunnel is not connected. If the cluster is still starting, wait for it, then Reconnect.'
+
+/** The message a cluster pane shows for what its shell has printed so far,
+ *  or null when the output says nothing about the tunnel. */
+export function tunnelFailure(output: string): string | null {
+  return TUNNEL_FAILURE.test(output) ? TUNNEL_MESSAGE : null
+}
+
 export function targetKey(t: TerminalTarget): string {
   switch (t.kind) {
     case 'local': return 'local'

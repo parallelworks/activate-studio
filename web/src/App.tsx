@@ -658,16 +658,16 @@ export default function App() {
             <img className="brand-icon" src={brandIcon ?? studioMark(cfg.accent)} alt="" />
             {(cfg.loaded || cfg.brandRemembered) && <span className="brand-text"><b>{cfg.appName}</b></span>}
           </div>
-          {/* ACTIVATE puts the terminal beside the app mark at the top of
-              the sidebar; the Studio's Ctrl+` does the same. */}
-          <IconButton
-            className="nav-terminal"
-            label="Terminal (Ctrl+`)"
-            pressed={termOpen}
-            onClick={toggleTerminal}
-            icon={<TerminalIcon />}
-          />
+          {/* ACTIVATE keeps the terminal beside the collapse toggle, in the
+              head row with the window's controls; Ctrl+` does the same. */}
           <div className="sidenav-head-tools">
+            <IconButton
+              className="nav-terminal"
+              label="Terminal (Ctrl+`)"
+              pressed={termOpen}
+              onClick={toggleTerminal}
+              icon={<TerminalIcon />}
+            />
             <IconButton
               className="nav-collapse"
               label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}

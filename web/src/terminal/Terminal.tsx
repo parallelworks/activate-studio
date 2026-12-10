@@ -21,13 +21,15 @@ import type { TerminalProps } from './connection'
  * the package's colors following light and dark, and the connecting, closed
  * and reconnect states. It knows nothing of websockets or ssh.
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, clearTick, className, autoFocus }: TerminalProps & { autoFocus?: boolean }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: 'dark' | 'light'; onTitle?: (title: string) => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const [shellTitle, setShellTitle] = useState<string>('')
   const [exited, setExited] = useState<number | null | undefined>(undefined)
   const theme = useEffectiveTheme()
+  const onTitleRef = useRef(onTitle)
+  onTitleRef.current = onTitle
 
   useEffect(() => {
     const host = hostRef.current
@@ -38,9 +40,9 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       cursorWidth: 2,
       allowProposedApi: true,
       fontFamily: '"Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace',
-      fontSize: 13,
+      fontSize,
       smoothScrollDuration: 0,
-      theme: readTheme(host),
+      theme: readTheme(host, termTheme),
     })
     termRef.current = term
     const fit = new FitAddon()
@@ -51,16 +53,20 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     term.loadAddon(new WebLinksAddon())
     term.loadAddon(new ClipboardAddon())
     let webgl: WebglAddon | null = null
-    try {
-      webgl = new WebglAddon()
-      term.loadAddon(webgl)
-      webgl.onContextLoss(() => {
-        webgl?.dispose()
+    // The addon throws from inside term.open when the context is missing,
+    // which no try here can catch; ask first, and let xterm's own renderer
+    // draw where WebGL2 is not there.
+    if (hasWebGL2()) {
+      try {
+        webgl = new WebglAddon()
+        term.loadAddon(webgl)
+        webgl.onContextLoss(() => {
+          webgl?.dispose()
+          webgl = null
+        })
+      } catch {
         webgl = null
-      })
-    } catch {
-      // WebGL2 is not there: xterm's own renderer draws it.
-      webgl = null
+      }
     }
     term.open(host)
     fit.fit()
@@ -94,7 +100,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     const offInput = term.onData(data => connection.write(data))
     const offExit = connection.onExit(code => setExited(code ?? null))
     const offResize = term.onResize(({ cols, rows }) => connection.resize(cols, rows))
-    const offTitle = term.onTitleChange(t => setShellTitle(t))
+    const offTitle = term.onTitleChange(t => { setShellTitle(t); onTitleRef.current?.(t) })
     connection.resize(term.cols, term.rows)
 
     let frame = 0
@@ -128,10 +134,22 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     }
   }, [connection, namedKeys])
 
-  // The tokens behind the view change with the page's theme.
+  // The tokens behind the view change with the page's theme, and the
+  // terminal's own theme with the panel's settings.
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = readTheme(hostRef.current)
-  }, [theme])
+    if (termRef.current) termRef.current.options.theme = readTheme(hostRef.current, termTheme)
+  }, [theme, termTheme])
+
+  // The settings' font size reflows the same view, keeping its scrollback.
+  useEffect(() => {
+    const term = termRef.current
+    if (!term) return
+    term.options.fontSize = fontSize
+    const frame = requestAnimationFrame(() => {
+      try { fitRef.current?.fit() } catch { /* not measurable yet */ }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [fontSize])
 
   // The panel shows one shell at a time; the one it shows takes the keyboard
   // without a click, as a terminal pulled up should.
@@ -151,7 +169,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
 
   const heading = shellTitle || title || 'Terminal'
   return (
-    <div className={`terminal-view ${className ?? ''}`}>
+    <div className={`terminal-view${termTheme === 'light' ? ' theme-light' : ''} ${className ?? ''}`}>
       <div className="terminal-bar">
         <span className="terminal-title" title={heading}>{heading}</span>
       </div>
@@ -171,9 +189,21 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   )
 }
 
+/** Whether this browser can give xterm a WebGL2 context. */
+function hasWebGL2(): boolean {
+  if (typeof WebGL2RenderingContext === 'undefined') return false
+  try {
+    return !!document.createElement('canvas').getContext('webgl2')
+  } catch {
+    return false
+  }
+}
+
 /** xterm's colors from the terminal's own surface: the dark tokens the panel
- *  sets, falling back to the page's contract tokens. */
-function readTheme(host?: HTMLElement | null): ITheme {
+ *  sets, falling back to the page's contract tokens. The light theme is its
+ *  own palette on a paper-white surface. */
+function readTheme(host?: HTMLElement | null, termTheme: 'dark' | 'light' = 'dark'): ITheme {
+  if (termTheme === 'light') return LIGHT_THEME
   const css = getComputedStyle(host ?? document.documentElement)
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
   const bg = v('--theme-panel-bg', '#1e1e1e')
@@ -200,4 +230,30 @@ function readTheme(host?: HTMLElement | null): ITheme {
     brightCyan: '#8fbcbb',
     brightWhite: '#eceff4',
   }
+}
+
+/** A light terminal on the same surface as the page, for the settings' Light
+ *  choice: dark text, the accent for the cursor. */
+const LIGHT_THEME: ITheme = {
+  background: '#fbfbfa',
+  foreground: '#24262b',
+  cursor: '#2b5fa8',
+  cursorAccent: '#fbfbfa',
+  selectionBackground: 'rgba(43, 95, 168, 0.22)',
+  black: '#24262b',
+  red: '#a3353c',
+  green: '#2f7a3e',
+  yellow: '#7a5a00',
+  blue: '#2b5fa8',
+  magenta: '#7d3d7d',
+  cyan: '#1f6f74',
+  white: '#6b6e74',
+  brightBlack: '#5b5f66',
+  brightRed: '#c04a52',
+  brightGreen: '#3f9a52',
+  brightYellow: '#946f00',
+  brightBlue: '#3d78c8',
+  brightMagenta: '#9a559a',
+  brightCyan: '#2f8a90',
+  brightWhite: '#3c3f45',
 }
