@@ -372,6 +372,56 @@ func TestExportFromARemoteLibrary(t *testing.T) {
 	}
 }
 
+// A file beside an export's name that is not one of its threads (a `.bak`,
+// say) neither takes the name nor goes with an overwrite: the host matches
+// the numbered files the local export does, never another suffix.
+func TestRemoteExportIgnoresAFileThatIsNoThread(t *testing.T) {
+	fake := t.TempDir()
+	fakeQuery := `#!/bin/sh
+out=
+prev=
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out=$a
+  prev=$a
+done
+printf 'a\t1\n' > "$out.2"
+printf 'b\t2\n' > "$out.10"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := remoteOnlyEngine(t, fake)
+	body := func(overwrite string) []byte {
+		return []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"kept.tsv","format":"tsv"` + overwrite + `}`)
+	}
+	// The folder the host exports into, from an export of its own.
+	first, err := e.Export(context.Background(), body(""), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostDir := filepath.Dir(first.Path)
+	if err := os.Remove(first.Path); err != nil {
+		t.Fatal(err)
+	}
+	bak := filepath.Join(hostDir, "kept.tsv.bak")
+	if err := os.WriteFile(bak, []byte("another file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Export(context.Background(), body(""), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true}); err != nil {
+		t.Fatalf("a file named beside it took the name: %v", err)
+	}
+	if _, err := e.Export(context.Background(), body(`,"overwrite":true`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(bak); err != nil || string(b) != "another file\n" {
+		t.Fatalf("the file beside it: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(hostDir, "kept.tsv")); err != nil || string(b) != "a\t1\nb\t2\n" {
+		t.Fatalf("the export: %q %v", b, err)
+	}
+}
+
 // A host whose gufi_query prints rows and then dies mid-line keeps the rows,
 // as a local export keeps what gufi_query wrote: its exit is the warning, not
 // a 507 about a local volume that is not full.
