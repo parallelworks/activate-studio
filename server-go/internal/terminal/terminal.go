@@ -207,7 +207,7 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 		if home, err := os.UserHomeDir(); err == nil {
 			cmd.Dir = home
 		}
-		return cmd, nil
+		return withTerm(cmd), nil
 	}
 	if !remote.IsSSH(t.site) && key == "" {
 		return nil, platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
@@ -216,7 +216,33 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, platform.KbError(400, err.Error())
 	}
-	return cmd, nil
+	return withTerm(cmd), nil
+}
+
+// termValue is the terminal the page draws with: xterm.js, which speaks
+// xterm-256color.
+const termValue = "xterm-256color"
+
+// withTerm tells the shell what terminal draws it, replacing any TERM it
+// would inherit. The app starts from the desktop, which has none, and zsh's
+// line editor then stops moving the cursor: Backspace writes a bare space
+// and a shorter history line is appended after the longer one. ssh and pw
+// ssh forward TERM from their own environment, so the remote login gets it
+// too.
+func withTerm(cmd *exec.Cmd) *exec.Cmd {
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k == "TERM" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	cmd.Env = append(out, "TERM="+termValue)
+	return cmd
 }
 
 // socket is GET /api/terminal/socket: a WebSocket whose binary frames are

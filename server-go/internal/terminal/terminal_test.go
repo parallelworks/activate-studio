@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,8 @@ func mustQuery(raw string) map[string][]string {
 // connecting anywhere.
 func TestCommandBuildsLoginShell(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
+	// The app starts from the desktop, where no TERM names a terminal.
+	t.Setenv("TERM", "dumb")
 	pool := remote.New(remote.Options{
 		Getenv:      os.Getenv,
 		PwCLI:       func() string { return "/bin/echo" },
@@ -107,6 +110,33 @@ func TestCommandBuildsLoginShell(t *testing.T) {
 	if pw.Args[len(pw.Args)-1] != "cluster-a" || !contains(pw.Args, "ssh") {
 		t.Fatalf("pw ssh argv: got %q", pw.Args)
 	}
+
+	// The page draws with xterm.js whatever the server inherited, and a
+	// shell that is not told so cannot move the cursor: zsh's line editor
+	// writes a bare space for Backspace and appends a shorter history
+	// line after the longer one instead of overwriting it.
+	for _, c := range []struct {
+		name string
+		cmd  *exec.Cmd
+	}{{"local", local}, {"ssh", ssh}, {"pw", pw}} {
+		if got := envValue(c.cmd, "TERM"); got != "xterm-256color" {
+			t.Errorf("%s shell: TERM is %q, want %q", c.name, got, "xterm-256color")
+		}
+	}
+}
+
+// envValue is what cmd runs with, or what it inherits when it names none.
+func envValue(cmd *exec.Cmd, name string) string {
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k == name {
+			return v
+		}
+	}
+	return ""
 }
 
 func contains(words []string, want string) bool {
@@ -160,6 +190,7 @@ func TestLocalShellOverWebSocket(t *testing.T) {
 		t.Skip("no /bin/sh")
 	}
 	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("TERM", "dumb")
 	s := &Routes{
 		a:          &app.App{Log: slog.Default()},
 		viewer:     func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
@@ -186,6 +217,12 @@ func TestLocalShellOverWebSocket(t *testing.T) {
 	if _, err := ws.Write(append([]byte{frameInput}, line...)); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	// The shell is told what terminal draws it, whatever this process has.
+	// The command's own echo holds no "TERM=", so only the answer matches.
+	term := []byte("printf '%s=%s\\n' TERM \"$TERM\"\n")
+	if _, err := ws.Write(append([]byte{frameInput}, term...)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
 	// A resize the shell ignores but the PTY must accept.
 	if _, err := ws.Write(append([]byte{frameResize}, []byte(`{"cols":120,"rows":40}`)...)); err != nil {
 		t.Fatalf("resize: %v", err)
@@ -203,7 +240,15 @@ func TestLocalShellOverWebSocket(t *testing.T) {
 		switch b[0] {
 		case frameOutput:
 			out.Write(b[1:])
-			if strings.Contains(out.String(), "STUDIO_terminal_OK") {
+			seen := out.String()
+			if i := strings.Index(seen, "TERM="); i >= 0 {
+				rest := seen[i+len("TERM="):]
+				if j := strings.IndexAny(rest, "\r\n"); j >= 0 && rest[:j] != "xterm-256color" {
+					t.Fatalf("the shell's TERM is %q, want %q", rest[:j], "xterm-256color")
+				}
+			}
+			// Both answers, whichever the shell runs first.
+			if strings.Contains(seen, "TERM=xterm-256color") && strings.Contains(seen, "STUDIO_terminal_OK") {
 				return
 			}
 		case frameExit:
