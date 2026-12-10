@@ -523,8 +523,8 @@ func (ix *Indexer) register(mux route.Mux) {
 			{"location", ordered{
 				{"current", ix.P.IndexDir}, {"default", ix.P.IndexBase}, {"folder", ix.P.KBRoot},
 				{"canChange", !ix.authEnabled() && launcher}, {"saved", saved},
-				// Under home on a cloud cluster, which destroying it deletes.
-				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase)},
+				// Under home on a cloud cluster, which can lose it.
+				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase, ix.P.KBRoot)},
 			}.Map()},
 		}.Map())
 	}))
