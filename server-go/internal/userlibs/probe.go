@@ -64,6 +64,10 @@ type probe struct {
 	// The check before a build.
 	IndexDir *string
 	Create   []string
+	// Sudo are the folders in Create made with sudo (makefolder.go), and
+	// Choices those offered in place of one typed.
+	Sudo     []string
+	Choices  []choice
 	Model    *string
 	Platform *string
 	// What search by meaning needs there: about how many megabytes the
@@ -88,9 +92,19 @@ func undef[T any](p *T) any {
 }
 
 // testJSON is what the connection test routes answer.
+// What search covers counts GUFI's external databases too: text there
+// is full text, and vectors there are searched by meaning.
 func (p *probe) testJSON() *jsonv.Object {
-	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"directories", undef(p.Directories), "files", undef(p.Files), "shell", undef(p.Shell), "vectors", undef(p.Vectors))
+	vectors := p.Vectors
+	if p.ExtFound != nil && p.ExtFound.Vectors {
+		vectors = ptr(true)
+	}
+	o := jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
+		"directories", undef(p.Directories), "files", undef(p.Files), "shell", undef(p.Shell), "vectors", undef(vectors))
+	if p.FullText != nil {
+		o.Set("fullText", *p.FullText)
+	}
+	return o
 }
 
 // buildJSON is publicBuildProbe.
@@ -100,7 +114,7 @@ func (p *probe) buildJSON() *jsonv.Object {
 		create = append(create, c)
 	}
 	return jsonv.NewObject("ok", p.OK, "steps", stepsJSON(p.Steps), "gufiBin", undef(p.GufiBin), "gufiVersion", undef(p.GufiVersion),
-		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create)
+		"sourceRoot", undef(p.SourceRoot), "indexDir", undef(p.IndexDir), "create", create, "sudo", strsJSON(p.Sudo), "choices", choicesJSON(p.Choices))
 }
 
 func (p *probe) firstFailed() *step {
@@ -151,6 +165,23 @@ func (m *Module) runner(ctx context.Context, h probeHost) runFn {
 // onlyGufiQuery is what the ssh step says on a host whose login runs only
 // gufi_query.
 const onlyGufiQuery = "This host runs only gufi_query: connect existing indexes read only; building an index there is not available."
+
+// queryOnlyHere is what a request that needs a shell says on a host whose
+// login runs only gufi_query.
+func queryOnlyHere(dest string) string {
+	return fmt.Sprintf("%s runs only gufi_query for your login, so the Studio connects existing GUFI indexes there, read only.", dest)
+}
+
+// noTildeThere is why ~ cannot be used on a host whose login runs only
+// gufi_query: no shell resolves it.
+func noTildeThere(dest string) string {
+	return fmt.Sprintf("%s runs only gufi_query, so ~ cannot be read there. Type the absolute path of the index.", dest)
+}
+
+// notAnIndexThere is a folder there that is not the top of a GUFI index.
+func notAnIndexThere(folder, dest string) string {
+	return fmt.Sprintf("%s is not the top of a GUFI index. %s runs only gufi_query, so it can only connect an existing GUFI index: give the top folder of the index tree, the one that holds db.db.", folder, dest)
+}
 
 var tildeRe = regexp.MustCompile(`^~(/|$)`)
 
@@ -207,8 +238,11 @@ func lastOrExit(stderr string, code int) string {
 // connectStep is the first step of a build check: the session reaches the
 // host. Nil when it failed, or when the login runs only gufi_query.
 func (m *Module) connectStep(h probeHost, run runFn, steps *[]step) *connected {
-	// A test finds out afresh whether the login runs a shell.
-	m.Pool.SetDirect(h.Site, h.Key, false)
+	// A login found to run only gufi_query is not asked for a shell again.
+	if m.Pool.IsDirect(h.Site, h.Key) {
+		*steps = append(*steps, step{Name: "ssh", Detail: onlyGufiQuery})
+		return nil
+	}
 	r := run([]string{"sh", "-c", hello}, 45*time.Second)
 	if r.Code != 0 {
 		detail := onlyGufiQuery
@@ -675,7 +709,7 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 		p.GufiVersion = &version
 	}
 	if hasTilde(spec.IndexRoot) {
-		add(step{Name: "index", Detail: fmt.Sprintf("The login on %s runs no shell, so ~ cannot be resolved there: give the index directory as an absolute path.", dest)})
+		add(step{Name: "index", Detail: noTildeThere(dest)})
 		return done()
 	}
 	indexRoot := spec.IndexRoot
@@ -690,12 +724,12 @@ func (m *Module) probeQueryOnly(ctx context.Context, h probeHost, spec indexSpec
 	default:
 		var detail string
 		switch {
-		case notDirRe.MatchString(n.Error):
-			detail = fmt.Sprintf("%s is not a directory on %s.", indexRoot, dest)
 		case deniedRe.MatchString(n.Error):
 			detail = fmt.Sprintf("The login on %s cannot read %s.", dest, indexRoot)
-		case noDatabaseRe.MatchString(n.Error):
-			detail = fmt.Sprintf("%s has no db.db the login can read, so it is not the top of a GUFI index. Give the directory gufi_dir2index created, the one holding db.db.", indexRoot)
+		case notDirRe.MatchString(n.Error), noDatabaseRe.MatchString(n.Error), n.Error == "exit 0":
+			// gufi_query reads nothing, and says nothing, in a folder
+			// without a db.db.
+			detail = notAnIndexThere(indexRoot, dest)
 		default:
 			detail = fmt.Sprintf("gufi_query could not read the index in %s: %s.", indexRoot, n.Error)
 		}
@@ -727,10 +761,15 @@ func (m *Module) probeIndexNow(ctx context.Context, h probeHost, spec indexSpec)
 
 	// The session first, which needs a shell there. A login that refuses it
 	// is marked to run only gufi_query, not failed: the test goes on with
-	// gufi_query --version as its own call.
-	m.Pool.SetDirect(h.Site, h.Key, false)
-	hi := run([]string{"sh", "-c", hello}, 45*time.Second)
-	if hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key) {
+	// gufi_query --version as its own call. A login marked so already (the
+	// mark is kept, Pool.SetDirect) is sent nothing but gufi_query.
+	var hi remote.Result
+	direct := m.Pool.IsDirect(h.Site, h.Key)
+	if !direct {
+		hi = run([]string{"sh", "-c", hello}, 45*time.Second)
+		direct = hi.Code != 0 && m.Pool.IsDirect(h.Site, h.Key)
+	}
+	if direct {
 		given := ""
 		if spec.GufiBin != nil && strings.HasPrefix(*spec.GufiBin, "/") {
 			given = *spec.GufiBin
@@ -849,6 +888,9 @@ func sshAdvice(message, dest string, port int) string {
 		return fmt.Sprintf("%s did not answer. Check the address, and that this machine can reach it (a VPN, for example).", dest)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", dest)
+	case strings.Contains(said, "runs only gufi_query"):
+		// The session worked; the login allows nothing else.
+		return queryOnlyHere(dest)
 	}
 	return "The ssh connection failed: " + said
 }
@@ -876,6 +918,8 @@ func pwAdvice(message, cluster string) string {
 		return fmt.Sprintf("%s did not answer. Check that it is running.", cluster)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", cluster)
+	case strings.Contains(said, "runs only gufi_query"):
+		return queryOnlyHere(cluster)
 	}
 	return fmt.Sprintf("pw ssh to %s failed: %s", cluster, said)
 }

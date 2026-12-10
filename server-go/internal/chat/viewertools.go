@@ -14,7 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
-	"github.com/parallelworks/activate-studio/server-go/internal/pwhome"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -81,6 +81,9 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 	}
 	if err != nil {
 		return nil, &toolError{err.Error()}
+	}
+	if stored == "files" {
+		mainlib.Changed(m.A.Log, r, "label", keys...)
 	}
 	lines := make([]string, len(keys))
 	for i, k := range keys {
@@ -251,10 +254,11 @@ func (m *Module) pwToolCLI(ctx context.Context, args []string, timeout time.Dura
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.Plat.CLI(), args...)
-	cmd.Env = os.Environ()
+	var set map[string]string
 	if userKey != "" {
-		cmd.Env = append(append(cmd.Env, "PW_API_KEY="+userKey), pwhome.Env(userKey)...)
+		set = map[string]string{"PW_API_KEY": userKey}
 	}
+	cmd.Env = m.Plat.EnvironAsDeployment(set)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &limitBuf{&stdout, customMaxBuffer}, &limitBuf{&stderr, customMaxBuffer}
 	err := cmd.Run()

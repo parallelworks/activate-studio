@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness/ursa"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
@@ -62,7 +63,7 @@ const SettingsAdminOnly = "On a Studio with sign-in, only its administrators cha
 // administrators change them: the deployment's owner and STUDIO_ADMINS,
 // as for the main library.
 func (c *Core) SettingsLocked(r *http.Request) string {
-	if ok, _ := mainlib.Request(c.a, r); ok {
+	if ok, _ := mainlib.AdminRequest(c.a, r); ok {
 		return ""
 	}
 	return SettingsAdminOnly
@@ -308,16 +309,30 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("agentExecution", s)
 	}
-	// voiceEnabled is no longer taken: voice is VOICE_ENABLED's alone.
 	if v, ok := in("extdbPreview"); ok {
 		set("extdbPreview", jsval.Truthy(v))
 	}
-	if _, ok := in("voiceUrl"); ok {
-		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceUrl")), "")
-		if u != "" && !httpRe.MatchString(u) {
-			return bad("voice URL must be http(s)")
+	if v, ok := in("ursaPreview"); ok {
+		set("ursaPreview", jsval.Truthy(v))
+	}
+	if _, ok := in("ursaDashboard"); ok {
+		u := jsval.Trim(str("ursaDashboard"))
+		// The Studio runs the command as itself, so it runs URSA's and no
+		// other.
+		if u != "" && !httpRe.MatchString(u) && !ursa.IsCommand(u) {
+			return bad("the URSA setting is the path of an ursa-dashboard command, or an http(s) address")
 		}
-		set("voiceUrl", orNil(u))
+		set("ursaDashboard", orNil(u))
+	}
+	if v, ok := in("voicePreview"); ok {
+		set("voicePreview", jsval.Truthy(v))
+	}
+	if _, ok := in("voiceService"); ok {
+		u := trailSlash.ReplaceAllString(jsval.Trim(str("voiceService")), "")
+		if u != "" && !httpRe.MatchString(u) {
+			return bad("the voice service address must be http(s)")
+		}
+		set("voiceService", orNil(u))
 	}
 	if v, ok := in("maxToolRounds"); ok {
 		n := jsval.Number(v)
@@ -489,6 +504,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 			return bad("mainLibraryAdders must be everyone or admins")
 		}
 		set("mainLibraryAdders", v)
+	}
+	if _, ok := in("mainLibraryEditors"); ok {
+		v := jsval.Trim(str("mainLibraryEditors"))
+		if !slices.Contains(settings.MainLibraryEditorModes, v) {
+			return bad("mainLibraryEditors must be everyone or admins")
+		}
+		set("mainLibraryEditors", v)
 	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))

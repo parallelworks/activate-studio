@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -183,6 +184,12 @@ type IndexEntry struct {
 // db.db, as a path relative to root ("" for root itself, with slashes),
 // and the files its db.db lists.
 func WalkIndex(root string, fn func(dir string, files []IndexEntry) error) error {
+	return walkIndex(root, func(dir string, files []IndexEntry, _ map[uint64]string) error { return fn(dir, files) })
+}
+
+// walkIndex is WalkIndex that also gives each folder's files whose inode
+// is too large for a record's key (Unkeyed), by inode.
+func walkIndex(root string, fn func(dir string, files []IndexEntry, unkeyed map[uint64]string) error) error {
 	return filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
@@ -191,7 +198,7 @@ func WalkIndex(root string, fn func(dir string, files []IndexEntry) error) error
 		if _, err := os.Stat(dbFile); err != nil {
 			return nil
 		}
-		files, _, _, err := readEntries(dbFile)
+		files, unkeyed, _, _, err := readEntries(dbFile)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dbFile, err)
 		}
@@ -199,9 +206,24 @@ func WalkIndex(root string, fn func(dir string, files []IndexEntry) error) error
 		if rel == "." {
 			rel = ""
 		}
-		return fn(filepath.ToSlash(rel), files)
+		return fn(filepath.ToSlash(rel), files, unkeyed)
 	})
 }
+
+// ParseInode reads an inode as GUFI writes it (the unsigned number as
+// text) and as the Studio's words and gchunks keep it.
+func ParseInode(s string) (uint64, bool) {
+	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+	return n, err == nil
+}
+
+// Unkeyed says whether an inode is too large for the key of a record in
+// GUFI's common schema, whose inode is a signed 64-bit integer, and for
+// GUFI's queries, which join a record to its entry with CAST(inode AS
+// INT64): SQLite casts every number above 2^63-1 to 2^63-1. A Samba
+// share gives such inodes on macOS, whose smbfs shows the server's file
+// ids, and Samba sets their top bit.
+func Unkeyed(ino uint64) bool { return ino > math.MaxInt64 }
 
 // FillShards writes the permission shards of every folder of the index
 // at root from the spread tree: each file in a folder's db.db whose inode
@@ -370,9 +392,43 @@ func shardHolds(file string) (files int, vectors bool) {
 	return files, n > 0
 }
 
+// ShardFiles counts the files a folder's shards in GUFI's format hold.
+func ShardFiles(dir string) int { return len(ShardInodes(dir)) }
+
+// ShardInodes are the inodes of the files a folder's shards in GUFI's
+// format hold records of.
+func ShardInodes(dir string) []int64 {
+	pat := ShardPattern(Prefix)
+	entries, _ := os.ReadDir(dir)
+	seen := map[int64]bool{}
+	var out []int64
+	for _, e := range entries {
+		if !pat.MatchString(e.Name()) {
+			continue
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, e.Name())+"?mode=ro&_pragma=busy_timeout(30000)")
+		if err != nil {
+			continue
+		}
+		rows, err := db.Query("SELECT DISTINCT CAST(inode AS INT64) FROM ext_assets")
+		if err == nil {
+			for rows.Next() {
+				var n int64
+				if rows.Scan(&n) == nil && !seen[n] {
+					seen[n] = true
+					out = append(out, n)
+				}
+			}
+			rows.Close()
+		}
+		db.Close()
+	}
+	return out
+}
+
 // readDir is a folder's files from its db.db, and the folder's owner.
 func readDir(dbFile string) ([]indexFile, int64, int64, error) {
-	es, duid, dgid, err := readEntries(dbFile)
+	es, _, duid, dgid, err := readEntries(dbFile)
 	out := make([]indexFile, len(es))
 	for i, e := range es {
 		out[i] = indexFile{inode: e.Inode, mtime: e.Mtime, uid: e.UID, gid: e.GID, mode: e.Mode}
@@ -381,39 +437,51 @@ func readDir(dbFile string) ([]indexFile, int64, int64, error) {
 }
 
 // readEntries is a folder's files from its db.db, and the folder's owner.
-func readEntries(dbFile string) ([]IndexEntry, int64, int64, error) {
+// A file whose inode no record can key (Unkeyed) is not among them: it is
+// in unkeyed, its name by its inode.
+func readEntries(dbFile string) ([]IndexEntry, map[uint64]string, int64, int64, error) {
 	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(60000)")
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, nil, 0, 0, err
 	}
 	defer db.Close()
 	var duid, dgid int64
 	if err := db.QueryRow("SELECT uid, gid FROM summary WHERE isroot = 1 LIMIT 1").Scan(&duid, &dgid); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, 0, 0, err
+			return nil, nil, 0, 0, err
 		}
 	}
 	rows, err := db.Query("SELECT name, inode, mtime, size, uid, gid, mode FROM entries WHERE type = 'f'")
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, nil, 0, 0, err
 	}
 	defer rows.Close()
 	var out []IndexEntry
+	var unkeyed map[uint64]string
 	for rows.Next() {
 		var ino string
 		var f IndexEntry
 		var size sql.NullInt64
 		if err := rows.Scan(&f.Name, &ino, &f.Mtime, &size, &f.UID, &f.GID, &f.Mode); err != nil {
-			return nil, 0, 0, err
+			return nil, nil, 0, 0, err
 		}
 		f.Size = size.Int64
-		// GUFI keeps the inode as text.
-		if f.Inode, err = strconv.ParseInt(strings.TrimSpace(ino), 10, 64); err != nil {
+		// GUFI keeps the inode as text, unsigned.
+		n, ok := ParseInode(ino)
+		if !ok {
 			continue
 		}
+		if Unkeyed(n) {
+			if unkeyed == nil {
+				unkeyed = map[uint64]string{}
+			}
+			unkeyed[n] = f.Name
+			continue
+		}
+		f.Inode = int64(n)
 		out = append(out, f)
 	}
-	return out, duid, dgid, rows.Err()
+	return out, unkeyed, duid, dgid, rows.Err()
 }
 
 // pendingShard is a shard written to its temporary file, to be put in

@@ -7,6 +7,12 @@ import type { Owed } from './carried'
 /** A chat's pw code session as the Studio keeps it (conversations.PWCodeLink). */
 export interface ChatLink {
   session?: string
+  /** What the chat's view was told when pw code no longer had its session:
+   *  the chat shows its own thread until its next message starts one. */
+  gone?: string
+  /** `gone` says that the chat goes on in the Studio's own pw code: its
+   *  session is not lost. */
+  moved?: boolean
   relay?: boolean
   machine?: string
   machineName?: string
@@ -31,7 +37,7 @@ export interface ChatLink {
 /** The engine stored for the chat, as its record has it ('' for nothing
  *  yet): what is shown until the Studio says what answers it. */
 function storedEngine(c: ChatRecord | null | undefined): Engine {
-  return c?.engine === 'pwcode' || c?.engine === 'studio' ? c.engine : ''
+  return typeof c?.engine === 'string' ? c.engine : ''
 }
 
 /** Whether the Studio assistant gave the chat's last reply: its pw code
@@ -69,7 +75,7 @@ const RETRY_MS = 1000
  * record is read again behind it; a chat never opened waits for that read
  * (`known` once it has come).
  */
-export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean; known: boolean } {
+export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean; known: boolean; gone: string; moved: boolean } {
   const fromCache = (id: string | null) => ({ id, link: linkOf(cachedChat(id)), engine: storedEngine(cachedChat(id)), behind: behindOf(cachedChat(id)), known: !id || !!cachedChat(id) })
   const [read, setRead] = useState(() => fromCache(conversationId))
   // On a switch, what is known of the new chat counts from the same render.
@@ -120,6 +126,6 @@ export function useChatLink(conversationId: string | null): { link: ChatLink | n
       window.removeEventListener('ade:chat-answered', onChange)
     }
   }, [conversationId])
-  const shown = !!link?.session && chosen !== 'studio' && !cur.behind
-  return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known }
+  const shown = !!link?.session && !link.gone && (!chosen || chosen === 'pwcode') && !cur.behind
+  return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known, gone: link?.gone ?? '', moved: !!link?.moved }
 }

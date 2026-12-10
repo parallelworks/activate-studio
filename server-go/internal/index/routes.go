@@ -19,8 +19,10 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
 
@@ -308,6 +310,17 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			return h(w, r, body)
 		})
 	}
+	// managed is writable for what only the Studio's administrators do to
+	// the main library's index: build it again, delete it, and its
+	// snapshots. Everyone who may change its files still indexes them.
+	managed := func(h func(w http.ResponseWriter, r *http.Request, body map[string]any) error) http.HandlerFunc {
+		return writable(func(w http.ResponseWriter, r *http.Request, body map[string]any) error {
+			if err := ix.requireAdmin(r); err != nil {
+				return err
+			}
+			return h(w, r, body)
+		})
+	}
 	notFound := func(w http.ResponseWriter) error {
 		apierr.JSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
@@ -444,7 +457,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, map[string]int{"stopped": ix.CancelAll()})
 	}))
 
-	mux.HandleFunc("POST /api/index/build", writable(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
+	mux.HandleFunc("POST /api/index/build", managed(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
 		j, err := ix.StartBuild()
 		if err != nil {
 			return err
@@ -452,7 +465,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, j)
 	}))
 
-	mux.HandleFunc("POST /api/reindex", writable(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
+	mux.HandleFunc("POST /api/reindex", managed(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
 		j, err := ix.StartBuild()
 		if err != nil {
 			return err
@@ -466,6 +479,9 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		}
 		body := readBody(r)
 		if err := ix.Hooks.RequireWritable(r, primaryOf(r, body)); err != nil {
+			return err
+		}
+		if err := ix.requireAdmin(r); err != nil {
 			return err
 		}
 		if r.URL.Query().Get("confirm") != "1" {
@@ -541,14 +557,16 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			{"location", ordered{
 				{"current", ix.P.IndexDir}, {"default", ix.P.IndexBase}, {"folder", ix.P.KBRoot},
 				{"canChange", !ix.authEnabled() && launcher}, {"saved", saved},
+				// Under home on a cloud cluster, which can lose it.
+				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase, ix.P.KBRoot)},
 			}.Map()},
 		}.Map())
 	}))
 
 	mux.HandleFunc("PUT /api/index/settings", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		// How the main library is indexed is its administrators' to set.
-		if kb.MainWriter != nil {
-			if ok, _ := kb.MainWriter(r); !ok {
+		if kb.MainAdmin != nil {
+			if ok, _ := kb.MainAdmin(r); !ok {
 				return apierr.New(403, "%s", mainlib.Settings)
 			}
 		}
@@ -568,6 +586,70 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			ix.Hooks.RequestAllLibrarySyncs()
 		}
 		return writeOK(w, ordered{{"settings", s}, {"threads", ix.Settings.Threads("kb")}, {"readers", ix.report()}}.Map())
+	}))
+
+	// The lists for all libraries of what is left out: the folders
+	// gufi_dir2index passes over, and the file types not read. The main
+	// folder's index uses them, and each library the Studio builds follows
+	// them until its own lists are changed.
+	skipAnswer := func(w http.ResponseWriter) error {
+		return writeOK(w, ordered{{"dirs", ix.SkipDirs()}, {"types", ix.SkipTypes()}, {"default", skipfile.Default}}.Map())
+	}
+	mux.HandleFunc("GET /api/index/skip", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		return skipAnswer(w)
+	}))
+	mux.HandleFunc("PUT /api/index/skip", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if kb.MainAdmin != nil {
+			if ok, _ := kb.MainAdmin(r); !ok {
+				return apierr.New(403, "%s", mainlib.Settings)
+			}
+		}
+		body := readBody(r)
+		list := func(k string) ([]string, bool, error) {
+			v, ok := body[k]
+			if !ok {
+				return nil, false, nil
+			}
+			l, ok := v.([]any)
+			if !ok {
+				return nil, true, apierr.New(400, "%s: a list of names", k)
+			}
+			out := make([]string, 0, len(l))
+			for _, x := range l {
+				s, ok := x.(string)
+				if !ok {
+					return nil, true, apierr.New(400, "%s: a list of names", k)
+				}
+				out = append(out, s)
+			}
+			return out, true, nil
+		}
+		dirs, hasDirs, err := list("dirs")
+		if err != nil {
+			return err
+		}
+		types, hasTypes, err := list("types")
+		if err != nil {
+			return err
+		}
+		if !hasDirs && !hasTypes {
+			return apierr.New(400, "dirs or types: a list of names")
+		}
+		if hasDirs {
+			if err := skipfile.Write(ix.P.SkipFile, skipfile.CleanDirs(dirs)); err != nil {
+				return err
+			}
+		}
+		if hasTypes {
+			if err := skipfile.Write(ix.P.SkipTypesFile, skipfile.CleanTypes(types)); err != nil {
+				return err
+			}
+		}
+		// Applied at the next sync of the main folder and of each library
+		// that follows the lists.
+		ix.RequestSweep(2 * time.Second)
+		ix.Hooks.RequestAllLibrarySyncs()
+		return skipAnswer(w)
 	}))
 
 	mux.HandleFunc("POST /api/index/location", wrap(func(w http.ResponseWriter, r *http.Request) error {
@@ -652,9 +734,28 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, ordered{{"moved", true}, {"restarting", false}, {"job", job}, {"note", "Restart the Studio to use the index there."}}.Map())
 	}))
 
-	// Snapshots are the main library's history: only a person who may
-	// change it takes, prunes or deletes one.
-	ix.History.register(mux, wrap, func(r *http.Request) error { return ix.Hooks.RequireWritable(r, "kb") })
+	// Snapshots are the main library's history: only its administrators
+	// take, prune or delete one.
+	// Each change to the main library is kept for History, with who made it.
+	mainlib.Record = ix.History.RecordChange
+	ix.History.register(mux, wrap, func(r *http.Request) error {
+		if err := ix.Hooks.RequireWritable(r, "kb"); err != nil {
+			return err
+		}
+		return ix.requireAdmin(r)
+	})
+}
+
+// requireAdmin refuses a person who does not administer the Studio
+// (kb.MainAdmin) what is the administrators' to do to the main index.
+func (ix *Indexer) requireAdmin(r *http.Request) error {
+	if kb.MainAdmin == nil {
+		return nil
+	}
+	if ok, _ := kb.MainAdmin(r); !ok {
+		return apierr.New(403, "%s", mainlib.Index)
+	}
+	return nil
 }
 
 func writableDir(p string) bool {

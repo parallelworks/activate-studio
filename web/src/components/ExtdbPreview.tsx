@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Callout, CopyButton, ExternalLink, StatusLabel, Switch } from '@parallelworks/ui'
 import { okJSON } from '../api'
 import { OWN_REQUEST } from '../ownRequest'
+import { onLibrariesChanged } from '../libraryWatch'
 
 /** The preview's page in the repository, and its issue. */
 export const EXTDB_DOC_URL = 'https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md'
@@ -29,6 +30,9 @@ export interface ExtdbLibrary {
   /** Its text, and its vectors where they were moved, are in its shards
    *  alone: the Studio's own tables are dropped from its index. */
   extOnly?: boolean
+  /** Files whose text stays in its index's own tables: GUFI's format
+   *  cannot key them (an inode above 2^63-1, as a Samba share gives). */
+  kept?: number
   /** Shards given ext_vectors. */
   vectors?: number
   writing: boolean
@@ -74,6 +78,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
 
   const load = () => extdbStatus().then(s => { setSt({ ...s, libraries: s.libraries ?? [] }); setError('') }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [saved])
+  // A library added while Settings stays mounted, hidden.
+  useEffect(() => onLibrariesChanged(() => void load()), [])
   // While a write waits or runs, or a build there writes, look again
   // every two seconds.
   const busy = !!st?.libraries.some(l => l.writing || l.building)
@@ -145,7 +151,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
               {l.format === 'ext' && (
                 <p className="muted extdb-facts">
                   {l.files ?? 0} files in {l.shards ?? 0} shards{l.vectors ? `, ${l.vectors} with vectors` : ''}
-                  {l.extOnly ? ", and no copy in its index's own tables" : ''}
+                  {l.kept ? `; ${l.kept} ${l.kept === 1 ? 'file keeps its' : 'files keep their'} text in its index's own tables`
+                    : l.extOnly ? ", and no copy in its index's own tables" : ''}
                   {l.fsid ? <>; file system id <code>{l.fsid}</code></> : null}
                   {l.writtenAt ? `; written ${new Date(l.writtenAt).toLocaleString()}` : ''}
                 </p>

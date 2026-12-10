@@ -62,10 +62,21 @@ type Effective struct {
 	// nothing reads it now. Kept so saved settings and the legacy Node
 	// server keep their shape.
 	AgentExecution string `json:"agentExecution"`
-	// VoiceEnabled is VOICE_ENABLED=1 alone: a saved voiceEnabled is not
-	// read, since Settings no longer offers voice.
-	VoiceEnabled bool   `json:"voiceEnabled"`
-	VoiceURL     string `json:"voiceUrl"`
+	// VoicePreview is the voice mode preview: a Voice button in the chat's
+	// composer that lets the person talk in the chat in place of typing,
+	// through a voice service this Studio's server relays (internal/voice).
+	// VOICE_PREVIEW=1 turns it on for a deployment. VoiceService is that
+	// service's address as this server reaches it (VOICE_SERVICE_URL),
+	// DefaultVoiceService unless set.
+	VoicePreview bool   `json:"voicePreview"`
+	VoiceService string `json:"voiceService"`
+	// UrsaPreview is the URSA preview: URSA, an agent harness for
+	// scientific work (internal/harness/ursa), among what answers a chat.
+	// URSA_PREVIEW=1 turns it on for a deployment. UrsaDashboard is its
+	// ursa-dashboard command, or the address of one that runs already
+	// (URSA_DASHBOARD); empty finds the command.
+	UrsaPreview   bool   `json:"ursaPreview"`
+	UrsaDashboard string `json:"ursaDashboard"`
 	// ExtdbPreview is the GUFI common external database preview
 	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
 	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
@@ -100,7 +111,7 @@ type Effective struct {
 	// the daemon's default.
 	PWCodeModel string `json:"pwcodeModel"`
 	// PWCodePermissionMode is the permission mode they start in; "" for
-	// the daemon's default.
+	// auto, held to what the machine takes (chat.defaultStartMode).
 	PWCodePermissionMode string `json:"pwcodePermissionMode"`
 	// ClaudeCodeAccounts is whether pw code may run on Claude Code
 	// accounts here: "on", "off", or "auto" (on for a Studio of one, off
@@ -109,9 +120,13 @@ type Effective struct {
 	ClaudeCodeAccounts string `json:"claudeCodeAccounts"`
 	// MainLibraryAdders is who adds files to the main library on a Studio
 	// with sign-in: "everyone" who signs in (the default) or its "admins"
-	// alone. Replacing, renaming, moving, labeling, editing and removing
-	// what is there stay with its administrators either way (mainlib).
+	// alone, which leaves it read only for everyone else (mainlib).
 	MainLibraryAdders string `json:"mainLibraryAdders"`
+	// MainLibraryEditors is who changes what is already there (edit,
+	// replace, rename, move, label, delete) among those who may add:
+	// "everyone" (the default) or "admins", which leaves the rest adding
+	// only (mainlib).
+	MainLibraryEditors string `json:"mainLibraryEditors"`
 	// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0 (Store.CustomToolsOff); not
 	// a setting, so not in the JSON.
 	CustomToolsOff bool `json:"-"`
@@ -123,7 +138,9 @@ var (
 	ChatEngines = []string{"auto", "pwcode", "studio"}
 	// MainLibraryAdderModes are mainLibraryAdders' values.
 	MainLibraryAdderModes = []string{"everyone", "admins"}
-	PWCodeModes           = []string{"", "read-only", "accept-edits", "auto", "plan"}
+	// MainLibraryEditorModes are mainLibraryEditors' values.
+	MainLibraryEditorModes = []string{"everyone", "admins"}
+	PWCodeModes            = []string{"", "read-only", "accept-edits", "auto", "plan"}
 	// ClaudeCodeModes are claudeCodeAccounts's values.
 	ClaudeCodeModes = []string{"auto", "on", "off"}
 )
@@ -289,6 +306,11 @@ func (s *Store) envOr(k, d string) string {
 // defaults.
 func (s *Store) Effective() Effective { return s.EffectiveOf(s.Saved()) }
 
+// DefaultVoiceService is the voice service's address when neither
+// Settings nor VOICE_SERVICE_URL name one: Speakrail's page port on this
+// host, where the speakrail workflow serves it next to the Studio.
+const DefaultVoiceService = "http://127.0.0.1:8770"
+
 // EffectiveOf is the effective settings were m the saved ones: what a save
 // of m would make them.
 func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
@@ -369,11 +391,17 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 		exec = *v
 	}
 	e.AgentExecution = exec
-	// Voice is off unless the environment turns it on: a deployment that
-	// switched it on in Settings, which no longer offers it, loses it.
-	e.VoiceEnabled = env("VOICE_ENABLED") == "1"
-	e.VoiceURL = or(str("voiceUrl"), env("VOICE_URL"))
+	// The voice preview replaced one through Unmute, whose saved
+	// voiceEnabled and voiceUrl are not read.
+	e.VoicePreview = or(b("voicePreview"), env("VOICE_PREVIEW") == "1")
+	voiceService := env("VOICE_SERVICE_URL")
+	if voiceService == "" {
+		voiceService = DefaultVoiceService
+	}
+	e.VoiceService = or(str("voiceService"), voiceService)
 	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
+	e.UrsaPreview = or(b("ursaPreview"), env("URSA_PREVIEW") == "1")
+	e.UrsaDashboard = or(str("ursaDashboard"), env("URSA_DASHBOARD"))
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {
@@ -416,6 +444,10 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.MainLibraryAdders = or(str("mainLibraryAdders"), env("MAIN_LIBRARY_ADDERS"))
 	if !slices.Contains(MainLibraryAdderModes, e.MainLibraryAdders) {
 		e.MainLibraryAdders = "everyone"
+	}
+	e.MainLibraryEditors = or(str("mainLibraryEditors"), env("MAIN_LIBRARY_EDITORS"))
+	if !slices.Contains(MainLibraryEditorModes, e.MainLibraryEditors) {
+		e.MainLibraryEditors = "everyone"
 	}
 	e.PWCodeModel = or(str("pwcodeModel"), env("PWCODE_MODEL"))
 	e.PWCodePermissionMode = or(str("pwcodePermissionMode"), env("PWCODE_PERMISSION_MODE"))

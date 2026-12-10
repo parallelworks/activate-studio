@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // The scan reads folders side by side; what it answers must not depend on
@@ -104,7 +106,7 @@ func TestScanLatest(t *testing.T) {
 		wantDenied, wantLocked = []string{"shut"}, "[{ro [inner]}]"
 	}
 	for range 3 {
-		s := ScanLatest(root, ExcludeDirs, nil)
+		s := ScanLatest(root, skipfile.Default)
 		if fmt.Sprint(s.Latest) != fmt.Sprint(want) {
 			t.Fatalf("Latest:\n got %v\nwant %v", s.Latest, want)
 		}

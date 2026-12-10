@@ -16,6 +16,15 @@ export async function okJSON<T = unknown>(r: Response): Promise<T> {
   return body as T
 }
 
+/** How the server begins a write a bucket refused (internal/libapi). */
+export const BUCKET_REFUSED = 'The bucket refused this change'
+
+/** A bucket that refused a write leaves its library read only: the
+ *  libraries are read again, so its controls grey out at once. */
+export function noticeRefusal(status: number, message: string | undefined): void {
+  if (status === 403 && message?.startsWith(BUCKET_REFUSED) && typeof window !== 'undefined') window.dispatchEvent(new Event('ade:config-changed'))
+}
+
 /** A mounted library, as the server describes it. Paths stay on the server. */
 export interface PublicLibrary {
   id: string
@@ -90,11 +99,14 @@ export interface SettingsLibrary extends PublicLibrary {
   build?: {
     indexDir: string; managed: boolean; state: 'building' | 'ready' | 'updating' | 'failed'
     error: string | null; builtAt: string | null; files: number | null; dirs: number | null; progress: BuildProgress | null
-  }
+  } & BuildNotes
   /** A copy library: a folder in a Transfers location that Studio copies here and keeps in step. */
   copyOf?: LibraryCopyOf | null
   /** A bucket library: an ACTIVATE bucket, or an rclone remote's folder, indexed from its listing. */
   bucket?: LibraryBucket | null
+  /** Why the viewer may not remove it: one of the deployment's libraries on a
+   *  Studio with sign-in, for someone who does not administer it. */
+  removeWhy?: string
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */
@@ -257,6 +269,24 @@ export interface ReadThrough { destination: string; port: number | null; sshOpti
 export interface ReadThroughInput { destination: string; sshOptions?: string; root?: string }
 /** How far a build has got: a phase, and folders indexed so far. */
 export interface BuildProgress { phase: string; done: number; total: number; current: string | null }
+/** What the last pass over a folder here left unread, and how it reads
+ *  (libraries.BuildNotes): documents no reader could read, files a cloud
+ *  storage provider keeps online only, whether those are downloaded and
+ *  read too, and the type of the network share the folder is on. */
+export interface BuildNotes {
+  unread?: number
+  /** The first 50 files of `unread`, by path below the library's folder, with why. */
+  unreadFiles?: UnreadFile[]
+  /** Documents that were read but whose text is not in the index; the index log names them. */
+  notIndexed?: number
+  onlineOnly?: number
+  download?: boolean
+  share?: string
+  /** The folder is in a cloud storage provider's folder, whose files can be online only. */
+  cloud?: boolean
+}
+/** A file a pass could not read, and why in a few plain words. */
+export interface UnreadFile { path: string; reason: string }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
 export interface PwSystem {
@@ -273,6 +303,14 @@ export interface UserLibrary {
   transport?: 'pw' | 'ssh'
   /** An index that was there already, connected rather than built. */
   existing?: boolean
+  /** The folder of the index the Studio built there, which Remove can delete. */
+  indexFolder?: string
+  /** It is being moved to other storage, and, when done, the folder its
+   *  files were copied from, which still holds them. */
+  moving?: boolean
+  /** While it is moved, the folder its files go in, where they move too. */
+  movingTo?: string
+  oldFolder?: string
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
@@ -350,6 +388,31 @@ export interface LibraryAccess {
 
 /** What GET /api/user-libraries/space says: whether a space can be made,
  *  or why not, on which cluster, and the viewer's spaces. */
+/** A cluster as the note on folders under home reads it: a cloud cluster's
+ *  home can be lost when its nodes are replaced or it is destroyed. */
+export interface CloudHome {
+  cluster: string
+  cloud: boolean
+  type?: string | null
+  /** Home there, and whether it is itself on shared storage (so kept). */
+  home?: string | null
+  homeShared?: boolean
+  /** Shared storage mounted there (NFS, Lustre, a bucket), with a folder of
+   *  the viewer's own on each where they can write. */
+  storage?: { path: string; fs: string; kind: string; folder: string | null }[]
+  /** A folder for My library on that storage. */
+  suggested?: string | null
+  /** Where pw code works for the viewer there by default, on that
+   *  storage: chats (with no My library there) and agents. */
+  pwcode?: { chat: string; agents: string } | null
+  error?: string
+}
+
+/** Where a library would move to: its index, and its folder where that moves
+ *  too; or why it cannot now. */
+export interface MovePlan { index: string | null; folder: string | null; why: string | null }
+/** A library of the viewer's whose folder or index is gone from its system. */
+export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -365,6 +428,8 @@ export interface SpaceStatus {
 export interface SpaceCheck {
   ok: boolean; steps: { name: string; ok: boolean; detail: string; warn?: boolean; short?: string }[]
   sourceRoot: string; create: string[]; account: string; acl: boolean; fs: string
+  /** The folder the index goes in. */
+  indexDir?: string
   /** The viewer owns the folder, or will once it is made. */
   owned?: boolean
   /** Who else can change what is in it; null where nobody can. */
@@ -380,7 +445,15 @@ export interface SpaceCheck {
   /** What search by meaning needs there: about how many megabytes the first
    *  build sends, or why there is none; neither where it is there. */
   embedMB?: number; embedWhy?: string
+  /** Of the folders in `create`, those made with sudo: the account cannot
+   *  write where they go, and has sudo there without a password. */
+  sudo?: string[]
+  /** Folders offered in place of one typed: one or two letters off. */
+  choices?: FolderChoice[]
 }
+/** A folder offered in place of the one typed, for the folder to index
+ *  (source) or the index folder. */
+export interface FolderChoice { field: 'source' | 'index'; path: string }
 /** What a folder holds, as far as was looked (`partial`: at least this). */
 export interface FolderCount { files: number; bytes: number; kinds: { name: string; files: number }[]; partial?: boolean }
 /** A folder to index on one of the viewer's systems. */
@@ -414,12 +487,37 @@ export interface PlatformSignIn {
   host?: string; url?: string; code?: string; account?: string; signedInAt?: string; message?: string; startedAt?: string
 }
 
+import { failure } from './requestErrors'
+export { failure, NO_ANSWER, NoAnswer, statusOf } from './requestErrors'
+
+/** The error a route answered, or what was asked for and its status. */
+async function errorOf(res: Response, what: string): Promise<string> {
+  const data = await res.json().catch(() => ({})) as { error?: string }
+  return data.error ?? `Could not read ${what}: ${res.status}`
+}
+
+/** What is left out of every library the Studio builds that has no lists
+ *  of its own, and of the main folder: folder names, and file types whose
+ *  files keep their names but are not read. */
+export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
+
+/** What one library leaves out, and whether each list is its own or the
+ *  list for all, which it follows. */
+export interface SkipLists {
+  dirs: string[]
+  types: string[]
+  ownDirs: boolean
+  ownTypes: boolean
+  all: { dirs: string[]; types: string[] }
+}
+
 async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
   const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw Object.assign(new Error((data as { error?: string }).error ?? `${url}: ${res.status}`), { status: res.status })
+  noticeRefusal(res.status, (data as { error?: string }).error)
+  if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
 
@@ -608,6 +706,19 @@ export interface KbEntry {
   tags?: string[]
 }
 
+/** A file's size and time without its contents (GET /api/kb/stat); `ns`
+ *  is the time to the nanosecond where the Studio knows it. */
+export interface FileStat { type: 'file' | 'dir'; size: number; mtime: number; ns?: number }
+
+/** How often the open file and its folder are looked at (live.ts), when no
+ *  write the Studio made says to look at once: a change made on disk or by
+ *  a sync shows within this. */
+export const FOLLOW_MS = 10_000
+/** What the viewer follows of the open file: its size and time. */
+export const statPath = (path: string) => withLibrary(`/api/kb/stat?path=${encodeURIComponent(path)}`)
+/** What the tree follows of a folder: its listing, as api.tree reads it. */
+export const treePath = (path: string, hidden = false) => withLibrary(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`)
+
 export interface FileContent {
   path: string
   kind: KbEntry['kind']
@@ -616,6 +727,10 @@ export interface FileContent {
   truncated: boolean
   content: string | null
   source: 'raw' | 'extracted' | 'none'
+  /** Where extracted text is from: the library's index ('index'), or the
+   *  text read from the file for it, kept beside the index ('read'), which
+   *  the index may not hold. */
+  textFrom?: 'index' | 'read'
   format?: 'markdown' | 'text'
   /** Why the Indexed text is not the file's as it is, when the index is
    *  the reason: indexing now, the file is newer than the index (shown
@@ -718,7 +833,11 @@ export interface IndexSettingsInfo {
   threads: number
   readers: ReadersReport
   ai: { enabled: boolean; visionModel: string }
-  location: { current: string; default: string; folder: string; canChange: boolean; saved: string }
+  location: { current: string; default: string; folder: string; canChange: boolean; saved: string
+    /** The Studio's own folders under home on the cloud cluster it runs on:
+     *  the workflow's input for each, and where to move it. storage is the
+     *  account's folder under /shared there, '' for none. */
+    cloudHome?: { storage: string; moves: { field: string; from: string; to: string }[] } | null }
 }
 
 /** One sheet of a workbook for the grid, with the workbook's sheets
@@ -743,7 +862,8 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
     body: JSON.stringify(body && typeof body === 'object' && !routed ? withLib(body as object) : body),
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((data as any).error ?? `${url}: ${res.status}`)
+  noticeRefusal(res.status, (data as { error?: string }).error)
+  if (!res.ok) throw failure(res.status, data, url)
   return data as T
 }
 
@@ -778,6 +898,7 @@ export function uploadAnswer<T>(status: number, text: string): T {
   try { data = JSON.parse(text) } catch { /* not the Studio's answer, or cut short */ }
   const ok = status >= 200 && status < 300
   if (ok && data && data.error === undefined) return data as T
+  noticeRefusal(ok ? data?.status ?? 502 : status, data?.error)
   throw new UploadError(data?.error ?? `upload: ${status}`, ok ? data?.status ?? 502 : status)
 }
 
@@ -812,22 +933,24 @@ export const api = {
   },
   /** Bulk delete as a watchable job. */
   deleteJob: (paths: string[]) => postJson<Job>('/api/kb/delete', { paths, async: true }),
+  /** Answers once the file is gone. Its index catches up after, in job
+   *  where there is one to watch. A file already gone is a 404. */
   deleteFile: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/file?path=${encodeURIComponent(path)}`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
-    return data as { deleted: string; indexMs: number }
+    if (!res.ok) throw failure(res.status, data, 'delete')
+    return data as { deleted: string; indexMs: number; reindexing?: boolean; job?: Job }
   },
   deleteDir: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/dir?path=${encodeURIComponent(path)}`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
+    if (!res.ok) throw failure(res.status, data, 'delete')
     return data as { deleted: string }
   },
   deleteDirJob: async (path: string) => {
     const res = await fetch(withLibrary(`/api/kb/dir?path=${encodeURIComponent(path)}&async=1`, 'DELETE'), { method: 'DELETE' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error((data as any).error ?? `delete: ${res.status}`)
+    if (!res.ok) throw failure(res.status, data, 'delete')
     return data as Job
   },
   stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }>(`/api/kb/stats`),
@@ -854,7 +977,9 @@ export const api = {
     })
     const d = await res.json().catch(() => ({})) as Partial<TextSaved> & { error?: string; conflict?: 'changed' | 'missing' | 'exists' }
     if (res.status === 409 && d.conflict) throw new TextConflict(d.conflict, d.error ?? 'the file was not saved', d.version)
-    if (!res.ok || typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
+    noticeRefusal(res.status, d.error)
+    if (!res.ok) throw failure(res.status, d, 'save')
+    if (typeof d.path !== 'string') throw Object.assign(new Error(d.error ?? `save: ${res.status}`), { status: res.status })
     return { ...(d as TextSaved), path: prefixFor(path)(d.path) }
   },
   mkdir: async (path: string) => {
@@ -1034,6 +1159,26 @@ export const api = {
     return res.text()
   },
   revealIndexLog: () => postJson<{ opened: string }>('/api/index/log/reveal', {}),
+  /** The lists for all libraries of what is left out (GET /api/index/skip). */
+  indexSkip: () => getJson<AllSkipLists>('/api/index/skip'),
+  saveIndexSkip: (lists: { dirs?: string[]; types?: string[] }) => sendJson<AllSkipLists>('PUT', '/api/index/skip', lists),
+  /** What one library the Studio builds leaves out. */
+  librarySkip: (id: string) => getJson<SkipLists>(`/api/libraries/${encodeURIComponent(id)}/skip`),
+  /** Lists of its own ({dirs}, {types}), or {follow: true} for the lists for all. */
+  saveLibrarySkip: (id: string, change: { dirs?: string[]; types?: string[]; follow?: true }) =>
+    sendJson<SkipLists>('PUT', `/api/libraries/${encodeURIComponent(id)}/skip`, change),
+  /** The index log's lines about one library, newest last. */
+  libraryLog: async (id: string) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/log`)
+    if (!res.ok) throw new Error(await errorOf(res, 'the library\'s log'))
+    return res.text()
+  },
+  /** One library's text for support: version, system, settings, last build, log lines. */
+  librarySupport: async (id: string) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/support`)
+    if (!res.ok) throw new Error(await errorOf(res, 'the text for support'))
+    return res.text()
+  },
   indexSettings: () => getJson<IndexSettingsInfo>('/api/index/settings'),
   /** The name the person gives a library, or null for the one it had. Its
    *  id, index and everything kept under them stay. */
@@ -1074,6 +1219,9 @@ export const api = {
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
   rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
+  setLibraryDownload: (id: string, download: boolean) =>
+    sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),
   /** A folder or file of the current library, described from its index. */
   details: async (path: string, count = false): Promise<EntryDetails> => {
     const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`))
@@ -1083,19 +1231,35 @@ export const api = {
   },
   addUserLibrary: (body: { site: string; sourceDir: string; label?: string; scheduler?: { partition: string; account?: string } | null }) =>
     postJson<UserLibrary>('/api/user-libraries', body),
+  /** Where a library would move to, off a home that can be lost; index
+   *  null where it stays. */
+  movePlan: (id: string) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`),
+  moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
+  /** The viewer knows the folder a library moved from can be deleted. */
+  forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
   warmUserLibraries: () => postJson<{ hosts: number }>('/api/user-libraries/warm', {}),
-  removeUserLibrary: async (id: string) => {
-    const r = await fetch(`/api/user-libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
-    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status}`)
+  /** Takes a library off the list; with deleteIndex, deletes the index the
+   *  Studio built there first, and says what became of its folder. */
+  removeUserLibrary: async (id: string, deleteIndex = false): Promise<{ index?: 'deleted' | 'kept' | 'gone' }> => {
+    const r = await fetch(`/api/user-libraries/${encodeURIComponent(id)}${deleteIndex ? '?index=1' : ''}`, { method: 'DELETE' })
+    const body = (await r.json().catch(() => ({}))) as { error?: string; index?: 'deleted' | 'kept' | 'gone' }
+    if (!r.ok) throw new Error(body.error ?? `${r.status}`)
+    return body
   },
+  /** Whether a cluster (the Studio's own where none is named) is a cloud
+   *  cluster, where home is deleted with it, and the storage that outlives it. */
+  cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
+  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
   sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
+  /** The folder My library goes in by default on a cluster. */
+  spaceFolder: (cluster: string) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`),
   spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
@@ -1145,6 +1309,12 @@ export const api = {
   },
   addLibrary: (def: { id: string; label?: string; indexRoot: string; sourceRoot?: string }) =>
     postJson<{ library: SettingsLibrary }>('/api/libraries', def),
+  /** How many objects deleting paths of a bucket library removes; more when
+   *  a folder holds over the most counted. */
+  bucketCount: async (id: string, paths: string[]): Promise<{ objects: number; more: boolean }> => {
+    const q = paths.map(p => `path=${encodeURIComponent(p)}`).join('&')
+    return okJSON(await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/count?${q}`, { headers: OWN_REQUEST }))
+  },
   bucketTextEstimate: async (id: string): Promise<BucketTextEstimate> => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket/text`, { headers: OWN_REQUEST })
     const data = await res.json().catch(() => ({}))
@@ -1177,8 +1347,9 @@ export const api = {
 }
 
 // ---- updates ----
-// Only the macOS app installs updates; a clone is told the version and the
-// command, and a hosted deployment has none (its routes answer 403).
+// The app and a hosted Studio that runs where it can replace itself install
+// updates; a clone is told the version and the command, and any other hosted
+// Studio the version and why not.
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
 export type UpdateChannel = 'stable' | 'preview'
@@ -1211,7 +1382,8 @@ export interface UpdateRelease { version: string; publishedAt: string | null; ur
 export type UpdateState = 'idle' | 'checking' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'relaunch' | 'error'
 export interface UpdatesStatus {
   /** app: this copy replaces itself; clone and package: it is updated
-   *  from outside (git, or a package manager); hosted: by its deployment. */
+   *  from outside (git, or a package manager); hosted: a Studio people
+   *  share or the platform runs that cannot replace itself, as `reason` says. */
   mode: 'app' | 'clone' | 'hosted' | 'package'
   current: { version: string; builtAt: string | null }
   policy: UpdatePolicy
@@ -1245,6 +1417,9 @@ export interface UpdatesStatus {
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
   deployment?: boolean
+  /** The person may not update this Studio: `reason` says who may, and only
+   *  the version running is given. */
+  adminsOnly?: boolean
   /** The signed releases on the channel, newest first (the running one included). */
   versions?: UpdateVersion[]
   /** On Stable while running a newer Preview: the newest Stable to go back to. */
@@ -1261,8 +1436,8 @@ async function sendUpdates(url: string, method: 'POST' | 'PUT', body: unknown = 
 }
 
 export const updatesApi = {
-  /** Null where there are no updates: a hosted deployment answers 403, and a
-   *  server from before updates has no such route. */
+  /** Null where there are no updates: a server from before hosted Studios
+   *  showed them answers 403, and one from before updates has no such route. */
   status: async (): Promise<UpdatesStatus | null> => {
     const res = await fetch('/api/updates')
     if (res.status === 403 || res.status === 404) return null
@@ -1388,6 +1563,11 @@ export interface IndexJob {
   searchableAt?: string | null
   warnings?: string[]
   warningCount?: number
+  /** Files no reader could read; `unread` names the first 50, with why. Absent from an older server. */
+  unreadCount?: number
+  unread?: UnreadFile[]
+  /** Documents that were read but whose text is not in the index. */
+  notIndexed?: number
   progress?: { phase: string; done: number; total: number; current: string | null; failed: string[] }
 }
 

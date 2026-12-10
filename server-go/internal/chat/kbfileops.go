@@ -12,6 +12,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // Moving, copying and deleting files in the main library from the chat,
@@ -249,6 +250,13 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 			}
 		}
 	}
+	action := "move"
+	if name != "" && dest == parent {
+		action = "rename"
+	}
+	for _, mv := range o.Moved {
+		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), action, mv.From, mv.To)
+	}
 	lines := append(movedLines("Moved", o.Moved), skippedLines(o.Skipped)...)
 	summary := "moved " + countOf(len(o.Moved), "item", "items")
 	if name != "" && dest == parent {
@@ -322,6 +330,9 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if err != nil {
 		return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
 	}
+	for _, mv := range o.Moved {
+		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), "copy", mv.From, mv.To)
+	}
 	lines := append(movedLines("Copied", o.Moved), skippedLines(o.Skipped)...)
 	result := strings.Join(lines, "\n")
 	if len(o.Moved) == 0 {
@@ -343,6 +354,15 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 
 // toolDeleteKBFiles runs only once the user has approved the call.
 func (m *Module) toolDeleteKBFiles(r *http.Request, args map[string]any, _ ToolCtx) (*Outcome, error) {
+	if p, rels, ok, problem := m.bucketDeletePlace(r, pathArgs(args["paths"])); ok {
+		if problem != "" {
+			return &Outcome{Result: problem, Summary: "error", Failed: true}, nil
+		}
+		if err := p.writable(); err != nil {
+			return nil, err
+		}
+		return m.deleteInBucket(r, p, rels)
+	}
 	if err := mainLibraryWritable(r); err != nil {
 		return nil, err
 	}
@@ -360,6 +380,7 @@ func (m *Module) toolDeleteKBFiles(r *http.Request, args map[string]any, _ ToolC
 		}
 	}
 	d := kb.Default.Files.DeletePaths(paths, nil)
+	mainlib.Changed(m.A.Log, r, "delete", d.Deleted...)
 	o := &kb.Outcome{Roots: d.Roots, RootDB: d.RootDB}
 	lines := make([]string, 0, len(d.Deleted)+len(d.Skipped))
 	for _, p := range d.Deleted {

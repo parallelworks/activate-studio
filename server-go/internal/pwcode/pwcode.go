@@ -18,11 +18,8 @@ import (
 	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,6 +39,9 @@ const ProtocolVersion = 2
 type DaemonError struct {
 	Message string
 	Status  int
+	// Code is the problem's code where the daemon gave one
+	// (workspace_invalid).
+	Code string
 	// Unreached: the daemon was not reached, or did not answer in time,
 	// on Site ("" for this host's); Message says what the pipe or socket
 	// said.
@@ -80,6 +80,15 @@ type Service struct {
 	deviceOnce sync.Once
 	device     *devices
 	signIn     *signIns
+
+	// platforms is which platform each daemon was found on
+	// (daemonplatform.go); processOf stands in for reading a daemon's
+	// process and checkPlatform has the check made, in tests.
+	platforms     platformChecks
+	processOf     func(at daemonAt, pid int) (string, error)
+	checkPlatform bool
+
+	ownFields
 }
 
 type startFlight struct {
@@ -92,23 +101,9 @@ type startFlight struct {
 func New(p *platform.Platform) *Service {
 	s := &Service{p: p}
 	s.local = &localClient{s: s}
+	s.account, s.own = &localClient{s: s, at: accounts}, &localClient{s: s, at: studios}
 	s.bridges = newBridges(s)
 	return s
-}
-
-// SocketPath is the daemon's socket: PW_CODE_SOCKET, else
-// $XDG_STATE_HOME/pw/code-<hostname>.sock (the CLI's path).
-func (s *Service) SocketPath() string {
-	if v := s.p.Getenv("PW_CODE_SOCKET"); v != "" {
-		return v
-	}
-	state := s.p.Getenv("XDG_STATE_HOME")
-	if state == "" {
-		home, _ := os.UserHomeDir()
-		state = filepath.Join(home, ".local", "state")
-	}
-	host, _ := os.Hostname()
-	return filepath.Join(state, "pw", "code-"+host+".sock")
 }
 
 // Local is this host's daemon.
@@ -117,21 +112,25 @@ func (s *Service) Local() Client { return s.local }
 // IsLocal reports whether c is this host's daemon.
 func (s *Service) IsLocal(c Client) bool { _, ok := c.(*localClient); return ok }
 
-type localClient struct{ s *Service }
+type localClient struct {
+	s  *Service
+	at place
+}
 
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		DisableKeepAlives: true,
-	}}
+	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
+		return l.s.listBoth(ctx, route, timeout)
+	}
+	tr, used := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
-	return Request(ctx, client, method, route, body, timeout)
+	v, err := Request(ctx, client, method, route, body, timeout)
+	if err == nil && used() == studios {
+		l.s.madeOwn(method, route, v)
+	}
+	return v, err
 }
 
 // Doer sends one HTTP request (an *http.Client, or a bridge's pipe).
@@ -193,8 +192,9 @@ func Request(ctx context.Context, client Doer, method, route string, body any, t
 // statusError is a daemon's refusal, worded from its problem's detail or
 // title, else its body.
 func statusError(status int, parsed any, text []byte) error {
-	detail := ""
+	detail, code := "", ""
 	if o := jsonv.Obj(parsed); o != nil {
+		code = jsonv.String(jsonv.Path(o, "code"))
 		d, _ := o.Get("detail")
 		t, _ := o.Get("title")
 		switch {
@@ -213,7 +213,42 @@ func statusError(status int, parsed any, text []byte) error {
 	if WantsModel(detail) {
 		return &DaemonError{Message: NoModel, Status: status}
 	}
-	return &DaemonError{Message: "pw code daemon: " + detail, Status: status}
+	return &DaemonError{Message: "pw code daemon: " + detail, Status: status, Code: code}
+}
+
+// goneRe is pw code's refusal of a folder that is not there: a session's
+// (`this session's workspace "<dir>" no longer exists`) or a new one's
+// (`workspace "<dir>" does not exist`).
+var goneRe = regexp.MustCompile(`(?:workspace|directory) "([^"]+)" (?:no longer exists|does not exist)`)
+
+// FolderGone is the folder an error says is not there, for a session whose
+// folder is gone or a new session in one that does not exist; "" for any
+// other error.
+func FolderGone(err error) string {
+	if err == nil {
+		return ""
+	}
+	if m := goneRe.FindStringSubmatch(err.Error()); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// FolderGoneIn is FolderGone for an answer's text.
+func FolderGoneIn(said string) string {
+	if m := goneRe.FindStringSubmatch(said); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// NotStored is whether err is the daemon's answer for a session it does
+// not have: not found, and not one it has saved but not taken up ("not
+// live").
+func NotStored(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.Status == http.StatusNotFound && !de.Unreached &&
+		!strings.Contains(strings.ToLower(de.Message), "not live")
 }
 
 // NoModel is what the Studio says where pw code has no model to run on: pw
@@ -324,27 +359,14 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		// The connection closes with the body.
-		DisableKeepAlives: true,
-	}}
+	tr, _ := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	return RequestStream(ctx, client, route)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
-	sock := l.s.SocketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-		DisableKeepAlives: true,
-	}}
+	tr, _ := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
 	return RequestBytes(ctx, client, route, max)
 }
@@ -358,6 +380,9 @@ func transportError(ctx context.Context, err error) error {
 	var de *DaemonError
 	if errors.As(err, &de) {
 		return de
+	}
+	if pe := OnAnotherPlatform(err); pe != nil {
+		return pe
 	}
 	var st *errStale
 	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
@@ -439,9 +464,13 @@ func UnusableReason(st *jsonv.Object) string {
 	return ""
 }
 
-// EnsureDaemon is ensureDaemon: the local daemon's status, starting it
-// (`pw code daemon start [--context ctx]`, then up to 40 polls 250 ms
-// apart) when none answers. Concurrent callers share one start.
+// EnsureDaemon is ensureDaemon: the local daemon's status, starting it on
+// the Studio's platform (`pw code daemon start --context ctx
+// --platform-host host`, then up to 40 polls 250 ms apart) when none
+// answers. Where the one that answers is on another platform, or a
+// terminal may want it on one, it is the Studio's own daemon's instead
+// (owndaemon.go), and where there can be none, a PlatformError.
+// Concurrent callers share one start.
 func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 	s.startMu.Lock()
 	f := s.starting
@@ -466,27 +495,67 @@ func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 }
 
 func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
-	st := s.Status(ctx, nil)
+	st := s.Status(ctx, s.account)
 	if st == nil && s.p.Stopped() {
-		// Started by the Studio, the daemon would run on the pw CLI's
-		// sign-in, which the Studio was told to stop using.
-		return nil, &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
+		return nil, errStopped()
 	}
-	if st == nil {
-		args := []string{"code", "daemon", "start"}
-		if c := s.p.PWContext(); c != "" {
-			args = append(args, "--context", c)
+	var refused error
+	if st != nil {
+		if why := UnusableReason(st); why != "" {
+			return nil, &DaemonError{Message: why}
 		}
-		if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30 * time.Second}); err != nil {
-			return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+		if refused = s.allowed(ctx, daemonAt{}, st); refused == nil {
+			return st, nil
 		}
-		for i := 0; i < 40 && st == nil; i++ {
-			time.Sleep(250 * time.Millisecond)
-			st = s.Status(ctx, nil)
+		if pe := OnAnotherPlatform(refused); pe == nil || pe.unread {
+			return nil, refused
 		}
+	}
+	// The account's daemon is left as it is: the Studio has its own beside
+	// it, where one can run.
+	if s.ownState() != "" && (refused != nil || !s.sharesStart()) {
+		if own, err := s.ensureOwn(ctx); err == nil {
+			return own, nil
+		}
+	}
+	if refused != nil {
+		return nil, refused
+	}
+	st, err := s.start(ctx, s.account, nil)
+	if err != nil {
+		return nil, err
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
+	}
+	if err := s.allowed(ctx, daemonAt{}, st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// errStopped is a daemon not started, since it would run on the pw CLI's
+// sign-in, which the Studio was told to stop using.
+func errStopped() error {
+	return &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
+}
+
+// start starts c's daemon on the Studio's platform, with env over the
+// Studio's own environment, and gives its status, nil where it does not
+// answer. One already running is left as it is.
+func (s *Service) start(ctx context.Context, c *localClient, env map[string]string) (*jsonv.Object, error) {
+	if st := s.Status(ctx, c); st != nil {
+		return st, nil
+	}
+	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
+	// pw waits out a daemon that is still stopping before it starts one.
+	if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+		return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+	}
+	var st *jsonv.Object
+	for i := 0; i < 40 && st == nil; i++ {
+		time.Sleep(250 * time.Millisecond)
+		st = s.Status(ctx, c)
 	}
 	return st, nil
 }
@@ -515,8 +584,9 @@ const (
 //
 // pw code keeps the mode of any session, /plan's too, as the mode of every
 // later one that names none. A session the Studio makes starts as its
-// settings say, "pw code's default (asks before commands)", so one that
-// comes up in plan mode unasked is made again in pw code's own default.
+// settings say, so one that names no mode (where the machine did not say
+// what it takes) and comes up in plan mode unasked is made again in pw
+// code's own default.
 func CreateSession(ctx context.Context, c Client, req *jsonv.Object) (*jsonv.Object, error) {
 	if err := ClaudeCodeRefused(ctx, req); err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -476,6 +477,20 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	d, err := pwcode.GetSession(ctx, t.client, l.Session)
 	var de *pwcode.DaemonError
 	if errors.As(err, &de) && de.Status == http.StatusNotFound {
+		if !t.relay && pwcode.NotStored(err) {
+			// pw code on the machine answered: it no longer has the session.
+			line := "The pw code session this chat continues is no longer on " + where
+			if s := pwSites(); s != nil && l.Workspace != "" {
+				if ok, err := s.FolderThere(ctx, t.site, m.viewerPlatformKey(r), l.Workspace); err == nil && !ok {
+					line += ", and its folder " + l.Workspace + " is gone"
+				}
+			}
+			line += "."
+			if w := m.cloudWhere(ctx, r, t.site); w != nil && w.Cloud && !w.HomeShared {
+				line += " " + cloudhome.StoreFate(where)
+			}
+			return pwErr(409, line+" Start a new chat to go on.")
+		}
 		return pwErr(409, "The pw code session this chat continues is no longer on "+where+", or ACTIVATE does not reach that machine for you now. Start a new chat to go on.")
 	} else if err != nil {
 		return err
@@ -506,7 +521,7 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && notLiveMessage(de.Message) {
 			if _, err := pwcode.AttachSession(ctx, t.client, l.Session); err != nil {
-				return err
+				return m.goneErr(ctx, r, t, err)
 			}
 		}
 	}

@@ -25,6 +25,9 @@ type buildSpec struct {
 	SourceRoot string
 	IndexRoot  *string
 	GufiBin    *string
+	// SourceChecked: the folder check said already what is near a source
+	// folder that does not exist (checkSpace).
+	SourceChecked bool
 }
 
 type buildConn struct {
@@ -105,8 +108,9 @@ func inside(child, parent string) bool {
 
 var notNameChar = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// defaultIndexDir is where the index goes when no folder is given: under
-// the login's own ~/.activate-studio, named after the folder.
+// defaultIndexDir is where the index goes when no folder is given: in the
+// Studio's own folder under home, which is home or the person's folder in
+// /shared (indexplace.go), named after the folder indexed.
 func defaultIndexDir(home, source string) string {
 	name := basename(source)
 	if name == "" {
@@ -156,8 +160,12 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 	add := func(s step) { p.Steps = append(p.Steps, s) }
 	source := *c.expand(&spec.SourceRoot)
 	indexDir := ""
+	var place *indexPlaces
 	if e := c.expand(spec.IndexRoot); e != nil {
 		indexDir = *e
+	} else if strings.HasPrefix(source, "/") && strings.HasPrefix(c.Home, "/") {
+		at := placesFor(run, g.Bin, c.Home, source)
+		place, indexDir = &at, defaultIndexDir(at.Dir, source)
 	} else {
 		indexDir = defaultIndexDir(c.Home, source)
 	}
@@ -182,6 +190,24 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		}
 		return v
 	}
+	// What is near a folder that does not exist, asked once a folder.
+	nears := map[string]*folderNear{}
+	nearFor := func(path string, ask bool) *folderNear {
+		if !ask {
+			return nil
+		}
+		if n, ok := nears[path]; ok {
+			return n
+		}
+		n := nearOf(h, run, path)
+		nears[path] = n
+		return n
+	}
+	chose := func(field string, n *folderNear) {
+		if n != nil && n.Meant != "" {
+			p.Choices = append(p.Choices, choice{Field: field, Path: n.Meant})
+		}
+	}
 
 	switch {
 	case src == "/":
@@ -190,7 +216,15 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		add(step{Name: "source", OK: true, Detail: source + " is readable."})
 	case kv["source"] == "create":
 		create = append(create, source)
-		add(step{Name: "source", OK: true, Detail: source + " does not exist yet; it is created, empty, when the build starts."})
+		n := nearFor(source, !spec.SourceChecked)
+		add(step{Name: "source", OK: true, Detail: source + " does not exist yet. It is made, empty, when you confirm." + meantLine(n)})
+		chose("source", n)
+	case kv["source"] == "nocreate" && nearFor(source, true) != nil && nearFor(source, true).Sudo:
+		create = append(create, source)
+		p.Sudo = append(p.Sudo, source)
+		n := nearFor(source, true)
+		add(step{Name: "source", OK: true, Detail: madeLine(source, or(kv["source_at"], "its parent"), "", true) + meantLine(n)})
+		chose("source", n)
 	default:
 		var detail string
 		switch kv["source"] {
@@ -199,15 +233,25 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		case "notdir":
 			detail = source + " is a file, not a folder."
 		case "nocreate":
-			detail = fmt.Sprintf("%s does not exist, and it cannot be made: %s is not writable by the login.", source, or(kv["source_at"], "its parent"))
+			n := nearFor(source, true)
+			detail = cannotMakeLine(source, or(kv["source_at"], "its parent"), n) + meantLine(n)
+			chose("source", n)
 		default:
 			detail = fmt.Sprintf("The source folder could not be checked on %s.", dest)
 		}
 		add(step{Name: "source", Detail: detail})
 	}
 
+	leftOut := inside(idx, src) && leftOutIn(idx, src)
+	if leftOut {
+		if place == nil {
+			at := placesFor(run, g.Bin, c.Home, source)
+			place = &at
+		}
+		leftOut = place.Leaves
+	}
 	switch {
-	case inside(idx, src):
+	case inside(idx, src) && !leftOut:
 		add(step{Name: "index", Detail: fmt.Sprintf("The index folder %s is inside the folder being indexed. Choose an index folder outside it.", indexDir)})
 	case inside(src, idx):
 		add(step{Name: "index", Detail: fmt.Sprintf("%s is inside the index folder %s. Choose an index folder outside it.", source, indexDir)})
@@ -221,13 +265,21 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		}
 	case kv["index"] == "create":
 		// A folder the user named is made only once they confirm; the
-		// default is the Studio's own, under ~/.activate-studio.
+		// default is in the Studio's own folder (indexplace.go).
 		if spec.IndexRoot != nil {
 			create = append(create, indexDir)
-			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s does not exist yet; it is created when the build starts.", indexDir)})
+			n := nearFor(indexDir, true)
+			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("%s does not exist yet. It is made when you confirm, and the index is written in it.", indexDir) + meantLine(n)})
+			chose("index", n)
 		} else {
 			add(step{Name: "index", OK: true, Detail: fmt.Sprintf("The index is written in %s.", indexDir)})
 		}
+	case kv["index"] == "nocreate" && spec.IndexRoot != nil && nearFor(indexDir, true) != nil && nearFor(indexDir, true).Sudo:
+		create = append(create, indexDir)
+		p.Sudo = append(p.Sudo, indexDir)
+		n := nearFor(indexDir, true)
+		add(step{Name: "index", OK: true, Detail: madeLine(indexDir, or(kv["index_at"], "its parent"), "", true) + meantLine(n)})
+		chose("index", n)
 	default:
 		var detail string
 		switch kv["index"] {
@@ -238,7 +290,9 @@ func (m *Module) probeFoldersInto(p *probe, h probeHost, run runFn, c *connected
 		case "notdir":
 			detail = indexDir + " is a file, not a folder."
 		case "nocreate":
-			detail = fmt.Sprintf("%s does not exist, and it cannot be made: %s is not writable by the login.", indexDir, or(kv["index_at"], "its parent"))
+			n := nearFor(indexDir, spec.IndexRoot != nil)
+			detail = cannotMakeLine(indexDir, or(kv["index_at"], "its parent"), n) + meantLine(n)
+			chose("index", n)
 		default:
 			detail = fmt.Sprintf("The index folder could not be checked on %s.", dest)
 		}
@@ -439,6 +493,11 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	if len(p.Create) > 0 && field(b, "create") != true {
 		return nil, 0, apierr.New(409, "These folders do not exist yet: %s. Confirm to create them.", strings.Join(p.Create, ", "))
 	}
+	if len(p.Sudo) > 0 {
+		if err := m.sudoMake(ctx, r.host, p.Sudo); err != nil {
+			return nil, 0, err
+		}
+	}
 	defs := m.load(r.owner)
 	for _, d := range defs {
 		if d.Build != nil && d.Transport == transport && sameSite(d.Site, r.conn.Site) && intOf(d.Port) == r.conn.Port && d.Build.IndexDir == *p.IndexDir {
@@ -515,6 +574,12 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 // rebuildRemote builds a library's index again, beside the one there,
 // which is searched until the new one replaces it.
 func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	return m.rebuildAt(ctx, w, owner, d, m.placeOfLost(ctx, w, owner, d))
+}
+
+// rebuildAt is rebuildRemote with the index in another folder, to ("" for
+// the one it has), from then on.
+func (m *Module) rebuildAt(ctx context.Context, w who, owner string, d *libraries.UserDef, to string) (*libraries.UserDef, error) {
 	if d.State == "building" || d.State == "updating" {
 		return d, nil
 	}
@@ -526,6 +591,15 @@ func (m *Module) rebuildRemote(ctx context.Context, w who, owner string, d *libr
 		return nil, err
 	}
 	build := *d.Build
+	if to != "" {
+		build.IndexDir, build.MovedFrom = to, d.Build.IndexDir
+	}
+	// GUFI that was lost with home is put there again.
+	if bin, err := m.gufiFor(ctx, site, key, build.GufiBin, d.Space != nil); err != nil {
+		return nil, err
+	} else {
+		build.GufiBin = bin
+	}
 	// What the system has is read again: a GGUF model installed since the
 	// library was added is used.
 	if check, err := m.Pool.Run(ctx, site, key, []string{"sh", "-c", buildCheck, "_", d.Build.SourceRoot, d.Build.IndexDir}, 60*time.Second); err == nil && check.Code == 0 {
@@ -573,6 +647,16 @@ func madeDepth(depth string, m *jsonv.Object) bool {
 func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus) bool {
 	b := *d.Build
 	b.Progress = nil
+	// An index that was to move and was not built stays where it was.
+	move, folderFrom := b.Move, b.FolderFrom
+	movedIndex, movedFolder := b.IndexDir, b.SourceRoot
+	if b.MovedFrom != "" {
+		b.IndexDir = b.MovedFrom
+	}
+	if folderFrom != "" {
+		b.SourceRoot = folderFrom
+	}
+	b.Move, b.MovedFrom, b.FolderFrom = false, "", ""
 	// A conversion (Write now) ends as the build it followed.
 	convert := b.Convert
 	b.Convert = false
@@ -589,6 +673,9 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 			msg = "the build ended with status " + jsonv.FormatNumber(*st.Exit)
 		default:
 			msg = "the build wrote no index summary"
+		}
+		if move {
+			msg = notMoved + msg
 		}
 		m.update(owner, d.ID, func(x *libraries.UserDef) {
 			if convert {
@@ -609,6 +696,7 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		})
 		return false
 	}
+	b.IndexDir, b.SourceRoot = movedIndex, movedFolder
 	source := b.SourceRoot
 	if s, ok := isStr(get(mf, "source")); ok && absAny.MatchString(s) {
 		source = s
@@ -628,6 +716,13 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 		x.FullText, x.Vectors = ptr(get(mf, "fullText") == true), ptr(vectorsMade(mf))
 		x.Gaps = buildGaps(mf)
 		x.Ext = extOf(mf, x.Ext, b.IndexDir)
+		if move && x.Ext != nil && x.Ext.Dir != "" {
+			x.Ext.Dir = strings.TrimRight(b.IndexDir, "/") + "/" + extDirName
+		}
+		if folderFrom != "" {
+			// Another folder: what was known of the one it was is not of it.
+			x.OldFolder, x.Pin = folderFrom, ""
+		}
 		x.Build = &b
 		if b.Depth != "" && madeDepth(b.Depth, mf) {
 			x.BuiltDepth = ptr(b.Depth)
@@ -712,11 +807,14 @@ func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.
 		}
 		misses = 0
 		if st.State == "running" {
-			phase, ok := phaseLabel[st.Phase]
+			phase, percent, ok := phaseText(st.Phase)
 			if !ok {
 				phase = "Starting"
 			}
 			pr := &libraries.BuildProgress{Phase: phase}
+			if percent >= 0 {
+				pr.Done, pr.Total = int64(percent), 100
+			}
 			current := ""
 			if st.Dirs != nil {
 				pr.Done = int64(*st.Dirs)
@@ -741,6 +839,9 @@ func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.
 				msg = *x.Error
 			}
 			return nil, errors.New(msg)
+		}
+		if b.MovedFrom != "" && b.MovedFrom != b.IndexDir {
+			m.afterMove(ctx, w, owner, d)
 		}
 		return result(), nil
 	}

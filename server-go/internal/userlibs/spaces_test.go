@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,7 @@ func TestTheFolderCheckRefusesWhatCannotBeIndexed(t *testing.T) {
 	t.Setenv("STUDIO_HOME_CLUSTER", "cluster-a")
 	h.m.GufiBin = fakeBundle(t, gufiBinDir())
 	home := homes["cluster-a"]
+	fakeSudo(t, h, "cluster-a")
 
 	st := h.do(http.MethodGet, "/api/user-libraries/space", nil)
 	eq(t, []any{st.Body["available"], st.Body["cluster"], st.Body["suggested"]}, []any{true, "cluster-a", "~/studio"}, "status")
@@ -63,19 +65,28 @@ func TestTheFolderCheckRefusesWhatCannotBeIndexed(t *testing.T) {
 		t.Error("a check makes nothing")
 	}
 
-	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder`, "home")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder.*Choose a folder inside it, such as ~/studio\.$`, "home")
+	// Where there is a /shared, the folder named is the person's there.
+	os.MkdirAll(sharedTop, 0o755)
+	mine := regexp.QuoteMeta(filepath.Join(sharedTop, accountHere(t), "studio"))
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~"})), `That is your home folder.*Choose a folder of yours, such as `+mine+`\.$`, "home, with a /shared")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `Choose a folder of yours, such as `+mine+`\.$`, "above home, with a /shared")
+	if left, _ := os.ReadDir(sharedTop); len(left) > 0 {
+		t.Errorf("a check makes nothing: %v", left)
+	}
+	os.Remove(sharedTop)
 	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/.activate-studio/x"})), `the Studio's own`, "studio")
 
 	write(t, filepath.Join(home, "a-file"), "x")
 	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/a-file"})), `is a file, not a folder`, "a file")
-	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `holds your home folder`, "above home")
+	match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": filepath.Dir(home)})), `holds your home folder\. Choose a folder inside your home folder, such as ~/studio\.$`, "above home")
 	if os.Getuid() != 0 {
 		closed := filepath.Join(home, "closed")
 		os.MkdirAll(filepath.Join(closed, "in"), 0o755)
 		os.Chmod(closed, 0o300)
 		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed"})), `Your account cannot open`, "not readable")
 		os.Chmod(closed, 0o500)
-		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed/new"})), `cannot be made: your account cannot write in`, "cannot be made")
+		match(t, firstFailed(h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/closed/new"})), `closed/new does not exist, and your account cannot make it: it cannot write in .*/closed\.$`, "cannot be made")
 		os.Chmod(closed, 0o700)
 	}
 

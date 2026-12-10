@@ -46,6 +46,7 @@ var deploymentChanges = map[string]any{
 	"ragEndpointName":      "lab-model",
 	"chatEngine":           "studio",
 	"mainLibraryAdders":    "admins",
+	"mainLibraryEditors":   "admins",
 	"bannerText":           "NOTICE",
 	"theme":                "dark",
 	"navWidth":             300,
@@ -53,7 +54,10 @@ var deploymentChanges = map[string]any{
 	"sections":             []any{"chat", "library", "settings"},
 	"workflowCollection":   []any{"marketplace/hello"},
 	"extdbPreview":         true,
-	"voiceUrl":             "https://voice.example.com",
+	"voicePreview":         true,
+	"voiceService":         "http://127.0.0.1:8771",
+	"ursaPreview":          true,
+	"ursaDashboard":        "/opt/ursa/bin/ursa-dashboard",
 	"appName":              "Lab",
 	"kbMission":            "Our lab.",
 	"claudeCodeAccounts":   "on",
@@ -281,55 +285,93 @@ func TestConfigSignedOut(t *testing.T) {
 	}
 }
 
-// Voice runs on the grounded model's agent mode, which is refused where
-// people sign in: the page is offered it only on a Studio without sign-in.
-func TestVoiceIsOfferedOnlyWithoutSignIn(t *testing.T) {
-	for _, c := range []struct {
-		env  map[string]string
-		want bool
-	}{
-		{map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"}, true},
-		{map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}, false},
-	} {
-		for k, v := range c.env {
-			t.Setenv(k, v)
+// voiceOn is whether /api/config offers the person the Voice button.
+func voiceOn(t *testing.T, b map[string]any) bool {
+	t.Helper()
+	voice, _ := b["features"].(map[string]any)["voice"].(map[string]any)
+	if _, ok := voice["url"]; ok {
+		t.Errorf("the page is given the voice service's address: %v", voice)
+	}
+	return voice["enabled"] == true
+}
+
+// Voice mode puts the person's words into their chat and the chat's own
+// replies into speech, through the chat as theirs, so it is offered to
+// everyone who may chat: on a Studio with sign-in, those signed in. It
+// needs the preview; the address defaults to Speakrail's page port here.
+func TestVoiceIsOfferedToEveryoneWhoChats(t *testing.T) {
+	on := map[string]string{"VOICE_PREVIEW": "1"}
+	if !voiceOn(t, newEnv(t, on).do("GET", "/api/config", nil).body) {
+		t.Error("a Studio without sign-in, the default address: not offered")
+	}
+	if voiceOn(t, newEnv(t, map[string]string{"VOICE_PREVIEW": "", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}).do("GET", "/api/config", nil).body) {
+		t.Error("offered with the preview off")
+	}
+	for k, v := range on {
+		t.Setenv(k, v)
+	}
+	e := signedIn(t)
+	for _, who := range []string{"boss", "deputy", "ada"} {
+		if !voiceOn(t, e.doAs(who, "GET", "/api/config", nil).body) {
+			t.Errorf("%s: not offered", who)
 		}
-		e := newEnv(t, c.env)
-		for _, who := range []string{"", "ada"} {
-			b := e.do("GET", "/api/config", nil).body
-			if who != "" {
-				b = e.doAs(who, "GET", "/api/config", nil).body
-			}
-			voice, _ := b["features"].(map[string]any)["voice"].(map[string]any)
-			if voice["enabled"] != c.want {
-				t.Errorf("%v %q: %v", c.env, who, voice)
-			}
+	}
+	jwks := map[string]string{"VOICE_PREVIEW": "1", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}
+	if voiceOn(t, newEnv(t, jwks).do("GET", "/api/config", nil).body) {
+		t.Error("offered to someone not signed in")
+	}
+}
+
+// URSA is off until it is switched on, and its setting names no program but
+// its own.
+func TestUrsaPreviewSaved(t *testing.T) {
+	e := newEnv(t, nil)
+	effective := func() map[string]any {
+		return e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	}
+	if eff := effective(); eff["ursaPreview"] == true {
+		t.Fatal("on before anyone switched it on")
+	}
+	for _, bad := range []string{"/bin/sh", "ursa-dashboard --host 0.0.0.0", "ftp://ursa.example"} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaDashboard": bad}); r.status != 400 {
+			t.Errorf("%q: %d %s", bad, r.status, r.raw)
+		}
+	}
+	for _, good := range []string{"~/ursa/venv/bin/ursa-dashboard", "http://127.0.0.1:8765", ""} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaPreview": true, "ursaDashboard": " " + good}); r.status != 200 {
+			t.Fatalf("%q: %d %s", good, r.status, r.raw)
+		}
+		if eff := effective(); eff["ursaPreview"] != true || eff["ursaDashboard"] != good {
+			t.Errorf("after a save of %q: %v %v", good, eff["ursaPreview"], eff["ursaDashboard"])
 		}
 	}
 }
 
-// A voiceEnabled saved from Settings, which no longer offers voice, is not
-// read, and a save no longer takes it: only VOICE_ENABLED turns voice on.
-func TestSavedVoiceIsNotRead(t *testing.T) {
+// The preview is saved from Settings, Feature previews; the address loses
+// a trailing slash and must be http(s). The Unmute preview's saved
+// voiceEnabled and voiceUrl, which it replaced, are not read.
+func TestVoicePreviewSaved(t *testing.T) {
 	e := newEnv(t, nil)
 	os.MkdirAll(e.ix, 0o755)
 	os.WriteFile(filepath.Join(e.ix, "settings.json"), []byte(`{"voiceEnabled":true,"voiceUrl":"https://voice.example"}`), 0o644)
-	b := e.do("GET", "/api/config", nil).body
-	if voice, _ := b["features"].(map[string]any)["voice"].(map[string]any); voice["enabled"] != false {
-		t.Fatalf("a saved voiceEnabled turned voice on: %v", voice)
+	if voiceOn(t, e.do("GET", "/api/config", nil).body) {
+		t.Fatal("the Unmute preview's saved settings turned voice on")
 	}
-	if r := e.do("PUT", "/api/settings", map[string]any{"voiceEnabled": true}); r.status != 200 {
+	if r := e.do("PUT", "/api/settings", map[string]any{"voiceService": "ftp://voice.example"}); r.status != 400 {
+		t.Fatalf("an ftp address: %d %s", r.status, r.raw)
+	}
+	if r := e.do("PUT", "/api/settings", map[string]any{"voicePreview": true, "voiceService": " http://127.0.0.1:8770/ "}); r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
-	if got := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)["voiceEnabled"]; got != false {
-		t.Fatalf("voiceEnabled after a save: %v", got)
+	eff := e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	if eff["voicePreview"] != true || eff["voiceService"] != "http://127.0.0.1:8770" {
+		t.Fatalf("after a save: %v %v", eff["voicePreview"], eff["voiceService"])
 	}
-
-	// VOICE_ENABLED=1 and VOICE_URL from the environment keep voice on.
-	env := newEnv(t, map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://voice.example"})
-	voice, _ := env.do("GET", "/api/config", nil).body["features"].(map[string]any)["voice"].(map[string]any)
-	if voice["enabled"] != true || voice["url"] != "https://voice.example" {
-		t.Fatalf("voice from the environment: %v", voice)
+	if _, ok := eff["voiceUrl"]; ok {
+		t.Fatal("voiceUrl is still in the effective settings")
+	}
+	if !voiceOn(t, e.do("GET", "/api/config", nil).body) {
+		t.Fatal("not offered after the save")
 	}
 }
 
@@ -392,6 +434,31 @@ func TestWhoAddsToTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
 		t.Fatalf("admins: %d %s %v", r.status, r.raw, eff())
 	}
 	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "everyone"}); r.status != 200 || eff() != "everyone" {
+		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
+	}
+}
+
+// Who changes what is in the main library is everyone signed in until an
+// administrator leaves it to adding only; only administrators set it, to
+// one of its two values (or MAIN_LIBRARY_EDITORS in the environment).
+func TestWhoChangesTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
+	e := signedIn(t)
+	eff := func() any {
+		return e.doAs("boss", "GET", "/api/settings", nil).body["effective"].(map[string]any)["mainLibraryEditors"]
+	}
+	if got := eff(); got != "everyone" {
+		t.Fatalf("default: %v", got)
+	}
+	if r := e.doAs("sam", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "admins"}); r.status != 403 {
+		t.Fatalf("sam: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "anyone"}); r.status != 400 {
+		t.Fatalf("an unknown value: %d %s", r.status, r.raw)
+	}
+	if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "admins"}); r.status != 200 || eff() != "admins" {
+		t.Fatalf("admins: %d %s %v", r.status, r.raw, eff())
+	}
+	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryEditors": "everyone"}); r.status != 200 || eff() != "everyone" {
 		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
 	}
 }

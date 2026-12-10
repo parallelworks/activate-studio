@@ -76,12 +76,19 @@ type TextFS interface {
 // is not edited.
 var SpaceText TextFS
 
+// BucketText edits text files in a person's own bucket library
+// (internal/libapi); nil, and their text is not edited.
+var BucketText TextFS
+
 // textLocks takes the saves of one file on this computer one at a time.
 var textLocks sync.Map
 
 // textTarget is the library and path a text request names, refused where
 // the Library's other edits are.
-func (m *Module) textTarget(r *http.Request) (Library, string, error) {
+//
+// creating: the request makes a new file, which a person who may only add
+// to the main library (AddOnly) may do; nothing there is written over.
+func (m *Module) textTarget(r *http.Request, creating bool) (Library, string, error) {
 	var lib Library
 	var err error
 	rel := qs(r, "path")
@@ -93,13 +100,16 @@ func (m *Module) textTarget(r *http.Request) (Library, string, error) {
 	if err != nil {
 		return lib, "", err
 	}
+	if creating && lib.AddOnly && lib.Primary && !lib.AsViewer() && !lib.Elsewhere() && lib.SourceRoot != "" {
+		return lib, rel, nil
+	}
 	switch {
 	case lib.ReadOnlyWhy != "":
 		return lib, "", Error(403, "%s", lib.ReadOnlyWhy)
 	case !lib.Writable:
 		return lib, "", Error(403, "%s is read only", lib.Label)
-	case lib.AsViewer():
-		if SpaceFiles == nil || SpaceText == nil {
+	case lib.WrittenThrough():
+		if FilesOf(lib) == nil || TextOf(lib) == nil {
 			return lib, "", Error(403, "%s is read only here", lib.Label)
 		}
 	case !lib.Primary || lib.Elsewhere() || lib.SourceRoot == "":
@@ -128,7 +138,7 @@ func checkText(name string, b []byte) error {
 // openText is GET /api/kb/text: a file's whole text, to edit, with its
 // version. Only where the viewer may save it.
 func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, err := m.textTarget(r)
+	lib, rel, err := m.textTarget(r, false)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
@@ -136,8 +146,8 @@ func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var b []byte
-	if lib.AsViewer() {
-		b, err = SpaceText.OpenText(r, lib, rel, MaxEditBytes+1)
+	if lib.WrittenThrough() {
+		b, err = TextOf(lib).OpenText(r, lib, rel, MaxEditBytes+1)
 	} else {
 		b, err = readLocalText(lib.SourceRoot, rel)
 	}
@@ -155,7 +165,7 @@ func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
 // bytes. base is the version it was opened at, or "none" to make a new
 // file. Always a PUT of bytes, which a page of another site cannot send.
 func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, err := m.textTarget(r)
+	lib, rel, err := m.textTarget(r, qs(r, "base") == NoBase)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
@@ -179,10 +189,10 @@ func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	switch {
-	case lib.AsViewer() && base == NoBase:
-		err = SpaceText.CreateText(r, lib, rel, b)
-	case lib.AsViewer():
-		err = SpaceText.SaveText(r, lib, rel, b, base)
+	case lib.WrittenThrough() && base == NoBase:
+		err = TextOf(lib).CreateText(r, lib, rel, b)
+	case lib.WrittenThrough():
+		err = TextOf(lib).SaveText(r, lib, rel, b, base)
 	case base == NoBase:
 		err = createLocalText(lib.SourceRoot, rel, b)
 	default:
@@ -200,11 +210,18 @@ func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if lib.Primary {
+		action := "edit"
+		if base == NoBase {
+			action = "new file"
+		}
+		m.changed(r, action, rel)
+	}
 	// Indexed as an upload is: the main library's by the pass the client
 	// asks for next, a person's own library by itself once changes settle.
 	out := O("path", rel, "version", TextVersion(b), "size", len(b), "indexed", false, "deferred", true)
-	if lib.AsViewer() {
-		SpaceFiles.Changed(r, lib, []string{rel})
+	if lib.WrittenThrough() {
+		FilesOf(lib).Changed(r, lib, []string{rel})
 		out.Set("reindexing", true)
 	}
 	writeJSON(w, 200, out)

@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -28,8 +29,8 @@ import (
 // people sign in to is read by everyone there, so the tool saves there
 // only when the person asked for it. Saving the chat again replaces the
 // copy saved before, except where the person may only add files (the main
-// library for someone who is not its administrator, Settings,
-// mainLibraryAdders), where a copy already there stays.
+// library where Settings leaves it to adding only for those who do not
+// administer it, mainLibraryEditors), where a copy already there stays.
 
 func init() {
 	goExecutors["save_chat_to_library"] = (*Module).toolSaveChat
@@ -71,10 +72,10 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 	rel := conversations.ExportDir + "/" + conversations.TranscriptName(c)
 	signIn := m.A.Cfg.AuthEnabled()
 	var own, others []chatDest
-	if kb.LibraryResolver != nil && kb.SpaceFiles != nil && (user(r) != nil || !signIn) {
+	if kb.LibraryResolver != nil && (kb.SpaceFiles != nil || kb.BucketFiles != nil) && (user(r) != nil || !signIn) {
 		if libs, err := kb.LibraryResolver.All(r); err == nil {
 			for _, l := range libs {
-				if l.Primary || !l.Writable || l.Bucket {
+				if l.Primary || !l.Writable || !l.WrittenThrough() || kb.FilesOf(l) == nil {
 					continue
 				}
 				d := chatDest{Library: l.ID, Label: l.Label, Path: rel, Replaces: true, lib: l, writer: writeSpace}
@@ -84,6 +85,8 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 					d.Readers = "Only you can read it there."
 					own = append(own, d)
 					continue
+				case l.Bucket:
+					d.Readers = "It is written in the bucket as you, and the bucket's permissions say who else can read it."
 				case l.SharedFrom != "":
 					d.Readers = fmt.Sprintf("It is %s's folder: they and the others they share it with can read it.", l.SharedFrom)
 				default:
@@ -182,14 +185,19 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 	}
 	if d.writer == writeSpace {
 		// An error here is a folder already there; Put says if it is not.
-		_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
-		if err := kb.SpaceFiles.Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
+		if !d.lib.Bucket {
+			_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
+		}
+		if err := kb.FilesOf(d.lib).Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
 			return err
 		}
-		kb.SpaceFiles.Changed(r, d.lib, []string{d.Path})
+		kb.FilesOf(d.lib).Changed(r, d.lib, []string{d.Path})
 		return nil
 	}
 	err := m.saveChatHere(r.Context(), c, d.Path, body, d.Replaces)
+	if err == nil && d.lib.Primary {
+		mainlib.Changed(m.A.Log, r, "save chat", d.Path)
+	}
 	if errors.Is(err, fs.ErrExist) {
 		return apierr.New(409, "a copy of this chat is already in %s as %s, and only an administrator can replace a file there", d.Label, d.Path)
 	}

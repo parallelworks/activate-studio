@@ -21,12 +21,14 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // TextMain is `studio-remote text`, enrich.py's arguments:
 //
 //	--kb-root DIR --index DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--jobs N]
 //	[--no-ocr] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--no-documents] [--report FILE]
+//	[--skip-file FILE]
 //
 // It fills the extract cache, writes the words table of every db.db under
 // --index, and writes the report enrich.py writes: per document type the
@@ -48,12 +50,22 @@ func TextMain(args []string, stdout, stderr io.Writer) int {
 	soffice := fs.String("soffice", "", "LibreOffice's soffice, for .ppt, .xls, .doc and OpenDocument files")
 	noDocs := fs.Bool("no-documents", false, "index PDFs and Office documents by name only")
 	report := fs.String("report", "", "write what was read to this JSON file")
+	skipFile := fs.String("skip-file", "", "the folder names to pass over, one a line: gufi_dir2index's skip file (default: the built-in lists)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *kb == "" || *ix == "" || *cache == "" || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "usage: studio-remote text --kb-root DIR --index DIR --extract-cache DIR [options]")
 		return 2
+	}
+	var skip map[string]bool
+	if *skipFile != "" {
+		names, err := skipfile.Read(*skipFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "text: %v\n", err)
+			return 2
+		}
+		skip = skipfile.Set(names)
 	}
 	switch *pdfReader {
 	case "auto", "pdftotext", "pypdf":
@@ -85,7 +97,7 @@ func TextMain(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	sum, err := x.Run(ctx, extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse})
+	sum, err := x.Run(ctx, extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip})
 	if err != nil {
 		fmt.Fprintf(stderr, "text: %v\n", err)
 		return 1
@@ -93,7 +105,7 @@ func TextMain(args []string, stdout, stderr io.Writer) int {
 	index.LeaveOutOwn(filepath.Join(*ix, *subdir), filepath.Join(*kb, *subdir), logf)
 	ocr := !*noOCR && tools.Tesseract != ""
 	res, err := index.WriteWords(ctx, index.WordsOptions{KBRoot: *kb, Index: *ix, Cache: *cache, Subdir: *subdir, NoRecurse: *noRecurse,
-		Jobs: *jobs, NoDocuments: *noDocs, Soffice: *soffice != "", ImagesUseful: ocr, Warn: logf})
+		Jobs: *jobs, NoDocuments: *noDocs, Soffice: *soffice != "", ImagesUseful: ocr, Skip: skip, Warn: logf})
 	if err != nil {
 		fmt.Fprintf(stderr, "text: %v\n", err)
 		return 1

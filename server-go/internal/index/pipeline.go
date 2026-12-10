@@ -26,6 +26,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -288,25 +289,14 @@ func (c *jobCtx) kind() string {
 	return c.rec.pub.Kind
 }
 
-func (ix *Indexer) ensureSkipFile() string {
-	if !exists(ix.P.SkipFile) {
-		os.MkdirAll(ix.P.IndexBase, 0o755)
-		os.WriteFile(ix.P.SkipFile, []byte(strings.Join(append(append([]string{}, ExcludeDirs...), ".claude", ".github"), "\n")+"\n"), 0o644)
-	}
-	return ix.P.SkipFile
-}
-
 func (ix *Indexer) gufiEnv(extra map[string]string, noLib bool) []string {
 	return gufi.EnvFor(ix.P.GufiBin, os.Environ(), extra, gufi.EnvOptions{NoLibraries: noLib})
 }
 
-// surveyDirs counts the folders indexing enters, and lists those whose
-// owner may not write them.
-func surveyDirs(root string, maxLevel0 bool) (int, []Locked) {
-	skip := map[string]bool{".claude": true, ".github": true}
-	for _, d := range ExcludeDirs {
-		skip[d] = true
-	}
+// surveyDirs counts the folders indexing enters, those skipNames does not
+// name, and lists those whose owner may not write them.
+func surveyDirs(root string, maxLevel0 bool, skipNames []string) (int, []Locked) {
+	skip := skipfile.Set(skipNames)
 	modes := lockingUser()
 	var mu sync.Mutex
 	n := 0
@@ -407,7 +397,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := ph.start(0); err != nil {
 		return "", err
 	}
-	total, locked := surveyDirs(src, maxLevel0)
+	total, locked := surveyDirs(src, maxLevel0, ix.SkipDirs())
 	ph.progress(0, total, nil)
 	if err := rmTree(dest); err != nil {
 		return "", err
@@ -438,7 +428,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if maxLevel0 {
 		args = append(args, "--max-level", "0")
 	}
-	args = append(args, "--skip-file", ix.ensureSkipFile(), src, dest)
+	args = append(args, "--skip-file", ix.P.SkipFile, src, dest)
 	_, err := c.runTool(nil, tool{
 		name: "gufi_dir2index", cmd: filepath.Join(ix.P.GufiBin, "gufi_dir2index"), args: args, env: ix.gufiEnv(nil, false),
 		onDenied: func(paths []string) {
@@ -650,8 +640,12 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	if err != nil {
 		return "", err
 	}
+	skip, types := ix.SkipDirs(), ix.SkipTypes()
 	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
-		"--pdf-reader", c.settings.PDFReader)
+		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile)
+	if len(types) > 0 {
+		args = append(args, "--skip-types-file", ix.P.SkipTypesFile)
+	}
 	if s.subdir != "" {
 		args = append(args, "--subdir", s.subdir)
 	}
@@ -660,6 +654,9 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	}
 	if !c.settings.OCR {
 		args = append(args, "--no-ocr")
+	}
+	if c.download {
+		args = append(args, "--download")
 	}
 	if c.settings.LegacyOffice {
 		if so := ix.Hooks.SofficeFound(); so != "" {
@@ -674,9 +671,12 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	if reused, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR); ok {
+	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types); ok {
 		if c.aborted() {
 			return "", ErrCancelled
+		}
+		if c.read != nil {
+			c.with(func(*IndexJob) { *c.read = DocumentsRead{OnlineOnly: online, Counted: true} })
 		}
 		return convertedNote(0, reused, 0), nil
 	}
@@ -692,12 +692,18 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	note := ""
 	if len(out) > 0 {
 		var s struct {
-			Converted int `json:"converted"`
-			Reused    int `json:"reused"`
-			Failed    int `json:"failed"`
+			Converted   int              `json:"converted"`
+			Reused      int              `json:"reused"`
+			OnlineOnly  int              `json:"onlineOnly"`
+			UnreadCount int              `json:"unreadCount"`
+			Unread      []extract.Unread `json:"unread"`
 		}
 		if json.Unmarshal([]byte(out[len(out)-1]), &s) == nil {
-			note = convertedNote(s.Converted, s.Reused, s.Failed)
+			note = convertedNote(s.Converted, s.Reused, s.UnreadCount)
+			if c.read != nil {
+				c.with(func(*IndexJob) { *c.read = DocumentsRead{OnlineOnly: s.OnlineOnly, Counted: true} })
+			}
+			c.addUnread(s.UnreadCount, s.Unread)
 		}
 	}
 	return note, nil
@@ -723,10 +729,11 @@ func convertedNote(converted, reused, failed int) string {
 // read, a folder not listed, a root build, whose pass also makes the
 // cache private) is left to the child, which reports it as before. ocr is
 // the OCR setting: where tesseract can't run, a thin PDF entry still
-// starts the child, which then keeps it.
-func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr bool) (reused int, ok bool) {
+// starts the child, which then keeps it. skip is the skip file's names,
+// which the child passes over, and types the file types it does not read.
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string) (reused, online int, ok bool) {
 	if posixaccess.FileLevel() {
-		return 0, false
+		return 0, 0, false
 	}
 	getenv := envLookup(env)
 	var ext []extract.External
@@ -734,7 +741,7 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		var err error
 		if ext, err = extract.LoadExternal(path); err != nil {
 			if required || !errors.Is(err, os.ErrNotExist) {
-				return 0, false
+				return 0, 0, false
 			}
 			ext = nil
 		}
@@ -742,6 +749,7 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 	logged := false
 	x, err := extract.ForPlan(extract.Options{
 		OCR:      ocr,
+		Download: download,
 		Vision:   extract.Vision{Model: getenv("ADE_VISION_MODEL")},
 		External: ext,
 		// A thin PDF's page count, as the child counts it.
@@ -749,18 +757,19 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		Log:   func(string) { logged = true },
 	})
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	reused, ok, err = x.Unchanged(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse})
+	reused, online, ok, err = x.UnchangedOnline(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse,
+		Skip: skipfile.Set(skip), SkipTypes: types})
 	if err != nil || !ok || logged {
-		return 0, false
+		return 0, 0, false
 	}
 	// The child makes the cache its builder's alone on every pass
 	// (extract.Run); a pass that does not start it must too.
 	if err := posixaccess.PrivateDir(cacheRoot); err != nil && posixaccess.FileLevel() {
-		return 0, false
+		return 0, 0, false
 	}
-	return reused, true
+	return reused, online, true
 }
 
 // envLookup is os.Getenv for a child's environment: the last value of a
@@ -833,9 +842,15 @@ func (c *jobCtx) text(o textScope) error {
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
 		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
-		Soffice: soffice, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
-		Progress: func(done, total int) { ph.progress(done, total, nil) },
-		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
+		Soffice: soffice, Download: c.download, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
+		Skip:      skipfile.Set(ix.SkipDirs()),
+		SkipTypes: ix.SkipTypes(),
+		Progress:  func(done, total int) { ph.progress(done, total, nil) },
+		Warn:      func(s string) { c.log("text: " + strings.TrimSpace(s)) },
+		Unread: func(u extract.Unread) {
+			c.log("text: cannot read " + u.Path + ": " + u.Reason)
+			c.addUnread(1, []extract.Unread{u})
+		},
 	})
 	if c.aborted() {
 		return ErrCancelled
@@ -843,11 +858,33 @@ func (c *jobCtx) text(o textScope) error {
 	if err != nil {
 		return fmt.Errorf("text: %w", err)
 	}
+	c.notIndexed(res.Missing, res.Absent)
 	if res.NameOnly > 0 {
 		c.log(fmt.Sprintf("text: %s files indexed by name only: their permissions are narrower than their folder's, and anyone who can enter a folder can read its index (%s)", enUS(res.NameOnly), posixaccess.Env))
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// notIndexed records documents that were read but whose text is not in
+// the index: each named in the log with why, and counted on the job and
+// the documents pass's DocumentsRead, for the card's one line.
+func (c *jobCtx) notIndexed(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	for _, u := range list {
+		c.log("text: not in the index: " + u.Path + ": " + u.Reason)
+	}
+	if count > len(list) {
+		c.log(fmt.Sprintf("text: and %s more documents read are not in the index", enUS(count-len(list))))
+	}
+	c.with(func(j *IndexJob) {
+		j.NotIndexed += count
+		if c.read != nil {
+			c.read.NotIndexed += count
+		}
+	})
 }
 
 // startClones starts the text phase's clones of previous, the live index
@@ -1561,7 +1598,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
-	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
+	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 // StartBuild is startBuild: the whole main folder, as one job; a second

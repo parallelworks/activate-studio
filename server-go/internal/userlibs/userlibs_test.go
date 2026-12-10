@@ -88,6 +88,7 @@ var noNetwork = []string{"https_proxy=http://127.0.0.1:9", "HTTPS_PROXY=http://1
 func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
 	dir := t.TempDir()
+	noShared(t, dir)
 	h := &harness{t: t, dir: dir, homes: map[string]string{}, failing: map[string]string{}, failCode: 255, path: map[string]string{}}
 	h.env = map[string]string{
 		"PW_GATEWAY_URL":     "https://platform.test/api/openai/v1",
@@ -767,7 +768,7 @@ func TestQueryOnlyHost(t *testing.T) {
 	match(t, stepDetail(r, "gufi"), `on the login's PATH\.$`, "gufi")
 	eq(t, []any{r.Body["shell"], r.Body["gufiBin"], r.Body["directories"]}, []any{false, "", 1}, "query only")
 	tilde := h.post("/api/user-libraries/ssh/test", map[string]any{"destination": "me@locked", "indexRoot": "~/idx/proj"})
-	match(t, stepDetail(tilde, "index"), `runs no shell, so ~ cannot be resolved there`, "tilde")
+	match(t, stepDetail(tilde, "index"), `runs only gufi_query, so ~ cannot be read there\. Type the absolute path of the index\.$`, "tilde")
 	added := h.post("/api/user-libraries/ssh", map[string]any{"destination": "me@locked", "indexRoot": index})
 	eq(t, added.Status, 200, "added")
 	defs := h.m.Users.Load("single")
@@ -847,4 +848,22 @@ esac
 	if left := h.m.Users.Load("single"); len(left) != 0 {
 		t.Errorf("still listed: %v", left)
 	}
+}
+
+// noShared keeps this computer's own /shared out of a test: the stand-in
+// hosts' is dir/shared, which a test makes to have one.
+func noShared(t *testing.T, dir string) string {
+	was := sharedTop
+	sharedTop = filepath.Join(dir, "shared")
+	t.Cleanup(func() { sharedTop = was })
+	return sharedTop
+}
+
+func accountHere(t *testing.T) string {
+	t.Helper()
+	b, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
 }

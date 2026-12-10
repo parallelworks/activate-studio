@@ -70,6 +70,9 @@ type extRecord struct {
 	// Dropped counts the db.db files they were dropped from.
 	ExtOnly bool `json:"extOnly,omitempty"`
 	Dropped int  `json:"dropped,omitempty"`
+	// Kept counts the files whose text stays in the index's own tables,
+	// since GUFI's format cannot key them (extdb.ExportStats.Left).
+	Kept int `json:"kept,omitempty"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -140,10 +143,32 @@ func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 		rec.Error = "its shards keep text without vectors: " + sh.VectorError
 	}
 	if err := b.saveExtRecord(id, rec); err != nil {
-		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
+		b.logLib(id, fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
 	}
 	if first {
-		b.log(fmt.Sprintf("library %s: its external databases are now written in GUFI's common schema", b.libName(id)))
+		b.logLib(id, fmt.Sprintf("library %s: its external databases are now written in GUFI's common schema", b.libName(id)))
+	}
+}
+
+// extKept records and logs the files an export left in the index's own
+// tables, since GUFI's format cannot key them.
+func (b *builds) extKept(id string, ex extdb.ExportStats) {
+	rec := b.extRecordOf(id)
+	if rec.Kept == ex.Left && ex.Left == 0 {
+		return
+	}
+	rec.Kept = ex.Left
+	if ex.Left > 0 {
+		rec.Error = strings.TrimPrefix(rec.Error+"; "+extdb.LeftNote(ex.Left), "; ")
+	}
+	if err := b.saveExtRecord(id, rec); err != nil {
+		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(id), err))
+	}
+	for _, k := range ex.Kept {
+		b.log(fmt.Sprintf("library %s: text kept in the index's own tables: %s: %s", b.libName(id), k.Path, k.Why))
+	}
+	if ex.Left > len(ex.Kept) {
+		b.log(fmt.Sprintf("library %s: text kept in the index's own tables: and %d more files", b.libName(id), ex.Left-len(ex.Kept)))
 	}
 }
 
@@ -152,7 +177,7 @@ func (b *builds) extFailed(id string, err error) {
 	rec := b.extRecordOf(id)
 	rec.Error = truncRunes(err.Error(), 400)
 	b.saveExtRecord(id, rec)
-	b.log(fmt.Sprintf("library %s: writing its GUFI external databases: %s", b.libName(id), err))
+	b.logLib(id, fmt.Sprintf("library %s: writing its GUFI external databases: %s", b.libName(id), err))
 }
 
 // extLib is a library the preview writes.
@@ -293,6 +318,40 @@ func (b *builds) extRun(id string) {
 	if err != nil && !b.stopping.Load() {
 		b.extFailed(id, err)
 	}
+	if l.Kind == "folder" && !b.stopping.Load() {
+		b.extTextCheck(l)
+	}
+}
+
+// extTextCheck looks, after a write in GUFI's format, for documents a
+// folder library read whose text its index holds in neither format
+// (textNotInIndex): each is named in the index log with why, and
+// its card counts them, as a text pass's own check does.
+func (b *builds) extTextCheck(l extLib) {
+	cache := ""
+	if l.Primary {
+		cache = filepath.Join(b.s.a.Cfg.IndexDir, "extract")
+	} else if d := b.s.Reg.AddedDef(l.ID); d != nil && d.Build != nil {
+		cache = d.Build.CacheRoot
+	}
+	n, list := textNotInIndex(l.Index, cache)
+	if n == 0 {
+		return
+	}
+	name := b.libName(l.ID)
+	for _, u := range list {
+		b.log(fmt.Sprintf("library %s: text: not in the index: %s: %s", name, u.Path, u.Reason))
+	}
+	if n > len(list) {
+		b.log(fmt.Sprintf("library %s: text: and %d more documents read are not in the index", name, n-len(list)))
+	}
+	b.log(fmt.Sprintf("library %s: %d documents were read, but their text is not in the index; Rebuild puts it back from what was read", name, n))
+	if l.Primary {
+		return
+	}
+	b.s.Reg.UpdateBuild(l.ID, func(lb *libraries.LocalBuild) {
+		lb.NotIndexed = max(lb.NotIndexed, int64(n))
+	})
 }
 
 // extEarlierDelay is how long after the Studio starts it looks for
@@ -324,10 +383,15 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 		if l.Kind != "folder" || l.Building {
 			continue
 		}
+		// One written in GUFI's format by an earlier Studio may have lost
+		// text its write could not put: its card says so.
+		if b.extRecordOf(l.ID).Format == extdb.Prefix {
+			b.extTextCheck(l)
+		}
 		if rec := b.extRecordOf(l.ID); rec.Format != extdb.Prefix || rec.ExtOnly || !hasOwnTables(l.Index) {
 			continue
 		}
-		b.log(fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
 		b.extSchedule(l.ID, 0)
 	}
 }
@@ -475,6 +539,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		return err
 	}
 	b.markExt(l.ID, fsid, sh)
+	b.extKept(l.ID, ex)
 	defer func() {
 		b.s.Reg.StaleProbe(l.Index)
 		search.InvalidateDbList()
@@ -497,12 +562,22 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if vectorsMoved {
 		drop = append(drop, "gvec", "gvecmodel", "gchunks")
 	}
+	// A folder with text its shards do not hold keeps its tables.
+	dirs := make([]string, 0, len(owns))
+	for d := range owns {
+		dirs = append(dirs, d)
+	}
+	keep, held := extdb.Droppable(l.Index, dirs, ex)
+	for d, why := range held {
+		b.log(fmt.Sprintf("library %s: %s keeps its text in the index's own tables: %s", b.libName(l.ID), orStr(extdb.IndexRel(l.Index, d), "its top folder"), why))
+	}
 	// A db.db replaced since it was read (a sync that swapped its folder)
 	// holds text not written to the shards yet: it is left for the next
 	// write.
 	var dbs []string
 	vecs := false
-	for d, o := range owns {
+	for _, d := range keep {
+		o := owns[d]
 		dbFile := filepath.Join(d, "db.db")
 		if st, err := os.Stat(dbFile); err != nil || !os.SameFile(st, o.file) {
 			continue
@@ -519,7 +594,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		rec.Error = truncRunes("dropping the Studio's own tables: "+derr.Error(), 400)
 	}
 	if err := b.saveExtRecord(l.ID, rec); err != nil {
-		b.log(fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(l.ID), err))
+		b.logLib(l.ID, fmt.Sprintf("library %s: recording its GUFI external databases: %s", b.libName(l.ID), err))
 	}
 	if derr != nil {
 		return fmt.Errorf("dropping the Studio's own tables: %w", derr)
@@ -577,20 +652,22 @@ type extdbLibrary struct {
 	Shards    int    `json:"shards"`
 	Vectors   int    `json:"vectors"`
 	Writing   bool   `json:"writing"`
-	// Building: a library on another system being built, whose build
-	// writes its format.
+	// Building: a library being built, here or on another system, whose
+	// build writes its format; the page follows it until it is done.
 	Building bool   `json:"building,omitempty"`
 	Error    string `json:"error,omitempty"`
 	// ExtOnly: its text (and, where they were moved, its vectors) are in
 	// its shards alone, the Studio's own tables dropped from its index.
 	ExtOnly bool `json:"extOnly,omitempty"`
+	// Kept counts the files whose text stays in its index's own tables.
+	Kept int `json:"kept,omitempty"`
 }
 
 // extdbStatus is GET /api/extdb: where each library's GUFI index and
 // spread tree are, and whether it is written in GUFI's format yet. Only
 // the Studio's administrators see it.
 func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
-	if ok, why := mainlib.Request(s.a, r); !ok {
+	if ok, why := mainlib.AdminRequest(s.a, r); !ok {
 		return apierr.New(403, "%s", orStr(why, "Only the Studio's administrators see this."))
 	}
 	b := s.builds
@@ -599,14 +676,15 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		rec := b.extRecordOf(l.ID)
 		dir := b.extDir(l.ID)
 		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
-			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID)}
+			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID),
+			Building: l.Building}
 		e.Artifact = filepath.Join(dir, "ext-text.db")
 		if l.Kind == "bucket" {
 			e.Artifact, _ = s.bucketTextPaths(l.ID)
 		}
 		if rec.Format == extdb.Prefix {
 			e.Format, e.Fsid, e.WrittenAt, e.Files, e.Shards, e.Vectors, e.Error = rec.Format, rec.Fsid, rec.WrittenAt, rec.Files, rec.Shards, rec.Vectors, rec.Error
-			e.ExtOnly = rec.ExtOnly
+			e.ExtOnly, e.Kept = rec.ExtOnly, rec.Kept
 		} else if rec.Error != "" {
 			e.Error = rec.Error
 		}
@@ -638,7 +716,7 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 // extdbWrite is POST /api/extdb/{id}/write: write a library's external
 // databases in GUFI's format now, from what its index already holds.
 func (s *Service) extdbWrite(w http.ResponseWriter, r *http.Request) error {
-	if ok, why := mainlib.Request(s.a, r); !ok {
+	if ok, why := mainlib.AdminRequest(s.a, r); !ok {
 		return apierr.New(403, "%s", orStr(why, "Only the Studio's administrators change this."))
 	}
 	b := s.builds

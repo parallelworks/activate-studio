@@ -57,6 +57,28 @@ type LocalBuild struct {
 	// HasPending says whether the stored entry has the key.
 	Pending    *string `json:"pending"`
 	HasPending bool    `json:"-"`
+	BuildNotes
+}
+
+// BuildNotes are what the last pass over a folder here left unread, and
+// how it reads.
+type BuildNotes struct {
+	// Unread counts the documents no reader could read; UnreadFiles names
+	// the first 50 of them, and the index log all.
+	Unread      int64        `json:"unread,omitempty"`
+	UnreadFiles []UnreadFile `json:"unreadFiles,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is
+	// not in the index (a folder left out of it, say); the index log names
+	// them.
+	NotIndexed int64 `json:"notIndexed,omitempty"`
+	// OnlineOnly counts the files a cloud storage provider keeps online
+	// only, whose text was not read, since reading downloads them.
+	OnlineOnly int64 `json:"onlineOnly,omitempty"`
+	// Download: those files are read too, and downloaded.
+	Download bool `json:"download,omitempty"`
+	// Share is the type of the network share the folder is on ("smbfs",
+	// "nfs4"), "" for a file system of this computer.
+	Share string `json:"share,omitempty"`
 }
 
 type localBuildJSON struct {
@@ -68,12 +90,13 @@ type localBuildJSON struct {
 	BuiltAt   *string `json:"builtAt"`
 	Files     *int64  `json:"files"`
 	Dirs      *int64  `json:"dirs"`
+	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -92,7 +115,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -494,6 +517,13 @@ func joinSpace(a []string) string {
 	return s
 }
 
+// UnreadFile is a file a pass could not read: its path below the library's
+// folder, and why in a few plain words (extract.Unread).
+type UnreadFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // PublicBuild is what Settings shows of a build.
 type PublicBuild struct {
 	IndexDir string         `json:"indexDir"`
@@ -504,6 +534,10 @@ type PublicBuild struct {
 	Files    *int64         `json:"files"`
 	Dirs     *int64         `json:"dirs"`
 	Progress *BuildProgress `json:"progress"`
+	BuildNotes
+	// Cloud: the folder is in a cloud storage provider's folder, whose
+	// files can be online only (dataless.CloudFolder).
+	Cloud bool `json:"cloud,omitempty"`
 }
 
 // SettingsLibrary is a library as Settings shows it (settingsLibrary).
@@ -515,6 +549,10 @@ type SettingsLibrary struct {
 	Build       *PublicBuild           `json:"build,omitempty"`
 	CopyOf      *PublicCopyOf          `json:"copyOf,omitempty"`
 	Bucket      *PublicBucket          `json:"bucket,omitempty"`
+	// RemoveWhy is why the viewer may not remove it: one of the
+	// deployment's libraries on a Studio with sign-in, for a person who
+	// does not administer it.
+	RemoveWhy string `json:"removeWhy,omitempty"`
 }
 
 // PublicCopyOf is what Settings shows of a copy library: where its files

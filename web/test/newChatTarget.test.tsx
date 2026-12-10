@@ -21,7 +21,7 @@ if (!('PointerEvent' in window)) {
 }
 
 const base = { status: 'connected', remoteStart: true, directories: true, claudeCodeAllowed: false, claudeInstalled: false }
-const own = { ...base, id: 'studio', name: 'box', kind: 'existing' }
+const own = { ...base, id: 'studio', name: 'box', kind: 'existing', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'], remoteMaxPermissionMode: 'bypass-permissions' }
 const gpu = { ...base, id: 'm2', name: 'gpu', kind: 'existing', permissionModes: ['read-only', 'accept-edits', 'auto'], remoteMaxPermissionMode: 'accept-edits' }
 const recent = (machineId: string, workspace: string) => ({ machineId, id: workspace, workspace, updatedAt: '2026-11-01T00:00:00Z' })
 
@@ -75,7 +75,7 @@ beforeEach(() => { forgetStarts(); localStorage.clear(); chat.isStreaming = fals
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('where a new pw code chat starts', () => {
-  it('shows the machine and folder the Studio starts it in, and sends nothing for them but the most restrictive mode', async () => {
+  it('shows the machine and folder the Studio starts it in, and sends nothing for them but auto', async () => {
     const asked = studio()
     render(<Chat kept />)
     expect(await machineChip()).toHaveTextContent('box')
@@ -84,7 +84,9 @@ describe('where a new pw code chat starts', () => {
     expect(screen.getByTestId('kept')).toContainElement(screen.getByTestId('pwcode-start'))
     expect(screen.queryByTestId('machine-tools-choice')).toBeNull()
     expect(screen.queryByRole('button', { name: /permission/i })).toBeNull()
-    expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only' })
+    // Auto, though the machine takes bypass-permissions: only a pick
+    // starts there.
+    await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
     await act(async () => { await new Promise(r => setTimeout(r, 100)) })
     // Read once whole, and once for the Studio's own machine alone, which
     // the Studio answers without the platform.
@@ -105,7 +107,7 @@ describe('where a new pw code chat starts', () => {
     expect(rows[0]).toHaveTextContent(/^box \(this Studio\)/)
     expect(rows[0]).toHaveAttribute('aria-checked', 'true')
     expect(rows[1]).toHaveTextContent(/^workspace/)
-    expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only' })
+    expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' })
   })
 
   it('shows a command that wraps, with Copy beside it, for a machine the Studio does not reach', async () => {
@@ -151,7 +153,7 @@ describe('where a new pw code chat starts', () => {
     fireEvent.keyDown(field, { key: 'Enter' })
     await waitFor(async () => expect(await folderChip()).toHaveTextContent('solver'))
     // With the first message, for the conversation it makes.
-    expect(firstMessageStart('c9')).toEqual({ pwcodeMode: 'read-only', pwcodeFolder: '/home/me/solver' })
+    expect(firstMessageStart('c9')).toEqual({ pwcodeMode: 'auto', pwcodeFolder: '/home/me/solver' })
     expect(startOf(null)).toEqual({})
   })
 
@@ -176,10 +178,12 @@ describe('where a new pw code chat starts', () => {
     await createStudioAdapter().streamCompletion!({ conversationId: 'c5', model: 'm', messages: [{ role: 'user', content: 'Hi' }] } as never, { onToken: () => {}, onDone: () => {}, onError: () => {} } as never, new AbortController().signal).catch(() => {})
     expect(sent).toMatchObject({ conversationId: 'c5', pwcodeMachine: 'm2', pwcodeFolder: '/data/runs', pwcodeMode: 'accept-edits' })
     expect(sent.pwcodeModel).toBeUndefined()
-    // And back.
+    // And back. Until the listing describes the machine again, the server
+    // chooses the mode.
     forgetStarts()
     await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
-    expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only' })
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart(null)).toEqual({})
   })
 
   it('starts in the home folder of a machine no session has worked on', async () => {
@@ -298,7 +302,7 @@ describe('where a chat started from the Library starts', () => {
   it('is the new chat\'s alone', () => {
     setStart(null, start)
     expect(startOf('c-old')).toEqual({})
-    expect(firstMessageStart('c-old')).toEqual({ pwcodeMode: 'read-only' })
+    expect(firstMessageStart('c-old')).toEqual({})
     expect(bindLibraryStart('c-new')).toBe(true)
     expect(startOf('c-new')).toEqual(start)
     expect(startOf(null)).toEqual({})
@@ -492,7 +496,7 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     await openPicker()
     await s.release('studio')
     fireEvent.click(await screen.findByText('Scratch'))
-    await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'read-only', pwcodeFolder: '/home/me/space' }))
+    await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto', pwcodeFolder: '/home/me/space' }))
     expect(await folderChip()).toHaveTextContent('space')
   })
 

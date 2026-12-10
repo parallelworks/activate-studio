@@ -407,7 +407,9 @@ func TestHistory(t *testing.T) {
 }
 
 func TestDepthChange(t *testing.T) {
-	r := func(d Depth, ocr bool, speed string) DepthRecord { return DepthRecord{d, ocr, speed} }
+	r := func(d Depth, ocr bool, speed string) DepthRecord {
+		return DepthRecord{Depth: d, OCR: ocr, MeaningSpeed: speed}
+	}
 	cases := []struct {
 		was, now DepthRecord
 		want     string
@@ -430,6 +432,53 @@ func TestDepthChange(t *testing.T) {
 	}
 	if DepthChangeOf(r("text", false, "standard"), r("text", false, "standard")) != nil {
 		t.Error("same record")
+	}
+	// A change of the file types left out reads the text again, and the
+	// meaning with it; at names there is no text to read.
+	iso := []string{".iso"}
+	for _, c := range []struct {
+		was, now DepthRecord
+		want     string
+	}{
+		{r("text", false, "standard"), r("text", false, "standard").With(nil, iso), "true false the file types left out"},
+		{r("meaning-documents", true, "standard").With(nil, iso), r("meaning-documents", true, "standard"), "true true the file types left out and search by meaning"},
+		{r("names", false, "standard"), r("names", false, "standard").With(nil, iso), "false false "},
+	} {
+		ch := DepthChangeOf(c.was, c.now)
+		if got := fmt.Sprintf("%v %v %s", ch.Text, ch.Meaning, ch.Label); got != c.want {
+			t.Errorf("%v to %v: %s, want %s", c.was, c.now, got, c.want)
+		}
+	}
+	if DepthChangeOf(r("text", false, "standard").With(nil, iso), r("text", false, "standard").With(nil, []string{".iso"})) != nil {
+		t.Error("same types")
+	}
+	// A folder name newly listed is taken out of the index; one no longer
+	// listed is the scan's to find. A record from before lists none, so
+	// every name listed now is new to it.
+	git := []string{".git"}
+	ch := DepthChangeOf(r("text", false, "standard").With(git, nil), r("text", false, "standard").With([]string{".git", ".snapshot"}, nil))
+	if !ch.Work() || ch.Text || ch.Meaning || !ch.Lists || !slices.Equal(ch.LeftOut, []string{".snapshot"}) || ch.Label != "the folders left out" {
+		t.Errorf("newly listed: %+v", ch)
+	}
+	if ch = DepthChangeOf(r("text", false, "standard").With([]string{".git", ".snapshot"}, nil), r("text", false, "standard").With(git, nil)); ch.Work() {
+		t.Errorf("no longer listed: %+v", ch)
+	}
+	if ch = DepthChangeOf(r("text", false, "standard"), r("text", false, "standard").With(git, nil)); !slices.Equal(ch.LeftOut, git) {
+		t.Errorf("a record from before: %+v", ch)
+	}
+	var none *DepthChange
+	if none.Work() {
+		t.Error("no change has work")
+	}
+	// The record keeps them; one written before has none.
+	file := filepath.Join(t.TempDir(), "depth.json")
+	WriteDepthRecord(file, r("text", false, "standard").With(git, iso))
+	if got := ReadDepthRecord(file); got == nil || !slices.Equal(got.SkipTypes, iso) || !slices.Equal(got.SkipDirs, git) {
+		t.Errorf("read back: %v", got)
+	}
+	os.WriteFile(file, []byte(`{"depth":"text","ocr":false,"meaningSpeed":"standard"}`), 0o644)
+	if got := ReadDepthRecord(file); got == nil || DepthChangeOf(*got, r("text", false, "standard").With(nil, nil)) != nil {
+		t.Errorf("an earlier record: %v", got)
 	}
 }
 
@@ -621,4 +670,25 @@ func phaseStates(j IndexJob) string {
 		s = append(s, p.ID+":"+p.State)
 	}
 	return strings.Join(s, " ")
+}
+
+// PruneLeftOut takes the folders of names out of an index tree, wherever
+// they are, and nothing else.
+func TestPruneLeftOut(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"db.db", "a/db.db", "a/.snapshot/db.db", "a/.snapshot/hourly/db.db", "b/c/.snapshot/db.db", "b/c/db.db", ".zfs/db.db", "keep.snapshot/db.db"} {
+		write(t, filepath.Join(root, rel), "")
+	}
+	n, found := PruneLeftOut(root, []string{".snapshot", ".zfs", ".git"})
+	if n != 3 || !slices.Equal(found, []string{".snapshot", ".zfs"}) {
+		t.Errorf("pruned %d %q", n, found)
+	}
+	if got := PrunedLine(n, found); got != "took 3 folders named .snapshot, .zfs out of the index, as they are left out now" {
+		t.Errorf("line %q", got)
+	}
+	for rel, want := range map[string]bool{"a": true, "a/.snapshot": false, "b/c": true, "b/c/.snapshot": false, ".zfs": false, "keep.snapshot": true} {
+		if _, err := os.Stat(filepath.Join(root, rel)); (err == nil) != want {
+			t.Errorf("%s there: %v", rel, err == nil)
+		}
+	}
 }

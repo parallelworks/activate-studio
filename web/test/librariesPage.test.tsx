@@ -89,6 +89,12 @@ interface Server {
   /** A whole-folder build the index status reports: none, running, stopped or done. */
   build: 'none' | 'running' | 'cancelled' | 'done'
   deleted?: boolean
+  /** What /api/user-libraries/cloud-home says of each cluster. */
+  cloud?: Record<string, Record<string, unknown>>
+  /** Where each library would move to. */
+  plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
+  /** What /api/user-libraries/there says is gone. */
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
@@ -107,6 +113,8 @@ function stubServer(s: Server) {
     s.calls.push({ method, url, body })
     const path = url.split('?')[0]
     if (s.fail?.[`${method} ${path}`]) return reply({ error: s.fail[`${method} ${path}`] }, 400)
+    const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
+    if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
       return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: s.libs.map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
@@ -117,6 +125,11 @@ function stubServer(s: Server) {
       return reply({ id: depth[1], depth: (body as { depth: string }).depth })
     }
     if (path === '/api/libraries' && method === 'GET') return reply({ canBuild: !!s.canBuild, bucketEndpoints: s.endpoints, libraries: s.libs.map(l => (l.primary ? { ...l, sourceRoot: s.primary, label: s.primary.split('/').pop() } : l)) })
+    const download = /^\/api\/libraries\/([^/]+)\/download$/.exec(path)
+    if (download && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === download[1] && l.build ? { ...l, build: { ...l.build, download: (body as { download: boolean }).download } } : l))
+      return reply({ library: s.libs.find(l => l.id === download[1]), job: null })
+    }
     const through = /^\/api\/libraries\/([^/]+)\/read-through(\/test)?$/.exec(path)
     if (through) {
       const b = body as { destination: string; root?: string; sshOptions?: string }
@@ -231,6 +244,20 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (/^\/api\/user-libraries\/[^/]+\/move$/.test(path)) {
+      return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
+    }
+    if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
+    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
+    if (path === '/api/user-libraries/cloud-home') {
+      const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
+      return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
+    }
+    if (path.startsWith('/api/user-libraries/') && method === 'DELETE') {
+      const id = decodeURIComponent(path.slice('/api/user-libraries/'.length))
+      s.user = s.user.filter(l => l.id !== id)
+      return reply({ ok: true, ...(url.includes('index=1') ? { index: 'deleted' } : {}) })
+    }
     if (path === '/api/agent-sites') return reply({ sites: [{ name: 'c1', kind: 'cluster' }, { name: 'here', kind: 'local' }] })
     if (path === '/api/setup/status') {
       if (!s.standalone) return reply({ firstRun: false, standalone: false, canRestart: false })
@@ -624,13 +651,13 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
     await pickOption('Index depth', 'Text$')
     expect(screen.getByText('Search finds names and the words in files.')).toBeInTheDocument()
-    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you index it')
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you confirm')
     await checked()
-    fireEvent.click(screen.getByRole('button', { name: 'Index' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Create this folder?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
     expect(within(dialog).getByText('~/papers')).toBeInTheDocument()
     expect(posted(s, '/api/libraries/build')).toHaveLength(0)
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     await waitFor(() => expect(posted(s, '/api/libraries/build')).toHaveLength(1))
     expect(posted(s, '/api/libraries/build')[0].body).toEqual({ sourceRoot: '~/papers', depth: 'text', create: true })
     await waitFor(() => expect(success).toHaveBeenCalledWith(expect.stringMatching(/searchable by name once its folders are indexed; text and meaning, where its depth has them, follow in that order\.$/)))
@@ -654,11 +681,11 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
     expect(screen.getByText('No Python 3.10 or later with SQLite\'s full-text module on me@box, so the index has names and metadata only', { selector: 'summary' })).toBeInTheDocument()
     expect(posted(s, '/api/user-libraries/space/test')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data' })
-    fireEvent.click(screen.getByRole('button', { name: 'Index' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Create this folder?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
     expect(dialog).toHaveTextContent('/home/me/data')
     expect(dialog).toHaveTextContent('on me@box:2222, as me')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     const row = await waitFor(() => rowOf('data on box'))
     expect(posted(s, '/api/user-libraries/space')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data', depth: 'meaning-documents', create: true })
     expect(within(row).getByText('Index built there over ssh')).toBeInTheDocument()
@@ -858,6 +885,81 @@ describe('Settings, Indexing, Libraries', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('a library added elsewhere, such as the Library page\'s dialog, joins the list at once with its progress', async () => {
+    const s = server({ libs: [PRIMARY] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    expect(screen.queryByText('Papers', { selector: '.lib-name' })).toBeNull()
+    s.libs = [...s.libs, BUILT_HERE]
+    const { libraryAdded } = await import('../src/libraryWatch')
+    libraryAdded()
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Building')).toBeInTheDocument()
+    expect(row.textContent).toContain('120 folders')
+  })
+
+  it('says what the last pass left unread, and downloads a cloud folder\'s online only files when asked', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 3, onlineOnly: 1250 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents could not be read; the index log names them.')
+    expect(row.textContent).toContain('1,250 files are online only: indexed by name, not downloaded.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
+  })
+
+  it('a cloud storage folder keeps its download switch with nothing online only, both ways', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, cloud: true, download: true } }, { ...BUILT_HERE, id: 'local', label: 'Local', build: ready }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('Files kept online only are downloaded and read.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop downloading' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are indexed by name, not downloaded.'))
+    expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: false })
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are downloaded and read.'))
+    expect(s.calls.filter(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download').map(c => c.body)).toEqual([{ download: false }, { download: true }])
+    // A folder that is not a cloud provider's, with nothing online only, has no switch.
+    expect(within(rowOf('Local')).queryByRole('button', { name: /Download and read them|Stop downloading/ })).toBeNull()
+  })
+
+  it('names the documents a pass could not read, with why, one click from the note', async () => {
+    const files = Array.from({ length: 50 }, (_, i) => ({ path: `Reports/r${String(i).padStart(2, '0')}.docx`, reason: 'password protected' }))
+    files[1] = { path: 'Q3 plan.pdf', reason: 'could not be downloaded from the provider' }
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 53, unreadFiles: files } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const summary = within(row).getByText('53 documents could not be read')
+    expect(within(row).getByRole('list', { name: '53 documents not read', hidden: true })).not.toBeVisible()
+    fireEvent.click(summary)
+    const list = within(row).getByRole('list', { name: '53 documents not read' })
+    expect(list.children).toHaveLength(50)
+    expect(list.children[0].textContent).toBe('Reports/r00.docx: password protected')
+    expect(list.children[1].textContent).toBe('Q3 plan.pdf: could not be downloaded from the provider')
+    expect(row.textContent).toContain('And 3 more; the index log names them.')
+  })
+
+  it('says in one line when documents were read but their text is not in the index', async () => {
+    // A share read file by file, whose folders the index then left out:
+    // Ready, yet nothing it read would be found by its words.
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null, share: 'smbfs' }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 1, unreadFiles: [{ path: 'Budgets/q4.xlsx', reason: 'no permission to open it' }], notIndexed: 3 } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents were read, but their text is not in the index; the index log says why.')
+    expect(within(row).getByText('1 document could not be read')).toBeInTheDocument()
+  })
+
+  it('a library built here says what it leaves out, and opens its own log', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: ready }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(row.textContent).toContain('2 folder names, 1 file type, its own file types'))
+    expect(within(row).getByRole('button', { name: 'Change what Papers leaves out' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'View the log of Papers' })).toBeInTheDocument()
   })
 
   it('a built library rebuilds from its row', async () => {
@@ -1167,5 +1269,138 @@ describe('Settings, Indexing, Libraries', () => {
     expect(await within(detailOf('Notes')).findByRole('button', { name: 'View log' })).toBeInTheDocument()
     expect(within(main).queryByRole('button', { name: /Delete index|More actions/ })).toBeNull()
     expect(s.calls.some(c => c.url.startsWith('/api/setup/browse'))).toBe(false)
+  })
+})
+
+describe('a library whose folder or index is gone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  it('says so on its card, in the line the server has for it', async () => {
+    const lib = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null, sourceRoot: '/home/me/data' }
+    const line = 'Its index /home/me/.activate-studio/indexes/data-1a2b3c4d/data on box is gone. Rebuild makes it again from the folder.'
+    const s = server({ user: [lib], gone: [{ id: lib.id, folderGone: false, indexGone: true, line }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
+    expect(rowOf('data on box').textContent).toContain('Index gone')
+  })
+})
+
+describe('removing a library from the list', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  /** The names of the items a library's More menu offers, and whether each is enabled. */
+  async function menuOf(name: string) {
+    fireEvent.click(within(rowOf(name)).getByRole('button', { name: `More actions for ${name}` }))
+    const items = await screen.findAllByRole('menuitem')
+    return items.map(i => ({ el: i, text: i.textContent ?? '', disabled: i.getAttribute('aria-disabled') === 'true' || i.hasAttribute('data-disabled') }))
+  }
+  const READY_REMOTE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null,
+    indexFolder: '/home/me/.activate-studio/indexes/data-1a2b3c4d', sourceRoot: '/home/me/data' }
+  const CONNECTED = { ...CLUSTER, id: 'u-c1-old', label: 'old index', existing: true, state: 'ready', run: null, indexRoot: '/data/old', sourceRoot: null, builtAt: '2026-10-01T00:00:00Z' }
+
+  it('one the Studio built on a remote system is removed with its index, as asked, and never its folder', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it; its index stays/), expect.stringMatching(/^Remove and delete index/)])
+    fireEvent.click(items[1].el)
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove data on box and delete its index?' })
+    expect(ask.textContent).toMatch(/deletes the index it built in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box\. The files in \/home\/me\/data are not touched/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove and delete' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data?index=1')).toBe(true))
+    await waitFor(() => expect(screen.queryByText('data on box', { selector: '.lib-name' })).toBeNull())
+  })
+
+  it('Remove alone keeps the index there, and says where', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    fireEvent.click(items[0].el)
+    const ask = await screen.findByRole('dialog', { name: 'Remove data on box?' })
+    expect(ask.textContent).toMatch(/The index stays where it is, in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box, and so do the files/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data')).toBe(true))
+  })
+
+  it('an index connected as it is is only taken off the list', async () => {
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [CONNECTED] })
+    await renderPage(s)
+    await waitFor(() => rowOf('old index'))
+    const items = await menuOf('old index')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it/)])
+  })
+
+  it('where people sign in, one of the deployment\'s libraries cannot be removed by someone who does not administer it, and says why', async () => {
+    const why = 'On a Studio with sign-in, the deployment\'s libraries are removed by its administrators. You can remove your own libraries.'
+    const s = server({ standalone: false, libs: [PRIMARY, { ...SITE, removeWhy: why }] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Site index'))
+    const items = await menuOf('Site index')
+    expect(items).toHaveLength(1)
+    expect(items[0].disabled).toBe(true)
+  })
+
+  it('a card says when its index or My library\'s folder is under home on a cloud cluster, and where storage attached to it is', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const mine = { ...CLUSTER, id: 'u-c1-my', label: 'My library', built: true, existing: false, state: 'ready', run: null, space: { account: 'u', acl: true, fs: 'ext4' },
+      sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio', indexRoot: '/home/u/.activate-studio/indexes/studio-1/studio', indexFolder: '/home/u/.activate-studio/indexes/studio-1', builtAt: '2026-10-01T00:00:00Z' }
+    const kept = { ...mine, id: 'u-c1-kept', label: 'Kept', space: undefined, sourceDir: '/shared/u/data', sourceRoot: '/shared/u/data', indexRoot: '/shared/u/idx/data', indexFolder: '/shared/u/idx' }
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [mine, kept], cloud: { c1: home } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('My library').textContent).toMatch(/Its folder and its index are under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\. NFS is mounted at \/shared, where \/shared\/u is yours\./))
+    expect(rowOf('Kept').textContent).not.toMatch(/under home/)
+    // Nowhere better for it: the warning alone.
+    expect(within(rowOf('My library')).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+  })
+
+  it('a library being moved says where it goes and how far it is, and no longer that home can be lost', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'updating', moving: true, run: null, sourceDir: '/home/u/papers', sourceRoot: '/home/u/papers', movingTo: '/shared/u/papers',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: index, builtAt: '2026-10-01T00:00:00Z', progress: { phase: 'Copying the index', done: 40, total: 100, current: null } }
+    const alone = { ...lib, id: 'u-c1-alone', label: 'Alone', sourceDir: '/shared/u/x', sourceRoot: '/shared/u/x', movingTo: undefined, progress: { phase: 'Checking the copy', done: 0, total: 0, current: null } }
+    const built = { ...lib, id: 'u-c1-built', label: 'Built', moving: undefined, movingTo: undefined, progress: { phase: 'Indexing folders', done: 5, total: 0, current: '5 folders' } }
+    await renderPage(server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, alone, built], cloud: { c1: home } }))
+    await waitFor(() => expect(rowOf('Built').textContent).toMatch(/under home on c1/))
+    expect(rowOf('Papers').textContent).toMatch(/Moving its files to \/shared\/u\/papers and its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is/)
+    expect(rowOf('Papers').textContent).not.toMatch(/under home/)
+    const bar = within(rowOf('Papers')).getByRole('progressbar')
+    expect(bar).toHaveAttribute('aria-valuenow', '40')
+    expect(rowOf('Papers').textContent).toMatch(/Copying the index.*40%/)
+    expect(rowOf('Alone').textContent).toMatch(/Moving its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is until the copy is checked\./)
+    // A check, and a build, do not say how far they are.
+    for (const name of ['Alone', 'Built']) expect(within(rowOf(name)).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
+  })
+
+  it('a card whose index or folder can be lost with home moves it to /shared at a click, saying where', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'ready', run: null, sourceDir: '/shared/u', sourceRoot: '/shared/u',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: '/home/u/.activate-studio/indexes/u-1', builtAt: '2026-10-01T00:00:00Z' }
+    const mine = { ...lib, id: 'u-c1-my', label: 'My library', space: { account: 'u', acl: true, fs: 'ext4' }, sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio' }
+    const placed = { ...lib, id: 'u-c1-placed', label: 'Placed', indexRoot: '/home/u/idx/x', indexFolder: '/home/u/idx' }
+    const failed = { ...lib, id: 'u-c1-failed', label: 'Failed', error: 'Not moved: There is not enough room on the storage of /shared/u.' }
+    const done = { ...lib, id: 'u-c1-done', label: 'Done', sourceDir: '/shared/u/runs', sourceRoot: '/shared/u/runs', indexRoot: '/shared/u/.activate-studio/indexes/runs-1/runs', indexFolder: '/shared/u/.activate-studio/indexes/runs-1', oldFolder: '/home/u/runs' }
+    const shared = { ...mine, id: 'u-c1-out', label: 'Shared out' }
+    const why = 'It is shared with others. Stop sharing it, move it, then share it again.'
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, mine, placed, failed, done, shared], cloud: { c1: home }, plans: {
+      'u-c1-papers': { index, folder: null, why: null }, 'u-c1-my': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why: null }, 'u-c1-failed': { index, folder: null, why: null },
+      'u-c1-out': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why } } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index is under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost/))
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index can be kept in \/shared\/u\/\.activate-studio\/indexes\/u-1\./))
+    expect(rowOf('My library').textContent).toMatch(/its files in \/shared\/u\/studio and its index in \/shared\/u\/\.activate-studio\/indexes\/studio-2\./)
+    // One the person placed is warned of, and left where it is.
+    expect(rowOf('Placed').textContent).toMatch(/Its index is under home on c1/)
+    for (const name of ['Placed', 'Done', 'Shared out']) expect(within(rowOf(name)).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+    expect(rowOf('Shared out').textContent).toContain(why)
+    expect(rowOf('Failed').textContent).toMatch(/Ready; not moved/)
+    expect(rowOf('Failed').textContent).toMatch(/There is not enough room/)
+    expect(rowOf('Done').textContent).toMatch(/The folder they were in, \/home\/u\/runs, still holds them, and can be deleted\./)
+    fireEvent.click(within(rowOf('Done')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-done/old-folder')).toBe(true))
+    await waitFor(() => expect(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' })).toBeEnabled())
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-papers/move')).toBe(true))
   })
 })

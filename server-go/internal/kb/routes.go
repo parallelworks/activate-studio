@@ -144,6 +144,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	}
 	h("GET /api/kb/tree", m.tree)
 	h("GET /api/kb/file", m.file)
+	h("GET /api/kb/stat", m.stat)
 	h("GET /api/kb/text", m.openText)
 	h("PUT /api/kb/text", m.saveText)
 	h("GET /api/kb/download", m.download)
@@ -941,6 +942,30 @@ func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body
 
 func capPaths(p []string) []string { return p[:min(len(p), 500)] }
 
+// indexAfter is a write's answer, given once the files have changed: what
+// result says with an indexMs of 0, reindexing, and the job that re-indexes
+// roots (and the root's db) after it, which the panel below the tree
+// watches (GET /api/jobs/<id>) and whose result is result's with the time
+// it took. In a large library the re-index can outlast a proxy in front of
+// the Studio, which would answer for it with an error though the change
+// was made. Where nothing needs a re-index, result's alone.
+func (m *Module) indexAfter(r *http.Request, kind string, roots []string, rootDB bool, result func(ms int64) *Obj) *Obj {
+	out := result(0)
+	if len(roots) == 0 && !rootDB {
+		return out
+	}
+	first := func(h *JobHandle) { h.Progress("indexing", 1, "") }
+	job := m.Jobs.Start(context.WithoutCancel(r.Context()), kind, 1, first, func(ctx context.Context, h *JobHandle) (any, error) {
+		ms, err := ReindexRoots(ctx, m.Files.Indexer, roots, rootDB)
+		if err != nil {
+			m.A.Log.Warn("files: re-index after a "+kind+" failed", "err", err.Error())
+			return nil, err
+		}
+		return result(ms), nil
+	})
+	return out.Set("reindexing", true).Set("job", job)
+}
+
 func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 	return m.mutation(w, r, func(b body) error {
 		if err := b.need(); err != nil {
@@ -954,6 +979,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "move", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -969,11 +995,10 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		m.changedMoves(r, "move", o.Moved)
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -993,6 +1018,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "copy", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -1008,11 +1034,10 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		m.changedMoves(r, "copy", o.Moved)
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1028,15 +1053,14 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
+		m.changedMoves(r, "rename", o.Moved)
 		var renamed any
 		if len(o.Moved) > 0 {
 			renamed = o.Moved[0]
 		}
-		writeJSON(w, 200, O("renamed", renamed, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("renamed", renamed, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1057,6 +1081,7 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			first := func(h *JobHandle) { h.Progress("deleting", 0, trimSlashes(paths[0])) }
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", len(paths), first, func(ctx context.Context, h *JobHandle) (any, error) {
 				d := m.Files.DeletePaths(paths, func(done int, cur string) { h.Progress("deleting", done, cur) })
+				m.changed(r, "delete", d.Deleted...)
 				h.Progress("indexing", len(paths), "")
 				ms, err := reindex(ctx, d)
 				if err != nil {
@@ -1068,11 +1093,10 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		d := m.Files.DeletePaths(paths, nil)
-		ms, err := reindex(r.Context(), d)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms))
+		m.changed(r, "delete", d.Deleted...)
+		writeJSON(w, 200, m.indexAfter(r, "delete", d.Roots, d.RootDB, func(ms int64) *Obj {
+			return O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1105,6 +1129,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 			if err := m.Files.DeleteDir(ctx, cleaned, abs); err != nil {
 				return nil, err
 			}
+			m.changed(r, "delete", cleaned)
 			return O("deleted", []string{cleaned}, "skipped", []Skipped{}), nil
 		})
 		writeJSON(w, 200, job)
@@ -1113,6 +1138,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if err := m.Files.DeleteDir(r.Context(), cleaned, abs); err != nil {
 		return err
 	}
+	m.changed(r, "delete", cleaned)
 	writeJSON(w, 200, O("deleted", cleaned))
 	return nil
 }
@@ -1158,11 +1184,15 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
 	}
-	ms, err := m.Files.DeleteFile(r.Context(), rel, abs)
-	if err != nil {
+	if err := m.Files.DeleteFile(rel, abs); err != nil {
 		return err
 	}
-	writeJSON(w, 200, O("deleted", rel, "indexMs", ms))
+	m.changed(r, "delete", rel)
+	o := newOutcome()
+	o.touch(rel)
+	writeJSON(w, 200, m.indexAfter(r, "delete", o.Roots, o.RootDB, func(ms int64) *Obj {
+		return O("deleted", rel, "indexMs", ms)
+	}))
 	return nil
 }
 
@@ -1186,6 +1216,7 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changed(r, "new folder", cleaned)
 		writeJSON(w, 200, O("created", cleaned))
 		return nil
 	})
@@ -1204,6 +1235,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	m.changed(r, "upload", saved...)
 	if len(saved) == 0 {
 		return Error(400, "no files in request")
 	}
@@ -1237,11 +1269,11 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexForDir(r.Context(), m.Files.Indexer, rel)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("saved", []string{saved}, "indexed", true, "indexMs", ms))
+		m.changed(r, "upload", saved)
+		roots, rootDB := dirRoots(rel)
+		writeJSON(w, 200, m.indexAfter(r, "upload", roots, rootDB, func(ms int64) *Obj {
+			return O("saved", []string{saved}, "indexed", true, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1393,6 +1425,7 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
+			m.changed(r, "label", g.rels...)
 			for _, k := range o.keys {
 				got[k] = o.vals[k].([]string)
 			}
@@ -1413,8 +1446,9 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) recoverTags(w http.ResponseWriter, r *http.Request) error {
-	if MainWriter != nil {
-		if ok, why := MainWriter(r); !ok {
+	// Taking labels back from the index is upkeep: the administrators'.
+	if MainAdmin != nil {
+		if ok, why := MainAdmin(r); !ok {
 			return Error(403, "%s", why)
 		}
 	}

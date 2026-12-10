@@ -13,7 +13,7 @@ import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { useAnsweredByPWCode } from './NewChatModel'
 import { HELD_SAY, useModelHeld } from './ownModel'
 import { clearModelPick } from './newChatPick'
-import { modeOf, onStart, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { modeOf, onStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
 import { PwCodeWords } from './PWCodeSession'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
@@ -45,6 +45,8 @@ interface StartListing {
   remoteError?: string
   /** The Studio's own machine alone (machines=own), before the others. */
   partial?: boolean
+  /** The mode Settings starts new chats in, where it names one. */
+  permissionMode?: string
 }
 
 const isOwn = (m: { id: string }) => m.id === STUDIO_MACHINE
@@ -187,7 +189,11 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const machine = at.machine
   const other = !!machine && machine.id !== STUDIO_MACHINE
   const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
-  useEffect(() => { setMachineLimits(machines) }, [machines])
+  const deployedMode = listing?.permissionMode
+  useEffect(() => {
+    if (listing) setDeployedMode(deployedMode)
+    setMachineLimits(machines)
+  }, [machines, listing, deployedMode])
   const waits = useModelHeld()
   const tools = useMachineTools(isOwn)
   const toolsThere = tools.view(machine)

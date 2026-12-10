@@ -1,0 +1,23 @@
+package workflows
+
+import (
+	"os"
+	"testing"
+)
+
+// ACTIVATE runs no workflow file over 102,400 bytes, the saved
+// activate-studio workflow included, which reads deploy/workflow.yaml from
+// main. The test fails before that, so the pull request that grows the file
+// fails rather than everyone's next launch.
+func TestDeployWorkflowIsUnderActivatesSizeLimit(t *testing.T) {
+	const max = 95_000
+	b, err := os.ReadFile("../../../deploy/workflow.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > max {
+		t.Fatalf("deploy/workflow.yaml is %d bytes, over the %d this test allows. "+
+			"ACTIVATE's limit for a workflow file is 100 KB (102,400 bytes); over it every launch fails with "+
+			`"workflow YAML exceeds 100KB limit". Shorten it: comments of a line or two, longer reasons in docs/DEPLOY.md.`, len(b), max)
+	}
+}

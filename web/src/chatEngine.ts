@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { bindLibraryStart, startOf } from './pwcode/newChatStart'
+import type { PWCodePlatform } from './pwcode/platform'
 
 /**
  * What answers each conversation, on this page: the one place the chat's
@@ -15,22 +16,41 @@ import { bindLibraryStart, startOf } from './pwcode/newChatStart'
  * again because of one, so a read never leads to another.
  */
 
-/** What answers a conversation: 'pwcode', 'studio', or '' when that is not
- *  known yet (a new chat takes the Studio's default). */
-export type Engine = '' | 'pwcode' | 'studio'
+/** What answers a conversation: 'pwcode', 'studio', the id of an outside
+ *  harness the Studio drives ('ursa'), or '' when that is not known yet (a
+ *  new chat takes the Studio's default). */
+export type Engine = '' | 'pwcode' | 'studio' | (string & {})
+
+/** One way an outside harness works: an agent of its own, or a mode. */
+export interface HarnessAgent { id: string; name: string; hint: string }
+
+/** An outside harness that may answer a chat (server-go internal/harness). */
+export interface HarnessInfo {
+  id: string
+  name: string
+  hint: string
+  /** The first is the one a chat starts with. */
+  agents: HarnessAgent[]
+  /** Why it cannot answer here, null when it can. */
+  reason: string | null
+  /** It runs on the model the composer's picker names. */
+  picksModel: boolean
+}
 
 /** GET /api/chat/engine: what answers by default, and whether pw code is
  *  offered to this person (with why not). */
 export interface EngineInfo {
   setting: 'auto' | 'pwcode' | 'studio'
   /** What a new chat starts with. */
-  default: 'pwcode' | 'studio'
+  default: Exclude<Engine, ''>
   /** What this conversation answers with (its own, or a new chat's). */
-  current?: 'pwcode' | 'studio'
+  current?: Exclude<Engine, ''>
   /** Something has answered the conversation. */
   answered?: boolean
   pwcode: boolean
   reason: string | null
+  /** Where the reason is that pw code runs on another ACTIVATE platform. */
+  platform?: PWCodePlatform | null
   toolsDown?: string | null
   /** The model Settings names for pw code. */
   model?: string
@@ -38,10 +58,51 @@ export interface EngineInfo {
    *  and the allocation that billed it. */
   lastModel?: string
   lastAllocation?: string
+  /** The outside harnesses switched on here, and the way the one that
+   *  answers this conversation works in it. */
+  harnesses?: HarnessInfo[]
+  harnessAgent?: string
 }
 
 const ENGINE_LAST = 'ade-chat-engine'
-const validEngine = (v: unknown): Engine => (v === 'pwcode' || v === 'studio' ? v : '')
+const validEngine = (v: unknown): Engine => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v) ? v : '')
+
+/** Whether an outside harness answers. */
+export const isHarness = (e: Engine | undefined): boolean => !!e && e !== 'pwcode' && e !== 'studio'
+
+const HARNESS_AGENT = 'ade-harness-agent'
+/** The way chosen here for each conversation since the page opened; the
+ *  server keeps the one its last message went out with. */
+const agents = new Map<string, string>()
+function lastAgents(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(HARNESS_AGENT) || '{}') as Record<string, string> } catch { return {} }
+}
+
+/** The way harness works in a conversation: the one chosen in it, else the
+ *  one last chosen here, '' for the harness's first. */
+export function harnessAgent(harness: string, conversationId: string | null | undefined): string {
+  const id = conversationId ?? ''
+  return agents.get(`${harness} ${id}`) || (id && entries.get(id)?.info?.harnessAgent) || lastAgents()[harness] || ''
+}
+
+/** Chooses the way harness works in a conversation, and in new ones. */
+export function setHarnessAgent(harness: string, agent: string, conversationId: string | null): void {
+  agents.set(`${harness} ${conversationId ?? ''}`, agent)
+  try { localStorage.setItem(HARNESS_AGENT, JSON.stringify({ ...lastAgents(), [harness]: agent })) } catch { /* storage unavailable: the choice lasts until reload */ }
+  for (const l of [...listeners]) l()
+}
+
+/** What a message tells the server of the way its harness works. */
+export function askedAgent(conversationId: string | null | undefined): { harnessAgent?: string } {
+  const engine = knownEngine(conversationId) || getLastEngine()
+  const agent = isHarness(engine) ? harnessAgent(engine, conversationId) : ''
+  return agent ? { harnessAgent: agent } : {}
+}
+
+/** harnessAgent, kept current. */
+export function useHarnessAgent(harness: string, conversationId: string | null): string {
+  return useSyncExternalStore(onEngine, () => harnessAgent(harness, conversationId))
+}
 
 /** The engine last chosen in this browser, for new chats. The server keeps
  *  each conversation's own, so a chat answers the same from any browser. */
@@ -175,7 +236,7 @@ export function useEngine(conversationId: string | null): EngineEntry {
  * conversation yet keeps it here until its first message. Rejects with
  * the server's reason (a reply being written, say).
  */
-export async function switchEngine(value: 'pwcode' | 'studio', conversationId?: string | null): Promise<void> {
+export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: string | null): Promise<void> {
   if (conversationId) {
     const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/engine`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value }),
@@ -194,6 +255,6 @@ export async function switchEngine(value: 'pwcode' | 'studio', conversationId?: 
 /** Forgets what is known: someone else is the viewer, or their ACTIVATE
  *  sign-in changed (viewerCache.ts). */
 export function forgetEngines(): void {
-  entries.clear(); told.clear(); reads.clear(); asking.clear()
+  entries.clear(); told.clear(); reads.clear(); asking.clear(); agents.clear()
   for (const l of [...listeners]) l()
 }

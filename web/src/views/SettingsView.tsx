@@ -1,3 +1,5 @@
+import { PwCodeHomeNote } from '../components/PwCodeHomeNote'
+import { mainLibraryAccess, mainLibrarySettings, type MainLibraryAccess } from '../mainLibraryAccess'
 import { LibrariesSection } from '../components/LibrariesSection'
 import { ModelAccessSection } from '../components/ModelAccessSection'
 import { AccountsSection } from '../components/AccountsSection'
@@ -8,6 +10,8 @@ import { TransfersSettingsSection } from '../components/TransfersSettingsSection
 import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
+import { UrsaPreview } from '../components/UrsaPreview'
+import { VoicePreview } from '../components/VoicePreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON } from '../api'
 import {
@@ -67,8 +71,19 @@ interface Effective {
   /** Who adds files to the main library where people sign in: everyone
    *  signed in (the default) or its administrators alone. */
   mainLibraryAdders?: 'everyone' | 'admins'
+  /** Who changes what is already there, among those who add: everyone
+   *  (the default) or its administrators, which leaves the rest adding. */
+  mainLibraryEditors?: 'everyone' | 'admins'
   /** Feature previews: the GUFI common external database schema. */
   extdbPreview?: boolean
+  /** Feature previews: voice conversations, through the voice service at
+   *  voiceService (server-go/internal/voice). */
+  voicePreview?: boolean
+  voiceService?: string
+  /** Feature previews: URSA among what answers a chat, and its command or
+   *  dashboard address (server-go/internal/harness/ursa). */
+  ursaPreview?: boolean
+  ursaDashboard?: string
   ragProxyEnabled: boolean
   ragEndpointAutoStart: boolean
   ragEndpointName: string
@@ -150,7 +165,7 @@ const CHAT_ENGINES: SelectItem<Effective['chatEngine']>[] = [
 ]
 
 const PWCODE_MODES: SelectItem<Effective['pwcodePermissionMode']>[] = [
-  { value: '', label: "pw code's default (asks before commands)" },
+  { value: '', label: 'Default: auto, or the most the machine allows' },
   { value: 'read-only', label: 'Read only: no edits or commands' },
   { value: 'accept-edits', label: 'Accept edits, ask before commands' },
   { value: 'auto', label: 'Auto: pw code decides what to ask' },
@@ -163,8 +178,9 @@ const CLAUDE_CODE: SelectItem<NonNullable<Effective['claudeCodeAccounts']>>[] = 
   { value: 'off', label: 'Off' },
 ]
 
-const MAIN_LIBRARY_ADDERS: SelectItem<NonNullable<Effective['mainLibraryAdders']>>[] = [
-  { value: 'everyone', label: 'Everyone who signs in' },
+const MAIN_LIBRARY_ACCESS: SelectItem<MainLibraryAccess>[] = [
+  { value: 'write', label: 'Everyone who signs in' },
+  { value: 'add', label: 'Everyone adds; administrators change' },
   { value: 'admins', label: 'Administrators only' },
 ]
 
@@ -314,6 +330,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const [form, setForm] = useState<Effective | null>(null)
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
+  const [savedVoice, setSavedVoice] = useState(false)
+  const [savedUrsa, setSavedUrsa] = useState<string | null>(null)
   // Agent mode is refused, and not listed, where people sign in.
   const agentListed = !!form?.ragAdvertiseAgentModel && !cfg.signIn
   const [deploymentCred, setDeploymentCred] = useState<boolean | null>(null)
@@ -465,7 +483,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const loadForm = () => {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
-      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -832,9 +851,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 </TabPanel>
 
                 <TabPanel value="updates">
-                  <Locked why={locked}>
-                    <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
-                  </Locked>
+                  {/* Says itself who installs updates; its policy is read only here. */}
+                  <UpdatesSection locked={!!locked} onPolicySaved={updates => setForm(f => f && ({ ...f, updates } as Effective))} />
                 </TabPanel>
 
                 <TabPanel value="server">
@@ -853,16 +871,16 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   {me?.authEnabled && (
                     <Locked why={locked}>
                       <div className="ix-cards" data-testid="main-library-adders">
-                        <IndexGroup title="Adding to the main library" help="Who may add files and folders to the main library.">
-                          <Field label="Who may add files"
+                        <IndexGroup title="Changing the main library" help="Who may add, edit and delete files in the main library.">
+                          <Field label="Who may change files"
                             description={<>
-                              Files a person adds are written by the Studio's own account into the main library, which
-                              everyone who signs in to this Studio can read. Adding covers uploads, new folders, copies and
-                              transfers into it. Only administrators replace, rename, move, label, edit or delete what is
-                              there.
+                              The main library is written by the Studio's own account, and everyone who signs in to this
+                              Studio can read it. Everyone who signs in may add, edit, rename, move, label and delete
+                              there, or only add new files and folders, or only read. Administrators always may. Each
+                              change is recorded in the app log with the account that made it.
                             </>}>
-                            <Select items={MAIN_LIBRARY_ADDERS} value={form.mainLibraryAdders ?? 'everyone'} aria-label="Who may add files to the main library"
-                              onValueChange={v => v && setForm({ ...form, mainLibraryAdders: v })} />
+                            <Select items={MAIN_LIBRARY_ACCESS} value={mainLibraryAccess(form)} aria-label="Who may change files in the main library"
+                              onValueChange={v => v && setForm({ ...form, ...mainLibrarySettings(v) })} />
                           </Field>
                         </IndexGroup>
                       </div>
@@ -1085,6 +1103,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 tools and models, and is what answers without ACTIVATE. People with ACTIVATE can switch either way in
                 the chat bar.
               </p>
+              {cfg.platform && <PwCodeHomeNote />}
               <div className="settings-grid">
                 <Field label="Engine">
                   <Select items={CHAT_ENGINES} value={form.chatEngine ?? 'auto'} onValueChange={v => v && setForm({ ...form, chatEngine: v })} />
@@ -1338,6 +1357,16 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
+                    <VoicePreview checked={!!form.voicePreview} service={form.voiceService ?? ''} saved={savedVoice} signIn={!!cfg.signIn}
+                      onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })}
+                      onLocal={on => {
+                        // The server saved it, with the address back to its default.
+                        setForm(f => f && { ...f, voicePreview: on, ...(on ? { voiceService: '' } : {}) })
+                        setSavedVoice(on)
+                        reloadAppConfig()
+                      }} />
+                    <UrsaPreview checked={!!form.ursaPreview} dashboard={form.ursaDashboard ?? ''} saved={savedUrsa !== null && savedUrsa === (form.ursaDashboard ?? '')} signIn={!!cfg.signIn}
+                      onChange={v => setForm({ ...form, ursaPreview: v })} onDashboard={u => setForm({ ...form, ursaDashboard: u })} />
                     {saveRow('previews')}
                   </>}
             </>

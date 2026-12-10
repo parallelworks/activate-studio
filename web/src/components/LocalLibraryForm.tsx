@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Button, Callout, Input } from '@parallelworks/ui'
-import { api, type IndexDepth, type SettingsLibrary } from '../api'
+import { api, type FolderChoice, type IndexDepth, type SettingsLibrary } from '../api'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
-import { CreateConfirm, postJson, StepList, type CheckStep } from './LibraryFormParts'
+import { CreateConfirm, makeLabel, postJson, StepList, type CheckStep } from './LibraryFormParts'
 import { FolderBrowser } from './PrimaryFolder'
+import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from './LeaveOut'
 
 const EMPTY = { indexRoot: '', sourceRoot: '', label: '', id: '' }
 
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[] }
+interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
 
 /** A folder offered as a library (GET /api/libraries/suggestions). */
 export interface FolderSuggestion {
@@ -69,6 +70,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
   const [confirming, setConfirming] = useState(false)
   const [more, setMore] = useState(false)
   const [depth, setDepth] = useState<IndexDepth>(DEFAULT_LIBRARY_DEPTH)
+  const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
   const ocr = useOcrHere(build)
   const [suggestions, reloadSuggestions] = useFolderSuggestions(build && browse)
   const [picked, setPicked] = useState<FolderSuggestion | null>(null)
@@ -103,8 +105,8 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
   const startBuild = async () => {
     setBusy('add'); setError(null)
     try {
-      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length })
-      setForm(EMPTY); setCheck(null); setChecked(''); setPicked(null)
+      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length, ...leaveOutBody(leave) })
+      setForm(EMPTY); setCheck(null); setChecked(''); setPicked(null); setLeave(NO_LEAVE_OUT)
       reloadSuggestions()
       onAdded?.(r.library)
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(null) }
@@ -191,6 +193,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
           <Input label="Identifier" hint="optional" placeholder="made from the label" spellCheck={false} value={form.id}
             description="Lowercase letters, digits, dashes. Names the library's folder under All libraries."
             onChange={e => set({ id: e.target.value })} />
+          {build && <LeaveOutFields value={leave} onChange={setLeave} disabled={busy !== null} />}
         </div>
       )}
       {browsing && (
@@ -203,6 +206,18 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         </div>
       )}
       {build && check && <StepList steps={check.steps} label="Check before the build" />}
+      {build && check && (check.choices ?? []).length > 0 && (
+        <div className="lib-check-picks" role="group" aria-label="Other folders">
+          {check.choices!.map(c => (
+            <span key={c.field + c.path}>Did you mean <Button variant="outline" size="xs" className="code-mono" disabled={busy !== null}
+              onClick={() => {
+                const next = { ...form, [c.field === 'index' ? 'indexRoot' : 'sourceRoot']: c.path }
+                setForm(next)
+                void runCheck({ sourceRoot: next.sourceRoot.trim(), indexRoot: next.indexRoot.trim() || undefined, label: next.label.trim() || undefined, id: next.id.trim() || undefined })
+              }}>{c.path}</Button>?</span>
+          ))}
+        </div>
+      )}
       {error && <Callout tone="error" live>{error}</Callout>}
       <div className="query-actions">
         {build ? (
@@ -210,7 +225,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
             <Button variant="secondary" loading={busy === 'check'} disabled={!form.sourceRoot.trim() || busy !== null} onClick={() => void runCheck()}>Check</Button>
             <Button variant="primary" loading={busy === 'add'} disabled={!passed || busy !== null}
               onClick={() => (check?.create.length ? setConfirming(true) : void startBuild())}>
-              Build the index
+              {makeLabel(passed ? check?.create ?? [] : [], check?.sudo, 'Build the index')}
             </Button>
             {check && !passed && !busy && <span className="muted">{check.ok ? 'Fields changed: check again to build.' : 'Fix the failing step and check again.'}</span>}
           </>
@@ -221,7 +236,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         )}
       </div>
       {build && (
-        <CreateConfirm paths={check?.create ?? []} where="on this computer" open={confirming} onClose={() => setConfirming(false)}
+        <CreateConfirm paths={check?.create ?? []} sudo={check?.sudo} where="on this computer" open={confirming} onClose={() => setConfirming(false)}
           onConfirm={async () => { setConfirming(false); await startBuild() }} />
       )}
     </div>

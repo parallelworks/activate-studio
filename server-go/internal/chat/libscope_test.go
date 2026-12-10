@@ -105,7 +105,8 @@ func TestChatScopeSearchesTheChosenLibraries(t *testing.T) {
 		{[]string{"desktop"}, nil, []string{"desktop"}},
 		{[]string{"projects", "desktop"}, nil, []string{"projects", "desktop"}},
 		{[]string{"kb", "projects"}, nil, []string{"kb", "projects"}},
-		// The model's own library argument wins.
+		// Below the guard (withinScope), a call's own library argument is
+		// taken as given.
 		{[]string{"projects", "desktop"}, "kb", []string{"kb"}},
 		{[]string{"desktop"}, "all", []string{"kb", "desktop", "projects"}},
 	} {

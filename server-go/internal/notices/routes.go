@@ -294,7 +294,7 @@ func failedLibraries(a *app.App, r *http.Request) []Library {
 			out = append(out, l)
 		}
 	}
-	if ok, _ := mainlib.Request(a, r); ok {
+	if ok, _ := mainlib.AdminRequest(a, r); ok {
 		for _, d := range reg.AddedDefs() {
 			if d.Build != nil {
 				add(failed(d.ID, d.Label, d.Build.State, d.Build.Error))

@@ -27,7 +27,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', gufiLog: false, historyIntervalSec: 86400, suggestedPrompts: [],
   visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, 
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voiceEnabled: false, voiceUrl: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
   bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: '',
   sections: [], aiEnabled: true,
@@ -43,7 +43,7 @@ const INDEX_INFO = {
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function stub() {
+function stub(info: typeof INDEX_INFO = INDEX_INFO) {
   const s = { puts: [] as Record<string, unknown>[], indexPuts: [] as unknown[] }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input).split('?')[0]
@@ -54,7 +54,7 @@ function stub() {
     if (url === '/api/setup/status') return reply({ firstRun: false, standalone: true, canRestart: true, launcher: true, port: 4180 })
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
     if (url === '/api/index/settings' && method === 'PUT') { s.indexPuts.push(body); return reply({ settings: { ...SETTINGS, ...body }, threads: 8, readers: INDEX_INFO.readers }) }
-    if (url === '/api/index/settings') return reply(INDEX_INFO)
+    if (url === '/api/index/settings') return reply(info)
     if (url === '/api/config') return reply({ appName: 'Studio', kbLabel: 'My library', signIn: false, libraries: [] })
     if (url === '/api/index/status') return reply({ running: false, job: null, queued: [], last: null, lastBuild: null, runs: [], indexed: true, threads: 8 })
     return reply({})
@@ -183,6 +183,49 @@ describe('Settings, Indexing', () => {
     expect(screen.getByText(/One JSON object per line in/)).toHaveTextContent('(2 KB), one previous file kept past 10 MB.')
     fireEvent.click(saveButton()!)
     await waitFor(() => expect(s.puts.at(-1)?.gufiLog).toBe(true))
+  })
+
+  it('Storage and logs says how to move the Studio off home on the cloud cluster it runs on', async () => {
+    const work = { field: 'Work Directory', from: '/home/u/studio-work', to: '/shared/u/studio-work' }
+    const kb = { field: 'Knowledge Base Directory', from: '/home/u/knowledge-base', to: '/shared/u/knowledge-base' }
+    const on = (storage: string, moves: typeof work[]) =>
+      stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/home/u/studio-work/data/index', cloudHome: { storage, moves } } as typeof INDEX_INFO.location })
+    const note = async () => {
+      const title = await screen.findByText('Under home on a cloud cluster')
+      return title.closest<HTMLElement>('[role]') ?? panel()
+    }
+    at('#view=settings:storage')
+
+    on('/shared/u', [work, kb])
+    let shown = render(<SettingsView />)
+    let box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries, and its knowledge base \(\/home\/u\/knowledge-base\), are under home on the cloud cluster it runs on\. Home there is on the cluster's own disks, and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\.\s*To move all of it to \/shared\/u, on shared storage:/)
+    expect(box).not.toHaveTextContent(/stopped and started/)
+    const steps = within(box).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
+    expect(steps[0]).toHaveTextContent('Stop the Studio: run its workflow with Session Method set to Cleanup.')
+    expect(steps[1]).toHaveTextContent('mkdir -p -m 700 /shared/u/studio-work && cp -a /home/u/studio-work/. /shared/u/studio-work/')
+    expect(steps[1]).toHaveTextContent('cp -a /home/u/knowledge-base/. /shared/u/knowledge-base/')
+    expect(steps[2]).toHaveTextContent('Launch the workflow with Work Directory set to /shared/u/studio-work and Knowledge Base Directory set to /shared/u/knowledge-base.')
+    shown.unmount()
+
+    on('/shared/u', [work])
+    shown = render(<SettingsView />)
+    box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries are under home.*To move them to \/shared\/u/)
+    expect(box).not.toHaveTextContent(/knowledge base/i)
+    shown.unmount()
+
+    on('', [{ ...work, to: '' }])
+    const { unmount } = render(<SettingsView />)
+    box = await note()
+    expect(box).toHaveTextContent('To keep them, mount shared storage on the cluster at /shared.')
+    expect(within(box).queryAllByRole('listitem')).toHaveLength(0)
+    unmount()
+    stub()
+    render(<SettingsView />)
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
   })
 
   it('Building and Storage call the main library by its name, as every other page does (Q)', async () => {

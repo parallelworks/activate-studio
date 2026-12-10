@@ -127,7 +127,7 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 	if v.UserID() != "" || !v.AuthEnabled {
 		own = v.PlatformKey()
 	}
-	out := Viewer{ID: v.UserID(), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
+	out := Viewer{ID: v.UserID(), Account: mainlib.Account(r), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
 	if write, add, why := mainlib.Access(a, r); !write {
 		out.MainReadOnly, out.MainAddOnly = why, add
 	}

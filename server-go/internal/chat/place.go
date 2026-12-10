@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // Where the chat's library tools write. On a Studio where people have
@@ -84,10 +85,16 @@ func (p place) unkey(k string) string {
 // writable is nil when the person may change this library.
 func (p place) writable() error {
 	if p.space {
-		if kb.SpaceFiles == nil {
+		if kb.FilesOf(p.lib) == nil {
 			return &toolError{p.label() + " is read only here."}
 		}
 		return nil
+	}
+	if !p.lib.Primary {
+		if p.lib.ReadOnlyWhy != "" {
+			return &toolError{p.label() + " is read only here. " + p.lib.ReadOnlyWhy}
+		}
+		return &toolError{p.label() + " is read only here."}
 	}
 	return mainLibraryWritable(p.r)
 }
@@ -142,7 +149,7 @@ func (p place) read(rel string, max int64) ([]byte, error) {
 		defer p.m.writeMu.Unlock()
 		return os.ReadFile(abs)
 	}
-	b, err := kb.SpaceFiles.Get(p.r, p.lib, rel, max)
+	b, err := kb.FilesOf(p.lib).Get(p.r, p.lib, rel, max)
 	var ae *apierr.Error
 	if errors.As(err, &ae) {
 		switch ae.Status {
@@ -180,12 +187,38 @@ func (p place) write(rel string, data []byte) error {
 		if err != nil {
 			return err
 		}
-		return p.m.writeLibraryFile(abs, data)
+		action := "add"
+		if _, err := os.Stat(abs); err == nil {
+			action = "edit"
+		}
+		if err := p.m.writeLibraryFile(abs, data); err != nil {
+			return err
+		}
+		mainlib.Changed(p.m.A.Log, p.r, action, rel)
+		return nil
 	}
 	if err := p.mkdirs(parentOf(rel)); err != nil {
 		return err
 	}
-	return kb.SpaceFiles.Put(p.r, p.lib, rel, bytes.NewReader(data), int64(len(data))+1)
+	return kb.FilesOf(p.lib).Put(p.r, p.lib, rel, bytes.NewReader(data), int64(len(data))+1)
+}
+
+// writeNew is write for a file that must not be there yet: a person who
+// may only add to the main library replaces nothing, even a file that
+// lands between the check and the write (fs.ErrExist).
+func (p place) writeNew(rel string, data []byte) error {
+	if p.space {
+		return p.write(rel, data)
+	}
+	abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+	if err != nil {
+		return err
+	}
+	if err := p.m.writeNewLibraryFile(abs, data); err != nil {
+		return err
+	}
+	mainlib.Changed(p.m.A.Log, p.r, "add", rel)
+	return nil
 }
 
 // mkdirs makes dir and the folders above it in a space; an error from a
@@ -196,6 +229,10 @@ func (p place) mkdirs(dir string) error {
 	}
 	if !p.space {
 		return p.m.ensureFolder(dir)
+	}
+	// A bucket's folders are the start of its objects' names.
+	if p.lib.Bucket {
+		return nil
 	}
 	parts := strings.Split(dir, "/")
 	for i := range parts {
@@ -208,7 +245,7 @@ func (p place) mkdirs(dir string) error {
 // re-index here took.
 func (p place) reindex(ctx context.Context, rels ...string) int64 {
 	if p.space {
-		kb.SpaceFiles.Changed(p.r, p.lib, rels)
+		kb.FilesOf(p.lib).Changed(p.r, p.lib, rels)
 		return 0
 	}
 	var ms int64
@@ -367,7 +404,7 @@ func (p place) folderAt(rel string) bool {
 }
 
 func (p place) isFolder(rel string) bool {
-	entries, err := kb.SpaceFiles.List(p.r, p.lib, parentOf(rel))
+	entries, err := kb.FilesOf(p.lib).List(p.r, p.lib, parentOf(rel))
 	if err != nil {
 		return false
 	}
