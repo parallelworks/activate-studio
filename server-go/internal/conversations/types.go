@@ -513,6 +513,9 @@ type PWCodeLink struct {
 	// session (a cloud cluster destroyed, say). The chat shows its own
 	// thread until its next message starts a session, with a new link.
 	Gone string `json:"gone,omitempty"`
+	// Moved: Gone says that the chat goes on in the Studio's own pw code,
+	// its session still in the computer's.
+	Moved bool `json:"moved,omitempty"`
 	// Replaced: the chat started Session itself, in place of the one it
 	// continued.
 	Replaced bool `json:"replaced,omitempty"`

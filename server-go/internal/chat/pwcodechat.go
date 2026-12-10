@@ -227,8 +227,10 @@ type pwTarget struct {
 	// platform (pwcoderelay.go).
 	relay bool
 	// gone says, in one line, that the chat's session was no longer on
-	// its machine, and where the new one works (pwcodegone.go).
-	gone string
+	// its machine, and where the new one works (pwcodegone.go). moved: it
+	// is there still, and the chat went on in the Studio's own pw code.
+	gone  string
+	moved bool
 }
 
 func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
@@ -1030,7 +1032,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
-	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone))
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
 	if opens {
 		m.handFirst(res, convID, msgID, content, nil)
 		return nil

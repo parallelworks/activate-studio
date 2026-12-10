@@ -80,6 +80,42 @@ describe('a chat whose pw code session is gone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(said)).toBeNull()
   })
+
+  const movedLine = "This chat now continues in the Studio's own pw code, since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
+  const tones = () => document.querySelector('.pwcode-notice > div')?.className ?? ''
+
+  it('one that is gone is a warning', () => {
+    render(<PWCodeGoneNotice conversationId="c1" said="This chat's pw code session is no longer on c2." />)
+    expect(screen.getByText('pw code session gone')).toBeInTheDocument()
+    expect(document.querySelector('.pwcode-notice svg')).not.toBeNull()
+    expect(tones()).toMatch(/warning/)
+  })
+
+  it('one whose chat only moved to the Studio\'s own pw code is a quiet note, said by its view or by a message', () => {
+    render(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    expect(screen.queryByText(/gone/i)).toBeNull()
+    expect(document.querySelector('.pwcode-notice svg')).toBeNull()
+    expect(tones()).not.toMatch(/warning|error/)
+    cleanup()
+
+    render(<PWCodeGoneNotice conversationId="c1" />)
+    act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', session: 's1', gone: movedLine, moved: true } })) })
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    expect(screen.queryByText(/gone/i)).toBeNull()
+  })
+
+  it('a chat says it once: dismissed, its next message does not say it again, and another chat still does', () => {
+    const { rerender } = render(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', session: 's1', gone: movedLine, moved: true } })) })
+    rerender(<PWCodeGoneNotice conversationId="c1" />)
+    expect(screen.queryByText(movedLine)).toBeNull()
+    rerender(<PWCodeGoneNotice conversationId="c2" said={movedLine} moved />)
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    rerender(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    expect(screen.queryByText(movedLine)).toBeNull()
+  })
 })
 
 describe('sessions a machine no longer has', () => {
