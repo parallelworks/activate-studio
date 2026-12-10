@@ -124,12 +124,12 @@ permissions:
                 value: web
               - label: E2E test (verify & tear down)
                 value: e2e
-              - label: Cleanup (stop everything from prior launches)
+              - label: Cleanup (stop this session's Studio)
                 value: cleanup
             tooltip: |
               Web     → pw endpoints http exposes the app at a root URL.
               E2E     → launch everything, assert HTTP 200 at /healthz, tear down, exit.
-              Cleanup → stop every process prior launches left on the node, then exit.
+              Cleanup → stop the Studio of the session named above, then exit; other Studios keep running.
       app_settings:
         label: App & Bundle
         type: group
@@ -698,7 +698,8 @@ jobs:
             mv app/index data/index
             echo "Moved the index, settings and credentials from app/index to data/index."
           fi
-          rm -rf app node-runtime node-*-linux-x64.tar.xz gufi-install GUFI gufi-src.tar.gz cache repo
+          OLD="$(ls -d app node-runtime node-*-linux-x64.tar.xz gufi-install GUFI gufi-src.tar.gz cache repo 2>/dev/null | tr '\n' ' ')"
+          [ -z "$OLD" ] || echo "Kept, though this version uses none of it: $OLD"
           echo "app: $(tr -d '\n ' < payload/app/build-info.json 2>/dev/null)"
       - name: Office rendering runtime when soffice is absent
         run: |
@@ -776,33 +777,74 @@ jobs:
       - name: Stop dangling processes from a prior launch
         run: |
           cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
-          # The watchdog first, so it cannot restart what follows; its pid file may be stale.
-          if [ -f watchdog.pid ]; then
-            kill "$(cat watchdog.pid)" 2>/dev/null || true
-            rm -f watchdog.pid
+          # Patterns have a [bracket] so that no shell holding this text matches itself.
+          cat > studio-procs.sh << 'PROCS'
+          # Which processes are a Studio's: a process id alone may since be another program's.
+          # Sourced by what starts and stops the Studio in this folder.
+
+          # When process $1 started, in the kernel's ticks.
+          began() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+
+          # Whether process $1 is still the one folder $3 recorded, which started at $2. An older
+          # record has no $2: then by its command line, and it is no newer than the record.
+          same() {
+            case "$1" in ''|0|1|*[!0-9]*) return 1 ;; esac # kill -- -1 reaches every process
+            if [ -n "$2" ]; then [ "$(began "$1")" = "$2" ]; return; fi
+            2>/dev/null tr '\0' ' ' < "/proc/$1/cmdline" | grep -Eqi 'studio-serve[.]sh|studio-[s]erver|server/dist/main[.]js|endpoints [h]ttp|apptainer|singularity' || return 1
+            [ $(( $(date +%s) - $(ps -o etimes= -p "$1") )) -le $(( $(stat -c %Y "$3/app-custom.pids") + 60 )) ]
+          }
+
+          # Ends this account's processes in folder $1 whose command line has $2, with signal $3.
+          sweep() {
+            local p dir; dir="$(cd "$1" && pwd -P)"
+            for p in $(pgrep -u "$(id -u)" -f "$2"); do
+              [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$dir" ] && kill "-${3:-TERM}" "$p" 2>/dev/null && echo "  stopped $p ($2)"
+            done
+          }
+
+          # Stops the Studio in folder $1: the watchdog first, so that it starts nothing again.
+          stop_studio() {
+            local p at
+            sweep "$1" 'bash watchdog[.]sh' KILL
+            while read -r p at; do
+              if same "$p" "$at" "$1"; then
+                kill "$p" 2>/dev/null; kill -- "-$p" 2>/dev/null
+                echo "  stopped $p"
+              elif [ -n "$p" ] && [ -d "/proc/$p" ]; then
+                echo "  left $p alone: another program has that process id now"
+              fi
+            done < <(cat "$1/app-custom.pids" 2>/dev/null)
+            sweep "$1" 'studio-serve[.]sh'
+            sweep "$1" 'app/server/dist/main[.]js|payload/app/bin/studio-[s]erver'
+            : > "$1/app-custom.pids"
+          }
+
+          # The session that the pw agent of process $1 serves.
+          session_of() { 2>/dev/null tr '\0' '\n' < "/proc/$1/cmdline" | awk 'last == "--name" { print; exit } { last = $0 }'; }
+          PROCS
+          . ./studio-procs.sh
+          NAME="$(eval echo "${{ inputs.session_settings.session_name }}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
+          [ -n "$NAME" ] || NAME="studio"
+          HERE="$(pwd -P)"
+          # The session this folder was last launched as, and its agent's, which an older launch did not note.
+          OTHER="$(cat .session 2>/dev/null)"; [ "$OTHER" != "$NAME" ] || OTHER=
+          for a in $(pgrep -u "$(id -u)" -f 'pw endpoints [h]ttp '); do
+            d="$(readlink "/proc/$a/cwd" 2>/dev/null)"; n="$(session_of "$a")"
+            [ -f "$d/app-custom.pids" ] || continue
+            if [ "$d" = "$HERE" ] && [ "${{ inputs.session_settings.unique_suffix }}" = "true" ]; then n="${n%-[0-9]*}"; fi
+            if [ "$n" = "$NAME" ]; then
+              echo "Stopping session $n, in $d:"; stop_studio "$d"
+              kill "$a" 2>/dev/null
+              [ "$d" != "$HERE" ] || OTHER=
+            elif [ "$d" = "$HERE" ]; then
+              OTHER="$n"
+            fi
+          done
+          if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ] && [ -n "$OTHER" ]; then
+            echo "The Studio in $HERE is session $OTHER, not $NAME, so it is left alone."
+          else
+            echo "Stopping the Studio in $HERE, where there is one:"; stop_studio .
           fi
-          for p in $(pgrep -f "bash watchdog[.]sh" 2>/dev/null); do
-            [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$PWD" ] && kill -9 "$p" 2>/dev/null && echo "  swept stale watchdog $p"
-          done
-          if [ -f app-custom.pids ]; then
-            echo "Stopping processes from a prior launch:"; cat app-custom.pids || true
-            while read -r p; do
-              [ -n "$p" ] || continue
-              kill "$p" 2>/dev/null || true
-              kill -- -"$p" 2>/dev/null || true
-            done < app-custom.pids
-          fi
-          : > app-custom.pids
-          # By pattern too, this deployment's only; run loops before the servers they restart.
-          for p in $(pgrep -f "studio-serve[.]sh" 2>/dev/null); do
-            [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$PWD" ] && kill "$p" 2>/dev/null && echo "  swept stale run loop $p"
-          done
-          for p in $(pgrep -f "app/server/dist/main[.]js|payload/app/bin/studio-server" 2>/dev/null); do
-            [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$PWD" ] && kill "$p" 2>/dev/null && echo "  swept stale server $p"
-          done
-          PREFIX="$(eval echo "${{ inputs.session_settings.session_name }}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
-          [ -n "$PREFIX" ] || PREFIX="studio"
-          pkill -f "endpoints http.*--name ${PREFIX}" 2>/dev/null && echo "  swept stale endpoint agent (${PREFIX})" || true
       - name: Generate run_app.sh
         run: |
           RUNDIR="${{ inputs.app_settings.rundir }}"
@@ -816,7 +858,7 @@ jobs:
           hostname; date; pwd
           SCRIPT_HEADER
 
-          echo "pushd ${WORKDIR}" >> ${SCRIPT}
+          echo "pushd ${WORKDIR}; . ./studio-procs.sh" >> ${SCRIPT}
           if [ "${{ inputs.app_settings.source }}" != "container" ]; then
             cat >> ${SCRIPT} << 'PAYLOAD_ENV'
           P="$PWD/payload"
@@ -954,17 +996,8 @@ jobs:
           fi
 
           if [ "${{ inputs.session_settings.session_method }}" = "cleanup" ]; then
-            cat >> ${SCRIPT} << 'CLEANUP_BODY'
-          echo "CLEANUP RUN: stopping all Studio processes from prior launches on this node."
-          if [ -f app-custom.pids ]; then
-            while read -r p; do [ -n "$p" ] && kill "$p" 2>/dev/null && echo "  killed $p"; done < app-custom.pids
-            : > app-custom.pids
-          fi
-          for pat in "studio-serve[.]sh" "server/dist/main[.]js" "payload/app/bin/studio-server" "pw endpoints http.*studio"; do
-            pkill -f "$pat" 2>/dev/null && echo "  killed by pattern: $pat"
-          done
-          echo "cleanup complete"
-          CLEANUP_BODY
+            # The step before this one stopped the session's Studio.
+            echo 'echo "cleanup complete"' >> ${SCRIPT}
             cat ${SCRIPT}
             exit 0
           fi
@@ -1099,7 +1132,7 @@ jobs:
           APP_LAUNCH
           fi
           cat >> ${SCRIPT} << 'APP_LAUNCH'
-          echo "$!" >> app-custom.pids
+          echo "$! $(began $!)" >> app-custom.pids
           echo "Server forked; logs: $(pwd)/app.log"
           for i in $(seq 1 60); do
             (exec 3<>/dev/tcp/127.0.0.1/${PORT}) 2>/dev/null && { exec 3>&- 3<&-; echo "app listening after ~$(( (i-1) * 2 ))s"; break; }
@@ -1122,36 +1155,34 @@ jobs:
             echo "Forking web endpoint ${EP_NAME} -> localhost:${PORT}; log: $(pwd)/endpoint.log"
             # No --keep: a session outliving its server would hide that it is down.
             setsid nohup "$PW_BIN" endpoints http -o text --name "$EP_NAME" --subdomain "$EP_NAME" "$PORT" > endpoint.log 2>&1 < /dev/null &
-            echo "$!" >> app-custom.pids
+            echo "$! $(began $!)" >> app-custom.pids
             echo "$!" > agent.pid
+            echo "$PREFIX" > .session
             # The watchdog restarts a server that stops answering; with the agent gone, it re-runs
             # this script. By pid: matching the agent's command line is unreliable.
             RUN_SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
             cat > watchdog.sh << WATCHDOG
-          cd "\$(dirname "\$0")"
+          cd "\$(dirname "\$0")"; . ./studio-procs.sh
           while sleep 120; do
             app=1; agent=1
             # A second look: the run loop restarts the server after an update.
             curl -sf -m 8 "localhost:${PORT}/healthz" > /dev/null || { sleep 30; curl -sf -m 8 "localhost:${PORT}/healthz" > /dev/null || app=0; }
             kill -0 "\$(cat agent.pid 2>/dev/null)" 2>/dev/null || agent=0
             [ "\$app\$agent" = 11 ] && continue
-            [ -f serve.pid ] && kill "\$(cat serve.pid)" 2>/dev/null
-            for p in \$(pgrep -f "app/server/dist/main[.]js|payload/app/bin/studio-server" 2>/dev/null); do
-              [ "\$(readlink /proc/\$p/cwd 2>/dev/null)" = "\$PWD" ] && kill "\$p" 2>/dev/null
-            done
+            sweep . 'studio-serve[.]sh'
+            sweep . 'app/server/dist/main[.]js|payload/app/bin/studio-[s]erver'
             sleep 3
             if [ "\$agent" = 1 ]; then
               echo "\$(date -Is) server unhealthy; restarting the server only" >> watchdog.log
               STUDIO_APP_ONLY=1 bash "${RUN_SCRIPT}" >> watchdog.log 2>&1
             else
               echo "\$(date -Is) endpoint agent gone; restarting stack" >> watchdog.log
-              kill "\$(cat agent.pid 2>/dev/null)" 2>/dev/null
               bash "${RUN_SCRIPT}" >> watchdog.log 2>&1
             fi
             sleep 60
           done
           WATCHDOG
-            if [ -f watchdog.pid ]; then kill "$(cat watchdog.pid)" 2>/dev/null || true; fi
+            sweep . 'bash watchdog[.]sh'
             setsid nohup bash watchdog.sh > /dev/null 2>&1 < /dev/null &
             echo "$!" > watchdog.pid
             echo "Watchdog forked; log: $(pwd)/watchdog.log"
@@ -1194,14 +1225,7 @@ jobs:
             body=$(curl -s --max-time 10 "http://localhost:${PORT}/healthz" || echo '')
             echo "healthz: $body"
             echo "Tearing down forked processes..."
-            if [ -f app-custom.pids ]; then
-              while read -r p; do
-                [ -n "$p" ] || continue
-                kill "$p" 2>/dev/null || true
-                kill -- -"$p" 2>/dev/null || true
-              done < app-custom.pids
-              : > app-custom.pids
-            fi
+            . ./studio-procs.sh; stop_studio .
             if [ "$up" = "1" ] && echo "$body" | grep -q '"ok":true'; then
               echo "E2E PASS: bundle unpacked, server answered healthz, torn down cleanly."
             else
@@ -1457,10 +1481,12 @@ jobs:
 
           # The previous job's logs must not satisfy this launch's watchers.
           : > endpoint.log; : > model-endpoint.log; : > vllm.out; : > studio.out
+          # Nor its process id be taken for this job's.
+          rm -f model-endpoint.pid
 
           RUNTIME="$(command -v apptainer || command -v singularity)"
           cleanup() {
-            "$RUNTIME" instance stop studio-compute-vllm 2>/dev/null
+            [ "$SERVE" = "true" ] && "$RUNTIME" instance stop "studio-vllm-$SESSION" 2>/dev/null
             [ -f model-endpoint.pid ] && kill "$(cat model-endpoint.pid)" 2>/dev/null
             # At the walltime the agents are killed before they delete their sessions.
             [ -n "$MODEL_EP" ] && "$PW_BIN" endpoints delete "$MODEL_EP" > /dev/null 2>&1
@@ -1476,8 +1502,8 @@ jobs:
             VPORT=$(pickport)
             "$RUNTIME" instance start --nv --cleanenv --writable-tmpfs \
               --bind "$MODEL_DIR:/model" --bind "$PWD:/rundir" \
-              "$VSIF" studio-compute-vllm
-            "$RUNTIME" exec instance://studio-compute-vllm bash -c "
+              "$VSIF" "studio-vllm-$SESSION"
+            "$RUNTIME" exec "instance://studio-vllm-$SESSION" bash -c "
               export CUDA_VISIBLE_DEVICES='$GPU_IDS'
               nohup python3 -m vllm.entrypoints.openai.api_server \
                 --model /model --served-model-name '$SERVED_NAME' \
@@ -1591,8 +1617,11 @@ jobs:
             if [ "$STYPE" = "slurm" ]; then
               scancel --name "$JOB_NAME" 2>/dev/null || true
             elif [ "$STYPE" = "pbs" ]; then
-              # PBS caps job names; cancel what a prior submit could have used.
-              for id in $(qselect -N "$(echo "$JOB_NAME" | cut -c1-15)" 2>/dev/null); do qdel "$id" 2>/dev/null || true; done
+              # PBS caps job names, so a longer one may be another session's: then by where its output goes.
+              for id in $(qselect -u "$(id -un)" -N "$(echo "$JOB_NAME" | cut -c1-15)" 2>/dev/null); do
+                if [ "${#JOB_NAME}" -gt 15 ] && ! qstat -f "$id" 2>/dev/null | tr -d ' \t\n' | grep -qF "$RUNDIR/job-"; then continue; fi
+                qdel "$id" 2>/dev/null || true
+              done
             fi
           }
           if [ "$METHOD" = "cleanup" ]; then
