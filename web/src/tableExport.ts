@@ -33,7 +33,12 @@ export function exportName(kind: string, words = '', at = new Date()): string {
 /** Saves text as a file: the browser's download, and in the macOS app's
  *  window a file in Downloads, shown in the Finder. */
 export function saveText(name: string, text: string, type = 'text/csv;charset=utf-8'): void {
-  const url = URL.createObjectURL(new Blob([text], { type }))
+  saveBlob(name, new Blob([text], { type }))
+}
+
+/** Saves a body as a file, as saveText does: a server's export sent whole. */
+export function saveBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = name

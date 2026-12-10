@@ -1,0 +1,514 @@
+package search
+
+import (
+	"context"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// remoteExportDir is where a server-kept export lands on a library's host:
+// an "exports" folder beside the index root, so it is on the filesystem the
+// index is on, which can be a mount. It is never inside the indexed tree.
+func remoteExportDir(indexRoot string) string {
+	root := strings.TrimSuffix(indexRoot, "/")
+	if root == "" {
+		root = "/"
+	}
+	return path.Join(path.Dir(root), "exports")
+}
+
+// shQuote is s as one POSIX shell word.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// remoteSh runs script on the library's host and returns what it printed.
+func (e *Engine) remoteSh(ctx context.Context, t *libraries.Target, script string, timeout time.Duration) (remote.Result, error) {
+	if timeout <= 0 {
+		timeout = ExportTimeout
+	}
+	return e.RemoteGufi(ctx, t.Site, t.Key, []string{"sh", "-c", script}, GufiOpts{Timeout: timeout})
+}
+
+// remoteExportTarget is the index root gufi_query reads on the host.
+func remoteExportTarget(t *libraries.Target, plan gufi.Plan) (string, error) {
+	sub, err := gufi.CleanSubtree(plan.Subtree)
+	if err != nil {
+		return "", err
+	}
+	if sub == "" {
+		return t.IndexRoot, nil
+	}
+	return path.Join(t.IndexRoot, sub), nil
+}
+
+// remoteFolderCheck makes dir on the host and checks it and every folder
+// above it to the mount point, as exportDirSafe does here: a folder another
+// account owns is refused (exit 4), and one others can write in is printed
+// as a warning. It prints the resolved folder on success.
+func remoteFolderCheck(dir string) string {
+	return `set -u
+d=` + shQuote(dir) + `
+mkdir -p -- "$d" 2>/dev/null || { echo "cannot make the export folder" >&2; exit 3; }
+r=$(readlink -f -- "$d") || exit 3
+dev=$(stat -c %d -- "$r") || exit 3
+cur=$r
+child=
+while :; do
+  if [ -n "$child" ]; then
+    if [ ! -O "$cur" ]; then
+      if [ -z "$(find "$cur" -maxdepth 0 -perm -1000 2>/dev/null)" ] || [ ! -O "$child" ]; then
+        echo "other:$cur"
+        exit 4
+      fi
+    fi
+  else
+    [ -O "$cur" ] || { echo "other:$cur"; exit 4; }
+  fi
+  if [ -z "$(find "$cur" -maxdepth 0 -perm -1000 2>/dev/null)" ] && [ -n "$(find "$cur" -maxdepth 0 -perm -022 2>/dev/null)" ]; then
+    echo "open:$cur"
+  fi
+  p=$(dirname -- "$cur")
+  [ "$p" = "$cur" ] && break
+  pdev=$(stat -c %d -- "$p") || exit 3
+  [ "$pdev" = "$dev" ] || break
+  child=$cur
+  cur=$p
+done
+printf 'dir:%s\n' "$r"
+`
+}
+
+// remoteFolderWarning turns the folder check's output into the warning the
+// local export makes, or "".
+func remoteFolderWarning(out string) string {
+	var warns []string
+	for _, line := range strings.Split(out, "\n") {
+		if p, ok := strings.CutPrefix(line, "open:"); ok && p != "" {
+			warns = append(warns, p+" is writable by other accounts, so one could rename the staging folder away during an export")
+		}
+	}
+	return strings.Join(uniqueStrings(warns), "; ")
+}
+
+// uniqueStrings keeps each string once, in order.
+func uniqueStrings(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// exportRemoteHost writes a server-kept export on the library's own host,
+// where gufi_query runs: gufi_query -o (or -O for SQLite) writes it into a
+// staging folder there, the files a thread of SQL of your own are joined
+// there, and it takes its name in the exports folder beside the index.
+func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportResult, error) {
+	t, err := e.Target(l.IndexRoot)
+	if err != nil {
+		return nil, err
+	}
+	target, err := remoteExportTarget(t, plan)
+	if err != nil {
+		return nil, err
+	}
+	dir := remoteExportDir(t.IndexRoot)
+	file := path.Join(dir, o.Name)
+	pieces := plan.Raw && o.Format == gufi.ExportText
+	host := remote.SiteName(t.Site)
+	// Case apart, so two spellings of a name on a volume that ignores case
+	// do not write one file at once.
+	lock := strings.ToLower(host + ":" + file)
+	if _, busy := exporting.LoadOrStore(lock, true); busy {
+		return nil, apierr.New(409, "an export named %s is being written", o.Name)
+	}
+	defer exporting.Delete(lock)
+	t0 := time.Now()
+	r, err := e.remoteSh(ctx, t, remoteFolderCheck(dir), 2*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	if r.Code == 4 {
+		where := strings.TrimPrefix(strings.TrimSpace(r.Stdout), "other:")
+		return nil, apierr.New(500, "%s on %s belongs to another account, which can make it writable and rename what is in it, so an export there cannot be kept", where, host)
+	}
+	if r.Code != 0 {
+		return nil, apierr.New(502, "the export folder on %s cannot be written: %s", host, lastLine(r.Stderr))
+	}
+	folderWarning := remoteFolderWarning(r.Stdout)
+	// A name is taken when either form is there: the file itself, or the
+	// files a thread of SQL of your own.
+	if !o.Overwrite {
+		check := `if [ -e ` + shQuote(file) + ` ]; then exit 1; fi
+if ls ` + shQuote(file) + `.* >/dev/null 2>&1; then exit 1; fi
+exit 0
+`
+		r, err := e.remoteSh(ctx, t, check, time.Minute)
+		if err != nil {
+			return nil, err
+		}
+		if r.Code == 1 {
+			return nil, apierr.New(409, "%s is already there: choose another name, or overwrite it", o.Name)
+		}
+		if r.Code != 0 {
+			return nil, apierr.New(502, "the export folder on %s cannot be read: %s", host, lastLine(r.Stderr))
+		}
+	}
+	st, err := e.remoteSh(ctx, t, `set -u
+s=$(mktemp -d -- `+shQuote(dir)+`/.staging.XXXXXX) || exit 3
+chmod 700 -- "$s" || exit 3
+printf '%s\n' "$s"
+`, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	staging := strings.TrimSpace(st.Stdout)
+	if st.Code != 0 || staging == "" {
+		return nil, apierr.New(502, "the export folder on %s cannot be written: %s", host, lastLine(st.Stderr))
+	}
+	defer func() {
+		// The export is published or not by now; the staging folder goes.
+		_, _ = e.remoteSh(context.WithoutCancel(ctx), t, `rm -rf -- `+shQuote(staging), time.Minute)
+	}()
+	staged := path.Join(staging, o.Name)
+	run, err := e.remoteGufiExport(ctx, t, plan, o.Format, staged, target)
+	if err != nil {
+		return nil, err
+	}
+	if run.Code != 0 && strings.TrimSpace(run.Stdout) == "" {
+		why := lastLine(run.Stderr)
+		if why == "" {
+			why = strconv.Itoa(run.Code)
+		}
+		return nil, apierr.New(502, "gufi_query on %s failed: %s", host, why)
+	}
+	if pieces {
+		r, err := e.remoteSh(ctx, t, `set -u
+cd `+shQuote(staging)+` || exit 3
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -t. -k2,2n)
+[ -n "$files" ] || exit 4
+: > `+shQuote(o.Name+".tmp")+` || exit 5
+for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
+mv -f -- `+shQuote(o.Name+".tmp")+` `+shQuote(o.Name)+` || exit 5
+rm -f -- $files
+`, ExportTimeout)
+		if err != nil {
+			return nil, err
+		}
+		if r.Code != 0 {
+			return nil, apierr.New(502, "the export on %s could not be joined into one file: %s", host, lastLine(r.Stderr))
+		}
+	}
+	// The name is taken in dir once whole: a link refuses one already there,
+	// a replace moves the new file over the old one.
+	pub := `set -u
+if ` + strconv.FormatBool(o.Overwrite) + `; then
+  rm -f -- ` + shQuote(file) + `.*
+  mv -f -- ` + shQuote(staged) + ` ` + shQuote(file) + ` || exit 3
+else
+  ln -- ` + shQuote(staged) + ` ` + shQuote(file) + ` || exit 4
+  rm -f -- ` + shQuote(staged) + `
+fi
+`
+	r, err = e.remoteSh(ctx, t, pub, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	if r.Code == 4 {
+		return nil, apierr.New(409, "%s is already there: choose another name, or overwrite it", o.Name)
+	}
+	if r.Code != 0 {
+		return nil, apierr.New(502, "the export on %s could not take its name: %s", host, lastLine(r.Stderr))
+	}
+	res.Rows, res.Bytes, err = e.remoteExportCount(ctx, t, file, o.Format)
+	if err != nil {
+		res.Warning = "the export's rows were not counted on " + host + ": " + err.Error()
+	}
+	res.Path, res.Files, res.ElapsedMS, res.FolderWarning = file, []string{file}, time.Since(t0).Milliseconds(), folderWarning
+	res.Remote = true
+	if o.Format == gufi.ExportSQLite {
+		res.Table = gufi.ExportTable
+	}
+	if run.Code != 0 || strings.TrimSpace(run.Stderr) != "" {
+		res.Warning = strings.TrimSpace(strings.Join(nonEmpty(res.Warning, "gufi_query "+orExit(gufi.Result{Stderr: run.Stderr, ExitCode: run.Code})), "; "))
+	}
+	return res, nil
+}
+
+func nonEmpty(a, b string) []string {
+	if a == "" {
+		return []string{b}
+	}
+	return []string{a, b}
+}
+
+// remoteGufiExport runs gufi_query on the host with the plan's export
+// arguments, again without its --internal-copy stages on a GUFI that lacks
+// the option, as exportRun does.
+func (e *Engine) remoteGufiExport(ctx context.Context, t *libraries.Target, plan gufi.Plan, format, file, target string) (remote.Result, error) {
+	for {
+		args, err := plan.ExportArgs(format, file)
+		if err != nil {
+			return remote.Result{}, err
+		}
+		cmd := append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target)
+		r, err := e.RemoteGufi(ctx, t.Site, t.Key, cmd, GufiOpts{Timeout: ExportTimeout})
+		if err != nil {
+			return remote.Result{}, err
+		}
+		if len(plan.Stages.C) > 0 && unknownOptionRe.MatchString(r.Stderr) {
+			plan.Stages.C = nil
+			continue
+		}
+		return r, nil
+	}
+}
+
+// remoteExportCount is the export's rows and bytes on the host: its lines
+// and size as text (a cut last line is completed), its export table's count
+// and size as SQLite.
+func (e *Engine) remoteExportCount(ctx context.Context, t *libraries.Target, file, format string) (int64, int64, error) {
+	var script string
+	if format == gufi.ExportSQLite {
+		script = `set -u
+f=` + shQuote(file) + `
+wc -c < "$f" || exit 3
+printf 'select count(*) from %s;\n' ` + shQuote(gufi.ExportTable) + ` | ` + shQuote(libraries.GufiTool(t.GufiBin, gufi.ToolSQLite3)) + ` -- "$f" || exit 4
+`
+	} else {
+		script = `set -u
+f=` + shQuote(file) + `
+[ -s "$f" ] && [ "$(tail -c 1 -- "$f" | wc -l)" -eq 0 ] && printf '\n' >> "$f"
+wc -c < "$f" || exit 3
+wc -l < "$f" || exit 3
+`
+	}
+	r, err := e.remoteSh(ctx, t, script, time.Minute)
+	if err != nil {
+		return 0, 0, err
+	}
+	if r.Code != 0 {
+		return 0, 0, apierr.New(502, "%s", lastLine(r.Stderr))
+	}
+	lines := strings.Fields(r.Stdout)
+	if len(lines) < 2 {
+		return 0, 0, apierr.New(502, "the export's size could not be read")
+	}
+	bytes, err := strconv.ParseInt(lines[0], 10, 64)
+	if err != nil {
+		return 0, 0, apierr.New(502, "the export's size could not be read")
+	}
+	if format == gufi.ExportSQLite {
+		rows, err := strconv.ParseInt(lines[len(lines)-1], 10, 64)
+		if err != nil {
+			return 0, bytes, apierr.New(502, "the export's rows could not be counted")
+		}
+		return rows, bytes, nil
+	}
+	rows, err := strconv.ParseInt(lines[1], 10, 64)
+	if err != nil {
+		return 0, bytes, apierr.New(502, "the export's rows could not be counted")
+	}
+	return rows, bytes, nil
+}
+
+// ExportDownloadResult is a full export on its way to the person: the file
+// to send, and what it holds.
+type ExportDownloadResult struct {
+	*ExportResult
+	// File is the file to send; Cleanup removes it and any folder it made.
+	File    string `json:"-"`
+	Cleanup func()
+}
+
+// ExportDownload is POST /api/query/export with destination download: every
+// row the query matches, brought to this computer to be sent to the person,
+// as body's format. Nothing is kept in the export folder.
+func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer libraries.Viewer, label string, access ExportAccess) (*ExportDownloadResult, error) {
+	if err := e.ExportPermit(body, viewer, label, access); err != nil {
+		return nil, err
+	}
+	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label)
+	if err != nil {
+		return nil, err
+	}
+	if o.Destination != ExportDownload {
+		return nil, apierr.New(400, `destination is "download" here`)
+	}
+	if l.Remote() {
+		return e.downloadRemote(ctx, o, l, plan, res)
+	}
+	return e.downloadLocal(ctx, o, l, plan, res)
+}
+
+// downloadLocal runs a local export into a folder of its own to send, with
+// no name to take in the export folder and no overwrite to mind.
+func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
+	dir, err := os.MkdirTemp("", "studio-export-")
+	if err != nil {
+		return nil, apierr.New(500, "the export cannot be made: %v", err)
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	file, err := ExportPath(dir, o.Name)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	scope, err := gufi.ScopePath(l.IndexRoot, plan.Subtree)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	pieces := plan.Raw && o.Format == gufi.ExportText
+	t0 := time.Now()
+	run, err := e.exportRun(ctx, plan, o.Format, file, scope)
+	written := ExportFiles(file, pieces)
+	if err == nil && len(written) == 0 {
+		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
+	}
+	if err == nil {
+		err = cutShort(dir, written, o.Format)
+	}
+	if err == nil && pieces {
+		written, err = mergeText(dir, o.Name, written)
+	}
+	if err == nil {
+		err = res.count(written, o.Format)
+	}
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	res.Path, res.Files, res.ElapsedMS = file, written, time.Since(t0).Milliseconds()
+	if o.Format == gufi.ExportSQLite {
+		res.Table = gufi.ExportTable
+	}
+	if run.ExitCode != 0 || run.Signal != "" || strings.TrimSpace(run.Stderr) != "" {
+		res.Warning = "gufi_query " + orExit(run)
+	}
+	return &ExportDownloadResult{ExportResult: res, File: file, Cleanup: cleanup}, nil
+}
+
+// downloadRemote runs the export on the library's host into a folder there,
+// then brings the file here to send it; the host keeps nothing. A host that
+// runs only gufi_query sends its text as it prints it, as before.
+func (e *Engine) downloadRemote(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
+	t, err := e.Target(l.IndexRoot)
+	if err != nil {
+		return nil, err
+	}
+	target, err := remoteExportTarget(t, plan)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "studio-export-")
+	if err != nil {
+		return nil, apierr.New(500, "the export cannot be made: %v", err)
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	file, err := ExportPath(dir, o.Name)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	pieces := plan.Raw && o.Format == gufi.ExportText
+	t0 := time.Now()
+	st, err := e.remoteSh(ctx, t, `set -u
+s=$(mktemp -d "${TMPDIR:-/tmp}/studio-export.XXXXXX") || exit 3
+printf '%s\n' "$s"
+`, time.Minute)
+	hosted := err == nil && st.Code == 0 && strings.TrimSpace(st.Stdout) != ""
+	var run remote.Result
+	if hosted {
+		staging := strings.TrimSpace(st.Stdout)
+		defer func() {
+			_, _ = e.remoteSh(context.WithoutCancel(ctx), t, `rm -rf -- `+shQuote(staging), time.Minute)
+		}()
+		staged := path.Join(staging, o.Name)
+		run, err = e.remoteGufiExport(ctx, t, plan, o.Format, staged, target)
+		if err == nil && run.Code != 0 && strings.TrimSpace(run.Stdout) == "" {
+			why := lastLine(run.Stderr)
+			if why == "" {
+				why = strconv.Itoa(run.Code)
+			}
+			err = apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
+		}
+		if err == nil && pieces {
+			r, rerr := e.remoteSh(ctx, t, `set -u
+cd `+shQuote(staging)+` || exit 3
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -t. -k2,2n)
+[ -n "$files" ] || exit 4
+: > `+shQuote(o.Name+".tmp")+` || exit 5
+for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
+mv -f -- `+shQuote(o.Name+".tmp")+` `+shQuote(o.Name)+` || exit 5
+rm -f -- $files
+`, ExportTimeout)
+			if rerr != nil {
+				err = rerr
+			} else if r.Code != 0 {
+				err = apierr.New(502, "the export on %s could not be joined into one file: %s", remote.SiteName(t.Site), lastLine(r.Stderr))
+			}
+		}
+		if err == nil {
+			cat, cerr := e.RemoteGufi(ctx, t.Site, t.Key, []string{"cat", "--", staged}, GufiOpts{Timeout: ExportTimeout})
+			if cerr != nil {
+				err = cerr
+			} else if cat.Code != 0 {
+				err = apierr.New(502, "the export on %s could not be read: %s", remote.SiteName(t.Site), lastLine(cat.Stderr))
+			} else if werr := os.WriteFile(file, cat.Raw, 0o644); werr != nil {
+				err = apierr.New(500, "the export could not be written here: %v", werr)
+			}
+		}
+	} else if o.Format == gufi.ExportSQLite {
+		cleanup()
+		return nil, apierr.New(400, "%s runs only gufi_query, so an SQLite export cannot be written there: export it as text", remote.SiteName(t.Site))
+	} else {
+		// A host without a shell prints the rows, as the export always did.
+		var printed gufi.Result
+		printed, err = e.exportRemote(ctx, l, plan)
+		run = remote.Result{Code: printed.ExitCode, Stdout: string(printed.Stdout), Stderr: printed.Stderr}
+		if err == nil {
+			if werr := os.WriteFile(file, printed.Stdout, 0o644); werr != nil {
+				err = apierr.New(500, "the export could not be written here: %v", werr)
+			}
+		}
+	}
+	written := ExportFiles(file, pieces)
+	if err == nil && len(written) == 0 {
+		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(gufi.Result{Stdout: []byte(run.Stdout), Stderr: run.Stderr, ExitCode: run.Code}))
+	}
+	if err == nil && pieces {
+		written, err = mergeText(dir, o.Name, written)
+	}
+	if err == nil {
+		err = cutShort(dir, written, o.Format)
+	}
+	if err == nil {
+		err = res.count(written, o.Format)
+	}
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	res.Path, res.Files, res.ElapsedMS = file, written, time.Since(t0).Milliseconds()
+	if o.Format == gufi.ExportSQLite {
+		res.Table = gufi.ExportTable
+	}
+	if run.Code != 0 || strings.TrimSpace(run.Stderr) != "" {
+		res.Warning = "gufi_query " + orExit(gufi.Result{Stderr: run.Stderr, ExitCode: run.Code})
+	}
+	return &ExportDownloadResult{ExportResult: res, File: file, Cleanup: cleanup}, nil
+}

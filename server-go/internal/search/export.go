@@ -50,6 +50,9 @@ type ExportResult struct {
 	Rows      int64 `json:"rows"`
 	Bytes     int64 `json:"bytes"`
 	ElapsedMS int64 `json:"elapsedMs"`
+	// Remote: the export was written on the library's own host, so its Path
+	// and Files are that host's, and nothing here holds the file.
+	Remote bool `json:"remote,omitempty"`
 	// Warning is gufi_query's last diagnostic line, when it wrote any: a
 	// folder whose database it could not read, for one. The rows are what
 	// it gave either way; it skips a folder with no database in silence.
@@ -332,21 +335,82 @@ func lastByte(f string) (byte, error) {
 // not write it at once.
 var exporting sync.Map
 
-type exportOptions struct {
-	Name      string `json:"name"`
-	Format    string `json:"format"`
-	Overwrite bool   `json:"overwrite"`
+// Export destinations: server keeps the file where the query runs (on the
+// library's host for one there), download sends it to the person.
+const (
+	ExportServer   = "server"
+	ExportDownload = "download"
+)
+
+// ExportAccess is who runs a full export: an administrator (the one person
+// of a Studio of one too), or everyone where the Studio's setting says so.
+type ExportAccess struct {
+	Admin    bool
+	Everyone bool
 }
 
-// Export is POST /api/query/export: the query of body (as POST /api/query
-// takes it) on one library on this computer, every row it matches written
-// by gufi_query to a file in ExportDir, in body's format (tsv, the default,
-// or sqlite) under body's name (query-<time>.tsv or .db by default). A file
-// of that name is refused unless body says overwrite.
-func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*ExportResult, error) {
+type exportOptions struct {
+	Name        string `json:"name"`
+	Format      string `json:"format"`
+	Overwrite   bool   `json:"overwrite"`
+	Destination string `json:"destination"`
+}
+
+// ExportRefused is a full export's refusal where people sign in: it writes
+// every row where the query runs, or sends them, so its administrators and
+// each library's owner run one, or everyone where the Studio's setting says.
+const ExportRefused = "On a Studio with sign-in, only its administrators and a library's owner export every row; a Studio setting can let everyone."
+
+// libraryOwnedBy says l is the viewer's own library. The viewer's own id is
+// the owner id a library made under sign-in carries; on a Studio of one it
+// is "single", as the libraries there are made.
+func (e *Engine) libraryOwnedBy(l libraries.Library, viewer libraries.Viewer) bool {
+	if l.Owner == "" || viewer == nil {
+		return false
+	}
+	return e.Reg.Users().OwnerOf(*viewer) == l.Owner
+}
+
+// MayExportFull says the viewer may run a full export of l: they are its
+// owner. Administrators and a Studio's "everyone" setting are the caller's
+// to know, as ExportAccess carries them.
+func (e *Engine) MayExportFull(l libraries.Library, viewer libraries.Viewer) bool {
+	return e.libraryOwnedBy(l, viewer)
+}
+
+// ExportPermit is the error an export is refused with for this person: nil
+// for an administrator, for everyone where the Studio's setting says so, and
+// for the owner of the one library body names. It is checked before the
+// body's name or a saved query it names, so a refusal tells a person who may
+// not export nothing about either.
+func (e *Engine) ExportPermit(body []byte, viewer libraries.Viewer, label string, access ExportAccess) error {
+	if access.Admin || access.Everyone {
+		return nil
+	}
+	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
+	if err != nil {
+		return err
+	}
+	if len(libs) == 1 && e.libraryOwnedBy(libs[0], viewer) {
+		return nil
+	}
+	return apierr.New(403, ExportRefused)
+}
+
+// exportSetup reads body's export options and resolves the one library and
+// plan it exports, with the result it starts.
+func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*exportOptions, libraries.Library, gufi.Plan, *ExportResult, error) {
 	var o exportOptions
 	if err := json.Unmarshal(body, &o); err != nil {
-		return nil, &apierr.Validation{Message: "name and format are strings, and overwrite is true or false"}
+		return nil, libraries.Library{}, gufi.Plan{}, nil, &apierr.Validation{Message: "name, format and destination are strings, and overwrite is true or false"}
+	}
+	switch o.Destination {
+	case "", ExportServer:
+		o.Destination = ExportServer
+	case ExportDownload:
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "server" here: a download is its own request`)
+	default:
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "%s" or "%s", not "%s"`, ExportServer, ExportDownload, o.Destination)
 	}
 	if o.Format == "" {
 		o.Format = gufi.ExportText
@@ -354,7 +418,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	switch o.Format {
 	case gufi.ExportText, gufi.ExportSQLite:
 	default:
-		return nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
 	}
 	if o.Name == "" {
 		ext := ".tsv"
@@ -363,39 +427,33 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 		o.Name = "query-" + time.Now().Format("20060102-150405") + ext
 	}
-	dir := e.ExportDir()
-	file, err := ExportPath(dir, o.Name)
-	if err != nil {
-		return nil, err
-	}
 	// Raw SQL's files a thread are name.0, name.1 and on: a name shaped so
 	// would be taken for one of another export's.
 	if threadSuffix.MatchString(o.Name) {
-		return nil, apierr.New(400, `name ends in "." and a number, as the files a thread of an export of SQL of your own do: "%s"`, o.Name)
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `name ends in "." and a number, as the files a thread of an export of SQL of your own do: "%s"`, o.Name)
+	}
+	if !exportName.MatchString(o.Name) {
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `name is a file name of up to 128 letters, digits, ".", "-" and "_", starting with a letter or digit, not "%s"`, o.Name)
 	}
 	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
 	if err != nil {
-		return nil, err
+		return nil, libraries.Library{}, gufi.Plan{}, nil, err
 	}
 	if len(libs) != 1 {
-		return nil, apierr.New(400, "an export reads one library: name it with library")
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, "an export reads one library: name it with library")
 	}
 	l := libs[0]
-	remote := l.Remote()
-	if !remote && !e.GufiInstalled() {
-		return nil, apierr.New(503, "GUFI is not installed here")
-	}
-	if remote && o.Format == gufi.ExportSQLite {
-		return nil, apierr.New(400, "%s is on another computer: its export is text (format tsv), since an SQLite database is written where the index is", l.Label)
+	if !l.Remote() && !e.GufiInstalled() {
+		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(503, "GUFI is not installed here")
 	}
 	p, err := e.planner(ctx, l, labelFilter(body))
 	if err != nil {
-		return nil, err
+		return nil, libraries.Library{}, gufi.Plan{}, nil, err
 	}
 	p.Export = true
 	plan, err := p.PlanFor(body)
 	if err != nil {
-		return nil, err
+		return nil, libraries.Library{}, gufi.Plan{}, nil, err
 	}
 	res := &ExportResult{Library: l.ID, Format: o.Format, Columns: plan.Columns}
 	if plan.Raw {
@@ -403,18 +461,39 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	}
 	if gap := e.queryGap(l, plan); gap != nil {
 		if !gap.Partial {
-			return nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
+			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
 		}
 		res.Omitted = []libraries.Omission{*gap}
 	}
-	// The scope is the local index's path; a remote run builds its own target
-	// from the host's index root (exportRemote).
-	scope := ""
-	if !remote {
-		scope, err = gufi.ScopePath(l.IndexRoot, plan.Subtree)
-		if err != nil {
-			return nil, err
-		}
+	return &o, l, plan, res, nil
+}
+
+// Export is POST /api/query/export with destination server: the query of
+// body (as POST /api/query takes it) on one library, every row it matches
+// written by gufi_query where the query runs — in ExportDir on this
+// computer, or in an exports folder beside the index on the library's own
+// host — in body's format (tsv, the default, or sqlite) under body's name
+// (query-<time>.tsv or .db by default). A file of that name is refused
+// unless body says overwrite.
+func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewer, label string, access ExportAccess) (*ExportResult, error) {
+	if err := e.ExportPermit(body, viewer, label, access); err != nil {
+		return nil, err
+	}
+	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label)
+	if err != nil {
+		return nil, err
+	}
+	if l.Remote() {
+		return e.exportRemoteHost(ctx, o, l, plan, res)
+	}
+	dir := e.ExportDir()
+	file, err := ExportPath(dir, o.Name)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := gufi.ScopePath(l.IndexRoot, plan.Subtree)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := plan.ExportArgs(o.Format, file); err != nil {
 		return nil, err
@@ -426,9 +505,8 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		return nil, apierr.New(409, "an export named %s is being written", o.Name)
 	}
 	defer exporting.Delete(lock)
-	// A remote run prints one stream, so its export is one file; locally, SQL
-	// of your own writes a file a thread, joined below into one.
-	pieces := plan.Raw && o.Format == gufi.ExportText && !remote
+	// SQL of your own writes a file a thread, joined below into one.
+	pieces := plan.Raw && o.Format == gufi.ExportText
 	// A name is taken when either form is there: the file itself, or the files
 	// a thread of SQL of your own. This look and the links publish makes are
 	// not one step: an export of the name started in between could take it,
@@ -453,32 +531,14 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 	}()
 	t0 := time.Now()
-	var run gufi.Result
-	if remote {
-		// gufi_query writes its output file where the index is, so the rows
-		// are printed here and written to the staging file instead.
-		run, err = e.exportRemote(ctx, l, plan)
-		if err == nil {
-			err = os.WriteFile(filepath.Join(staging, o.Name), run.Stdout, 0o644)
-			// The rows come back whole and are written here, so a full volume
-			// is the same 507 a local export answers.
-			if err != nil {
-				if free, ok := freeBytes(staging); ok && free <= 0 {
-					err = apierr.New(507, "the volume the export folder is on ran out of space as the export was written, so it was not kept: free some space there, or narrow the query, and export again")
-				}
-			}
-		}
-	} else {
-		run, err = e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
-	}
+	run, err := e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
-	if err == nil && !remote {
-		// The remote rows were written here whole by os.WriteFile above; a host
-		// killed mid-line leaves rows to keep, its exit the warning. The
-		// newline heuristic is for gufi_query's own unchecked local writes.
+	if err == nil {
+		// A host killed mid-line leaves rows to keep, its exit the warning;
+		// the newline heuristic is for gufi_query's own unchecked writes.
 		err = cutShort(staging, written, o.Format)
 	}
 	if err == nil && pieces {

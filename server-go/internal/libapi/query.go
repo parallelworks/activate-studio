@@ -75,47 +75,93 @@ func gufiError(w http.ResponseWriter, err error, cmds []gufitrace.Command) error
 	return err
 }
 
-// exportRefused: an export is written on the Studio's computer as its
-// account, so where people sign in only its administrators export.
-const exportRefused = "On a Studio with sign-in, only its administrators export query results: the files are written on the Studio's computer."
+// exportRefused: a full export writes every row where the query runs, or
+// sends them, so where people sign in its administrators and each library's
+// owner run one, or everyone where the Studio's setting says so.
+const exportRefused = search.ExportRefused
 
 // queryExport is POST /api/query/export: the body POST /api/query takes,
 // or saved naming a saved query (the body's other fields over its payload),
-// with name, format and overwrite; every row the query matches is written
-// by gufi_query to a file in the export folder (search.Engine.Export).
+// with name, format, overwrite and destination. destination "server" (the
+// default) writes every row the query matches where the query runs, on the
+// library's own host for one there (search.Engine.Export); "download" sends
+// the file to the person and keeps nothing (search.Engine.ExportDownload).
 func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
-	if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
-		return apierr.New(403, exportRefused)
-	}
 	body, err := readBody(r)
 	if err != nil {
-		return err
-	}
-	if body, err = s.withSaved(body); err != nil {
 		return err
 	}
 	viewer, err := s.viewer(r)
 	if err != nil {
 		return err
 	}
+	admin, _ := mainlib.AdminRequest(s.a, r)
+	access := search.ExportAccess{Admin: admin, Everyone: s.a.Settings.Effective().QueryExporters == "everyone"}
+	// Refused before the name or a saved query it names is read, so a person
+	// who may not export learns nothing of either.
+	if err := s.Engine.ExportPermit(body, viewer, s.kbLabel(), access); err != nil {
+		return err
+	}
+	if body, err = s.withSaved(body); err != nil {
+		return err
+	}
+	var b struct {
+		Destination string `json:"destination"`
+	}
+	_ = json.Unmarshal(body, &b)
 	ctx, commands := gufitrace.Start(r.Context(), "query")
-	res, err := s.Engine.Export(ctx, body, viewer, s.kbLabel())
-	cmds := commands()
-	if cmds == nil {
-		cmds = []gufitrace.Command{}
+	cmds := func() []gufitrace.Command {
+		c := commands()
+		if c == nil {
+			return []gufitrace.Command{}
+		}
+		return c
 	}
+	if b.Destination == search.ExportDownload {
+		res, err := s.Engine.ExportDownload(ctx, body, viewer, s.kbLabel(), access)
+		if err != nil {
+			return gufiError(w, err, cmds())
+		}
+		defer res.Cleanup()
+		name := filepath.Base(res.File)
+		ct := "text/tab-separated-values; charset=utf-8"
+		if res.Format == "sqlite" {
+			ct = "application/vnd.sqlite3"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		w.Header().Set("X-Export-Rows", strconv.FormatInt(res.Rows, 10))
+		w.Header().Set("X-Export-Bytes", strconv.FormatInt(res.Bytes, 10))
+		f, err := os.Open(res.File)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		http.ServeContent(w, r, name, st.ModTime(), f)
+		return nil
+	}
+	res, err := s.Engine.Export(ctx, body, viewer, s.kbLabel(), access)
 	if err != nil {
-		return gufiError(w, err, cmds)
+		return gufiError(w, err, cmds())
 	}
-	download := make([]string, len(res.Files))
-	for i, f := range res.Files {
-		download[i] = "/api/query/exports/" + url.PathEscape(filepath.Base(f))
+	// Only a file on this computer has a link here; one kept on a library's
+	// own host is where it says it is.
+	var download []string
+	if !res.Remote {
+		download = make([]string, len(res.Files))
+		for i, f := range res.Files {
+			download[i] = "/api/query/exports/" + url.PathEscape(filepath.Base(f))
+		}
 	}
 	apierr.JSON(w, 200, struct {
 		*search.ExportResult
 		Download []string            `json:"download"`
 		Gufi     []gufitrace.Command `json:"gufi"`
-	}{res, download, cmds})
+	}{res, download, cmds()})
 	return nil
 }
 
@@ -156,9 +202,10 @@ func (s *Service) withSaved(body []byte) ([]byte, error) {
 }
 
 // exportFile is GET /api/query/exports/{name}: an export's file, for whoever
-// may export.
+// may run a full export.
 func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
-	if ok, _ := mainlib.AdminRequest(s.a, r); !ok {
+	admin, _ := mainlib.AdminRequest(s.a, r)
+	if !admin && s.a.Settings.Effective().QueryExporters != "everyone" {
 		return apierr.New(403, exportRefused)
 	}
 	name := r.PathValue("name")

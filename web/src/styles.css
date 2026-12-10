@@ -800,6 +800,10 @@ textarea.field { line-height: 1.5; }
 /* The file an export of every row wrote, above the rows it came from. */
 .query-exported { margin: 8px 12px; }
 .query-exported .query-export-warning { margin-top: 4px; }
+/* Export and the arrow to its full-query choices read as one control. */
+.export-split { display: inline-flex; align-items: center; }
+.export-split > :first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.export-split > :last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 .query-export-error { margin: 8px 12px; }
 /* The results never shrink: where the controls fill the pane, the results
    keep their height and the pane scrolls to them. They used to shrink to

@@ -14,7 +14,7 @@ import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
-import { exportName, saveText, toCsv, toTsv } from '../tableExport'
+import { exportName, saveBlob, saveText, toCsv, toTsv } from '../tableExport'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
 import {
@@ -139,9 +139,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // not one from ticks changed after it ran.
   const exportScope = resultScope ?? scope
   const exportLibrary = exportScope !== 'all' && exportScope.length === 1 ? exportScope[0] : libraries.length === 1 ? libraries[0].id : ''
-  // Where people sign in only the Studio's administrators export every row
-  // (settingsLocked is that same test); anyone else saves the rows shown.
-  const exportAdminOnly = !!cfg.settingsLocked
+  // A full export (every matching row) is kept where the query runs or sent
+  // here; the server allows it to administrators and each library's owner,
+  // or everyone where the Studio's setting says so.
+  const [downloaded, setDownloaded] = useState<{ rows: number; name: string } | null>(null)
   // saved
   const [saved, setSaved] = useState<SavedQuery[]>([])
   const [saveName, setSaveName] = useState('')
@@ -206,14 +207,18 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     }
   }
 
-  // Every row the query matches, written on the Studio's computer: the path
-  // past the 2,000-row cap the rows on screen stop at. One library, since an
-  // export reads one.
-  const exportAll = async () => {
-    if (!exportLibrary) return
+  // Every row the query matches, past the 2,000-row cap the rows on screen
+  // stop at: kept where the query runs (the library's own host for one
+  // there), or sent here. One library, since an export reads one.
+  const exportAll = async (destination: 'server' | 'download') => {
+    if (!exportLibrary) {
+      setExportError('Choose one library to export every row: the menu’s full exports read one library.')
+      return
+    }
     setExporting(true)
     setExportError(null)
     setExported(null)
+    setDownloaded(null)
     try {
       const res = await fetch('/api/query/export', {
         method: 'POST',
@@ -222,11 +227,21 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           ...(resultPayload ?? currentPayload()),
           ...scopeBody(exportScope, countRef.current),
           format: 'tsv',
+          destination,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.message ?? data.error ?? `${res.status}`)
-      setExported(data)
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.message ?? data.error ?? `${res.status}`)
+      }
+      if (destination === 'download') {
+        const rows = Number(res.headers.get('X-Export-Rows') ?? 0)
+        const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? exportName('query')
+        saveBlob(name, await res.blob())
+        setDownloaded({ rows, name })
+      } else {
+        setExported(await res.json())
+      }
     } catch (e) {
       setExportError(String((e as Error).message ?? e))
     } finally {
@@ -234,11 +249,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     }
   }
 
-  // The one Export control: every row where this person may write an export
-  // for one library, else the rows on screen as CSV.
+  // Export itself: the rows on screen, at most 2,000, as CSV to this
+  // computer. The arrow beside it has the full-query choices.
   const exportRows = (r: QueryResult) => {
-    if (!exportAdminOnly && exportLibrary) void exportAll()
-    else saveText(exportName('query'), toCsv(r.columns, r.rows))
+    saveText(exportName('query'), toCsv(r.columns, r.rows))
   }
 
   const saveQuery = async () => {
@@ -303,11 +317,15 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // A row's library: its own across several, else the one queried. "all"
   // is a row totalled over libraries, which is no single file or folder.
   const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
-  const exportWhy = exportAdminOnly
-    ? "Only the Studio's administrators export every row: this saves the rows shown as CSV."
-    : !exportLibrary
-      ? 'Choose one library to export every row: this saves the rows shown as CSV.'
-      : `Every row the query matches${result?.truncated ? ', past the rows shown' : ''}, as TSV, written on the Studio's computer`
+  // A full export is offered for the one library chosen, to a person who may
+  // run one there; everyone else has only the export of the rows shown.
+  const exportFullOffered = !!exportLibrary && !!libraries.find(x => x.id === exportLibrary)?.fullExport
+  // Where a kept full export lands: this computer, or the library's host.
+  const exportRemoteHost = (() => {
+    const l = libraries.find(x => x.id === exportLibrary)
+    const m = l ? /\(on ([^)]+)\)/.exec(libraryLabel(l, cfg.signIn)) : null
+    return m ? m[1] : ''
+  })()
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
@@ -493,10 +511,38 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* The rows as returned, sizes in bytes, for a spreadsheet or a script. */}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => toTsv(result.columns, result.rows)}
                   title="Copy the rows as tab-separated text, which a spreadsheet pastes into columns" />
-                {/* One export: every row where this person may, as TSV on the Studio's computer, else the rows shown as CSV. */}
-                <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)} title={exportWhy}>
-                  Export
-                </Button>
+                {/* Export: the rows shown, as CSV to this computer; the arrow
+                    beside it has the full-query choices, kept where the query
+                    runs or sent here. */}
+                <span className="export-split">
+                  <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)}
+                    title="The rows shown, at most 2,000, as CSV, saved to your computer">
+                    Export
+                  </Button>
+                  {exportFullOffered && (
+                    <ActionMenu
+                      label="More export choices"
+                      align="end"
+                      triggerClassName={buttonClasses({ variant: 'outline', size: 'sm' })}
+                      items={[
+                        {
+                          label: 'Full query, kept on the server',
+                          description: `Every matching row, written where the query runs${exportRemoteHost ? ` (on ${exportRemoteHost})` : ''}. Can be large.`,
+                          disabled: exporting,
+                          onClick: () => void exportAll('server'),
+                        },
+                        {
+                          label: 'Full query, downloaded',
+                          description: 'Every matching row, streamed to this computer. Can be large or slow.',
+                          disabled: exporting,
+                          onClick: () => void exportAll('download'),
+                        },
+                      ]}
+                    >
+                      <ChevronDownIcon aria-hidden="true" />
+                    </ActionMenu>
+                  )}
+                </span>
               </span>
             </div>
           )}
@@ -515,6 +561,11 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
               {exported.folderWarning && <div className="query-export-warning">{exported.folderWarning}</div>}
               {exported.warning && <div className="query-export-warning">{exported.warning}</div>}
               <OmittedLine omitted={exported.omitted} what="query" />
+            </Callout>
+          )}
+          {downloaded && (
+            <Callout tone="success" live className="query-exported">
+              Downloaded {downloaded.rows.toLocaleString()} {downloaded.rows === 1 ? 'row' : 'rows'} to <code>{downloaded.name}</code>.
             </Callout>
           )}
           {exportError && <Callout tone="error" live className="query-export-error">{exportError}</Callout>}

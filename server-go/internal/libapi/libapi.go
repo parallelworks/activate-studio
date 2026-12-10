@@ -90,7 +90,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		var out []json.RawMessage
 		for _, l := range s.Reg.List(kbLabel, v) {
-			b, err := json.Marshal(libraries.Public(s.forRequest(r, l)))
+			p := libraries.Public(s.forRequest(r, l))
+			p.FullExport = s.mayFullExport(r, l, v)
+			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err
 			}
@@ -383,6 +385,20 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 // forRequest is l as the person in r may use it: the main library is
 // written by everyone signed in unless Settings narrows that, to adding
 // new files and folders (AddOnly) or to its administrators (mainlib).
+// mayFullExport is whether the person in r may run a full query export of l:
+// the Studio's administrators, l's owner, or everyone where the Studio's
+// setting says so. A person who may not is offered only the export of the
+// rows shown.
+func (s *Service) mayFullExport(r *http.Request, l libraries.Library, v libraries.Viewer) bool {
+	if ok, _ := mainlib.AdminRequest(s.a, r); ok {
+		return true
+	}
+	if s.a.Settings.Effective().QueryExporters == "everyone" {
+		return true
+	}
+	return s.Engine.MayExportFull(l, v)
+}
+
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
 	if r == nil {
 		return l
