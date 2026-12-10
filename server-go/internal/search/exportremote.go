@@ -220,7 +220,7 @@ printf '%s\n' "$s"
 	if pieces {
 		r, err := e.remoteSh(ctx, t, `set -u
 cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -t. -k2,2n)
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -V)
 [ -n "$files" ] || exit 4
 : > `+shQuote(o.Name+".tmp")+` || exit 5
 for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
@@ -468,7 +468,7 @@ printf '%s\n' "$s"
 		if err == nil && pieces {
 			r, rerr := e.remoteSh(ctx, t, `set -u
 cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -t. -k2,2n)
+files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | sort -V)
 [ -n "$files" ] || exit 4
 : > `+shQuote(o.Name+".tmp")+` || exit 5
 for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done

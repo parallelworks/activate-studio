@@ -439,8 +439,10 @@ for a in "$@"; do
   [ "$prev" = "-o" ] && out=$a
   prev=$a
 done
-printf 'a\t1\n' > "$out.0"
-printf 'b\t2\n' > "$out.1"
+# The second thread's file comes first in a plain listing: the join must
+# order the pieces by their number, not by the name.
+printf 'a\t1\n' > "$out.2"
+printf 'b\t2\n' > "$out.10"
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
