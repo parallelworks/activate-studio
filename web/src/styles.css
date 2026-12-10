@@ -2517,6 +2517,10 @@ a.identity-btn { text-decoration: none; }
 .ix-card-body .ix-installs { margin: 0; }
 .ix-where { display: flex; flex-direction: column; gap: 4px; }
 .ix-path { display: flex; align-items: center; gap: 4px; margin: 0; }
+/* The steps that move a Studio off home on a cloud cluster (StudioUnderHome.tsx). */
+.ix-moves > p { margin: 0 0 6px; }
+.ix-moves ol { list-style: decimal; margin: 0; padding-left: 18px; }
+.ix-moves li { margin: 0 0 4px; }
 @container indexing (max-width: 560px) { .ix-card-head { flex-direction: column; } .ix-card-actions { justify-content: flex-start; } }
 /* Add a library: a computer and a folder on one row, the card of what the
    check found, then a short review. */
