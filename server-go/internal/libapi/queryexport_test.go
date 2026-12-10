@@ -134,6 +134,47 @@ func TestQueryExportRefusesWhoMayChangeTheMainLibraryButIsNoAdministrator(t *tes
 	}
 }
 
+// The setting that opens full exports to everyone is people's: a request the
+// front let through without one (a handler called without it, as here) is not
+// everyone, and neither exports nor fetches an export's file.
+func TestQueryExportEveryoneIsAPerson(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
+	exports := filepath.Join(dir, "exports")
+	t.Setenv("STUDIO_EXPORT_DIR", exports)
+	t.Setenv("QUERY_EXPORTERS", "everyone")
+	os.MkdirAll(exports, 0o755)
+	os.WriteFile(filepath.Join(exports, "done.tsv"), []byte("/ix/a.txt\t5\t2026-01-01 00:00:00\n"), 0o644)
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
+	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+	mainlib.Getenv = func(k string) string { return env[k] }
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	mux := http.NewServeMux()
+	Register(mux, a)
+	do := func(r *http.Request) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	post := httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"canned":"largest","name":"nobody.tsv"}`))
+	post.Header.Set("Content-Type", "application/json")
+	for _, r := range []*http.Request{post, httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil)} {
+		if w := do(r); w.Code != 403 {
+			t.Errorf("%s %s with no one: %d %s", r.Method, r.URL.Path, w.Code, w.Body.String())
+		}
+	}
+	// A person who signs in: the setting opens it to them.
+	eve := auth.WithUser(httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil), &auth.User{ID: "e1", Username: "eve"})
+	if w := do(eve); w.Code != 200 || w.Body.String() != "/ix/a.txt\t5\t2026-01-01 00:00:00\n" {
+		t.Fatalf("eve's download: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // saved names a saved query; the body's own fields go over its payload.
 func TestWithSavedQuery(t *testing.T) {
 	dir := t.TempDir()

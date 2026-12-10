@@ -96,15 +96,24 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	admin, _ := mainlib.AdminRequest(s.a, r)
-	access := search.ExportAccess{Admin: admin, Everyone: s.a.Settings.Effective().QueryExporters == "everyone"}
+	// A person, never the deployment's own listing: where people sign in the
+	// front refuses a request without one, and the setting is people's.
+	everyone := viewer != nil && s.a.Settings.Effective().QueryExporters == "everyone"
+	access := search.ExportAccess{Admin: admin, Everyone: everyone}
 	// Refused before the name or a saved query it names is read, so a person
-	// who may not export learns nothing of either.
-	if err := s.Engine.ExportPermit(body, viewer, s.kbLabel(), access); err != nil {
-		return err
+	// who may not export learns nothing of either. A saved query's payload
+	// can name the library of whoever saved it, so a refusal is asked again
+	// over the payload, and answered with the first one.
+	refusal := s.Engine.ExportPermit(body, viewer, s.kbLabel(), access)
+	merged, mergeErr := s.withSaved(body)
+	if refusal != nil {
+		if mergeErr != nil || s.Engine.ExportPermit(merged, viewer, s.kbLabel(), access) != nil {
+			return refusal
+		}
+	} else if mergeErr != nil {
+		return mergeErr
 	}
-	if body, err = s.withSaved(body); err != nil {
-		return err
-	}
+	body = merged
 	var b struct {
 		Destination string `json:"destination"`
 	}
@@ -207,7 +216,13 @@ func (s *Service) withSaved(body []byte) ([]byte, error) {
 // may run a full export.
 func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
 	admin, _ := mainlib.AdminRequest(s.a, r)
-	if !admin && s.a.Settings.Effective().QueryExporters != "everyone" {
+	viewer, err := s.viewer(r)
+	if err != nil {
+		return err
+	}
+	// A person, never the deployment's own listing, as the export itself asks.
+	everyone := viewer != nil && s.a.Settings.Effective().QueryExporters == "everyone"
+	if !admin && !everyone {
 		return apierr.New(403, exportRefused)
 	}
 	name := r.PathValue("name")
