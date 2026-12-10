@@ -109,7 +109,7 @@ func TestTheCodePageFindsSessionsTheClusterNoLongerHas(t *testing.T) {
 	}
 	m.pageMissing(r, toAny(machines("connected")), toAny(rows))
 	got, _ := jsonv.Marshal(m.missingNow(r))
-	for _, want := range []string{`"line":"2 pw code sessions this Studio opened are no longer on testcluster. testcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."`,
+	for _, want := range []string{`"line":"2 pw code sessions this Studio opened are no longer on testcluster. testcluster is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."`,
 		`"session":"lost-1"`, `"session":"lost-2"`, `"sessionLine":"This pw code session is no longer on testcluster.`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("missing %s in %s", want, got)
