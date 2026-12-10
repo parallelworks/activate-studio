@@ -8,22 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
-
-func accountHere(t *testing.T) string {
-	t.Helper()
-	b, err := exec.Command("id", "-un").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(string(b))
-}
 
 // placed is the place an index of source goes, on this computer, where its
 // /shared is top, its home home, and GUFI is in bin.

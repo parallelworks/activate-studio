@@ -858,3 +858,12 @@ func noShared(t *testing.T, dir string) string {
 	t.Cleanup(func() { sharedTop = was })
 	return sharedTop
 }
+
+func accountHere(t *testing.T) string {
+	t.Helper()
+	b, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
