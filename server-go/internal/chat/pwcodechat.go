@@ -902,6 +902,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	m.Conv.RecordUserTurn(convID, msgID, content, body.ParentMessageID, owner)
+	// machine is the one a first message was to start on, which the chat
+	// does not have yet.
+	machine := ""
 	fail := func(err error) error {
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
@@ -913,7 +916,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		// pw code there runs on another ACTIVATE platform: nothing went.
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 			m.forgetPWCodeAvailability(userID(r))
-			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", pe.JSON()))
+			where := pe.JSON()
+			if machine != "" {
+				where.Set("machine", machine)
+			}
+			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
 		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
@@ -942,7 +949,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if err != nil {
 		return fail(err)
 	}
-	if start.machine != "" {
+	if machine = start.machine; machine != "" {
 		if prior, err = m.startElsewhere(ctx, r, body, start, persona); err != nil {
 			return fail(err)
 		}

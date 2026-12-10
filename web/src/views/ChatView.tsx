@@ -754,7 +754,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} />}
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
-          {!showAttachments && !showManage && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />

@@ -157,7 +157,8 @@ func (c *platformChecks) at(id string) *platformSeen {
 }
 
 // How long the answer for a pid is kept. One its command line fixes cannot
-// change while it runs; one read from the CLI's current context can.
+// change while it runs; one read from the CLI's current context can, and is
+// kept as long on another machine, where reading it takes a pw ssh.
 const (
 	fixedKeep      = time.Minute
 	currentKeep    = 5 * time.Second
@@ -180,6 +181,10 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	host := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "platformHost")))
 	if host == "" {
 		host = s.daemonHost(ctx, at, st, seen)
+		// Its status names its platform only where that serves a newer pw.
+		if of := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "update", "host"))); host != "" && of != "" {
+			host = of
+		}
 	}
 	if host != "" && host == studio {
 		seen.wrong = nil
@@ -260,11 +265,17 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 		return seen.host
 	}
 	out, err := s.readProcess(ctx, at, pid)
+	f := parseProcess(out)
+	// A cluster with several login nodes may have answered from another.
+	for node, n := jsonv.Str(jsonv.Path(st, "hostname")), 1; err == nil && f.elsewhere(node) && n < nodeTries && ctx.Err() == nil; n++ {
+		out, err = s.readProcess(ctx, at, pid)
+		f = parseProcess(out)
+	}
 	if err != nil {
 		seen.pid, seen.unread = 0, true
+		s.logUnknown(at, "its process could not be read: "+err.Error())
 		return ""
 	}
-	f := parseProcess(out)
 	if at.resource == "" {
 		if f.file == "" {
 			f.file = s.p.CredentialsFile()
@@ -275,8 +286,9 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 	seen.pid, seen.host = pid, host
 	switch {
 	case host == "":
+		s.logUnknown(at, f.unknown(jsonv.Str(jsonv.Path(st, "hostname"))))
 		seen.until = time.Now().Add(unknownKeepFor)
-	case fixed:
+	case fixed || at.resource != "":
 		seen.until = time.Now().Add(fixedKeep)
 	default:
 		seen.until = time.Now().Add(currentKeep)
@@ -288,9 +300,14 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 // that pid runs on: its command line, the few variables of its environment
 // that pick a platform (of a credential, only the part that names its
 // platform), when it started, and when the pw CLI's credentials file it
-// reads last changed. It holds no single quote, so it goes to a machine's
-// shell in them.
+// reads last changed, after a mark that tells its lines from what the
+// person's shell says as it starts. pw that names its version in its command
+// line writes it over its environment, so for such a daemon the variables are
+// the person's login's, which is where it most likely had them from.
 const processScript = `p=%d
+echo
+echo pw-code-process
+printf "node %%s\n" "$(uname -n)"
 if [ -r /proc/$p/cmdline ]; then
 printf "uid %%s\n" "$(stat -c %%u /proc/$p 2>/dev/null)"
 printf "args %%s\n" "$(tr "\000" " " </proc/$p/cmdline)"
@@ -308,7 +325,7 @@ printf "me %%s\n" "$(id -u)"
 printf "now %%s\n" "$(date +%%s)"
 g() { printf "%%s\n" "$e" | sed -n "s/^$1=//p" | head -n 1; }
 h=$(g HOME); d=$(g PW_CREDENTIALS_DIR); x=$(g XDG_CONFIG_HOME)
-if [ -n "$h" ]; then echo "env yes"; else h=$HOME; d=$PW_CREDENTIALS_DIR; x=$XDG_CONFIG_HOME; fi
+if [ -n "$h" ]; then echo "env yes"; else e=$(env); h=$HOME; d=$PW_CREDENTIALS_DIR; x=$XDG_CONFIG_HOME; fi
 printf "PW_CONTEXT %%s\n" "$(g PW_CONTEXT)"
 printf "PW_PLATFORM_HOST %%s\n" "$(g PW_PLATFORM_HOST)"
 k=$(g PW_API_KEY)
@@ -323,9 +340,15 @@ printf "mtime %%s\n" "$(stat -c %%Y "$f" 2>/dev/null || stat -f %%m "$f" 2>/dev/
 
 // processContexts is processScript's end on another machine, whose
 // credentials file the Studio does not read: the contexts, by its own pw.
+// What pw there makes of that is not how the script ends.
 const processContexts = `echo contexts
-HOME="$h" PW_CREDENTIALS_DIR="$d" XDG_CONFIG_HOME="$x" PW_API_KEY= PW_CONTEXT= PW_PLATFORM_HOST= pw context ls -o json 2>/dev/null
+c=$(command -v pw || readlink /proc/$p/exe)
+HOME="$h" PW_CREDENTIALS_DIR="$d" XDG_CONFIG_HOME="$x" PW_API_KEY= PW_CONTEXT= PW_PLATFORM_HOST= "$c" context ls -o json 2>/dev/null
+exit 0
 `
+
+// contextsScript is pw's contexts on another machine.
+const contextsScript = `pw context ls -o json 2>/dev/null || echo "[]"`
 
 // readProcess is processScript's output for the daemon at with pid.
 func (s *Service) readProcess(ctx context.Context, at daemonAt, pid int) (string, error) {
@@ -337,7 +360,7 @@ func (s *Service) readProcess(ctx context.Context, at daemonAt, pid int) (string
 	}
 	script := fmt.Sprintf(processScript, pid)
 	if at.resource != "" {
-		return s.run(ctx, at, "sh -c '"+script+processContexts+"'")
+		return s.run(ctx, at, remote.Sh(script+processContexts))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -396,12 +419,13 @@ func (s *Service) run(ctx context.Context, at daemonAt, command string) (string,
 
 // process is what processScript said.
 type process struct {
-	uid, me, args, file string
+	// node is the name of the machine it was looked for on.
+	node, uid, me, args, file string
 	// started and changed are when the daemon started and its credentials
 	// file last changed, in seconds; 0 where not known.
 	started, changed int64
-	// env is whether its environment could be read, with what of it picks
-	// a platform.
+	// env is whether its environment could be read; pwContext, pwHost and
+	// apiKey are what of it picks a platform, else what of the login's does.
 	env                       bool
 	pwContext, pwHost, apiKey string
 	// contexts is the file's contexts with their hosts.
@@ -413,12 +437,17 @@ func parseProcess(out string) process {
 	var f process
 	var btime, tck, now int64
 	stat, etime := "", ""
+	if _, after, ok := strings.Cut(out, "\npw-code-process\n"); ok {
+		out = after
+	}
 	text, list, more := strings.Cut(out, "\ncontexts\n")
 	num := func(s string) int64 { n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64); return n }
 	for _, l := range strings.Split(text, "\n") {
 		k, v, _ := strings.Cut(l, " ")
 		v = strings.TrimSpace(v)
 		switch k {
+		case "node":
+			f.node = v
 		case "uid":
 			f.uid = v
 		case "me":
@@ -462,13 +491,25 @@ func parseProcess(out string) process {
 		f.started = now - d
 	}
 	if more {
-		if i := strings.Index(list, "[{"); i >= 0 {
-			if v, err := jsonv.DecodeString(strings.TrimSpace(list[i:])); err == nil {
-				f.contexts, f.current = listedContexts(v)
-			}
-		}
+		f.contexts, f.current = contextsIn(list)
 	}
 	return f
+}
+
+// listRe starts a list of objects; pw prints its lists indented.
+var listRe = regexp.MustCompile(`\[\s*\{`)
+
+// contextsIn is the contexts pw listed among what a machine's shell said.
+func contextsIn(out string) (map[string]string, string) {
+	at := listRe.FindStringIndex(out)
+	if at == nil {
+		return nil, ""
+	}
+	v, err := platform.FirstJSON(out[at[0]:])
+	if err != nil {
+		return nil, ""
+	}
+	return listedContexts(v)
 }
 
 // listedContexts is `pw context ls -o json` as a process holds contexts.
@@ -540,6 +581,25 @@ func daemonFlags(args string) (pwContext, host string, ok bool) {
 // start, each known to about a second, may be to be told apart.
 const startSlack = 2
 
+// onePlatform is the host every one of the file's contexts is on, "" where
+// they are on more than one, or there is none.
+func (f process) onePlatform() string {
+	one := ""
+	for _, h := range f.contexts {
+		if h == "" || one != "" && h != one {
+			return ""
+		}
+		one = h
+	}
+	return one
+}
+
+// namesAnother is whether the login's environment has what would put a pw
+// started in it on another platform than host.
+func (f process) namesAnother(host string) bool {
+	return f.pwHost != "" && platform.NormalPlatformHost(f.pwHost) != host || f.apiKey != "" && keyHost(f.apiKey) != host
+}
+
 // platformHost is the platform host the process's pw resolves, as the pw
 // CLI resolves it, and whether what decided it is fixed while the process
 // runs. "" where that cannot be told.
@@ -568,13 +628,61 @@ func (f process) platformHost() (host string, fixed bool) {
 	if name != "" {
 		return f.contexts[name], true
 	}
-	// Its pw follows the CLI's current context, which is the one it started
-	// with only while the file that keeps it has not changed since. Where
-	// its environment cannot be read, a PW_CONTEXT may be what it follows.
+	// Its pw follows the CLI's current context, or what its environment says,
+	// which every pw since the one that shows its version in the process list
+	// hides. Where pw there is signed in to one platform only, it runs on
+	// that, however often pw wrote the file since: it does at each renewal of
+	// a sign-in, and each time it looks for a newer pw.
+	if one := f.onePlatform(); one != "" && !f.namesAnother(one) {
+		return one, false
+	}
+	// Of several, it is the one it started with only while the file that
+	// keeps it has not changed.
 	if !f.env || f.started == 0 || f.changed == 0 || f.changed+startSlack > f.started {
 		return "", false
 	}
 	return f.contexts[f.current], false
+}
+
+// nodeTries is how often a daemon's process is looked for on a machine whose
+// pw ssh may reach another of its nodes.
+const nodeTries = 4
+
+// elsewhere is whether a process not found was looked for on another node
+// than the one its daemon says it is on.
+func (f process) elsewhere(node string) bool {
+	return f.uid == "" && f.node != "" && node != "" && f.node != node
+}
+
+// unknown says why platformHost does not know, for the log.
+func (f process) unknown(node string) string {
+	name, _, ok := daemonFlags(f.args)
+	switch {
+	case f.elsewhere(node):
+		return "its process is on another node than the one pw ssh reaches"
+	case f.uid == "":
+		return "its process was not found"
+	case f.uid != f.me:
+		return "its process is another account's"
+	case !ok:
+		return "its command line is not one the Studio knows"
+	case name != "" || f.env && f.pwContext != "":
+		return "pw there has no context of the name it runs on"
+	case f.env && f.apiKey != "":
+		return "its PW_API_KEY names no platform"
+	case len(f.contexts) == 0:
+		return "pw there lists no sign-in"
+	case f.onePlatform() != "":
+		return "PW_PLATFORM_HOST or PW_API_KEY there names another platform than pw is signed in to"
+	}
+	return "pw there is signed in to more than one platform"
+}
+
+// logUnknown says in the Studio's log why a daemon's platform is not known.
+func (s *Service) logUnknown(at daemonAt, why string) {
+	if s.ownLog != nil {
+		s.ownLog.Warn("pw code: the platform of the daemon there is not known", "machine", at.resource, "why", why)
+	}
 }
 
 // keyHost is the platform an ACTIVATE credential names before its first

@@ -237,6 +237,9 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		}
 		s, err = m.createWithLast(auth.ContextWithUser(ctx, user(r)), r, client, req, p.last)
 	}
+	if pwcode.OnAnotherPlatform(err) != nil {
+		return nil, err
+	}
 	if err != nil {
 		code := 502
 		var de *pwcode.DaemonError
