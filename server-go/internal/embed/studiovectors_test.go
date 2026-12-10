@@ -674,7 +674,7 @@ func TestPassRecutsWhatTheEndpointRefuses(t *testing.T) {
 	if n := atomic.LoadInt32(&longest); n > 700 {
 		t.Errorf("the endpoint saw %d characters, want at most 700", n)
 	}
-	if !strings.Contains(out.String(), "cut at 700 characters") {
-		t.Errorf("the log does not say the window it settled at:\n%s", out.String())
+	if !strings.Contains(errb.String(), "cut at 700 characters") {
+		t.Errorf("the log does not say the window it settled at:\n%s", errb.String())
 	}
 }

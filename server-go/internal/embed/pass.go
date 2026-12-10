@@ -1279,7 +1279,10 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			return PassResult{}, err
 		}
 		endpointChars = ws.cap()
-		fmt.Fprintf(o.Out, "endpoint: %d passages with %s, cut at %d characters\n", n, o.EmbedModel, endpointChars)
+		// On the error stream, like the window lines: a library's index run
+		// logs its child's stderr, so its log says how many passages got the
+		// model's vectors and at which cut.
+		fmt.Fprintf(o.Err, "endpoint: %d passages with %s, cut at %d characters\n", n, o.EmbedModel, endpointChars)
 		prog.add(len(dbs))
 	} else {
 		dropped, cerrs := clearStudioVectors(ctx, dbs)
