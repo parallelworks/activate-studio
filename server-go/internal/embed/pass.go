@@ -1254,11 +1254,17 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		prog.start("endpoint", len(dbs))
 		keys := map[string]bool{}
 		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, keys, ws)
-		if start, now := ws.narrowed(); now < start {
-			// The endpoint refused a passage the first window cut: the
-			// library is cut again at the window that fits, so no folder
-			// keeps vectors of the wider cut.
+		// A refusal the pass could not answer narrows the window; the
+		// library is cut again at the size that fits, and again if that
+		// pass learns a smaller one, so no folder keeps vectors of a wider
+		// cut and none is left without them.
+		for i, last := 0, ws.cap(); i < 3; i++ {
+			now := ws.cap()
+			if now >= last {
+				break
+			}
 			fmt.Fprintf(o.Err, "endpoint: %s refused passages longer than it reads; cutting the whole library again at %d characters\n", o.EmbedModel, now)
+			last = now
 			keys = map[string]bool{}
 			n, perrs, perr = endpointPass(ctx, o, dbs, cachePath, keys, ws)
 		}
