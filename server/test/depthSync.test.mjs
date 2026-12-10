@@ -225,6 +225,7 @@ test('a change of the endpoint runs the meaning phase even when the model name i
   // The endpoint, not only the model name, is what the passages were
   // embedded with: the same name served by another URL answers different
   // distances, so a sync must re-embed. The record keeps the URL.
+  process.env.EMBED_ENDPOINT_PREVIEW = '1'
   process.env.STUDIO_EMBED_MODELS = 'test-endpoint-model'
   process.env.STUDIO_EMBED_ENDPOINT = 'http://127.0.0.1:2/v1'
   try {
@@ -240,6 +241,7 @@ test('a change of the endpoint runs the meaning phase even when the model name i
     assert.equal(record().embedModel, 'test-endpoint-model')
     assert.equal(record().embedEndpoint, 'http://127.0.0.1:2/v1')
   } finally {
+    delete process.env.EMBED_ENDPOINT_PREVIEW
     delete process.env.STUDIO_EMBED_MODELS
     delete process.env.STUDIO_EMBED_ENDPOINT
   }
