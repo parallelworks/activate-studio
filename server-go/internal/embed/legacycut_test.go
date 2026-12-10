@@ -33,7 +33,7 @@ func TestOfflineCutWithoutThePreviewIsTheLegacyCut(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("passage %d differs", i)
 		}
-		h := sha1.Sum([]byte("m\x00" + want[i][:800]))
+		h := sha1.Sum([]byte("m\x00" + want[i][:min(800, len(want[i]))]))
 		if g := ChunkHash("m", w, got[i]); g != hex.EncodeToString(h[:]) {
 			t.Fatalf("passage %d hash %s, want main's %x", i, g, h)
 		}

@@ -141,7 +141,9 @@ describe('Settings, Indexing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Indexing' }))
     expect(location.hash).toBe('#view=settings:libraries')
     expect(tabNamed('Libraries')).toHaveAttribute('aria-selected', 'true')
-    for (const t of INDEXING_TABS.slice(1)) {
+    // Embedding model is a feature preview's tab, off here.
+    expect(screen.queryByRole('tab', { name: 'Embedding model' })).toBeNull()
+    for (const t of INDEXING_TABS.slice(1).filter(t => t.value !== 'embedding')) {
       fireEvent.click(tabNamed(t.label))
       expect(location.hash).toBe(`#view=settings:${t.value}`)
     }
