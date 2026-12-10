@@ -46,7 +46,7 @@ func TestRemoteBuildGetsTheEndpointFile(t *testing.T) {
 	// An endpoint and the main folder's model: the key is in the file, and
 	// the session's command line is the script and the build's id alone.
 	st := embedendpoint.Of(h.m.IndexBase)
-	if _, err := st.Save("https://openrouter.ai/api/v1", "sk-test-key-1234", []string{"m/a"}); err != nil {
+	if _, err := st.Save("https://openrouter.ai/api/v1", "sk-test-key-1234", []string{"m/a"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(h.m.Settings.File, []byte(`{"libraries": {"kb": {"embedModel": "m/a"}}}`), 0o644); err != nil {

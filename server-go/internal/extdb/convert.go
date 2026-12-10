@@ -59,6 +59,9 @@ type Record struct {
 	// passages of the old one.
 	EmbedModel    string `json:"embedModel,omitempty"`
 	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window those vectors were cut at, in
+	// characters; a change re-cuts and re-embeds.
+	EmbedChars int `json:"embedChars,omitempty"`
 }
 
 // ReadRecord is the record in dir; the zero one where there is none.
@@ -111,6 +114,10 @@ type ConvertOptions struct {
 	// 800). A chunk longer than it is embedded as several passages.
 	EmbedModel string
 	EmbedChars int
+	// WindowFile, when set, is where the model's input window is kept
+	// (embed.WindowFile): a refusal narrows it and writes the size that
+	// worked, so the next conversion starts there.
+	WindowFile string
 	// Route is a file's asset_route by its name; nil gives "document".
 	Route func(name string) string
 	// Threads is gufi_query's -n; 0 is 4.
@@ -143,6 +150,9 @@ type ConvertReport struct {
 	// conversion.
 	EmbedModel string `json:"embedModel,omitempty"`
 	Embedded   int    `json:"embedded,omitempty"`
+	// EmbedChars is the input window the model's passages were cut at, in
+	// characters.
+	EmbedChars int `json:"embedChars,omitempty"`
 	// Left counts the files whose text stays in their folders' own
 	// tables, since no record in GUFI's format can key them; Kept names
 	// the first of them, with why (ExportStats).
@@ -300,12 +310,12 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		return fail(err)
 	}
 	if moveVecs && endpointing {
-		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars, Force: sameName}
+		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars, Force: sameName, WindowFile: o.WindowFile}
 		st, err := e.EmbedArtifact(ctx, artifact)
 		if err != nil {
 			return fail(fmt.Errorf("the embedding endpoint %s (%s): %w", o.Endpoint.BaseURL, o.EmbedModel, err))
 		}
-		rep.EmbedModel, rep.Embedded = o.EmbedModel, st.Chunks
+		rep.EmbedModel, rep.Embedded, rep.EmbedChars = o.EmbedModel, st.Chunks, st.Window
 	}
 	// The endpoint's vectors of files the export passed by are new in the
 	// artifact too, so they are loaded as well.
@@ -390,11 +400,11 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	rec.Format, rec.Fsid, rec.WrittenAt, rec.Error = Prefix, fsid, rep.WrittenAt, rep.Error
 	rec.Files, rec.Shards, rec.Vectors, rec.Chunks = rep.Files, rep.Shards, rep.Vectors, rep.Chunks
 	if moveVecs && endpointing {
-		rec.EmbedModel, rec.EmbedEndpoint = o.EmbedModel, base
+		rec.EmbedModel, rec.EmbedEndpoint, rec.EmbedChars = o.EmbedModel, base, rep.EmbedChars
 	} else {
 		// The shards hold no endpoint model's vectors: the next conversion
 		// makes them afresh.
-		rec.EmbedModel, rec.EmbedEndpoint = "", ""
+		rec.EmbedModel, rec.EmbedEndpoint, rec.EmbedChars = "", "", 0
 	}
 	if err := WriteRecord(o.Dir, rec); err != nil && rep.Error == "" {
 		rep.Error = oneLine(err.Error())

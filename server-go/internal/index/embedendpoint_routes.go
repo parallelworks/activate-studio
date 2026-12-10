@@ -36,7 +36,11 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 		baseURL, _ := body["baseUrl"].(string)
 		key, _ := body["key"].(string)
 		models := stringList(body["models"])
-		summary, err := store().Save(baseURL, key, models)
+		maxChars := 0
+		if f, ok := body["maxChars"].(float64); ok && f > 0 {
+			maxChars = int(f)
+		}
+		summary, err := store().Save(baseURL, key, models, maxChars)
 		if err != nil {
 			return apierr.New(400, "%s", err.Error())
 		}
@@ -81,11 +85,17 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 		baseURL, _ := body["baseUrl"].(string)
 		key, _ := body["key"].(string)
 		model, _ := body["model"].(string)
-		dims, err := store().Test(r.Context(), baseURL, key, model)
+		dims, limit, reported, err := store().Test(r.Context(), baseURL, key, model)
 		if err != nil {
 			return apierr.New(400, "%s", err.Error())
 		}
-		return writeOK(w, ordered{{"ok", true}, {"model", model}, {"dims", dims}}.Map())
+		out := ordered{{"ok", true}, {"model", model}, {"dims", dims}}
+		if reported {
+			out = append(out, [2]any{"inputLimit", ordered{
+				{"tokens", limit.Tokens}, {"chars", limit.Chars}, {"from", limit.From},
+			}.Map()})
+		}
+		return writeOK(w, out.Map())
 	}))
 }
 

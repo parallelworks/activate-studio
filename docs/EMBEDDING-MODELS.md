@@ -96,23 +96,33 @@ passages back — the semantic map's word join — takes the step from there, so
 a passage cut at another window, or a hash from before the cut version (the
 old 880 step), is joined by its own cut.
 
-An endpoint model is read through the offline model's window, 800
-characters, the named default (`embed.DefaultEndpointChars`), or the
-window the deployment sets with `--embed-chars` (the `EmbedChars` and
-`MaxChars` options). An OpenAI-compatible endpoint's model list names its
-models but no input limit, so 800 is what a model is assumed to read.
-The meaning pass embeds a folder's gchunk as passages of that window, and
-`extdb.Embedder` cuts a 2,000-character BM25 chunk the same way, so a
-chunk longer than the window is several vectors and every character has
-one.
+An endpoint model is read through the window its server reports, when it
+reports one: TEI's `/info` `max_input_length` and vLLM's `/v1/models`
+`max_model_len` are tokens, converted at three characters a token, under
+the offline model's own ratio, so a tokenizer that splits text more finely
+is not overrun. With no limit reported, Settings, Indexing, Embedding
+model's input limit applies (the `MaxChars` option, `STUDIO_EMBED_MAX_CHARS`
+in the environment); with neither, the window a pass learned; with none of
+those, 800 characters, the named default (`embed.DefaultEndpointChars`).
+
+A server that reports nothing, or lies, is still learned from: a passage
+the endpoint refuses as too long (a 400, 413 or 422 whose message says so)
+is cut smaller and asked again, down to the limit the message names or
+three quarters of the window, and the size that worked is kept for the rest
+of the run and in `embed-window.json` beside the settings, so the next sync
+starts there. A cut smaller than the run started at re-cuts the library, so
+no folder keeps vectors of the wider window. The meaning pass embeds a
+folder's gchunk as passages of that window, and `extdb.Embedder` cuts a
+2,000-character BM25 chunk the same way, so a chunk longer than the window
+is several vectors and every character has one.
 
 The window is the model's, not the passage's: a chunk stays 2,000
 characters for word search, and bumping it to 3,000 changes nothing else,
 because the embedding pass cuts the passages from the text it holds, with
 no file read. Switching to a model with a different window re-cuts the
-passages: a passage's cache key names its cut's shape (`w800.680`), so a
-sync cuts a file again when the window changed instead of keeping its old
-passages.
+passages: a passage's cache key names its cut's shape (`w800.680`), and
+the provenance each asset carries names it too, so a sync cuts a file again
+when the window changed instead of keeping its old passages.
 
 `meaning-whole` cuts up to 1,000 passages, which at the 680-character step
 reaches 680,320 characters, past the 500,000-character cap the index keeps

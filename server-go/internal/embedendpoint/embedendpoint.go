@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,31 +43,35 @@ const (
 	SourceNone   Source = "none"
 )
 
-// Config is the endpoint in force: a base URL, its key, and the models
-// libraries may choose.
+// Config is the endpoint in force: a base URL, its key, the models
+// libraries may choose, and the input limit one of them reads when its
+// server reports none (0 is unset).
 type Config struct {
-	BaseURL string
-	Key     string
-	Models  []string
-	Source  Source
+	BaseURL  string
+	Key      string
+	Models   []string
+	MaxChars int
+	Source   Source
 }
 
 // Summary is what a page may see: no key, only its last four characters.
 type Summary struct {
-	BaseURL string   `json:"baseUrl"`
-	Models  []string `json:"models"`
-	Last4   string   `json:"last4,omitempty"`
-	HasKey  bool     `json:"hasKey"`
-	Source  Source   `json:"source"`
-	AddedAt string   `json:"addedAt,omitempty"`
+	BaseURL  string   `json:"baseUrl"`
+	Models   []string `json:"models"`
+	MaxChars int      `json:"maxChars,omitempty"`
+	Last4    string   `json:"last4,omitempty"`
+	HasKey   bool     `json:"hasKey"`
+	Source   Source   `json:"source"`
+	AddedAt  string   `json:"addedAt,omitempty"`
 }
 
 type stored struct {
-	BaseURL string   `json:"baseUrl"`
-	Models  []string `json:"models"`
-	Key     string   `json:"key"`
-	Last4   string   `json:"last4,omitempty"`
-	AddedAt string   `json:"addedAt,omitempty"`
+	BaseURL  string   `json:"baseUrl"`
+	Models   []string `json:"models"`
+	MaxChars int      `json:"maxChars,omitempty"`
+	Key      string   `json:"key"`
+	Last4    string   `json:"last4,omitempty"`
+	AddedAt  string   `json:"addedAt,omitempty"`
 }
 
 // Store is one index base's endpoint.
@@ -128,17 +133,18 @@ func (s *Store) Resolve() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.read(); v != nil {
-		return Config{BaseURL: v.BaseURL, Key: s.keyOf(v), Models: clean(v.Models), Source: SourceStored}
+		return Config{BaseURL: v.BaseURL, Key: s.keyOf(v), Models: clean(v.Models), MaxChars: v.MaxChars, Source: SourceStored}
 	}
 	base := strings.TrimSpace(os.Getenv("STUDIO_EMBED_ENDPOINT"))
 	if base == "" {
 		return Config{Source: SourceNone}
 	}
 	return Config{
-		BaseURL: strings.TrimRight(base, "/"),
-		Key:     os.Getenv("STUDIO_EMBED_API_KEY"),
-		Models:  clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")),
-		Source:  SourceEnv,
+		BaseURL:  strings.TrimRight(base, "/"),
+		Key:      os.Getenv("STUDIO_EMBED_API_KEY"),
+		Models:   clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")),
+		MaxChars: envChars(),
+		Source:   SourceEnv,
 	}
 }
 
@@ -148,14 +154,14 @@ func (s *Store) Summary() Summary {
 	defer s.mu.Unlock()
 	if v := s.read(); v != nil {
 		key := s.keyOf(v)
-		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), Last4: v.Last4, HasKey: key != "", Source: SourceStored, AddedAt: v.AddedAt}
+		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), MaxChars: v.MaxChars, Last4: v.Last4, HasKey: key != "", Source: SourceStored, AddedAt: v.AddedAt}
 	}
 	base := strings.TrimSpace(os.Getenv("STUDIO_EMBED_ENDPOINT"))
 	if base == "" {
 		return Summary{Models: []string{}, Source: SourceNone}
 	}
 	key := os.Getenv("STUDIO_EMBED_API_KEY")
-	return Summary{BaseURL: strings.TrimRight(base, "/"), Models: clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")), Last4: last4(key), HasKey: key != "", Source: SourceEnv}
+	return Summary{BaseURL: strings.TrimRight(base, "/"), Models: clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")), MaxChars: envChars(), Last4: last4(key), HasKey: key != "", Source: SourceEnv}
 }
 
 // Models are the models libraries may choose: the stored endpoint's when
@@ -183,7 +189,7 @@ func (s *Store) Listed(name string) bool {
 
 // Save stores an endpoint. An empty key keeps the stored one when the base
 // URL is the same; a local endpoint may have no key.
-func (s *Store) Save(baseURL, key string, models []string) (Summary, error) {
+func (s *Store) Save(baseURL, key string, models []string, maxChars int) (Summary, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
 		return Summary{}, errors.New("an endpoint needs a base URL")
@@ -195,6 +201,9 @@ func (s *Store) Save(baseURL, key string, models []string) (Summary, error) {
 	list := clean(models)
 	if len(list) == 0 {
 		return Summary{}, errors.New("choose at least one model the endpoint serves")
+	}
+	if maxChars != 0 && (maxChars < embed.MinEndpointChars || maxChars > maxInputChars) {
+		return Summary{}, fmt.Errorf("the input limit must be between %d and %d characters, or empty", embed.MinEndpointChars, maxInputChars)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -213,7 +222,7 @@ func (s *Store) Save(baseURL, key string, models []string) (Summary, error) {
 			return Summary{}, err
 		}
 	}
-	v := stored{BaseURL: baseURL, Models: list, Key: blob, Last4: last4(key), AddedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z")}
+	v := stored{BaseURL: baseURL, Models: list, MaxChars: maxChars, Key: blob, Last4: last4(key), AddedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z")}
 	b, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
 		return Summary{}, err
@@ -245,7 +254,7 @@ func (s *Store) Clear() error {
 
 func (s *Store) summaryLocked() Summary {
 	if v := s.read(); v != nil {
-		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), Last4: v.Last4, HasKey: s.keyOf(v) != "", Source: SourceStored, AddedAt: v.AddedAt}
+		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), MaxChars: v.MaxChars, Last4: v.Last4, HasKey: s.keyOf(v) != "", Source: SourceStored, AddedAt: v.AddedAt}
 	}
 	return Summary{Models: []string{}, Source: SourceNone}
 }
@@ -307,12 +316,13 @@ func (s *Store) ListModels(ctx context.Context, baseURL, key string) ([]string, 
 	return out, nil
 }
 
-// Test embeds one short string with model and returns its dimensions.
-func (s *Store) Test(ctx context.Context, baseURL, key, model string) (int, error) {
+// Test embeds one short string with model and returns its dimensions, and
+// the input limit the server reports for the model, if it reports one.
+func (s *Store) Test(ctx context.Context, baseURL, key, model string) (int, embed.InputLimit, bool, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return 0, fmt.Errorf("%q is not an http(s) URL", baseURL)
+		return 0, embed.InputLimit{}, false, fmt.Errorf("%q is not an http(s) URL", baseURL)
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -328,14 +338,15 @@ func (s *Store) Test(ctx context.Context, baseURL, key, model string) (int, erro
 		}
 	}
 	if model == "" {
-		return 0, errors.New("a model is needed to test the endpoint")
+		return 0, embed.InputLimit{}, false, errors.New("a model is needed to test the endpoint")
 	}
 	c := &embed.OpenAI{BaseURL: baseURL, APIKey: key, Model: model, Client: &http.Client{Timeout: 30 * time.Second}, Retries: 0}
 	res, err := c.EmbedTexts(ctx, []string{"The Studio can search by meaning."})
 	if err != nil {
-		return 0, err
+		return 0, embed.InputLimit{}, false, err
 	}
-	return res.Dims, nil
+	lim, reported := embed.ProbeInputLimit(ctx, c)
+	return res.Dims, lim, reported, nil
 }
 
 func isLocal(baseURL string) bool {
@@ -373,4 +384,19 @@ func clean(in []string) []string {
 		out = []string{}
 	}
 	return out
+}
+
+// maxInputChars bounds the input limit a person may set: a passage is at
+// most a few thousand characters, and a larger limit would only hide a
+// mistake.
+const maxInputChars = 1_000_000
+
+// envChars is the input limit the deployment's environment sets
+// (STUDIO_EMBED_MAX_CHARS), or 0.
+func envChars() int {
+	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("STUDIO_EMBED_MAX_CHARS")))
+	if n < 0 {
+		return 0
+	}
+	return n
 }

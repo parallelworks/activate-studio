@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -65,6 +66,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.Endpoint, "embed-endpoint", os.Getenv("STUDIO_EMBED_ENDPOINT"), "OpenAI-compatible embeddings API root (STUDIO_EMBED_ENDPOINT)")
 	fs.StringVar(&o.EndpointKey, "embed-api-key", os.Getenv("STUDIO_EMBED_API_KEY"), "bearer token for the embeddings endpoint (STUDIO_EMBED_API_KEY)")
 	fs.IntVar(&o.EndpointBatch, "embed-batch", 0, "passages per embeddings request (default 32)")
+	fs.IntVar(&o.EndpointChars, "embed-chars", envInt("STUDIO_EMBED_CHARS"), "the endpoint model's input limit in characters (Settings), used when its server reports none")
+	fs.StringVar(&o.WindowFile, "embed-window", os.Getenv("STUDIO_EMBED_WINDOW"), "file the endpoint model's resolved input window is kept in, so the next pass starts there")
 	models := fs.String("embed-models", os.Getenv("STUDIO_EMBED_MODELS"), "comma-separated models the search embeds queries with (STUDIO_EMBED_MODELS)")
 	progress := fs.Bool("progress", false, "print @progress lines on stdout")
 	report := fs.String("report", "", "write what was embedded to this JSON file")
@@ -240,4 +243,10 @@ func headRunes(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// envInt is an integer environment variable, or 0 when unset or not one.
+func envInt(name string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
+	return n
 }

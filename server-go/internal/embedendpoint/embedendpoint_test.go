@@ -14,7 +14,7 @@ func TestSaveResolveAndSeal(t *testing.T) {
 	if got := s.Resolve().Source; got != SourceNone {
 		t.Fatalf("fresh source %q", got)
 	}
-	if _, err := s.Save("https://openrouter.ai/api/v1/", "sk-secret-9876", []string{"baai/bge-base-en-v1.5", "baai/bge-base-en-v1.5", " "}); err != nil {
+	if _, err := s.Save("https://openrouter.ai/api/v1/", "sk-secret-9876", []string{"baai/bge-base-en-v1.5", "baai/bge-base-en-v1.5", " "}, 0); err != nil {
 		t.Fatal(err)
 	}
 	c := s.Resolve()
@@ -36,24 +36,24 @@ func TestSaveResolveAndSeal(t *testing.T) {
 		t.Errorf("file mode %v, want owner-only", st.Mode().Perm())
 	}
 	// An empty key with the same base URL keeps the stored one.
-	if _, err := s.Save("https://openrouter.ai/api/v1", "", []string{"openai/text-embedding-3-small"}); err != nil {
+	if _, err := s.Save("https://openrouter.ai/api/v1", "", []string{"openai/text-embedding-3-small"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Resolve().Key; got != "sk-secret-9876" {
 		t.Errorf("key %q after a save without one", got)
 	}
 	// A non-local endpoint needs a key; a local one does not.
-	if _, err := s.Save("https://example.org/v1", "", []string{"m"}); err == nil {
+	if _, err := s.Save("https://example.org/v1", "", []string{"m"}, 0); err == nil {
 		t.Error("a remote endpoint with no key was saved")
 	}
-	if _, err := s.Save("http://127.0.0.1:8000/v1", "", []string{"m"}); err != nil {
+	if _, err := s.Save("http://127.0.0.1:8000/v1", "", []string{"m"}, 0); err != nil {
 		t.Errorf("a local endpoint with no key was refused: %v", err)
 	}
 }
 
 func TestSummaryNeverCarriesTheKey(t *testing.T) {
 	s := Of(t.TempDir())
-	if _, err := s.Save("https://example.org/v1", "sk-abcdef1234", []string{"m"}); err != nil {
+	if _, err := s.Save("https://example.org/v1", "sk-abcdef1234", []string{"m"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := s.Summary()
@@ -67,7 +67,7 @@ func TestSummaryNeverCarriesTheKey(t *testing.T) {
 
 func TestShortKeyIsNotShown(t *testing.T) {
 	s := Of(t.TempDir())
-	if _, err := s.Save("http://127.0.0.1:8000/v1", "abc", []string{"m"}); err != nil {
+	if _, err := s.Save("http://127.0.0.1:8000/v1", "abc", []string{"m"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Summary().Last4; got != "" {
@@ -77,7 +77,7 @@ func TestShortKeyIsNotShown(t *testing.T) {
 
 func TestTestRefusesANonHTTPURL(t *testing.T) {
 	s := Of(t.TempDir())
-	if _, err := s.Test(context.Background(), "file:///etc/passwd", "", "m"); err == nil {
+	if _, _, _, err := s.Test(context.Background(), "file:///etc/passwd", "", "m"); err == nil {
 		t.Error("a non-http URL was tested")
 	}
 }
@@ -91,7 +91,7 @@ func TestStoredWinsOverEnvironment(t *testing.T) {
 	if c := s.Resolve(); c.Source != SourceEnv || c.Models[0] != "env-model" {
 		t.Fatalf("env resolve %+v", c)
 	}
-	if _, err := s.Save("https://stored.example/v1", "stored-key", []string{"stored-model"}); err != nil {
+	if _, err := s.Save("https://stored.example/v1", "stored-key", []string{"stored-model"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if c := s.Resolve(); c.Source != SourceStored || c.Models[0] != "stored-model" {

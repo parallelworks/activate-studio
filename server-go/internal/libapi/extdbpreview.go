@@ -81,6 +81,10 @@ type extRecord struct {
 	// passages of the old one.
 	EmbedModel    string `json:"embedModel,omitempty"`
 	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window the model's vectors were cut at, in
+	// characters: the limit its server reports, the one set in Settings,
+	// the one a write learned, or the default.
+	EmbedChars int `json:"embedChars,omitempty"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -558,9 +562,17 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	// the Studio's model.
 	model, client := b.endpointEmbedder(l.ID)
 	base := endpointBase(client)
-	wantModel, wantBase := "", ""
+	wantModel, wantBase, wantChars := "", "", 0
+	windowFile := filepath.Join(b.s.a.Cfg.IndexBase, embed.WindowFile)
 	if client != nil && extVectors() {
 		wantModel, wantBase = model, base
+		// The window the model reads: the limit its server reports, the one
+		// set in Settings, the one a write learned, or the default.
+		cfg := embedendpoint.Of(b.s.a.Cfg.IndexBase).Resolve()
+		learned := embed.ReadWindow(windowFile, base, model)
+		win, why := embed.ResolveEndpointWindow(b.ctx, client, cfg.MaxChars, learned)
+		wantChars = win.Cap
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s reads at most %d characters (%s)", b.libName(l.ID), model, win.Cap, why))
 	}
 	changed := rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase
 	// The old model's vectors go only after the new ones are in: a switch
@@ -574,9 +586,13 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		return err
 	}
 	if wantModel != "" {
-		e := extdb.Embedder{Endpoint: client, ModelName: model, Force: sameName}
-		if _, err := e.EmbedArtifact(b.ctx, artifact); err != nil {
+		e := extdb.Embedder{Endpoint: client, ModelName: model, MaxChars: wantChars, Force: sameName, WindowFile: windowFile}
+		st, err := e.EmbedArtifact(b.ctx, artifact)
+		if err != nil {
 			return fmt.Errorf("the embedding endpoint %s (%s): %w", client.BaseURL, model, err)
+		}
+		if st.Window > 0 {
+			wantChars = st.Window
 		}
 	}
 	// The endpoint's vectors of files the export passed by are new in the
@@ -608,8 +624,8 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	b.markExt(l.ID, fsid, sh)
 	b.extKept(l.ID, ex)
-	if rec = b.extRecordOf(l.ID); rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase {
-		rec.EmbedModel, rec.EmbedEndpoint = wantModel, wantBase
+	if rec = b.extRecordOf(l.ID); rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase || rec.EmbedChars != wantChars {
+		rec.EmbedModel, rec.EmbedEndpoint, rec.EmbedChars = wantModel, wantBase, wantChars
 		if err := b.saveExtRecord(l.ID, rec); err != nil {
 			b.logLib(l.ID, fmt.Sprintf("library %s: recording its embedding model: %s", b.libName(l.ID), err))
 		}

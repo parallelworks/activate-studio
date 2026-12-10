@@ -33,8 +33,10 @@ const studioVectorsTable = `CREATE TABLE studio_vectors (
 	v BLOB NOT NULL,
 	PRIMARY KEY (cid, model, part))`
 
-// EndpointHash is the cache key of a passage embedded whole with an
-// endpoint model: the endpoint, the model and every character of the text.
+// EndpointHash is the hash of a passage embedded whole with an endpoint
+// model: the endpoint, the model and every character of the text. The
+// pass puts the passage's cut (CutVersion) in front of it for the cache
+// key, so a window change re-embeds even a passage whose text is the same.
 // The endpoint is part of it because the same model name at another
 // endpoint answers different vectors; ChunkHash keeps the first
 // offlineWindow.Cap characters, which is what the offline model reads,
@@ -53,7 +55,7 @@ func EndpointHash(endpoint, model, text string) string {
 // offline pass drops a folder's vectors when it cannot write them. used
 // collects the cache keys the pass read or wrote, so a prune keeps them as
 // it keeps the offline model's.
-func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath string, used map[string]bool) (int, []string, error) {
+func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath string, used map[string]bool, ws *endpointWindow) (int, []string, error) {
 	cache, err := OpenCache(cachePath)
 	if err != nil {
 		return 0, nil, err
@@ -62,6 +64,9 @@ func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath st
 	client := &OpenAI{
 		BaseURL: o.Endpoint, APIKey: o.EndpointKey, Model: o.EmbedModel,
 		Batch: o.EndpointBatch,
+	}
+	if ws == nil {
+		ws = newEndpointWindow(ctx, o)
 	}
 	sem := make(chan struct{}, max(1, min(o.Jobs, 4)))
 	var mu sync.Mutex
@@ -77,7 +82,7 @@ func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath st
 		go func(f string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			n, hs, err := endpointFolder(ctx, o, client, cache, f)
+			n, hs, err := endpointFolder(ctx, o, client, cache, f, ws)
 			mu.Lock()
 			defer mu.Unlock()
 			for _, h := range hs {
@@ -94,6 +99,69 @@ func endpointPass(ctx context.Context, o PassOptions, dbs []string, cachePath st
 	return total, errs, nil
 }
 
+// endpointWindow is the window a pass cuts its endpoint model's passages
+// at. It starts at the limit the endpoint reports, the one set in Settings,
+// the one a pass learned or the default; a passage the endpoint refuses as
+// too long narrows it, and the size that works is kept for the rest of the
+// run, written to WindowFile for the next, and named in the log.
+type endpointWindow struct {
+	mu       sync.Mutex
+	win      Window
+	why      string
+	start    int
+	file     string
+	endpoint string
+	model    string
+}
+
+func newEndpointWindow(ctx context.Context, o PassOptions) *endpointWindow {
+	learned := ReadWindow(o.WindowFile, o.Endpoint, o.EmbedModel)
+	client := &OpenAI{BaseURL: o.Endpoint, APIKey: o.EndpointKey, Model: o.EmbedModel}
+	win, why := ResolveEndpointWindow(ctx, client, o.EndpointChars, learned)
+	w := &endpointWindow{win: win, why: why, start: win.Cap, file: o.WindowFile, endpoint: o.Endpoint, model: o.EmbedModel}
+	if w.file != "" && win.Cap != learned {
+		WriteWindow(w.file, w.endpoint, w.model, win.Cap)
+	}
+	return w
+}
+
+func (w *endpointWindow) window() Window {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.win
+}
+
+func (w *endpointWindow) cap() int { return w.window().Cap }
+
+// narrowed is the window the pass started at and the one it ended at.
+func (w *endpointWindow) narrowed() (int, int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.start, w.win.Cap
+}
+
+// shrink narrows the window after the endpoint refused a passage, and
+// keeps the new size. from and to are the caps before and after; ok is
+// false when the window cannot shrink further.
+func (w *endpointWindow) shrink(err error) (from, to int, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	next, ok := NarrowWindow(w.win, err)
+	if !ok {
+		return 0, 0, false
+	}
+	from, w.win = w.win.Cap, next
+	if w.file != "" {
+		WriteWindow(w.file, w.endpoint, w.model, next.Cap)
+	}
+	return from, next.Cap, true
+}
+
+// maxEndpointRetries bounds how often one folder is cut again after a
+// refusal: each narrows the window at least to three quarters, so eight
+// reach MinEndpointChars from any window.
+const maxEndpointRetries = 8
+
 // endpointPart is one window of a folder's gchunk and its cache key.
 type endpointPart struct {
 	cid  int64
@@ -108,7 +176,7 @@ type endpointPart struct {
 // returns the cache keys of the passages it covered. A failure drops the
 // folder's table first: its rows were written for other text (or another
 // model), and the pass reports the failure so the next sync tries again.
-func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *sql.DB, file string) (int, []string, error) {
+func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *sql.DB, file string, ws *endpointWindow) (int, []string, error) {
 	db, err := openDB(file, false)
 	if err != nil {
 		return 0, nil, err
@@ -127,109 +195,130 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 		dropStudioVectors(db)
 		return 0, nil, err
 	}
-	rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
-	if err != nil {
-		dropStudioVectors(db)
-		return 0, nil, err
-	}
-	// The endpoint model's window: a gchunk longer than it is embedded as
-	// several passages, so every character gets a vector.
-	win := EndpointWindow(0)
-	var parts []endpointPart
-	for rows.Next() {
-		var cid int64
-		var text sql.NullString
-		if err := rows.Scan(&cid, &text); err != nil {
-			rows.Close()
+	for attempt := 0; ; attempt++ {
+		// The endpoint model's window: a gchunk longer than it is embedded
+		// as several passages, so every character gets a vector. A refusal
+		// narrows the window and the folder is cut and asked again.
+		win := ws.window()
+		rows, err := db.Query("SELECT cid, ctext FROM gchunks ORDER BY cid")
+		if err != nil {
 			dropStudioVectors(db)
 			return 0, nil, err
 		}
-		if text.String == "" {
-			continue
+		var parts []endpointPart
+		for rows.Next() {
+			var cid int64
+			var text sql.NullString
+			if err := rows.Scan(&cid, &text); err != nil {
+				rows.Close()
+				dropStudioVectors(db)
+				return 0, nil, err
+			}
+			if text.String == "" {
+				continue
+			}
+			for part, p := range Passages(text.String, win) {
+				// The cut is part of the key: a window change re-embeds,
+				// even a passage whose text happens to be the same.
+				parts = append(parts, endpointPart{cid: cid, part: part, text: p, h: CutVersion(win) + ":" + EndpointHash(o.Endpoint, o.EmbedModel, p)})
+			}
 		}
-		for part, p := range Passages(text.String, win) {
-			parts = append(parts, endpointPart{cid: cid, part: part, text: p, h: EndpointHash(o.Endpoint, o.EmbedModel, p)})
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			dropStudioVectors(db)
+			return 0, nil, err
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		dropStudioVectors(db)
-		return 0, nil, err
-	}
-	if len(parts) == 0 {
-		return 0, nil, dropStudioVectors(db)
-	}
-	hs := make([]string, len(parts))
-	for i, p := range parts {
-		hs[i] = p.h
-	}
-	// fail drops the folder's rows before reporting: none of them may be
-	// read against the passages this pass could not embed.
-	fail := func(err error) (int, []string, error) {
-		dropStudioVectors(db)
-		return 0, hs, err
-	}
-	blobs := make([][]byte, len(parts))
-	var missing []int
-	st, err := cache.Prepare("SELECT v FROM emb WHERE h = ?")
-	if err != nil {
-		return fail(err)
-	}
-	for i, p := range parts {
-		var v []byte
-		if err := st.QueryRow(p.h).Scan(&v); err == nil && len(v) > 0 {
-			blobs[i] = v
-			continue
+		if len(parts) == 0 {
+			return 0, nil, dropStudioVectors(db)
 		}
-		missing = append(missing, i)
-	}
-	st.Close()
-	if len(missing) > 0 {
-		batch := o.EndpointBatch
-		if batch <= 0 {
-			batch = 32
+		hs := make([]string, len(parts))
+		for i, p := range parts {
+			hs[i] = p.h
 		}
-		dims := 0
-		for lo := 0; lo < len(missing); lo += batch {
-			if err := ctx.Err(); err != nil {
-				return fail(err)
+		// fail drops the folder's rows before reporting: none of them may be
+		// read against the passages this pass could not embed.
+		fail := func(err error) (int, []string, error) {
+			dropStudioVectors(db)
+			return 0, hs, err
+		}
+		blobs := make([][]byte, len(parts))
+		var missing []int
+		st, err := cache.Prepare("SELECT v FROM emb WHERE h = ?")
+		if err != nil {
+			return fail(err)
+		}
+		for i, p := range parts {
+			var v []byte
+			if err := st.QueryRow(p.h).Scan(&v); err == nil && len(v) > 0 {
+				blobs[i] = v
+				continue
 			}
-			hi := min(lo+batch, len(missing))
-			texts := make([]string, hi-lo)
-			for j := lo; j < hi; j++ {
-				texts[j-lo] = parts[missing[j]].text
+			missing = append(missing, i)
+		}
+		st.Close()
+		retry := false
+		if len(missing) > 0 {
+			batch := o.EndpointBatch
+			if batch <= 0 {
+				batch = 32
 			}
-			res, err := client.EmbedTexts(ctx, texts)
-			if err != nil {
-				return fail(err)
-			}
-			if res.Dims == 0 {
-				return fail(fmt.Errorf("embed: %s answered no dimensions", o.EmbedModel))
-			}
-			if dims == 0 {
-				dims = res.Dims
-			} else if res.Dims != dims {
-				return fail(fmt.Errorf("embed: %s answered %d dimensions, then %d", o.EmbedModel, dims, res.Dims))
-			}
-			insert := make([][2]any, hi-lo)
-			for j := lo; j < hi; j++ {
-				v := res.Vectors[j-lo]
-				if len(v) != dims*4 {
-					return fail(fmt.Errorf("embed: %s answered %d bytes for %d dimensions", o.EmbedModel, len(v), dims))
+			dims := 0
+			for lo := 0; lo < len(missing); lo += batch {
+				if err := ctx.Err(); err != nil {
+					return fail(err)
 				}
-				blobs[missing[j]] = v
-				insert[j-lo] = [2]any{parts[missing[j]].h, v}
-			}
-			if err := insertRows(cache, insert); err != nil {
-				return fail(err)
+				hi := min(lo+batch, len(missing))
+				texts := make([]string, hi-lo)
+				for j := lo; j < hi; j++ {
+					texts[j-lo] = parts[missing[j]].text
+				}
+				res, err := client.EmbedTexts(ctx, texts)
+				if err != nil {
+					// Too long for the model: cut smaller and ask again.
+					// Every other failure drops the folder's rows.
+					if from, to, ok := ws.shrink(err); ok {
+						if o.Out != nil {
+							fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; passages are cut to %d now\n", o.EmbedModel, from, to)
+						}
+						retry = true
+						break
+					}
+					return fail(err)
+				}
+				if res.Dims == 0 {
+					return fail(fmt.Errorf("embed: %s answered no dimensions", o.EmbedModel))
+				}
+				if dims == 0 {
+					dims = res.Dims
+				} else if res.Dims != dims {
+					return fail(fmt.Errorf("embed: %s answered %d dimensions, then %d", o.EmbedModel, dims, res.Dims))
+				}
+				insert := make([][2]any, hi-lo)
+				for j := lo; j < hi; j++ {
+					v := res.Vectors[j-lo]
+					if len(v) != dims*4 {
+						return fail(fmt.Errorf("embed: %s answered %d bytes for %d dimensions", o.EmbedModel, len(v), dims))
+					}
+					blobs[missing[j]] = v
+					insert[j-lo] = [2]any{parts[missing[j]].h, v}
+				}
+				if err := insertRows(cache, insert); err != nil {
+					return fail(err)
+				}
 			}
 		}
+		if retry {
+			if attempt >= maxEndpointRetries {
+				return fail(fmt.Errorf("embed: %s still refuses passages at %d characters", o.EmbedModel, ws.cap()))
+			}
+			continue
+		}
+		n, err := writeStudioVectors(db, o.EmbedModel, parts, blobs)
+		if err != nil {
+			return fail(err)
+		}
+		return n, hs, nil
 	}
-	n, err := writeStudioVectors(db, o.EmbedModel, parts, blobs)
-	if err != nil {
-		return fail(err)
-	}
-	return n, hs, nil
 }
 
 // writeStudioVectors replaces a folder's rows in one transaction, so a

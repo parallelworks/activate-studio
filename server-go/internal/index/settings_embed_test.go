@@ -139,7 +139,7 @@ func TestStoredEmbedEndpointWinsOverEnvironment(t *testing.T) {
 	t.Setenv("STUDIO_EMBED_API_KEY", "env-key")
 	t.Setenv("STUDIO_EMBED_MODELS", "env-model")
 	es := embedendpoint.Of(dir)
-	if _, err := es.Save("https://openrouter.ai/api/v1", "sk-test-1234", []string{"baai/bge-base-en-v1.5"}); err != nil {
+	if _, err := es.Save("https://openrouter.ai/api/v1", "sk-test-1234", []string{"baai/bge-base-en-v1.5"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	s := NewSettingsStore(dir)

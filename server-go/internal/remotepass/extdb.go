@@ -45,7 +45,8 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 	endpoint := fs.String("embed-endpoint", os.Getenv("STUDIO_EMBED_ENDPOINT"), "the OpenAI-compatible embeddings endpoint (STUDIO_EMBED_ENDPOINT)")
 	apiKey := fs.String("embed-api-key", os.Getenv("STUDIO_EMBED_API_KEY"), "the endpoint's key (STUDIO_EMBED_API_KEY)")
 	models := fs.String("embed-models", os.Getenv("STUDIO_EMBED_MODELS"), "the models the endpoint serves (STUDIO_EMBED_MODELS)")
-	embedChars := fs.Int("embed-chars", 0, "the model's window: the most characters one passage of a chunk reads (0 is the offline 800); a longer chunk is embedded as several passages")
+	embedChars := fs.Int("embed-chars", 0, "the model's input limit in characters, as set in Settings (0 is unset); the limit its server reports wins over it")
+	embedWindow := fs.String("embed-window", os.Getenv("STUDIO_EMBED_WINDOW"), "the file the model's input window is kept in (STUDIO_EMBED_WINDOW), so the next conversion starts there")
 	report := fs.String("report", "", "write what was done to this JSON file")
 	manifest := fs.String("manifest", "", "a build's .studio-index.json to note it in")
 	if err := fs.Parse(args); err != nil {
@@ -70,8 +71,17 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	chars := *embedChars
+	if client != nil {
+		learned := embed.ReadWindow(*embedWindow, client.BaseURL, client.Model)
+		win, why := embed.ResolveEndpointWindow(ctx, client, chars, learned)
+		chars = win.Cap
+		if *vectors {
+			fmt.Fprintf(stdout, "extdb: %s reads at most %d characters (%s)\n", client.Model, win.Cap, why)
+		}
+	}
 	rep, err := extdb.ConvertTree(ctx, *tree, extdb.ConvertOptions{Dir: *dir, Source: *source, Fsid: *fsid, GufiBin: *bin, Vectors: *vectors,
-		Endpoint: client, EmbedModel: model, EmbedChars: *embedChars, Route: RouteOf})
+		Endpoint: client, EmbedModel: model, EmbedChars: chars, WindowFile: *embedWindow, Route: RouteOf})
 	b, _ := json.MarshalIndent(rep, "", "  ")
 	if *report != "" {
 		if werr := os.WriteFile(*report, append(b, '\n'), 0o600); werr != nil && err == nil {

@@ -25,6 +25,7 @@ export function EmbeddingEndpointSection() {
   const [offered, setOffered] = useState<string[]>([])
   const [available, setAvailable] = useState<string[] | null>(null)
   const [typed, setTyped] = useState('')
+  const [limit, setLimit] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
@@ -38,6 +39,7 @@ export function EmbeddingEndpointSection() {
       if (!loaded) {
         setBaseUrl(s.baseUrl ?? '')
         setOffered(s.models ?? [])
+        setLimit(s.maxChars ? String(s.maxChars) : '')
         setLoaded(true)
       }
       setError('')
@@ -63,12 +65,18 @@ export function EmbeddingEndpointSection() {
   }
 
   const save = async () => {
-    setBusy('save'); setError(''); setNote('')
+    setError(''); setNote('')
+    const chars = limit.trim() === '' ? 0 : Number(limit.trim())
+    if (limit.trim() !== '' && (!Number.isInteger(chars) || chars < 16)) {
+      setError('The input limit is a whole number of characters, 16 or more, or empty.')
+      return
+    }
+    setBusy('save')
     try {
-      const s = await api.saveEmbedEndpoint({ baseUrl: baseUrl.trim(), key: key || undefined, models: offered })
+      const s = await api.saveEmbedEndpoint({ baseUrl: baseUrl.trim(), key: key || undefined, models: offered, maxChars: chars || undefined })
       setSummary(s)
       setKey('')
-      setNote('Saved. A library whose model changed is re-embedded at its next sync.')
+      setNote('Saved. A library whose model or input window changed is re-embedded at its next sync.')
     } catch (e) { setError(errText(e)) } finally { setBusy(null) }
   }
 
@@ -81,6 +89,7 @@ export function EmbeddingEndpointSection() {
       setKey('')
       setOffered([])
       setAvailable(null)
+      setLimit('')
       setNote('Removed. Libraries go back to the Studio\'s own model, and the vectors of the removed model are cleared.')
     } catch (e) { setError(errText(e)) } finally { setBusy(null) }
   }
@@ -89,7 +98,11 @@ export function EmbeddingEndpointSection() {
     setBusy('test'); setError(''); setNote('')
     try {
       const r = await api.testEmbedEndpoint({ baseUrl: baseUrl.trim(), key: key || undefined, model: offered[0] })
-      setNote(`Connected: ${r.model} answered a short string with ${r.dims} dimensions.`)
+      let n = `Connected: ${r.model} answered a short string with ${r.dims} dimensions.`
+      n += r.inputLimit
+        ? ` The server reports a ${r.inputLimit.tokens}-token input limit, so passages are cut at ${r.inputLimit.chars} characters.`
+        : ' The server reports no input limit, so the limit below (or 800 characters) applies.'
+      setNote(n)
     } catch (e) { setError(errText(e)) } finally { setBusy(null) }
   }
 
@@ -128,7 +141,8 @@ export function EmbeddingEndpointSection() {
           action={<Button variant="danger" size="sm" loading={busy === 'remove'} disabled={!!busy} onClick={() => setConfirming(true)}>Remove</Button>}>
           <p className="key-note">
             Its key is saved{summary.last4 ? ` (ending ${summary.last4})` : ''}. It serves {summary.models.length} model
-            {summary.models.length === 1 ? '' : 's'} for the libraries here.
+            {summary.models.length === 1 ? '' : 's'} for the libraries here
+            {summary.maxChars ? `, and passages are cut at ${summary.maxChars} characters unless the server reports a limit` : ''}.
           </p>
         </Callout>
       )}
@@ -167,6 +181,15 @@ export function EmbeddingEndpointSection() {
             A server on this computer needs no key. The key is kept the way the model keys are: sealed with the
             server's secret, never in a library's settings.
           </p>
+
+          <Field label="Input limit (characters)" description="How many characters of a passage the model reads. The limit its server reports wins over this, so leave it empty unless the server reports none. Empty is 800 characters.">
+            <div className="key-row">
+              <div className="grow">
+                <Input aria-label="Input limit in characters" inputMode="numeric" value={limit} autoComplete="off"
+                  placeholder="800" onChange={e => setLimit(e.target.value.replace(/[^0-9]/g, ''))} />
+              </div>
+            </div>
+          </Field>
 
           <Field label="Models a library may use" description="Each is embedded for search, so listing one costs a query embedding per search, not wrong hits.">
             <div className="embed-model-list">

@@ -822,11 +822,17 @@ export interface IndexSettings {
 export interface EmbedEndpoint {
   baseUrl: string
   models: string[]
+  /** The model's input limit in characters, when the server reports none
+   *  and it was set here. */
+  maxChars?: number
   last4?: string
   hasKey: boolean
   source: 'stored' | 'env' | 'none'
   addedAt?: string
 }
+/** The input limit an endpoint's server reports for a model: tokens as it
+ *  says, and the characters the window uses (conservatively, 3 a token). */
+export interface EmbedInputLimit { tokens: number; chars: number; from: string }
 export interface IndexSettingsInfo {
   settings: IndexSettings
   defaults: IndexSettings
@@ -1214,13 +1220,13 @@ export const api = {
   },
   /** The embedding endpoint search by meaning uses. */
   embedEndpoint: () => getJson<EmbedEndpoint>('/api/embed/endpoint'),
-  saveEmbedEndpoint: (body: { baseUrl: string; key?: string; models: string[] }) =>
+  saveEmbedEndpoint: (body: { baseUrl: string; key?: string; models: string[]; maxChars?: number }) =>
     putJson<EmbedEndpoint>('/api/embed/endpoint', body),
   clearEmbedEndpoint: () => postJson<EmbedEndpoint>('/api/embed/endpoint/clear', {}, true),
   embedEndpointModels: (body: { baseUrl: string; key?: string }) =>
     postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
   testEmbedEndpoint: (body: { baseUrl: string; key?: string; model?: string }) =>
-    postJson<{ ok: boolean; model: string; dims: number }>('/api/embed/endpoint/test', body, true),
+    postJson<{ ok: boolean; model: string; dims: number; inputLimit?: EmbedInputLimit }>('/api/embed/endpoint/test', body, true),
   moveIndex: (path: string) => postJson<{ moved: boolean; restarting: boolean; note?: string; job?: IndexJob }>('/api/index/location', { path }),
 
   // In All mode the folder's prefix names its library, and a library's top

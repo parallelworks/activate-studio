@@ -975,7 +975,14 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 		extra["STUDIO_EMBED_ENDPOINT"] = e.BaseURL
 		extra["STUDIO_EMBED_API_KEY"] = e.Key
 		extra["STUDIO_EMBED_MODELS"] = strings.Join(e.Models, ",")
+		if e.MaxChars > 0 {
+			extra["STUDIO_EMBED_CHARS"] = strconv.Itoa(e.MaxChars)
+		}
 	}
+	// The input window a pass resolves or learns for the endpoint model is
+	// kept beside the settings: the next pass starts at it, and the depth
+	// record names it so a change re-embeds the library.
+	extra["STUDIO_EMBED_WINDOW"] = filepath.Join(ix.P.IndexBase, embed.WindowFile)
 	if c.settings.EmbedModel != "" {
 		args = append(args, "--embed-model", c.settings.EmbedModel)
 	}

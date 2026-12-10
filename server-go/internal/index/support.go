@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -192,6 +193,11 @@ type DepthRecord struct {
 	// too: two providers' vectors of one model name are different spaces,
 	// and comparing them would rank by the wrong distances.
 	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window the endpoint model's passages were
+	// cut at: the limit its server reports, the one set in Settings, the
+	// one a pass learned, or the default. A change re-cuts and re-embeds,
+	// since a passage's stored hash names its cut.
+	EmbedChars int `json:"embedChars,omitempty"`
 }
 
 // With is r for an index that leaves out the folders named dirs and does
@@ -285,7 +291,7 @@ func TesseractAvailable() bool {
 // model the deployment does not serve is left out: the pass cannot write
 // its vectors, so the index is not at it.
 func DepthRecordOf(s Settings, indexBase string) DepthRecord {
-	model, endpoint := s.EmbedModel, ""
+	model, endpoint, chars := s.EmbedModel, "", 0
 	if model != "" {
 		e := embedendpoint.Of(indexBase)
 		c := e.Resolve()
@@ -293,9 +299,18 @@ func DepthRecordOf(s Settings, indexBase string) DepthRecord {
 			model = ""
 		} else {
 			endpoint = c.BaseURL
+			// The window in force without asking the server: the one set in
+			// Settings, else the one a pass resolved or learned and kept.
+			chars = c.MaxChars
+			if chars == 0 {
+				chars = embed.ReadWindow(filepath.Join(indexBase, embed.WindowFile), endpoint, model)
+			}
+			if chars == 0 {
+				chars = embed.DefaultEndpointChars
+			}
 		}
 	}
-	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model, EmbedEndpoint: endpoint}
+	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model, EmbedEndpoint: endpoint, EmbedChars: chars}
 }
 
 // ReadDepthRecord reads a record; nil when there is none. A record from
@@ -329,6 +344,9 @@ func ReadDepthRecord(file string) *DepthRecord {
 	if v, ok := r["embedEndpoint"].(string); ok {
 		out.EmbedEndpoint = v
 	}
+	if v, ok := r["embedChars"].(float64); ok && v > 0 {
+		out.EmbedChars = int(v)
+	}
 	return out
 }
 
@@ -352,7 +370,7 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
 	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
-	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel && was.EmbedEndpoint == now.EmbedEndpoint
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel && was.EmbedEndpoint == now.EmbedEndpoint && was.EmbedChars == now.EmbedChars
 	if same && !types && !dirs {
 		return nil
 	}
@@ -370,7 +388,7 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	text := newText || newOCR || types
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
-	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || was.EmbedEndpoint != now.EmbedEndpoint || text)
+	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || was.EmbedEndpoint != now.EmbedEndpoint || was.EmbedChars != now.EmbedChars || text)
 	var parts []string
 	if newText || newOCR {
 		switch {

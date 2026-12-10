@@ -492,7 +492,7 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 		return st, err
 	}
 	prov, _ := json.Marshal(map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
-		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step})
+		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)})
 	const batch = 32
 	for i := 0; i < len(work); i += batch {
 		if ctx.Err() != nil {

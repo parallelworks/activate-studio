@@ -54,6 +54,10 @@ type Embedder struct {
 	// model name answers different vectors, so its rows must be made
 	// again; the rows it replaces are the same model's, not another's.
 	Force bool
+	// WindowFile, when set, is where the endpoint model's input window is
+	// kept (embed.WindowFile): a refusal narrows it and writes the size
+	// that worked, so the next conversion starts there.
+	WindowFile string
 }
 
 // DefaultModelName is the name of the vectors of the Studio's GGUF model
@@ -141,6 +145,8 @@ type EmbedStats struct {
 	// their text but no vector, and FirstError is why the first failed.
 	Failed     int    `json:"failed,omitempty"`
 	FirstError string `json:"firstError,omitempty"`
+	// Window is the input window the passages were cut at, in characters.
+	Window int `json:"window,omitempty"`
 }
 
 // embedPart is one passage of a chunk to embed: the chunk it belongs to,
@@ -172,11 +178,14 @@ func pendingParts(db *sql.DB, model string, win embed.Window, force bool) ([]emb
 	sel := "SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content, " +
 		"(SELECT count(*) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
 		"(SELECT coalesce(min(passage), -1) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
-		"(SELECT coalesce(max(passage), -1) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?) " +
-		"FROM ext_bm25 b"
+		"(SELECT coalesce(max(passage), -1) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.cut'), ''), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.embedded_chars'), 0), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.passage_step'), 0) " +
+		"FROM ext_bm25 b LEFT JOIN ext_assets a ON a.asset_id = b.asset_id"
 	args := []any{model, Mechanism, model, Mechanism, model, Mechanism}
 	if force {
-		sel = "SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content, -1, -1, -1 FROM ext_bm25 b"
+		sel = "SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content, -1, -1, -1, '', 0, 0 FROM ext_bm25 b"
 		args = nil
 	}
 	rows, err := db.Query(sel, args...)
@@ -186,16 +195,22 @@ func pendingParts(db *sql.DB, model string, win embed.Window, force bool) ([]emb
 	defer rows.Close()
 	var out []embedPart
 	for rows.Next() {
-		var asset, uuid, text string
-		var chunk, n, lo, hi int
-		if err := rows.Scan(&asset, &uuid, &chunk, &text, &n, &lo, &hi); err != nil {
+		var asset, uuid, text, cut string
+		var chunk, n, lo, hi, chars, step int
+		if err := rows.Scan(&asset, &uuid, &chunk, &text, &n, &lo, &hi, &cut, &chars, &step); err != nil {
 			return nil, err
 		}
 		if text == "" {
 			continue
 		}
 		ps := chunkPassages(asset, uuid, chunk, text, win)
-		if !force && n == len(ps) && lo == 0 && hi == len(ps)-1 {
+		// The stored rows are this cut's when the chunk was cut at the
+		// window in force: a count that happens to match a different
+		// window is not enough, since its passages hold other text. Rows
+		// written before the cut was recorded name the same window by its
+		// characters and step.
+		sameCut := cut == embed.CutVersion(win) || (cut == "" && chars == win.Cap && step == win.Step)
+		if !force && n == len(ps) && lo == 0 && hi == len(ps)-1 && sameCut {
 			continue
 		}
 		out = append(out, ps...)
@@ -360,8 +375,8 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	name, mech := quote(e.ModelName), quote(Mechanism)
-	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'pooling', %s, 'model_file', %s)",
-		name, e.Dims, StoredDims, win.Cap, win.Step, quote(e.pooling()), quote(e.Model))
+	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
+		name, e.Dims, StoredDims, win.Cap, win.Step, quote(embed.CutVersion(win)), quote(e.pooling()), quote(e.Model))
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
 		"INSERT INTO temp.lembed_models (name, model) SELECT 'm', lembed_model_from_file("+quote(model)+");",
 		"BEGIN; "+

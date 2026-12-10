@@ -203,7 +203,16 @@ func (o *OpenAI) call(ctx context.Context, endpoint string, texts []string) ([][
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return nil, 0, EmbeddingUsage{}, fmt.Errorf("embed: %s answered %d: %s", o.Model, resp.StatusCode, errorText(raw))
+			msg, code := errorInfo(raw)
+			// A refusal of a passage longer than the model reads is
+			// answered as a request error; the pass narrows its window and
+			// asks again rather than leaving the text without a vector.
+			if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge || resp.StatusCode == http.StatusUnprocessableEntity {
+				if chars, tokens, ok := TooLongFrom(msg, code); ok {
+					return nil, 0, EmbeddingUsage{}, &TooLongError{Model: o.Model, Status: resp.StatusCode, Message: msg, Chars: chars, Tokens: tokens}
+				}
+			}
+			return nil, 0, EmbeddingUsage{}, fmt.Errorf("embed: %s answered %d: %s", o.Model, resp.StatusCode, msg)
 		}
 		var parsed openaiResponse
 		if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -258,19 +267,29 @@ func normalizeFloats(v []float64) []float32 {
 }
 
 func errorText(raw []byte) string {
+	msg, _ := errorInfo(raw)
+	return msg
+}
+
+// errorInfo is an error answer's message and code, as OpenAI-compatible
+// servers send them ({"error": {"message": ..., "code": ...}}); a body
+// that is not one is its own text, cut short.
+func errorInfo(raw []byte) (string, string) {
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
+			Code    any    `json:"code"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &parsed) == nil && parsed.Error.Message != "" {
-		return parsed.Error.Message
+		code, _ := parsed.Error.Code.(string)
+		return parsed.Error.Message, code
 	}
 	s := strings.TrimSpace(string(raw))
 	if len(s) > 300 {
 		s = s[:300]
 	}
-	return s
+	return s, ""
 }
 
 func retryAfter(h string) (time.Duration, bool) {

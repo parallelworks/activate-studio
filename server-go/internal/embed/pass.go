@@ -130,6 +130,13 @@ type PassOptions struct {
 	// EndpointBatch is how many passages go per endpoint request (default
 	// 32).
 	EndpointBatch int
+	// EndpointChars is the input limit set in Settings for the endpoint
+	// model, in characters: used when the server reports none. 0 is unset.
+	EndpointChars int
+	// WindowFile is where the window a pass resolves or learns for the
+	// endpoint model is kept (embed.WindowFile), so the next pass starts at
+	// it and the depth record can tell that it changed. Empty keeps none.
+	WindowFile string
 }
 
 // ErrCalledOff is a pass that Wait ended before it began.
@@ -152,6 +159,10 @@ type PassResult struct {
 	// as applied and the next one tries again; the folders' rows are
 	// dropped first, so none are read meanwhile.
 	EndpointErrors int `json:"endpointErrors,omitempty"`
+	// EndpointChars is the window the endpoint model's passages were cut
+	// at: the limit its server reports, the one set in Settings, the one a
+	// pass learned, or the default.
+	EndpointChars int `json:"endpointChars,omitempty"`
 }
 
 func prefixOK(name string, suffixes []string) bool {
@@ -375,6 +386,11 @@ func headRunes(s string, n int) string {
 func cutVersion(w Window) string {
 	return fmt.Sprintf("w%d.%d", w.Cap, w.Step)
 }
+
+// CutVersion is cutVersion for other packages: the w<cap>.<step> prefix a
+// passage's stored hash carries, so a window change re-embeds what was cut
+// at another one.
+func CutVersion(w Window) string { return cutVersion(w) }
 
 // ChunkHash is the cache key: the model, the cut's shape and the text that
 // is embedded, the window from the passage's start.
@@ -1229,9 +1245,28 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	// again. On the offline model, a folder that still has endpoint vectors
 	// (the setting was cleared) loses them.
 	endpointErrors := 0
+	endpointChars := 0
 	if o.EmbedModel != "" {
+		ws := newEndpointWindow(ctx, o)
+		if o.Out != nil {
+			fmt.Fprintf(o.Out, "endpoint: %s reads at most %d characters (%s)\n", o.EmbedModel, ws.cap(), ws.why)
+		}
 		prog.start("endpoint", len(dbs))
-		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, used)
+		keys := map[string]bool{}
+		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, keys, ws)
+		if start, now := ws.narrowed(); now < start {
+			// The endpoint refused a passage the first window cut: the
+			// library is cut again at the window that fits, so no folder
+			// keeps vectors of the wider cut.
+			if o.Out != nil {
+				fmt.Fprintf(o.Out, "endpoint: %s refused passages longer than it reads; cutting the whole library again at %d characters\n", o.EmbedModel, now)
+			}
+			keys = map[string]bool{}
+			n, perrs, perr = endpointPass(ctx, o, dbs, cachePath, keys, ws)
+		}
+		for k := range keys {
+			used[k] = true
+		}
 		for _, e := range perrs {
 			addErr(e)
 		}
@@ -1245,7 +1280,8 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		if err := ctx.Err(); err != nil {
 			return PassResult{}, err
 		}
-		fmt.Fprintf(o.Out, "endpoint: %d passages with %s\n", n, o.EmbedModel)
+		endpointChars = ws.cap()
+		fmt.Fprintf(o.Out, "endpoint: %d passages with %s, cut at %d characters\n", n, o.EmbedModel, endpointChars)
 		prog.add(len(dbs))
 	} else {
 		dropped, cerrs := clearStudioVectors(ctx, dbs)
@@ -1284,7 +1320,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	if o.PreviousVectors {
 		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
 	}
-	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated, EndpointErrors: endpointErrors}
+	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated, EndpointErrors: endpointErrors, EndpointChars: endpointChars}
 	if len(errs) > 0 {
 		res.First = headRunes(errs[0], 300)
 	}
