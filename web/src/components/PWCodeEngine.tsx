@@ -600,29 +600,33 @@ export function PWCodeModelNotice({ conversationId }: { conversationId: string |
 /**
  * Says that a chat's pw code session was no longer on its machine (and,
  * where it was, that its folder was gone too), and where the new one works:
- * the server's one line (chat/pwcodegone.go). Shown in that conversation
- * until it is dismissed.
+ * the server's one line (chat/pwcodegone.go). Where the session is not lost
+ * and the chat only went on in the Studio's own pw code (`moved`), that is
+ * a quiet note. Shown in that conversation until it is dismissed.
  */
-export function PWCodeGoneNotice({ conversationId, said = '' }: { conversationId: string | null; said?: string }) {
-  const [notes, setNotes] = useState<Record<string, string>>({})
-  const [closed, setClosed] = useState('')
+export function PWCodeGoneNotice({ conversationId, said = '', moved = false }: { conversationId: string | null; said?: string; moved?: boolean }) {
+  const [notes, setNotes] = useState<Record<string, { text: string; moved: boolean }>>({})
+  const [closed, setClosed] = useState<Record<string, string>>({})
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent).detail as { conversationId?: string; gone?: string }
-      if (d?.conversationId && d.gone) setNotes(n => ({ ...n, [d.conversationId as string]: d.gone as string }))
+      const d = (e as CustomEvent).detail as { conversationId?: string; gone?: string; moved?: boolean }
+      if (d?.conversationId && d.gone) setNotes(n => ({ ...n, [d.conversationId as string]: { text: d.gone as string, moved: !!d.moved } }))
     }
     window.addEventListener('ade-pwcode-session', on)
     return () => window.removeEventListener('ade-pwcode-session', on)
   }, [])
   // What the last turn said, else what the chat's view was told.
-  const note = (conversationId ? notes[conversationId] : undefined) || said
-  if (!note || !conversationId || note === closed) return null
-  const close = () => { setClosed(note); setNotes(n => { const { [conversationId]: _, ...rest } = n; return rest }) }
+  const note = (conversationId ? notes[conversationId] : undefined) ?? (said ? { text: said, moved } : undefined)
+  if (!note || !conversationId || note.text === closed[conversationId]) return null
+  const close = () => {
+    setClosed(c => ({ ...c, [conversationId]: note.text }))
+    setNotes(n => { const { [conversationId]: _, ...rest } = n; return rest })
+  }
   return (
     <div className="cred-banner pwcode-notice">
-      <Callout variant="bar" tone="warning" title="pw code session gone"
+      <Callout variant="bar" {...(note.moved ? { tone: 'default', icon: false } : { tone: 'warning', title: 'pw code session gone' })}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
-        <p>{note}</p>
+        <p>{note.text}</p>
       </Callout>
     </div>
   )
