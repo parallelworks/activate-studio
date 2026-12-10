@@ -112,6 +112,10 @@ type endpointWindow struct {
 	file     string
 	endpoint string
 	model    string
+	// noChangeAt is the cap at which a refusal that names the window itself
+	// was answered by asking again at it, so the next one there cuts
+	// smaller instead of looping.
+	noChangeAt int
 }
 
 func newEndpointWindow(ctx context.Context, o PassOptions) *endpointWindow {
@@ -149,6 +153,20 @@ func (w *endpointWindow) shrink(err error) (from, to int, ok bool) {
 	next, ok := NarrowWindow(w.win, err)
 	if !ok {
 		return 0, 0, false
+	}
+	if next.Cap == w.win.Cap {
+		// The refusal names this very window: another folder has already
+		// narrowed to it, or the server counts a passage a little longer
+		// than its characters. Ask again here once, then cut smaller, so a
+		// passage the server still refuses is never left without a vector.
+		if w.noChangeAt == w.win.Cap {
+			next = WindowForChars(max(MinEndpointChars, w.win.Cap*3/4))
+			w.noChangeAt = 0
+		} else {
+			w.noChangeAt = w.win.Cap
+		}
+	} else {
+		w.noChangeAt = 0
 	}
 	from, w.win = w.win.Cap, next
 	if w.file != "" {
@@ -278,7 +296,11 @@ func endpointFolder(ctx context.Context, o PassOptions, client *OpenAI, cache *s
 					// Every other failure drops the folder's rows.
 					if from, to, ok := ws.shrink(err); ok {
 						if o.Out != nil {
-							fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; passages are cut to %d now\n", o.EmbedModel, from, to)
+							if to < from {
+								fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; passages are cut to %d now\n", o.EmbedModel, from, to)
+							} else {
+								fmt.Fprintf(o.Out, "endpoint: %s refused a passage cut at %d characters; asking again at %d\n", o.EmbedModel, from, to)
+							}
 						}
 						retry = true
 						break

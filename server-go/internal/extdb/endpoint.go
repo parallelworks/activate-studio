@@ -27,6 +27,9 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 		batch = 32
 	}
 	force := e.Force
+	// sameAt is the cap at which a refusal that names the window itself was
+	// answered by asking again at it, so the next one there cuts smaller.
+	sameAt := 0
 	for attempt := 0; ; attempt++ {
 		// Force is a new endpoint under the same model name: its rows answer
 		// different vectors, so all chunks are asked again and replace them.
@@ -57,7 +60,18 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 				// smaller cut gives their characters to other passages, so
 				// they go first; the window that fits is kept for the next
 				// conversion.
-				if next, ok := embed.NarrowWindow(win, err); ok && attempt < maxEmbedRetries {
+				next, ok := embed.NarrowWindow(win, err)
+				if ok && next.Cap == win.Cap {
+					if sameAt == win.Cap {
+						next = embed.WindowForChars(max(embed.MinEndpointChars, win.Cap*3/4))
+						sameAt = 0
+					} else {
+						sameAt = win.Cap
+					}
+				} else if ok {
+					sameAt = 0
+				}
+				if ok && attempt < maxEmbedRetries {
 					win = next
 					if e.WindowFile != "" {
 						embed.WriteWindow(e.WindowFile, e.Endpoint.BaseURL, e.Endpoint.Model, win.Cap)

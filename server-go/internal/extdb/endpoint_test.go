@@ -301,6 +301,84 @@ func TestEmbedEndpointRecutsWhatTheServerRefuses(t *testing.T) {
 	}
 }
 
+// A server that counts a passage a little longer than its characters (or
+// names a limit another folder has already narrowed to) still leaves no
+// passage without a vector: the conversion asks again at the named window
+// once, then cuts smaller than it.
+func TestEmbedEndpointCutsSmallerWhenTheNamedLimitKeepsRefusing(t *testing.T) {
+	var longest int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		for _, in := range req.Input {
+			if utf8.RuneCountInString(in) > 690 {
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+					"message": "input is too long: this model reads at most 700 characters",
+					"code":    "context_length_exceeded",
+				}})
+				return
+			}
+		}
+		for _, in := range req.Input {
+			for {
+				old := atomic.LoadInt32(&longest)
+				if n := int32(utf8.RuneCountInString(in)); n <= old || atomic.CompareAndSwapInt32(&longest, old, n) {
+					break
+				}
+			}
+		}
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{1, 0}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "artifact.db")
+	a, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("a passage of real text. ", 40) // 1,000 characters
+	if _, err := a.db.Exec(`INSERT INTO ext_assets(inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json) VALUES (1, 2, '', 'u', 'a', 'file', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO ext_bm25(inode, mtime, extra_info, outer_file_uuid, asset_id, chunk_sequence, content) VALUES (1, 2, '', 'u', 'a', 0, ?)`, long); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	e := Embedder{ModelName: "m", Endpoint: &embed.OpenAI{BaseURL: srv.URL, Model: "m", Client: srv.Client()}}
+	got, err := e.EmbedArtifact(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Failed != 0 {
+		t.Fatalf("%d passages were refused and left without a vector: %s", got.Failed, got.FirstError)
+	}
+	if got.Window != 525 {
+		t.Errorf("the window is %d, want 525", got.Window)
+	}
+	if n := atomic.LoadInt32(&longest); n > 690 {
+		t.Errorf("the endpoint saw %d characters, want at most 690", n)
+	}
+	want := len(embed.Passages(long, embed.WindowForChars(525)))
+	db, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.db.QueryRow(`SELECT count(*) FROM studio_vectors WHERE vector_model_name = 'm'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != want {
+		t.Errorf("%d vectors, want %d at the 525-character cut", n, want)
+	}
+}
+
 // A window change re-cuts the chunk even where the passage count happens
 // to be the same: the stored rows' cut is not the one in force, so their
 // text is another cut's and they are embedded again.

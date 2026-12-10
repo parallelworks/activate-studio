@@ -524,6 +524,20 @@ func passagesText(t *testing.T, file string, w Window) map[int64][]string {
 // the first cut: the pass narrows to what it reads, cuts the whole library
 // again at that window, and every passage gets a vector. The window that
 // worked is kept, so the next pass starts there and sees no refusal.
+// A refusal that names the window itself is asked again at it once, and a
+// second one there cuts smaller: a server counting a passage a little
+// longer than its characters must not leave it unembedded.
+func TestTheWindowCutsSmallerWhenTheNamedLimitKeepsRefusing(t *testing.T) {
+	w := &endpointWindow{win: WindowForChars(700), start: 700}
+	err := &TooLongError{Chars: 700}
+	if from, to, ok := w.shrink(err); !ok || from != 700 || to != 700 {
+		t.Fatalf("first refusal gave %d -> %d, %v; want 700 -> 700", from, to, ok)
+	}
+	if from, to, ok := w.shrink(err); !ok || from != 700 || to != 525 {
+		t.Fatalf("second refusal gave %d -> %d, %v; want 700 -> 525", from, to, ok)
+	}
+}
+
 func TestEndpointPassCutsToWhatTheServerReads(t *testing.T) {
 	var refused, longest int32
 	srv := refusingServer(t, 700, &refused, &longest)
