@@ -192,6 +192,9 @@ func TestARelayedChatStartsANewSessionThere(t *testing.T) {
 	if c.PWCode.Session != out["session"] || !c.PWCode.Relay || c.PWCode.LastMessage != "" || before.LastMessage == "" || c.PWCode.CreatedAt == before.CreatedAt {
 		t.Fatalf("link: %+v", c.PWCode)
 	}
+	if !before.BegunElsewhere() || c.PWCode.BegunElsewhere() {
+		t.Errorf("the chat continued its first session and started this one: %+v, %+v", before, c.PWCode)
+	}
 	post(t, base, map[string]any{"conversationId": id, "userMessageId": "u9", "parentMessageId": c.Messages[len(c.Messages)-1].ID,
 		"messages": []any{map[string]any{"role": "user", "content": "go on"}}})
 	if len(remote.messages) != 1 || !strings.Contains(remote.messages[0], "before you joined it") || !strings.HasSuffix(remote.messages[0], "go on") {

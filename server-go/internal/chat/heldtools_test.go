@@ -207,7 +207,7 @@ func TestActionsRunOnceApproved(t *testing.T) {
 	answer("4", true, &key)
 	// pw there is asked for its contexts first, to start pw code on the
 	// Studio's platform.
-	if got := calls(); len(got) != 2 || !strings.Contains(got[0], "cluster-a pw context ls") || !strings.HasSuffix(got[1], "cluster-a pw code daemon proxy --ensure --platform-host platform.example") {
+	if got := calls(); len(got) != 2 || !strings.Contains(got[0], "cluster-a sh -c 'pw context ls") || !strings.HasSuffix(got[1], "cluster-a pw code daemon proxy --ensure --platform-host platform.example") {
 		t.Errorf("start ran %q", got)
 	}
 	for name, raw := range map[string]string{launchMonitorTool: `{"inputs":"not json"}`, startDaemonTool: `{}`} {

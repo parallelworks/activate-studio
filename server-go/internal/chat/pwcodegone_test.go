@@ -149,3 +149,76 @@ func TestAChatsViewFindsItsSessionGone(t *testing.T) {
 		t.Fatalf("after the next message: %+v", l)
 	}
 }
+
+// A chat whose session is still in the computer's pw code, which the Studio
+// does not use, goes on in the Studio's own. That is said as a move, the
+// same by its view and by its next message, and names the folder only where
+// it is another one. A session that is lost is never said so.
+func TestAChatMovedToTheStudiosOwnPWCode(t *testing.T) {
+	was := leftBehind
+	t.Cleanup(func() { leftBehind = was })
+	leftBehind = func(_ *pwTarget, l *conversations.PWCodeLink) bool { return l.Session == "theirs" }
+	const moved = "This chat now continues in the Studio's own pw code, since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	here := t.TempDir()
+	chat := func(l conversations.PWCodeLink) string {
+		c := m.Conv.Create(nil, "")
+		l.Site, l.CreatedAt = agentsites.Local, time.Now().Format(time.RFC3339Nano)
+		m.Conv.SetPWCode(c.ID, &l)
+		return c.ID
+	}
+	drop := func(id string) {
+		m.Conv.Delete(map[string]bool{id: true}, func(*conversations.Conversation) bool { return true })
+	}
+	view := func(session string) any {
+		code, out, _ := send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/"+session, "")
+		if code != 409 {
+			t.Errorf("view of %s: %d", session, code)
+		}
+		return out["detail"]
+	}
+	say := func(id string) string {
+		return post(t, base, map[string]any{"conversationId": id, "userMessageId": "u1",
+			"messages": []any{map[string]any{"role": "user", "content": "go on"}}})
+	}
+	c := chat(conversations.PWCodeLink{Session: "theirs", Workspace: here})
+	if got := view("theirs"); got != moved {
+		t.Errorf("view: %v", got)
+	}
+	if l := m.Conv.Get(c).PWCode; l.Gone != moved || !l.Moved {
+		t.Errorf("kept: %+v", l)
+	}
+	if sse := say(c); !strings.Contains(sse, `"gone":"`+moved+`","moved":true`) {
+		t.Errorf("message: %s", sse)
+	}
+	if l := m.Conv.Get(c).PWCode; l.Session != "s1" || l.Workspace != here || l.Gone != "" || l.Moved {
+		t.Errorf("after the message: %+v", l)
+	}
+	drop(c)
+
+	// A continued chat has no session of the Studio's to go on in, and one
+	// whose chosen folder is gone has nowhere to: neither moves.
+	c = chat(conversations.PWCodeLink{Session: "theirs", Workspace: here, Continued: true})
+	if got, _ := view("theirs").(string); !strings.HasSuffix(got, "Start a new chat to go on.") || m.Conv.Get(c).PWCode.Moved {
+		t.Errorf("continued: %s", got)
+	}
+	drop(c)
+	c = chat(conversations.PWCodeLink{Session: "theirs", Workspace: here + "/none", Picked: true})
+	if got, _ := view("theirs").(string); !strings.HasSuffix(got, "Start a new chat to work in another folder.") || m.Conv.Get(c).PWCode.Moved {
+		t.Errorf("no folder: %s", got)
+	}
+
+	// One whose session is lost is told so, not that it moved.
+	c = chat(conversations.PWCodeLink{Session: "lost", Workspace: here})
+	if got, _ := view("lost").(string); !strings.Contains(got, "is no longer on this computer") || m.Conv.Get(c).PWCode.Moved {
+		t.Errorf("lost: %s", got)
+	}
+	if sse := say(c); !strings.Contains(sse, "is no longer on this computer. A new session started in "+here) || !strings.Contains(sse, `"moved":false`) {
+		t.Errorf("lost, message: %s", sse)
+	}
+
+	if got := movedLine("/home/me/studio-chat"); !strings.HasPrefix(got, "This chat now continues in the Studio's own pw code, in /home/me/studio-chat, since ") {
+		t.Errorf("another folder: %s", got)
+	}
+}

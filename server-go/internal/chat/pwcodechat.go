@@ -227,8 +227,10 @@ type pwTarget struct {
 	// platform (pwcoderelay.go).
 	relay bool
 	// gone says, in one line, that the chat's session was no longer on
-	// its machine, and where the new one works (pwcodegone.go).
-	gone string
+	// its machine, and where the new one works (pwcodegone.go). moved: it
+	// is there still, and the chat went on in the Studio's own pw code.
+	gone  string
+	moved bool
 }
 
 func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
@@ -635,13 +637,19 @@ func sameCluster(a, b string) bool {
 // its tools to reach for, by the names pw code gives them, in a session that
 // works in folder. chat: its calls are scoped to the chat's libraries.
 func (m *Module) pwcodePrompt(tools []ToolSpec, folder folderKind, chat bool) string {
+	return m.pwcodePromptFor(studioMCPName, tools, folder, chat)
+}
+
+// pwcodePromptFor is pwcodePrompt for a session whose MCP server for the
+// Studio is entry.
+func (m *Module) pwcodePromptFor(entry string, tools []ToolSpec, folder folderKind, chat bool) string {
 	e := m.eff()
-	t := func(n string) string { return studioToolPrefix + n }
+	t := func(n string) string { return entryPrefix(entry) + n }
 	g := newToolGuide(specNames(tools), t, chat)
 	g.folder, g.links = folder, true
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering in %s, an ACTIVATE Studio, through the person's chat.", e.AppName)
-	b.WriteString(" The studio MCP server is this Studio's index and tools. " + guideLead)
+	b.WriteString(" The " + entry + " MCP server is this Studio's index and tools. " + guideLead)
 	b.WriteString(g.read())
 	if g.has["write_kb_file"] {
 		b.WriteString(g.write() + " Its description gives the document layout and writing style, and its result reports a check of the writing.")
@@ -902,6 +910,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	m.Conv.RecordUserTurn(convID, msgID, content, body.ParentMessageID, owner)
+	// machine is the one a first message was to start on, which the chat
+	// does not have yet.
+	machine := ""
 	fail := func(err error) error {
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
@@ -913,7 +924,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		// pw code there runs on another ACTIVATE platform: nothing went.
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 			m.forgetPWCodeAvailability(userID(r))
-			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", pe.JSON()))
+			where := pe.JSON()
+			if machine != "" {
+				where.Set("machine", machine)
+			}
+			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
 		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
@@ -942,7 +957,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if err != nil {
 		return fail(err)
 	}
-	if start.machine != "" {
+	if machine = start.machine; machine != "" {
 		if prior, err = m.startElsewhere(ctx, r, body, start, persona); err != nil {
 			return fail(err)
 		}
@@ -1023,7 +1038,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
-	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone))
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
 	if opens {
 		m.handFirst(res, convID, msgID, content, nil)
 		return nil
@@ -1263,8 +1278,9 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		}
 	case "tool_start":
 		if t.mine(ev) {
-			id, name := str("callId"), strings.TrimPrefix(str("name"), studioToolPrefix)
-			if !strings.HasPrefix(str("name"), studioToolPrefix) && !pwReadOnlyTools[strings.ToLower(name)] {
+			id := str("callId")
+			name, studios := studioTool(str("name"))
+			if !studios && !pwReadOnlyTools[strings.ToLower(name)] {
 				t.wrote = true
 			}
 			t.parts = append(t.parts, conversations.Part{Kind: "tool_call", ID: id, Name: name, Args: str("args"), Status: "running"})
@@ -1272,7 +1288,8 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		}
 	case "tool_end":
 		if t.mine(ev) {
-			id, name, result := str("callId"), strings.TrimPrefix(str("name"), studioToolPrefix), str("result")
+			id, result := str("callId"), str("result")
+			name, _ := studioTool(str("name"))
 			// pw code marks a failed call by its result's first word.
 			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || strings.HasPrefix(result, "Error:")
 			for i := range t.parts {
@@ -1293,8 +1310,8 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		if a != nil {
 			// A Studio tool is asked for by its own name.
 			for _, k := range []string{"tool", "command"} {
-				if v := jsonv.String(jsonv.Path(a, k)); strings.HasPrefix(v, studioToolPrefix) {
-					a.Set(k, strings.TrimPrefix(v, studioToolPrefix))
+				if v, studios := studioTool(jsonv.String(jsonv.Path(a, k))); studios {
+					a.Set(k, v)
 				}
 			}
 			t.ask(a)
@@ -1574,7 +1591,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			// The platform does not pass a session's MCP state on, so the
 			// menu says what is known: whether pw code on that machine has
 			// this Studio, which sessions started there since have.
-			tools = reqbody.O("connected", false, "count", 0, "relay", true, "has", c.PWCode.HasTools, "machineHas", m.bridgePrefs().get(userID(r), c.PWCode.Machine).URL != "")
+			tools = reqbody.O("connected", false, "count", 0, "relay", true, "has", c.PWCode.HasTools, "machineHas", m.bridgePrefs().get(m.toolsWho(r), c.PWCode.Machine).URL != "")
 		} else if s, err := studioMCPState(r.Context(), t.client, c.PWCode.Session); err == nil && s != nil {
 			v, _ := s.Get("connected")
 			_, n := serverTools(s)
@@ -1603,7 +1620,11 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		if m.Conv.Answering(c.ID) || m.following(c.ID) {
 			return pwErr(409, "A reply is being written in this chat; start a new session when it ends.")
 		}
-		link := m.newRelaySession(r.Context(), t, c.PWCode, m.bridgePrefs().get(userID(r), c.PWCode.Machine).URL != "")
+		has := m.bridgePrefs().get(m.toolsWho(r), c.PWCode.Machine).URL != ""
+		if relayed, up, why := m.toolsRelayReady(r.Context(), r, c.PWCode.Machine, 15*time.Second); relayed && !up {
+			return pwErr(502, "A new session would not have the Studio's tools: "+relayDownWhy(firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine), why)+". Try again in a moment.")
+		}
+		link := m.newRelaySession(r.Context(), t, c.PWCode, has)
 		if link.err != nil {
 			return link.err
 		}

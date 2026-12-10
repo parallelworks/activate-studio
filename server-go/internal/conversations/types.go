@@ -513,6 +513,12 @@ type PWCodeLink struct {
 	// session (a cloud cluster destroyed, say). The chat shows its own
 	// thread until its next message starts a session, with a new link.
 	Gone string `json:"gone,omitempty"`
+	// Moved: Gone says that the chat goes on in the Studio's own pw code,
+	// its session still in the computer's.
+	Moved bool `json:"moved,omitempty"`
+	// Replaced: the chat started Session itself, in place of the one it
+	// continued.
+	Replaced bool `json:"replaced,omitempty"`
 	// HasTools: a session on another machine that started with this
 	// Studio's tools in pw code there. Untold: it has not been given the
 	// Studio's instructions yet, which its first message brings.
@@ -522,6 +528,10 @@ type PWCodeLink struct {
 	// in it did not bring and the next message there does.
 	Owed *PWCodeOwed `json:"owed,omitempty"`
 }
+
+// BegunElsewhere: the session is one the chat continued, and not one the
+// Studio started for it (Picked, Replaced).
+func (l *PWCodeLink) BegunElsewhere() bool { return l.Continued && !l.Picked && !l.Replaced }
 
 // PWCodeOwed is a chat's turns after one message ("" for its start), up to
 // another.

@@ -10,6 +10,9 @@ export interface ChatLink {
   /** What the chat's view was told when pw code no longer had its session:
    *  the chat shows its own thread until its next message starts one. */
   gone?: string
+  /** `gone` says that the chat goes on in the Studio's own pw code: its
+   *  session is not lost. */
+  moved?: boolean
   relay?: boolean
   machine?: string
   machineName?: string
@@ -72,7 +75,7 @@ const RETRY_MS = 1000
  * record is read again behind it; a chat never opened waits for that read
  * (`known` once it has come).
  */
-export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean; known: boolean; gone: string } {
+export function useChatLink(conversationId: string | null): { link: ChatLink | null; machine: string; shown: boolean; known: boolean; gone: string; moved: boolean } {
   const fromCache = (id: string | null) => ({ id, link: linkOf(cachedChat(id)), engine: storedEngine(cachedChat(id)), behind: behindOf(cachedChat(id)), known: !id || !!cachedChat(id) })
   const [read, setRead] = useState(() => fromCache(conversationId))
   // On a switch, what is known of the new chat counts from the same render.
@@ -124,5 +127,5 @@ export function useChatLink(conversationId: string | null): { link: ChatLink | n
     }
   }, [conversationId])
   const shown = !!link?.session && !link.gone && (!chosen || chosen === 'pwcode') && !cur.behind
-  return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known, gone: link?.gone ?? '' }
+  return { link, machine: link ? sessionMachine(link) : '', shown, known: cur.known, gone: link?.gone ?? '', moved: !!link?.moved }
 }

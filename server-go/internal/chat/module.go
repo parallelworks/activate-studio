@@ -77,7 +77,13 @@ type Module struct {
 	bridgeAttachFn   bridgeAttachFn
 	bridgeReachFn    func(r *http.Request) (url, why string)
 	bridgeClustersFn bridgeClustersFn
-	access           Access
+	// relays are the tools relays over pw ssh (toolsrelay.go),
+	// toolsStudioID the id their entries name this Studio by, and
+	// toolsRelaySpawnFn stands in for their pw ssh in tests.
+	relays            *toolsRelays
+	toolsStudioID     string
+	toolsRelaySpawnFn toolsRelaySpawn
+	access            Access
 
 	listings *listingCache
 	noCap    *noTokenCap
@@ -309,7 +315,11 @@ func Register(mux route.Mux, a *app.App) {
 	m := New(a)
 	Default = m
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.Handle(pattern, apierr.Handler(a.Log, fn))
+		mux.Handle(pattern, apierr.Handler(a.Log, func(w http.ResponseWriter, r *http.Request) error {
+			// A viewer at the Studio keeps their tools relays (toolsrelay.go).
+			m.toolsRelayTouch(r)
+			return fn(w, r)
+		}))
 	}
 	m.Convs = &conversations.Routes{
 		Store:         m.Conv,

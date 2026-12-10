@@ -1,5 +1,7 @@
 import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
+import { canRestart, type PWCodePlatform } from './pwcode/platform'
+import { clearRefused, ofChat, setRefused } from './pwcode/refused'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
 import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
 import { toast } from '@parallelworks/ui'
@@ -173,6 +175,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
       case 'pwcode':
         // pw code answers: its session, and where PW Code on the web shows it.
         pwcodeSession = String(payload.session ?? '')
+        clearRefused(ofChat(req.conversationId))
         if (req.conversationId) pwcodeAnswers(req.conversationId)
         window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: req.conversationId, ...payload } }))
         break
@@ -212,6 +215,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         finishReason = payload.finishReason ?? 'stop'
         // A reply pw code or an outside harness did not give is the Studio's.
         if (req.conversationId && !pwcodeSession && !harness && !errorMessage) knowEngine(req.conversationId, 'studio')
+        if (!errorMessage) clearRefused(ofChat(req.conversationId))
         if (req.conversationId) window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: req.conversationId } }))
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
@@ -228,6 +232,13 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // the composer; the error says it in a line.
           errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
           window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
+        if (payload.platform) {
+          // Not sent: pw code there is not on this Studio's platform. The
+          // restart is over the composer (PWCodePlatformNotice).
+          const platform = payload.platform as PWCodePlatform
+          setRefused(ofChat(req.conversationId), platform)
+          if (canRestart(platform)) errorMessage = `${errorMessage} Restart pw code below, then try again.`
         }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))

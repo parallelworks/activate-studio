@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PWCodeEngine } from '../src/components/PWCodeEngine'
 import { PWCodePlatformNotice } from '../src/pwcode/platform'
 import { forgetEngines } from '../src/chatEngine'
+import { createStudioAdapter } from '../src/adapter'
+import { clearRefused } from '../src/pwcode/refused'
 
 vi.mock('@parallelworks/ui/ai', async original => ({
   ...(await original<typeof import('@parallelworks/ui/ai')>()),
@@ -31,7 +33,7 @@ function serve(engine: Record<string, unknown>, restarts: Record<string, unknown
   }))
   return sent
 }
-beforeEach(() => { localStorage.clear(); forgetEngines() })
+beforeEach(() => { localStorage.clear(); forgetEngines(); clearRefused() })
 afterEach(() => { vi.unstubAllGlobals() })
 
 const page = () => render(<><PWCodePlatformNotice conversationId="c1" /><PWCodeEngine conversationId="c1" /></>)
@@ -80,5 +82,28 @@ describe('pw code on another ACTIVATE platform', () => {
     page()
     await screen.findByTitle(/What answers this conversation/)
     expect(screen.queryByTestId('pwcode-platform-notice')).toBeNull()
+  })
+
+  it('offers the restart after a message was refused, for the machine the message was for', async () => {
+    const unsaid = 'pw code on cluster-a does not say which ACTIVATE platform it runs on; this Studio uses studio.example.'
+    const refusal = (more: object) => ({ message: unsaid, kind: 'pwcode', platform: { site: 'pw://me/cluster-a', daemon: null, studio: 'studio.example', elsewhere: false, ...more } })
+    const ask = (event: string, data: object) => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`, { status: 200 })))
+      return createStudioAdapter().streamCompletion({ model: 'm', messages: [{ role: 'user', content: 'hi' }], conversationId: 'c1' } as never, { onContent: () => {} } as never)
+    }
+    await expect(ask('error', refusal({ machine: 'm2' }))).rejects.toThrow(`${unsaid} Restart pw code below, then try again.`)
+    // The menu no longer hears of it, and the chat has no session yet.
+    const sent = serve({ ...on, current: '' }, [{ restarted: false, sessions: 1 }, { restarted: true }])
+    page()
+    expect(await screen.findByTestId('pwcode-platform-notice')).toHaveTextContent('pw code may be on another ACTIVATE platform')
+    fireEvent.click(screen.getByRole('button', { name: 'Restart pw code on studio.example' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End 1 live session and restart' }))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-platform-notice')).toBeNull())
+    expect(sent).toEqual([{ sessions: 0, conversation: 'c1', machine: 'm2' }, { sessions: 1, conversation: 'c1', machine: 'm2' }])
+    // One no restart helps says only what is wrong.
+    await expect(ask('error', refusal({ elsewhere: true }))).rejects.toThrow(new RegExp(`${unsaid}$`))
+    // It goes once pw code answers.
+    await ask('done', { finishReason: 'stop' })
+    await waitFor(() => expect(screen.queryByTestId('pwcode-platform-notice')).toBeNull())
   })
 })

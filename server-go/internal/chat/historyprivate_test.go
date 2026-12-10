@@ -229,3 +229,82 @@ func TestASessionInAnothersChatIsAnsweredAsNone(t *testing.T) {
 		}
 	}
 }
+
+// People who log in to a machine as one account share its pw code sessions.
+// The chat of the first to continue one does not take it from the others:
+// each reaches it with their own sign-in. A session a chat started is its
+// own still.
+func TestASessionAnothersChatContinuedIsStillTheViewersOwn(t *testing.T) {
+	local, remote := &fakePW{script: helloTurn}, &fakePW{script: helloTurn}
+	m, _, plat, _ := relayModule(t, local, remote)
+	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	m.Convs.AuthEnabled = func() bool { return true }
+	m.Convs.SharedHistory = func() bool { return false }
+	signedIn := true
+	m.pf.OwnKeys = func(*http.Request, string) (*platform.Cred, *platform.Cred) {
+		if !signedIn {
+			return nil, nil
+		}
+		return &platform.Cred{Key: "k"}, nil
+	}
+	ask := func(machine, id, method, rest, body string) (int, string) {
+		r := auth.WithUser(httptest.NewRequest(method, "/api/code/machines/"+machine+"/sessions/"+id, strings.NewReader(body)), &auth.User{ID: "bob", Username: "bob"})
+		r.Header.Set("Content-Type", "application/json")
+		r.SetPathValue("machine", machine)
+		r.SetPathValue("id", id)
+		r.SetPathValue("rest", rest)
+		w := httptest.NewRecorder()
+		if err := m.codeProxy(w, r); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, w.Body.String()
+	}
+	title := "Ada's chat"
+	chat := m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: pwcode.RelaySite("m2"), Relay: true, Session: "s1", Machine: "m2", MachineName: "other-box", Continued: true, CreatedAt: m.Conv.Now()})
+
+	for _, rest := range []string{"", "transcript"} {
+		if code, out := ask("m2", "s1", "GET", rest, ""); code != http.StatusOK || strings.Contains(out, title) {
+			t.Errorf("GET %q: %d %s", rest, code, out)
+		}
+	}
+	if code, out := ask("m2", "s1", "POST", "messages", `{"text":"go on"}`); code != http.StatusOK || len(remote.messages) != 1 {
+		t.Errorf("a message: %d %s, sent %v", code, out, remote.messages)
+	}
+	for _, r := range plat.relayed {
+		if !strings.HasSuffix(r, " Bearer k") {
+			t.Errorf("not as the viewer: %s", r)
+		}
+	}
+	// Ada's chat is hers as before, and bob has none.
+	if c := m.Conv.Get(chat.ID); c.OwnerName() != "ada" || len(c.Messages) != 0 || len(m.Conv.List()) != 1 {
+		t.Errorf("ada's chat changed: %+v", c)
+	}
+	// A machine that has no such session for bob answers as for any.
+	code, got := ask("m3", "s1", "GET", "", "")
+	if _, want := ask("m3", "s-none", "GET", "", ""); code != http.StatusNotFound || got != want || !strings.Contains(got, noPageSession) {
+		t.Errorf("not on the machine: %d %s, and for none %s", code, got, want)
+	}
+	// Without bob's own sign-in nothing is read.
+	calls := len(plat.relayed)
+	signedIn = false
+	if code, out := ask("m2", "s1", "GET", "", ""); code != http.StatusConflict || len(plat.relayed) != calls {
+		t.Errorf("not signed in: %d %s", code, out)
+	}
+	signedIn = true
+
+	// One the chat started itself: in a folder ada chose, or in place of the
+	// one she continued.
+	for _, l := range []conversations.PWCodeLink{{Picked: true}, {Replaced: true}} {
+		l.Site, l.Relay, l.Session, l.Machine, l.Continued = pwcode.RelaySite("m2"), true, "s1", "m2", true
+		m.Conv.SetPWCode(chat.ID, &l)
+		calls := len(plat.relayed)
+		for _, c := range [][2]string{{"GET", ""}, {"POST", "messages"}, {"POST", "interrupt"}} {
+			if code, out := ask("m2", "s1", c[0], c[1], `{"text":"x"}`); code != http.StatusNotFound || !strings.Contains(out, noPageSession) {
+				t.Errorf("started by the chat (%+v) %s %s: %d %s", l, c[0], c[1], code, out)
+			}
+		}
+		if len(plat.relayed) != calls {
+			t.Errorf("ada's session was reached: %v", plat.relayed[calls:])
+		}
+	}
+}
