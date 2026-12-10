@@ -361,14 +361,28 @@ type exportOptions struct {
 // each library's owner run one, or everyone where the Studio's setting says.
 const ExportRefused = "On a Studio with sign-in, only its administrators and a library's owner export every row; a Studio setting can let everyone."
 
-// libraryOwnedBy says l is the viewer's own library. The viewer's own id is
-// the owner id a library made under sign-in carries; on a Studio of one it
-// is "single", as the libraries there are made.
+// libraryOwnedBy says l is the viewer's own library: their bucket library,
+// which carries its owner, or one they added on a system of theirs, whose
+// index root names its owner. The viewer's own id is the owner id a library
+// made under sign-in carries; on a Studio of one it is "single", as the
+// libraries there are made.
 func (e *Engine) libraryOwnedBy(l libraries.Library, viewer libraries.Viewer) bool {
-	if l.Owner == "" || viewer == nil {
+	if viewer == nil {
 		return false
 	}
-	return e.Reg.Users().OwnerOf(*viewer) == l.Owner
+	owner := e.Reg.Users().OwnerOf(*viewer)
+	if owner == "" {
+		return false
+	}
+	if l.Owner != "" {
+		return owner == l.Owner
+	}
+	root := strings.TrimPrefix(l.IndexRoot, libraries.RemotePrefix)
+	if root == l.IndexRoot {
+		return false
+	}
+	hash, _, ok := strings.Cut(root, ":")
+	return ok && hash == libraries.OwnerHash(owner)
 }
 
 // MayExportFull says the viewer may run a full export of l: they are its
