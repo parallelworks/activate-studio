@@ -487,12 +487,23 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 	}
 	defer a.Close()
 	win := embed.WindowForChars(maxChars)
+	head := !embed.Tiling()
+	if head {
+		// Passages do not tile (the preview is off): each chunk's head
+		// alone, as before, so an artifact embedded then is kept.
+		win = headWindow(maxChars)
+	}
 	work, err := pendingParts(a.db, modelName, win, false)
 	if err != nil {
 		return st, err
 	}
-	prov, _ := json.Marshal(map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
-		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)})
+	provOf := map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
+		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)}
+	if head {
+		delete(provOf, "passage_step")
+		delete(provOf, "cut")
+	}
+	prov, _ := json.Marshal(provOf)
 	const batch = 32
 	for i := 0; i < len(work); i += batch {
 		if ctx.Err() != nil {

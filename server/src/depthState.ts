@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { INDEX_BASE } from './config.js'
-import { INDEX_DEPTHS, MEANING_LEVELS, depthParts, isIndexDepth, type IndexDepth, type IndexSettings, type MeaningSpeed } from './indexSettings.js'
+import { INDEX_DEPTHS, MEANING_LEVELS, depthParts, embedPreviewOn, isIndexDepth, type IndexDepth, type IndexSettings, type MeaningSpeed } from './indexSettings.js'
 import { tesseractAvailable } from './preextract.js'
 
 /**
@@ -35,6 +35,7 @@ export interface DepthChange { text: boolean; meaning: boolean; label: string }
  *  model moved to another endpoint is a change of what the passages were
  *  embedded with. */
 function embedEndpointNow(): { baseUrl: string; models: string[]; maxChars: number } {
+  if (!embedPreviewOn()) return { baseUrl: '', models: [], maxChars: 0 }
   try {
     const v = JSON.parse(fs.readFileSync(path.join(INDEX_BASE, 'embed-endpoint.json'), 'utf8')) as { baseUrl?: unknown; models?: unknown; maxChars?: unknown }
     const baseUrl = typeof v.baseUrl === 'string' ? v.baseUrl.trim() : ''

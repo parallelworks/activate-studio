@@ -5,6 +5,17 @@ import path from 'node:path'
 import { INDEX_BASE } from './config.js'
 import { KbError } from './kb.js'
 
+/** Whether the embedding endpoint preview is on: settings.json's
+ *  embedEndpointPreview, else EMBED_ENDPOINT_PREVIEW=1 (Effective in the Go
+ *  server). Off, there is no endpoint. */
+export function embedPreviewOn(): boolean {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(INDEX_BASE, 'settings.json'), 'utf8')) as { embedEndpointPreview?: unknown }
+    if (typeof v.embedEndpointPreview === 'boolean') return v.embedEndpointPreview
+  } catch { /* no saved settings */ }
+  return process.env.EMBED_ENDPOINT_PREVIEW === '1'
+}
+
 /**
  * How a library's index is built: how many threads, which readers run, and
  * how deep it goes. Kept per library in INDEX_BASE/indexing.json and
@@ -276,6 +287,7 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
         // The search embeds its queries with the deployment's endpoint
         // models (STUDIO_EMBED_MODELS); a model not among them would be
         // embedded at index time and never matched, so it is refused.
+        if (!embedPreviewOn()) throw new KbError(400, 'embedModel: the embedding endpoint is a feature preview that is off')
         const models = String(process.env.STUDIO_EMBED_MODELS ?? '').split(',').map((m) => m.trim()).filter(Boolean)
         if (!models.includes(name)) throw new KbError(400, `embedModel: "${name}" is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)`)
         next.embedModel = name
