@@ -431,7 +431,6 @@ exit 1
 // gufi_query writes a file a thread, the host joins them into one, and that
 // one file comes back whole.
 func TestExportDownloadOfRawSQLFromARemoteLibrary(t *testing.T) {
-	e, _ := exportRemoteEngine(t, 2)
 	fake := t.TempDir()
 	fakeQuery := `#!/bin/sh
 out=
@@ -447,23 +446,7 @@ exit 0
 	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h := sha256.Sum256([]byte("single"))
-	defs := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16], "libraries.json")
-	b, err := os.ReadFile(defs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var list []map[string]any
-	if err := json.Unmarshal(b, &list); err != nil || len(list) != 1 {
-		t.Fatalf("the library: %v %v", err, list)
-	}
-	list[0]["gufiBin"] = fake
-	if b, err = json.Marshal(list); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(defs, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	e := remoteOnlyEngine(t, fake)
 	res, err := e.ExportDownload(context.Background(), []byte(`{"sql":"SELECT name, size FROM vrpentries","library":"u-remote","name":"raw-dl.tsv","format":"tsv","destination":"download"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
 	if err != nil {
 		t.Fatal(err)
@@ -479,6 +462,53 @@ exit 0
 	if string(got) != "a\t1\nb\t2\n" {
 		t.Fatalf("the rows: %q", got)
 	}
+}
+
+// remoteOnlyEngine is one library on another computer, its gufi_query the
+// gufiBin given, run through a pool that stands in for the host with a shell
+// here: no GUFI is needed on this computer.
+func remoteOnlyEngine(t *testing.T, gufiBin string) *Engine {
+	t.Helper()
+	dir := t.TempDir()
+	bin, kb, ix := filepath.Join(dir, "bin"), filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
+	for _, d := range []string{bin, kb, filepath.Join(ix, "gufi")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getenv := func(k string) string {
+		switch k {
+		case "STUDIO_REMOTE_THREADS":
+			return "2"
+		case "PW_API_KEY":
+			return "deployment-key"
+		}
+		return ""
+	}
+	idx := filepath.Join(ix, "gufi", "kb")
+	local := gufi.NewRunner(gufi.NewLocal(bin), nil, gufi.RunnerOptions{Threads: 1})
+	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: idx, GufiBin: bin, Getenv: getenv, Runner: local})
+	h := sha256.Sum256([]byte("single"))
+	ud := filepath.Join(ix, "users", hex.EncodeToString(h[:])[:16])
+	if err := os.MkdirAll(ud, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ud, "owner"), []byte("single"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	def := map[string]any{"id": "u-remote", "label": "Remote", "site": "me@host", "resource": "pw://jdoe/cluster",
+		"sourceDir": "~/kb", "sourceRoot": nil, "indexRoot": filepath.Join(dir, "remote-index"), "gufiBin": gufiBin, "state": "ready",
+		"run": nil, "error": nil, "builtAt": nil, "directories": 1, "files": 2, "scheduler": nil}
+	b, _ := json.Marshal([]any{def})
+	if err := os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pool := remote.New(remote.Options{Getenv: getenv, IndexBase: ix, Spawn: func(site, key, command string) *exec.Cmd {
+		return exec.Command("bash", "-c", command)
+	}})
+	t.Cleanup(pool.Close)
+	return &Engine{Reg: reg, GufiBin: bin, GufiIndex: idx, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local,
+		Pool: pool, Remote: &remote.Runners{Pool: pool}, Keys: libraries.DeploymentKeys{Getenv: getenv}}
 }
 
 // A query answers gufi.MaxRows rows; its export writes every row, as text
