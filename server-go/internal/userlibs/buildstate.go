@@ -249,16 +249,18 @@ var movePhase = map[string]string{
 	"copyindex": "Copying the index", "copyfolder": "Copying the folder", "check": "Checking the copy",
 }
 
-// phaseText is what a phase as a run wrote it reads as: "copyindex 40" is
-// "Copying the index, 40%".
-func phaseText(phase string) (string, bool) {
+// phaseText is what a phase as a run wrote it reads as, and how far it is
+// where the run says, -1 where it does not: "copyindex 40" is "Copying the
+// index", 40.
+func phaseText(phase string) (string, int, bool) {
 	name, pct, at := strings.Cut(phase, " ")
 	if text, ok := movePhase[name]; ok {
-		if at {
-			text += ", " + pct + "%"
+		n, err := strconv.Atoi(pct)
+		if !at || err != nil || n < 0 || n > 100 {
+			n = -1
 		}
-		return text, true
+		return text, n, true
 	}
 	text, ok := phaseLabel[phase]
-	return text, ok
+	return text, -1, ok
 }

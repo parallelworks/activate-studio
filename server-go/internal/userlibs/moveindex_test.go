@@ -271,6 +271,8 @@ func TestAFolderBeingMovedIsNotWritten(t *testing.T) {
 	})
 	lib := kb.Library{ID: id, Label: "work", IndexRoot: libraries.RemoteRootOf(single, id), Mine: true, Site: "cluster-a"}
 	req, _ := http.NewRequest(http.MethodPost, "/api/kb/upload", nil)
+	l := h.m.public(single, find(h.m.load(single), id), 0)
+	eq(t, []any{get(l, "moving"), get(l, "movingTo")}, []any{true, "/elsewhere/work"}, "where it goes")
 	if list, err := h.m.SpaceFiles().List(req, lib, ""); err != nil || len(list) == 0 {
 		t.Errorf("listed: %v %v", list, err)
 	}
@@ -284,4 +286,19 @@ func TestAFolderBeingMovedIsNotWritten(t *testing.T) {
 		}
 	}
 	eq(t, h.post("/api/user-libraries/"+id+"/move", map[string]any{}).Status, 409, "moved already")
+}
+
+// What move_run.sh writes as its phase, read.
+func TestAMovesProgress(t *testing.T) {
+	for phase, want := range map[string][]any{
+		"copyindex 0":   {"Copying the index", 0, true},
+		"copyfolder 99": {"Copying the folder", 99, true},
+		"copyindex x":   {"Copying the index", -1, true},
+		"check":         {"Checking the copy", -1, true},
+		"index":         {"Indexing folders", -1, true},
+		"":              {"", -1, false},
+	} {
+		text, percent, ok := phaseText(phase)
+		eq(t, []any{text, percent, ok}, want, phase)
+	}
 }

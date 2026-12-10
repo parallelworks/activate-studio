@@ -98,11 +98,13 @@ function DepthRebuild({ l, host, from, busy, onRebuild, onClose }: {
   )
 }
 
-/** A build's progress under its row: the phase, and folders so far. */
-function BuildLine({ progress }: { progress: BuildProgress | null | undefined }) {
+/** A build's progress under its row: the phase, how far through it where that
+ *  is `known` (done of total), and folders so far. */
+function BuildLine({ progress, known = false }: { progress: BuildProgress | null | undefined; known?: boolean }) {
+  const share = known && !!progress?.total
   return (
     <div className="lib-build">
-      <ProgressBar label={progress?.phase ?? 'Starting'} value={null} detail={progress?.current ?? undefined} />
+      <ProgressBar label={progress?.phase ?? 'Starting'} value={share ? progress.done : null} max={share ? progress.total : 1} detail={progress?.current ?? undefined} />
     </div>
   )
 }
@@ -705,7 +707,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
     const lost = gone[l.id]
     const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : 'Index gone' } : null
-    const cloudNote = lost ? lost.line : (homeFolder || homeIndex) && cloud
+    const cloudNote = lost ? lost.line : l.moving ? null : (homeFolder || homeIndex) && cloud
       ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
       : null
     const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
@@ -731,13 +733,20 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           )}
         </span>
       )
+      const going = l.moving && l.indexFolder && (
+        <span>
+          {l.movingTo
+            ? <>Moving its files to <code>{l.movingTo}</code> and its index to <code>{l.indexFolder}</code>. It is searched where it is until the copies are checked, and its files cannot be changed until then.</>
+            : <>Moving its index to <code>{l.indexFolder}</code>. It is searched where it is until the copy is checked.</>}
+        </span>
+      )
       const left = l.oldFolder && !isBuilding(l.state) && (
         <span>
           Its files were copied here. The folder they were in, <code>{l.oldFolder}</code>, still holds them, and can be deleted.{' '}
           <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act(l.id, async () => { await api.forgetOldFolder(l.id); await loadUser() })}>Dismiss</Button>
         </span>
       )
-      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? []), cloudNote, move, left].filter(Boolean)
+      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? []), cloudNote, move, going, left].filter(Boolean)
       const choice = asked?.id === l.id && (
         <DepthRebuild l={l} host={host} from={asked.from} busy={busy === l.id} onClose={() => setAsked(null)}
           onRebuild={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)} />
@@ -769,7 +778,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         ),
         more: remove,
         detail: isBuilding(l.state) || choice
-          ? <>{isBuilding(l.state) && <BuildLine progress={l.progress} />}{choice && <div className="lib-build">{choice}</div>}</>
+          ? <>{isBuilding(l.state) && <BuildLine progress={l.progress} known={!!l.moving} />}{choice && <div className="lib-build">{choice}</div>}</>
           : undefined,
       })
       continue
