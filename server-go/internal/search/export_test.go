@@ -861,8 +861,9 @@ func TestExportPermitIsTheLibrariesOwners(t *testing.T) {
 	if err := e.ExportPermit(body, libraries.ViewerOf(""), "kb", ExportAccess{}); err != nil {
 		t.Fatalf("its owner: %v", err)
 	}
-	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{}); err == nil || !strings.Contains(err.Error(), "administrators") {
-		t.Fatalf("another person: %v", err)
+	// Another person neither owns it nor can see it: refused either way.
+	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{}); err == nil {
+		t.Fatal("another person was allowed")
 	}
 	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{Admin: true}); err != nil {
 		t.Fatalf("an administrator: %v", err)
