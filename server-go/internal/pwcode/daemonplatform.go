@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os/exec"
 	"regexp"
@@ -47,6 +46,8 @@ type PlatformError struct {
 	// Elsewhere: pw on Site is not signed in to the Studio's platform, so
 	// the Studio cannot start pw code there on it.
 	Elsewhere bool
+	// unread: the daemon's process could not be read just now.
+	unread bool
 }
 
 func (e *PlatformError) Error() string {
@@ -107,9 +108,16 @@ func openRoute(path string) bool { return path == "/v1/status" || path == "/v1/s
 
 // daemonAt is where a daemon is: "" for this host's, else a machine
 // reached with a viewer's key.
-type daemonAt struct{ resource, key string }
+type daemonAt struct {
+	resource, key string
+	// own is the Studio's own on this host (owndaemon.go).
+	own bool
+}
 
 func (a daemonAt) id() string {
+	if a.own {
+		return "own"
+	}
 	if a.resource == "" {
 		return "local"
 	}
@@ -127,6 +135,8 @@ type platformSeen struct {
 	pid   int
 	host  string
 	until time.Time
+	// unread is whether the pid's process could not be read.
+	unread bool
 	// wrong is the daemon's last refusal, for a list that asks nothing.
 	wrong   *PlatformError
 	wrongAt time.Time
@@ -166,6 +176,7 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	seen := s.platforms.at(at.id())
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
+	seen.unread = false
 	host := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "platformHost")))
 	if host == "" {
 		host = s.daemonHost(ctx, at, st, seen)
@@ -177,7 +188,7 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	seen.wrong, seen.wrongAt = &PlatformError{Site: at.resource, Daemon: host, Studio: studio}, time.Now()
+	seen.wrong, seen.wrongAt = &PlatformError{Site: at.resource, Daemon: host, Studio: studio, unread: seen.unread}, time.Now()
 	return seen.wrong
 }
 
@@ -186,9 +197,9 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 func (s *Service) CheckPlatform(ctx context.Context, c Client, st *jsonv.Object) error {
 	switch c := c.(type) {
 	case *localClient:
-		return s.allowed(ctx, daemonAt{}, st)
+		return s.allowed(ctx, daemonAt{own: c.at == studios}, st)
 	case *remoteClient:
-		return s.allowed(ctx, daemonAt{c.resource, c.key}, st)
+		return s.allowed(ctx, daemonAt{resource: c.resource, key: c.key}, st)
 	}
 	return nil
 }
@@ -214,7 +225,7 @@ func (s *Service) CheckMachine(ctx context.Context, resource, key string) error 
 func (s *Service) LastRefused(c Client) *PlatformError {
 	at := daemonAt{}
 	if r, ok := c.(*remoteClient); ok {
-		at = daemonAt{r.resource, r.key}
+		at = daemonAt{resource: r.resource, key: r.key}
 	}
 	seen := s.platforms.at(at.id())
 	seen.mu.Lock()
@@ -229,7 +240,7 @@ func (s *Service) LastRefused(c Client) *PlatformError {
 func (s *Service) ForgetRefused(c Client) {
 	at := daemonAt{}
 	if r, ok := c.(*remoteClient); ok {
-		at = daemonAt{r.resource, r.key}
+		at = daemonAt{resource: r.resource, key: r.key}
 	}
 	seen := s.platforms.at(at.id())
 	seen.mu.Lock()
@@ -250,7 +261,7 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 	}
 	out, err := s.readProcess(ctx, at, pid)
 	if err != nil {
-		seen.pid = 0
+		seen.pid, seen.unread = 0, true
 		return ""
 	}
 	f := parseProcess(out)
@@ -622,27 +633,6 @@ func statusOn(w io.Writer, rd *bufio.Reader) (*jsonv.Object, error) {
 	return jsonv.NewObject(), nil
 }
 
-// dialChecked is dial for a request that carries the person's work.
-func (s *Service) dialChecked(ctx context.Context) (net.Conn, error) {
-	conn, err := s.dial(ctx)
-	if err != nil || !s.checksPlatform() {
-		return conn, err
-	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	st, err := statusOn(conn, bufio.NewReader(conn))
-	if err == nil {
-		conn.SetDeadline(time.Time{})
-		err = s.allowed(ctx, daemonAt{}, st)
-	}
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
-}
-
 // ---- restarting it ----
 
 // SessionsError is a daemon not stopped, since it has live sessions and
@@ -679,6 +669,14 @@ func (s *Service) Restart(ctx context.Context, c Client, agreed int) (*jsonv.Obj
 		c = s.RemoteIfRunning(rc.resource, rc.key)
 	} else if !s.IsLocal(c) {
 		return nil, apierr.New(http.StatusConflict, "pw code there is not restarted from the Studio.")
+	} else {
+		// The account's is stopped only where the Studio can have none of
+		// its own.
+		s.retryOwn()
+		if st, err := s.EnsureDaemon(ctx); err == nil {
+			return st, nil
+		}
+		c = s.account
 	}
 	if st := s.Status(ctx, c); st != nil {
 		// One that needs no restart, as after a second press, is left.
