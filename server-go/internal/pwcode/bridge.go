@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -42,12 +44,28 @@ type bridges struct {
 	spawn func(resource, key string) *exec.Cmd
 	// spawnRead is spawn without starting the daemon where none runs.
 	spawnRead func(resource, key string) *exec.Cmd
+	// command makes a pw ssh that runs a command on resource.
+	command func(resource, key, remote string) *exec.Cmd
+	// targets is the flags that start a daemon on the Studio's platform,
+	// by viewer and machine (target).
+	targets map[string]startTarget
+}
+
+type startTarget struct {
+	flags string
+	// other is the platform pw is signed in to there, where it is not
+	// signed in to the Studio's.
+	other string
+	at    time.Time
 }
 
 type bridge struct {
 	id       string
 	resource string
-	spawn    func() *exec.Cmd
+	spawn    func(ctx context.Context) (*exec.Cmd, error)
+	// allowed refuses a daemon that is not on the Studio's platform; nil
+	// asks nothing.
+	allowed func(ctx context.Context, st *jsonv.Object) error
 
 	// reqMu makes requests take turns on the one connection (maxSockets 1).
 	reqMu sync.Mutex
@@ -62,9 +80,88 @@ type bridge struct {
 
 func newBridges(s *Service) *bridges {
 	b := &bridges{s: s, m: map[string]*bridge{}}
-	b.spawn = b.proxy("pw code daemon proxy --ensure")
 	b.spawnRead = b.proxy("pw code daemon proxy")
+	b.command = func(resource, key, remote string) *exec.Cmd { return b.proxy(remote)(resource, key) }
+	b.targets = map[string]startTarget{}
 	return b
+}
+
+// command is the one that bridges to r's daemon. One started for it is
+// started on the Studio's platform, whatever platform pw's current context
+// there is on.
+func (r *remoteClient) command(ctx context.Context) (*exec.Cmd, error) {
+	bs := r.s.bridges
+	bs.mu.Lock()
+	spawn, read := bs.spawn, bs.spawnRead
+	bs.mu.Unlock()
+	if r.read {
+		return read(r.resource, r.key), nil
+	}
+	if spawn != nil {
+		return spawn(r.resource, r.key), nil
+	}
+	t, err := r.s.target(ctx, daemonAt{r.resource, r.key})
+	if err != nil {
+		return nil, err
+	}
+	if t.other != "" {
+		// Nothing is started there; one running is used if it is on the
+		// Studio's platform all the same.
+		return read(r.resource, r.key), nil
+	}
+	return bs.proxy("pw code daemon proxy --ensure"+t.flags)(r.resource, r.key), nil
+}
+
+// target is the flags that start a daemon at on the Studio's platform: the
+// context of pw's there that is on it, and its host. They are read from pw
+// there once an hour.
+func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) {
+	host := s.p.StudioHost()
+	id := at.id() + "|" + host
+	bs := s.bridges
+	bs.mu.Lock()
+	t, ok := bs.targets[id]
+	bs.mu.Unlock()
+	if ok && (t.other == "" && time.Since(t.at) < time.Hour || time.Since(t.at) < time.Minute) {
+		return t, nil
+	}
+	out, err := s.run(ctx, at, "pw context ls -o json 2>/dev/null || echo '[]'")
+	if err != nil {
+		return t, &DaemonError{Message: err.Error(), Unreached: true, Site: at.resource}
+	}
+	var names map[string]string
+	current := ""
+	if i := strings.Index(out, "[{"); i >= 0 {
+		if v, err := jsonv.DecodeString(strings.TrimSpace(out[i:])); err == nil {
+			names, current = listedContexts(v)
+		}
+	}
+	t = startTarget{at: time.Now()}
+	if host != "" && platform.NormalizeHost(host) != "" {
+		name := ""
+		if names[current] == host {
+			name = current
+		} else {
+			for n, h := range names {
+				if h == host && (name == "" || n < name) {
+					name = n
+				}
+			}
+		}
+		switch {
+		case name != "":
+			t.flags = " --context " + remote.ShellWord(name) + " --platform-host " + host
+		case len(names) == 0:
+			// Not signed in there yet.
+			t.flags = " --platform-host " + host
+		default:
+			t.other = names[current]
+		}
+	}
+	bs.mu.Lock()
+	bs.targets[id] = t
+	bs.mu.Unlock()
+	return t, nil
 }
 
 // proxy is the command that bridges to a resource's daemon with remote.
@@ -126,12 +223,10 @@ func (r *remoteClient) bridge() *bridge {
 	if b := bs.m[r.id]; b != nil {
 		return b
 	}
-	spawn := bs.spawn
-	if r.read {
-		spawn = bs.spawnRead
+	b := &bridge{id: r.id, resource: r.resource, last: time.Now(), spawn: r.command}
+	if at := (daemonAt{r.resource, r.key}); r.s.checksPlatform() {
+		b.allowed = func(ctx context.Context, st *jsonv.Object) error { return r.s.allowed(ctx, at, st) }
 	}
-	resource, key := r.resource, r.key
-	b := &bridge{id: r.id, resource: r.resource, last: time.Now(), spawn: func() *exec.Cmd { return spawn(resource, key) }}
 	bs.m[r.id] = b
 	return b
 }
@@ -154,8 +249,8 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 		b = r.bridge()
 		v, err = Request(ctx, b, method, route, body, timeout)
 	}
-	if err == nil {
-		return v, nil
+	if err == nil || OnAnotherPlatform(err) != nil {
+		return v, err
 	}
 	// An answer from the daemon (a 4xx) leaves the connection good.
 	// Anything else may have left the pipe mid-response, so the next
@@ -176,7 +271,7 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 	}
 	b.mu.Lock()
 	said := ""
-	notRunning := r.read && strings.Contains(b.stderr, "dial daemon socket")
+	notRunning := strings.Contains(b.stderr, "dial daemon socket")
 	for _, l := range strings.Split(trimJS(b.stderr), "\n") {
 		if l != "" {
 			said = l
@@ -186,7 +281,17 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 	if said == "" {
 		said = err.Error()
 	}
-	if notRunning {
+	if notRunning && !r.read {
+		bs := r.s.bridges
+		host := r.s.p.StudioHost()
+		bs.mu.Lock()
+		t := bs.targets[daemonAt{r.resource, r.key}.id()+"|"+host]
+		bs.mu.Unlock()
+		if t.other != "" {
+			return nil, &PlatformError{Site: r.resource, Daemon: t.other, Studio: host, Elsewhere: true}
+		}
+	}
+	if notRunning && r.read {
 		return nil, &DaemonError{Message: "pw code is not running on " + r.resource + ", and reading does not start it."}
 	}
 	return nil, &DaemonError{Message: r.resource + ": " + said, Unreached: true, Site: r.resource}
@@ -207,7 +312,7 @@ func (r *remoteClient) GetBytes(ctx context.Context, route string, max int64) (*
 		v, err = RequestBytes(ctx, b, route, max)
 	}
 	var de *DaemonError
-	if err != nil && !(errors.As(err, &de) && de.Status != 0) {
+	if err != nil && OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && de.Status != 0) {
 		r.s.bridges.drop(b)
 		b.destroy()
 	}
@@ -275,7 +380,11 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 	}
 	kept := c != nil
 	if c == nil {
-		conn, err := b.open(b.spawn())
+		var conn *pipeConn
+		cmd, err := b.spawn(req.Context())
+		if err == nil {
+			conn, err = b.open(cmd)
+		}
 		if err != nil {
 			b.reqMu.Unlock()
 			return nil, err
@@ -292,6 +401,22 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 	done := make(chan result, 1)
 	reads := req.Method == http.MethodGet || req.Method == http.MethodHead
 	go func() {
+		// Before the daemon at the other end is sent anything, it is asked
+		// which it is.
+		if b.allowed != nil && !openRoute(req.URL.Path) && time.Since(c.checked) > connKeep {
+			st, err := statusOn(c, rd)
+			if err != nil && kept {
+				err = &errStale{err}
+			}
+			if err == nil {
+				err = b.allowed(req.Context(), st)
+			}
+			if err != nil {
+				done <- result{nil, err}
+				return
+			}
+			c.checked = time.Now()
+		}
 		if err := req.Write(c); err != nil {
 			if kept {
 				err = &errStale{err}
@@ -396,12 +521,15 @@ func (t stderrTail) Write(p []byte) (int, error) {
 // pipeConn is the bridge process's stdio as a net.Conn: writes go to its
 // stdin, reads come from its stdout. A pipe has no deadlines.
 type pipeConn struct {
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    io.ReadCloser
-	b      *bridge
-	once   sync.Once
-	exited chan struct{}
+	// checked is when the daemon at its end last passed bridge.allowed; one
+	// request at a time uses the connection.
+	checked time.Time
+	cmd     *exec.Cmd
+	in      io.WriteCloser
+	out     io.ReadCloser
+	b       *bridge
+	once    sync.Once
+	exited  chan struct{}
 }
 
 // gone is whether the bridge process has exited.
@@ -456,6 +584,20 @@ func (s *Service) Sweep(now time.Time) int {
 		b.destroy()
 	}
 	return len(idle)
+}
+
+// dropBridges closes the viewer's bridges to resource.
+func (s *Service) dropBridges(resource, key string) {
+	id := daemonAt{resource, key}.id()
+	for _, k := range []string{id, id + "|read"} {
+		s.bridges.mu.Lock()
+		b := s.bridges.m[k]
+		delete(s.bridges.m, k)
+		s.bridges.mu.Unlock()
+		if b != nil {
+			b.destroy()
+		}
+	}
 }
 
 // CloseBridges is closeBridges: every bridge closed; it returns how many

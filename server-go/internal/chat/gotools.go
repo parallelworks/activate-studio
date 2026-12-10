@@ -49,13 +49,16 @@ type Platform interface {
 	PlatformGateway() bool
 	CredentialContextName() string
 	CLI() string
+	EnvironAsDeployment(set map[string]string) []string
 }
 
 // pwCLI runs the pw CLI and returns its standard output.
 func (m *Module) pwCLI(ctx context.Context, args []string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, m.Plat.CLI(), args...).Output()
+	cmd := exec.CommandContext(ctx, m.Plat.CLI(), args...)
+	cmd.Env = m.Plat.EnvironAsDeployment(nil)
+	out, err := cmd.Output()
 	return string(out), err
 }
 

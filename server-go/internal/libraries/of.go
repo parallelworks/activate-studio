@@ -20,7 +20,7 @@ var (
 func SharedRemote(a *app.App) (*remote.Pool, *remote.Runners) {
 	return remote.Shared(a, func() remote.Options {
 		p := platform.Of(a)
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
 	})
 }
 

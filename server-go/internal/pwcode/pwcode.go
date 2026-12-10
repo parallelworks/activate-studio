@@ -80,6 +80,13 @@ type Service struct {
 	deviceOnce sync.Once
 	device     *devices
 	signIn     *signIns
+
+	// platforms is which platform each daemon was found on
+	// (daemonplatform.go); processOf stands in for reading a daemon's
+	// process and checkPlatform has the check made, in tests.
+	platforms     platformChecks
+	processOf     func(at daemonAt, pid int) (string, error)
+	checkPlatform bool
 }
 
 type startFlight struct {
@@ -107,7 +114,7 @@ type localClient struct{ s *Service }
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	client := &http.Client{Transport: l.s.transport()}
+	client := &http.Client{Transport: l.s.transport(openRoute(route))}
 	defer client.CloseIdleConnections()
 	return Request(ctx, client, method, route, body, timeout)
 }
@@ -338,12 +345,12 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
-	client := &http.Client{Transport: l.s.transport()}
+	client := &http.Client{Transport: l.s.transport(false)}
 	return RequestStream(ctx, client, route)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
-	client := &http.Client{Transport: l.s.transport()}
+	client := &http.Client{Transport: l.s.transport(false)}
 	defer client.CloseIdleConnections()
 	return RequestBytes(ctx, client, route, max)
 }
@@ -357,6 +364,9 @@ func transportError(ctx context.Context, err error) error {
 	var de *DaemonError
 	if errors.As(err, &de) {
 		return de
+	}
+	if pe := OnAnotherPlatform(err); pe != nil {
+		return pe
 	}
 	var st *errStale
 	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
@@ -438,9 +448,11 @@ func UnusableReason(st *jsonv.Object) string {
 	return ""
 }
 
-// EnsureDaemon is ensureDaemon: the local daemon's status, starting it
-// (`pw code daemon start [--context ctx]`, then up to 40 polls 250 ms
-// apart) when none answers. Concurrent callers share one start.
+// EnsureDaemon is ensureDaemon: the local daemon's status, starting it on
+// the Studio's platform (`pw code daemon start --context ctx
+// --platform-host host`, then up to 40 polls 250 ms apart) when none
+// answers. One on another platform is refused (PlatformError). Concurrent
+// callers share one start.
 func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 	s.startMu.Lock()
 	f := s.starting
@@ -472,11 +484,9 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 		return nil, &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
 	}
 	if st == nil {
-		args := []string{"code", "daemon", "start"}
-		if c := s.p.PWContext(); c != "" {
-			args = append(args, "--context", c)
-		}
-		if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30 * time.Second}); err != nil {
+		args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
+		// pw waits out a daemon that is still stopping before it starts one.
+		if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit}); err != nil {
 			return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
 		}
 		for i := 0; i < 40 && st == nil; i++ {
@@ -486,6 +496,9 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
+	}
+	if err := s.allowed(ctx, daemonAt{}, st); err != nil {
+		return nil, err
 	}
 	return st, nil
 }
