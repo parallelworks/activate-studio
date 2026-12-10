@@ -34,15 +34,18 @@ const (
 // in, each a read only copy of the files around it, so an index that
 // entered them would hold every file once for each snapshot: .snapshot
 // (NetApp over NFS, and PowerScale), ~snapshot (NetApp over SMB), .zfs
-// (ZFS), .snapshots (Btrfs with snapper) and #snapshot (Synology).
+// (ZFS), .snapshots (Btrfs with snapper) and #snapshot (Synology). Last is
+// the Studio's own folder, where an index of a folder around it may be
+// (userlibs/indexplace.go).
 var Default = []string{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github",
-	".snapshot", "~snapshot", ".zfs", ".snapshots", "#snapshot"}
+	".snapshot", "~snapshot", ".zfs", ".snapshots", "#snapshot", ".activate-studio"}
 
 // Earlier are the lists earlier Studios wrote as Default. A skip file that
 // lists one of them, in its order, is one no one has changed, and is
 // written again with Default.
 var Earlier = [][]string{
 	{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints", ".claude", ".github"},
+	Default[: len(Default)-1 : len(Default)-1], // before the Studio's own folder
 }
 
 // Parse is the names b lists, read as gufi_dir2index reads its skip file:

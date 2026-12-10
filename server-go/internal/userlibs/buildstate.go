@@ -243,3 +243,22 @@ var phaseLabel = map[string]string{
 	"prepare": "Preparing", "index": "Indexing folders", "extract": "Extracting text",
 	"embed": "Computing search by meaning", "extdb": "Writing GUFI's format", "count": "Counting", "done": "Done",
 }
+
+// movePhase is phaseLabel for move_run.sh's.
+var movePhase = map[string]string{
+	"copyindex": "Copying the index", "copyfolder": "Copying the folder", "check": "Checking the copy",
+}
+
+// phaseText is what a phase as a run wrote it reads as: "copyindex 40" is
+// "Copying the index, 40%".
+func phaseText(phase string) (string, bool) {
+	name, pct, at := strings.Cut(phase, " ")
+	if text, ok := movePhase[name]; ok {
+		if at {
+			text += ", " + pct + "%"
+		}
+		return text, true
+	}
+	text, ok := phaseLabel[phase]
+	return text, ok
+}

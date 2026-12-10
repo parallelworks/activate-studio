@@ -20,7 +20,7 @@ type Where struct {
 }
 
 // AtRisk is whether a folder there, as written (~/x, $HOME/x or absolute),
-// is deleted with the cluster: under home on a cloud cluster whose home is
+// can be lost: under home on a cloud cluster whose home is
 // not itself on shared storage.
 func (w *Where) AtRisk(p string) bool {
 	if w == nil || !w.Cloud || w.HomeShared || p == "" {
@@ -42,9 +42,17 @@ func (w *Where) Lasting(name string) string {
 	return strings.TrimRight(w.Storage, "/") + "/" + name
 }
 
-// Fate is what happens to home on a cloud cluster, in one sentence.
+// lost is when what is on a cloud cluster's own disks can be lost.
+const lost = "and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."
+
+// Fate is what can happen to home on a cloud cluster, in one sentence.
 func Fate(cluster string) string {
-	return cluster + " is a cloud cluster: home there is deleted when the cluster is destroyed."
+	return cluster + " is a cloud cluster: home there is on its own disks " + lost
+}
+
+// StoreFate is Fate for pw code's sessions, which it keeps under home.
+func StoreFate(cluster string) string {
+	return cluster + " is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks " + lost
 }
 
 // StorageName is how a note names the storage: "NFS at /shared".
@@ -86,7 +94,7 @@ func StoreGone(n int, machine string, w *Where) string {
 		s = "A pw code session this Studio opened is no longer on " + machine + "."
 	}
 	if w != nil && w.Cloud && !w.HomeShared {
-		s += " " + machine + " is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+		s += " " + StoreFate(machine)
 	}
 	return s
 }

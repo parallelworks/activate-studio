@@ -1,8 +1,9 @@
 // Package cloudhome says when a folder under home is at risk: on a cloud
 // cluster the platform provisions (aws-slurm, google-slurm, azure-slurm and
-// so on), home is on the controller's disks, which stopping the cluster
-// keeps and destroying it deletes. A system the platform only connects to
-// ("existing") keeps its home as its owners keep it.
+// so on), home is on the cluster's own disks, which can be lost when its
+// nodes are replaced, as for maintenance, and when it is destroyed. A
+// system the platform only connects to ("existing") keeps its home as its
+// owners keep it.
 //
 // It also reads the mounts of a host for storage that outlives the
 // cluster: NFS, Lustre and other shared file systems, and buckets mounted
