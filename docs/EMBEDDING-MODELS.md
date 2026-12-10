@@ -4,8 +4,7 @@ Search by meaning embeds passages at index time and the query at search
 time. By default both use the Studio's offline model, all-MiniLM-L6-v2
 (384 dimensions, int8 ONNX, mean pooling); it needs no network and stays
 the default. This page covers choosing another model per library from an
-OpenAI-compatible embeddings endpoint, and the evaluation harness that
-measures a model before a library adopts it.
+OpenAI-compatible embeddings endpoint.
 
 ## Per-library model choice
 
@@ -148,74 +147,6 @@ own:
   others and for unrecognized names. On this 15-document set 10 is the
   largest K measured, a floor rather than a measured plateau; the harness
   reports the model's real value (`recommendedK`) as a set grows.
-
-## Evaluation
-
-`server-go/cmd/emb-eval` measures a model on a retrieval set: real
-documents, natural questions, and the documents that answer each. For
-each model it embeds the documents' passages and the queries, ranks
-documents by their best passage, and reports recall@K, MRR, nDCG, cost
-(tokens, characters, time, dollars when a price is given) and a K default:
-the smallest K whose recall reaches 95% of the model's recall at the
-largest K, never below 3.
-
-The set in `server-go/testdata/embed-eval` is built from the project's own
-documentation (trimmed to the first ~12,000 characters, the passages an
-index embeds) with 20 questions and their answers. It has 15 documents, so
-report K values below 15; recall at or above the document count is 100%
-by enumeration and tells nothing.
-
-```
-cd server-go
-go run ./cmd/emb-eval \
-  -corpus testdata/embed-eval -docs testdata/embed-eval/docs \
-  -model 'name=minilm;kind=onnx;dir=/path/to/minilm-l6' \
-  -model 'name=bge-small;kind=openai;base=http://127.0.0.1:8000/v1;model=BAAI/bge-small-en-v1.5;price=0.02' \
-  -md results.md -out results.json
-```
-
-A model spec is semicolon-separated `key=value`:
-
-- `kind=onnx` `dir=/folder/with/model.onnx`
-- `kind=openai` `base=URL` `model=NAME` [`keyenv=VAR`] [`price=USD-per-million-tokens`] [`dims=N`] [`batch=N`]
-
-`-chunk` and `-overlap` set the passage and its overlap; `-step` sets how
-far passages advance, and `-cap` how many characters from each passage's
-start the model reads. The defaults (1,000, 120, so a 880 step, and the
-whole passage) are the harness's earlier behaviour; measure the index's
-own window with `-step 680 -cap 800`, and its per-depth passage limits with
-`-maxchunks 4` (documents), `12` (full) and `1000` (whole).
-
-The harness knows nothing of a particular backend beyond `Vectorizer`;
-adding another is a small adapter.
-
-### Measured
-
-`bench/run.sh` starts an OpenAI-compatible endpoint over fastembed and
-runs the harness over this set with five models; its output is
-`bench/results.md` and `bench/results.json`:
-
-| model | dims | recall@1 | recall@3 | recall@5 | recall@10 | MRR | nDCG | K default |
-|---|---|---|---|---|---|---|---|---|
-| all-MiniLM-L6-v2 | 384 | 62.5% | 87.5% | 87.5% | 97.5% | 0.847 | 0.850 | 10 |
-| bge-small-en-v1.5 | 384 | 65.0% | 85.0% | 97.5% | 100% | 0.860 | 0.875 | 5 |
-| bge-base-en-v1.5 | 768 | 67.5% | 87.5% | 90.0% | 97.5% | 0.881 | 0.876 | 10 |
-| gte-base | 768 | 67.5% | 77.5% | 92.5% | 100% | 0.868 | 0.870 | 10 |
-| nomic-embed-text-v1.5 | 768 | 65.0% | 87.5% | 90.0% | 97.5% | 0.842 | 0.850 | 10 |
-
-How to read them:
-
-- The larger models buy a few points of recall@1 over MiniLM at 3x to 16x
-  the CPU time (8.5 s to over 2 minutes for 178k characters); none is a
-  clear win on 15 documents, so this is a starting point, not a verdict.
-- The bench endpoint reports usage as one token per four characters and
-  `run.sh` gives no price, so token and dollar figures are placeholders:
-  cost is measured only against a real metered endpoint (`price=`).
-- The MiniLM row is fastembed's float model over whole ~1,000-character
-  passages, not the int8 ONNX model cut to 800 characters that ships, so
-  compare model families on this set, not against the product's own recall.
-- Queries go over as written: the harness has no per-model query prefix,
-  so bge and nomic, which ask for one, are measured below their best.
 
 ## Where the vectors live
 
