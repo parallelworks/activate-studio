@@ -216,8 +216,10 @@ tidy() {
   return 0
 }
 # Only what the owner owns is changed: a recipient who writes owns what
-# they made, and its ACL came from the folder's default ACL.
-mine() { find "$F" -user "$uid" ! -type l "$@"; }
+# they made, and its ACL came from the folder's default ACL. The Studio's
+# own folder stays the owner's alone: their indexes hold names and text of
+# files that are not shared.
+mine() { find "$F" -name .activate-studio -prune -o -user "$uid" ! -type l "$@"; }
 me=$(id -un)
 case "$op" in
 apply)
@@ -565,6 +567,9 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 	if err != nil {
 		return nil, err
 	}
+	if err := moving(d); err != nil {
+		return nil, err
+	}
 	rel, err := shareRel(field(b, "path"))
 	if err != nil {
 		return nil, err
@@ -718,7 +723,7 @@ func (m *Module) dropAdopted(a Adopter) {
 	}
 	if key, _ := m.OwnerKey(a.Owner, ""); key != "" && d.Build != nil && d.Build.IndexDir != "" {
 		ctx, cancel := context.WithTimeout(m.Background(), 2*time.Minute)
-		m.Pool.Run(ctx, d.Site, key, []string{"sh", "-c", `case "$1" in "$HOME"/.activate-studio/indexes/?*) rm -rf -- "$1" ;; esac`, "_", d.Build.IndexDir}, 2*time.Minute)
+		m.Pool.Run(ctx, d.Site, key, []string{"sh", "-c", indexDeleteSh, "_", d.Build.IndexDir, d.Build.SourceRoot}, 2*time.Minute)
 		cancel()
 	}
 	m.remove(who{ID: a.Owner, Auth: true}, a.Library)

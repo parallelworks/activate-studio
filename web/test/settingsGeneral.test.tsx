@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openUpdates } from '../src/api'
 import { ServerSection, addressOn } from '../src/components/ServerSection'
 import { GENERAL_TABS, SettingsView, settingsTarget } from '../src/views/SettingsView'
+import { VoicePreview } from '../src/components/VoicePreview'
 import { reloadAppConfig, useAppConfig } from '../src/config'
 
 function Config() { useAppConfig(); return null }
@@ -22,7 +23,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', historyIntervalSec: 86400, suggestedPrompts: ['What is in my folder?'],
   visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, 
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '', ursaPreview: false, ursaDashboard: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
   bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: 'My own files.',
   sections: [], aiEnabled: true,
@@ -43,6 +44,19 @@ interface Server {
   voice?: string
   /** /api/voice/status's answer. */
   voiceStatus?: Record<string, unknown>
+  /** The URSA preview saved on with this command. */
+  ursa?: string
+  /** /api/harness/ursa/check's answer. */
+  ursaCheck?: Record<string, unknown>
+  /** The header stored for a service's address. */
+  token?: string
+  /** How far the pw CLI's sign-in is. */
+  login?: string
+  /** /api/voice/local's answers: how it stands, and after each action. */
+  local?: Record<string, unknown>
+  actions?: Record<string, Record<string, unknown>>
+  /** /api/platform/clusters. */
+  clusters?: Record<string, unknown>[]
 }
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -69,8 +83,27 @@ function stub(over: Partial<Server> = {}): Server {
       { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
     ] })
     if (url.startsWith('/api/extdb/') && method === 'POST') { s.posts.push({ url, body }); return reply({ ok: true }) }
+    if (url === '/api/harness/ursa/check') { s.posts.push({ url, body }); return reply(s.ursaCheck ?? { ok: true, detail: '/opt/ursa-dashboard' }) }
+    if (url.startsWith('/api/service-credential')) {
+      if (method === 'PUT') { s.puts.push(body); s.token = body.value ? 'X-Key' : '' }
+      return reply({ stored: !!s.token, header: s.token ?? '' })
+    }
+    if (url === '/api/access') return reply({ single: true })
+    if (url === '/api/access/cli/login') {
+      if (method === 'POST') s.posts.push({ url, body })
+      return reply({ login: { host: 'platform.example', state: s.login ?? 'waiting', url: 'https://platform.example/device', code: 'AB-CD', context: null, message: null } })
+    }
     if (url === '/api/voice/status') return reply(s.voiceStatus ?? { service: s.voice, answers: true })
-    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
+    if (url === '/api/platform/clusters' && s.clusters) return reply({ clusters: s.clusters })
+    if (url.startsWith('/api/voice/local/')) {
+      s.posts.push({ url, body })
+      const next = s.actions?.[url.split('/').pop()!]
+      if (next?.error) return reply(next, 409)
+      if (next) s.local = next
+      return reply(s.local)
+    }
+    if (url.startsWith('/api/voice/local') && s.local) return reply(s.local)
+    if (url === '/api/settings') return reply({ effective: { ...EFFECTIVE, extdbPreview: !!s.extdb, voicePreview: !!s.voice, voiceService: s.voice ?? '', ursaPreview: s.ursa !== undefined, ursaDashboard: s.ursa ?? '' }, deploymentCredential: false, gufiLogFile: { path: '/data/logs/gufi-commands.log', bytes: 2048 }, iconProblems: s.problems })
     if (url.startsWith('/api/setup/status')) return reply(s.setup)
     if (url === '/api/setup/port') { s.posts.push({ url, body }); return reply(s.portReply) }
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
@@ -238,6 +271,8 @@ describe('Settings, General tabs', () => {
     expect(sw).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByLabelText('Voice service address')).toBeNull()
+    expect(screen.getByRole('switch', { name: 'URSA in chat' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByLabelText('URSA command or dashboard address')).toBeNull()
     expect(screen.queryByText(/Kyutai|Unmute/)).toBeNull()
     const box = screen.getByTestId('extdb-preview')
     expect(box.textContent).toContain('--external-copy ext')
@@ -254,13 +289,43 @@ describe('Settings, General tabs', () => {
     await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ extdbPreview: true }))
   })
 
+  it('switches URSA on, saves where it is, and says what it does on this computer', async () => {
+    at('#view=settings:previews')
+    const s = stub()
+    render(<SettingsView />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'URSA in chat' }))
+    const box = screen.getByTestId('ursa-preview')
+    expect(box.textContent).toContain('It writes files and runs commands on this computer without asking first.')
+    expect(box.textContent).toContain("pip install 'ursa-ai[dashboard]'")
+    expect(within(box).getByRole('link', { name: /URSA/ })).toHaveAttribute('href', 'https://pypi.org/project/ursa-ai/')
+    // Not saved yet, so there is nothing to check.
+    expect(within(box).queryByRole('button', { name: 'Check' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('URSA command or dashboard address'), { target: { value: '/opt/ursa/bin/ursa-dashboard' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(s.puts.at(-1)).toMatchObject({ ursaPreview: true, ursaDashboard: '/opt/ursa/bin/ursa-dashboard' }))
+  })
+
+  it('checks that URSA starts, and says why when it does not', async () => {
+    at('#view=settings:previews')
+    const s = stub({ ursa: '' })
+    render(<SettingsView />)
+    const check = await screen.findByRole('button', { name: 'Check' })
+    fireEvent.click(check)
+    expect(await screen.findByText('URSA answers')).toBeInTheDocument()
+    expect(s.posts.at(-1)?.url).toBe('/api/harness/ursa/check')
+    s.ursaCheck = { ok: false, detail: 'URSA is not installed here.' }
+    fireEvent.click(check)
+    expect(await screen.findByText('URSA is not installed here.')).toBeInTheDocument()
+  })
+
   it('Feature previews, voice: the switch shows the address, both are saved, and a saved service is checked', async () => {
     const s = stub()
     at('#view=settings:previews')
     render(<SettingsView />)
     const sw = await screen.findByRole('switch', { name: 'Voice conversations' })
     const box = screen.getByTestId('voice-preview')
-    expect(box.textContent).toContain("The Studio's server relays the conversation to a Speakrail")
+    expect(box.textContent).toContain("Adds a Voice button to the chat's composer, beside send")
+    expect(box.textContent).toContain('port 8770')
     expect(within(box).getByRole('link', { name: /Speakrail/ })).toHaveAttribute('href', 'https://github.com/speakrail/speakrail')
     expect(screen.queryByTestId('voice-signin')).toBeNull()
     fireEvent.click(sw)
@@ -273,11 +338,187 @@ describe('Settings, General tabs', () => {
 
     s.voice = 'http://127.0.0.1:8770'
     render(<SettingsView />)
-    expect(await screen.findByText('The voice service answers')).toBeInTheDocument()
+    expect(await screen.findByText('The voice service answers.')).toBeInTheDocument()
+    // Nothing is stored for a service on this computer.
+    expect(screen.queryByTestId('service-token')).toBeNull()
     cleanup()
     s.voiceStatus = { service: s.voice, answers: false, detail: 'Nothing answers at 127.0.0.1:8770. Start the voice service, or check the address.' }
     render(<SettingsView />)
     expect(await screen.findByText(/Nothing answers at 127.0.0.1:8770/)).toBeInTheDocument()
+    expect(screen.queryByTestId('connect-activate')).toBeNull()
+  })
+
+  it('Feature previews, voice at an ACTIVATE endpoint: without a sign-in, it is made in place and the service checked again', async () => {
+    const s = stub()
+    s.voice = 'https://voice.sessions.example'
+    s.voiceStatus = { service: s.voice, answers: false, detail: 'voice.sessions.example is an ACTIVATE endpoint. Connect ACTIVATE to use it.', needs: 'activate', platform: 'platform.example' }
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const connect = await screen.findByTestId('connect-activate')
+    expect(within(connect).getByRole('link', { name: 'Settings, Accounts' })).toHaveAttribute('href', '#view=settings:accounts?open=activate')
+    fireEvent.click(await within(connect).findByRole('button', { name: 'Connect ACTIVATE' }))
+    await waitFor(() => expect(s.posts.at(-1)).toEqual({ url: '/api/access/cli/login', body: { host: 'platform.example' } }))
+    expect(await within(connect).findByText('AB-CD')).toBeInTheDocument()
+    s.voiceStatus = { service: s.voice, answers: true, detail: 'The voice service answers, and takes your ACTIVATE sign-in.' }
+    s.login = 'done'
+    expect(await screen.findByText('The voice service answers, and takes your ACTIVATE sign-in.', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.queryByTestId('connect-activate')).toBeNull()
+  })
+
+  it('Feature previews, voice at another https address: an access token is stored and forgotten, and never shown', async () => {
+    const s = stub()
+    s.voice = 'https://voice.example/live'
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('service-token')
+    const field = within(box).getByLabelText('Access token')
+    expect(field).toHaveAttribute('type', 'password')
+    fireEvent.change(field, { target: { value: 'x-key: s3cret' } })
+    fireEvent.click(within(box).getByRole('button', { name: 'Store' }))
+    await waitFor(() => expect(s.puts.at(-1)).toEqual({ url: 'https://voice.example', value: 'x-key: s3cret' }))
+    await waitFor(() => expect(field).toHaveAttribute('placeholder', 'Stored (X-Key)'))
+    expect(field).toHaveValue('')
+    fireEvent.click(within(box).getByRole('button', { name: 'Forget' }))
+    await waitFor(() => expect(s.puts.at(-1)).toEqual({ url: 'https://voice.example', value: '' }))
+    await waitFor(() => expect(field).toHaveAttribute('placeholder', 'None'))
+  })
+
+  const FITS = { state: 'none', on: false, fit: { computer: 'NVIDIA RTX 4080, 16 GB', reasons: [], options: [
+    { id: 'nvidia-e4b-16gb', label: 'Gemma 4 E4B (16 GB GPU)', download: 16.9e9, disk: 42.1e9, images: true },
+    { id: 'nvidia-e4b-12gb', label: 'Gemma 4 E4B, smaller recognizer (12 GB GPU)', download: 14.9e9, disk: 40.1e9, images: true },
+  ] } }
+  const HERE = { setup: 'nvidia-e4b-16gb', label: 'Gemma 4 E4B (16 GB GPU)' }
+
+  it('Feature previews, voice: one button sets voice up on this computer and turns it on', async () => {
+    const s = stub({ local: FITS, actions: {
+      setup: { state: 'installing', on: false, installed: HERE, job: { label: 'Downloading the models', done: 4e9, total: 16.9e9, started: '2026-12-09T10:00:00Z' } },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain('This computer can run the voice service itself (NVIDIA RTX 4080, 16 GB)')
+    expect(box.textContent).toContain('takes 42 GB of disk')
+    expect(screen.getByTestId('voice-licenses').textContent).toContain('prohibit impersonating people')
+    expect(screen.getByTestId('voice-licenses').textContent).toContain('NVIDIA CUDA')
+    expect(screen.getByTestId('voice-preview').textContent).not.toContain('8770')
+    fireEvent.click(within(box).getByRole('button', { name: 'Set up voice' }))
+    expect(await within(box).findByText('Downloading the models')).toBeInTheDocument()
+    expect(s.posts.at(-1)).toEqual({ url: '/api/voice/local/setup', body: { setup: 'nvidia-e4b-16gb' } })
+    expect(box.textContent).toContain('4.0 GB of 17 GB')
+    // Its end turns the switch on without a save, and the address is this computer.
+    s.local = { state: 'ready', on: true, installed: HERE }
+    expect(await within(box).findByText('Voice runs on this computer', undefined, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Voice conversations' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Voice service address')).toHaveAttribute('placeholder', 'This computer')
+    expect(s.puts).toEqual([])
+  })
+
+  it('Feature previews, voice: a setup that stopped says why and goes on, and what is set up stops, updates and goes', async () => {
+    const s = stub({ voice: 'http://127.0.0.1:8770', local: { state: 'unfinished', on: false, installed: HERE, detail: 'Speakrail could not be fetched from GitHub' }, actions: {
+      setup: { error: 'Another Speakrail already runs on this computer' },
+      stop: { state: 'stopped', on: true, installed: { ...HERE, update: true } },
+      remove: { ...FITS },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(await within(box).findByText('Speakrail could not be fetched from GitHub')).toBeInTheDocument()
+    fireEvent.click(within(box).getByRole('button', { name: 'Try again' }))
+    expect(await within(box).findByText('Another Speakrail already runs on this computer')).toBeInTheDocument()
+    cleanup()
+
+    s.local = { state: 'ready', on: true, installed: HERE }
+    render(<SettingsView />)
+    const run = await screen.findByTestId('voice-local')
+    expect(within(run).queryByRole('button', { name: 'Update' })).toBeNull()
+    // It is this computer's, so there is no address to show or check.
+    expect(screen.getByLabelText('Voice service address')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Check' })).toBeNull()
+    fireEvent.click(within(run).getByRole('button', { name: 'Stop' }))
+    expect(await within(run).findByText(/starts when you press Voice/)).toBeInTheDocument()
+    expect(within(run).getByRole('button', { name: 'Update' })).toBeInTheDocument()
+    fireEvent.click(within(run).getByRole('button', { name: 'Remove' }))
+    expect(s.posts.map(p => p.url)).not.toContain('/api/voice/local/remove')
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/voice/local/remove'))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Voice conversations', hidden: true })).toHaveAttribute('aria-checked', 'false'))
+    expect(within(screen.getByTestId('voice-local')).getByRole('button', { name: 'Set up voice', hidden: true })).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: says why this computer cannot run it and keeps the address', async () => {
+    const s = stub({ local: { state: 'none', on: false, fit: { computer: 'NVIDIA GTX 1070, 8 GB', options: [], reasons: ['Voice needs a GPU with 12 GB of memory, and the NVIDIA GTX 1070 has 8 GB.'] } } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain('the NVIDIA GTX 1070 has 8 GB')
+    expect(within(box).queryByRole('button', { name: 'Set up voice' })).toBeNull()
+    expect(within(box).getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Voice conversations' }))
+    expect(screen.getByLabelText('Voice service address')).toHaveAttribute('placeholder', 'http://127.0.0.1:8770')
+    cleanup()
+
+    // Nor is it offered where a service answers at the address already, or
+    // where ACTIVATE started the Studio.
+    s.local = FITS
+    s.voice = 'http://127.0.0.1:8770'
+    render(<SettingsView />)
+    expect(await screen.findByText('The voice service answers.')).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-local')).toBeNull()
+    cleanup()
+    s.voice = undefined
+    s.local = { state: 'none', on: false, elsewhere: 'On a Studio started from ACTIVATE, the speakrail workflow runs the voice service.' }
+    render(<SettingsView />)
+    await screen.findByRole('switch', { name: 'Voice conversations' })
+    expect(screen.queryByTestId('voice-local')).toBeNull()
+    expect(screen.getByTestId('voice-preview').textContent).toContain('speakrail workflow')
+  })
+
+  it('Feature previews, voice: on a Studio ACTIVATE started, one button runs the speakrail workflow on its host', async () => {
+    const hosted = { hosted: true, on: false }
+    const s = stub({ local: { ...FITS, ...hosted, resource: 'pw://ann/gpu' }, actions: {
+      setup: { ...FITS, ...hosted, resource: 'pw://ann/gpu', trust: 'It asks for access to your account variables (*).' },
+      stop: { ...hosted, on: true, state: 'stopped', run: 'calm-otter', installed: HERE },
+    } })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    expect(box.textContent).toContain("This Studio's host can run the voice service (NVIDIA RTX 4080, 16 GB)")
+    expect(box.textContent).not.toContain('This computer')
+    fireEvent.click(within(box).getByRole('button', { name: 'Set up voice' }))
+    const ask = await screen.findByRole('dialog')
+    expect(ask.textContent).toContain('account variables (*)')
+    expect(s.posts.at(-1)).toEqual({ url: '/api/voice/local/setup', body: { setup: 'nvidia-e4b-16gb', resource: 'pw://ann/gpu' } })
+    s.actions!.setup = { ...hosted, on: true, state: 'starting', run: 'calm-otter', installed: HERE, detail: 'The speakrail workflow is starting it (run calm-otter). It can take half an hour.' }
+    fireEvent.click(within(ask).getByRole('button', { name: 'Approve and start' }))
+    await waitFor(() => expect(s.posts.at(-1)!.body).toEqual({ setup: 'nvidia-e4b-16gb', resource: 'pw://ann/gpu', trust: true }))
+    expect(await within(box).findByText(/run calm-otter/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Voice conversations', hidden: true })).toHaveAttribute('aria-checked', 'true'))
+    s.local = { ...hosted, on: true, state: 'ready', run: 'calm-otter', installed: HERE }
+    expect(await within(box).findByText("The voice service runs on this Studio's host", undefined, { timeout: 3000 })).toBeInTheDocument()
+    fireEvent.click(within(box).getByRole('button', { name: 'Stop', hidden: true }))
+    expect(await within(box).findByText('The voice service is stopped')).toBeInTheDocument()
+    expect(within(box).getByRole('button', { name: 'Start', hidden: true })).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: offered to the administrator of a hosted Studio people sign in to', async () => {
+    stub({ local: { ...FITS, hosted: true, resource: 'pw://ann/gpu' } })
+    render(<VoicePreview checked={false} service="" saved="" signIn onChange={() => {}} onService={() => {}} onLocal={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'Set up voice' })).toBeEnabled()
+    expect(screen.getByTestId('voice-signin')).toBeInTheDocument()
+  })
+
+  it('Feature previews, voice: a hosted Studio that does not know its host asks which it is', async () => {
+    const s = stub({ local: { ...FITS, hosted: true }, clusters: [
+      { value: 'pw://ann/gpu', label: 'GPU box', status: 'active' }, { value: 'shared', label: 'Shared', status: 'active' }, { value: 'pw://ann/old', label: 'Old', status: 'off' },
+    ] })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const box = await screen.findByTestId('voice-local')
+    const pick = await within(box).findByRole('combobox', { name: "This Studio's host" })
+    expect(within(box).getByRole('button', { name: 'Set up voice' })).toBeDisabled()
+    fireEvent.click(pick)
+    expect((await screen.findAllByRole('option')).map(o => o.textContent)).toEqual(['GPU box', 'Shared'])
+    expect(s.posts).toEqual([])
   })
 
   it('Feature previews, GUFI on: each library with its paths, copy buttons, format, and Write now', async () => {
@@ -347,10 +588,19 @@ describe('Settings, agent mode where people sign in', () => {
   }
   afterEach(() => cleanup())
 
-  it('says only administrators are offered voice there', async () => {
+  it('says who may use URSA there', async () => {
+    await open('#view=settings:previews', true)
+    expect(await screen.findByTestId('ursa-signin')).toHaveTextContent('where people sign in only the person the Studio runs as (PW_USER, who launched it) can use it.')
+    cleanup()
+    await open('#view=settings:previews', false)
+    await screen.findByTestId('ursa-preview')
+    expect(screen.queryByTestId('ursa-signin')).toBeNull()
+  })
+
+  it('says everyone who signs in is offered voice there', async () => {
     await open('#view=settings:previews', true)
     expect(await screen.findByRole('switch', { name: 'Voice conversations' })).toBeInTheDocument()
-    expect((await screen.findByTestId('voice-signin')).textContent).toContain("only this Studio's administrators see the Voice button")
+    expect((await screen.findByTestId('voice-signin')).textContent).toContain('Everyone who signs in gets the Voice button')
   })
 
   it('says so beside the grounded model, which keeps studio-rag', async () => {

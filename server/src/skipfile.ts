@@ -20,12 +20,15 @@ export const DEFAULT_SKIP: string[] = [
   '.rustup', '.nvm', '.pyenv', '.conda', '.gradle', '.m2', '.gem', '.pnpm-store', '.yarn', '.bun', '.vagrant.d', '.minikube', '.ollama',
   '.next', '.nuxt', '.turbo', '.output', '.vercel', '.parcel-cache', '.tox', '.mypy_cache', '.ruff_cache', '.terraform', '.worktrees',
   '.idea', '.vscode', '.playwright-mcp', '.devstack', '.tanstack', '.vinxi',
+  '.activate-studio',
 ]
 
 export const EARLIER_SKIP: string[][] = [
   ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.cache', '.pytest_cache', 'screenshots', '.ipynb_checkpoints', '.claude', '.github'],
   ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.cache', '.pytest_cache', 'screenshots', '.ipynb_checkpoints', '.claude', '.github', '.snapshot', '~snapshot', '.zfs', '.snapshots', '#snapshot'],
+  ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.cache', '.pytest_cache', 'screenshots', '.ipynb_checkpoints', '.claude', '.github', '.snapshot', '~snapshot', '.zfs', '.snapshots', '#snapshot', '.activate-studio'],
   ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.cache', '.pytest_cache', 'screenshots', '.ipynb_checkpoints', '.claude', '.github', '.snapshot', '~snapshot', '.zfs', '.snapshots', '#snapshot', '.Trash', '.Trashes', '.Spotlight-V100', '.fseventsd', '.npm', '.cargo', '.local', '.config'],
+  ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.cache', '.pytest_cache', 'screenshots', '.ipynb_checkpoints', '.claude', '.github', '.snapshot', '~snapshot', '.zfs', '.snapshots', '#snapshot', '.Trash', '.Trashes', '.Spotlight-V100', '.fseventsd', '.npm', '.cargo', '.local', '.config', '.svn', '.hg', '.ssh', '.gnupg', '.aws', '.kube', '.docker', '.azure', '.terraform.d', '.rustup', '.nvm', '.pyenv', '.conda', '.gradle', '.m2', '.gem', '.pnpm-store', '.yarn', '.bun', '.vagrant.d', '.minikube', '.ollama', '.next', '.nuxt', '.turbo', '.output', '.vercel', '.parcel-cache', '.tox', '.mypy_cache', '.ruff_cache', '.terraform', '.worktrees', '.idea', '.vscode', '.playwright-mcp', '.devstack', '.tanstack', '.vinxi'],
 ]
 
 /** What a skip file is written with: the defaults for a new file (null),

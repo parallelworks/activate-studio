@@ -41,7 +41,7 @@ SKIP_FILE="$INDEX_BASE/skip-dirs.txt"
   .svn .hg .ssh .gnupg .aws .kube .docker .azure .terraform.d \
   .rustup .nvm .pyenv .conda .gradle .m2 .gem .pnpm-store .yarn .bun .vagrant.d .minikube .ollama \
   .next .nuxt .turbo .output .vercel .parcel-cache .tox .mypy_cache .ruff_cache .terraform .worktrees \
-  .idea .vscode .playwright-mcp .devstack .tanstack .vinxi > "$SKIP_FILE"
+  .idea .vscode .playwright-mcp .devstack .tanstack .vinxi .activate-studio > "$SKIP_FILE"
 # nproc is GNU; macOS answers through sysctl.
 THREADS="${INDEX_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 t0=$(date +%s)

@@ -2,6 +2,66 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.231 (2026-12-09)
+
+### ONNX Runtime sends no telemetry to Microsoft (#1150)
+
+The ONNX Runtime library the Studio embeds passages and queries with (1.31.0) carries a telemetry client that reports to Microsoft. During a chat whose tools searched by meaning, the server looked up `mobile.events.data.microsoft.com`, although it already called the library's `DisableTelemetryEvents`. The library reads `ORT_DISABLE_TELEMETRY`, so the server now sets it to 1 when it starts, before the library loads, and the programs it starts inherit it; the Python embedder sets it before it imports onnxruntime. Run with only the loopback interface, a local model and a fresh library, the Studio now looks up one outside host, `api.github.com`, for the update check, which Settings, Updates can turn off. HELP and REFERENCE (Working offline) say so, and that a new Studio starts with AI off.
+
+## v1.230 (2026-12-08)
+
+### A file read through another host shows its indexed text (#1148)
+
+A library whose files are read through another host (Settings, Indexing, Libraries, **Originals via**) opened a PDF, Office file or image from that host and showed no **Indexed text**, saying the index held none, although search and the Query page found the file's text in the library's index. The read-through branch of the file view returned the host's answer as it was, and only the library's own location asked the index for a document's text. That step is now shared (`WithIndexedText`), so a file read through the other host gets the index's text, for an index on another system and for one here. A test puts a GUFI index with a PDF's text in `ext_bm25` on a host whose login runs only `gufi_query` and reads the originals through a second host; HELP and LIBRARIES say what Indexed text shows in that case.
+
+### New pw code chats start in auto, or the widest mode the machine allows (#1146)
+
+New pw code chats used to start read-only unless the person picked another mode. With nothing picked, a new chat now starts in the mode set under Settings, External access, **pw code permissions**, or in `auto` when that is empty, held to the machine: `accept-edits` under an accept-edits ceiling or a pw code older than auto, `read-only` under a read-only ceiling. It never starts in bypass unless the person picks it, and a person's pick for a chat is kept. The composer shows auto until it knows the machine's limits and sends no mode, and the server applies the same rule; a mode above another machine's ceiling is still refused. Settings labels the empty choice "Default: auto, or the most the machine allows". The Studio's built-in chat engine has no permission modes and is unchanged.
+
+## v1.229 (2026-12-08)
+
+### An embedded session or 3D model stays put while the chat redraws (#1145)
+
+An embedded session or 3D model in a chat reply reloaded every 15 seconds and lost what the person had done in it: a Design Explorer page cleared its brushing, and a 3D model went back to its first view. The chat view made the markdown tags it hands to the chat package inside its render, with the image renderer as an inline function, and the package's renderer rebuilds its tags whenever that object changes, so each redraw of the chat remounted every reply's images, frames included. The tags are now one object made once, and a test checks that an embed's frame is the same element after the chat redraws.
+
+## v1.228 (2026-12-08)
+
+### A 3D model shows in a chat while All libraries is open (#1139)
+
+A 3D model shown inline in a chat reply failed with "Could not load model: no library named models" when the tab had All libraries open. The chat's model embed gives its path in the main library, the same way the reply's images and HTML pages do, but the model viewer passed the path through the tab's All libraries rule, which reads the first folder as a library id, so `models/assemblies/part.stp` asked for library "models". The embed now names its library, the main one when its link names none, and the Library's own viewer reads paths as before.
+
+### An update never removes the copy the server still runs from (#1138)
+
+A newly deployed Studio could report "embed: fork/exec <workdir>/.payload.retired/app/bin/studio-server: no such file or directory" for every folder of a library: the server was still running from the copy an update had moved aside, and the updater removed that copy under it. The updater now keeps the copy while this server's own program is in it and leaves it to the next start, refuses a second install while the server runs from that copy, and the minute after a start clears only the update mark that start found. The workflow's run loop keeps the update mark when the server stops to hand over to an update, so its rollback after three failed starts still has it. docs/UPDATES.md describes the three rules.
+
+### Voice: say plainly when no microphone is found (#1133)
+
+On a computer with no microphone, WebKit rejects the microphone request with an OverconstrainedError whose message is "Invalid constraint", so the voice card read "No microphone is available: Invalid constraint" (the Linux app, Preview v1.227.1). A NotFoundError or OverconstrainedError now reads "No microphone was found. Connect one, or open the Studio on a computer that has one, then start again." Any other error keeps its message. HELP's voice paragraph says the Linux app's window cannot use a microphone yet, so on Linux the Studio is opened in a browser for voice.
+
+### Deploy form test reads the stub's whole environment (#1132)
+
+A deploy form test on the Go server could read a partial environment from its stub server. The stub now writes its environment file under a temporary name and moves it into place. Test only; no change to the Studio.
+
+### Voice conversations in the Studio, through a Speakrail service it relays (#1130)
+
+Stable release of this change from Preview v1.227.1, with the microphone message from #1133. See v1.227.1 below.
+
+### deps: @parallelworks/ui 0.159.0 (#1129)
+
+Stable release of this change from Preview v1.227.1, with nothing further. See v1.227.1 below.
+
+## v1.227.1 (2026-12-07)
+
+### Voice conversations in the Studio, through a Speakrail service it relays (#1130)
+
+Voice conversations now run inside the Studio. The Voice button above the chat opens a card under the chat's controls instead of an Unmute page: whether the assistant is listening, thinking or speaking, a level meter drawn in the theme's accent (your voice at full strength, the assistant's lighter), what each of you said, and what the assistant does for its answer, such as asking the Studio, with Interrupt and End. The conversation runs on a Speakrail voice service, which can look things up in the Studio's libraries while you talk. Turn it on in Settings, Feature previews, Voice conversations, with the service's address as the Studio's server reaches it (the speakrail workflow with a page port on the same host gives `http://127.0.0.1:<port>`), and use Check to see that it answers. Where people sign in, only administrators see the Voice button, since the service looks things up with its own access, not each person's.
+
+The page's socket, `GET /api/voice/ws`, is relayed by the Go server to the service's `/ws`, only from the Studio's own pages, with none of the browser's cookies, sign-in headers or `Origin`. New settings `voicePreview` (`VOICE_PREVIEW=1`) and `voiceService` (`VOICE_SERVICE_URL`); `/api/config` reports `features.voice.enabled` only, never the address. The Unmute preview's `voiceEnabled`, `voiceUrl`, `VOICE_ENABLED`, `VOICE_URL`, the overlay and `deploy/workflow-unmute.yaml` are removed.
+
+### deps: @parallelworks/ui 0.159.0 (#1129)
+
+Takes @parallelworks/ui from 0.151.1 to 0.159.0. In the Studio's chats, a turn of hundreds of tool calls opens and scrolls without drawing all of it at once, a code block streaming into an answer redraws only the line still arriving and keeps its colors when the reply finishes, comments in code blocks are drawn in italics as the code theme sets them, a folded run's running calls hang under its line with the newest call's time and a count of failed calls once done, and find in a long chat waits for a pause in typing. The Studio's patch of the built package is carried forward to 0.159.0 with all four parts, since none is in a release yet.
+
 ## v1.227 (2026-12-06)
 
 ### A library on a network share keeps its text (#1125)

@@ -32,7 +32,7 @@ func TestEnsureWritesOnlyAMissingFile(t *testing.T) {
 		t.Fatalf("new file lists %q", got)
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.Trash\n.Trashes\n.Spotlight-V100\n.fseventsd\n.npm\n.cargo\n.local\n.config\n.svn\n.hg\n.ssh\n.gnupg\n.aws\n.kube\n.docker\n.azure\n.terraform.d\n.rustup\n.nvm\n.pyenv\n.conda\n.gradle\n.m2\n.gem\n.pnpm-store\n.yarn\n.bun\n.vagrant.d\n.minikube\n.ollama\n.next\n.nuxt\n.turbo\n.output\n.vercel\n.parcel-cache\n.tox\n.mypy_cache\n.ruff_cache\n.terraform\n.worktrees\n.idea\n.vscode\n.playwright-mcp\n.devstack\n.tanstack\n.vinxi\n" {
+	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.Trash\n.Trashes\n.Spotlight-V100\n.fseventsd\n.npm\n.cargo\n.local\n.config\n.svn\n.hg\n.ssh\n.gnupg\n.aws\n.kube\n.docker\n.azure\n.terraform.d\n.rustup\n.nvm\n.pyenv\n.conda\n.gradle\n.m2\n.gem\n.pnpm-store\n.yarn\n.bun\n.vagrant.d\n.minikube\n.ollama\n.next\n.nuxt\n.turbo\n.output\n.vercel\n.parcel-cache\n.tox\n.mypy_cache\n.ruff_cache\n.terraform\n.worktrees\n.idea\n.vscode\n.playwright-mcp\n.devstack\n.tanstack\n.vinxi\n.activate-studio\n" {
 		t.Fatalf("new file %q %v", b, err)
 	}
 	// The mode os.WriteFile gave the file before.

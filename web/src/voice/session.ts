@@ -1,10 +1,17 @@
 /**
- * Voice conversations (a feature preview): the microphone, the speaker and
- * the conversation's socket. The Studio's server relays /api/voice/ws to
- * the voice service Settings name, a Speakrail harness, whose protocol this
- * speaks: 16 kHz mono 16-bit microphone audio and JSON commands up; 24 kHz
- * mono 16-bit speech (each frame led by its utterance's id) and JSON events
- * down. The panel (components/VoicePanel.tsx) draws what this reports.
+ * Voice mode (a feature preview): the microphone, the speaker and the
+ * conversation's socket. The Studio's server relays /api/voice/ws to the
+ * voice service Settings name, a Speakrail service, at its live API: the
+ * WebSocket form of the GPT-Live protocol, JSON events both ways, with
+ * 24 kHz mono 16-bit audio in base64 both ways.
+ *
+ * The service is the speaking side: it hears the person, keeps the spoken
+ * turn-taking (when to answer, a quick acknowledgement, being talked over)
+ * and speaks. It has one tool, ask_assistant, which runs in the
+ * background: the person's words go into the open chat as their message
+ * (opts.answer, voice/answer.ts), the chat's assistant answers there as it
+ * does a typed message, and its reply comes back for the voice to tell. The
+ * voice talks on meanwhile, and the person can too.
  */
 
 import { liveURL } from '../live'
@@ -12,38 +19,54 @@ import { OWN_REQUEST } from '../ownRequest'
 
 export type VoicePhase = 'connecting' | 'loading' | 'listening' | 'thinking' | 'speaking' | 'ended' | 'failed'
 
-/** A line of the conversation: what the person said, what the assistant
- *  said (cut when the person talked over it), or a note. */
+/** A line of the spoken conversation: what the person said, what the
+ *  voice said (cut when the person talked over it), or a note. */
 export interface VoiceTurn { id: number; who: 'you' | 'assistant' | 'note'; text: string; cut?: boolean }
 
-/** Something the assistant did for a reply: a question to the Studio, a
- *  web search, a tool. */
-export interface VoiceActivity { id: string; label: string; detail?: string; state: 'running' | 'done' | 'failed'; ms?: number }
+/** A request the assistant is working on in the chat. */
+export interface VoiceTask { id: string; text: string; state: 'running' | 'done' | 'failed' | 'stopped' }
 
 export interface VoiceView {
   phase: VoicePhase
   turns: VoiceTurn[]
   /** The words heard so far of what the person is saying. */
   hearing: string
-  activity: VoiceActivity[]
+  tasks: VoiceTask[]
+  muted: boolean
   /** Why the conversation is loading, or why it failed. */
   message?: string
+  /** It failed for want of the person's ACTIVATE sign-in, on this platform. */
+  needsActivate?: { host?: string }
 }
 
-export const CAPTURE_HZ = 16000
+/** One request for the chat: the person's own words as heard, and the
+ *  voice's reading of them. */
+export interface VoiceAsk { heard: string; request: string; signal: AbortSignal }
+
 export const SPEECH_HZ = 24000
 const MAX_TURNS = 40
-const MAX_DONE_ACTIVITY = 3
+const MAX_TASKS = 3
 
-/** Tool names the service reports, as the panel says them. */
-const TOOL_LABEL: Record<string, string> = {
-  ask_studio: 'Asking the Studio', ask_frontier: 'Asking a larger model', claude_code: 'Running a coding task',
-  cancel_task: 'Stopped a task', reset_chat: 'Started over', record_note: 'Noted', list_add: 'Added to a list',
-  todo_add: 'Added a to-do', counter: 'Counted', stopwatch: 'Stopwatch', get_weather: 'Weather',
-  unit_convert: 'Converted', calculator: 'Calculated', dice_roll: 'Rolled dice', get_time: 'Time',
+/** The tool the voice hands requests to; the page runs it. */
+export const ASK_TOOL = 'ask_assistant'
+export const ASK_TOOL_SPEC = {
+  type: 'function',
+  name: ASK_TOOL,
+  description: "Hand the user's request to the Studio assistant in the chat they have open. The assistant does the work: it "
+    + 'searches their libraries and files, reads documents, runs tools and jobs, and writes its answer in the chat on their '
+    + 'screen. Use it for every question or request beyond small talk, and for follow-ups about the chat. Async: returns a '
+    + 'task_id at once; the result arrives later, possibly while someone is talking. Report it in one to three plain spoken '
+    + 'sentences, say that the full answer is in the chat when it is longer, never read it out verbatim, and do not add '
+    + 'details it did not give.',
+  parameters: {
+    type: 'object',
+    properties: { request: { type: 'string', description: "the user's request in full, with every detail they gave (names, dates, numbers)" } },
+    required: ['request'],
+  },
 }
-/** Tools that report nothing worth showing. */
-const QUIET_TOOLS = new Set(['task_status'])
+
+/** Errors after which the service holds no conversation. */
+const FATAL = new Set(['session_busy', 'engines_offloaded', 'engines_failed', 'not_enough_memory', 'host_unavailable', 'unknown_parameter', 'invalid_parameter', 'unsupported_audio_format'])
 
 /** The capture worklet: each block of microphone samples, as they come. */
 const WORKLET = `class Cap extends AudioWorkletProcessor { process(inputs) { const ch = inputs[0][0]; if (ch) this.port.postMessage(new Float32Array(ch)); return true } } registerProcessor('studio-voice-capture', Cap)`
@@ -76,10 +99,25 @@ export function toPcm16(f: Float32Array, from: number, to: number): { pcm: Int16
   return { pcm, peak }
 }
 
+function toBase64(pcm: Int16Array): string {
+  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+
+function fromBase64(b64: string): Int16Array {
+  const s = atob(b64)
+  const out = new Int16Array(s.length >> 1)
+  for (let i = 0; i < out.length; i++) out[i] = s.charCodeAt(2 * i) | (s.charCodeAt(2 * i + 1) << 8)
+  return out
+}
+
 export interface VoiceOptions {
-  /** How the assistant takes being talked over: duck (lower its voice and
-   *  decide), word, head, or off. The service's own when unset. */
-  barge?: 'off' | 'duck' | 'word' | 'head'
+  /** Runs a request in the chat and gives what the voice is to tell. */
+  answer: (ask: VoiceAsk) => Promise<string>
+  /** The voice's instructions: who it speaks for, and the chat so far. */
+  instructions?: string
   /** Tests open the socket themselves. */
   socket?: (url: string) => WebSocket
   /** Tests give the microphone and audio. */
@@ -88,19 +126,20 @@ export interface VoiceOptions {
 }
 
 export class VoiceSession {
-  view: VoiceView = { phase: 'connecting', turns: [], hearing: '', activity: [] }
+  view: VoiceView = { phase: 'connecting', turns: [], hearing: '', tasks: [], muted: false }
   private listeners = new Set<(v: VoiceView) => void>()
   private ws: WebSocket | null = null
   private stream: MediaStream | null = null
   private micCtx: AudioContext | null = null
   private playCtx: AudioContext | null = null
+  private source: MediaStreamAudioSourceNode | null = null
   private analyser: AnalyserNode | null = null
   private outGain: GainNode | null = null
   private anaBuf: Float32Array<ArrayBuffer> | null = null
   private sources: AudioBufferSourceNode[] = []
   private playCursor = 0
-  /** Whether the utterance playing has said when it started. */
-  private uttStarted = false
+  /** The utterances whose playing has been reported. */
+  private played = new Set<number>()
   private uttId = -1
   private interjections = new Set<number>()
   /** The reply being spoken, and its text as the service sends it. */
@@ -108,13 +147,17 @@ export class VoiceSession {
   private replyRaw = ''
   private nextId = 1
   private stopped = false
-  private opened = false
+  private started = false
+  /** The person's words by turn, since the last request went to the chat. */
+  private heard = new Map<number, string>()
+  /** The requests running in the chat, by the service's call id. */
+  private calls = new Map<string, { task: string; abort: AbortController }>()
   /** The microphone's level and the turn head's sense that someone speaks. */
   private micLevel = 0
   private head = 0
   private botSpeaking = false
 
-  constructor(private opts: VoiceOptions = {}) {}
+  constructor(private opts: VoiceOptions) {}
 
   subscribe(fn: (v: VoiceView) => void): () => void {
     this.listeners.add(fn)
@@ -135,7 +178,7 @@ export class VoiceSession {
       for (let i = 0; i < this.anaBuf.length; i++) sum += this.anaBuf[i] * this.anaBuf[i]
       assistant = Math.min(1, Math.sqrt(sum / this.anaBuf.length) * 6)
     }
-    return { you: Math.min(1, this.micLevel * 1.6 + this.head * 0.3), assistant }
+    return { you: this.view.muted ? 0 : Math.min(1, this.micLevel * 1.6 + this.head * 0.3), assistant }
   }
 
   /**
@@ -178,17 +221,16 @@ export class VoiceSession {
           : `No microphone is available: ${(e as Error).message ?? e}`)
     }
     if (this.stopped) return this.release()
-    let source: MediaStreamAudioSourceNode
     try {
       // The microphone at the service's rate where the browser converts
       // it, and at the device's own rate otherwise (Firefox), converted here.
       try {
-        this.micCtx = audio(CAPTURE_HZ)
-        source = this.micCtx.createMediaStreamSource(this.stream)
+        this.micCtx = audio(SPEECH_HZ)
+        this.source = this.micCtx.createMediaStreamSource(this.stream)
       } catch {
         void this.micCtx?.close()
         this.micCtx = audio()
-        source = this.micCtx.createMediaStreamSource(this.stream)
+        this.source = this.micCtx.createMediaStreamSource(this.stream)
       }
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
       await this.micCtx.audioWorklet.addModule(url)
@@ -197,35 +239,49 @@ export class VoiceSession {
       return this.fail(`The microphone could not be read: ${(e as Error).message ?? e}`)
     }
     if (this.stopped) return this.release()
-    this.open(source)
+    this.open()
   }
 
-  private open(source: MediaStreamAudioSourceNode) {
-    const q = new URLSearchParams()
-    if (this.opts.barge) q.set('barge', this.opts.barge)
-    const url = liveURL('/api/voice/ws' + (q.size ? `?${q}` : ''))
-    const ws = (this.opts.socket ?? (u => new WebSocket(u)))(url)
-    ws.binaryType = 'arraybuffer'
+  private open() {
+    const ws = (this.opts.socket ?? (u => new WebSocket(u)))(liveURL('/api/voice/ws'))
     this.ws = ws
+    let opened = false
     ws.onmessage = ev => this.onMessage(ev.data)
     ws.onopen = () => {
-      this.opened = true
-      const mic = this.micCtx!
-      const node = new AudioWorkletNode(mic, 'studio-voice-capture')
-      node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
-        const { pcm, peak } = toPcm16(ev.data, mic.sampleRate, CAPTURE_HZ)
-        this.micLevel = Math.min(1, peak * 2.5)
-        if (ws.readyState === WebSocket.OPEN) ws.send(pcm.buffer)
-      }
-      source.connect(node)
-      node.connect(mic.destination)
+      opened = true
+      this.send({
+        type: 'session.start',
+        session: {
+          model: 'speakrail',
+          ...(this.opts.instructions ? { instructions: this.opts.instructions } : {}),
+          audio: { format: { type: 'audio/pcm', rate: SPEECH_HZ } },
+          delegation: { type: 'responses', responses: { tools: [ASK_TOOL_SPEC] } },
+          speakrail: { events: true, playback_ack: true, async_tools: [ASK_TOOL] },
+        },
+      })
     }
     ws.onclose = () => {
       if (this.stopped) return
-      if (!this.opened) void this.explainRefusal()
+      if (!opened) void this.explainRefusal()
       else if (this.view.phase !== 'failed') this.set({ phase: 'ended', message: 'The voice service ended the conversation.' })
       this.release()
     }
+  }
+
+  /** The microphone goes to the service once it has started the session:
+   *  what was said before would reach the recognizer late. */
+  private listen() {
+    const mic = this.micCtx, source = this.source
+    if (!mic || !source || this.started) return
+    this.started = true
+    const node = new AudioWorkletNode(mic, 'studio-voice-capture')
+    node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+      const { pcm, peak } = toPcm16(ev.data, mic.sampleRate, SPEECH_HZ)
+      this.micLevel = Math.min(1, peak * 2.5)
+      this.send({ type: 'session.input_audio.append', audio: toBase64(pcm) })
+    }
+    source.connect(node)
+    node.connect(mic.destination)
   }
 
   /** A socket that never opened says nothing of why: ask the server. */
@@ -233,9 +289,9 @@ export class VoiceSession {
     let why = 'The voice service could not be reached.'
     try {
       const r = await fetch('/api/voice/status', { headers: OWN_REQUEST })
-      const b = await r.json() as { answers?: boolean; detail?: string; error?: string }
-      if (!r.ok && b.error) why = b.error
-      else if (b.answers === false && b.detail) why = b.detail
+      const b = await r.json() as { answers?: boolean; detail?: string; needs?: string; platform?: string }
+      if (b.answers === false && b.detail) why = b.detail
+      if (b.needs === 'activate') this.set({ needsActivate: { host: b.platform } })
     } catch { /* keep the plain reason */ }
     this.fail(why)
   }
@@ -245,25 +301,36 @@ export class VoiceSession {
     this.release()
   }
 
-  /** Stops the assistant's reply. */
+  /** Stops what the voice is saying. */
   interrupt() {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ cmd: 'interrupt' }))
+    this.send({ type: 'speakrail.interrupt' })
   }
 
-  /** Ends the conversation. */
+  /** Turns the microphone off and on; the service hears silence meanwhile. */
+  setMuted(muted: boolean) {
+    if (this.stopped) return
+    this.send({ type: muted ? 'session.input_audio.mute' : 'session.input_audio.unmute' })
+    this.set({ muted })
+  }
+
+  /** Ends the conversation. A request still running in the chat runs on
+   *  there; only its spoken report is dropped. */
   stop() {
     if (this.stopped) return
     this.stopped = true
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ cmd: 'stop' }))
+    this.send({ type: 'session.close' })
     this.release()
     if (this.view.phase !== 'failed') this.set({ phase: 'ended', message: undefined, hearing: '' })
   }
+
+  get active(): boolean { return !this.stopped && this.view.phase !== 'failed' && this.view.phase !== 'ended' }
 
   private release() {
     this.stopPlayback()
     this.botSpeaking = false
     this.micLevel = 0
     this.head = 0
+    this.calls.clear()
     const ws = this.ws
     this.ws = null
     if (ws) {
@@ -276,6 +343,7 @@ export class VoiceSession {
     void this.micCtx?.close().catch(() => {})
     void this.playCtx?.close().catch(() => {})
     this.micCtx = this.playCtx = null
+    this.source = null
     this.analyser = null
     this.outGain = null
   }
@@ -284,17 +352,15 @@ export class VoiceSession {
     for (const s of this.sources) { try { s.stop() } catch { /* already over */ } }
     this.sources = []
     this.playCursor = 0
-    this.uttStarted = false
   }
 
   private play(utt: number, pcm: Int16Array) {
     const ctx = this.playCtx
-    if (!ctx) return
+    if (!ctx || !pcm.length) return
     if (utt !== this.uttId) {
       // A new utterance cuts the one playing, unless that one was a remark
       // made while the person spoke: it plays out first.
-      if (this.interjections.has(this.uttId)) this.uttStarted = false
-      else this.stopPlayback()
+      if (!this.interjections.has(this.uttId)) this.stopPlayback()
       this.uttId = utt
     }
     const buf = ctx.createBuffer(1, pcm.length, ctx.sampleRate)
@@ -305,9 +371,10 @@ export class VoiceSession {
     src.connect(this.outGain ?? ctx.destination)
     const now = ctx.currentTime
     if (this.playCursor <= now) this.playCursor = now + 0.008
-    if (!this.uttStarted) {
-      this.uttStarted = true
-      this.send({ cmd: 'play_start', utt, delay_ms: (this.playCursor - now) * 1000 })
+    if (!this.played.has(utt)) {
+      // The service times the turn-taking from when the voice is heard.
+      this.played.add(utt)
+      this.send({ type: 'speakrail.played', utt, delay_ms: Math.round((this.playCursor - now) * 1000) })
     }
     src.start(this.playCursor)
     this.playCursor += pcm.length / ctx.sampleRate
@@ -315,8 +382,8 @@ export class VoiceSession {
     src.onended = () => { this.sources = this.sources.filter(s => s !== src) }
   }
 
-  private send(cmd: object) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(cmd))
+  private send(event: object) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(event))
   }
 
   private addTurn(who: VoiceTurn['who'], text: string): VoiceTurn {
@@ -330,43 +397,71 @@ export class VoiceSession {
     this.set({ turns: this.view.turns.map(x => x.id === t.id ? { ...t } : x) })
   }
 
-  private putActivity(a: VoiceActivity) {
-    const rest = this.view.activity.filter(x => x.id !== a.id)
-    const done = rest.filter(x => x.state !== 'running').slice(-(MAX_DONE_ACTIVITY - 1))
-    this.set({ activity: [...rest.filter(x => x.state === 'running'), ...done, a] })
+  private putTask(task: VoiceTask) {
+    const rest = this.view.tasks.filter(x => x.id !== task.id)
+    const done = rest.filter(x => x.state !== 'running').slice(-(MAX_TASKS - 1))
+    this.set({ tasks: [...rest.filter(x => x.state === 'running'), ...done, task] })
   }
 
-  private finishActivity(id: string, next: Partial<VoiceActivity>) {
-    const a = this.view.activity.find(x => x.id === id)
-    if (a) this.putActivity({ ...a, ...next })
-  }
-
-  /** One message from the service. */
+  /** One event from the service. */
   onMessage(data: unknown) {
-    if (data instanceof ArrayBuffer) {
-      if (data.byteLength < 4) return
-      this.play(new DataView(data).getUint16(0, true), new Int16Array(data, 4, (data.byteLength - 4) >> 1))
-      return
-    }
     let m: Record<string, any>
     try { m = JSON.parse(String(data)) } catch { return }
-    switch (m.type) {
+    const kind = String(m.type ?? '')
+    if (kind.startsWith('speakrail.')) return this.onHarness(kind.slice('speakrail.'.length), m)
+    switch (kind) {
       case 'info':
         if (m.code === 'loading') this.set({ phase: 'loading', message: m.message || 'The voice service is loading its models.' })
         break
-      case 'ready':
-        if (this.view.phase === 'connecting' || this.view.phase === 'loading') this.set({ phase: 'listening', message: undefined })
+      case 'session.started':
+        this.set({ phase: 'listening', message: undefined })
+        this.listen()
         break
+      case 'session.output_audio.delta':
+        if (typeof m.delta === 'string') this.play(Number(m.utt ?? 0), fromBase64(m.delta))
+        break
+      case 'response.event':
+        if (m.event?.type === 'response.output_item.done' && m.event.item?.type === 'function_call') this.onCall(m.event.item)
+        break
+      case 'session.closed':
+        if (!this.stopped && this.view.phase !== 'failed') this.set({ phase: 'ended', message: 'The voice service ended the conversation.' })
+        break
+      case 'error': {
+        const code = String(m.error?.code ?? '')
+        const said = String(m.error?.message ?? 'The voice service failed.')
+        const message = code === 'session_busy'
+          ? 'Another conversation is using the voice service, which holds one at a time. Start again once it ends.'
+          : code === 'unknown_parameter' && said.includes('async_tools')
+            ? 'This voice service is older than voice mode: it cannot run a request in the background while it talks. Update the speakrail workflow and start it again.'
+            : said
+        if (FATAL.has(code)) this.fail(message)
+        else this.addTurn('note', message)
+        break
+      }
+    }
+  }
+
+  /** The harness's own events (session.speakrail.events). */
+  private onHarness(kind: string, m: Record<string, any>) {
+    switch (kind) {
       case 'head':
         this.head = Number(m.p?.[0]) || 0
         break
       case 'word':
-        this.set({ hearing: this.view.hearing + String(m.raw ?? '') })
+        this.set({ hearing: this.view.hearing + String(m.raw ?? ` ${m.text ?? ''}`) })
         break
-      case 'endpoint':
+      case 'endpoint': {
         this.set({ hearing: '' })
-        if (m.text) this.addTurn('you', String(m.text))
+        const text = String(m.text ?? '').trim()
+        if (!text) break
+        const turn = Number(m.turn ?? -1)
+        const had = this.heard.get(turn)
+        this.heard.set(turn, text)
+        const last = this.view.turns[this.view.turns.length - 1]
+        if (had !== undefined && last?.who === 'you') this.updateTurn(last, { text })
+        else this.addTurn('you', text)
         break
+      }
       case 'backchannel':
         this.set({ hearing: '' })
         break
@@ -388,6 +483,7 @@ export class VoiceSession {
         break
       case 'reply_end':
         this.botSpeaking = false
+        if (this.reply && !this.reply.text) this.set({ turns: this.view.turns.filter(t => t !== this.reply) })
         this.reply = null
         this.set({ phase: 'listening' })
         break
@@ -398,52 +494,63 @@ export class VoiceSession {
         this.reply = null
         this.set({ phase: 'listening' })
         break
-      case 'search':
-        this.putActivity({ id: `search-${m.turn}`, label: 'Searching the web', detail: String(m.query ?? ''), state: 'running' })
-        break
-      case 'search_done':
-        this.finishActivity(`search-${m.turn}`, { state: m.n < 0 ? 'failed' : 'done', ms: m.ms, detail: m.n < 0 ? 'The search did not answer in time.' : `${m.n} results` })
-        break
-      case 'tool':
-        this.onTool(m)
-        break
       case 'duck':
         if (this.outGain && this.playCtx) this.outGain.gain.setTargetAtTime(Number(m.gain), this.playCtx.currentTime, 0.03)
         break
-      case 'error':
-        this.set({
-          phase: 'failed', hearing: '',
-          message: m.code === 'session_busy'
-            ? 'Another conversation is using the voice service, which holds one at a time. Start again once it ends.'
-            : m.code ? String(m.detail) : `The voice service failed (${m.where}): ${m.detail}`,
-        })
+      case 'task_cancelled': {
+        const c = this.calls.get(String(m.call_id))
+        if (c) {
+          this.calls.delete(String(m.call_id))
+          c.abort.abort()
+          const t = this.view.tasks.find(x => x.id === c.task)
+          if (t) this.putTask({ ...t, state: 'stopped' })
+        }
         break
+      }
       case 'reset':
-        this.addTurn('note', 'Started a new conversation')
+        this.addTurn('note', 'The voice started over')
+        break
+      case 'error':
+        if (m.code === 'session_busy') this.fail('Another conversation is using the voice service, which holds one at a time. Start again once it ends.')
         break
     }
   }
 
-  private onTool(m: Record<string, any>) {
-    const name = String(m.name ?? '')
-    if (QUIET_TOOLS.has(name)) return
-    const args = (m.args ?? {}) as Record<string, unknown>
-    const result = (m.result ?? {}) as Record<string, unknown>
-    const label = TOOL_LABEL[name] ?? name.replace(/_/g, ' ')
-    // A task that runs on (ask_studio, ...) is reported when it starts,
-    // with its task id, and again when it ends, by that id alone.
-    if (args.task_id && Object.keys(args).length === 1 && m.turn == null) {
-      this.finishActivity(String(args.task_id), result.error
-        ? { state: 'failed', ms: m.ms, detail: String(result.error) }
-        : { state: 'done', ms: m.ms })
+  /** The voice handed a request on: the person's words since the last one
+   *  go into the chat, and its reply goes back to be told. */
+  private onCall(item: { call_id?: string; name?: string; arguments?: string }) {
+    const callId = String(item.call_id ?? '')
+    if (!callId || this.calls.has(callId)) return
+    let args: Record<string, unknown> = {}
+    try { args = JSON.parse(item.arguments || '{}') } catch { /* none */ }
+    if (item.name !== ASK_TOOL) {
+      this.result(callId, { error: `no tool named ${item.name}` })
       return
     }
-    if (name === 'cancel_task' && result.ok && args.task_id) this.finishActivity(String(args.task_id), { state: 'failed', detail: 'Stopped' })
-    const detail = typeof args.question === 'string' ? args.question : typeof args.task === 'string' ? args.task : undefined
-    if (result.task_id && !result.error && !result.answer) {
-      this.putActivity({ id: String(result.task_id), label, detail, state: 'running' })
-      return
-    }
-    this.putActivity({ id: `tool-${this.nextId++}`, label, detail, state: result.error ? 'failed' : 'done', ms: m.ms })
+    const heard = [...this.heard.values()].join(' ').replace(/\s+/g, ' ').trim()
+    this.heard.clear()
+    const request = String(args.request ?? args.question ?? '').trim()
+    const abort = new AbortController()
+    const task = `task-${this.nextId++}`
+    this.calls.set(callId, { task, abort })
+    this.putTask({ id: task, text: heard || request, state: 'running' })
+    this.opts.answer({ heard, request, signal: abort.signal }).then(
+      answer => {
+        if (!this.calls.delete(callId)) return
+        this.putTask({ id: task, text: heard || request, state: 'done' })
+        this.result(callId, { answer })
+      },
+      (e: unknown) => {
+        if (!this.calls.delete(callId)) return
+        const why = String((e as Error)?.message ?? e)
+        this.putTask({ id: task, text: heard || request, state: abort.signal.aborted ? 'stopped' : 'failed' })
+        this.result(callId, { error: why })
+      },
+    )
+  }
+
+  private result(callId: string, output: object) {
+    this.send({ type: 'response.item.create', item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(output) } })
+    this.send({ type: 'response.create' })
   }
 }

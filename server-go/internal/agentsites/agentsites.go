@@ -271,6 +271,9 @@ func (s *Sites) ProbeSite(ctx context.Context, site, key string, authEnabled boo
 			out = st.Clone()
 		}
 		why := pwcode.UnusableReason(st)
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			why = pe.Error()
+		}
 		out.Set("usable", st != nil)
 		out.Set("why", nullable(why))
 		return out, nil
@@ -281,6 +284,11 @@ func (s *Sites) ProbeSite(ctx context.Context, site, key string, authEnabled boo
 	}
 	st := jsonv.Obj(v)
 	why := pwcode.UnusableReason(st)
+	if why == "" {
+		if err := s.Daemon.CheckPlatform(ctx, c, st); err != nil {
+			why = err.Error()
+		}
+	}
 	out := jsonv.NewObject()
 	if st != nil {
 		out = st.Clone()
