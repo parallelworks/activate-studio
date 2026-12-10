@@ -167,8 +167,8 @@ One row per passage of the selected model, `cid` naming the `gchunks` row,
 A chunk longer than the model's input window is embedded as several
 passages, so every character is seen; the window comes from what the
 server reports, the limit set in Settings, the size a pass learned, or 800
-characters. The cache key names the model, the cut's shape and the passage
-(`w<cap>.<step>:<hash>`), so a window change re-embeds. The pass replaces
+characters. The cache key names the endpoint, the model, the cut's shape and
+the passage (`w<cap>.<step>:<hash>`), so a window or endpoint change re-embeds. The pass replaces
 the folder's rows whole: the passages are numbered afresh on every write of
 a folder, so a row left from another model could name text it was not
 computed from.
