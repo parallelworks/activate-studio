@@ -126,22 +126,36 @@ func (m *Module) platformRefused(r *http.Request, c *conversations.Conversation,
 	if why == "" {
 		return nil
 	}
-	var pe *pwcode.PlatformError
+	pe := m.lastRefused(r, why)
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
-		pe = m.relayRefused(r, c.PWCode.Machine)
-	} else if client, _, err := m.pwcodeDaemon(r); err == nil {
-		pe = pwSites().Daemon.LastRefused(client)
+		if pe = m.relayRefused(r, c.PWCode.Machine); pe != nil && pe.Error() != why {
+			pe = nil
+		}
 	}
-	if pe == nil || pe.Error() != why {
+	if pe == nil {
 		return nil
 	}
 	return pe.JSON()
 }
 
+// lastRefused is the refusal of the pw code the Studio drives for r's
+// viewer that why says, or nil.
+func (m *Module) lastRefused(r *http.Request, why string) *pwcode.PlatformError {
+	client, _, err := m.pwcodeDaemon(r)
+	if err != nil {
+		return nil
+	}
+	if pe := pwSites().Daemon.LastRefused(client); pe != nil && pe.Error() == why {
+		return pe
+	}
+	return nil
+}
+
 // pwcodeRestart stops the viewer's pw code and starts it on the Studio's
-// platform: that of the conversation named, or the one the Studio drives
-// for them. sessions is how many live sessions the person agreed to end;
-// where there are more, none is stopped and the answer says how many.
+// platform: that of the conversation or the machine named, or the one the
+// Studio drives for them. sessions is how many live sessions the person
+// agreed to end; where there are more, none is stopped and the answer says
+// how many.
 func (m *Module) pwcodeRestart(w http.ResponseWriter, r *http.Request) error {
 	if codesessions.CrossSite(r) {
 		return pwErr(403, "pw code is restarted from the Studio's own pages.")
@@ -156,6 +170,9 @@ func (m *Module) pwcodeRestart(w http.ResponseWriter, r *http.Request) error {
 		if c, cerr := m.ownPWChat(r, id); cerr == nil && c.PWCode != nil && c.PWCode.Relay {
 			client, err = m.relayedDaemon(r, c.PWCode.Machine)
 		}
+	}
+	if machine := jsString(b.M()["machine"]); machine != "" && machine != directMachine {
+		client, err = m.relayedDaemon(r, machine)
 	}
 	if err != nil {
 		return err

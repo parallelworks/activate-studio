@@ -176,6 +176,9 @@ func (m *Module) newRelaySession(ctx context.Context, t *pwTarget, old *conversa
 	}
 	s, err := pwcode.CreateSession(ctx, t.client, req)
 	if err != nil {
+		if pwcode.OnAnotherPlatform(err) != nil {
+			return relayStart{err: err}
+		}
 		return relayStart{err: pwErr(502, "ACTIVATE did not start a session on "+firstNonEmpty(old.MachineName, old.Machine)+": "+apiMessage(err))}
 	}
 	id := firstNonEmpty(jsonv.String(jsonv.Path(s, "id")), jsonv.String(jsonv.Path(s, "session", "id")))

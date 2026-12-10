@@ -1,8 +1,10 @@
 package pwcode
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +40,7 @@ const (
 // The platform a daemon's process runs on, as its pw resolves it.
 func TestProcessPlatform(t *testing.T) {
 	contexts := map[string]string{"mine": studioHost, "theirs": otherHost}
+	one := map[string]string{"mine": studioHost, "also-mine": studioHost}
 	named := func(h string) string { return "pwt_" + base64.RawURLEncoding.EncodeToString([]byte(h)) }
 	for _, c := range []struct {
 		name  string
@@ -62,11 +65,26 @@ func TestProcessPlatform(t *testing.T) {
 		{"the current context, changed as it started", process{args: "pw code daemon run", env: true, started: 1000, changed: 999}, "", false},
 		{"no file to date", process{args: "pw code daemon run", env: true, started: 1000}, "", false},
 		{"its environment hidden", process{args: "pw code[v8.1.2] daemon run", started: 1000, changed: 900}, "", false},
+		// pw there is signed in to one platform: what wrote its file when
+		// does not matter, nor that its environment is hidden.
+		{"one platform", process{args: "pw code[v8.1.2] daemon run", started: 1000, changed: 1100, contexts: one}, studioHost, false},
+		{"one other platform", process{args: "pw code[v8.1.2] daemon run", contexts: map[string]string{"theirs": otherHost}}, otherHost, false},
+		{"one platform, its environment's another", process{args: "pw code daemon run", env: true, pwHost: otherHost, contexts: one}, otherHost, true},
+		{"one platform, the login's another", process{args: "pw code[v8.1.2] daemon run", pwHost: otherHost, contexts: one}, "", false},
+		{"one platform, the login's key another's", process{args: "pw code[v8.1.2] daemon run", apiKey: named(otherHost), contexts: one}, "", false},
+		{"one platform, the login's key its own", process{args: "pw code[v8.1.2] daemon run", apiKey: named(studioHost), pwHost: studioHost, contexts: one}, studioHost, false},
+		{"a context with no platform", process{args: "pw code[v8.1.2] daemon run", contexts: map[string]string{"mine": studioHost, "x": ""}}, "", false},
+		{"not signed in", process{args: "pw code[v8.1.2] daemon run", contexts: map[string]string{}}, "", false},
 	} {
 		c.f.uid, c.f.me = "501", "501"
-		c.f.contexts, c.f.current = contexts, "mine"
+		if c.f.current = "mine"; c.f.contexts == nil {
+			c.f.contexts = contexts
+		}
 		if host, fixed := c.f.platformHost(); host != c.host || fixed != c.fixed {
 			t.Errorf("%s: %q %v", c.name, host, fixed)
+		}
+		if c.host == "" && c.f.unknown("") == "" {
+			t.Errorf("%s: no reason", c.name)
 		}
 		c.f.me = "502"
 		if host, _ := c.f.platformHost(); host != "" {
@@ -75,11 +93,18 @@ func TestProcessPlatform(t *testing.T) {
 	}
 }
 
+// pwLists is pw's JSON list of items as it prints one.
+func pwLists(items ...string) string {
+	var out bytes.Buffer
+	json.Indent(&out, []byte("["+strings.Join(items, ",")+"]"), "", "  ")
+	return out.String()
+}
+
 func TestParseProcess(t *testing.T) {
 	// Linux, over ssh: the platform's lines, then pw's contexts.
 	f := parseProcess("uid 501\nargs /home/me/bin/pw code daemon run \nstat 77 (pw (x) y) S 1 77 77 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 18 0 5000 1 2\n" +
 		"btime 1000\ntck 100\nme 501\nnow 2000\nenv yes\nPW_CONTEXT \nPW_PLATFORM_HOST \nfile /home/me/.config/pw/credentials\nmtime 900\ncontexts\n" +
-		`[{"name":"a","server":"https://studio.example","isCurrent":true},{"name":"b","server":"other.example"}]` + "\n")
+		pwLists(`{"name":"a","server":"https://studio.example","isCurrent":true}`, `{"name":"b","server":"other.example"}`) + "\nBye [for now]\n")
 	if f.started != 1050 || f.changed != 900 || !f.env || f.current != "a" || f.contexts["b"] != otherHost || f.args != "/home/me/bin/pw code daemon run" {
 		t.Fatalf("%+v", f)
 	}
@@ -414,7 +439,7 @@ func TestRemoteStartNamesThePlatform(t *testing.T) {
 		}
 		return cmd.Args[len(cmd.Args)-1]
 	}
-	list = `[{"name":"b","server":"other.example","isCurrent":true},{"name":"a","server":"studio.example"}]`
+	list = pwLists(`{"name":"b","server":"other.example","isCurrent":true}`, `{"name":"a","server":"studio.example"}`)
 	if got := start("one"); got != "pw code daemon proxy --ensure --context a --platform-host "+studioHost {
 		t.Fatal(got)
 	}
@@ -423,7 +448,7 @@ func TestRemoteStartNamesThePlatform(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Signed in to another platform only: none is started.
-	list = `[{"name":"b","server":"other.example","isCurrent":true}]`
+	list = pwLists(`{"name":"b","server":"other.example","isCurrent":true}`)
 	if got := start("three"); got != "pw code daemon proxy" {
 		t.Fatal(got)
 	}

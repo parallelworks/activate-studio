@@ -34,6 +34,8 @@ import type { Translate } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
 import { STUDIO_MACHINE } from './newChatStart'
+import { canRestart, RestartPWCode } from './platform'
+import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
 import { notListed } from './chatCommands'
 import { AccountChip, AccountPanelModal } from './session/AccountPanel'
@@ -365,6 +367,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     cwd: detail.workspace,
   } : null), [detail?.workspace, machine, !!sessions.data, listedMachine?.name, listedMachine?.hostname]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // pw code there is not on this Studio's platform, and nothing went to it.
+  const refused = useRefused(ofMachine(machine))
+  const restart = refused && canRestart(refused)
+    ? <RestartPWCode platform={refused} conversationId={conversationId ?? null} machine={machine} onRestarted={screen.retry} />
+    : null
   const noticeText = notice?.text ?? note
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
@@ -474,6 +481,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 <div className="pwcode-session-failed">
                   <p role="alert">{describeError(read.error) || 'The session could not be read.'}</p>
                   <button type="button" className="code-approval-more" onClick={screen.retry}>Try again</button>
+                  {restart}
                 </div>
               ) : undefined}
               banners={banner}
@@ -518,6 +526,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
                   )}
                   {noticeCard}
+                  {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,

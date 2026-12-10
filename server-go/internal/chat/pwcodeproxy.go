@@ -67,13 +67,18 @@ var settingsFields = map[string]bool{"permissionMode": true, "model": true, "eff
 // writeProblem answers as the platform does (application/problem+json), so
 // the view's error words read it.
 func writeProblem(w http.ResponseWriter, status int, msg string) error {
+	return writeProblemWith(w, status, msg)
+}
+
+// writeProblemWith is writeProblem with more members, as NewObject has them.
+func writeProblemWith(w http.ResponseWriter, status int, msg string, more ...any) error {
 	if status < 400 {
 		status = http.StatusBadGateway
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	b, _ := jsonv.Marshal(jsonv.NewObject("title", http.StatusText(status), "status", status, "detail", msg))
+	b, _ := jsonv.Marshal(jsonv.NewObject(append([]any{"title", http.StatusText(status), "status", status, "detail", msg}, more...)...))
 	_, _ = w.Write(b)
 	return nil
 }
@@ -166,6 +171,9 @@ func (m *Module) pageSession(r *http.Request) (*conversations.Conversation, *pwT
 	c := &conversations.Conversation{PWCode: link}
 	if machine == directMachine {
 		if why := m.pwcodeUnavailable(r.Context(), r); why != "" {
+			if pe := m.lastRefused(r, why); pe != nil {
+				return nil, nil, pe
+			}
 			return nil, nil, pwErr(409, why)
 		}
 		client, site, err := m.pwcodeDaemon(r)
@@ -1131,6 +1139,9 @@ func apiStatus(err error) int {
 // writeErr answers err as a problem.
 func writeErr(w http.ResponseWriter, err error) error {
 	status, msg := problemOf(err)
+	if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+		return writeProblemWith(w, status, msg, "platform", pe.JSON())
+	}
 	return writeProblem(w, status, msg)
 }
 

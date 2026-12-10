@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
 import { readEngine, useEngine } from '../chatEngine'
+import { clearRefused, ofChat, useRefused } from './refused'
 
 /**
  * pw code that runs on another ACTIVATE platform than the Studio's, or
@@ -17,7 +18,12 @@ export interface PWCodePlatform {
   /** pw there is signed in to another platform only, so the Studio cannot
    *  start pw code there on its own. */
   elsewhere?: boolean
+  /** The machine's id, where the chat it was for does not name it yet. */
+  machine?: string
 }
+
+/** Whether a restart can put it on the Studio's platform. */
+export const canRestart = (p: PWCodePlatform): boolean => !p.elsewhere && !!p.studio
 
 const live = (n: number) => (n === 1 ? '1 live session' : `${n} live sessions`)
 
@@ -26,22 +32,25 @@ const live = (n: number) => (n === 1 ? '1 live session' : `${n} live sessions`)
  * sessions the server stops nothing and says how many, and the person is
  * asked first; their yes is for that many.
  */
-export function RestartPWCode({ platform, conversationId }: { platform: PWCodePlatform; conversationId: string | null }) {
+export function RestartPWCode({ platform, conversationId, machine = platform.machine, onRestarted }: { platform: PWCodePlatform; conversationId: string | null; machine?: string; onRestarted?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [sessions, setSessions] = useState(0)
   const [error, setError] = useState('')
-  if (platform.elsewhere || !platform.studio) return null
+  if (!canRestart(platform)) return null
   const run = async (agreed: number) => {
     setBusy(true); setError('')
     try {
       const res = await fetch('/api/chat/pwcode/restart', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessions: agreed, ...(conversationId ? { conversation: conversationId } : {}) }),
+        body: JSON.stringify({ sessions: agreed, ...(conversationId ? { conversation: conversationId } : {}), ...(machine ? { machine } : {}) }),
       })
       const d = await res.json().catch(() => ({})) as { restarted?: boolean; sessions?: number; error?: string; detail?: string }
       if (!res.ok) throw new Error(d.error ?? d.detail ?? `The Studio answered ${res.status}.`)
       setSessions(d.restarted ? 0 : d.sessions ?? 0)
-      if (d.restarted) await readEngine(conversationId)
+      if (!d.restarted) return
+      clearRefused()
+      onRestarted?.()
+      await readEngine(conversationId)
     } catch (e) {
       setSessions(0)
       setError((e as Error).message)
@@ -64,15 +73,19 @@ export function RestartPWCode({ platform, conversationId }: { platform: PWCodePl
 }
 
 /** Over the composer of a chat pw code answers, while pw code is on
- *  another platform than the Studio's. */
+ *  another platform than the Studio's, or after it refused a message for
+ *  that. */
 export function PWCodePlatformNotice({ conversationId }: { conversationId: string | null }) {
   const { info, current } = useEngine(conversationId)
-  if (!info?.platform || (current || info.current) !== 'pwcode') return null
+  const refused = useRefused(ofChat(conversationId))
+  const listed = info?.platform && (current || info.current) === 'pwcode' ? info.platform : undefined
+  const platform = refused ?? listed
+  if (!platform) return null
   return (
     <div className="cred-banner pwcode-notice" data-testid="pwcode-platform-notice">
-      <Callout variant="bar" tone="warning" title="pw code is on another ACTIVATE platform">
-        <p>{info.reason}</p>
-        <RestartPWCode platform={info.platform} conversationId={conversationId} />
+      <Callout variant="bar" tone="warning" title={platform.daemon ? 'pw code is on another ACTIVATE platform' : 'pw code may be on another ACTIVATE platform'}>
+        {!refused && <p>{info?.reason}</p>}
+        <RestartPWCode platform={platform} conversationId={conversationId} />
       </Callout>
     </div>
   )

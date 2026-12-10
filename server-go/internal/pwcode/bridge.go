@@ -125,17 +125,11 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 	if ok && (t.other == "" && time.Since(t.at) < time.Hour || time.Since(t.at) < time.Minute) {
 		return t, nil
 	}
-	out, err := s.run(ctx, at, "pw context ls -o json 2>/dev/null || echo '[]'")
+	out, err := s.run(ctx, at, remote.Sh(contextsScript))
 	if err != nil {
 		return t, &DaemonError{Message: err.Error(), Unreached: true, Site: at.resource}
 	}
-	var names map[string]string
-	current := ""
-	if i := strings.Index(out, "[{"); i >= 0 {
-		if v, err := jsonv.DecodeString(strings.TrimSpace(out[i:])); err == nil {
-			names, current = listedContexts(v)
-		}
-	}
+	names, current := contextsIn(out)
 	t = startTarget{at: time.Now()}
 	if host != "" && platform.NormalizeHost(host) != "" {
 		name := ""
