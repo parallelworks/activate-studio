@@ -82,9 +82,15 @@ describe('a cluster shell whose tunnel is down', () => {
 
   it('is still found when the answer arrives in pieces', () => {
     let seen = ''
-    for (const chunk of ['[ERROR] Cluster', ' tunnel not connected.', ' The cluster may still be starting up.']) {
+    // Fixed expectations: the phrase only becomes whole with the second chunk.
+    const steps: [string, string | null][] = [
+      ['[ERROR] Cluster', null],
+      [' tunnel not connected.', TUNNEL_MESSAGE],
+      [' The cluster may still be starting up.', TUNNEL_MESSAGE],
+    ]
+    for (const [chunk, want] of steps) {
       seen += chunk
-      expect(tunnelFailure(seen)).toBe(seen.toLowerCase().includes('cluster tunnel not connected') ? TUNNEL_MESSAGE : null)
+      expect(tunnelFailure(seen)).toBe(want)
     }
   })
 
