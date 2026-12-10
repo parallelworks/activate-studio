@@ -829,6 +829,8 @@ export interface EmbedEndpoint {
   hasKey: boolean
   source: 'stored' | 'env' | 'none'
   addedAt?: string
+  /** Whether the embedding endpoint preview is on (Settings, Feature previews). */
+  preview?: boolean
 }
 /** The input limit an endpoint's server reports for a model: tokens as it
  *  says, and the characters the window uses (conservatively, 3 a token). */

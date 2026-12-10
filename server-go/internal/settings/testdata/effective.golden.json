@@ -53,6 +53,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -122,6 +123,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": true,
    "updates": {
@@ -191,6 +193,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": true,
    "updates": {
@@ -266,6 +269,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": true,
    "updates": {
@@ -353,6 +357,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -427,6 +432,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -509,6 +515,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": true,
    "aiEnabled": true,
    "updates": {
@@ -596,6 +603,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -683,6 +691,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -770,6 +779,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -857,6 +867,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -943,6 +954,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -1030,6 +1042,7 @@
    "voicePreview": true,
    "voiceService": "http://127.0.0.1:8770",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -1118,6 +1131,7 @@
    "voicePreview": true,
    "voiceService": "http://127.0.0.1:8770",
    "extdbPreview": false,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -1204,6 +1218,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": true,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {
@@ -1291,6 +1306,7 @@
    "voicePreview": false,
    "voiceService": "",
    "extdbPreview": true,
+   "embedEndpointPreview": false,
    "setupDone": false,
    "aiEnabled": false,
    "updates": {

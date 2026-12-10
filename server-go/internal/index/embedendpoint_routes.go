@@ -29,7 +29,7 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	}))
 
 	mux.HandleFunc("PUT /api/embed/endpoint", wrap(func(w http.ResponseWriter, r *http.Request) error {
-		if err := ix.requireAdmin(r); err != nil {
+		if err := ix.requireEndpointAdmin(r); err != nil {
 			return err
 		}
 		body := readBody(r)
@@ -50,7 +50,7 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	}))
 
 	clear := func(w http.ResponseWriter, r *http.Request) error {
-		if err := ix.requireAdmin(r); err != nil {
+		if err := ix.requireEndpointAdmin(r); err != nil {
 			return err
 		}
 		if err := store().Clear(); err != nil {
@@ -64,7 +64,7 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	mux.HandleFunc("POST /api/embed/endpoint/clear", wrap(clear))
 
 	mux.HandleFunc("POST /api/embed/endpoint/models", wrap(func(w http.ResponseWriter, r *http.Request) error {
-		if err := ix.requireAdmin(r); err != nil {
+		if err := ix.requireEndpointAdmin(r); err != nil {
 			return err
 		}
 		body := readBody(r)
@@ -78,7 +78,7 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 	}))
 
 	mux.HandleFunc("POST /api/embed/endpoint/test", wrap(func(w http.ResponseWriter, r *http.Request) error {
-		if err := ix.requireAdmin(r); err != nil {
+		if err := ix.requireEndpointAdmin(r); err != nil {
 			return err
 		}
 		body := readBody(r)
@@ -113,4 +113,14 @@ func stringList(v any) []string {
 		out = strings.Split(x, ",")
 	}
 	return out
+}
+
+// requireEndpointAdmin is requireAdmin for the endpoint's changes, which
+// also need the embedding endpoint preview on (Settings, Feature
+// previews): off, they answer 404 as if the routes were not there.
+func (ix *Indexer) requireEndpointAdmin(r *http.Request) error {
+	if !embedendpoint.Enabled() {
+		return apierr.New(404, "the embedding endpoint is a feature preview that is off: turn it on under Settings, Feature previews")
+	}
+	return ix.requireAdmin(r)
 }

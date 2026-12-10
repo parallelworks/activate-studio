@@ -34,6 +34,14 @@ import (
 // FileName is the file beside indexing.json.
 const FileName = "embed-endpoint.json"
 
+// Enabled reports whether the embedding endpoint preview is on (Settings,
+// Feature previews; EMBED_ENDPOINT_PREVIEW=1). Off, the store answers as if
+// no endpoint were set up, so every embedding and search uses the Studio's
+// own model; a saved endpoint is kept for when it is on again. The server
+// sets it from its settings at start; on by default so the package works
+// alone.
+var Enabled = func() bool { return true }
+
 // Source says where the endpoint in force comes from.
 type Source string
 
@@ -63,6 +71,8 @@ type Summary struct {
 	HasKey   bool     `json:"hasKey"`
 	Source   Source   `json:"source"`
 	AddedAt  string   `json:"addedAt,omitempty"`
+	// Preview is whether the embedding endpoint preview is on.
+	Preview bool `json:"preview"`
 }
 
 type stored struct {
@@ -130,6 +140,9 @@ func (s *Store) keyOf(v *stored) string {
 // Resolve is the endpoint in force: the stored one when there is one, else
 // the deployment's environment.
 func (s *Store) Resolve() Config {
+	if !Enabled() {
+		return Config{Source: SourceNone}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.read(); v != nil {
@@ -150,18 +163,21 @@ func (s *Store) Resolve() Config {
 
 // Summary is what a page may see of the endpoint in force.
 func (s *Store) Summary() Summary {
+	if !Enabled() {
+		return Summary{Models: []string{}, Source: SourceNone}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.read(); v != nil {
 		key := s.keyOf(v)
-		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), MaxChars: v.MaxChars, Last4: v.Last4, HasKey: key != "", Source: SourceStored, AddedAt: v.AddedAt}
+		return Summary{BaseURL: v.BaseURL, Models: clean(v.Models), MaxChars: v.MaxChars, Last4: v.Last4, HasKey: key != "", Source: SourceStored, AddedAt: v.AddedAt, Preview: true}
 	}
 	base := strings.TrimSpace(os.Getenv("STUDIO_EMBED_ENDPOINT"))
 	if base == "" {
-		return Summary{Models: []string{}, Source: SourceNone}
+		return Summary{Models: []string{}, Source: SourceNone, Preview: true}
 	}
 	key := os.Getenv("STUDIO_EMBED_API_KEY")
-	return Summary{BaseURL: strings.TrimRight(base, "/"), Models: clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")), MaxChars: envChars(), Last4: last4(key), HasKey: key != "", Source: SourceEnv}
+	return Summary{BaseURL: strings.TrimRight(base, "/"), Models: clean(strings.Split(os.Getenv("STUDIO_EMBED_MODELS"), ",")), MaxChars: envChars(), Last4: last4(key), HasKey: key != "", Source: SourceEnv, Preview: true}
 }
 
 // Models are the models libraries may choose: the stored endpoint's when
@@ -169,6 +185,9 @@ func (s *Store) Summary() Summary {
 // endpoint configured, so a library's saved model can be checked against
 // what the deployment offers.
 func (s *Store) Models() []string {
+	if !Enabled() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.read(); v != nil {

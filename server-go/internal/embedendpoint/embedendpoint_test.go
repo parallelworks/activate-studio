@@ -104,3 +104,31 @@ func TestStoredWinsOverEnvironment(t *testing.T) {
 		t.Fatalf("after clear %+v", c)
 	}
 }
+
+// With the preview off, a saved endpoint is kept but answers as none, so
+// every embedding and search uses the Studio's own model; on again, it is
+// back as it was.
+func TestPreviewOffHidesASavedEndpoint(t *testing.T) {
+	s := Of(t.TempDir())
+	if _, err := s.Save("https://openrouter.ai/api/v1", "sk-secret-9876", []string{"baai/bge-base-en-v1.5"}, 600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Enabled = func() bool { return true } })
+	Enabled = func() bool { return false }
+	if c := s.Resolve(); c.Source != SourceNone || c.BaseURL != "" || c.Key != "" || len(c.Models) != 0 {
+		t.Fatalf("off: resolve %+v", c)
+	}
+	if sum := s.Summary(); sum.Preview || sum.Source != SourceNone || sum.BaseURL != "" || len(sum.Models) != 0 {
+		t.Fatalf("off: summary %+v", sum)
+	}
+	if s.Listed("baai/bge-base-en-v1.5") {
+		t.Fatal("off: the model is still listed")
+	}
+	Enabled = func() bool { return true }
+	if c := s.Resolve(); c.Source != SourceStored || c.MaxChars != 600 || len(c.Models) != 1 {
+		t.Fatalf("on again: resolve %+v", c)
+	}
+	if !s.Summary().Preview {
+		t.Fatal("on again: summary says the preview is off")
+	}
+}

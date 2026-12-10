@@ -6,6 +6,13 @@ time. By default both use the Studio's offline model, all-MiniLM-L6-v2
 the default. This page covers choosing another model per library from an
 OpenAI-compatible embeddings endpoint.
 
+It is a feature preview: Settings, Feature previews, **Embedding models from
+an endpoint** (`embedEndpointPreview`, or `EMBED_ENDPOINT_PREVIEW=1`). Off,
+the Embedding model tab and a library's model choice are hidden, the
+endpoint's routes other than its summary answer 404, and every library
+embeds with the offline model; an endpoint already saved is kept for when
+it is on again.
+
 ## Per-library model choice
 
 A library's index settings carry `embedModel` (`indexing.json`):

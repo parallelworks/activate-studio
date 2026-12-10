@@ -73,7 +73,12 @@ type Effective struct {
 	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
 	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
 	// it on for a deployment.
-	ExtdbPreview           bool              `json:"extdbPreview"`
+	ExtdbPreview bool `json:"extdbPreview"`
+	// EmbedEndpointPreview is the embedding endpoint preview: Settings,
+	// Indexing, Embedding model, and a library's model from it. Off, the
+	// Studio embeds with its own model only. EMBED_ENDPOINT_PREVIEW=1 turns
+	// it on for a deployment.
+	EmbedEndpointPreview   bool              `json:"embedEndpointPreview"`
 	SetupDone              bool              `json:"setupDone"`
 	AiEnabled              bool              `json:"aiEnabled"`
 	Updates                UpdatePolicy      `json:"updates"`
@@ -383,6 +388,7 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.VoicePreview = or(b("voicePreview"), env("VOICE_PREVIEW") == "1")
 	e.VoiceService = or(str("voiceService"), env("VOICE_SERVICE_URL"))
 	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
+	e.EmbedEndpointPreview = or(b("embedEndpointPreview"), env("EMBED_ENDPOINT_PREVIEW") == "1")
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {

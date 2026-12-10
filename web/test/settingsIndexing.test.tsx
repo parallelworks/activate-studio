@@ -78,7 +78,7 @@ describe('Settings, Indexing', () => {
       { id: 'indexing', label: 'Indexing', group: 'Studio' },
     ])
     expect(rows.map(r => r.id)).not.toContain('libraries')
-    expect(INDEXING_TABS.map(t => t.label)).toEqual(['Libraries', 'Sync and search', 'Building', 'Storage and logs'])
+    expect(INDEXING_TABS.map(t => t.label)).toEqual(['Libraries', 'Sync and search', 'Building', 'Embedding model', 'Storage and logs'])
   })
 
   it('maps its tabs and the old addresses to the section', () => {

@@ -203,11 +203,13 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
             <SegmentedControl options={MEANING_SPEED_OPTIONS} value={s.meaningSpeed} disabled={!!locked || saving !== null || s.meaning === 'off'}
               onValueChange={v => { if (v) void save({ meaningSpeed: v as IndexSettings['meaningSpeed'] }, 'meaningSpeed') }} />
           </Field>
-          <Field label="Embedding model" description={embedHelp(info.embed?.source, info.embed?.models.length ?? 0)}>
-            <Select items={embedItems(s.embedModel, info.embed?.models ?? [])} value={s.embedModel ?? ''}
-              disabled={!!locked || saving !== null || s.meaning === 'off'}
-              onValueChange={v => { if (v !== null) void save({ embedModel: v }, 'embedModel') }} />
-          </Field>
+          {info.embed?.preview && (
+            <Field label="Embedding model" description={embedHelp(info.embed.source, info.embed.models.length)}>
+              <Select items={embedItems(s.embedModel, info.embed.models)} value={s.embedModel ?? ''}
+                disabled={!!locked || saving !== null || s.meaning === 'off'}
+                onValueChange={v => { if (v !== null) void save({ embedModel: v }, 'embedModel') }} />
+            </Field>
+          )}
         </IndexGroup>
 
         <AllLeaveOut main={main} locked={locked} />
