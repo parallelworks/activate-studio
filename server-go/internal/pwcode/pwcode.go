@@ -87,6 +87,8 @@ type Service struct {
 	platforms     platformChecks
 	processOf     func(at daemonAt, pid int) (string, error)
 	checkPlatform bool
+
+	ownFields
 }
 
 type startFlight struct {
@@ -99,6 +101,7 @@ type startFlight struct {
 func New(p *platform.Platform) *Service {
 	s := &Service{p: p}
 	s.local = &localClient{s: s}
+	s.account, s.own = &localClient{s: s, at: accounts}, &localClient{s: s, at: studios}
 	s.bridges = newBridges(s)
 	return s
 }
@@ -109,14 +112,25 @@ func (s *Service) Local() Client { return s.local }
 // IsLocal reports whether c is this host's daemon.
 func (s *Service) IsLocal(c Client) bool { _, ok := c.(*localClient); return ok }
 
-type localClient struct{ s *Service }
+type localClient struct {
+	s  *Service
+	at place
+}
 
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	client := &http.Client{Transport: l.s.transport(openRoute(route))}
+	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
+		return l.s.listBoth(ctx, route, timeout)
+	}
+	tr, used := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
-	return Request(ctx, client, method, route, body, timeout)
+	v, err := Request(ctx, client, method, route, body, timeout)
+	if err == nil && used() == studios {
+		l.s.madeOwn(method, route, v)
+	}
+	return v, err
 }
 
 // Doer sends one HTTP request (an *http.Client, or a bridge's pipe).
@@ -345,12 +359,14 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
-	client := &http.Client{Transport: l.s.transport(false)}
+	tr, _ := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	return RequestStream(ctx, client, route)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
-	client := &http.Client{Transport: l.s.transport(false)}
+	tr, _ := l.s.transport(l.at, route)
+	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
 	return RequestBytes(ctx, client, route, max)
 }
@@ -451,8 +467,10 @@ func UnusableReason(st *jsonv.Object) string {
 // EnsureDaemon is ensureDaemon: the local daemon's status, starting it on
 // the Studio's platform (`pw code daemon start --context ctx
 // --platform-host host`, then up to 40 polls 250 ms apart) when none
-// answers. One on another platform is refused (PlatformError). Concurrent
-// callers share one start.
+// answers. Where the one that answers is on another platform, or a
+// terminal may want it on one, it is the Studio's own daemon's instead
+// (owndaemon.go), and where there can be none, a PlatformError.
+// Concurrent callers share one start.
 func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 	s.startMu.Lock()
 	f := s.starting
@@ -477,28 +495,67 @@ func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 }
 
 func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
-	st := s.Status(ctx, nil)
+	st := s.Status(ctx, s.account)
 	if st == nil && s.p.Stopped() {
-		// Started by the Studio, the daemon would run on the pw CLI's
-		// sign-in, which the Studio was told to stop using.
-		return nil, &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
+		return nil, errStopped()
 	}
-	if st == nil {
-		args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
-		// pw waits out a daemon that is still stopping before it starts one.
-		if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit}); err != nil {
-			return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+	var refused error
+	if st != nil {
+		if why := UnusableReason(st); why != "" {
+			return nil, &DaemonError{Message: why}
 		}
-		for i := 0; i < 40 && st == nil; i++ {
-			time.Sleep(250 * time.Millisecond)
-			st = s.Status(ctx, nil)
+		if refused = s.allowed(ctx, daemonAt{}, st); refused == nil {
+			return st, nil
 		}
+		if pe := OnAnotherPlatform(refused); pe == nil || pe.unread {
+			return nil, refused
+		}
+	}
+	// The account's daemon is left as it is: the Studio has its own beside
+	// it, where one can run.
+	if s.ownState() != "" && (refused != nil || !s.sharesStart()) {
+		if own, err := s.ensureOwn(ctx); err == nil {
+			return own, nil
+		}
+	}
+	if refused != nil {
+		return nil, refused
+	}
+	st, err := s.start(ctx, s.account, nil)
+	if err != nil {
+		return nil, err
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
 	}
 	if err := s.allowed(ctx, daemonAt{}, st); err != nil {
 		return nil, err
+	}
+	return st, nil
+}
+
+// errStopped is a daemon not started, since it would run on the pw CLI's
+// sign-in, which the Studio was told to stop using.
+func errStopped() error {
+	return &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
+}
+
+// start starts c's daemon on the Studio's platform, with env over the
+// Studio's own environment, and gives its status, nil where it does not
+// answer. One already running is left as it is.
+func (s *Service) start(ctx context.Context, c *localClient, env map[string]string) (*jsonv.Object, error) {
+	if st := s.Status(ctx, c); st != nil {
+		return st, nil
+	}
+	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
+	// pw waits out a daemon that is still stopping before it starts one.
+	if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+		return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+	}
+	var st *jsonv.Object
+	for i := 0; i < 40 && st == nil; i++ {
+		time.Sleep(250 * time.Millisecond)
+		st = s.Status(ctx, c)
 	}
 	return st, nil
 }
