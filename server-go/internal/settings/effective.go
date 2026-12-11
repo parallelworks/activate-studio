@@ -173,22 +173,30 @@ var PersonalSections = []string{"chat", "library", "transfers", "search", "query
 const SectionsGen = 2
 
 // newPages are pages added after lists of sections were first saved,
-// each with the generation that added it and the page it follows.
+// each with the generation that added it and the page it follows. A page
+// that deployed asks for joins a list that came from a deployment's own
+// STUDIO_SECTIONS only when that list names it: setup saves the
+// deployment's list, and an index viewer should not gain a shell.
 var newPages = []struct {
 	id, after string
 	gen       int
-}{{"transfers", "library", 1}, {"terminal", "agents", 2}}
+	deployed  bool
+}{{"transfers", "library", 1, false}, {"terminal", "agents", 2, true}}
 
 // WithNewPages is a saved sections list with the pages added since it
 // was saved, each after the page it follows. A list saved since a page
-// was added keeps the choice it records, on or off.
-func WithNewPages(sections []string, gen int) []string {
+// was added keeps the choice it records, on or off. deployment is the
+// deployment's STUDIO_SECTIONS, empty when it sets none.
+func WithNewPages(sections []string, gen int, deployment []string) []string {
 	if len(sections) == 0 {
 		return sections
 	}
 	out := sections
 	for _, p := range newPages {
 		if gen >= p.gen || slices.Contains(out, p.id) {
+			continue
+		}
+		if p.deployed && len(deployment) > 0 && !slices.Contains(deployment, p.id) {
 			continue
 		}
 		i := slices.Index(out, p.after)
@@ -330,7 +338,7 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.KbLabel = or(str("kbLabel"), s.envOr("KB_LABEL", s.MainLabel()))
 	switch {
 	case list("sections") != nil:
-		e.Sections = WithNewPages(*list("sections"), int(or(num("sectionsGen"), 0)))
+		e.Sections = WithNewPages(*list("sections"), int(or(num("sectionsGen"), 0)), splitList(env("STUDIO_SECTIONS")))
 	case env("STUDIO_SECTIONS") != "":
 		e.Sections = splitList(env("STUDIO_SECTIONS"))
 	case freshPersonal:

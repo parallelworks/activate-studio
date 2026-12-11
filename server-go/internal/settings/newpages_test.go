@@ -35,9 +35,18 @@ func TestSavedSectionsGainNewPages(t *testing.T) {
 			}
 		})
 	}
+	// A list a deployment's STUDIO_SECTIONS chose gains the terminal only
+	// when that list names it; Transfers it gains as before.
+	viewer := []string{"library", "search", "overview"}
+	if got := WithNewPages(viewer, 0, viewer); !slices.Equal(got, []string{"library", "transfers", "search", "overview"}) {
+		t.Errorf("an index viewer's list: %q", got)
+	}
+	if got := WithNewPages([]string{"search", "agents"}, 1, []string{"search", "agents", "terminal"}); !slices.Equal(got, []string{"search", "agents", "terminal"}) {
+		t.Errorf("a deployment that names the terminal: %q", got)
+	}
 	// The saved list itself is not changed.
 	in := slices.Clone(old)
-	WithNewPages(in, 0)
+	WithNewPages(in, 0, nil)
 	if !slices.Equal(in, old) {
 		t.Errorf("the saved list changed: %q", in)
 	}

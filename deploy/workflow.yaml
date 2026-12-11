@@ -325,7 +325,8 @@ permissions:
             optional: true
             tooltip: |
               Comma-separated list of the sections to show, from chat, library,
-              transfers, search, query, overview, history, workflows, agents, code.
+              transfers, search, query, overview, history, workflows, agents, code,
+              terminal.
               Leave empty for all of them.
               "library,search,overview" makes the Studio an index viewer with no assistant.
           workflows:
