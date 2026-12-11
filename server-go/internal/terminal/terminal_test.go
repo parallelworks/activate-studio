@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
@@ -307,5 +309,93 @@ func TestLocalShellOverWebSocket(t *testing.T) {
 		case frameExit:
 			t.Fatalf("shell exited before the marker: %q", out.String())
 		}
+	}
+}
+
+// TestLibraryShellStartsInItsFolder checks a shell asked for by library:
+// it opens on the system the library is on, in its folder, and a library
+// the viewer does not see, or one on this computer with sign-in on, is
+// refused.
+func TestLibraryShellStartsInItsFolder(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	here := t.TempDir()
+	roots := []kb.LibraryRoot{
+		{Lib: kb.Library{ID: "notes", Label: "Notes"}, Root: here},
+		{Lib: kb.Library{ID: "proj", Label: "Project"}, Site: "ssh://ada@host.example", Root: "/data/proj x", SSH: true},
+		{Lib: kb.Library{ID: "runs", Label: "Runs"}, Site: "cluster-a", Root: "/home/ada/ada's runs"},
+	}
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	open := func(signIn bool) *Routes {
+		return &Routes{
+			a:    &app.App{Log: slog.Default()},
+			pool: pool,
+			viewer: func(*http.Request) (*platform.Viewer, error) {
+				if signIn {
+					return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+				}
+				return &platform.Viewer{}, nil
+			},
+			key:   func(*platform.Viewer) (string, error) { return "own-key", nil },
+			roots: func(*http.Request) ([]kb.LibraryRoot, error) { return roots, nil },
+		}
+	}
+	ask := func(s *Routes, id string) (target, error) {
+		r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=library&library="+id, nil)
+		r.Host = "127.0.0.1:4100"
+		t, _, err := s.prepare(r)
+		return t, err
+	}
+	alone := open(false)
+
+	got, err := ask(alone, "notes")
+	if err != nil || !got.local || got.dir != here {
+		t.Fatalf("a library here: got %+v, %v", got, err)
+	}
+	cmd, err := alone.command(got, "")
+	if err != nil || cmd.Dir != here {
+		t.Fatalf("the shell here starts in %q (%v), want %q", cmd.Dir, err, here)
+	}
+
+	got, err = ask(alone, "proj")
+	if err != nil || got.site != "ssh://ada@host.example" || got.dir != "/data/proj x" {
+		t.Fatalf("a library over ssh: got %+v, %v", got, err)
+	}
+	cmd, err = alone.command(got, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := cmd.Args[len(cmd.Args)-1]; !strings.HasPrefix(last, "cd -- '/data/proj x';") || !contains(cmd.Args, "ada@host.example") {
+		t.Fatalf("ssh argv: got %q", cmd.Args)
+	}
+
+	got, err = ask(alone, "runs")
+	if err != nil || got.site != "cluster-a" || got.dir != "/home/ada/ada's runs" {
+		t.Fatalf("a library on a cluster: got %+v, %v", got, err)
+	}
+	if typed := string(remote.TypeCd(got.dir)); typed != ` cd -- '/home/ada/ada'\''s runs'`+"\r" {
+		t.Fatalf("the cd typed on a cluster: %q", typed)
+	}
+
+	if _, err := ask(alone, "elsewhere"); err == nil {
+		t.Fatal("a library the viewer does not see must be refused")
+	}
+	if _, err := ask(open(true), "notes"); err == nil {
+		t.Fatal("with sign-in on, a library on this computer must be refused, as this computer's shell is")
+	}
+
+	// The menu leaves out what it would refuse.
+	list := func(s *Routes) string {
+		v, err := s.libraries(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/terminal/libraries", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	if l := list(alone); !strings.Contains(l, `"notes"`) || !strings.Contains(l, `"proj"`) || !strings.Contains(l, `"runs"`) {
+		t.Fatalf("sign-in off lists %s", l)
+	}
+	if l := list(open(true)); strings.Contains(l, `"notes"`) || !strings.Contains(l, `"runs"`) {
+		t.Fatalf("sign-in on lists %s", l)
 	}
 }

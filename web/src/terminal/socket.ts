@@ -22,6 +22,9 @@ export type TerminalTarget =
   | { kind: 'local' }
   | { kind: 'ssh'; destination: string; port?: number; sshOptions?: string }
   | { kind: 'pw'; site: string }
+  /** A shell in a library's folder, on the system the library is on; the
+   *  server finds which from the library's id. */
+  | { kind: 'library'; library: string }
 
 export type TerminalState = 'connecting' | 'open' | 'closed' | 'failed'
 
@@ -50,6 +53,9 @@ export function targetQuery(t: TerminalTarget): URLSearchParams {
   } else if (t.kind === 'pw') {
     q.set('kind', 'pw')
     q.set('site', t.site)
+  } else if (t.kind === 'library') {
+    q.set('kind', 'library')
+    q.set('library', t.library)
   } else {
     q.set('kind', 'local')
   }

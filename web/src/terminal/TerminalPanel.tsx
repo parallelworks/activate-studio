@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionMenu, NumberInput, SegmentedControl, SettingRow, Tooltip, type MenuEntry } from '@parallelworks/ui'
 import {
   AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, MinimizeIcon, MoreIcon, NodeIcon,
-  RenameIcon, ResetIcon, SettingsIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
+  FolderIcon, RenameIcon, ResetIcon, SettingsIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
 } from '@parallelworks/ui/icons'
 import { api, type PwSystem, type PwSystems, type UserLibrary } from '../api'
 import { systemImage } from '../code/machineIcon'
@@ -10,7 +10,7 @@ import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
 import { checkTerminal, openTerminal, type TerminalLink, type TerminalState } from './socket'
-import { terminalTargets, TUNNEL_MESSAGE, tunnelFailure, type TerminalPick } from './targets'
+import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -73,6 +73,7 @@ export function TerminalPanel() {
   const [error, setError] = useState<string | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [libraries, setLibraries] = useState<UserLibrary[] | null>(null)
+  const [termLibs, setTermLibs] = useState<TerminalLibrary[]>([])
   const [systems, setSystems] = useState<PwSystem[]>([])
   const [pw, setPw] = useState<PwSystems | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -105,6 +106,7 @@ export function TerminalPanel() {
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn), [libraries, systems, signedIn])
   const localPick = targets.find(p => p.target.kind === 'local') ?? null
   const remotePicks = targets.filter(p => p.target.kind !== 'local')
+  const libPicks = useMemo(() => libraryPicks(termLibs), [termLibs])
 
   const watch = useCallback((link: TerminalLink, paneId: number) => {
     // A pane that has reconnected has a new link; the old one's late close
@@ -310,9 +312,10 @@ export function TerminalPanel() {
   // menu opens: a cluster that came up, or a pw CLI installed, since the last
   // look must show without restarting the app.
   const refreshTargets = useCallback(async () => {
-    const [libs, sys] = await Promise.allSettled([api.userLibraries(), api.pwSystems()])
+    const [libs, sys, here] = await Promise.allSettled([api.userLibraries(), api.pwSystems(), terminalLibraries()])
     if (libs.status === 'fulfilled') setLibraries(libs.value.libraries ?? [])
     else setLibraries([])
+    setTermLibs(here.status === 'fulfilled' ? here.value : [])
     if (sys.status === 'fulfilled') {
       setPw(sys.value)
       setSystems(sys.value.systems ?? [])
@@ -383,14 +386,24 @@ export function TerminalPanel() {
   const showList = tabs.length > 1 || tabs.some(t => t.panes.length > 1)
 
   // ACTIVATE's SSH menu: the places a shell starts on another machine, each
-  // row with the platform's provider icon where it has one. A shell on this
+  // row with the platform's provider icon where it has one, after the
+  // libraries, each of which opens in its own folder. A shell on this
   // computer is the plus, not a row here.
-  const menuItems: MenuEntry[] = remotePicks.length > 0
-    ? [{
-        group: 'Start SSH session',
-        items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-      }]
-    : []
+  const menuItems: MenuEntry[] = [
+    ...(libPicks.length > 0
+      ? [{
+          group: 'Open in a library',
+          items: libPicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
+        }]
+      : []),
+    ...(remotePicks.length > 0
+      ? [{
+          group: 'Start SSH session',
+          items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
+        }]
+      : []),
+  ]
+  const menuOffered = libPicks.length > 0 || remotePicks.length > 0
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },
@@ -495,7 +508,7 @@ export function TerminalPanel() {
             {/* Nothing to offer, nothing to show: a disabled chevron with no
                 reason only asks why. It appears once a cluster, an ssh host or
                 a pw CLI is there, and re-reads when the menu opens. */}
-            {remotePicks.length > 0 && (
+            {menuOffered && (
               <ActionMenu
                 label="Start SSH session"
                 align="end"
@@ -777,6 +790,7 @@ function pickIcon(p: TerminalPick, dark: boolean) {
     }
     return <ClusterIcon />
   }
+  if (p.target.kind === 'library') return <FolderIcon />
   return p.target.kind === 'local' ? <TerminalIcon /> : <NodeIcon />
 }
 

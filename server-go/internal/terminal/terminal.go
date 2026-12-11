@@ -47,6 +47,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -90,16 +91,26 @@ type Routes struct {
 	// sections is the deployment's sidebar pages (settings' sections); an
 	// empty list is every page.
 	sections func() []string
+	// roots is each library the viewer sees with its folder and the system
+	// it is on (kb.LibraryRoots), for a shell opened in a library.
+	roots func(*http.Request) ([]kb.LibraryRoot, error)
 }
 
 // Register registers the terminal's WebSocket route.
 func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	pool, _ := libraries.SharedRemote(a)
 	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
-		sections: func() []string { return a.Settings.Effective().Sections }}
+		sections: func() []string { return a.Settings.Effective().Sections },
+		roots: func(r *http.Request) ([]kb.LibraryRoot, error) {
+			if kb.Default == nil {
+				return nil, nil
+			}
+			return kb.Default.LibraryRoots(r)
+		}}
 	r.key = r.terminalKey
 	mux.HandleFunc("GET /api/terminal/ready", platform.Handler(a.Log, r.ready))
 	mux.HandleFunc("GET /api/terminal/socket", r.socket)
+	mux.HandleFunc("GET /api/terminal/libraries", platform.Handler(a.Log, r.libraries))
 }
 
 // prepare runs the checks a terminal and a readiness look share: who asks,
@@ -125,6 +136,11 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	if err != nil {
 		return target{}, "", err
 	}
+	if t.library != "" {
+		if t, err = s.libraryTarget(r, t.library); err != nil {
+			return target{}, "", err
+		}
+	}
 	// Agentsites.LocalSiteAllowed, for the same reason: the shell runs as
 	// the Studio's account, so with sign-in on no person may have it.
 	if t.local && v.AuthEnabled {
@@ -134,6 +150,64 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
 	return t, key, nil
+}
+
+// libraryTarget is a shell in a library's folder, on the system that holds
+// it: this computer, a host over ssh, or a cluster over pw ssh. Only a
+// library the viewer sees, as the Library and pw code's chat here name its
+// folder, without going there.
+func (s *Routes) libraryTarget(r *http.Request, id string) (target, error) {
+	roots, err := s.roots(r)
+	if err != nil {
+		return target{}, err
+	}
+	for _, at := range roots {
+		if at.Lib.ID != id {
+			continue
+		}
+		t := target{label: at.Lib.Label, dir: at.Root}
+		switch {
+		case at.Site == "":
+			t.local = true
+		case at.SSH || remote.IsSSH(at.Site):
+			t.site = at.Site
+		case pwSiteRe.MatchString(at.Site):
+			t.site = at.Site
+		default:
+			return target{}, platform.KbError(409, "The terminal cannot open the system "+at.Lib.Label+" is on.")
+		}
+		return t, nil
+	}
+	return target{}, platform.KbError(404, "That library has no folder a terminal can open: a bucket, an index connected on its own, or one read through another host.")
+}
+
+// libraries is GET /api/terminal/libraries: the libraries a shell can open
+// in, for the menu beside +. A library on this computer is left out where
+// sign-in is on, as this computer's shell is.
+func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) {
+	v, err := s.viewer(r)
+	if err != nil {
+		return nil, err
+	}
+	roots, err := s.roots(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []any{}
+	for _, at := range roots {
+		if at.Site == "" && v.AuthEnabled {
+			continue
+		}
+		where := "This computer"
+		if at.Site != "" {
+			where = remote.ShortName(at.Site)
+			if at.SSH || remote.IsSSH(at.Site) {
+				where = remote.SiteName(at.Site)
+			}
+		}
+		out = append(out, jsonv.NewObject("id", at.Lib.ID, "label", at.Lib.Label, "where", where, "folder", at.Root))
+	}
+	return jsonv.NewObject("libraries", out), nil
 }
 
 // localHost is whether the request was sent to an address, localhost, or
@@ -174,6 +248,11 @@ type target struct {
 	local bool
 	site  string // "" for this computer
 	label string
+	// dir is the folder the shell starts in, "" for the login's own home.
+	dir string
+	// library is the library asked for, before it is resolved to the
+	// system and folder it is on.
+	library string
 }
 
 // parseTarget reads the request's connection: kind=local (the default),
@@ -196,6 +275,12 @@ func parseTarget(q url.Values) (target, error) {
 			return target{}, err
 		}
 		return target{site: site, label: remote.SiteName(site)}, nil
+	case "library":
+		id := strings.TrimSpace(q.Get("library"))
+		if id == "" || len(id) > 200 {
+			return target{}, platform.KbError(400, "library: a library's id.")
+		}
+		return target{library: id}, nil
 	case "pw":
 		site := strings.TrimSpace(q.Get("site"))
 		if !pwSiteRe.MatchString(site) {
@@ -203,7 +288,7 @@ func parseTarget(q url.Values) (target, error) {
 		}
 		return target{site: site, label: remote.ShortName(site)}, nil
 	default:
-		return target{}, platform.KbError(400, "kind: local, ssh or pw.")
+		return target{}, platform.KbError(400, "kind: local, ssh, pw or library.")
 	}
 }
 
@@ -236,7 +321,12 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 		// Not the deployment's secrets: this shell is for a person, and
 		// PW_API_KEY, model keys and cloud tokens are not theirs to read.
 		cmd.Env = platform.WithoutSecrets(os.Environ())
-		if home, err := os.UserHomeDir(); err == nil {
+		if t.dir != "" {
+			if st, err := os.Stat(t.dir); err != nil || !st.IsDir() {
+				return nil, platform.KbError(409, "The folder of "+t.label+" is not on this computer any more.")
+			}
+			cmd.Dir = t.dir
+		} else if home, err := os.UserHomeDir(); err == nil {
 			cmd.Dir = home
 		}
 		return withTerm(cmd), nil
@@ -244,7 +334,7 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	if !remote.IsSSH(t.site) && key == "" {
 		return nil, platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
-	cmd, err := s.pool.InteractiveCommand(t.site, key)
+	cmd, err := s.pool.InteractiveCommand(t.site, key, t.dir)
 	if err != nil {
 		return nil, platform.KbError(400, err.Error())
 	}
@@ -303,6 +393,11 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		apierr.Write(w, s.a.Log, platform.KbError(502, "The terminal could not start: "+err.Error()))
 		return
+	}
+	// A cluster's shell starts in its home (pw ssh gives a command no
+	// tty), so the cd is typed for it; the login reads it once it is up.
+	if t.dir != "" && !t.local && !remote.IsSSH(t.site) {
+		_, _ = ptmx.Write(remote.TypeCd(t.dir))
 	}
 	// The PTY outlives this handler only while the socket does; a page that
 	// goes away takes the shell with it.

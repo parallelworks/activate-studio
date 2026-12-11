@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserLibrary } from '../src/api'
-import { targetKey, terminalTargets, TUNNEL_MESSAGE, tunnelFailure } from '../src/terminal/targets'
+import { libraryPicks, targetKey, terminalTargets, TUNNEL_MESSAGE, tunnelFailure } from '../src/terminal/targets'
+import { targetQuery } from '../src/terminal/socket'
 
 function library(over: Partial<UserLibrary>): UserLibrary {
   return {
@@ -24,15 +25,15 @@ function library(over: Partial<UserLibrary>): UserLibrary {
 const cluster = { name: 'cluster-a', label: 'Cluster A', status: 'active', running: true, type: 'slurm' }
 
 describe('the shells the terminal offers', () => {
-  it('offers this computer, the libraries it already reaches, and the clusters pw lists', () => {
+  it('offers this computer, the hosts its libraries are on, and the clusters pw lists', () => {
     const libraries = [
       library({ id: 'remote', label: 'Remote data', transport: 'ssh', destination: 'ada@host', port: 2222 }),
       library({ id: 'pw', label: 'Cluster data', transport: 'pw', site: 'cluster-a' }),
     ]
     const picks = terminalTargets(libraries, [cluster], false)
     // The library on cluster-a and the cluster itself are one site: offered
-    // once, under the library's name.
-    expect(picks.map(p => p.label)).toEqual(['This computer', 'Remote data', 'Cluster data'])
+    // once, by its own name; the libraries are offered on their own.
+    expect(picks.map(p => p.label)).toEqual(['This computer', 'ada@host', 'cluster-a'])
     expect(picks.map(p => targetKey(p.target))).toEqual(['local', 'ssh:ada@host', 'pw:cluster-a'])
   })
 
@@ -63,12 +64,26 @@ describe('the shells the terminal offers', () => {
       library({ id: 'b', label: 'Two', transport: 'ssh', destination: 'ada@host' }),
     ]
     const picks = terminalTargets(libraries, [], true)
-    expect(picks.map(p => p.label)).toEqual(['One'])
+    expect(picks.map(p => p.label)).toEqual(['ada@host'])
   })
 
   it('skips a library that is not on a site a shell can open', () => {
     const picks = terminalTargets([library({ transport: undefined, destination: null, reached: null })], [], true)
     expect(picks).toEqual([])
+  })
+})
+
+describe('a shell in a library', () => {
+  it('opens each library in its folder, saying where that is', () => {
+    const picks = libraryPicks([
+      { id: 'kb', label: 'My library', where: 'This computer', folder: '/Users/ada/kb' },
+      { id: 'runs', label: 'Runs', where: 'cluster-a', folder: '/home/ada/runs' },
+    ])
+    expect(picks.map(p => [p.label, p.detail, targetKey(p.target)])).toEqual([
+      ['My library', 'This computer, /Users/ada/kb', 'lib:kb'],
+      ['Runs', 'cluster-a, /home/ada/runs', 'lib:runs'],
+    ])
+    expect(targetQuery(picks[1]!.target).toString()).toBe('kind=library&library=runs')
   })
 })
 

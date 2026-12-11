@@ -1,6 +1,27 @@
 import type { PwSystem, UserLibrary } from '../api'
 import type { TerminalTarget } from './socket'
 
+/** GET /api/terminal/libraries: a library a shell can open in, where it is
+ *  and its folder there. */
+export interface TerminalLibrary { id: string; label: string; where: string; folder: string }
+
+export async function terminalLibraries(): Promise<TerminalLibrary[]> {
+  const res = await fetch('/api/terminal/libraries', { cache: 'no-store' })
+  if (!res.ok) return []
+  const body = await res.json().catch(() => null) as { libraries?: TerminalLibrary[] } | null
+  return body?.libraries ?? []
+}
+
+/** A shell in each library's folder, on the system that holds it. */
+export function libraryPicks(libraries: TerminalLibrary[]): TerminalPick[] {
+  return libraries.map(l => ({
+    key: `lib:${l.id}`,
+    label: l.label,
+    detail: `${l.where}, ${l.folder}`,
+    target: { kind: 'library', library: l.id },
+  }))
+}
+
 /** A shell the terminal panel offers to open. */
 export interface TerminalPick {
   key: string
@@ -36,13 +57,15 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
   if (!signedIn) {
     add({ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } })
   }
+  // A host or cluster by its own name: the libraries on it are offered on
+  // their own, each opening in its folder.
   for (const l of libraries ?? []) {
     const target = targetOf(l)
     if (!target) continue
     add({
       key: targetKey(target),
-      label: l.label,
-      detail: target.kind === 'pw' ? `over pw ssh, ${target.site}` : `over ssh, ${target.destination}`,
+      label: target.kind === 'pw' ? target.site : target.destination,
+      detail: target.kind === 'pw' ? 'over pw ssh' : 'over ssh',
       target,
     })
   }
@@ -89,5 +112,6 @@ export function targetKey(t: TerminalTarget): string {
     case 'local': return 'local'
     case 'pw': return `pw:${t.site}`
     case 'ssh': return `ssh:${t.destination}`
+    case 'library': return `lib:${t.library}`
   }
 }

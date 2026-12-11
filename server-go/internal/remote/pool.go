@@ -441,9 +441,18 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 // person types them. A site reached over pw ssh runs with the viewer's own
 // platform key in PW_API_KEY; a plain ssh site runs as the Studio's own
 // user, with the keys and ~/.ssh/config that user has.
-func (p *Pool) InteractiveCommand(site, key string) (*exec.Cmd, error) {
+//
+// dir, when set, is the folder the shell starts in on an ssh site: the
+// login runs a cd there, then the person's own login shell. pw ssh gives a
+// command no tty, so a cluster's shell is moved there by TypeCd once it is
+// up.
+func (p *Pool) InteractiveCommand(site, key, dir string) (*exec.Cmd, error) {
 	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
-		cmd := exec.Command(prog, site)
+		args := []string{site}
+		if dir != "" {
+			args = append(args, dir)
+		}
+		cmd := exec.Command(prog, args...)
 		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
 		return cmd, nil
 	}
@@ -462,6 +471,10 @@ func (p *Pool) InteractiveCommand(site, key string) (*exec.Cmd, error) {
 			argv = append(argv, "-p", strconv.Itoa(h.Port))
 		}
 		argv = append(argv, h.Destination)
+		if dir != "" {
+			// A cd that fails says why, and the shell starts anyway.
+			argv = append(argv, "cd -- "+ShQuote(dir)+`; exec "${SHELL:-/bin/sh}" -l`)
+		}
 		return exec.Command("ssh", argv...), nil
 	}
 	args := []string{"ssh"}
@@ -474,6 +487,18 @@ func (p *Pool) InteractiveCommand(site, key string) (*exec.Cmd, error) {
 		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
 	}
 	return cmd, nil
+}
+
+// TypeCd is what a terminal types into a cluster's shell to move it to
+// dir: a leading space keeps it out of a shell's history where HISTCONTROL
+// asks for that.
+func TypeCd(dir string) []byte {
+	return []byte(" cd -- " + ShQuote(dir) + "\r")
+}
+
+// ShQuote is s as one word of a POSIX shell.
+func ShQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // ---- hosts that run only gufi_query ----

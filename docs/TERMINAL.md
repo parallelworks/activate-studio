@@ -9,7 +9,7 @@ shells of one place. Split puts a second shell beside the first in the tab;
 shell, after a word if one is still running; a tab's **×** ends the shells of
 that tab.
 
-It has three targets:
+It has four targets:
 
 - **This computer**: a login shell as the POSIX user the Studio runs as.
   Offered only when sign-in is off: with sign-in on that shell would act as
@@ -26,6 +26,15 @@ It has three targets:
   ACTIVATE credential (`PW_API_KEY`), never the deployment's, so people
   sharing one Studio act as themselves on the cluster. A person who has not
   signed in with their own credential is refused.
+- **A library**: a shell in the library's folder, on the system that holds
+  it, by the same rules as that system's own target above. The page names
+  the library (`kind=library&library=<id>`) and the server finds its system
+  and folder from what it keeps (`kb.LibraryRoots`), so a page cannot name a
+  folder of its own. Over ssh the login runs `cd` there, then the person's
+  login shell; `pw ssh` gives a command no tty, so on a cluster the `cd` is
+  typed into the shell once it starts. A library on this computer is offered
+  only where this computer is. The chevron lists them
+  (`GET /api/terminal/libraries`) above the hosts and clusters.
 
 The toolbar follows ACTIVATE's: the title, the tabs, then **+** and the
 chevron beside it (where a shell starts), split, **…** (split, unsplit, clear,

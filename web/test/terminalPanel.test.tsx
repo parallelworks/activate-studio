@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The panel's target check is held open by the test, so it can be answered
@@ -86,6 +86,31 @@ describe('TerminalPanel', () => {
     render(<TerminalPanel />)
     act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
     await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
+  })
+
+  // Each library is offered in the menu and opens in its own folder: the
+  // server is asked for the library, not a site, so it finds the folder.
+  it('offers each library and opens a shell in it', async () => {
+    share({ authEnabled: false })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+      const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.pathname === '/api/user-libraries') return json({ libraries: [], available: true })
+      if (url.pathname === '/api/user-libraries/pw/systems') return json({ usable: false, systems: [], error: null })
+      if (url.pathname === '/api/terminal/libraries') return json({ libraries: [{ id: 'kb', label: 'My library', where: 'This computer', folder: '/Users/ada/kb' }] })
+      return json({})
+    }))
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    const opened = mocks.openTerminal.mock.calls.length
+    fireEvent.click(await screen.findByLabelText('Start SSH session'))
+    fireEvent.click(await screen.findByText('My library'))
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'library', library: 'kb' }))
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal.mock.calls.length).toBe(opened + 1))
+    expect(mocks.openTerminal.mock.calls.at(-1)?.[0]).toEqual({ kind: 'library', library: 'kb' })
   })
 
   // A cluster that came up, or a pw CLI installed, since the panel last
