@@ -1189,7 +1189,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   }
  },
  {
