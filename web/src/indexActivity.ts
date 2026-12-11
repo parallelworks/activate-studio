@@ -105,11 +105,13 @@ export function currentPhase(job: IndexJob | null | undefined): IndexPhase | nul
 }
 
 /** About how long one of each phase's units takes, in milliseconds, as
- *  measured on a build of 1,744 folders, 21,824 files and 440 documents:
+ *  measured on a build of 5,232 folders, 65,472 files and 1,320 documents:
  *  a folder named, a document converted, a folder's text read, a passage
  *  given meaning. Only their ratios matter. */
-const UNIT_MS: Record<IndexPhase['id'], number> = { names: 0.6, documents: 12, text: 1.2, meaning: 3 }
-/** Passages a folder gives, for a meaning phase that has not counted yet. */
+const UNIT_MS: Record<IndexPhase['id'], number> = { names: 0.67, documents: 14.8, text: 1.9, meaning: 3 }
+/** For a phase that has not counted its work yet: documents and passages
+ *  a folder gives, as in that build. */
+const DOCUMENTS_PER_FOLDER = 0.25
 const PASSAGES_PER_FOLDER = 10
 
 /** The share of a job each phase is, by its own count of work (folders,
@@ -119,8 +121,13 @@ const PASSAGES_PER_FOLDER = 10
 function phaseCosts(phases: IndexPhase[]): number[] {
   const folders = phases.find(p => p.id === 'names')?.total || 0
   return phases.map(p => {
+    // Running or not, a phase still counting its work is estimated from the
+    // folders: counted as nothing, it would let the bar run to the end of
+    // the phase before it.
     let units = p.total > 0 ? p.total : 0
-    if (!units && p.state === 'pending') units = p.id === 'text' ? folders : p.id === 'meaning' ? folders * PASSAGES_PER_FOLDER : 0
+    if (!units && p.state !== 'done') {
+      units = p.id === 'text' ? folders : p.id === 'meaning' ? folders * PASSAGES_PER_FOLDER : p.id === 'documents' ? folders * DOCUMENTS_PER_FOLDER : 0
+    }
     return Math.max(units * (UNIT_MS[p.id] ?? 1), 1)
   })
 }
@@ -172,12 +179,10 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
     // The whole job's share, so the number never drops back as a phase ends,
     // then what it is doing now.
-    // A phase still counting what it has to do says how much it has found.
-    const text = ph && ph.total <= 0 && ph.done > 0
-      ? `${what}: ${STAGE[ph.id]}, ${ph.done.toLocaleString()} ${ph.unit} so far`
-      : ph
-        ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
-        : `${what}${pct != null ? ` ${pct}%` : '…'}`
+    // The percent is always shown when there is one, so it matches the bar.
+    const text = ph
+      ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
+      : `${what}${pct != null ? ` ${pct}%` : '…'}`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
   if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked`, detail: 'Looking for what changed since the last sync.', running: true }
