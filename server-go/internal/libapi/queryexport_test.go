@@ -192,6 +192,15 @@ func TestQueryExportEveryoneIsAPerson(t *testing.T) {
 	if w := do(mallory); w.Code == 200 || strings.Contains(w.Body.String(), "/ix/a.txt") {
 		t.Fatalf("mallory fetched eve's export: %d %s", w.Code, w.Body.String())
 	}
+	// Nor does she overwrite it, which would let eve fetch mallory's rows.
+	over := httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"canned":"largest","name":"done.tsv","overwrite":true}`))
+	over.Header.Set("Content-Type", "application/json")
+	if w := do(auth.WithUser(over, &auth.User{ID: "m1", Username: "mallory"})); w.Code != 403 {
+		t.Fatalf("mallory overwrote eve's export: %d %s", w.Code, w.Body.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(exports, "done.tsv")); string(b) != "/ix/a.txt\t5\t2026-01-01 00:00:00\n" {
+		t.Fatalf("eve's export changed: %q", b)
+	}
 }
 
 // A saved query's payload can name the library of whoever saved it: the

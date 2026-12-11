@@ -123,8 +123,21 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	body = merged
 	var b struct {
 		Destination string `json:"destination"`
+		Name        string `json:"name"`
+		Overwrite   bool   `json:"overwrite"`
 	}
 	_ = json.Unmarshal(body, &b)
+	// A person who is not an administrator overwrites only their own export:
+	// the folder is shared, and the file would be theirs to fetch before its
+	// record said so.
+	if !admin && b.Overwrite && b.Name != "" && b.Destination != search.ExportDownload {
+		dir := s.Engine.ExportDir()
+		if p, err := search.ExportPath(dir, b.Name); err == nil {
+			if _, err := os.Lstat(p); err == nil && !madeBy(dir, filepath.Base(p), viewerKey(viewer)) {
+				return apierr.New(403, "%s is another person's export; choose another name.", b.Name)
+			}
+		}
+	}
 	ctx, commands := gufitrace.Start(r.Context(), "query")
 	cmds := func() []gufitrace.Command {
 		c := commands()
