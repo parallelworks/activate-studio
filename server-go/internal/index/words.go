@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -305,6 +306,29 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 	online := !o.Download && dataless.Possible()
 	n := 0
 	var out []extract.Unread
+	// A name too long for its entry was cut short with a hash
+	// (kb.ExtractName): its file is found by listing its folder once.
+	longNames := map[string]map[string]string{}
+	sourceName := func(dir, entry string) (string, bool) {
+		// A cut entry's name less ".txt" is a short name of its own, so the
+		// folder's long names are looked at first.
+		names, seen := longNames[dir]
+		if !seen {
+			names = map[string]string{}
+			if es, err := os.ReadDir(filepath.Join(o.KBRoot, filepath.FromSlash(dir))); err == nil {
+				for _, e := range es {
+					if n := kb.ExtractName(e.Name()); n != e.Name()+".txt" {
+						names[n] = e.Name()
+					}
+				}
+			}
+			longNames[dir] = names
+		}
+		if name, ok := names[entry]; ok {
+			return name, true
+		}
+		return strings.CutSuffix(entry, ".txt")
+	}
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -315,7 +339,18 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 			}
 			return nil
 		}
-		name, ok := strings.CutSuffix(d.Name(), ".txt")
+		if !strings.HasSuffix(d.Name(), ".txt") {
+			return nil
+		}
+		r, err := filepath.Rel(o.Cache, filepath.Dir(p))
+		if err != nil {
+			return nil
+		}
+		dir := filepath.ToSlash(r)
+		if dir == "." {
+			dir = ""
+		}
+		name, ok := sourceName(dir, d.Name())
 		if !ok {
 			return nil
 		}
@@ -323,17 +358,9 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 		if !cacheable[suffix] || extract.ImageSuffixes[suffix] || extract.TextSuffixes[suffix] || skipfile.TypeOf(name, o.SkipTypes) {
 			return nil
 		}
-		r, err := filepath.Rel(o.Cache, p)
-		if err != nil {
-			return nil
-		}
-		rel := strings.TrimSuffix(filepath.ToSlash(r), ".txt")
+		rel := path.Join(dir, name)
 		if texted[rel] {
 			return nil
-		}
-		dir := path.Dir(rel)
-		if dir == "." {
-			dir = ""
 		}
 		if excludedRel(dir, skip) {
 			return nil
