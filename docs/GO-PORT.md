@@ -2,6 +2,8 @@
 
 This is the plan and the state of the port of the Studio's server (`server/src`, Node and Fastify) and the indexer's Python steps (`indexer/`) to Go. The web app stays TypeScript in the browser. The Go code is the module `github.com/parallelworks/activate-studio/server-go` in `server-go/`, on the same Go version as the desktop shell (`desktop/wails`, go 1.26.0).
 
+**State.** The server's port is done: the Node server (`server/`) is removed, with the proxy in front of it and the `STUDIO_NODE*`, `STUDIO_FRONT_AUTH` and `STUDIO_GO_INDEX` variables. What follows is the plan as it was carried out, kept for its reasoning; `server/src` and `server/test` name files that are now only in git history. Its tests are accounted for under "The Node server's tests" below. The indexer's Python steps (`indexer/`) are the next to go: no build carries them, but `indexer/reindex.sh` and its tests are still in the tree.
+
 ## Strategy
 
 The Go server (`server-go/cmd/studio-server`) takes the Node server's place on `HOST:PORT`. It answers the routes ported to Go, serves `web/dist`, and reverse-proxies every other request to the Node server, which runs on a loopback port behind it. Routes move to Go one module at a time; at every step the web app talks to one address and works unchanged, and the same HTTP API is the conformance check.
@@ -26,19 +28,17 @@ Three callers reach the server over loopback and must reach whichever process ow
 ```
 server-go/
   go.mod                         module .../server-go, go 1.26.0
-  cmd/studio-server/             the server: config, Node behind it, signals
+  cmd/studio-server/             the server: config, signals
   cmd/semantic-map/              port of indexer/semantic_map.py, same CLI
   internal/config/               env vars, as server/src/config.ts reads them
-  internal/server/               routing, static files, reverse proxy, access log
-  internal/nodeproc/             starts and stops the Node server
+  internal/server/               routing, static files, access log
   internal/semanticmap/          the semantic map (package; the CLI wraps it)
   internal/maps/                 the map routes, the rebuild schedule and remote maps (semanticMap.ts, remoteMap.ts)
   internal/apierr/               the API error body (sanitizedErrorHandler)
   internal/settings/             settings.json and effectiveSettings(), reread on change
-  internal/auth/                 proxy JWT and JWKS, OIDC sign-in, sessions, the hand-off to Node
+  internal/auth/                 proxy JWT and JWKS, OIDC sign-in, sessions
   internal/keycookie/            the sealed personal-key cookies (credentials.ts's format)
   internal/gufi/                 GUFI plans, output parsing, executor and admission runner
-  scripts/golden/                Node scripts that write the golden files the Go tests compare with
   internal/extract/              the document extraction pass (preextract plus enrich.py's extraction):
                                  downmark in process, OCR, helpers, cache, external hook
   internal/extract/cli/          `studio-server extract`, the pass's command line
@@ -62,8 +62,8 @@ go test ./...
 scripts/crossvet.sh                          # go vet for Linux, macOS and Windows, amd64 and arm64
 go build -o bin/studio-server ./cmd/studio-server
 go build -o bin/semantic-map ./cmd/semantic-map
-pnpm build                                   # at the repo root: web/dist and server/dist
-STUDIO_NODE_SPAWN=1 ./bin/studio-server      # serves on PORT (4080), Node behind it
+pnpm build                                   # at the repo root: web/dist
+./bin/studio-server                          # serves on PORT (4080)
 ```
 
 Stripped (`-trimpath -ldflags "-s -w"`) on linux/amd64: `studio-server` 7.8 MB, `semantic-map` 8.0 MB.
@@ -74,24 +74,14 @@ Environment the Go server reads today:
 |---|---|---|
 | `HOST`, `PORT` | `0.0.0.0`, 4080 | listen address, as Node |
 | `KB_ROOT`, `INDEX_BASE`, `STUDIO_INDEX_DIR`, `GUFI_BIN`, `STUDIO_GUFI_PREFIX` | as `config.ts` | paths; `/healthz` reports `gufi` from them |
-| `STUDIO_PROJECT_ROOT` | the folder above the binary or working directory holding `web/` and `server/` | where `web/dist` and `server/dist` are |
+| `STUDIO_PROJECT_ROOT` | the folder above the binary or working directory holding `web/` and `server-go/` (or `bin/`) | where `web/dist` is |
 | `STUDIO_WEB_DIST` | `<root>/web/dist` | the built web app |
-| `STUDIO_NODE_URL` | none | a Node server already running |
-| `STUDIO_NODE_SPAWN` | off | `1`: start `node server/dist/main.js` on a free loopback port (`HOST=127.0.0.1`), wait until it is ready (a line Node writes once it listens on the pipe it is given as `STUDIO_READY_FD`, else its `/healthz`, polled from 5 ms up to every 100 ms), stop it first on SIGTERM (it lets open streams finish, up to 20 s) |
-| `STUDIO_NODE_BIN`, `STUDIO_NODE_MAIN` | `node`, `<root>/server/dist/main.js` | how to start Node |
-| `STUDIO_NODE` | on | `off`: Node-free mode. No Node is started or proxied; a route not ported answers 501 `{error}` with a log line, the unported routes are listed at start under `STUDIO_LOG_LEVEL=debug`, the starter extensions are seeded and the Go server holds the index lock |
-| `STUDIO_GO_INDEX` | off | `1`: the Go server takes the index lock and runs the `OnIndexWork` hooks while Node runs; Node then runs no index jobs |
 | `STUDIO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `STUDIO_OCCT_WASM` | `<root>/server-go/occt/occt-import-js.wasm` | the prepared occt-import-js module for STEP previews (`scripts/occt/build.sh`); its `.noeh.wasm` beside it |
-| `STUDIO_LOG_FORMAT` | `json` | `text` for a terminal; one access-log line per request with `via` = `go`, `node` or `static` |
-| `STUDIO_SEMANTIC_MAP_BIN` | none | read by the Node server: run this binary in place of `indexer/semantic_map.py` |
-| `STUDIO_FRONT_AUTH` | on with `STUDIO_NODE_SPAWN=1`, off with `STUDIO_NODE_URL` | `1`: verify identity here and hand it to Node (Stage 1); `0`: pass identity headers through to Node |
-| `STUDIO_IDENTITY_ADDR` | `127.0.0.1:0` | loopback address of the key set Node verifies the hand-off with |
-| `AUTH_*`, `OIDC_*` | as Node | identity, read by the Go server in front-auth mode (DEPLOY.md, Sign-in) |
+| `STUDIO_LOG_FORMAT` | `json` | `text` for a terminal; one access-log line per request with `via` = `go`, `static`, `auth` or `bridge-refused` |
+| `AUTH_*`, `OIDC_*` | as Node | identity (DEPLOY.md, Sign-in) |
 | `STUDIO_EXTRACTORS` | `INDEX_BASE/extractors.json` | `studio-server extract`: the external extractor file (CUSTOMIZATION.md) |
 | `STUDIO_GUFI_CONCURRENCY`, `STUDIO_GUFI_QUEUE`, `STUDIO_GUFI_TIMEOUT_MS`, `STUDIO_GUFI_THREADS` | 2, 256, 60000, cores up to 16 | the GUFI runner (Stage 1) |
-
-When Node exits on its own the Go server exits with Node's code, so exit 76 (a relaunch after an update, `lifecycle.ts`) still reaches the launcher. The desktop shell's supervisor (`desktop/wails/supervisor.go`) starts Node by default. With `STUDIO_GO_SERVER=1` in the shell's environment it starts `studio-server` with `STUDIO_NODE_SPAWN=1` in its place and sets `STUDIO_SEMANTIC_MAP_BIN` to the `semantic-map` beside it: in the Linux payload the two binaries are `app/bin/studio-server` and `app/bin/semantic-map`, which `studio-run.sh` starts (the payload build does not put them there yet), and in a checkout `server-go/bin/`. Without the binary the shell starts Node as before. The process tree is then the shell, `studio-run.sh`, `studio-server`, Node.
 
 ## HTTP API inventory
 
@@ -161,7 +151,7 @@ In Go (`internal/index`), the sweep, the index jobs, history snapshots, the quer
 
 ## Environment
 
-The Node server reads 130 variables. By area (defaults and use are in each module, and the settings ones are documented in `docs/REFERENCE.md`):
+The Node server read 130 variables. By area (defaults and use are in each module, and the settings ones are documented in `docs/REFERENCE.md`):
 
 - Paths and process: `KB_ROOT`, `INDEX_BASE`, `STUDIO_INDEX_DIR`, `STUDIO_DATA_DIR`, `HOST`, `PORT`, `PATH`, `PYTHON_BIN`, `GUFI_BIN`, `STUDIO_GUFI_PREFIX`, `SOFFICE_BIN`, `PW_CLI`, `HELP_FILE`, `STUDIO_CHANGELOG_FILE`, `STUDIO_CONFIG_FILE`, `STUDIO_APP_BUNDLE`, `STUDIO_PAYLOAD_ROOT`, `STUDIO_LSREGISTER`, `STUDIO_RESTARTABLE`, `STUDIO_SUPERVISOR`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, `STUDIO_SEMANTIC_MAP_BIN`.
 - Auth and identity: `AUTH_JWKS_URL`, `AUTH_HEADER`, `AUTH_ISSUER`, `AUTH_AUDIENCE`, `AUTH_REQUIRED`, `APP_USER_ID`, `APP_USERNAME`, `APP_USER_NAME`, `DISABLE_PERSONAL_KEYS`.
@@ -197,7 +187,7 @@ Stage 1 adds the foundations every ported `/api` route needs and moves no route 
 
 *Error body:* `internal/apierr` writes `{error}` with a `KbError`'s status, 400 for validation, and 500 `internal error (ref <8 base36 characters>)` with the detail in the log under that reference.
 
-*Identity:* In front-auth mode (`STUDIO_FRONT_AUTH`, on by default when the Go server starts Node) the Go server runs auth.ts's check on every request: the session proxy's JWT in `AUTH_HEADER` against `AUTH_JWKS_URL` (RS, PS, ES and EdDSA; never `none` or HMAC; the key set kept 10 minutes and fetched again for an unknown `kid` at most every 30 seconds, as jose does), then the OIDC session cookie. It answers `/api/auth/login`, `/api/auth/callback` and `/api/auth/logout` (OIDC, ported from the `oidc-signin` branch with its variables) and `/api/whoami`, and refuses what `AUTH_REQUIRED` or `OIDC_REQUIRED` requires before Node sees it. The verified user goes to Node in `x-studio-identity`: a JWT the Go server signs with an Ed25519 key made at start (issuer `studio-go-front`, audience `studio-node`, 5 minutes, claims `sub`, `preferred_username`, `name`, `studio_source`). Node is started with `AUTH_JWKS_URL` pointing at a loopback key set the Go server serves (`STUDIO_IDENTITY_ADDR`), `AUTH_HEADER=x-studio-identity`, that issuer and audience, `AUTH_REQUIRED` as configured, and no `OIDC_*`. Node's `auth.ts` is unchanged and its tests pass as before; it trusts only the Go server's key, and the Go server drops any `x-studio-identity` a client sends. A bearer token on `/api/mcp` goes on to Node unchecked, since only Node's task board knows mission tokens. With `STUDIO_NODE_URL` (a Node the Go server did not start) front-auth is off and identity headers pass through, as before.
+*Identity:* History: the Go server now stands alone and keeps the verified user on the request; this describes the hand-off while Node still ran behind it. In front-auth mode (`STUDIO_FRONT_AUTH`, on by default when the Go server started Node) the Go server ran auth.ts's check on every request: the session proxy's JWT in `AUTH_HEADER` against `AUTH_JWKS_URL` (RS, PS, ES and EdDSA; never `none` or HMAC; the key set kept 10 minutes and fetched again for an unknown `kid` at most every 30 seconds, as jose does), then the OIDC session cookie. It answered `/api/auth/login`, `/api/auth/callback` and `/api/auth/logout` (OIDC, ported from the `oidc-signin` branch with its variables) and `/api/whoami`, and refused what `AUTH_REQUIRED` or `OIDC_REQUIRED` required before Node saw it. The verified user went to Node in `x-studio-identity`: a JWT the Go server signed with an Ed25519 key made at start (issuer `studio-go-front`, audience `studio-node`, 5 minutes, claims `sub`, `preferred_username`, `name`, `studio_source`). Node was started with `AUTH_JWKS_URL` pointing at a loopback key set the Go server served (`STUDIO_IDENTITY_ADDR`), `AUTH_HEADER=x-studio-identity`, that issuer and audience, `AUTH_REQUIRED` as configured, and no `OIDC_*`. Node's `auth.ts` was unchanged and its tests passed as before; it trusted only the Go server's key, and the Go server dropped any `x-studio-identity` a client sent. A bearer token on `/api/mcp` went on to Node unchecked, since only Node's task board knew mission tokens. With `STUDIO_NODE_URL` (a Node the Go server did not start) front-auth was off and identity headers passed through, as before.
 
 *OIDC sessions:* kept across restarts in `INDEX_BASE/oidc-sessions.enc` (AES-256-GCM, additional data `oidc-sessions`) under a 32-byte key in `INDEX_BASE/.oidc-session-key`, written 0600 and never logged. Sign-out ends the Studio's session, clears the cookie and revokes the provider's token; it ends the provider's session too only with `OIDC_END_SESSION=1`. The branch kept sessions in memory and ended the provider's session by default; its tests were adapted to both.
 
@@ -292,24 +282,19 @@ Differences from Node:
 
 `studio-server <name> args...` runs the binary as a helper in place of the server. Work that loads native code or can crash, such as extraction (`extract`) and the ONNX embedder (`embed`, `embed-query`), runs this way as a child of the server, so a failure there cannot take the server down. Each subcommand registers itself from its own file in `cmd/studio-server` (`sub_<name>.go`, an `init` calling `registerSubcommand`); `studio-server help-subcommands` lists them.
 
-## Tests against a server URL
+## The Node server's tests
 
-`server/test` has 121 files on `node:test`, run against `server/dist` with `test/setup.mjs` preloaded (it blocks non-loopback fetches). None starts the server or reads a base URL:
+`server/test` had 130 files on `node:test` when the Node server was removed. Each was checked against the Go server: does the behavior ship, and does a Go test cover it. Where it shipped and nothing covered it, the test was ported to Go with the same realistic data. Go tests that need GUFI read it from `STUDIO_GUFI_BIN` (default `/opt/gufi/bin`) and skip without it, as the Node ones did; CI has no GUFI, so they run where a developer has one.
 
-| Kind | Files | Can run against another server |
-|---|---|---|
-| builds a Fastify app in process from `../dist` modules and calls `app.inject` | 53 | not as written: each registers only the plugins it needs, sets env before import, and 34 files reach into module state (`*ForTests` hooks, `setRemoteSpawn`, stubbed `globalThis.fetch`) |
-| the same, plus a real listener for the `gufi_vt` callback | 5 | no, for the same reasons |
-| calls module functions directly, no Studio HTTP | 63 | no; these test Node internals and are ported as Go unit tests with each module |
+| Outcome | Node test files |
+|---|---|
+| Ported to Go with the removal | `citations` (chat `TestCitationRepair`), `cliAuthFailure`, `credentialRejection`, `emptyReply`, `emulatedPrompt`, `gatewayError`, `keyCookie`, `modelMarks`, `slash`, `slashForms`, `suggest` (chat), `tagsNormalize` (kb), `workspaceRetry` (workspace), `settingsDefaults` (`TestDefaultsAndEnvironmentSwitches`), `studioVoice` (`TestVoiceModel`), `runDetail`, `statusDiscovery`, `partitionDefault`, `hpc`, `runWorkflowResource` (chat `workflowtools_test.go`), `toolGroups` (`TestToolGroups`, `TestReaderToolSwitches`, `TestReadSeveralFiles`), `outbound` (netx `TestConnectionProblem`), `officeReaders` (xls `TestBudgetWorkbook`, ppt `TestHarborSurvey`); `testdata/extraction.test.mjs` became extract `TestCorpus` |
+| Ported to Go: the parts no Go test covered | `embedSelection` (embed `TestEmbedsFileAtEachLevel`), `endpointOptions` and `providerProbe` (llm `probe_test.go`), `gufiCommands` (gufitrace `note_test.go`, gufi `TestWithoutProvenance`), `gufiDiscovery` (config `TestFindGufiBinOrder`), `largeIndexes` (remote `sockets_test.go`, search `TestTreeStatsAreMadeOnceUntilTheIndexChanges`), `libraries` (server `TestLibrariesBesideTheMainFolder`), `libraryCaps` (libraries `TestCapsPastTheSampleAreCounted`), `newLibraryDepth` (server `TestALibraryFromBeforeKeepsItsDepth`, libapi `TestANewLibrarysDepth`), `officePreview` (kb `officepreview_test.go`), `overlayHostChange` (kb `TestOverlayAcrossAHostRebuild`), `personas` (extensions, chat `TestLargeSkillLibraryKeepsUseSkillShort`), `querySql` (search `querysql_test.go`), `ragTarget` (ragendpoint `TestExplicitPlatformTarget`), `readOnlyLabels` (chat `TestLabelsOnAReadOnlyLibrary`), `readOnlySource` (index `modes_test.go`, libapi `TestALibraryOfAReadOnlyFolder`), `searchOnePass` (search `walkroots_test.go`, `meaningwalk_test.go`), `searchRefine` (search `refine_test.go`), `searchStackedRemote` (search `stacked_test.go`), `sshTransport` (remote `machost_test.go`), `standaloneChat` (chat `standalone_test.go`), `textCleanup` (index `textclean_test.go`), `uploadPaths` (kb `uploadpaths_test.go`) |
+| Kept as they were, in `deploy/test` | `macApp`, `machoTools`, `linuxInstallRecover`, `fetchEmbedOrt`: they test the desktop build and run scripts and `indexer/fetch_embed.py`, not the server |
+| Already covered by Go tests | access: `access`, `subscriptions`; settings: `sharedHistory` (`TestPeopleSeeEachOthersChatsOnlyWhereItWasTurnedOn`); agentsites: `agentSites`; app: `instanceLock`; chat and conversations: `bulkDelete`, `unansweredTurn`, `toolApproval`, `platformTools`, `mcp`, `runWorkflowWorkspace`, `offline`, `libraryScope`; core: `aiFeatures`, `manifest`, `setup`, `setupIcon`, `setupSignIn`, `settingsReread`; embed: `embedOnnx` (the Go query embedder and pass); extract: `captionRetry`; gufi and search: `queryBuilder`, `queryColumns`, `searchQuery`, `searchRanking` (the stage SQL and the walk's answers compared with Node's in `testdata`), `gufiVt`, `gufiVtSpaces`; index and libapi: `history`, `indexDepth`, `indexFormat`, `indexJobs`, `depthSync`, `mergeSyncSteps`, `syncFolders`, `libraryBuild`, `libraryRestart`, `readOriginal`, `readOriginalSshd` (through the spawn seam; the opt-in real sshd is not run), `omissions`; kb: `kb`, `labelsSave`; keycookie: `keyIsolation`; llm and modelkeys: `anthropicEndpoint`, `model`, `modelsListingCache`; maps and semanticmap: `libraryMaps`, `semanticMap`; mcpclient: `mcpClient`, `mcpStatus`; sessions: `sessions`; tasks: `board`, `campaign`, `fleet`, `sessionAgents`, `taskDurability`, `tasks`, `usageAndSeed`; updates: `changelog`, `updateChannels`, `updates`, `updatesLinux`; userlibs: `pwLibraries`, `pwSystems`, `remoteBuild`, `remotePdfSshd`, `restrictedRemote`, `sshLibraries`, `sshOptions`, `userLibraries`; version: `version`; workflows: `githubWorkflows`, `runs`, `workflowEntries`, `workflowIcons`, `workflowReadme`, `workflowSchema`, `workflowsTab` |
+| Dropped | `chatDeleteSync` (a chat is no longer written to the library on its own, only when someone saves it, so deleting one has no transcript to reindex), `testdata/server.test.mjs` (booted the Node server; indexing through the API is `internal/index`'s tests), `testdata/check-packaging.mjs` (the `pnpm deploy` tree no build makes), `lifecycle` (Node's process and exit codes; `internal/app` has the Go ones), `indexerReaders`, and the Python halves of `embedOnnx` and `embedSelection` (the Python indexer, which no build carries) |
 
-What was converted, because it was cheap:
-
-- `testdata/server.test.mjs` boots the built server against a temporary KB and talks HTTP. With `STUDIO_TEST_FRONT=<binary>` it also starts that binary in front of Node (`STUDIO_NODE_URL`) and sends every request through it. Both of its tests pass through the Go server.
-- `server/test/semanticMap.test.mjs` runs the map with `STUDIO_SEMANTIC_MAP_BIN` when set, and through the front with the Go server's `semantic-map` subcommand, the routes and the builds being the Go server's (see "The map routes in Go"). Its fixtures are written with `node:sqlite` from a port of Python's seeded `random`, so they are the ones the Python version wrote, and through the front it needs neither Python nor numpy: 10 of 10 pass with `PYTHON_BIN` pointing nowhere. Its tests of the Python module's own functions (`py()`) run only where numpy is; the Go package has the same cases in `testdata/python_golden.json`.
-
-`npm run test:front` in `server/` (since Stage 1) runs the whole suite through the Go server without changing a test. `test/front.mjs`, preloaded, points `fastify` at `test/frontFastify.mjs` for the tests and `server/dist`: the same Fastify, whose `app.inject` makes the app listen on a loopback port, starts `STUDIO_TEST_FRONT` in front of it (`STUDIO_NODE_URL`, `STUDIO_FRONT_AUTH=0`, a port from 5870 to 5899 or the range in `STUDIO_TEST_FRONT_PORTS`, such as `5900-5919`, no web app), and sends the request over HTTP through it. The test's process, module state and stubs are untouched, which is what kept the 58 `app.inject` files from running against another server. `STUDIO_TEST_FRONT_COUNT=<file>` records how many requests each file sent through the Go server. What it does not cover: the 63 files that call module functions, and front-auth mode, which `internal/server`'s `TestNodeTrustsTheFrontOnly` checks against the real Node server.
-
-A URL switch alone (`STUDIO_TEST_URL`) does not fit these tests: each needs a server started on its own fixture directory. The workable form is the one above: a helper that starts the built server with the test's environment and, with `STUDIO_TEST_FRONT`, the Go server in front. Converting an `app.inject` file means moving its fixtures into that environment and dropping its module hooks; that is worth doing for each module as it is ported, starting with the routes of step 2.
+Not ported: the chat tools that wrap GitHub workflows (`githubWorkflowTools`: `list_github_workflows`, `get_workflow`, `run_workflow --trust`) have no Go test of the wrappers themselves; the GitHub reads under them are `workflows/github_test.go`. Left out as planted edge cases: a `db.db` holding a table named like the external database's (`searchOnePass`), and the refined walk's per-kind limits and vec0 scale against a real GUFI (`searchRefine`), whose SQL `TestGoldenOnePassStages` compares with Node's.
 
 ## Files and labels in Go
 
@@ -332,7 +317,7 @@ The label list (`GET /api/tags`) and a folder's labels in Details (`labels.withi
 
 ## The semantic map in Go
 
-`cmd/semantic-map` takes the Python script's arguments (`--index`, or `--vectors` with `--model` and `--of`; `--out`, `--sample`, `--fit`) and writes the same `overview.json` (version 3) and `cluster-<c>.json` into a scratch folder swapped in whole, and prints the same summary line. It reads `gvec_rowids`, `gvec_vector_chunks00`, the validity bits in `gvec_chunks`, `gvecmodel` and `gchunks` as plain tables through `modernc.org/sqlite`, read only. Term extraction, whole-word cuts, TF-IDF naming, folder labels, the two links per cluster and the sample quotas follow the Python line by line. Differences: the PCA takes the eigenvectors of the scatter matrix of the fitted rows in place of numpy's SVD (the same axes up to sign; Go fixes each sign so the largest coordinate is positive), the random generator is Go's PCG with seed 0 in place of numpy's, the means and terms are kept in scratch files as the Python does, and it never exits 3, since it has no numpy to miss. Node alone uses it when `STUDIO_SEMANTIC_MAP_BIN` names it, and Python by default; the Go server makes its maps with the package in process, and `studio-server semantic-map` is the same command line.
+`cmd/semantic-map` takes the Python script's arguments (`--index`, or `--vectors` with `--model` and `--of`; `--out`, `--sample`, `--fit`) and writes the same `overview.json` (version 3) and `cluster-<c>.json` into a scratch folder swapped in whole, and prints the same summary line. It reads `gvec_rowids`, `gvec_vector_chunks00`, the validity bits in `gvec_chunks`, `gvecmodel` and `gchunks` as plain tables through `modernc.org/sqlite`, read only. Term extraction, whole-word cuts, TF-IDF naming, folder labels, the two links per cluster and the sample quotas follow the Python line by line. Differences: the PCA takes the eigenvectors of the scatter matrix of the fitted rows in place of numpy's SVD (the same axes up to sign; Go fixes each sign so the largest coordinate is positive), the random generator is Go's PCG with seed 0 in place of numpy's, the means and terms are kept in scratch files as the Python does, and it never exits 3, since it has no numpy to miss. Node alone used it, when `STUDIO_SEMANTIC_MAP_BIN` named it, and Python by default; the Go server makes its maps with the package in process, and `studio-server semantic-map` is the same command line.
 
 Equivalent means: the same number of files and clusters, the same schema, the sample rule kept (at most `--sample` files, at least 25 or all of each cluster), map axes correlated with Python's (absolute correlation, since the sign of a component is arbitrary), and cluster assignments, names and links that agree with Python's as closely as two Python runs that differ only in their random seed agree with each other. Where k-means is stable that is an exact match.
 
@@ -347,7 +332,7 @@ Equivalent means: the same number of files and clusters, the same schema, the sa
 
 Schema and sample rule held in every case. Where k-means has more than one good answer (the second and third rows) Go lands within Python's own seed-to-seed spread; on the largest case Go matched Python's seed 0 exactly while Python's seed 1 did not. The third axis correlates less on the largest case because both fit the PCA on a different random 20,000 of the 50,000 files and the 14 topics give near-equal eigenvalues. On that case reading took 3.2 s of Go's 4.5 s and 6.0 s of Python's 10.3 s. Times include process start (Python's import of numpy). Go now reads `vectors.jsonl` on every core (see Performance).
 
-In the Node test suite `semanticMap.test.mjs` passes 10 of 10 against the binary, and a Node process with `STUDIO_SEMANTIC_MAP_BIN` set and `PYTHON_BIN` pointing nowhere built the main folder's map through `scheduleSemanticMapRebuild`.
+In the Node test suite `semanticMap.test.mjs` passed 10 of 10 against the binary, and a Node process with `STUDIO_SEMANTIC_MAP_BIN` set and `PYTHON_BIN` pointing nowhere built the main folder's map through `scheduleSemanticMapRebuild`.
 
 To repeat the comparison (numpy from `indexer/.deps`, which `indexer/fetch_embed.py --deps` installs):
 
@@ -547,7 +532,7 @@ Latency and CPU match within run-to-run spread, since both spend their time in t
 - Sign-in with a Node server the Go server did not start (`STUDIO_NODE_URL`): front-auth is off there, so OIDC is not offered. Turning it on needs that Node started with the `AUTH_*` values the Go server logs.
 - Retention of persisted OIDC sessions: they last `OIDC_SESSION_MAX_AGE_SEC`, or as long as refresh succeeds with `offline_access`, and are pruned every ten minutes; deleting `INDEX_BASE/.oidc-session-key` ends them all. Whether to offer a setting that ends them at restart, as the branch's in-memory sessions did, is open.
 - `/v1/` and `/internal/` are left to Node's own checks under required sign-in, where the `oidc-signin` branch redirected them to sign-in.
-- Where the Go server lives in the packaged apps: the desktop supervisor and `deploy/` start `node server/dist/main.js` today. Switching them to `studio-server` with `STUDIO_NODE_SPAWN=1` is one change per launcher.
+- Where the Go server lives in the packaged apps (settled): while the port was in progress the desktop supervisor and `deploy/` started `node server/dist/main.js`; they now start `studio-server`.
 - The ONNX embedder in Go is onnxruntime through purego (see "The index in Go"). Open: whether Intel macOS keeps onnxruntime 1.23.2, or drops meaning search there.
 - `semanticmap.Build` panics when given zero-valued `Options`; the index passes the defaults (sample 3000, fit 20000) and recovers, but the package should reject them.
 - Document extraction (step 4): the helper job objects on a Windows host, so far only cross-compiled.

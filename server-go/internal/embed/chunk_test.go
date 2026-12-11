@@ -12,6 +12,32 @@ import (
 	"unsafe"
 )
 
+// Full takes every file with text but markup; Documents takes documents
+// and images only.
+func TestEmbedsFileAtEachLevel(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		full, documents bool
+	}{
+		{"report.PDF", true, true},
+		{"notes.md", true, true},
+		{"slides.pptx", true, true},
+		{"photo.jpg", true, true},
+		{"model.py", true, false},
+		{"data.parquet", true, false},
+		{"table.xlsx", true, false},
+		{"page.html", false, false},
+		{"data.csv", false, false},
+	} {
+		if got := EmbedsFile(c.name, false); got != c.full {
+			t.Errorf("Full, %s: %v", c.name, got)
+		}
+		if got := EmbedsFile(c.name, true); got != c.documents {
+			t.Errorf("Documents, %s: %v", c.name, got)
+		}
+	}
+}
+
 func TestChunkWindows(t *testing.T) {
 	a, b, e := strings.Repeat("a", 1000), strings.Repeat("b", 999), strings.Repeat("é", 1000)
 	digits, words := strings.Repeat("1", 1760), strings.Repeat("word ", 400)

@@ -484,19 +484,9 @@ func (c *Core) setupIndex(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, job)
 }
 
-// providerError passes Node's own error answer through as it was, and
-// makes a provider with no owner in Node-free mode a 501.
+// providerError makes a provider with no owner a 501.
 func providerError(err error) error {
-	var ne *app.NodeError
-	if errors.As(err, &ne) {
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(ne.Body, &e) == nil && e.Error != "" {
-			return apierr.New(ne.Status, "%s", e.Error)
-		}
-	}
-	var un *app.Unported
+	var un *app.Unowned
 	if errors.As(err, &un) {
 		return apierr.New(501, "%s", un.Error())
 	}

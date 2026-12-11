@@ -84,12 +84,12 @@ func newFixture(t *testing.T) *fixture {
 	os.Chmod(wrapper, 0o755)
 	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
-	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": gufiBin, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": gufiBin, "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	f.mux = http.NewServeMux()
 	Register(f.mux, f.a)
 	f.ix = Of(f.a)

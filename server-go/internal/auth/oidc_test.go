@@ -7,11 +7,9 @@ package auth
 // browser drives it, one redirect at a time. Two tests changed with the
 // decisions of stage 1: sign-out ends the Studio's session only by default,
 // and OIDC_END_SESSION=1 sends the browser to the provider's end_session.
-// The tests after those are new: sessions that outlive a restart, and the
-// hand-off of identity to Node.
+// The tests after those are new: sessions that outlive a restart.
 
 import (
-	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -337,13 +335,13 @@ func newStudio(t *testing.T, p *provider, o opts) *studio {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := NewFront(p.cfg(o), nil, store, nil)
+	f := NewFront(p.cfg(o), nil, store)
 	mux := http.NewServeMux()
 	f.Routes(mux)
 	mux.HandleFunc("GET /api/me-test", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"user": UserOf(r)})
 	})
-	mux.HandleFunc("POST /api/mcp", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, map[string]any{"reachedNode": true}) })
+	mux.HandleFunc("POST /api/mcp", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, map[string]any{"reached": true}) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, map[string]any{"ok": true}) })
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -784,11 +782,11 @@ func TestSignInRequired(t *testing.T) {
 	}
 }
 
-func TestMissionBearerGoesOnToNode(t *testing.T) {
+func TestMissionBearerGoesOnToMCP(t *testing.T) {
 	p := newProvider(t)
 	s := newStudio(t, p, opts{required: true})
 	// The task board checks mission tokens behind the front: the front lets
-	// the call through to /api/mcp (Node's here, the chat track's in the
+	// the call through to /api/mcp (a stand-in here, the chat track's in the
 	// server), which refuses an unknown one where sign-in is required.
 	if res := s.do("POST", "/api/mcp", map[string]string{"Authorization": "Bearer nope"}); res.status != 200 {
 		t.Fatalf("%d %s", res.status, res.body)
@@ -801,7 +799,7 @@ func TestMissionBearerGoesOnToNode(t *testing.T) {
 // An outside harness's model calls come with the Studio's own key and no
 // sign-in: the front lets them on to the relay, and nothing near it.
 func TestAHarnessRelayGoesPastTheFront(t *testing.T) {
-	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil, nil)
+	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil)
 	key := map[string]string{"Authorization": "Bearer k"}
 	for _, c := range []struct {
 		method, path string
@@ -840,7 +838,7 @@ func TestReturnToStaysOnThisOrigin(t *testing.T) {
 func TestSingleUserBaseline(t *testing.T) {
 	// Neither OIDC_ISSUER nor AUTH_JWKS_URL: sign-in off, no sign-in
 	// routes, nothing refused or redirected, whatever AUTH_REQUIRED says.
-	f := NewFront(config.Config{Auth: config.Auth{Required: true, Header: "x-pw-user-token"}, OIDC: config.OIDC{ClientID: "pwapp_without_an_issuer"}}, nil, nil, nil)
+	f := NewFront(config.Config{Auth: config.Auth{Required: true, Header: "x-pw-user-token"}, OIDC: config.OIDC{ClientID: "pwapp_without_an_issuer"}}, nil, nil)
 	if f.Enabled() {
 		t.Fatal("enabled")
 	}
@@ -851,11 +849,10 @@ func TestSingleUserBaseline(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", "/api/me-test", nil)
 	r.Header.Set("Cookie", "studio_session=x")
-	r.Header.Set(NodeHeader, "forged")
 	w := httptest.NewRecorder()
 	out := f.Gate(w, r)
-	if out == nil || UserOf(out) != nil || out.Header.Get(NodeHeader) != "" {
-		t.Fatal("refused, identified, or a forged hand-off header kept")
+	if out == nil || UserOf(out) != nil {
+		t.Fatal("refused, or identified")
 	}
 	if f.Gate(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)) == nil {
 		t.Fatal("page refused")
@@ -890,42 +887,6 @@ func TestSessionsOutliveARestartEncrypted(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".oidc-session-key"), make([]byte, 32), 0o600)
 	if newStudio(t, p, opts{dir: dir}).me(t, sid, nil) != nil {
 		t.Fatal("opened with another key")
-	}
-}
-
-func TestHandoffTokenIsWhatNodeReads(t *testing.T) {
-	h, err := StartHandoff("127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer h.Close()
-	env := h.NodeEnv(true)
-	if env["AUTH_HEADER"] != NodeHeader || env["AUTH_ISSUER"] != HandoffIssuer || env["AUTH_AUDIENCE"] != HandoffAudience || env["AUTH_REQUIRED"] != "1" || env["AUTH_JWKS_URL"] != h.JWKSURL {
-		t.Fatalf("%v", env)
-	}
-	tok, err := h.Token(&User{ID: "user-uuid-ada", Username: "ada", Name: "Ada Lovelace", Source: "oidc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	set := NewRemoteJWKS(h.JWKSURL)
-	c, err := Verify(tok, func(alg, kid string) ([]cryptoKey, error) { return set.Keys(context.Background(), alg, kid) },
-		VerifyOptions{Issuer: HandoffIssuer, Audience: HandoffAudience})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := proxyUser(c, config.Auth{})
-	if u.ID != "user-uuid-ada" || u.Username != "ada" || u.Name != "Ada Lovelace" {
-		t.Fatalf("%+v", u)
-	}
-	if _, err := StartHandoff("0.0.0.0:0"); err == nil {
-		t.Fatal("a key set on a public address")
-	}
-	// Signed by another front: refused.
-	other, _ := StartHandoff("127.0.0.1:0")
-	defer other.Close()
-	forged, _ := other.Token(&User{ID: "x", Username: "x"})
-	if _, err := Verify(forged, func(alg, kid string) ([]cryptoKey, error) { return set.Keys(context.Background(), alg, kid) }, VerifyOptions{}); err == nil {
-		t.Fatal("accepted another key's token")
 	}
 }
 

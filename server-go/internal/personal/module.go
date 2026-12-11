@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwhome"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Module is the personal sign-ins of one server.
@@ -43,7 +44,7 @@ func Of(a *app.App) *Module {
 
 // Register serves the /api/me/platform-sign-in routes and gives the rest
 // of the server each person's sign-in as their platform credential.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := Of(a)
 	key := func(owner string) string {
 		if !m.enabled() || owner == "" || owner == "single" {
@@ -115,7 +116,7 @@ func (m *Module) person(r *http.Request) (*auth.User, error) {
 }
 
 // Routes registers the four routes.
-func (m *Module) Routes(mux *http.ServeMux) {
+func (m *Module) Routes(mux route.Mux) {
 	h := func(fn func(r *http.Request, u *auth.User) (any, error)) http.HandlerFunc {
 		return platform.Handler(m.A.Log, func(w http.ResponseWriter, r *http.Request) (any, error) {
 			u, err := m.person(r)

@@ -15,7 +15,7 @@
 //	a.AddBusy(func() bool { ... })                                      // an update waits while true
 //	a.RequestRestart(app.RelaunchExitCode)                              // after an update
 //	a.Providers.Libraries = myLibraries                                 // fill a provider
-//	a.Node().ServeHTTP(w, r)                                            // not served here yet: Node, or 501 without it
+//	a.NotServed(w, r, "why")                                            // a 501 for what this server cannot do
 //
 // The shared stage-1 objects are fields: Cfg, Log, Settings, Gufi (the
 // GUFI runner), Lock (the index lock).
@@ -43,18 +43,12 @@ type App struct {
 	Cfg      config.Config
 	Log      *slog.Logger
 	Settings *settings.Store
-	// NodeAPI calls the Node server behind the Go server for a value (a
-	// provider's default), nil in Node-free mode (STUDIO_NODE=off) or with
-	// no Node. To hand a whole request to Node, use Node().
-	NodeAPI *Node
 	// Gufi is the one GUFI runner every route's queries go through
 	// (admission control, internal/gufi).
 	Gufi *gufi.Runner
 	// Providers are the values modules of other tracks own (providers.go).
 	Providers Providers
-	// Lock is the index folder lock (instancelock.go). Held only where
-	// this process does index work: in Node-free mode. With Node behind
-	// the Go server, Node holds it.
+	// Lock is the index folder lock (instancelock.go).
 	Lock *IndexLock
 
 	mu       sync.Mutex
@@ -70,9 +64,6 @@ type App struct {
 	// PageFilter, when set, rewrites the built index.html as it is served
 	// (internal/core writes the configured icons into it).
 	PageFilter func(r *http.Request, page []byte) []byte
-
-	// fallback is Node(): the reverse proxy to Node, set by the server.
-	fallback http.Handler
 }
 
 type hook struct {
@@ -85,68 +76,24 @@ type stopHook struct {
 	fn   func() int
 }
 
-// New is the process for cfg. node is nil without a Node server.
-func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node) *App {
+// New is the process for cfg.
+func New(cfg config.Config, log *slog.Logger, store *settings.Store) *App {
 	if store == nil {
 		store = settings.Open(cfg.IndexBase, cfg.KBRoot, cfg.AuthEnabled(), nil)
 	}
-	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, ctx: context.Background()}
+	a := &App{Cfg: cfg, Log: log, Settings: store, ctx: context.Background()}
 	a.Gufi = gufi.NewRunner(gufi.NewLocal(cfg.GufiBin), log, gufi.OptionsFrom(cfg.Gufi))
 	a.Lock = NewIndexLock(cfg.IndexBase, cfg.Port)
 	a.Providers = defaultProviders(a)
 	return a
 }
 
-// NodeFree reports whether the Go server runs with no Node server: every
-// route is Go's, and one not ported yet answers 501.
-func (a *App) NodeFree() bool { return a.Cfg.NodeOff }
-
-// AttachNode sets the caller for value requests to Node, once Node is up
-// (main.go starts Node after every module has registered). The provider
-// defaults use it from then on.
-func (a *App) AttachNode(n *Node) {
-	a.mu.Lock()
-	a.NodeAPI = n
-	a.mu.Unlock()
+// NotServed answers 501 for a request this server has no way to serve,
+// after logging why.
+func (a *App) NotServed(w http.ResponseWriter, r *http.Request, why string) {
+	a.Log.Warn("not served", "method", r.Method, "path", r.URL.Path, "why", why)
+	apierr.JSON(w, http.StatusNotImplemented, map[string]string{"error": r.Method + " " + r.URL.Path + " is not available: " + why})
 }
-
-func (a *App) nodeAPI() *Node {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.NodeAPI
-}
-
-// SetNodeHandler is how the server hands the App its reverse proxy to
-// Node (internal/server); nil where there is no Node.
-func (a *App) SetNodeHandler(h http.Handler) {
-	a.mu.Lock()
-	a.fallback = h
-	a.mu.Unlock()
-}
-
-// Node is the handler a route uses to give a request it cannot serve yet
-// to Node, after logging why: the reverse proxy to Node, or, without a
-// Node (Node-free mode), a handler that answers 501 "not ported" and logs
-// it. The request reaches Node exactly as the browser sent it, identity
-// handed on as for any proxied request.
-func (a *App) Node() http.Handler {
-	a.mu.Lock()
-	h := a.fallback
-	a.mu.Unlock()
-	if h != nil {
-		return h
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.Log.Warn("not ported", "method", r.Method, "path", r.URL.Path)
-		apierr.JSON(w, http.StatusNotImplemented, map[string]string{"error": r.Method + " " + r.URL.Path + " is not ported to the Go server yet, and this server runs without Node (STUDIO_NODE=off)"})
-	})
-}
-
-// GoIndexes reports whether this process does the index work: Node-free
-// mode, or STUDIO_GO_INDEX=1 (the index track's switch while Node is
-// still behind the Go server). Otherwise Node holds the index lock and
-// OnIndexWork hooks never run.
-func (a *App) GoIndexes() bool { return a.Cfg.NodeOff || a.Cfg.GoIndex }
 
 // OnStart runs fn once the server listens, in its own goroutine, with a
 // context that ends at stop. Registered after the start, it runs at once.
@@ -241,21 +188,17 @@ func (a *App) Stream() (done func()) {
 // StreamsInFlight is how many answers are streaming.
 func (a *App) StreamsInFlight() int { return int(a.streams.Load()) }
 
-// Start runs the start hooks, and takes the index lock first where this
-// process does index work (GoIndexes) and runs the index hooks only when
-// it got it. ctx ends at stop.
+// Start takes the index lock, runs the index hooks only when it got it,
+// and runs the start hooks. ctx ends at stop.
 func (a *App) Start(ctx context.Context) {
-	lockIndex := a.GoIndexes()
 	a.mu.Lock()
 	a.ctx = ctx
 	a.started = true
 	starts, indexers := a.starts, a.indexers
 	a.mu.Unlock()
-	if lockIndex {
-		if a.Lock.Acquire(ctx, func(m string) { a.Log.Warn(m) }, 20*time.Second) {
-			for _, h := range indexers {
-				a.spawn(h)
-			}
+	if a.Lock.Acquire(ctx, func(m string) { a.Log.Warn(m) }, 20*time.Second) {
+		for _, h := range indexers {
+			a.spawn(h)
 		}
 	}
 	for _, h := range starts {

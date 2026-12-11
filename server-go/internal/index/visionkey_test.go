@@ -18,7 +18,7 @@ import (
 // the index log; the rest with the Studio's own, as before.
 func TestImagesAreDescribedWithTheLibrarysKey(t *testing.T) {
 	dir := t.TempDir()
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"),
 		"AI_ENABLED": "1", "ADE_VISION_MODEL": "caption-model", "SWEEP_INTERVAL_SEC": "0"}
 	t.Setenv("HOME", dir)
 	for k, v := range env {
@@ -28,7 +28,7 @@ func TestImagesAreDescribedWithTheLibrarysKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	ix := Of(a)
 	s := Settings{Documents: true, OCR: true, ImageDescriptions: true}
 	work := func(key func() (string, string, bool)) *jobCtx {

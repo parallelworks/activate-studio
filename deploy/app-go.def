@@ -2,18 +2,17 @@
 # Studio, the Go version: a Singularity/Apptainer recipe for the container
 # deployment, with no Node and no Python (docs/UPDATES.md, "The Go version").
 #
-#   The image carries the Linux payload that deploy/linux/build_app.sh makes
-#   by default (STUDIO_SERVER=go-only): the Go server (app/bin/studio-server), the
-#   built SPA, the lean GUFI (sqlite-vec, no llama.cpp), tesseract, the ONNX
+#   The image carries the Linux payload that deploy/linux/build_app.sh
+#   makes: the Go server (app/bin/studio-server), the built SPA, the lean GUFI (sqlite-vec, no llama.cpp), tesseract, the ONNX
 #   runtime library and model, and the STEP preview's modules. Only poppler
 #   (optional: the Go PDF renderer reads PDFs without it) and LibreOffice
 #   (office page previews) come from Debian.
-#   Runtime contract, as deploy/app.def: binds 0.0.0.0:$PORT, serves HTTP at
+#   Runtime contract: binds 0.0.0.0:$PORT, serves HTTP at
 #   "/"; the corpus is bind-mounted and named by KB_ROOT; the index,
 #   settings and credential store live under DATA_DIR. INDEX_ON_START=1
 #   builds or refreshes the index before serving.
 #
-# Build:   deploy/linux/build_app.sh (its default build), then unpack
+# Build:   deploy/linux/build_app.sh, then unpack
 #          its archive so that .container/activate-studio is the payload
 #          tree, and from the repo root:
 #            apptainer build studio-go.sif deploy/app-go.def
@@ -74,8 +73,8 @@ mkdir -p "$INDEX_BASE/models"
 if [ -L "$INDEX_BASE/models/minilm-l6" ] || [ ! -e "$INDEX_BASE/models/minilm-l6" ]; then
     ln -sfn /app/models/minilm-l6 "$INDEX_BASE/models/minilm-l6"
 fi
-# INDEX_ON_START=1 starts a full index once the server answers (the Node
-# image built it before serving; the Go server serves while it builds).
+# INDEX_ON_START=1 starts a full index once the server answers; the
+# server serves while it builds.
 case "${INDEX_ON_START:-0}" in
     1|true|TRUE|yes|on)
         (for _ in $(seq 1 120); do
@@ -93,7 +92,6 @@ START
 
 %environment
     export HOST=0.0.0.0
-    export STUDIO_NODE=off
     export STUDIO_PROJECT_ROOT=/app/app
     export STUDIO_ORT_LIB=/app/app/lib/libonnxruntime.so.1
     export STUDIO_OCCT_WASM=/app/app/occt/occt-import-js.wasm

@@ -20,9 +20,9 @@ import (
 func TestDelegatedNoticesNeedActivate(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_NODE": "off"}[k]
+		return map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	had := delegation.Default
 	t.Cleanup(func() { delegation.Default = had })
 	delegation.Default = delegation.New(a)

@@ -34,7 +34,7 @@ func TestWhoChangesTheMainLibraryForSignedInPeople(t *testing.T) {
 		signIn := c.signIn
 		dir := t.TempDir()
 		os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
-		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 			"PW_USER": "owner", "STUDIO_ADMINS": "ada@platform.example"}
 		if signIn {
 			env["AUTH_JWKS_URL"] = "http://127.0.0.1:1/jwks"
@@ -45,7 +45,7 @@ func TestWhoChangesTheMainLibraryForSignedInPeople(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 		mux := http.NewServeMux()
 		Register(mux, a)
 		switch c.rule {

@@ -1,7 +1,6 @@
 package index
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,27 +21,16 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
 
-// Register serves the index's routes (indexRoutes.ts) and the history routes (history.ts) where Go builds the index
-// (Node-free mode, or STUDIO_GO_INDEX=1), sets the index providers, and
-// runs the background sync where this process holds the index lock.
-// Elsewhere it registers nothing, and the routes stay Node's.
-func Register(mux *http.ServeMux, a *app.App) {
-	if !a.GoIndexes() {
-		return
-	}
+// Register serves the index's routes (indexRoutes.ts) and the history
+// routes (history.ts), sets the index providers, and runs the background
+// sync where this process holds the index lock.
+func Register(mux route.Mux, a *app.App) {
 	ix := Of(a)
-	if !a.Cfg.NodeOff {
-		// Node runs beside (STUDIO_GO_INDEX=1) and numbers its own index jobs
-		// (a library's build) from 1: Go's start above them, and a job id
-		// below that is Node's.
-		ix.mu.Lock()
-		ix.seq = max(ix.seq, NodeJobIDs)
-		ix.mu.Unlock()
-	}
 	ix.Hooks.RequireWritable = ix.defaultRequireWritable
 	ix.Hooks.RequireAddable = ix.defaultRequireAddable
 	ix.History = newHistory(ix)
@@ -96,9 +84,6 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.OnStop("index jobs", func() int { return ix.CancelAll() })
 }
 
-// NodeJobIDs is where Go's index job ids start while Node runs beside it.
-const NodeJobIDs = 1 << 21
-
 func writeOK(w http.ResponseWriter, v any) error {
 	b, err := marshal(v)
 	if err != nil {
@@ -117,8 +102,6 @@ func readBody(r *http.Request) map[string]any {
 		return m
 	}
 	b, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-	// Kept, for a request handed on to Node.
-	r.Body = io.NopCloser(bytes.NewReader(b))
 	if len(b) > 0 {
 		json.Unmarshal(b, &m)
 	}
@@ -297,7 +280,7 @@ func realPath(p string) string {
 	return a
 }
 
-func (ix *Indexer) register(mux *http.ServeMux) {
+func (ix *Indexer) register(mux route.Mux) {
 	var log = ix.App.Log
 	wrap := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc { return apierr.Handler(log, h) }
 	// with the request's body read once, and the library it names checked.
@@ -413,26 +396,12 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, j)
 	}))
 
-	// A job of Node's: with Node beside, library builds are Node's (the
-	// libraries track serves them in Go only Node-free), so their job ids
-	// are answered there.
-	nodeJob := func(w http.ResponseWriter, r *http.Request) bool {
-		id := jobID(r)
-		if ix.App.NodeFree() || id < 0 || id >= NodeJobIDs {
-			return false
-		}
-		ix.App.Node().ServeHTTP(w, app.HandOff(r, "an index job of Node's"))
-		return true
-	}
 	getJob := wrap(func(w http.ResponseWriter, r *http.Request) error {
 		j, ok := ix.Job(jobID(r))
 		if ok && !allowed(r, j) {
 			return notFound(w)
 		}
 		if !ok {
-			if nodeJob(w, r) {
-				return nil
-			}
 			return notFound(w)
 		}
 		return writeOK(w, j)
@@ -445,9 +414,6 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		}
 		j, ok := ix.Cancel(jobID(r))
 		if !ok {
-			if nodeJob(w, r) {
-				return nil
-			}
 			return notFound(w)
 		}
 		return writeOK(w, j)

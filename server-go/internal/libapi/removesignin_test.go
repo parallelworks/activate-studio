@@ -26,7 +26,7 @@ func TestTheDeploymentsLibrariesAreRemovedByItsAdministrators(t *testing.T) {
 	os.MkdirAll(idx, 0o755)
 	os.WriteFile(filepath.Join(idx, "db.db"), nil, 0o644)
 	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner"}
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string { return env[k] }
@@ -36,7 +36,7 @@ func TestTheDeploymentsLibrariesAreRemovedByItsAdministrators(t *testing.T) {
 			t.Fatal(err)
 		}
 		mux := http.NewServeMux()
-		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 		Register(mux, a)
 		t.Cleanup(func() { a.Drain("test", 0) })
 		return mux

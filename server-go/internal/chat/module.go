@@ -10,12 +10,10 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
-	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
@@ -27,29 +25,11 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
 )
-
-// KeyHeader carries the viewer's personal key, sealed, on each request
-// passed to Node while Node still reads keys (credentials.ts mirrorFromGo).
-const KeyHeader = "X-Studio-Model-Key"
-
-func init() {
-	bridge.RegisterPrivatePrefix("/internal/go-chat/")
-	// What the Node the Go server spawns is told the Go server has taken:
-	// the keys where the front verifies identity.
-	bridge.RegisterNodeEnv("chat", func(string) map[string]string {
-		out := map[string]string{}
-		if m := Default; m != nil {
-			if m.A.Cfg.AuthEnabled() && m.A.Cfg.FrontAuth {
-				out["STUDIO_GO_MODEL_KEYS"] = "1"
-			}
-		}
-		return out
-	})
-}
 
 // Module is the track's state.
 type Module struct {
@@ -207,10 +187,6 @@ func (m *Module) eff() settings.Effective {
 	return e
 }
 
-// known is whether this server knows the viewer: with sign-in off there is
-// one, and with the front verifying identity it is the front's.
-func (m *Module) known() bool { return !m.A.Cfg.AuthEnabled() || m.A.Cfg.FrontAuth }
-
 // user is req.user.
 func user(r *http.Request) *auth.User { return auth.UserOf(r) }
 
@@ -315,7 +291,7 @@ func (m *Module) deploymentModelsKey() string {
 }
 
 // refreshAccess is ensureFreshAccess(ms) and a reread of the platform
-// values Node holds.
+// values.
 func (m *Module) refreshAccess(r *http.Request, ms int) bool {
 	a, err := m.Tools.Access(r, ms)
 	m.setAccess(a)
@@ -335,7 +311,7 @@ func pwAPIKey() string {
 /* ---- registration ---- */
 
 // Register adds the track's routes and providers.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := New(a)
 	Default = m
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
@@ -353,10 +329,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 			hs, _ := m.Tools.Held(r, id)
 			return hs
 		},
-		Who: func(r *http.Request) (conversations.Who, bool) {
-			if !m.known() {
-				return conversations.Who{}, false
-			}
+		Who: func(r *http.Request) conversations.Who {
 			w := conversations.Who{}
 			if u := user(r); u != nil {
 				w.UserID, w.Username = u.ID, u.Username
@@ -367,10 +340,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 			if a.Cfg.AuthEnabled() {
 				w.Admin = mainlib.Admin(mainlib.Of(a, r))
 			}
-			return w, true
+			return w
 		},
 		Renamed: m.chatRenamed,
-		ToNode:  m.toNode,
 	}
 	codesessions.Listed, codesessions.Renamed = m.pageListed, m.pageRenamed
 	codesessions.Gone, codesessions.Missing, codesessions.MissingNow = m.pageGone, m.pageMissing, m.missingNow
@@ -478,25 +450,6 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	a.AddBusy(func() bool { return a.StreamsInFlight() > 0 })
 
-	// Node reads the viewer's key from Go while routes that use it remain
-	// there; only where the front verifies identity does Go hold sessions.
-	app.OnToNode(func(in, out *http.Request) {
-		out.Header.Del(KeyHeader)
-		if !a.Cfg.AuthEnabled() || !a.Cfg.FrontAuth {
-			return
-		}
-		id := userID(in)
-		if id == "" {
-			return
-		}
-		m.Keys.Hydrate(id, in.Header.Get("Cookie"))
-		if blob := m.Keys.SealedSession(id); blob != "" {
-			out.Header.Set(KeyHeader, blob)
-		} else {
-			out.Header.Set(KeyHeader, "-")
-		}
-	})
-
 	// The transfers the assistant started end with a note in their
 	// conversation; listen before the server starts, so one approved
 	// before a restart and ended by it is noted too.
@@ -504,27 +457,6 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.OnStart("chat: personal key vault scrub", func(context.Context) {
 		a.Log.Info("personal key vault scrub", "removed", m.Keys.ScrubPersonal())
 	})
-	// The platform values are Node's (access.ts); read them once Node is up
-	// and then now and then, for the providers that have no request.
-	a.OnStart("chat: platform values", func(ctx context.Context) {
-		for {
-			if a.NodeAPI != nil && !a.NodeFree() {
-				r, _ := http.NewRequestWithContext(ctx, "GET", "/", nil)
-				m.refreshAccess(r, 0)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(30 * time.Second):
-			}
-		}
-	})
-}
-
-// toNode hands a request to Node, marked as meant.
-func (m *Module) toNode(w http.ResponseWriter, r *http.Request, why string) {
-	m.A.Log.Info("chat: to node", "path", r.URL.Path, "why", why)
-	m.A.Node().ServeHTTP(w, app.HandOff(r, why))
 }
 
 // runsRoute is GET /api/runs: the workflow runs the assistant launched,
@@ -532,7 +464,7 @@ func (m *Module) toNode(w http.ResponseWriter, r *http.Request, why string) {
 func (m *Module) runsRoute(w http.ResponseWriter, r *http.Request) error {
 	wf := workflows.Current()
 	if wf == nil {
-		m.toNode(w, r, "no run registry here")
+		m.A.NotServed(w, r, "no run registry here")
 		return nil
 	}
 	return reqbody.OK(w, reqbody.O("runs", wf.Runs.List(60)))

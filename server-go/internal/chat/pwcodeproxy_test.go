@@ -124,7 +124,6 @@ func TestOnlyTheOwnerChangesAChatsSession(t *testing.T) {
 		Continued: true, Machine: "m2", MachineName: "other-box", CreatedAt: m.Conv.Now()})
 	m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: "local", Session: "s9", CreatedAt: m.Conv.Now()})
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
-	m.A.Cfg.FrontAuth = true
 	m.Convs.SharedHistory = func() bool { return true }
 	m.Convs.AuthEnabled = func() bool { return true }
 	as := func(who, method, machine, id, rest, body string) int {

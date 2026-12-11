@@ -22,7 +22,7 @@ func TestStopWaitsForTheWorkItCutOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil))
+	s := New(app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil))
 	var wrote atomic.Bool
 	if !s.builds.goWork(func() {
 		<-s.builds.ctx.Done()

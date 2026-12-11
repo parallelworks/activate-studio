@@ -30,7 +30,7 @@ func signedInServer(t *testing.T, env map[string]string, sites bool, viewer func
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	if own != nil {
 		a.Providers.OwnSessions = append(a.Providers.OwnSessions, own)
 	}

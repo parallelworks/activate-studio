@@ -32,12 +32,12 @@ func setupWith(t *testing.T, env map[string]string, settings string, cfgEnv map[
 		if v, ok := cfgEnv[k]; ok {
 			return v
 		}
-		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "PORT": "5999", "STUDIO_NODE": "off"}[k]
+		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "PORT": "5999"}[k]
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	p := platform.New(platform.Options{IndexBase: ix, KBRoot: kb, Home: t.TempDir(), LookupEnv: func(k string) (string, bool) {
 		v, ok := env[k]
 		return v, ok

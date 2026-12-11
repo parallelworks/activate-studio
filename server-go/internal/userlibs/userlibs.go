@@ -3,8 +3,7 @@
 // after a connection test; an index the Studio builds there runs as a
 // process of its own on that system, followed here as an index job; on a
 // platform-hosted Studio the index workflow builds one on a cluster. The
-// /api/user-libraries routes, and GET /api/whoami where the Go front does
-// not verify identity itself (whoami.go).
+// /api/user-libraries routes.
 //
 // Browsing and searching a library on another system (remoteTarget,
 // remoteQuery, remoteTree, remoteFile) belong to the libraries track; this
@@ -16,7 +15,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -36,6 +34,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
@@ -56,8 +55,8 @@ type Module struct {
 	Jobs func() *kb.Jobs
 	// PollEvery is how often a build there is read (setBuildPollMs).
 	PollEvery time.Duration
-	// Notify tells Node's modules that keep something per library on
-	// another system (semanticMap.ts) that one was removed or built.
+	// Notify tells what keeps something per library on another system
+	// (the semantic maps) that one was removed or built.
 	Notify func(event, root string)
 	// OwnerKey is keyOf(owner)'s personal credential: the owner's platform
 	// key now (ok false for none or a provider key), after rehydrating the
@@ -255,15 +254,6 @@ type who struct {
 func (m *Module) whoOf(r *http.Request) (who, error) {
 	v, err := m.P.ViewerOf(r)
 	if err != nil {
-		// Node turned the request away (AUTH_REQUIRED): its answer.
-		var ne *app.NodeError
-		if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
-			msg := "authentication required"
-			if b, _ := jsonv.Decode(ne.Body); jsonv.Str(get(jsonv.Obj(b), "error")) != "" {
-				msg = jsonv.Str(get(jsonv.Obj(b), "error"))
-			}
-			return who{}, apierr.New(401, "%s", msg)
-		}
 		return who{}, err
 	}
 	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey()}
@@ -524,7 +514,7 @@ func intOf(p *int) int {
 // ---- the routes ----
 
 // Register registers the routes on mux.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := Of(a)
 	m.Routes(mux, a.Log)
 	kb.SpaceFiles = m.SpaceFiles()
@@ -552,13 +542,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return m.writeTool(ctx, owner, d, site, key)
 	}
-	if !a.Cfg.FrontAuth {
-		registerWhoami(mux, a)
-	}
 }
 
-// Routes registers the fifteen /api/user-libraries routes.
-func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
+// Routes registers the twenty-three /api/user-libraries routes.
+func (m *Module) Routes(mux route.Mux, log *slog.Logger) {
 	h := func(read bool, fn func(r *http.Request, w who, body *jsonv.Object) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(rw http.ResponseWriter, r *http.Request) (any, error) {
 			// Fastify parses a body on every route, so a malformed one fails

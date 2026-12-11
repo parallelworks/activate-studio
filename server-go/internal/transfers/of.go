@@ -3,7 +3,6 @@ package transfers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"net/http"
 	"os"
@@ -114,10 +113,6 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 	p := platform.Of(a)
 	v, err := p.ViewerOf(r)
 	if err != nil {
-		var ne *app.NodeError
-		if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
-			return Viewer{}, apierr.New(401, "authentication required")
-		}
 		return Viewer{}, err
 	}
 	if v.AuthEnabled && v.UserID() == "" {

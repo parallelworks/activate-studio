@@ -107,7 +107,7 @@ func newWorld(t *testing.T) *world {
 	run := filepath.Join(dir, "run")
 	os.MkdirAll(run, 0o700)
 	for k, v := range map[string]string{"HOME": filepath.Join(dir, "localhome"), "KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"),
-		"STUDIO_NODE": "off", "GUFI_BIN": gufi, "XDG_RUNTIME_DIR": run, "STUDIO_PROJECT_ROOT": dir} {
+		"GUFI_BIN": gufi, "XDG_RUNTIME_DIR": run, "STUDIO_PROJECT_ROOT": dir} {
 		t.Setenv(k, v)
 	}
 	os.MkdirAll(filepath.Join(dir, "kb"), 0o755)
@@ -115,7 +115,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	t.Cleanup(func() { a.Drain("test", 0) })
 	// The login on me@query-only runs gufi_query and nothing else, and logs
 	// each command; with the mark file there, the connection drops on a

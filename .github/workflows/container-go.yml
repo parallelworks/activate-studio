@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Pinned as in container.yaml; change both together.
+  # Pinned as in linux-app.yml's container-go job; change both together.
   SINGULARITY_VERSION: "4.5.1"
   SINGULARITY_DEB_SHA256: "e9cdcec5e479e9f96f7fb95338d5bae2835099ee9f97222d204cb8a3f3f38070"
 
@@ -150,7 +150,7 @@ jobs:
       id-token: write     # provenance: Sigstore signing identity
       attestations: write
     steps:
-      # Audit, not block, as in container.yaml's push job. It runs no build code.
+      # Audit, not block: it runs no build code.
       - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
         with:
           egress-policy: audit

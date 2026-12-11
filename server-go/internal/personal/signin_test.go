@@ -50,7 +50,7 @@ case "$1 $2" in
   if [ -e "$ctl/same" ]; then echo x >> "$ctl/token-calls"; echo '{"access_token":"tok-1","expires_in":3600}'; exit 0; fi
   if [ -e "$ctl/busy" ]; then echo overlap >> "$ctl/overlap"; fi
   touch "$ctl/busy"; echo x >> "$ctl/token-calls"; sleep 0.2; rm -f "$ctl/busy"
-  n=$(wc -l < "$ctl/token-calls")
+  n=$(wc -l < "$ctl/token-calls" | tr -d ' ')
   echo "{\"access_token\":\"tok-$n\",\"token_type\":\"Bearer\",\"expires_in\":3600}" ;;
 "auth logout") echo x >> "$ctl/logouts" ;;
 esac

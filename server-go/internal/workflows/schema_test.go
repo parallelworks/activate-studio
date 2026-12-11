@@ -2,7 +2,6 @@ package workflows
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -52,23 +51,6 @@ func TestSchemaErrorsAsAjv(t *testing.T) {
 		if strings.Join(got, "\n") != strings.Join(we, "\n") {
 			t.Errorf("case %d\n go:  %s\n ajv: %s", i, strings.Join(v.Errors, " | "), strings.Join(we, " | "))
 		}
-	}
-}
-
-func TestSchemaGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/wfschema.mjs", "testdata", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/schema-golden.json")
-	a, _ := jsonv.Decode(out)
-	b, _ := jsonv.Decode(want)
-	if string(jsonv.MustMarshal(a)) != string(jsonv.MustMarshal(b)) {
-		t.Fatal("ajv's output changed: regenerate testdata/schema-golden.json")
 	}
 }
 

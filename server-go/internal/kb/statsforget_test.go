@@ -17,12 +17,12 @@ import (
 // shows, which were kept ten minutes; another kind of change keeps them.
 func TestIndexChangeDropsStatsCounts(t *testing.T) {
 	kbRoot, ix := t.TempDir(), t.TempDir()
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	m := New(a)
 	keep := func() {
 		m.stats.mu.Lock()

@@ -3,7 +3,7 @@ import type { SelectItem } from '@parallelworks/ui'
 /** One condition row of the Query builder. */
 export interface Filter { field: string; op: string; value: string }
 
-/** The builder's form, as POST /api/query takes it (server/src/query.ts). */
+/** The builder's form, as POST /api/query takes it (server-go/internal/gufi). */
 export interface BuilderState {
   source: 'files' | 'directories'
   filters: Filter[]

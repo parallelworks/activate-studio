@@ -33,7 +33,7 @@ func TestOwnLibraryDescribesImagesWithItsOwnersKey(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off",
+			env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"),
 				"SWEEP_INTERVAL_SEC": "0", "AI_ENABLED": "1", "ADE_VISION_MODEL": "caption-model", "AUTH_JWKS_URL": "http://127.0.0.1:9/jwks", "HOME": dir}
 			for k, v := range c.env {
 				env[k] = v
@@ -45,7 +45,7 @@ func TestOwnLibraryDescribesImagesWithItsOwnersKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+			a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 			a.Providers.SignInKey = func(sub string) string {
 				if sub == "ada" {
 					return "ada-key"

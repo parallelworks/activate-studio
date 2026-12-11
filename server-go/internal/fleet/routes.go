@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Template is a starting point for a new agent.
@@ -45,7 +46,7 @@ var Default *Fleet
 
 // Register serves /api/fleet over f, and runs its scheduler where this
 // process owns the platform's jobs.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, f *Fleet) {
+func Register(mux route.Mux, a *app.App, p *platform.Platform, f *Fleet) {
 	Default = f
 	h := func(fn func(w http.ResponseWriter, r *http.Request) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, fn)
@@ -170,13 +171,11 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, f *Fleet) {
 		}
 		return t != "" && f.Message(id, t)
 	})
-	if p.OwnsJobs() {
-		every := 30 * time.Second
-		if n, err := strconv.ParseFloat(p.Getenv("STUDIO_FLEET_TICK_MS"), 64); err == nil && n > 0 {
-			every = time.Duration(n * float64(time.Millisecond))
-		}
-		a.OnStart("fleet scheduler", func(ctx context.Context) { f.Run(ctx, every) })
+	every := 30 * time.Second
+	if n, err := strconv.ParseFloat(p.Getenv("STUDIO_FLEET_TICK_MS"), 64); err == nil && n > 0 {
+		every = time.Duration(n * float64(time.Millisecond))
 	}
+	a.OnStart("fleet scheduler", func(ctx context.Context) { f.Run(ctx, every) })
 }
 
 // Local is this host's daemon from the pw code service d.

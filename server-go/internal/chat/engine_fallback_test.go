@@ -23,7 +23,6 @@ func signInStudio(t *testing.T, f *fakePW, env ...string) *Module {
 		e[env[i]] = env[i+1]
 	}
 	m, _ := pwModule(t, f, e)
-	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
 	m.pf.SignInKey = func(owner string) string {
 		if owner == "cy" {

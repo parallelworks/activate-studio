@@ -47,7 +47,7 @@ func viewingMux(t *testing.T, root string) (string, *bytes.Buffer, *http.ServeMu
 	})
 	logged := &bytes.Buffer{}
 	mux := http.NewServeMux()
-	kb.Register(mux, app.New(cfg, slog.New(slog.NewTextHandler(logged, nil)), nil, nil))
+	kb.Register(mux, app.New(cfg, slog.New(slog.NewTextHandler(logged, nil)), nil))
 	return root, logged, mux
 }
 

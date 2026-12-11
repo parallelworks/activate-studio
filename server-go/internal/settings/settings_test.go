@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -16,9 +17,9 @@ type goldenCase struct {
 	Saved json.RawMessage   `json:"saved"`
 }
 
-// TestEffectiveMatchesNode compares Effective with effectiveSettings() of
-// the Node server on the same cases (testdata/effective.golden.json,
-// written by scripts/golden/settings.mjs).
+// TestEffectiveMatchesNode compares Effective with what effectiveSettings()
+// of the Node server gave on the same cases, recorded in
+// testdata/effective.golden.json.
 func TestEffectiveMatchesNode(t *testing.T) {
 	var cases []goldenCase
 	readJSON(t, "testdata/cases.json", &cases)
@@ -28,7 +29,7 @@ func TestEffectiveMatchesNode(t *testing.T) {
 	}
 	readJSON(t, "testdata/effective.golden.json", &golden)
 	if len(golden) != len(cases) {
-		t.Fatalf("%d golden values for %d cases: regenerate with scripts/golden/settings.mjs", len(golden), len(cases))
+		t.Fatalf("%d golden values for %d cases: a case needs its recorded value", len(golden), len(cases))
 	}
 	for i, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -63,24 +64,6 @@ func readJSON(t *testing.T, file string, v any) {
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden file from the built Node
-// server when STUDIO_GOLDEN_NODE names a node binary, and fails when it
-// has drifted from the committed one.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/settings.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/effective.golden.json")
-	if !jsonEqual(t, out, want) {
-		t.Fatal("Node's effectiveSettings changed: regenerate testdata/effective.golden.json")
 	}
 }
 
@@ -131,5 +114,46 @@ func TestUpdateKeepsOtherKeysAndRenames(t *testing.T) {
 	}
 	if s.Effective().KbLabel != "Docs" {
 		t.Fatal("own write not seen")
+	}
+}
+
+// The defaults a fresh install starts with, and the environment switches a
+// deployment turns them with.
+func TestDefaultsAndEnvironmentSwitches(t *testing.T) {
+	open := func(env map[string]string) Effective {
+		return Open(t.TempDir(), "/Users/dana/Documents", false, func(k string) (string, bool) { v, ok := env[k]; return v, ok }).Effective()
+	}
+
+	personal := open(nil)
+	if len(personal.SuggestedPrompts) < 4 || !slices.Equal(personal.SuggestedPrompts, PersonalPrompts) {
+		t.Errorf("personal prompts: %q", personal.SuggestedPrompts)
+	}
+	if personal.KbMission != PersonalMission || !strings.Contains(personal.KbMission, "one person's own files") {
+		t.Errorf("personal mission: %q", personal.KbMission)
+	}
+	deployed := open(map[string]string{"PW_PLATFORM_HOST": "platform.example.com"})
+	if deployed.KbMission != "" || !slices.Contains(deployed.SuggestedPrompts, "What is in this knowledge base?") {
+		t.Errorf("a deployed Studio: mission %q, prompts %q", deployed.KbMission, deployed.SuggestedPrompts)
+	}
+	own := open(map[string]string{"KB_MISSION": "A lab notebook.", "SUGGESTED_PROMPTS": `["One question"]`})
+	if own.KbMission != "A lab notebook." || !slices.Equal(own.SuggestedPrompts, []string{"One question"}) {
+		t.Errorf("the environment's own: mission %q, prompts %q", own.KbMission, own.SuggestedPrompts)
+	}
+
+	if !personal.DelegationEnabled || open(map[string]string{"DELEGATION_ENABLED": "0"}).DelegationEnabled {
+		t.Error("delegation is on by default and DELEGATION_ENABLED=0 turns it off")
+	}
+	if personal.MaxToolRounds != 50 || open(map[string]string{"STUDIO_MAX_TOOL_ROUNDS": "80"}).MaxToolRounds != 80 {
+		t.Errorf("tool rounds: %v by default", personal.MaxToolRounds)
+	}
+	if personal.VoicePreview || personal.VoiceService != DefaultVoiceService {
+		t.Errorf("voice on by default, or not at the default service: %v %q", personal.VoicePreview, personal.VoiceService)
+	}
+	if v := open(map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}); !v.VoicePreview || v.VoiceService != "http://127.0.0.1:8770" {
+		t.Errorf("VOICE_PREVIEW=1: %v %q", v.VoicePreview, v.VoiceService)
+	}
+	// The Unmute voice the preview replaced is not read.
+	if v := open(map[string]string{"VOICE_ENABLED": "1", "VOICE_URL": "https://unmute.example"}); v.VoicePreview || v.VoiceService != DefaultVoiceService {
+		t.Errorf("VOICE_ENABLED=1 turned the voice preview on: %v %q", v.VoicePreview, v.VoiceService)
 	}
 }

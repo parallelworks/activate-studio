@@ -20,6 +20,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // history.ts: corpus history, a timeline of what the main folder held,
@@ -643,7 +644,7 @@ func storedBytes(s []SnapshotMeta) int64 {
 
 var digits = regexp.MustCompile(`^\d+$`)
 
-func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc, change func(*http.Request) error) {
+func (h *History) register(mux route.Mux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc, change func(*http.Request) error) {
 	mux.HandleFunc("GET /api/kb/history", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		h.CaptureIfStale(r.Context())
 		snaps := h.List()

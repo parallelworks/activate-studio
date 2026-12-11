@@ -102,8 +102,8 @@ func Defaults() Settings {
 type SettingsStore struct {
 	file string
 	mu   sync.Mutex
-	// cache, as Node keeps it: replaced on write, and read again when the
-	// file changes on disk (Node writes it too while it runs).
+	// cache: replaced on write, and read again when the file changes on
+	// disk.
 	cache map[string]map[string]any
 	stamp string
 }
@@ -113,7 +113,7 @@ func settingsStamp(f string) string { return FileStamp(f, "") }
 // SettledFor is how long after a file last changed its size and time are
 // taken to tell it apart from any later version. A second write within
 // the same tick of the file system's clock can keep both; one in place by
-// Node, the same length, would then go unseen.
+// another writer, the same length, would then go unseen.
 const SettledFor = 2 * time.Second
 
 var unsettled atomic.Int64

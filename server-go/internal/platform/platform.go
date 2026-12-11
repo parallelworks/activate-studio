@@ -33,8 +33,7 @@ type Options struct {
 	// as Node reads process.env: some values once at start, others on use.
 	LookupEnv func(string) (string, bool)
 	Log       *slog.Logger
-	// AuthEnabled is the Go front's authEnabled(); nil when the front does
-	// not verify identity (then the Node bridge says whether Node does).
+	// AuthEnabled is the front's authEnabled(); nil is sign-in off.
 	AuthEnabled func() bool
 	// Home is os.UserHomeDir(); tests replace it.
 	Home string
@@ -65,7 +64,7 @@ type Platform struct {
 	OwnKeys func(r *http.Request, owner string) (key, endpoint *Cred)
 	// ClearOwnKey removes the one owner's stored ACTIVATE key where the Go
 	// server keeps the keys: only that key when an endpoint is kept beside
-	// it, else what is stored. Nil leaves it to Node (AccessChanged).
+	// it, else what is stored.
 	ClearOwnKey func(owner string)
 
 	// startupContext is PW_CONTEXT as the server started with it, which
@@ -91,10 +90,6 @@ type Platform struct {
 	tokens *tokenState
 	reach  *reachState
 	login  *loginSlot
-
-	node     *NodeBridge
-	nodeOf   func() *NodeBridge
-	ownsJobs bool
 }
 
 // New makes the platform state for a process: it reads the choice and the
@@ -151,20 +146,6 @@ func (p *Platform) KBRoot() string { return p.kbRoot }
 // Log is the platform's logger.
 func (p *Platform) Log() *slog.Logger { return p.log }
 
-// SetNode connects the Node bridge (nil without a Node server).
-func (p *Platform) SetNode(n *NodeBridge) { p.mu.Lock(); p.node = n; p.mu.Unlock() }
-
-// Node is the Node bridge, or nil.
-func (p *Platform) Node() *NodeBridge {
-	p.mu.Lock()
-	n, of := p.node, p.nodeOf
-	p.mu.Unlock()
-	if n == nil && of != nil {
-		return of()
-	}
-	return n
-}
-
 // AuthEnabled says people sign in to this Studio (several people use it).
 func (p *Platform) AuthEnabled() bool { return p.authEnabled != nil && p.authEnabled() }
 
@@ -186,7 +167,7 @@ func (p *Platform) PWContext() string {
 
 // Environ is the environment a child process gets: this process's, with
 // PW_CONTEXT as Node's applyEnv leaves it, and over that set (a value of
-// "" removes the variable, as nodeproc.Environ).
+// "" removes the variable).
 func (p *Platform) Environ(set map[string]string) []string {
 	return p.EnvironFor(set, false)
 }

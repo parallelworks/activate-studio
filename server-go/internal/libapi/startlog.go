@@ -8,12 +8,8 @@ import (
 )
 
 // logLibraryStates is main.ts at start: every library probed, and its
-// state line written to the server log and the index log. With Node
-// behind the Go server Node's own start writes them.
+// state line written to the server log and the index log.
 func logLibraryStates(a *app.App, s *Service) {
-	if !a.NodeFree() {
-		return
-	}
 	a.OnStart("libraries: state lines", func(ctx context.Context) {
 		log := index.Of(a).Log
 		for _, l := range s.Reg.ProbeAll(ctx, s.kbLabel()) {

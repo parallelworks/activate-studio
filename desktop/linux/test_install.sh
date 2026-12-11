@@ -71,12 +71,11 @@ else
   pm_install xorg-x11-server-Xvfb dbus-x11 dbus-daemon procps-ng findutils ImageMagick dejavu-sans-fonts desktop-file-utils glibc-langpack-en python3
 fi
 ok "Xvfb, a session bus, ImageMagick, desktop-file-utils and python3 installed"
-# The checks' Python: the tree's own in a Node build, else the system's
-# (the Go version carries none).
-py_of() { if [ -x "$1/python/bin/python3" ]; then echo "$1/python/bin/python3"; else command -v python3; fi; }
-# The server: Node in a Node build, the Go server otherwise (its helpers,
-# such as studio-server embed, run with arguments and are not counted).
-SERVER_RE='node/bin/node.*server/dist/main.js|app/bin/studio-server$'
+# The checks' Python: the system's (the app carries none).
+PY3="$(command -v python3)"
+# The server (its helpers, such as studio-server embed, run with arguments
+# and are not counted).
+SERVER_RE='app/bin/studio-server$'
 
 
 useradd -m tester
@@ -107,7 +106,7 @@ kill -0 $XVFB 2>/dev/null && ok "Xvfb is running on :99" || bad "Xvfb did not st
 # the server and the programs it starts, WebKitGTK's helper processes, and the
 # login probe (bash -ilc printf __STUDIO_PATH__ …).
 leftovers() {
-  ps -u "$1" -o pid=,args= 2>/dev/null | grep -E 'activate-studio|studio-run|__STUDIO_PATH__|WebKit(Web|Network|GPU)Process|/node/bin/node|/gufi/bin/|/ocr/bin/|/python/bin/python' | grep -vE 'grep|test_install|<defunct>' || true
+  ps -u "$1" -o pid=,args= 2>/dev/null | grep -E 'activate-studio|studio-run|__STUDIO_PATH__|WebKit(Web|Network|GPU)Process|/gufi/bin/|/ocr/bin/' | grep -vE 'grep|test_install|<defunct>' || true
 }
 wait_gone() {
   local u="$1" n=0
@@ -145,7 +144,7 @@ case "$KIND" in
     as tester env DISPLAY=:99 PATH="$T/stub:$PATH" "$BIN" >"$OUT/browser-mode.log" 2>&1
     check "the launcher started the server and opened the browser" grep -q '^http://127.0.0.1:[0-9]*/$' "$T/stub/xdg-open.log"
     PORT="$(sed -n 's|^http://127.0.0.1:\([0-9]*\)/$|\1|p' "$T/stub/xdg-open.log" | head -n 1)"
-    PY="$(py_of "$R")"
+    PY="$PY3"
     api() { as tester "$PY" -I /src/deploy/linux/api.py "$@"; }
     check "the server answers" api -m 5 GET "http://127.0.0.1:$PORT/api/version"
     api -m 10 POST "http://127.0.0.1:$PORT/api/reindex" '{}' >/dev/null 2>&1
@@ -215,7 +214,7 @@ launch() {
   LAUNCHED=$!
 }
 shot() { as tester env DISPLAY=:99 import -window root "$OUT/$1.png" >/dev/null 2>&1 || true; }
-json() { "$(py_of "$TREE")" -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$@" 2>/dev/null; }
+json() { "$PY3" -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$@" 2>/dev/null; }
 
 section "The window: the Studio draws, the bridge answers, a search finds a word, relaunch, port move"
 launch run1 install

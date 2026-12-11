@@ -18,7 +18,7 @@ GUFI represents a filesystem as a parallel tree of SQLite databases. `gufi_dir2i
 
 The index lives at `$INDEX_BASE/gufi/<basename of KB_ROOT>/`, where `INDEX_BASE` defaults to `index/` beside the code and is usually pointed at durable storage instead. That extra level is the one `gufi_dir2index` adds for the source directory, and both the full rebuild (`indexer/reindex.sh`) and the server's incremental passes write into it; flattening it leaves a rebuilt index the server never reads. Alongside the tree, `INDEX_BASE` holds the extract cache, rendered PDF pages, settings, the credential vault, saved queries, conversations, and the embedding model, so a deployment can rebuild its working directory without losing state. The build leaves out the folders named in `INDEX_BASE/skip-dirs.txt`, its `--skip-file`, which the folder scans and the text passes read too, and the documents and text passes read no file of a type in `skip-types.txt` (a library built here has its own pair; CUSTOMIZATION.md, "Folders left out of the index"); the folders of files still arriving (`.studio-upload-*` and `.studio-transfer-*`), whose names end in something random, are taken out of the tree just built, before anything reads it.
 
-That index is the primary library. The server can mount others read only, each a GUFI tree with an optional source root, addressed by a `library` parameter that defaults to the primary; `server/src/libraries.ts` holds the registry and the probe, and `docs/LIBRARIES.md` describes the behavior.
+That index is the primary library. The server can mount others read only, each a GUFI tree with an optional source root, addressed by a `library` parameter that defaults to the primary; `server-go/internal/libraries` holds the registry and the probe, and `docs/LIBRARIES.md` describes the behavior.
 
 Two properties of this design determine the rest of the system:
 
@@ -27,7 +27,7 @@ Two properties of this design determine the rest of the system:
 
 ## 2. Enrichment: making file content searchable
 
-GUFI indexes metadata; we add content. `indexer/enrich.py` walks the index tree and, for every directory db, rebuilds an fts5 virtual table:
+GUFI indexes metadata; we add content. The index's text phase (`server-go/internal/index`, words.go) walks the index tree and, for every directory db, rebuilds an fts5 virtual table:
 
 ```
 CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)
@@ -37,7 +37,7 @@ One row per file: `tinode` is the source file's inode as text, `fname` its name,
 
 A folder with no text gets `words` as an empty plain table with the same columns (`tinode, fname, wordf, words, rank`) instead, and no `gchunks`: statements that name `words`, `bm25()`, `snippet()` and `MATCH` prepare there and find nothing, but the fts5 shadow tables and fts5 commands exist only where there is text. Nothing inserts into such a table: a row there would make every `MATCH` fail. A sync makes it a full-text table again once the folder has text.
 
-Extraction is by suffix. Markdown, text, code, and config files are read directly. DOCX, PPTX, XLSX and legacy DOC convert to Markdown through [downmark](https://github.com/giraffesyo/downmark), a pure-Go document converter that ships on npm as a native binary per platform (`@giraffesyo/downmark` plus `@giraffesyo/downmark-<os>-<arch>`) with a WebAssembly fallback, so Office extraction needs nothing from the host: `server/src/preextract.ts` runs as a child process before each `enrich.py` pass (and from `reindex.sh`) and writes the cache entries `enrich.py` then reuses. Headings, tables, slide boundaries, speaker notes, chart data and equations survive, and the viewer renders the result. Should downmark fail on a document, `enrich.py` falls back to a standard-library reader, since the three formats are zipped XML; no Python document libraries are involved. Every entry downmark writes opens with a provenance line naming the converter (`<!-- extracted by downmark 0.10.0 -->`). That is what lets a later pass reconvert an entry an older downmark produced (per file, so an upgrade reaches a deployment that only ever indexes subtrees, which is every deployment), and what lets the server tell the viewer whether extracted text is Markdown, rather than inferring it from the suffix and rendering pdftotext's column-aligned output as though it had tables. The line is metadata: `GET /api/kb/file` reports it as `format: 'markdown'` and serves the text without it, `enrich.py` leaves it out of the `words` table and `embed.py` out of the passages it embeds, and search snippets drop it. An index written before that is cleaned in place at its next sync, once (`server/src/textCleanup.ts`): each `words` row that starts with the line loses it, nothing is extracted again, and a `.studio-text-clean` file in the index root records that it is done. Vectors embedded from a passage that held the line are kept; a library whose index was built on another system is cleaned at its next Rebuild, and its snippets drop the line meanwhile. PDFs take the same route where the native binary is installed: text pages extract directly, and scanned pages, including a scanned body under a typed header (downmark's `thin` OCR policy), are read through tesseract (up to 30 pages, bounded in time), with downmark marking the pages OCR filled in. `enrich.py` keeps `pdftotext -layout` (pypdf as a fallback) for hosts running the wasm, and applies the thin-text rule to every PDF, cached or not: a PDF whose text is thin for its page count is a scan, so its pages are rendered with `pdftoppm` and read with tesseract. Extracted text is written to `$INDEX_BASE/extract/<relpath>.txt` and reused for instant previews.
+Extraction is by suffix. Markdown, text, code, and config files are read directly. DOCX, PPTX, XLSX and legacy DOC convert to Markdown through [downmark](https://github.com/giraffesyo/downmark), a pure-Go document converter that ships on npm as a native binary per platform (`@giraffesyo/downmark` plus `@giraffesyo/downmark-<os>-<arch>`) with a WebAssembly fallback, so Office extraction needs nothing from the host: the server's extractor (`server-go/internal/extract`) writes the cache entries the text phase then reuses. Headings, tables, slide boundaries, speaker notes, chart data and equations survive, and the viewer renders the result. Should downmark fail on a document, the extractor falls back to a standard-library reader (`server-go/internal/extract`, pass.go), since the three formats are zipped XML; no Python document libraries are involved. Every entry downmark writes opens with a provenance line naming the converter (`<!-- extracted by downmark 0.10.0 -->`). That is what lets a later pass reconvert an entry an older downmark produced (per file, so an upgrade reaches a deployment that only ever indexes subtrees, which is every deployment), and what lets the server tell the viewer whether extracted text is Markdown, rather than inferring it from the suffix and rendering pdftotext's column-aligned output as though it had tables. The line is metadata: `GET /api/kb/file` reports it as `format: 'markdown'` and serves the text without it, the text phase leaves it out of the `words` table (`server-go/internal/index`, words.go) and the embedding pass out of the passages it cuts from them (`server-go/internal/embed`), and search snippets drop it. An index written before that is cleaned in place at its next sync, once (`server-go/internal/index`): each `words` row that starts with the line loses it, nothing is extracted again, and a `.studio-text-clean` file in the index root records that it is done. Vectors embedded from a passage that held the line are kept; a library whose index was built on another system is cleaned at its next Rebuild, and its snippets drop the line meanwhile. PDFs take the same route where the native binary is installed: text pages extract directly, and scanned pages, including a scanned body under a typed header (downmark's `thin` OCR policy), are read through tesseract (up to 30 pages, bounded in time), with downmark marking the pages OCR filled in. The extractor keeps `pdftotext -layout` (its built-in PDF reader in place of pypdf), and applies the thin-text rule to every PDF, cached or not: a PDF whose text is thin for its page count is a scan, so its pages are rendered with `pdftoppm` and read with tesseract. Extracted text is written to `$INDEX_BASE/extract/<relpath>.txt` and reused for instant previews.
 
 Expensive extractions are cached by source mtime. Only images cache an empty result, where a picture with no text is a real answer; a document that extracted to nothing is retried on the next pass, so it indexes once the reader for its format is installed. `GET /api/index/extractors` reports which readers this host has, and the Stats page names any format that can only be indexed by filename.
 
@@ -60,7 +60,7 @@ The model is all-MiniLM-L6-v2 (384 dimensions), through one of two backends. The
 
 ## 4. Query paths
 
-Three retrieval modes run against the index, all in `server/src/gufi.ts`:
+Three retrieval modes run against the index, all in `server-go/internal/search`:
 
 - Full text: `gufi_query -E` runs a per-directory SQL statement joining `vrpentries` to `words` with an fts5 `MATCH`. The query expression drops stopwords, quotes each remaining term, and joins with AND. `snippet()` produces the highlighted excerpt, with newlines flattened because the transport is delimiter-parsed lines.
 - Filename: the same fan-out with a `LIKE` on entry names.
@@ -74,11 +74,11 @@ Labels are stored on the files themselves. The primary store is the `user.studio
 
 A label on a directory applies to everything beneath it, so a corpus can be organised by folder and filtered by label without labelling each file. `GET /api/tags` returns the vocabulary with counts, which the chat scope selector, the query builder, and search filters all read.
 
-`server/src/labeling.ts` proposes labels for material that has none. It reads the opening text of each unlabelled file, reuses the existing vocabulary wherever it fits, and proposes new labels only where nothing existing describes the material. Nothing is applied: proposals return for review in the Library, or to the assistant through the `suggest_labels` tool, which is told to apply them with `apply_labels` once the user agrees. It reads with whichever model is answering the conversation, so it needs no configuration of its own.
+The assistant's label tools (`server-go/internal/chat`) propose labels for material that has none. It reads the opening text of each unlabelled file, reuses the existing vocabulary wherever it fits, and proposes new labels only where nothing existing describes the material. Nothing is applied: proposals return for review in the Library, or to the assistant through the `suggest_labels` tool, which is told to apply them with `apply_labels` once the user agrees. It reads with whichever model is answering the conversation, so it needs no configuration of its own.
 
 ## 6. Assistant: retrieval as tools
 
-The chat backend (`server/src/chat/`) is a server-side tool-calling loop against an OpenAI-compatible model endpoint, selected by `OPENAI_BASE_URL`/`PW_GATEWAY_URL` and defaulting to the ACTIVATE gateway. The browser never holds a credential.
+The chat backend (`server-go/internal/chat`, with the model client in `internal/llm`) is a server-side tool-calling loop against an OpenAI-compatible model endpoint, selected by `OPENAI_BASE_URL`/`PW_GATEWAY_URL` and defaulting to the ACTIVATE gateway. The browser never holds a credential.
 
 The system prompt is composed at startup: an instruction to ground answers in the KB and cite paths, corpus statistics, the account's workflow list, and, when the knowledge base carries its own `CLAUDE.md` conventions file, that file in full, so its rules on tone, terminology, and claims not to make bind chat output. Today's date is injected per request so deadline questions distinguish past from upcoming.
 
@@ -90,7 +90,7 @@ Top-k chunks are not stuffed into every prompt. The model searches, reads whole 
 
 ## 7. Identity and credentials
 
-Identity comes from one of two places. With `AUTH_JWKS_URL` set, the platform's session proxy supplies a verified JWT per request (`server/src/auth.ts`). With `OIDC_ISSUER` and `OIDC_CLIENT_ID` set, the Go server in front of Node is an OpenID Connect relying party of any provider with a discovery document, ACTIVATE's included (`server-go/internal/auth`): the authorization code flow with PKCE, state and nonce, the ID token checked against the provider's keys, issuer and the client ID as audience, and a server-side session whose ID is the only thing the browser holds (an HttpOnly, SameSite=Lax cookie). A request with a valid proxy JWT is that JWT's user; otherwise the session cookie decides. Where the Go server starts Node, it verifies both and passes the user to Node in a short-lived token signed with a key only it holds (docs/GO-PORT.md, Stage 1); Node's `req.user` (`server/src/identity.ts`) is the same either way, so nothing downstream knows which one answered.
+Identity comes from one of two places. With `AUTH_JWKS_URL` set, the platform's session proxy supplies a verified JWT per request. With `OIDC_ISSUER` and `OIDC_CLIENT_ID` set, the server is an OpenID Connect relying party of any provider with a discovery document, ACTIVATE's included (`server-go/internal/auth`): the authorization code flow with PKCE, state and nonce, the ID token checked against the provider's keys, issuer and the client ID as audience, and a server-side session whose ID is the only thing the browser holds (an HttpOnly, SameSite=Lax cookie). A request with a valid proxy JWT is that JWT's user; otherwise the session cookie decides. Both live in `server-go/internal/auth`, and nothing downstream knows which one answered.
 
 The provider's tokens identify the person and do nothing else. They are never sent to the platform API or a model gateway, and on ACTIVATE they could not act there: application tokens are signed with a key set no platform authentication path accepts. Acting as the person stays on their own platform key in the vault. With `offline_access` the refresh token is rotated each time the access token expires, which also makes the provider decide again whether the person may still sign in; concurrent requests share one refresh, since a refresh token is single use. Without it a sign-in lasts `OIDC_SESSION_MAX_AGE_SEC`. Sessions are kept across restarts in `INDEX_BASE/oidc-sessions.enc`, encrypted with AES-256-GCM under `INDEX_BASE/.oidc-session-key` (written 0600).
 
@@ -98,7 +98,7 @@ The username is a name from the provider, not a host account. `AUTH_ACCOUNT_CLAI
 
 That identity drives three things: conversations are stamped with an owner and the chat rail defaults to showing your own, a chat saved to a library records who wrote it, and model credentials are per user.
 
-Personal credentials live in a vault beside the index (`server/src/credentials.ts`), encrypted with AES-256-GCM under a key file written 0600, and never leave the server: status APIs expose the last four characters and timestamps only. A key can be stored or held in memory for a session. The interface states the trust model: a key pasted here is available to the server and its operator.
+Personal credentials live in a vault beside the index (`server-go/internal/modelkeys`), encrypted with AES-256-GCM under a key file written 0600, and never leave the server: status APIs expose the last four characters and timestamps only. A key can be stored or held in memory for a session. The interface states the trust model: a key pasted here is available to the server and its operator.
 
 Four postures are supported. A single-user deployment runs on the deployment credential, which is that person's own (Stop using the pw CLI sets it aside). `DISABLE_PERSONAL_KEYS` refuses personal keys entirely. The default lets each user add their own; with sign-in on, the deployment credential is never lent to a person, and is used only for the Studio's own housekeeping (its sign-in renewal, registering the grounded model at `/v1`, its icon, image descriptions while indexing, reading its workflow collection). Models may fall back to an OpenAI-compatible endpoint the administrator set or the sidecar. `REQUIRE_PERSONAL_KEY` refuses those for chat, model listing and label suggestions, and has a person's own bucket library describe its images with its owner's key, while leaving browsing, search, and ingestion open to everyone.
 
@@ -106,7 +106,7 @@ Key sharing (one user's key promoted for everyone) is removed: each person uses 
 
 ## 8. The /v1 surface
 
-`server/src/ragProxy.ts` serves an OpenAI-compatible endpoint at `/v1`, so any OpenAI-speaking client can use the corpus as a model. Two models are offered. `studio-agent[/<model>]` runs the full assistant pipeline on the server and returns a finished, cited answer: slower, several model calls per question, and unaffected by a calling harness that would otherwise take over the retrieval. `studio-rag[/<model>]` injects retrieved context blocks into a single call: fast, and suited to plain chat interfaces. Either can be hidden from model listings while remaining callable by name. Where people sign in, `studio-agent` (and `studio-voice`) is refused and not listed, since `/v1` does not know which person is calling and the agent runs the Studio's tools. Callers authenticate with their own key; `X-RAG-Top-K`, `X-RAG-Tags` and `X-RAG-Off` tune retrieval per request. `server/src/ragEndpoint.ts` registers the surface in the platform's model catalog through `pw endpoints run --openai`, and the settings page shows the last fifty calls with their model, credential source, duration, and retrieval terms.
+`server-go/internal/chat` (rag.go) serves an OpenAI-compatible endpoint at `/v1`, so any OpenAI-speaking client can use the corpus as a model. Two models are offered. `studio-agent[/<model>]` runs the full assistant pipeline on the server and returns a finished, cited answer: slower, several model calls per question, and unaffected by a calling harness that would otherwise take over the retrieval. `studio-rag[/<model>]` injects retrieved context blocks into a single call: fast, and suited to plain chat interfaces. Either can be hidden from model listings while remaining callable by name. Where people sign in, `studio-agent` (and `studio-voice`) is refused and not listed, since `/v1` does not know which person is calling and the agent runs the Studio's tools. Callers authenticate with their own key; `X-RAG-Top-K`, `X-RAG-Tags` and `X-RAG-Off` tune retrieval per request. `server-go/internal/ragendpoint` registers the surface in the platform's model catalog through `pw endpoints run --openai`, and the settings page shows the last fifty calls with their model, credential source, duration, and retrieval terms.
 
 ## 9. Ingestion, reorganisation, and the sweep
 
@@ -116,9 +116,9 @@ A file over 16 MB goes up in parts: `POST /api/kb/upload-parts?dir=<rel>` with `
 
 Indexing ran inside the upload request until recently, holding it open for the whole pass. With `index=0` the request returns as soon as the files are on disk, and the browser asks for one indexing pass afterwards through `POST /api/index/job`, polling it as its own phase. Uploads send several requests at a time with byte-level progress and can be cancelled; files already sent remain, and the panel reports how many.
 
-Material can be reorganised in place: `POST /api/kb/move`, `/api/kb/copy` and `/api/kb/rename` move, duplicate and rename files and directories, refusing a move into a directory's own subtree and reporting refusals per path rather than failing the batch. Derived artefacts (extracted text, rendered PDF pages, parsed 3D models) are keyed by path, so a move or rename carries them; a copy leaves them to be rebuilt. Both ends are re-indexed before the response, and labels follow because they belong to the inode. A bulk move runs as a watchable job (`server/src/jobs.ts`) rather than one long request.
+Material can be reorganised in place: `POST /api/kb/move`, `/api/kb/copy` and `/api/kb/rename` move, duplicate and rename files and directories, refusing a move into a directory's own subtree and reporting refusals per path rather than failing the batch. Derived artefacts (extracted text, rendered PDF pages, parsed 3D models) are keyed by path, so a move or rename carries them; a copy leaves them to be rebuilt. Both ends are re-indexed before the response, and labels follow because they belong to the inode. A bulk move runs as a watchable job rather than one long request.
 
-Incremental indexing (`server/src/indexing.ts`) runs `gufi_dir2index` on the touched subtree into a staging directory, then the document, text and embedding phases on that copy, from the caches where nothing changed, and swaps it into the live index when done. Every index change, from a whole-folder build to one folder after an upload and the sweep, is a job in one queue, run one at a time, with phases that report their own counts; see [REFERENCE.md](REFERENCE.md#indexing).
+Incremental indexing (`server-go/internal/index`) runs `gufi_dir2index` on the touched subtree into a staging directory, then the document, text and embedding phases on that copy, from the caches where nothing changed, and swaps it into the live index when done. Every index change, from a whole-folder build to one folder after an upload and the sweep, is a job in one queue, run one at a time, with phases that report their own counts; see [REFERENCE.md](REFERENCE.md#indexing).
 
 Files also arrive by scp, generators, and git. A background sweep (default every 300 seconds) walks the corpus and computes, per directory, the newest mtime and the newest ctime among the directory and its direct files; a directory where either grew is re-indexed, and disappeared ones removed. The ctime catches a file written over in place with its old mtime kept (`cp -p` or `scp -p` onto an existing name, `touch -r`), since a write always moves it; a change of permissions or extended attributes moves it too, and re-indexes that directory. The ctimes are kept beside the state file (`sweep-state-ctime.json`, and `sync-state-ctime.json` for a library built here); a state from before them is compared by mtime until its first sweep records them, so an upgrade does not re-index everything. On first startup with no state file the sweep primes rather than rebuilding an index that already exists.
 
@@ -145,48 +145,39 @@ The corpus and the index live on shared storage; everything derived (the app, an
 ## 12. Runbook
 
 - Full rebuild: Settings, Indexing, Libraries, Update index, or `POST /api/index/build` (the server's job, with phases, stop and a log; see [REFERENCE.md](REFERENCE.md#indexing)); before the server starts, `indexer/reindex.sh` runs the same phases with the Go server's passes, or the Python steps where there is no Go server (`INDEX_THREADS` for the threads, `SKIP_EMBED=1` to skip vectors).
-- Extraction is covered end to end by `pnpm test`, which runs the real pipeline over `testdata/corpus` and asserts on the text that reaches the fts5 tables; see `testdata/README.md`.
+- Extraction is covered end to end by `TestCorpus` in `server-go/internal/extract`, which runs the extractor over `testdata/corpus` and asserts on the index text; see `testdata/README.md`.
 - GUFI toolchain: `indexer/setup_gufi.sh` builds from source and fetches the embedding models and the ONNX packages (`indexer/fetch_embed.py`).
 - Serve as a platform session: `deploy/run_endpoint.sh` wraps `pw endpoints run`.
-- Web rebuilds do not need a server restart (static assets are served per request). Server code changes need a restart of the endpoint process, which owns the session: killing the node process alone deletes the session.
+- Web rebuilds do not need a server restart (static assets are served per request). Server code changes need a restart of the endpoint process, which owns the session: killing the server process alone deletes the session.
 - Health: `GET /healthz`, `GET /api/index/status` (the running job and its phases, recent jobs with their times, sweep timing, last error), `GET /api/index/log` (the index log), `GET /api/index/extractors` (what this host can read).
 - Known failure modes: lembed segfaults on token-dense chunks are handled by the 800/400 caps; a directory that still fails is logged and remains covered by full-text search. Endpoint tunnels can report offline while the local process lives; restart the endpoint process.
 
 ## 13. File map
 
 ```
-server/src/
-  main.ts          Fastify bootstrap, static serving, seeding, sweep timer
-  config.ts        paths, exclusions, limits, tool-iteration budget
-  kb.ts            safe path resolution, tree listing, file preview, cache paths
-  gufi.ts          gufi_query/gufi_sqlite3 wrappers, three query paths, blending
-  indexing.ts      index jobs (build, folder, sweep, delete) and their phases, status, folder reconcile
-  indexRoutes.ts   /api/index/* routes; indexLog.ts the index log; indexSettings.ts threads and readers
-  extractors.ts    which readers this host has, per file type
-  jobs.ts          background jobs with progress (moves, indexing passes)
-  move.ts          move, copy, rename plus their bookkeeping
-  uploads.ts       multipart and URL ingestion
-  tags.ts          label read/write, inheritance, vocabulary, overlay reapply
-  tagsOverlay.ts   inode-keyed label store for filesystems without xattrs
-  labeling.ts      label proposals for unlabelled material
-  credentials.ts   per-user credential vault
-  auth.ts          platform JWT verification
-  conversations.ts chat history, ownership, saved transcripts
-  attachments.ts   chat attachments
-  preview.ts       office-to-PDF conversion, PDF page rendering
-  model.ts         3D model parsing and cache
-  query.ts         structured query builder backend
-  ragProxy.ts      OpenAI-compatible /v1 surface
-  ragEndpoint.ts   platform registration of that surface
-  settings.ts      runtime-editable deployment settings
-  extensions.ts    file-based tools, skills, agent instructions
-  seed.ts          first-run corpus layout
-  workflowCompose.ts  compose workflows into one that runs them as subworkflows
-  routes.ts        KB/search/workflow/index/label REST routes
-  chat/gateway.ts  OpenAI-compatible streaming client, credential resolution
-  chat/tools.ts    tool schemas and executors
-  chat/context.ts  system-prompt composition
-  chat/routes.ts   SSE tool loop, concurrent tool execution, key management
+server-go/
+  cmd/studio-server   the server: HTTP front, static serving, background work
+  cmd/semantic-map    a library's semantic map, as a separate program
+  cmd/studio-remote   what the Studio sends to another system for a library's build
+  cmd/index-extract   the text of a site's files for an index the Studio did not build
+  internal/server     the HTTP front and the route inventory
+  internal/app        the process and its lifecycle
+  internal/config     paths, exclusions and limits from the environment
+  internal/kb         safe path resolution, tree listing, previews, moves, labels and their overlay
+  internal/extract    text from documents (downmark, pdftotext, tesseract) into the extract cache
+  internal/index      index jobs (build, folder, sweep, delete) and their phases, status, log
+  internal/search     searches and queries over the libraries (gufi_query, gufi_vt, merging)
+  internal/embed      the sentence embedder (ONNX runtime)
+  internal/libraries  the library registry and its probe
+  internal/userlibs   libraries a person adds from another system
+  internal/chat       the assistant's routes, tool loop, tools and the /v1 surface
+  internal/llm        the OpenAI-compatible model client
+  internal/auth       platform JWTs, OpenID Connect sign-in, sessions
+  internal/modelkeys  the personal model key vault
+  internal/conversations  chat history, ownership, transcript export
+  internal/workflows  the Workflows tab and workflow routes
+  internal/transfers  the Transfers page's server side
+  internal/updates    updates from the release feed
 web/src/
   App.tsx          left nav shell, view switching, hash navigation
   lastLocation.ts  per-tab restore of the open view
@@ -197,16 +188,17 @@ web/src/
   adapter.ts       ChatAdapter over the server SSE endpoint
 indexer/
   setup_gufi.sh    toolchain build
+  fetch_embed.py   the embedding model and the pins a build on another system is sent
   reindex.sh       full rebuild (studio-server text and embed; the Python steps without a Go server)
   enrich.py        text extraction into fts5 words tables (--subdir for incremental)
   embed.py         chunking and vec0 embeddings (--subdir for incremental)
 deploy/
   workflow.yaml    platform workflow: github release, bundle, or container deployment
-  app-go.def       Apptainer image recipe (app.def: the Node version's)
+  app-go.def       Apptainer image recipe
   run_endpoint.sh  serve as a platform session
+  mac/, linux/     the desktop apps' builds and checks; test/ their tests
 testdata/
   corpus/          synthetic documents covering every extracted format
-  extraction.test.mjs  end-to-end pipeline test (pnpm test)
-  expectations.json    what each file's indexed text must contain
+  expectations.json    what each file's indexed text must contain (TestCorpus)
   make-corpus.py   regenerates the fixtures deterministically
 ```

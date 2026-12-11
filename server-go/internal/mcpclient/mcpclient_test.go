@@ -1,21 +1,15 @@
 package mcpclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 )
 
 // fakeMCP is a streamable-HTTP MCP server: "plain" answers JSON, "sse"
@@ -155,39 +149,5 @@ func TestClientListsCallsAndCaches(t *testing.T) {
 	list = list[:1]
 	if cs := c.CachedStatus(); len(cs) != 1 || cs[0]["checkedAt"] != nil {
 		t.Errorf("after a change %v", cs)
-	}
-}
-
-// TestClientMatchesNode runs mcpClient.ts against the same server.
-func TestClientMatchesNode(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	srv, _ := fakeMCP(t)
-	list := servers(srv.URL)
-	dir := t.TempDir()
-	ix := filepath.Join(dir, "ix")
-	os.MkdirAll(ix, 0o755)
-	settings, _ := json.Marshal(map[string]any{"mcpServers": list})
-	os.WriteFile(filepath.Join(ix, "settings.json"), settings, 0o644)
-	in, _ := json.Marshal(callCases)
-	cmd := exec.Command(node, "../../scripts/golden/chat.mjs", "../../..", "mcp")
-	cmd.Env = append(os.Environ(), "INDEX_BASE="+ix, "KB_ROOT="+dir, "HOME="+dir)
-	cmd.Stdin = bytes.NewReader(in)
-	cmd.Stderr = os.Stderr
-	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := New(func() []json.RawMessage { return list })
-	got, _ := jsonobj.Marshal(goView(t, c))
-	var want, have any
-	_ = json.Unmarshal(raw, &want)
-	_ = json.Unmarshal(got, &have)
-	w, _ := json.Marshal(want)
-	h, _ := json.Marshal(have)
-	if string(w) != string(h) {
-		t.Errorf("differs\n go:   %s\n node: %s", h, w)
 	}
 }

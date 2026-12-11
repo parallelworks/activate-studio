@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,20 @@ func TestFixtureCells(t *testing.T) {
 			if !strings.Contains(text, "\n"+l) {
 				t.Errorf("%s: no line starting %q", c.file, l)
 			}
+		}
+	}
+}
+
+// testdata/office/budget.xls, written with LibreOffice: sheets, numbers as
+// shown, dates as dates, a merged cell and text beyond ASCII.
+func TestBudgetWorkbook(t *testing.T) {
+	text := fileText(t, filepath.Join("..", "..", "..", "..", "testdata", "office", "budget.xls"))
+	lines := strings.Split(text, "\n")
+	for _, want := range []string{"Sheet: Budget 2026", "Item\tAmount\tDate\tNote", "Travel\t1250.5\t2026-03-14\tKonferenz in München",
+		"Total\t9960.5\t\tcomputed", "Merged banner delta", "Sheet: Inventory", "gasket\t14\tBin-02", "Sheet: Notes Ünïcode",
+		"Observations: 风速 high in sector epsilon"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("no line %q in:\n%s", want, text)
 		}
 	}
 }

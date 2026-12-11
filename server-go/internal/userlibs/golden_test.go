@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -16,8 +15,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
-// The pure functions against Node's, on testdata/cases.json: the golden
-// file is written from server/dist by scripts/golden/userlibs.mjs.
+// The pure functions against Node's, on testdata/cases.json, as the Node
+// server answered them (testdata/golden.json).
 
 func outcome(v any, err error) any {
 	if err != nil {
@@ -210,31 +209,5 @@ func TestMatchesNodeGolden(t *testing.T) {
 			wj, _ := json.MarshalIndent(wl, "", " ")
 			t.Errorf("%s differs:\ngo   %s\nnode %s", k, gj, wj)
 		}
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden file, and the scripts, from
-// the built Node server when STUDIO_GOLDEN_NODE names a node binary.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/userlibs.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	if !reflect.DeepEqual(normal(t, out), normal(t, want)) {
-		t.Fatal("Node's userLibraries.ts, remoteBuild.ts or remoteEmbed.ts changed: regenerate testdata/golden.json")
-	}
-	dir := t.TempDir()
-	if err := exec.Command(node, "../../scripts/golden/userlibs.mjs", "--scripts", dir, "../../..").Run(); err != nil {
-		t.Fatal(err)
-	}
-	// Only the status script is still shared with Node (see TestMatchesNodeGolden).
-	got, _ := os.ReadFile(filepath.Join(dir, "build_status.sh"))
-	if string(got) != script("build_status") {
-		t.Errorf("scripts/build_status.sh is not remoteBuild.ts's: copy it from scripts/golden/userlibs.mjs --scripts")
 	}
 }

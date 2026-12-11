@@ -298,7 +298,7 @@ func TestRoutes(t *testing.T) {
 	}))
 	f := newFixture(t, map[string]string{"AGENT_LOCAL_SITE": "1", "PW_CODE_SOCKET": sock, "PW_API_KEY": "owner-key"})
 	cfg := config.Config{IndexBase: f.ix}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	f.s.Routes(mux, a)
 	do := func(method, path, body string) (int, string) {

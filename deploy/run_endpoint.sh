@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Serve ade-studio as a session in the ACTIVATE account.
-# Requires: pnpm build done, PW_API_KEY exported, pw CLI authenticated.
+# Requires: the web app built (pnpm build), Go, PW_API_KEY exported, pw CLI
+# authenticated.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,9 +15,11 @@ if [ -f .env ]; then
   set +a
 fi
 
+(cd server-go && go build -o bin/studio-server ./cmd/studio-server)
+
 # One instance only: stop any previous endpoint wrapper and server.
 pkill -f 'endpoints run --name activate-studio' 2>/dev/null || true
-pkill -f 'node server/dist/main.js' 2>/dev/null || true
+pkill -f 'server-go/bin/studio-server' 2>/dev/null || true
 sleep 1
 
-exec pw endpoints run --name activate-studio --subdomain activate-studio -- node server/dist/main.js
+exec pw endpoints run --name activate-studio --subdomain activate-studio -- server-go/bin/studio-server

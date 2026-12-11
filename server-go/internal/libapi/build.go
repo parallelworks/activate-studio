@@ -228,15 +228,18 @@ func within(child, parent string) bool {
 	return strings.HasPrefix(child, parent)
 }
 
+// realOr is p with its links resolved as far as it exists, so a folder not
+// made yet compares with one that is: on a Mac, /var/x/idx is inside
+// /private/var/x.
 func realOr(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		if a, err := filepath.Abs(r); err == nil {
-			return a
-		}
-		return r
-	}
 	a, _ := filepath.Abs(p)
-	return a
+	at := existingAncestor(a)
+	r, err := filepath.EvalSymlinks(at)
+	if err != nil {
+		return a
+	}
+	rest, _ := filepath.Rel(at, a)
+	return filepath.Join(r, rest)
 }
 
 func existingAncestor(p string) string {
@@ -1603,7 +1606,7 @@ func (s *Service) localIndexing(lib kb.Library) (kb.LocalIndex, bool) {
 		return kb.LocalIndex{Busy: s.ix().Indexing(), SyncEvery: every, CatchUp: "sync"}, true
 	}
 	d := s.Reg.AddedDef(lib.ID)
-	if !s.a.NodeFree() || d == nil || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil {
+	if d == nil || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil {
 		return kb.LocalIndex{}, false
 	}
 	b := s.builds

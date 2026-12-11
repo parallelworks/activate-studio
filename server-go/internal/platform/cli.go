@@ -135,9 +135,7 @@ func (p *Platform) ChooseCLI(path string) (string, string, error) {
 	p.mu.Lock()
 	p.cliInfo = nil
 	p.mu.Unlock()
-	if err := p.AccessChanged(false); err != nil {
-		p.log.Warn("pw CLI location: Node did not answer", "err", err.Error())
-	}
+	p.AccessChanged()
 	return a, b, nil
 }
 

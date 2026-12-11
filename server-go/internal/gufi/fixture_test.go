@@ -20,9 +20,7 @@ import (
 // The fixture test runs the Go walk and query plans on an index built
 // from testdata/tree with the GUFI on this host (STUDIO_GUFI_BIN, default
 // /opt/gufi/bin; skipped without it) and compares the answers with
-// testdata/walk.golden.json, which the Node server gave on the same index
-// (scripts/golden/gufi-walk.mjs). With STUDIO_GOLDEN_NODE set it asks
-// Node again and compares with that too.
+// testdata/walk.golden.json, which the Node server gave on the same index.
 
 func gufiBin(t *testing.T) string {
 	t.Helper()
@@ -212,32 +210,8 @@ func TestFixtureWalkAndPlans(t *testing.T) {
 			same(t, fmt.Sprintf("%s plan %s", label, c.Plans[i]), json.RawMessage(got.Plans[i]), want.Plans[i])
 		}
 	}
-	writing := os.Getenv("STUDIO_GOLDEN_WRITE") == "1"
-	if !writing {
-		compare("committed", want)
-	}
+	compare("committed", want)
 	if s := runner.Stats(); s.Runs != int64(len(c.Walks)+len(c.Plans)) || s.Running != 0 || s.Queued != 0 {
 		t.Errorf("runner stats %+v", s)
 	}
-
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		return
-	}
-	cmd := exec.Command(node, "../../scripts/golden/gufi-walk.mjs", "testdata/walk-cases.json", "../../..")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "INDEX_BASE=" + filepath.Join(base, "ix"), "KB_ROOT=" + filepath.Join(base, "kb"), "GUFI_BIN=" + bin}
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("node: %v", err)
-	}
-	out = []byte(strings.ReplaceAll(string(out), root, "<index>"))
-	if writing {
-		os.WriteFile("testdata/walk.golden.json", out, 0o644)
-	}
-	var fresh answers
-	if err := json.Unmarshal(out, &fresh); err != nil {
-		t.Fatal(err)
-	}
-	sortedRawPlans(t, c, fresh)
-	compare("node", fresh)
 }

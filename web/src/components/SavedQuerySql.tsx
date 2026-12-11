@@ -5,7 +5,7 @@ import { readScope, scopeBody } from '../scope'
 import { useAppConfig } from '../config'
 import { where, type GufiCommand } from './GufiCommands'
 
-/** What a query runs, from POST /api/query/sql (server/src/query.ts). */
+/** What a query runs, from POST /api/query/sql (server-go/internal/gufi). */
 export interface QuerySql {
   stages: { flag: '-I' | '-K' | '-E' | '-J' | '-G'; sql: string }[]
   commands: GufiCommand[]

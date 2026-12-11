@@ -22,9 +22,8 @@ import (
 
 // The built-in tool catalog of tools.ts and platformTools.ts: the tools'
 // names, descriptions and parameters, what each one calls, the groups, and
-// the platform operations. toolcatalog.json is the catalog as Node
-// declares it (node scripts/golden/chat.mjs <repo> catalog); the golden
-// test checks it, and everything built from it, against Node.
+// the platform operations. toolcatalog.json began as the Node server's
+// declaration and is edited by hand now.
 //
 //go:embed toolcatalog.json
 var catalogJSON []byte

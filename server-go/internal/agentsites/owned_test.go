@@ -54,7 +54,7 @@ func TestWithSignInOnThisHostIsNoSite(t *testing.T) {
 		}
 		return map[string]bool{}
 	}}
-	a := app.New(config.Config{IndexBase: ix}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(config.Config{IndexBase: ix}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	s.Routes(mux, a)
 	do := func(u *auth.User, method, path, body string) (int, string) {

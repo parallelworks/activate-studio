@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -109,6 +110,32 @@ func TestProxyFor(t *testing.T) {
 	f = Proxy(errors.New("Proxy response (407) !== 200 when HTTP Tunneling"), "api.example", envOf(map[string]string{"HTTPS_PROXY": "p:1"}))
 	if f == nil || f.Status != 407 || !strings.Contains(ProxyMessage("api.example", f), "asks for a sign-in (407)") {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// A failure that is neither a certificate's nor a proxy's is left to the
+// offline handling; through a proxy, a name not found is the proxy's, and
+// its password is never shown.
+func TestConnectionProblem(t *testing.T) {
+	offline := &net.DNSError{Err: "no such host", Name: "github.com", IsNotFound: true}
+	if got := ConnectionProblem(offline, "github.com", envOf(nil)); got != "" {
+		t.Errorf("offline with no proxy: %q", got)
+	}
+	got := ConnectionProblem(offline, "github.com", envOf(map[string]string{"HTTPS_PROXY": "http://user:secret@proxy.example:3128"}))
+	if !strings.HasPrefix(got, "The proxy at proxy.example:3128 could not be reached (ENOTFOUND), so github.com could not be either.") || strings.Contains(got, "secret") {
+		t.Errorf("through a proxy: %q", got)
+	}
+
+	got = ConnectionProblem(fmt.Errorf("tls: %w", x509.UnknownAuthorityError{}), "api.github.com", envOf(nil))
+	where := map[string]string{
+		"darwin":  "trusted by macOS (in Keychain Access, or installed by the Mac's management)",
+		"windows": "trusted by Windows",
+	}[runtime.GOOS]
+	if where == "" {
+		where = "in this computer's trusted certificates"
+	}
+	if !strings.HasPrefix(got, "The connection to api.github.com used a certificate this computer does not trust (unable to get local issuer certificate). If your network inspects HTTPS, its certificate authority has to be "+where) {
+		t.Errorf("untrusted on %s: %q", runtime.GOOS, got)
 	}
 }
 

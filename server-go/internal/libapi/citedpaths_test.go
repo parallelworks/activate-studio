@@ -66,12 +66,12 @@ func newCitedBed(t *testing.T) *citedBed {
 	put(t, filepath.Join(userDir, "libraries.json"), string(ub))
 	put(t, filepath.Join(userDir, "owner"), "single")
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": b.kb, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
+	env := map[string]string{"KB_ROOT": b.kb, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	pool, _ := remote.Shared(a, func() remote.Options {
 		return remote.Options{IndexBase: ix, Getenv: func(string) string { return "" },
 			Spawn: func(site, key, command string) *exec.Cmd {

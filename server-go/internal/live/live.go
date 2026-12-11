@@ -29,6 +29,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -96,7 +97,7 @@ func New(read func(w http.ResponseWriter, r *http.Request) *http.Request) *Servi
 
 // Routes registers the socket, the combined read, and the feeds of the two
 // pw code listings a page follows.
-func (s *Service) Routes(mux *http.ServeMux) {
+func (s *Service) Routes(mux route.Mux) {
 	mux.HandleFunc("GET /api/live", s.Socket)
 	mux.HandleFunc("GET /api/live/read", s.Read)
 	mux.HandleFunc("GET /api/pwcode-feed/sessions", s.listing("/api/code/sessions"))

@@ -231,10 +231,11 @@ var bridgeFetchScript = strings.Join([]string{
 	`[ -n "$t" ]||{ echo "studio: ` + fetchNoSignIn + `">&2;exit 1;}`,
 	`f=$(mktemp)||exit 1;s=$(echo "Authorization: Bearer $t"|$cu -s -o "$f" -w %{http_code} -H @- "$1");x=$?;h=${1#*://};h=${h%%/*}`,
 	`case $x:$s in 0:200)sh "$f";x=$?;rm -f "$f";exit $x;;` + fetchCase + `esac;rm -f "$f"`,
-	// A curl that failed is named with its TLS library (curl -V's fifth
-	// word), and so is a curl first on the PATH it passed over, or that
-	// there is no system curl.
-	`case $x in 0|127);;*)o=$(command -v curl);u=$(command -v $cu);w="$w Used $u, $($cu -V|head -n1|cut -d" " -f5)";[ $cu = curl ]&&w="$w, no /usr/bin/curl";[ -z "$o" ]||[ $o = $u ]||w="$w, not $o first on the PATH";w="$w.";;esac`,
+	// A curl that failed is named with its TLS library: curl -V's line's
+	// words fifth and sixth, which together are the library whatever word
+	// macOS's curl names its handler in, and so is a curl first on the
+	// PATH it passed over, or that there is no system curl.
+	`case $x in 0|127);;*)o=$(command -v curl);u=$(command -v $cu);w="$w Used $u, $($cu -V|head -n1|cut -d" " -f5,6)";[ $cu = curl ]&&w="$w, no /usr/bin/curl";[ -z "$o" ]||[ $o = $u ]||w="$w, not $o first on the PATH";w="$w.";;esac`,
 	`echo "studio: $w">&2;exit 1`,
 }, ";")
 

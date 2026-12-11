@@ -71,12 +71,12 @@ esac`
 	}
 	down := `echo "ssh: connect to host xfer-down port 22: Connection refused" >&2; exit 255`
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	// The one pool every package of this App takes (remote.Shared), with
 	// the stand-in hosts.
 	pool, _ := remote.Shared(a, func() remote.Options {

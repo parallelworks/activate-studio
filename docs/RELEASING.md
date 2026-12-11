@@ -15,7 +15,7 @@ How a change gets into `main`, and how `main` reaches installed apps and deploym
 3. Title it as a [Conventional Commit](https://www.conventionalcommits.org/) (`fix: …`, `feat(scope): …`, `docs: …`). The title becomes the squashed commit's subject, and GitHub ends that subject with ` (#N)`; the release scripts find pull requests by that suffix, so never edit it off.
 4. Write the description as the change note a reader will see: what was wrong or missing, what changed, how you verified it. The change log entry is made from it.
 5. Documentation goes in the same pull request as the change people will see: `docs/HELP.md`, the topic document it touches (`docs/REFERENCE.md`, `docs/LIBRARIES.md`, …), and `README.md` when it adds or removes a part of the app or changes how to get started ([`CONTRIBUTING.md`](../CONTRIBUTING.md), "The user guide"). `docs/HELP.md`'s paragraphs are single long lines: edit only the paragraph about your change, and never re-wrap, reorder or retitle the ones around it. Leave `CHANGELOG.md` to the release.
-6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml), `build-test` (container.yaml; skipped, which counts as passing, when only `web/` or `docs/` changed) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go` (with its GUFI from `gufi`), `go-crossvet` and `mac-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
+6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go` (with its GUFI from `gufi`), `go-crossvet` and `mac-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
 
    ```
    gh pr checks N --watch --required
@@ -95,7 +95,7 @@ One person releases at a time. Tell the others before you start: nothing else me
    - The heading is `## vX.Y (YYYY-MM-DD)`.
    - Each entry is `### Title (#N)`, or `### Title (#N, #M, …)` for several pull requests under one entry (fixes, dependency bumps). What's new links each pull request the heading names.
    - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
-   - "Change log through …" is never an entry. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`.
+   - "Change log through …" is never an entry. The change log tests in `server-go/internal/updates` parse this repository's `CHANGELOG.md`: `cd server-go && go test -run Changelog ./internal/updates`.
 
 3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run.
 

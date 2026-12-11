@@ -2,9 +2,8 @@
 
 package kb
 
-// Off Linux the Node server has no getfattr or setfattr, so its labels go
-// to the overlay; the Go server does the same while Node still reads and
-// applies labels beside it (the chat tool, search), so the two agree.
+// Off Linux labels go to the overlay, where the Node server, with no
+// getfattr or setfattr there, put them, so the labels it left are read.
 // Labels on files there are an open question (docs/GO-PORT.md).
 const xattrsSupported = false
 

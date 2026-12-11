@@ -30,7 +30,7 @@ func TestStatSaysWhenAFileChanged(t *testing.T) {
 	at := time.Now().Truncate(time.Second)
 	os.Chtimes(p, at, at)
 	mux := http.NewServeMux()
-	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	stat := func(rel string) (int, map[string]any) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/kb/stat?path="+rel, nil))

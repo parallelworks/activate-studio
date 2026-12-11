@@ -146,14 +146,14 @@ func (m *Module) makeLink(w http.ResponseWriter, r *http.Request) error {
 		lib, err = m.libByID(r, lid)
 	}
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if rel, err = linkRel(rel); err != nil {
 		return err
 	}
 	st, how, err := m.look(r, lib, rel)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if how != lookOpen {
 		m.logLink("made", "", name, "404")
@@ -213,7 +213,7 @@ func (m *Module) openLink(w http.ResponseWriter, r *http.Request) error {
 	}
 	at, err := m.findLink(r, rec.Place)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	deleted, unreached := false, ""
 	for _, x := range at {

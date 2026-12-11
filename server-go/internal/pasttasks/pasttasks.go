@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Stopped is the note on an agent that was still working.
@@ -270,7 +271,7 @@ func MayRead(a *app.App, r *http.Request) bool {
 
 // Register serves the past tasks read-only: GET /api/tasks,
 // /api/tasks/{id} (with its board), and /api/tasks/{id}/agents/{name}/output.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	ar := &Archive{Dir: filepath.Join(a.Cfg.IndexBase, "tasks")}
 	Default = ar
 	h := func(fn func(w http.ResponseWriter, r *http.Request) (any, error)) http.HandlerFunc {

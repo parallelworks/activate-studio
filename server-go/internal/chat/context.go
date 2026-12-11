@@ -37,9 +37,8 @@ type promptCache struct {
 	static  *string
 	catalog *string
 	// sig is what the static prompt was built from: the conventions file
-	// and the main index's top database. Node drops its copy when its own
-	// index work or a deletion changes them (invalidateContext); this copy
-	// also notices a change made by the other process.
+	// and the main index's top database, so a change to either, by this
+	// process or another, is noticed.
 	sig string
 }
 

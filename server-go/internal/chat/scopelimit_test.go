@@ -86,7 +86,7 @@ func eightLibraries(t *testing.T, gufiBin string) (*Module, map[string]string) {
 	t.Helper()
 	env, roots := eightFolders(t, gufiBin)
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)
 	Register(mux, a)
