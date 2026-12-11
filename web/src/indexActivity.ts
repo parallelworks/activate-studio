@@ -104,24 +104,52 @@ export function currentPhase(job: IndexJob | null | undefined): IndexPhase | nul
   return job?.phases?.find(p => p.state === 'running') ?? null
 }
 
-/** Each phase's share of a job's time, roughly as builds go: names and
- *  finding documents take seconds, reading contents and meaning the rest. */
-const WEIGHT: Record<IndexPhase['id'], number> = { names: 8, documents: 2, text: 50, meaning: 40 }
+/** About how long one of each phase's units takes, in milliseconds, as
+ *  measured on a build of 1,744 folders, 21,824 files and 440 documents:
+ *  a folder named, a document converted, a folder's text read, a passage
+ *  given meaning. Only their ratios matter. */
+const UNIT_MS: Record<IndexPhase['id'], number> = { names: 0.6, documents: 12, text: 1.2, meaning: 3 }
+/** Passages a folder gives, for a meaning phase that has not counted yet. */
+const PASSAGES_PER_FOLDER = 10
 
-/** How far a job has come, each phase it runs weighted by the time it
- *  usually takes, so the bar moves as fast as the work does. */
+/** The share of a job each phase is, by its own count of work (folders,
+ *  documents, passages) times how long one takes, so the bar moves as fast
+ *  as the work does whatever the tree holds. A phase that has not counted
+ *  yet is estimated from the folders. */
+function phaseCosts(phases: IndexPhase[]): number[] {
+  const folders = phases.find(p => p.id === 'names')?.total || 0
+  return phases.map(p => {
+    let units = p.total > 0 ? p.total : 0
+    if (!units && p.state === 'pending') units = p.id === 'text' ? folders : p.id === 'meaning' ? folders * PASSAGES_PER_FOLDER : 0
+    return Math.max(units * (UNIT_MS[p.id] ?? 1), 1)
+  })
+}
+
+/** The highest each job has shown: a phase that counts its work late can
+ *  make the estimate fall, and a bar going back reads as a fault. */
+const shown = new Map<string, number>()
+
+/** How far a job has come, each phase weighted by the time its work takes. */
 export function jobPercent(job: IndexJob | null | undefined): number | null {
   const phases = (job?.phases ?? []).filter(p => p.state !== 'skipped')
   if (!phases.length) return null
+  const costs = phaseCosts(phases)
   let sum = 0
   let all = 0
-  for (const p of phases) {
-    const w = WEIGHT[p.id] ?? 1
-    all += w
-    if (p.state === 'done') sum += w
-    else if (p.state === 'running' && p.total > 0) sum += w * Math.min(1, p.done / p.total)
+  phases.forEach((p, i) => {
+    all += costs[i]
+    if (p.state === 'done') sum += costs[i]
+    else if (p.state === 'running' && p.total > 0) sum += costs[i] * Math.min(1, p.done / p.total)
+  })
+  let pct = Math.min(99, Math.round((sum / all) * 100))
+  if (phases.every(p => p.state === 'done')) pct = 100
+  if (job?.id != null) {
+    const key = `${job.id}:${job.startedAt}`
+    pct = Math.max(pct, shown.get(key) ?? 0)
+    shown.set(key, pct)
+    if (shown.size > 20) shown.delete(shown.keys().next().value as string)
   }
-  return Math.round((sum / all) * 100)
+  return pct
 }
 
 /** The running phase as a short line: "meaning 21%". */

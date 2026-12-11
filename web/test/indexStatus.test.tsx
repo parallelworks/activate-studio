@@ -25,12 +25,18 @@ const status = (over: Partial<IndexStatus> = {}): IndexStatus => ({
 describe('what is said about the index', () => {
   it('a running job: the phase it is in, and how far the whole job has come', () => {
     const s = status({ running: true, job: job() })
-    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Indexing 33%: reading file contents', detail: 'Building the index' })
-    // Weighted by the time each phase takes: names 8 and documents 2 done,
-    // text 45% of its 50, meaning's 40 still to come: 32.5 of 100.
-    expect(jobPercent(s.job)).toBe(33)
-    // A skipped phase does not count against it: 8 + 25 of 58.
-    expect(jobPercent(job({ phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(57)
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Indexing 28%: reading file contents', detail: 'Building the index' })
+    // Each phase weighs its work by how long a unit takes: 40 folders named
+    // (24) and 12 documents (144) done, 450 of 1,000 text folders (540 of
+    // 1,200), and meaning estimated at 10 passages a folder (1,200): 28%.
+    expect(jobPercent(s.job)).toBe(28)
+    // A skipped phase does not count against it: 0.6 + 1.2 of 3.0.
+    expect(jobPercent(job({ id: 5, phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(60)
+    // The bar never goes back for the same job, though an estimate may fall
+    // once a phase counts its work.
+    const j = job({ id: 6, phases: [phase('names', 'done', 10, 10), phase('documents', 'running', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] })
+    const first = jobPercent(j)!
+    expect(jobPercent({ ...j, phases: [phase('names', 'done', 10, 10), phase('documents', 'running', 1, 500), phase('text', 'pending', 0, 0), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] })).toBe(first)
   })
 
   it('the sync walking the folder: folders read so far, before any job runs', () => {
@@ -110,7 +116,7 @@ describe('one status for every view', () => {
     render(<><div data-testid="footer"><StatusFooter /></div><div data-testid="stats"><OverviewView onOpen={() => {}} /></div></>)
 
     const footer = await screen.findByTestId('footer')
-    expect(await within(footer).findByText('Indexing 33%: reading file contents', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await within(footer).findByText('Indexing 28%: reading file contents', {}, { timeout: 5000 })).toBeInTheDocument()
     const stats = screen.getByTestId('stats')
     // The tile reads the same job; the page shows its phases with counts.
     expect(within(stats).getAllByText('text 45%').length).toBeGreaterThan(0)
@@ -160,7 +166,7 @@ describe('the footer\'s index panel', () => {
     ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
     const { StatusFooter } = await import('../src/components/StatusFooter')
     render(<StatusFooter />)
-    fireEvent.click(await screen.findByRole('button', { name: /Indexing 33%: reading file contents/ }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByRole('button', { name: /Indexing 28%: reading file contents/ }, { timeout: 5000 }))
     const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
     expect(within(panel).getByText('450 of 1,000 items')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Stop' })).toBeInTheDocument()
