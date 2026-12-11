@@ -618,7 +618,16 @@ func TestExtdbPreviewFolderVectorsBackfill(t *testing.T) {
 	if code, b := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
 		t.Fatalf("write now again: %d %v", code, b)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Wait on the write's own flag, not a listing, and check the
+	// capabilities as the write left them: the write refreshes them
+	// itself, as a build and a bucket text pass do, so its map reads the
+	// shards it just made rather than the gvec it dropped.
+	for f.s.builds.extWriting(id) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if k := f.s.Reg.Known(tree); k == nil || k.Stale || !k.Caps.ExtVectors {
+		t.Fatalf("the write left the library's capabilities stale: %+v", k)
+	}
 	st = f.waitExtWrite(id)
 	if st["files"] != float64(2) || st["vectors"] != float64(1) || st["error"] != nil {
 		t.Fatalf("written with vectors: %v", st)
@@ -640,6 +649,9 @@ func TestExtdbPreviewFolderVectorsBackfill(t *testing.T) {
 	if st = f.waitExtWrite(id); st["vectors"] != float64(1) {
 		t.Fatalf("written a third time: %v", st)
 	}
+	// The probes' whole-tree counts write beside the index; let them finish
+	// so the test's temporary folder is empty when it is removed.
+	f.s.Reg.CountedForTests()
 }
 
 // A bucket library converted without vectors gets them at its next Write
@@ -701,4 +713,60 @@ func TestExtdbPreviewBucketVectorsBackfill(t *testing.T) {
 	if ks := f.kinds(meaning, id)["projects/alpha/summary.txt"]; !slices.Contains(ks, "vector") {
 		t.Fatalf("search by meaning after the write: %v", f.kinds(meaning, id))
 	}
+}
+
+// A Write now that gives a bucket library its vectors leaves the library's
+// capabilities fresh when it returns: the very next search by meaning reads
+// the shards it just wrote. The write refreshes the probe itself, as a
+// build and a bucket text pass do, rather than leaving it to a background
+// probe that lands after a search has gone out without vectors.
+func TestExtdbWriteNowRefreshesItsCapabilities(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(testGufi, "gufi_trace2index")); err != nil {
+		t.Skip("GUFI has no gufi_trace2index")
+	}
+	unsetVectorsEnv(t)
+	t.Setenv(ExtdbVectorsEnv, "0")
+	f := newBuildFixture(t)
+	kb.Register(f.mux, f.a)
+	f.s.Engine.Embed = conceptEmbed{}
+	_, _, clear := bucketRig(t, f)
+	code, b := f.call("POST", "/api/libraries/bucket", map[string]any{"location": "rclone:store", "path": "research", "every": 0})
+	if code != 200 {
+		t.Fatalf("add: %d %v", code, b)
+	}
+	id := b["library"].(map[string]any)["id"].(string)
+	f.waitText(id)
+	if code, b = f.call("PUT", "/api/libraries/"+id+"/bucket", map[string]any{"text": true}); code != 200 {
+		t.Fatalf("text on: %d %v", code, b)
+	}
+	f.waitText(id)
+	tree := f.library(id)["indexRoot"].(string)
+	f.setPreview(true)
+	f.call("POST", "/api/libraries/"+id+"/rebuild", nil)
+	f.waitText(id)
+	if st := f.waitExtWrite(id); st["vectors"] != float64(0) {
+		t.Fatalf("converted without vectors: %v", st)
+	}
+
+	// Vectors on: Write now, and wait for the write to return by its own
+	// flag, so no library listing (which probes by itself) hides the state
+	// the write left behind.
+	os.Unsetenv(ExtdbVectorsEnv)
+	clear()
+	if code, b := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
+		t.Fatalf("write now: %d %v", code, b)
+	}
+	for f.s.builds.extWriting(id) || f.s.builds.texts.isReading(id) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if k := f.s.Reg.Known(tree); k == nil || k.Stale || !k.Caps.ExtVectors {
+		t.Fatalf("the write left the library's capabilities stale: %+v", k)
+	}
+	const meaning = "which notes are about primate studies"
+	if ks := f.kinds(meaning, id)["projects/alpha/summary.txt"]; !slices.Contains(ks, "vector") {
+		t.Fatalf("search by meaning right after the write: %v", f.kinds(meaning, id))
+	}
+	// The probe's whole-tree count writes beside the index; let it finish so
+	// the test's temporary folder is empty when it is removed.
+	f.s.Reg.CountedForTests()
 }

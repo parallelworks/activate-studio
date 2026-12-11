@@ -50,6 +50,20 @@ type Plan struct {
 	Raw bool `json:"raw,omitempty"`
 	// External is the pattern of the external databases Stages.X read.
 	External string `json:"external,omitempty"`
+	// Kept is set on a canned plan, whose answer depends on the index's
+	// folders alone (and recent's on its cutoff).
+	Kept *Kept `json:"-"`
+}
+
+// Kept is how a canned plan's answer may be kept: by Key while no folder
+// of the index changed. Since is recent's cutoff, left out of Key: its rows
+// are the newest Limit files modified after it, the time in the last
+// column, so a kept answer serves a later cutoff by dropping the rows it
+// passes, unless it was full and some are dropped.
+type Kept struct {
+	Key   string
+	Limit int
+	Since *float64
 }
 
 // Stage is one stage as querySql reports it.
@@ -235,6 +249,17 @@ var CannedIDs = []string{"largest", "newest", "oldest", "recent", "by_extension"
 
 // Canned is a canned corpus query's plan.
 func (p *Planner) Canned(id string, c CannedParams) (Plan, error) {
+	plan, err := p.canned(id, c)
+	if err == nil {
+		if plan.Kept == nil {
+			plan.Kept = &Kept{}
+		}
+		plan.Kept.Key, plan.Kept.Limit = id+"\x00"+num(c.N)+"\x00"+c.Subtree, int(c.N)
+	}
+	return plan, err
+}
+
+func (p *Planner) canned(id string, c CannedParams) (Plan, error) {
 	n := num(c.N)
 	files := []string{"path", "bytes", "modified"}
 	switch id {
@@ -251,8 +276,10 @@ func (p *Planner) Canned(id string, c CannedParams) (Plan, error) {
 		// The cutoff is computed here: GUFI's own strftime(format, seconds)
 		// takes the place of SQLite's.
 		cut := float64(p.now()) - c.Days*86400
-		return p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries WHERE mtime > %s ORDER BY mtime DESC LIMIT %s;", pathExpr, num(cut), n),
-			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT %s;", n), files, c.Subtree), nil
+		plan := p.filesPlan(cannedFiles, fmt.Sprintf("INSERT INTO t SELECT %s, size, mtime FROM vrpentries WHERE mtime > %s ORDER BY mtime DESC LIMIT %s;", pathExpr, num(cut), n),
+			fmt.Sprintf("SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT %s;", n), files, c.Subtree)
+		plan.Kept = &Kept{Since: &cut}
+		return plan, nil
 	case "by_extension":
 		return p.filesPlan("(ext TEXT, cnt INT64, bytes INT64)",
 			"INSERT INTO t SELECT lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END), count(*), sum(size) FROM vrpentries GROUP BY 1;",

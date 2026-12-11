@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -169,21 +170,23 @@ func (e *Engine) Topology(ctx context.Context, lib *libraries.Library, dir strin
 		walked = filepath.Join(root, sub)
 	}
 	t0 := time.Now()
-	rows, err := e.QueryAggregate(gufitrace.Source(ctx, "stats"), TopologyStages(len([]rune(walked)), TopologyLevels), root, sub)
-	if err != nil {
-		return Topology{}, err
-	}
-	dirs := []TopologyRow{}
-	for _, r := range rows {
-		get := func(i int) string {
-			if i < len(r) {
-				return r[i]
-			}
-			return ""
+	dirs, ok := e.topologyFolders(ctx, root, sub)
+	if !ok {
+		rows, err := e.QueryAggregate(gufitrace.Source(ctx, "stats"), TopologyStages(len([]rune(walked)), TopologyLevels), root, sub)
+		if err != nil {
+			return Topology{}, err
 		}
-		row := TopologyRow{Dir: get(0), Files: numOrZero(get(1)), Bytes: numOrZero(get(2))}
-		if row.Files > 0 || row.Bytes > 0 || row.Dir != "" {
-			dirs = append(dirs, row)
+		dirs = []TopologyRow{}
+		for _, r := range rows {
+			get := func(i int) string {
+				if i < len(r) {
+					return r[i]
+				}
+				return ""
+			}
+			if row := (TopologyRow{Dir: get(0), Files: numOrZero(get(1)), Bytes: numOrZero(get(2))}); row.Files > 0 || row.Bytes > 0 || row.Dir != "" {
+				dirs = append(dirs, row)
+			}
 		}
 	}
 	levels := TopologyLevels
@@ -213,6 +216,43 @@ func (e *Engine) Topology(ctx context.Context, lib *libraries.Library, dir strin
 	}
 	topoCache.Unlock()
 	return v, nil
+}
+
+// topologyFolders is the walk's rows (each folder's totals summed under its
+// path from root/sub cut to TopologyLevels, in path order) from each index
+// folder's totals, kept while its db.db is unchanged, for an index here.
+func (e *Engine) topologyFolders(ctx context.Context, root, sub string) ([]TopologyRow, bool) {
+	if e.Tags == nil || strings.HasPrefix(root, libraries.RemotePrefix) || !e.gufiInstalled() {
+		return nil, false
+	}
+	totals, ok := e.Tags.FolderTotals(ctx, root, sub)
+	if !ok {
+		return nil, false
+	}
+	sum := map[string]*TopologyRow{}
+	for rel, ft := range totals {
+		p, ok := strings.CutPrefix(rel, sub)
+		if !ok {
+			return nil, false
+		}
+		parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		d := strings.Join(parts[:min(len(parts), TopologyLevels)], "/")
+		r := sum[d]
+		if r == nil {
+			r = &TopologyRow{Dir: d}
+			sum[d] = r
+		}
+		r.Files += ft[0]
+		r.Bytes += ft[1]
+	}
+	dirs := make([]TopologyRow, 0, len(sum))
+	for _, r := range sum {
+		if r.Files > 0 || r.Bytes > 0 || r.Dir != "" {
+			dirs = append(dirs, *r)
+		}
+	}
+	slices.SortFunc(dirs, func(a, b TopologyRow) int { return strings.Compare(a.Dir, b.Dir) })
+	return dirs, true
 }
 
 var _ = os.Stat
