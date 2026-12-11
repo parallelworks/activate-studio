@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryView } from '../src/views/QueryView'
 import { resetScopesForTests } from '../src/scope'
+import { reloadAppConfig } from '../src/config'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const ROWS = { columns: ['path', 'bytes'], rows: [['reports/q1.pdf', '1000'], ['reports/q2.pdf', '900']], elapsedMs: 3, truncated: true }
@@ -86,9 +87,21 @@ describe('exporting from the Query page', () => {
   it('on a Studio people sign in to, the arrow offers only the export kept on the server', async () => {
     library = { ...LIBRARY, fullDownload: false }
     await run()
+    // The page keeps the config an earlier test read; have it read this one.
+    const configReads = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u) === '/api/config').length
+    const before = configReads()
+    act(() => reloadAppConfig())
+    await waitFor(() => expect(configReads()).toBeGreaterThan(before))
+    await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: 'More export choices' }))
     expect(await screen.findByText('Full query, kept on the server')).toBeInTheDocument()
     expect(screen.queryByText('Full query, downloaded')).toBeNull()
+    // Leave the usual config for the tests after this one.
+    library = LIBRARY
+    const after = configReads()
+    act(() => reloadAppConfig())
+    await waitFor(() => expect(configReads()).toBeGreaterThan(after))
+    await act(async () => {})
   })
 
   it('Full query, kept on the server writes every row as TSV and shows the path, downloads and warnings', async () => {
