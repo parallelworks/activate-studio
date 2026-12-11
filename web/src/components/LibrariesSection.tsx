@@ -425,6 +425,14 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   // Remove, behind More: it asks first, and says what goes and what stays.
   // `why` is why the viewer may not: one of the deployment's libraries, on a
   // Studio with sign-in, for someone who does not administer it.
+  // Check index: reads every database of an index and indexes again those
+  // damaged; the sync already repairs what it notices on its own.
+  const checkEntry = (label: string, disabled: boolean, run: () => Promise<unknown>): MenuEntry => ({
+    label: 'Check index', description: 'Reads every folder database and indexes again any that is damaged',
+    disabled, disabledReason: disabled ? 'Wait for the build or the action running now to finish.' : undefined,
+    onClick: () => void act(`check:${label}`, run, `Checking the index of ${label}. The log says what it finds.`),
+    keywords: label,
+  })
   const removeEntry = (label: string, disabled: boolean, deletes: boolean, onClick: () => void, why?: string): MenuEntry => ({
     label: 'Remove', description: deletes ? 'Deletes its index; the files are not touched' : 'Stops searching it; its index stays',
     destructive: deletes, disabled: disabled || !!why,
@@ -513,7 +521,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
         ),
         // Delete index, on a computer of its own: never the folder's files.
         more: standalone
-          ? [{ label: 'Delete index', description: 'The files in the folder are not touched', destructive: true, disabled: !canDelete,
+          ? [checkEntry(l.label, !indexed || indexing, () => api.checkMainIndex()),
+            { label: 'Delete index', description: 'The files in the folder are not touched', destructive: true, disabled: !canDelete,
             disabledReason: !indexed ? 'There is no index to delete.' : 'Wait for indexing to finish, or stop it.', onClick: () => mainControls.setConfirming(true) }]
           : [],
         // The build as it runs; how the last one went, with the log, at the foot.
@@ -631,7 +640,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
               onClick={() => void act(l.id, async () => { await api.updateCopy(l.id); await loadLibs() }, `Looking for changes at ${from}.`)}>Update now</Button>
           </>
         ),
-        more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,
+        more: [checkEntry(l.label, busyHere || !l.caps.index, () => api.checkLibraryIndex(l.id)), removeEntry(l.label, busyHere, true, () => askRemove(l.label,
           <>Its copy and its index, which {cfg.appName} keeps in a folder of its own, are deleted. The files at {from} are not touched.</>,
           true,
           () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label}, its copy and its index.`)), l.removeWhy)],
@@ -668,7 +677,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
             onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
         ),
-        more: [removeEntry(l.label, busyHere, b.managed, () => askRemove(l.label, b.managed
+        more: [checkEntry(l.label, busyHere || !l.caps.index, () => api.checkLibraryIndex(l.id)), removeEntry(l.label, busyHere, b.managed, () => askRemove(l.label, b.managed
           ? <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>
           : <>{cfg.appName} stops searching it. Its index stays in <code>{b.indexDir}</code>, and the files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>,
           b.managed,
