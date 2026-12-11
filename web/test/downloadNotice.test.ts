@@ -35,17 +35,24 @@ describe('a notice for each file saved', () => {
     expect(savedMessage({ name: 'budget.md', path: '/home/me/Downloads/budget (2).md' })).toEqual({ ok: true, text: 'Saved budget (2).md to /home/me/Downloads.' })
     expect(savedMessage({ name: 'budget.md', path: 'C:\\Users\\me\\Downloads\\budget.md' }).text).toBe('Saved budget.md to C:\\Users\\me\\Downloads.')
     expect(savedMessage({ name: 'budget.md', error: 'permission denied' })).toEqual({ ok: false, text: 'Could not save budget.md: permission denied.' })
-    expect(downloadedMessage('budget.md', false)).toBe("Downloaded budget.md to your browser's downloads folder.")
+    expect(downloadedMessage('budget.md', false)).toBe('Downloaded budget.md.')
     expect(downloadedMessage('budget.md', true)).toBe('Saved budget.md to Downloads.')
   })
 
   it('in a browser, confirms a conversation exported from the chat list', () => {
     exportLike('budget-review.md')
-    expect(success).toHaveBeenCalledWith("Downloaded budget-review.md to your browser's downloads folder.")
+    expect(success).toHaveBeenCalledWith('Downloaded budget-review.md.')
     // A plain link to a page is not a save.
     const a = document.createElement('a'); a.href = '/api/x'; a.addEventListener('click', e => e.preventDefault())
     document.body.appendChild(a); a.click(); a.remove()
     expect(success).toHaveBeenCalledTimes(1)
+  })
+
+  it('in a browser, confirms a file the Studio serves, such as a full query export', () => {
+    const a = document.createElement('a'); a.href = '/api/query/export-downloads/t'; a.download = 'query.tsv'
+    a.addEventListener('click', e => e.preventDefault())
+    document.body.appendChild(a); a.click(); a.remove()
+    expect(success).toHaveBeenCalledWith('Downloaded query.tsv.')
   })
 
   it('in the app window, waits for the shell to say where the file went', () => {

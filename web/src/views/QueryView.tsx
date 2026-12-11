@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea,
+  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea, toast,
   type SelectItem, type TabItem,
 } from '@parallelworks/ui'
 import { ChevronDownIcon, CloseIcon } from '@parallelworks/ui/icons'
@@ -243,7 +243,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         saveFromStudio(made.url, made.name)
         setDownloaded({ rows: made.rows, name: made.name })
       } else {
-        setExported(await res.json())
+        const kept = await res.json()
+        setExported(kept)
+        toast.success(`Wrote ${Number(kept.rows).toLocaleString()} ${kept.rows === 1 ? 'row' : 'rows'} to ${kept.path}.`)
       }
     } catch (e) {
       setExportError(String((e as Error).message ?? e))
