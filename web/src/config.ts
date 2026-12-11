@@ -307,6 +307,7 @@ export const SECTION_SWITCHES: { id: string; label: string }[] = [
   { id: 'workflows', label: 'Workflows' },
   { id: 'agents', label: 'Agents' },
   { id: 'code', label: 'Code' },
+  { id: 'terminal', label: 'Terminal' },
 ]
 /** Always reachable, whatever is switched off. */
 export const ALWAYS_SHOWN = ['settings', 'help']

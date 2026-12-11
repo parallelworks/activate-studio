@@ -165,18 +165,19 @@ var deploymentPrompts = []string{
 	"Which workflows are available to run?",
 }
 
-var PersonalSections = []string{"chat", "library", "transfers", "search", "query", "overview", "history", "agents", "settings", "help"}
+var PersonalSections = []string{"chat", "library", "transfers", "search", "query", "overview", "history", "agents", "terminal", "settings", "help"}
 
 // SectionsGen is the generation of the pages a saved sections list
-// knows of, saved beside it as sectionsGen. Generation 1 added Transfers.
-const SectionsGen = 1
+// knows of, saved beside it as sectionsGen. Generation 1 added Transfers,
+// 2 the Terminal.
+const SectionsGen = 2
 
 // newPages are pages added after lists of sections were first saved,
 // each with the generation that added it and the page it follows.
 var newPages = []struct {
 	id, after string
 	gen       int
-}{{"transfers", "library", 1}}
+}{{"transfers", "library", 1}, {"terminal", "agents", 2}}
 
 // WithNewPages is a saved sections list with the pages added since it
 // was saved, each after the page it follows. A list saved since a page

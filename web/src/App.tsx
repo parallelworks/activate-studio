@@ -248,6 +248,8 @@ export default function App() {
     return next
   })
   const cfg = useAppConfig()
+  // A deployment whose sidebar pages leave out the terminal has none.
+  const terminalOn = sectionAllowed('terminal', cfg)
   const { canInstall, install } = useInstall()
   const installedApp = useRunsInstalled()
   // A deployment can leave sections out, which is how the Studio becomes an
@@ -662,13 +664,13 @@ export default function App() {
           {/* ACTIVATE keeps the terminal beside the collapse toggle, in the
               head row with the window's controls; Ctrl+` does the same. */}
           <div className="sidenav-head-tools">
-            <IconButton
+            {terminalOn && <IconButton
               className="nav-terminal"
               label="Terminal (Ctrl+`)"
               pressed={termOpen}
               onClick={toggleTerminal}
               icon={<TerminalIcon />}
-            />
+            />}
             <IconButton
               className="nav-collapse"
               label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
@@ -768,10 +770,10 @@ export default function App() {
                   {navMark(item.id)}
                 </button>
               ))}
-              <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
+              {terminalOn && <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
                 <TerminalIcon />
                 <span>Terminal</span>
-              </button>
+              </button>}
               {/* A phone's installed app has no other way to reload; it fits
                   here in a phone's browser too. */}
               <ReloadItem onDone={() => setMoreOpen(false)} />
@@ -854,7 +856,7 @@ export default function App() {
         </div>
         <GettingStarted />
         </div>
-        <TerminalPanel />
+        {terminalOn && <TerminalPanel />}
       </main>
       <StatusPanel view={view} cfg={cfg} />
       <FullViewHost />

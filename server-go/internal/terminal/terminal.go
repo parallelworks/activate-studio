@@ -37,6 +37,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -86,12 +87,16 @@ type Routes struct {
 	viewer     func(*http.Request) (*platform.Viewer, error)
 	key        func(*platform.Viewer) (string, error)
 	sameOrigin func(*http.Request) bool
+	// sections is the deployment's sidebar pages (settings' sections); an
+	// empty list is every page.
+	sections func() []string
 }
 
 // Register registers the terminal's WebSocket route.
 func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	pool, _ := libraries.SharedRemote(a)
-	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin}
+	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
+		sections: func() []string { return a.Settings.Effective().Sections }}
 	r.key = r.terminalKey
 	mux.HandleFunc("GET /api/terminal/ready", platform.Handler(a.Log, r.ready))
 	mux.HandleFunc("GET /api/terminal/socket", r.socket)
@@ -100,9 +105,17 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 // prepare runs the checks a terminal and a readiness look share: who asks,
 // their credential, and the target.
 func (s *Routes) prepare(r *http.Request) (target, string, error) {
+	if s.sections != nil {
+		if l := s.sections(); len(l) > 0 && !slices.Contains(l, "terminal") {
+			return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
+		}
+	}
 	v, err := s.viewer(r)
 	if err != nil {
 		return target{}, "", err
+	}
+	if !v.AuthEnabled && !localHost(r) {
+		return target{}, "", platform.KbError(403, "With sign-in off, a terminal opens only from this computer's own address (localhost or an IP address).")
 	}
 	key, err := s.key(v)
 	if err != nil {
@@ -121,6 +134,25 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
 	return t, key, nil
+}
+
+// localHost is whether the request was sent to an address, localhost, or
+// a proxy that names the host it was sent to. A page on another site can
+// point its own name at this computer (DNS rebinding); its requests then
+// carry that name as both Host and Origin, so SameOrigin passes, and with
+// sign-in off nothing else would stop it. Such a request always names a
+// host, never an address, and a page's WebSocket cannot set
+// X-Forwarded-Host, which the window shell and the session ingress do.
+func localHost(r *http.Request) bool {
+	if r.Header.Get("X-Forwarded-Host") != "" {
+		return true
+	}
+	h := r.Host
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost") || net.ParseIP(h) != nil
 }
 
 // ready is GET /api/terminal/ready: the checks the socket makes, as JSON,

@@ -177,10 +177,63 @@ func TestReadyGatesTheTerminal(t *testing.T) {
 		viewer: func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
 		key:    func(*platform.Viewer) (string, error) { return "", nil },
 	}
+	local.Host = "127.0.0.1:4100"
 	if v, err := alone.ready(httptest.NewRecorder(), local); err != nil {
 		t.Fatalf("without sign-in this computer needs no key: %v", err)
 	} else if v == nil {
 		t.Fatal("ready says nothing")
+	}
+}
+
+// TestTerminalRefusesARebindingName checks that with sign-in off a request
+// sent to a name (as a page that pointed its own name at this computer
+// sends it) is refused, while an address, localhost or a proxy's request is
+// not; and that a deployment whose pages leave out the terminal refuses it.
+func TestTerminalRefusesARebindingName(t *testing.T) {
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	open := func(signIn bool, sections []string) *Routes {
+		return &Routes{
+			a:    &app.App{Log: slog.Default()},
+			pool: pool,
+			viewer: func(*http.Request) (*platform.Viewer, error) {
+				if signIn {
+					return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+				}
+				return &platform.Viewer{}, nil
+			},
+			key:      func(*platform.Viewer) (string, error) { return "k", nil },
+			sections: func() []string { return sections },
+		}
+	}
+	ask := func(s *Routes, host, fwd string) error {
+		r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+		r.Host = host
+		if fwd != "" {
+			r.Header.Set("X-Forwarded-Host", fwd)
+		}
+		_, err := s.ready(httptest.NewRecorder(), r)
+		return err
+	}
+	alone := open(false, nil)
+	for _, h := range []string{"127.0.0.1:4100", "localhost:4100", "[::1]:4100", "studio.localhost", "192.168.1.5:4100"} {
+		if err := ask(alone, h, ""); err != nil {
+			t.Errorf("host %s refused: %v", h, err)
+		}
+	}
+	if err := ask(alone, "attacker.example:4100", ""); err == nil {
+		t.Error("a name with sign-in off must be refused")
+	}
+	if err := ask(alone, "studio.example", "studio.example"); err != nil {
+		t.Errorf("a proxy's request refused: %v", err)
+	}
+	if err := ask(open(true, nil), "studio.example", ""); err != nil {
+		t.Errorf("with sign-in on a name is the deployment's own: %v", err)
+	}
+	if err := ask(open(false, []string{"search", "settings", "help"}), "127.0.0.1:4100", ""); err == nil {
+		t.Error("a deployment whose pages leave out the terminal must refuse it")
+	}
+	if err := ask(open(false, []string{"search", "terminal", "settings"}), "127.0.0.1:4100", ""); err != nil {
+		t.Errorf("a deployment that lists the terminal refused it: %v", err)
 	}
 }
 
