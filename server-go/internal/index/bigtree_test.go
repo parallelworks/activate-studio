@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // A build of a big folder scans it twice before gufi_dir2index starts:
@@ -103,12 +105,12 @@ func TestBigTreeScan(t *testing.T) {
 	scan := func() int {
 		t0 := time.Now()
 		defer func() { parts["scanSeconds"] = time.Since(t0).Seconds() }()
-		return len(ScanLatest(root, ExcludeDirs, nil).Order)
+		return len(ScanLatest(root, skipfile.Default).Order)
 	}
 	survey := func() int {
 		t0 := time.Now()
 		defer func() { parts["surveySeconds"] = time.Since(t0).Seconds() }()
-		n, _ := surveyDirs(root, false)
+		n, _ := surveyDirs(root, false, skipfile.Default)
 		return n
 	}
 	steps := map[string]func() int{

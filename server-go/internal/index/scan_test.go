@@ -161,10 +161,10 @@ func TestScansBounded(t *testing.T) {
 	limit := int64(scanWorkers() + 1)
 	for name, scan := range map[string]func() (int, []Locked){
 		"ScanLatest": func() (int, []Locked) {
-			s := ScanLatest(root, ExcludeDirs, nil)
+			s := ScanLatest(root, skipfile.Default)
 			return len(s.Order), s.Locked
 		},
-		"surveyDirs": func() (int, []Locked) { return surveyDirs(root, false) },
+		"surveyDirs": func() (int, []Locked) { return surveyDirs(root, false, skipfile.Default) },
 	} {
 		most.Store(0)
 		folders, locked := scan()
