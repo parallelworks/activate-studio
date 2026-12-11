@@ -499,6 +499,11 @@ func (ix *Indexer) pump() {
 	t0 := time.Now()
 	c.log(fmt.Sprintf("%s: started on %d threads", label, c.threads))
 	go func() {
+		// A meaning phase that cannot run is skipped now, not at the end, so
+		// the progress bar does not count it as work still to come.
+		if why := c.meaningSkip(); why != "" {
+			c.phase("meaning").skip(why)
+		}
 		err := safeErr(func() error { return rec.run(c) })
 		if err == nil && rec.ctx.Err() != nil {
 			err = ErrCancelled

@@ -25,21 +25,22 @@ const status = (over: Partial<IndexStatus> = {}): IndexStatus => ({
 describe('what is said about the index', () => {
   it('a running job: the phase it is in, and how far the whole job has come', () => {
     const s = status({ running: true, job: job() })
-    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Indexing: text 45%', detail: 'Building the index' })
-    // Two phases done and one 45% through, of four: 61%.
-    expect(jobPercent(s.job)).toBe(61)
-    // A skipped phase does not count against it.
-    expect(jobPercent(job({ phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(75)
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Indexing 33%: reading file contents', detail: 'Building the index' })
+    // Weighted by the time each phase takes: names 8 and documents 2 done,
+    // text 45% of its 50, meaning's 40 still to come: 32.5 of 100.
+    expect(jobPercent(s.job)).toBe(33)
+    // A skipped phase does not count against it: 8 + 25 of 58.
+    expect(jobPercent(job({ phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(57)
   })
 
   it('the sync walking the folder: folders read so far, before any job runs', () => {
     const s = status({ scan: { folders: 12345, since: new Date().toISOString() } })
-    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Scanning: 12,345 folders so far' })
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Looking for changes: 12,345 folders checked' })
   })
 
   it('a phase that counts before it knows the total: what it has read so far', () => {
     const s = status({ running: true, job: job({ phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
-    expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: 'Indexing: names 12,345 items so far' })
+    expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: 'Indexing: file names, 12,345 items so far' })
   })
 
   it("the main library's write in GUFI's format, an index job with no phases", () => {
@@ -94,10 +95,10 @@ describe('one status for every view', () => {
     const { StatusFooter } = await import('../src/components/StatusFooter')
     current = status({ scan: { folders: 100, since: new Date().toISOString() } })
     render(<StatusFooter />)
-    expect(await screen.findByText('Scanning: 100 folders so far', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('Looking for changes: 100 folders checked', {}, { timeout: 5000 })).toBeInTheDocument()
     // A scan is not a job, but it moves: the next read must not wait the slow pace.
     current = status({ scan: { folders: 12345, since: new Date().toISOString() } })
-    expect(await screen.findByText('Scanning: 12,345 folders so far', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('Looking for changes: 12,345 folders checked', {}, { timeout: 5000 })).toBeInTheDocument()
   }, 20_000)
 
   it('the footer and Statistics agree while a build runs, and both say done when it ends', async () => {
@@ -109,7 +110,7 @@ describe('one status for every view', () => {
     render(<><div data-testid="footer"><StatusFooter /></div><div data-testid="stats"><OverviewView onOpen={() => {}} /></div></>)
 
     const footer = await screen.findByTestId('footer')
-    expect(await within(footer).findByText('Indexing: text 45%', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await within(footer).findByText('Indexing 33%: reading file contents', {}, { timeout: 5000 })).toBeInTheDocument()
     const stats = screen.getByTestId('stats')
     // The tile reads the same job; the page shows its phases with counts.
     expect(within(stats).getAllByText('text 45%').length).toBeGreaterThan(0)
@@ -159,7 +160,7 @@ describe('the footer\'s index panel', () => {
     ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
     const { StatusFooter } = await import('../src/components/StatusFooter')
     render(<StatusFooter />)
-    fireEvent.click(await screen.findByRole('button', { name: /Indexing: text 45%/ }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByRole('button', { name: /Indexing 33%: reading file contents/ }, { timeout: 5000 }))
     const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
     expect(within(panel).getByText('450 of 1,000 items')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Stop' })).toBeInTheDocument()

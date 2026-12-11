@@ -983,19 +983,29 @@ func (c *jobCtx) meaningRuns(o meaningScope) bool {
 
 // meaningTool is the embedder, `studio-server embed`, over o's index tree
 // with the embedding cache, or why the meaning phase is skipped.
-func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
+// meaningSkip is why the meaning phase will not run, known before the job
+// starts, or "": the depth, the model and gufi_sqlite3.
+func (c *jobCtx) meaningSkip() string {
 	ix := c.ix
-	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
-	if level == nil {
-		return t, "the index depth stops before search by meaning", nil
+	if MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed) == nil {
+		return "the index depth stops before search by meaning"
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
-		return t, "no embedding model", nil
+		return "no embedding model"
 	}
+	if !exists(filepath.Join(ix.P.GufiBin, "gufi_sqlite3")) {
+		return "no gufi_sqlite3"
+	}
+	return ""
+}
+
+func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
+	ix := c.ix
+	if why := c.meaningSkip(); why != "" {
+		return t, why, nil
+	}
+	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
-	if !exists(sqlite3) {
-		return t, "no gufi_sqlite3", nil
-	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
 	if err != nil {
 		return t, "", err

@@ -104,16 +104,24 @@ export function currentPhase(job: IndexJob | null | undefined): IndexPhase | nul
   return job?.phases?.find(p => p.state === 'running') ?? null
 }
 
-/** How far a job has come, counting each phase it runs equally. */
+/** Each phase's share of a job's time, roughly as builds go: names and
+ *  finding documents take seconds, reading contents and meaning the rest. */
+const WEIGHT: Record<IndexPhase['id'], number> = { names: 8, documents: 2, text: 50, meaning: 40 }
+
+/** How far a job has come, each phase it runs weighted by the time it
+ *  usually takes, so the bar moves as fast as the work does. */
 export function jobPercent(job: IndexJob | null | undefined): number | null {
   const phases = (job?.phases ?? []).filter(p => p.state !== 'skipped')
   if (!phases.length) return null
   let sum = 0
+  let all = 0
   for (const p of phases) {
-    if (p.state === 'done') sum += 1
-    else if (p.state === 'running' && p.total > 0) sum += Math.min(1, p.done / p.total)
+    const w = WEIGHT[p.id] ?? 1
+    all += w
+    if (p.state === 'done') sum += w
+    else if (p.state === 'running' && p.total > 0) sum += w * Math.min(1, p.done / p.total)
   }
-  return Math.round((sum / phases.length) * 100)
+  return Math.round((sum / all) * 100)
 }
 
 /** The running phase as a short line: "meaning 21%". */
@@ -136,9 +144,12 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
     // The whole job's share, so the number never drops back as a phase ends,
     // then what it is doing now.
-    const text = ph
-      ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
-      : `${what}${pct != null ? ` ${pct}%` : '…'}`
+    // A phase still counting what it has to do says how much it has found.
+    const text = ph && ph.total <= 0 && ph.done > 0
+      ? `${what}: ${STAGE[ph.id]}, ${ph.done.toLocaleString()} ${ph.unit} so far`
+      : ph
+        ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
+        : `${what}${pct != null ? ` ${pct}%` : '…'}`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
   if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked`, detail: 'Looking for what changed since the last sync.', running: true }
