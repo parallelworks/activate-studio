@@ -21,7 +21,7 @@ function wheel(file, members) {
 z = zipfile.ZipFile(sys.argv[1], 'w')
 for name, body in json.loads(sys.argv[2]).items():
     z.writestr(name, body)
-z.close()`, file, JSON.stringify(members)])
+z.close()`, file, JSON.stringify(members)], { timeout: 30_000 })
 }
 
 /** A copy of fetch_embed.py whose pins name one onnxruntime wheel, cached. */
@@ -40,7 +40,7 @@ function setup(members, { version = '1.31.0' } = {}) {
     packages: { onnxruntime: version },
     wheels: { 'linux-x86_64-cp312': { onnxruntime: { url: `http://127.0.0.1:9/${path.basename(whl)}`, sha256: sha, size: 1 } } },
   }))
-  const run = (...args) => spawnSync(PY, ['-I', script, '--platform', 'linux-x86_64-cp312', '--cache', cache, ...args], { encoding: 'utf8' })
+  const run = (...args) => spawnSync(PY, ['-I', script, '--platform', 'linux-x86_64-cp312', '--cache', cache, ...args], { encoding: 'utf8', timeout: 120_000 })
   return { dir, run }
 }
 
@@ -84,7 +84,7 @@ test('--ort-library refuses a version other than the pinned one, a wheel without
   r = none.run('--ort-library', path.join(none.dir, 'lib.so'))
   assert.equal(r.status, 1)
   assert.match(r.stderr, /has 0 ONNX Runtime libraries, not one/)
-  r = spawnSync(PY, ['-I', path.join(dir, 'indexer', 'fetch_embed.py'), '--platform', 'macos-arm64-cp312', '--ort-library', lib], { encoding: 'utf8' })
+  r = spawnSync(PY, ['-I', path.join(dir, 'indexer', 'fetch_embed.py'), '--platform', 'macos-arm64-cp312', '--ort-library', lib], { encoding: 'utf8', timeout: 120_000 })
   assert.equal(r.status, 1)
   assert.match(r.stderr, /no pinned onnxruntime wheel for macos-arm64-cp312/)
 })

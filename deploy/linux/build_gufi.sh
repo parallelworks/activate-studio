@@ -28,6 +28,10 @@
 #   GUFI_LEMBED  0 for the lean build: sqlite-vec without sqlite-lembed and
 #                llama.cpp (deploy/common/gufi-no-lembed.patch, applied to
 #                GUFI's source, adds the DEP_LEMBED switch it builds with)
+#   MAX_GLIBC    the newest glibc a file in the tree may need (default 2.34,
+#                elf_check.py's); a tree for the build host alone, as ci.yml
+#                builds for the Go tests on an Ubuntu runner, gives the
+#                host's own
 #
 # Outputs in OUT_DIR: gufi-linux-x86_64.tar.gz (gufi/ with bin, lib,
 # licenses, README.txt and manifest.json) and its .sha256; the lean build is
@@ -334,7 +338,7 @@ for f in bin/gufi_query bin/gufi_dir2index bin/gufi_trace2index bin/gufi_sqlite3
   lib/libgomp.so.1 lib/libpcre2-8.so.0 licenses/GUFI-LICENSE.txt manifest.json; do
   [ -s "$TREE/$f" ] || die "the tree has no $f"
 done
-python3 -I "$HERE/elf_check.py" --root "$TREE" --list "$TREE" || die "the ELF check failed (above)"
+python3 -I "$HERE/elf_check.py" --root "$TREE" --max-glibc "${MAX_GLIBC:-2.34}" --list "$TREE" || die "the ELF check failed (above)"
 # Run what was built, from a clean environment, with nothing of the build's
 # (the build tree and PCRE2's prefix are still on disk here, so a library
 # found there would hide a missing one: the loader is told to use only the
