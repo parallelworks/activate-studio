@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/dbstamp"
 	"io/fs"
 	"math"
 	"os"
@@ -68,6 +69,18 @@ func shardMode(class string, fileMode int64) os.FileMode {
 		return 0o600
 	}
 	return os.FileMode(fileMode)&0o666 | 0o600
+}
+
+// ShardModeOf is the mode the writer gives the shard named name, known
+// for the shards of a class (not those of a uid and gid, whose mode is
+// their files' narrowest).
+func ShardModeOf(name string) (os.FileMode, bool) {
+	for _, class := range []string{ReadUser, ReadGroup, ReadOther} {
+		if name == Prefix+"_"+class+".db" {
+			return shardMode(class, 0), true
+		}
+	}
+	return 0, false
 }
 
 // The shard classes of LegacyPrefix: studio_XX_uid_gid.db, where XX says
@@ -347,6 +360,17 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 				}
 			} else {
 				st.Vectors += len(withVecs)
+			}
+		}
+		// Each shard carries the build of the db.db it was written from,
+		// and db.db names its shards, so a sync can tell a set written
+		// from it from a mixed or partial one.
+		if build, err := dbstamp.SetExt(dbFile, names); err == nil && build != 0 {
+			for _, ps := range tmps {
+				if h, err := dbstamp.Open(ps.tmp); err == nil {
+					dbstamp.PutBuild(h, build)
+					h.Close()
+				}
 			}
 		}
 		for _, ps := range tmps {

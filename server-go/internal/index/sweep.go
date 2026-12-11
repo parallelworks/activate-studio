@@ -209,22 +209,24 @@ func isArrayIndex(k string) bool {
 	return err == nil && n < 1<<32-1
 }
 
-func (ix *Indexer) loadSweepState() sweepState {
-	s := sweepState{m: map[string]float64{}}
+// loadSweepState is sweep-state.json; lost when there is none or it will
+// not read.
+func (ix *Indexer) loadSweepState() (s sweepState, lost bool) {
+	s = sweepState{m: map[string]float64{}}
 	b, err := os.ReadFile(ix.P.SweepState)
 	if err != nil {
-		return s
+		return s, true
 	}
 	var m map[string]float64
 	if json.Unmarshal(b, &m) != nil {
-		return s
+		return s, true
 	}
 	for _, k := range objectKeys(b) {
 		if v, ok := m[k]; ok {
 			s.set(k, v)
 		}
 	}
-	return s
+	return s, false
 }
 
 // sweepSnapshot is each folder's latest change, keyed as the sync records
@@ -322,7 +324,11 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		return nil, ErrCancelled
 	}
 	ix.afterChange("")
-	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
+	now := DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes())
+	if err := RestampSettings(ix.P.GufiIndex, SettingsDigest(now)); err != nil {
+		return nil, err
+	}
+	return ch, WriteDepthRecord(ix.P.DepthState, now)
 }
 
 func (ix *Indexer) sweepInterval() float64 {
@@ -394,7 +400,20 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			go ix.runWantedSweep()
 		}
 	}()
-	state := ix.loadSweepState()
+	switch ix.BuildState() {
+	case BuildDeleted, BuildNone:
+		return []string{}
+	}
+	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
+		// Ready with no index: lost, not deleted, so built once again.
+		if _, err := ix.StartBuild(); err != nil {
+			log("sweep: the index is missing, and its build did not start: " + err.Error())
+		} else {
+			log("sweep: the index is missing (" + whyMissing + "); building it again")
+		}
+		return []string{}
+	}
+	state, stateLost := ix.loadSweepState()
 	ctimes := LoadCtimes(ix.P.SweepState)
 	scan := ix.scanKbDirs()
 	rootChanged := false
@@ -412,6 +431,58 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			}
 		}
 	}
+	// The index checked: each folder's database statted against the stats
+	// file, and those changed underneath judged.
+	ids := LoadIDs(ix.P.SweepState)
+	changedSet := map[string]bool{"": rootChanged}
+	for _, rel := range changed {
+		changedSet[rel] = true
+	}
+	chk := CheckIndex(IntegrityIn{
+		Src: ix.P.KBRoot, Index: ix.P.GufiIndex, Scan: scan, IDs: ids,
+		Settings: ix.recordedDigest(),
+		Legacy:   !exists(CheckedPath(ix.P.SweepState)),
+		Text:     IsText(ix.Settings.Get("kb").Depth),
+		Full:     ids.Lost || stateLost,
+		Skip:     func(rel string) bool { return changedSet[rel] },
+		Damaged:  TakeDamaged(ix.P.GufiIndex),
+		CheckAll: TakeCheckAll(ix.P.GufiIndex),
+	})
+	why := chk.Redo
+	if stateLost {
+		// The record is lost: a folder whose database holds it as it is
+		// now is up to date.
+		changed = slices.DeleteFunc(changed, func(rel string) bool { return chk.Passed[rel] })
+		rootChanged = rootChanged && !chk.Passed[""]
+		for _, rel := range scan.Order {
+			if chk.Passed[rel] {
+				k := rel
+				if k == "" {
+					k = "."
+				}
+				state.set(k, float64(scan.Latest[rel]))
+			}
+		}
+	}
+	for rel, w := range why {
+		if rel == "" {
+			rootChanged = true
+		} else if !slices.Contains(changed, rel) {
+			changed = append(changed, rel)
+		}
+		log("sweep: " + orTop(rel) + " is indexed again: " + w)
+	}
+	for _, rel := range chk.Fixed {
+		log("sweep: " + orTop(rel) + ": put back its index folder's permissions")
+	}
+	keepIDs := func(indexed []string, all bool) {
+		if all {
+			ids.KeepTree(ix.P.GufiIndex)
+		} else {
+			ids.Keep(ix.P.GufiIndex, chk.IDs, indexed)
+		}
+		os.WriteFile(CheckedPath(ix.P.SweepState), nil, 0o644)
+	}
 	var removed []string
 	for _, rel := range state.keys {
 		if rel == "" || rel == "." {
@@ -421,19 +492,63 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			removed = append(removed, rel)
 		}
 	}
+	for _, rel := range chk.Orphans {
+		if !slices.Contains(removed, rel) {
+			removed = append(removed, rel)
+			log("sweep: " + rel + " has no folder any more; its index is removed")
+		}
+	}
 	sort.Strings(changed)
 	synced := slices.Clone(changed)
-	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) }), scan)
+	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool {
+		return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) || why[rel] != "" && isDirPath(filepath.Join(ix.P.GufiIndex, rel))
+	}), scan)
 	changed = changed[:0]
 	for _, st := range steps {
 		changed = append(changed, st.Covers...)
 	}
+	// A folder gone and one new that is the same folder renamed: its index
+	// and cache move with it, and it is not read again.
+	var moves []Move
+	moveCovers := map[string][]string{}
+	if len(removed) > 0 {
+		var added []string
+		for _, st := range steps {
+			if !st.Alone {
+				added = append(added, st.Rel)
+			}
+		}
+		var gone []string
+		for _, rel := range Outermost(removed) {
+			if exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) {
+				gone = append(gone, rel)
+			}
+		}
+		moves = FindMoves(ix.P.KBRoot, ix.P.GufiIndex, gone, added)
+		for _, m := range moves {
+			removed = slices.DeleteFunc(removed, func(r string) bool { return r == m.From || strings.HasPrefix(r, m.From+"/") })
+			steps = slices.DeleteFunc(steps, func(st SyncStep) bool {
+				if st.Rel == m.To {
+					moveCovers[m.To] = st.Covers
+					return true
+				}
+				return false
+			})
+		}
+	}
 	depth := ix.pendingDepthChange(ix.Settings.Get("kb"))
-	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
+	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0 || len(moves) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
 		if !ctimes.Recorded() {
 			ctimes.Save(scan, nil)
+		}
+		if stateLost {
+			b, _ := state.MarshalJSON()
+			os.WriteFile(ix.P.SweepState, b, 0o644)
+		}
+		if ids.Lost || chk.Checked > 0 || len(chk.IDs) != len(ids.m) {
+			keepIDs(nil, false)
 		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
@@ -453,6 +568,31 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
+		lib := ix.moveLib(scan, state, ctimes, ids)
+		lib.RebuildOwn, lib.RebuildTree = c.indexAlone, c.indexSubtree
+		for _, m := range moves {
+			c.with(func(j *IndexJob) { j.Label = "Syncing changes: " + m.To + " (moved from " + m.From + ")" })
+			log("sweep: " + m.To + " was " + m.From + "; moving its index and cache")
+			redone, merr := lib.Do(m)
+			if merr != nil {
+				// As if it were new: indexed whole, the old one removed.
+				log("sweep: moving " + m.From + " to " + m.To + " failed (" + merr.Error() + "); indexing it whole")
+				if merr = c.indexSubtree(m.To); merr == nil {
+					rmTree(filepath.Join(ix.P.GufiIndex, m.From))
+				}
+			}
+			if merr != nil {
+				failures = append(failures, m.To+": "+merr.Error())
+				continue
+			}
+			why[m.To] = "moved from " + m.From
+			indexed = append(indexed, moveCovers[m.To]...)
+			for _, r := range redone {
+				if !slices.Contains(indexed, r) {
+					indexed = append(indexed, r)
+				}
+			}
+		}
 		for _, rel := range removed {
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
 		}
@@ -600,6 +740,28 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			if err := ctimes.Save(scan, keepOld); err != nil {
 				return err
 			}
+			var again []string
+			if rootIndexed {
+				again = append(again, "")
+			}
+			for _, rel := range indexed {
+				again = append(again, rel)
+				if !alone[rel] {
+					for _, k := range scan.Order {
+						if strings.HasPrefix(k, rel+"/") {
+							again = append(again, k)
+						}
+					}
+				}
+			}
+			keepIDs(again, false)
+		} else if stateLost || chk.Checked > 0 || ids.Lost {
+			if stateLost {
+				b, _ := state.MarshalJSON()
+				os.WriteFile(ix.P.SweepState, b, 0o644)
+				ctimes.Save(scan, nil)
+			}
+			keepIDs(nil, false)
 		}
 		ch, err := c.applyDepthChange()
 		if err != nil {
@@ -620,6 +782,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			MarkTextClean(ix.P.GufiIndex)
 			log(fmt.Sprintf("sweep: took the converter's provenance line out of %s files' text in %s folders", enUS(rows), enUS(dbs)))
 		}
+		if ch != nil || tidy {
+			// Every database was written in place: their stats now.
+			keepIDs(nil, true)
+		}
 		if filesChanged {
 			c.with(func(j *IndexJob) { j.Label = "Syncing changes" })
 		}
@@ -639,7 +805,12 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	if rootIndexed {
 		lc = append(lc, "(root files)")
 	}
-	lc = append(lc, indexed...)
+	for _, rel := range indexed {
+		if w := why[rel]; w != "" {
+			rel += " (" + w + ")"
+		}
+		lc = append(lc, rel)
+	}
 	for _, r := range removed {
 		lc = append(lc, r+" (removed)")
 	}
@@ -818,13 +989,26 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	if back := recoverSwap(ix.P.GufiIndex, swapLeftovers(ix.P.GufiIndex)); back != "" {
 		log(fmt.Sprintf("index: restored the index from %s, a swap that a stop cut off", filepath.Base(back)))
 	}
+	if m := RecoverMove(ix.moveLib(Scan{}, sweepState{}, Ctimes{}, IndexIDs{})); m != "" {
+		log("index: put back a move a stop cut off (" + m + "); the next sync moves it again")
+	}
 	if gone := ix.removeStaging(); len(gone) > 0 {
 		log(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
 	}
 	if err := ix.ReconcileFolder(nil); err != nil {
 		log("index: " + err.Error())
 	}
-	if !exists(ix.P.SweepState) {
+	ix.BuildState()
+	// A search that reaches a damaged database of this index has the sync
+	// look at it soon.
+	OnDamaged(func(p string) {
+		if rel, err := filepath.Rel(ix.P.GufiIndex, p); err == nil && !strings.HasPrefix(rel, "..") {
+			ix.RequestSweep(5 * time.Second)
+		}
+	})
+	// A record lost over an index is not primed from the folder, which
+	// would take every database as current: the next sync judges each.
+	if !exists(ix.P.SweepState) && !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		ix.saveSweepState(ix.sweepSnapshot())
 	}
 	if !exists(ix.P.DepthState) {
@@ -1034,4 +1218,32 @@ func (ix *Indexer) indexOnLaunch() {
 		return
 	}
 	ix.Log.Write("index: started the full index the launch asked for")
+}
+
+func orTop(rel string) string {
+	if rel == "" {
+		return "the files at the top"
+	}
+	return rel
+}
+
+func isDirPath(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
+
+// moveLib is the main library for a move, its record as the last sync left
+// it.
+func (ix *Indexer) moveLib(scan Scan, state sweepState, ctimes Ctimes, ids IndexIDs) MoveLib {
+	return MoveLib{
+		Src: ix.P.KBRoot, Index: ix.P.GufiIndex, Cache: ix.P.ExtractCache,
+		Staging: filepath.Join(ix.P.IndexDir, "moves"),
+		Intent:  filepath.Join(ix.P.IndexBase, "move-intent.json"),
+		Scan:    scan, IDs: ids, Ctimes: ctimes,
+		Latest: func(rel string) (int64, bool) {
+			if rel == "" {
+				rel = "."
+			}
+			v, ok := state.m[rel]
+			return int64(v), ok
+		},
+		Settings: ix.recordedDigest(),
+	}
 }

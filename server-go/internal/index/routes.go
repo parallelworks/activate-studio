@@ -494,6 +494,15 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return writeOK(w, j)
 	}))
 
+	// "Check index": SQLite's quick_check on every database of the main
+	// index, by the next sync, which indexes again each one it finds
+	// damaged. For whoever may build it.
+	mux.HandleFunc("POST /api/index/check-index", managed(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
+		WantCheckAll(ix.P.GufiIndex)
+		go ix.Sweep(context.Background(), ix.Log.Write)
+		return writeOK(w, map[string]bool{"started": true})
+	}))
+
 	mux.HandleFunc("POST /api/index/sweep", writable(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
 		changed := ix.Sweep(r.Context(), func(m string) { log.Info(m) })
 		return writeOK(w, map[string][]string{"changed": changed})
