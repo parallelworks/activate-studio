@@ -30,8 +30,9 @@ describe('what is said about the index', () => {
     // (26.8) and 12 documents (177.6) done, 450 of 1,000 text folders (855
     // of 1,900), and meaning estimated at 10 passages a folder (1,200): 32%.
     expect(jobPercent(s.job)).toBe(32)
-    // A skipped phase does not count against it: 0.67 + 1.9 of 4.47.
-    expect(jobPercent(job({ id: 5, phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(57)
+    // A skipped phase does not count against it; a phase weighs at least 1:
+    // names 1 and half of text's 3.8, of 4.8.
+    expect(jobPercent(job({ id: 5, phases: [phase('names', 'done', 1, 1), phase('text', 'running', 1, 2), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] }))).toBe(60)
     // The bar never goes back for the same job, though an estimate may fall
     // once a phase counts its work.
     const j = job({ id: 6, phases: [phase('names', 'done', 10, 10), phase('documents', 'running', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] })

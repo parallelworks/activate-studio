@@ -22,7 +22,9 @@ const PHASE_TONE: Record<IndexPhase['state'], BadgeVariant> = {
 function phaseCount(p: IndexPhase): string {
   if (p.state === 'skipped') return p.note ?? 'skipped'
   if (p.state === 'pending') return 'waiting'
-  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : p.step ?? null
+  // Steps the server names in words show as they are; its internal ids
+  // (embed, extract) say nothing a person needs.
+  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : p.step?.includes(' ') ? p.step : null
   if (p.state === 'running' && !p.total) {
     if (p.done > 0) return `${n(p.done)} ${p.unit} so far${step ? `, ${step}` : ''}`
     return step ? `${step}…` : 'counting…'
