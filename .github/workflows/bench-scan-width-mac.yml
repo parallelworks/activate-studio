@@ -1,0 +1,25 @@
+# A one-off benchmark: the scan's width on a macOS runner's APFS disk, warm
+# and with the file cache purged. Runs on a push to its own branch only.
+name: bench-scan-width-mac
+on:
+  push:
+    branches: [bench/scan-width-mac]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - name: scan width, 500,000 folders
+        run: bash .bench/width500k-mac.sh 2>&1 | tee "$RUNNER_TEMP/width.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: width-500k-mac
+          path: ${{ runner.temp }}/width.log
