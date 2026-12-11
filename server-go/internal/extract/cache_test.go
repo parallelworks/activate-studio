@@ -14,10 +14,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
-func mailOf(body string) []byte {
-	return []byte("From: a@example.org\r\nSubject: memo\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n")
-}
-
 // A document replaced by a copy that keeps an older mtime (cp -p, rsync
 // -a, a restore) is read again, not kept as the text of the one it
 // replaced, whether its entry is downmark's or another reader's.
@@ -150,6 +146,10 @@ func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
 	os.Chtimes(src, hourAgo, hourAgo)
 	entry := CacheFile(cache, "notes.odt")
 	put(t, entry, []byte("the minutes name the tapir"))
+	// Written after the file's last edit but before its last change (a
+	// chmod since, say), so it is read again rather than kept unread.
+	halfHourAgo := time.Now().Add(-30 * time.Minute)
+	os.Chtimes(entry, halfHourAgo, halfHourAgo)
 	if r := newX(t, Options{}).Update(ctx, src, "notes.odt", cache); r.Action != Failed {
 		t.Fatalf("an unreadable file: %+v", r)
 	}
@@ -160,7 +160,7 @@ func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
 	img := filepath.Join(kb, "p.png")
 	put(t, img, bytes.Repeat([]byte{1}, MinImageBytes+1))
 	st, _ := os.Stat(img)
-	if err := writeEntry(CacheFile(cache, "p.png"), "", st); err != nil {
+	if err := writeEntry(CacheFile(cache, "p.png"), "", img, st); err != nil {
 		t.Fatal(err)
 	}
 	x := newX(t, Options{Vision: Vision{Model: "m", Key: "k", BaseURL: "http://127.0.0.1:1"}})

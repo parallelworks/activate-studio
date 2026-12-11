@@ -118,11 +118,11 @@ const MaxPreviewBytes = 512 * 1024
 // (preextract.ts).
 const ProvenancePrefix = "<!-- extracted by downmark "
 
-// StampPrefix opens the line an extract cache entry carries naming the
-// size and mtime its source had when the entry was read, so a copy that
-// keeps an older mtime is still a change. A downmark entry carries it on
-// its provenance line; another entry carries it as its first line, and
-// the readers skip that line as they skip a provenance line.
+// StampPrefix opens the line an extract cache entry carries, naming the
+// size, mtime, ctime and SHA-256 its source had when the entry was read.
+// A downmark entry carries it after the provenance line; another entry
+// carries it as its first line. It is metadata, not content: the readers
+// skip it and a rewritten entry carries exactly one.
 const StampPrefix = "<!-- studio source "
 
 // StampEnd closes the stamp line.

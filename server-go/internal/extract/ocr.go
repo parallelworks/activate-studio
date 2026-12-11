@@ -125,7 +125,9 @@ func (x *Extractor) thinText(ctx context.Context, path, text string) (pages int,
 	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
 		return 0, false
 	}
-	n := pytext.Len(pytext.Strip(text))
+	// The entry's provenance and stamp lines are not the document's text; a
+	// stamp is long enough to make a thin page look full.
+	n := pytext.Len(pytext.Strip(IndexText(text)))
 	if n >= ocrTextCeiling {
 		return 0, false
 	}

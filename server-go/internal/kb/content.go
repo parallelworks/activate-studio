@@ -13,7 +13,7 @@ import (
 
 // CachedText is kb.ts's cachedText: the text a library's extraction cache
 // holds for a document or an image, without downmark's provenance line or
-// the entry's source stamp, or ok false when there is none. It reads the
+// a stamp line of its own, or ok false when there is none. It reads the
 // cache entry only.
 func CachedText(rel, cacheRoot string) (content string, truncated bool, format string, ok bool) {
 	file, err := Resolve(ExtractRel(rel), cacheRoot)

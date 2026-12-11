@@ -429,8 +429,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			// and no pass here will write one while images are off, so it is
 			// kept while it is not older than the image, as before. A
 			// stamped entry the image has outgrown still goes.
-			cache := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name())))
-			if !extract.Current(cache, st) && !extract.UnstampedFresh(cache, st) {
+			entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name())))
+			if ok, _ := extract.Current(entry, abs, st); !ok && !extract.UnstampedFresh(entry, st) {
 				continue
 			}
 		}

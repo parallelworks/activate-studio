@@ -465,18 +465,29 @@ type chunkRow struct {
 
 // pend is a passage to embed: its hash and where chunkDB wrote it. A pass
 // holds only these, and reads texts back a task at a time, since every
-// passage's text at once grows with the library.
+// passage's text at once grows with the library. alt holds other locations
+// of the same passage, tried when reading back fails at db/cid: the first
+// location's text changed or is gone, while an unchanged duplicate still
+// carries the passage.
 type pend struct {
 	h   string
 	db  int // index into the pass's dbs
 	cid int64
+	alt []alt
+}
+
+type alt struct {
+	db  int
+	cid int64
 }
 
 // pendingTexts reads part's passages back from their gchunks, as embedded
-// (the first embedCap runes), with the entries they belong to. A folder with
-// a passage that can't be read, or whose hash isn't the one it was queued
-// under (the folder was indexed again meanwhile), is left out of this part and
-// reported, as a folder whose vectors can't be written is.
+// (the first embedCap runes), with the entries they belong to. A passage
+// that can't be read, or whose hash isn't the one it was queued under (the
+// folder was indexed again meanwhile), is left out of this part and
+// reported; the rest of its folder's passages are kept. A folder that can't
+// be opened leaves out all of its passages, as a folder whose vectors can't
+// be written does.
 func pendingTexts(dbs []string, model string, part []pend) (texts []string, got []pend, errs []string) {
 	for lo := 0; lo < len(part); {
 		hi := lo + 1
@@ -484,7 +495,6 @@ func pendingTexts(dbs []string, model string, part []pend) (texts []string, got 
 			hi++
 		}
 		file := dbs[part[lo].db]
-		var ts []string
 		if err := func() error {
 			db, err := openDB(file, true)
 			if err != nil {
@@ -497,25 +507,51 @@ func pendingTexts(dbs []string, model string, part []pend) (texts []string, got 
 			}
 			defer st.Close()
 			for _, x := range part[lo:hi] {
-				var t string
-				if err := st.QueryRow(x.cid).Scan(&t); err != nil {
-					return fmt.Errorf("passage %d: %w", x.cid, err)
+				t, err := readPend(st, dbs, x, model)
+				if err != nil {
+					errs = append(errs, fmt.Sprintf("%s: passage %d: %v", file, x.cid, err))
+					continue
 				}
-				if ChunkHash(model, t) != x.h {
-					return fmt.Errorf("passage %d changed during the pass", x.cid)
-				}
-				ts = append(ts, headRunes(t, embedCap))
+				texts = append(texts, headRunes(t, embedCap))
+				got = append(got, x)
 			}
 			return nil
 		}(); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", file, err))
-		} else {
-			texts = append(texts, ts...)
-			got = append(got, part[lo:hi]...)
 		}
 		lo = hi
 	}
 	return texts, got, errs
+}
+
+// readPend is the passage x's text as it was chunked, from its own or an
+// alternate location: a passage that changed at the first is read at
+// another that holds it unchanged.
+func readPend(st *sql.Stmt, dbs []string, x pend, model string) (string, error) {
+	var t string
+	err := st.QueryRow(x.cid).Scan(&t)
+	if err == nil && ChunkHash(model, t) == x.h {
+		return t, nil
+	}
+	for _, a := range x.alt {
+		if a.db == x.db && a.cid == x.cid {
+			continue
+		}
+		adb, err := openDB(dbs[a.db], true)
+		if err != nil {
+			continue
+		}
+		var at string
+		qerr := adb.QueryRow("SELECT ctext FROM gchunks WHERE cid = ?", a.cid).Scan(&at)
+		adb.Close()
+		if qerr == nil && ChunkHash(model, at) == x.h {
+			return at, nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", errors.New("changed during the pass")
 }
 
 // Pass is embed.py's main(): it returns an error where embed.py exits
@@ -701,7 +737,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	// vectors changed; one whose vectors did not is not written at all.
 	updates := map[string][]string{}
 	var pending []pend
-	queued := map[string]bool{}
+	queued := map[string]int{}
 	for i, r := range results {
 		nChunks += len(r.hs)
 		switch {
@@ -727,10 +763,16 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			vectors[dbs[i]] = len(r.hs)
 		}
 		for j, h := range r.hs {
-			if !known[h] && !queued[h] {
-				queued[h] = true
-				pending = append(pending, pend{h, i, int64(j + 1)})
+			if known[h] {
+				continue
 			}
+			cid := int64(j + 1)
+			if k, ok := queued[h]; ok {
+				pending[k].alt = append(pending[k].alt, alt{i, cid})
+				continue
+			}
+			queued[h] = len(pending)
+			pending = append(pending, pend{h: h, db: i, cid: cid})
 		}
 	}
 	nPending := len(pending)

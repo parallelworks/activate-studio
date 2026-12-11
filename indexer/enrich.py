@@ -624,7 +624,7 @@ def image_cache_usable(text: str) -> bool:
     """A cached image result is reused unless it is empty while a vision
     model is configured: a successful caption is never empty, so that entry
     was written by a failed request or before captioning was switched on.
-    The entry's stamp line is metadata, not a caption."""
+    A stamp line is metadata, not a caption."""
     return bool(index_text(text).strip()) or not vision_model()
 
 
@@ -667,15 +667,15 @@ def extract(path: Path) -> str | None:
 # The first line of a cache entry the server's converter wrote names the
 # converter (preextract.ts), for the cache's own use: not the document's text.
 PROVENANCE_PREFIX = '<!-- extracted by downmark '
-# The Go server records the size and mtime its source had when the entry was
-# read, after the provenance line when there is one, else on a line of its
-# own before the text. That line is metadata too.
+# The line an extract cache entry carries, naming the size, mtime, ctime and
+# SHA-256 its source had when it was read. It is metadata, not content.
 STAMP_PREFIX = '<!-- studio source '
 
 
 def index_text(text: str) -> str:
     """A cache entry's text as it is indexed: without the provenance line
-    and the source stamp, so neither is searched nor shown in a snippet."""
+    and a stamp line of its own, so neither is searched nor shown in a
+    snippet."""
     if text.startswith(PROVENANCE_PREFIX):
         nl = text.find('\n')
         return '' if nl < 0 else text[nl + 1:].lstrip('\n')

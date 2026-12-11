@@ -28,7 +28,11 @@ func TestOpenCacheFoldersAreClosed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no POSIX modes")
 	}
-	root := filepath.Join(t.TempDir(), "cache")
+	dir := t.TempDir()
+	src := filepath.Join(dir, "plan.pdf")
+	put(t, src, []byte("secret"))
+	st, _ := os.Stat(src)
+	root := filepath.Join(dir, "cache")
 	old := CacheFile(root, "private/plan.pdf")
 	put(t, old, []byte("secret text"))
 	newer := CacheFile(root, "other/notes.docx")
@@ -36,15 +40,11 @@ func TestOpenCacheFoldersAreClosed(t *testing.T) {
 	for _, d := range []string{root, filepath.Dir(old), filepath.Dir(newer)} {
 		os.Chmod(d, 0o755)
 	}
-	st, err := os.Stat(old)
-	if err != nil {
-		t.Fatal("entry not found")
-	}
-	fresh(old, st) // closes the entry and its folder as it is met
+	fresh(old, src, st)
 	if p := perm(t, filepath.Dir(old)); p != 0o700 {
 		t.Fatalf("an old entry's folder stayed %v", p)
 	}
-	if err := writeEntry(newer, "text", nil); err != nil {
+	if err := writeEntry(newer, "text", src, st); err != nil {
 		t.Fatal(err)
 	}
 	if p := perm(t, filepath.Dir(newer)); p != 0o700 {
