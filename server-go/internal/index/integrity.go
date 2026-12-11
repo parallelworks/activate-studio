@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/dbstamp"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
@@ -94,9 +96,9 @@ func (a folderIDs) same(b folderIDs) bool {
 }
 
 // IDsPath is where the stats file of the sync record state is kept:
-// sweep-state-ids.json beside sweep-state.json for the main library,
-// sync-state-ids.json beside sync-state.json for an added one.
-func IDsPath(state string) string { return strings.TrimSuffix(state, ".json") + "-ids.json" }
+// sweep-state-ids.tsv beside sweep-state.json for the main library,
+// sync-state-ids.tsv beside sync-state.json for an added one.
+func IDsPath(state string) string { return strings.TrimSuffix(state, ".json") + "-ids.tsv" }
 
 // CheckedPath marks that a library's databases were judged once since the
 // upgrade that brought stamps: until then a database with no stamp but its
@@ -114,15 +116,173 @@ type IndexIDs struct {
 // LoadIDs is the stats file kept beside the sync record state.
 func LoadIDs(state string) IndexIDs {
 	x := IndexIDs{path: IDsPath(state), m: map[string]folderIDs{}}
+	st, err := os.Stat(x.path)
+	if err != nil {
+		x.Lost = true
+		return x
+	}
+	// Each sync reads the file the last one wrote: kept in memory while
+	// the file is as this process last read or wrote it.
+	idsCache.Lock()
+	c, hit := idsCache.m[x.path]
+	idsCache.Unlock()
+	if hit && c.size == st.Size() && c.mtime.Equal(st.ModTime()) {
+		x.m = c.m
+		return x
+	}
 	b, err := os.ReadFile(x.path)
 	if err != nil {
 		x.Lost = true
 		return x
 	}
-	if json.Unmarshal(b, &x.m) != nil || x.m == nil {
-		x.m, x.Lost = map[string]folderIDs{}, true
+	m, ok := parseIDs(b)
+	if !ok {
+		x.Lost = true
+		return x
 	}
+	x.m = m
+	remember(x.path, m)
 	return x
+}
+
+// idsCache holds the stats files this process last read or wrote, by
+// path, with the size and modified time they had then. A map in it is
+// never changed: a sync makes a new one.
+var idsCache = struct {
+	sync.Mutex
+	m map[string]idsCached
+}{m: map[string]idsCached{}}
+
+type idsCached struct {
+	size  int64
+	mtime time.Time
+	m     map[string]folderIDs
+}
+
+func remember(path string, m map[string]folderIDs) {
+	st, err := os.Stat(path)
+	idsCache.Lock()
+	defer idsCache.Unlock()
+	if err != nil {
+		delete(idsCache.m, path)
+		return
+	}
+	idsCache.m[path] = idsCached{size: st.Size(), mtime: st.ModTime(), m: m}
+}
+
+// The stats file is read on every sync, so it is plain lines rather than
+// JSON, which took 9 ms to read for 4,000 folders: a header, then one line
+// per folder, its path, its folder's and its db.db's stats, then each
+// external database file's name and stats, tab-separated; a stat is
+// inode, size, modified time (ns), mode, uid and gid, space-separated.
+const idsHeader = "studio-index-ids 1"
+
+func formatID(b []byte, f fileID) []byte {
+	b = strconv.AppendUint(b, f.Ino, 10)
+	b = append(b, ' ')
+	b = strconv.AppendInt(b, f.Size, 10)
+	b = append(b, ' ')
+	b = strconv.AppendInt(b, f.Mtime, 10)
+	b = append(b, ' ')
+	b = strconv.AppendUint(b, uint64(f.Mode), 10)
+	b = append(b, ' ')
+	b = strconv.AppendUint(b, uint64(f.Uid), 10)
+	b = append(b, ' ')
+	return strconv.AppendUint(b, uint64(f.Gid), 10)
+}
+
+func parseID(s string) (fileID, bool) {
+	var v [6]uint64
+	for i := range v {
+		j := strings.IndexByte(s, ' ')
+		f := s
+		if i < 5 {
+			if j < 0 {
+				return fileID{}, false
+			}
+			f, s = s[:j], s[j+1:]
+		}
+		var err error
+		if i == 1 || i == 2 {
+			var n int64
+			n, err = strconv.ParseInt(f, 10, 64)
+			v[i] = uint64(n)
+		} else {
+			v[i], err = strconv.ParseUint(f, 10, 64)
+		}
+		if err != nil {
+			return fileID{}, false
+		}
+	}
+	return fileID{Ino: v[0], Size: int64(v[1]), Mtime: int64(v[2]), Mode: uint32(v[3]), Uid: uint32(v[4]), Gid: uint32(v[5])}, true
+}
+
+func formatIDs(m map[string]folderIDs) []byte {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	b := make([]byte, 0, len(m)*120)
+	b = append(b, idsHeader+"\n"...)
+	for _, k := range keys {
+		v := m[k]
+		b = append(b, k...)
+		b = append(b, '\t')
+		b = formatID(b, v.Dir)
+		b = append(b, '\t')
+		b = formatID(b, v.DB)
+		names := make([]string, 0, len(v.Ext))
+		for n := range v.Ext {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			b = append(b, '\t')
+			b = append(b, n...)
+			b = append(b, '\t')
+			b = formatID(b, v.Ext[n])
+		}
+		b = append(b, '\n')
+	}
+	return b
+}
+
+// parseIDs reads a stats file; ok is false for one that is not whole.
+func parseIDs(b []byte) (map[string]folderIDs, bool) {
+	text := string(b)
+	head, rest, found := strings.Cut(text, "\n")
+	if !found || head != idsHeader || !strings.HasSuffix(rest, "\n") && rest != "" {
+		return nil, false
+	}
+	m := map[string]folderIDs{}
+	for _, line := range strings.Split(strings.TrimSuffix(rest, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 3 || len(f)%2 == 0 {
+			return nil, false
+		}
+		d, ok1 := parseID(f[1])
+		db, ok2 := parseID(f[2])
+		if !ok1 || !ok2 {
+			return nil, false
+		}
+		v := folderIDs{Dir: d, DB: db}
+		for i := 3; i+1 < len(f); i += 2 {
+			x, ok := parseID(f[i+1])
+			if !ok {
+				return nil, false
+			}
+			if v.Ext == nil {
+				v.Ext = map[string]fileID{}
+			}
+			v.Ext[f[i]] = x
+		}
+		m[f[0]] = v
+	}
+	return m, true
 }
 
 // Save writes ids as the stats file.
@@ -130,12 +290,16 @@ func (x IndexIDs) Save(ids map[string]folderIDs) error {
 	if err := os.MkdirAll(filepath.Dir(x.path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(ids)
+	b := formatIDs(ids)
 	tmp := x.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, x.path)
+	if err := os.Rename(tmp, x.path); err != nil {
+		return err
+	}
+	remember(x.path, ids)
+	return nil
 }
 
 // Recorded is the stats a sync recorded for rel.
@@ -291,6 +455,8 @@ func eachParallel(items []string, fn func(string) error) error {
 
 // ---- the check ----
 
+var errSkipped = errors.New("skipped")
+
 // IntegrityIn is what a sync's check of its index reads.
 type IntegrityIn struct {
 	// Src is the source folder, Index the index tree built from it.
@@ -344,18 +510,39 @@ func CheckIndex(in IntegrityIn) IntegrityOut {
 	for _, rel := range in.Damaged {
 		damaged[rel] = true
 	}
-	var judge []string
-	for _, rel := range in.Scan.Order {
+	// The index folders statted in parallel, as the scan statted the
+	// source's: on a file server each stat is a round trip.
+	type statted struct {
+		now folderIDs
+		err error
+	}
+	stats := make([]statted, len(in.Scan.Order))
+	idx := make([]string, len(in.Scan.Order))
+	for i := range idx {
+		idx[i] = strconv.Itoa(i)
+	}
+	eachParallel(idx, func(is string) error {
+		i, _ := strconv.Atoi(is)
+		rel := in.Scan.Order[i]
 		if underAny(rel, in.Scan.Denied) {
-			continue
+			stats[i].err = errSkipped
+			return nil
 		}
-		dir := filepath.Join(in.Index, rel)
-		was, had := in.IDs.Recorded(rel)
+		was, _ := in.IDs.Recorded(rel)
 		var names []string
 		for n := range was.Ext {
 			names = append(names, n)
 		}
-		now, err := statFolder(dir, names)
+		stats[i].now, stats[i].err = statFolder(filepath.Join(in.Index, rel), names)
+		return nil
+	})
+	var judge []string
+	for i, rel := range in.Scan.Order {
+		if stats[i].err == errSkipped {
+			continue
+		}
+		was, had := in.IDs.Recorded(rel)
+		now, err := stats[i].now, stats[i].err
 		switch {
 		case err != nil && errors.Is(err, fs.ErrNotExist):
 			if in.Skip != nil && in.Skip(rel) {

@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -355,4 +356,40 @@ func TestAMoveCutOffIsPutBackAndStaleOrReplacedPartsAreNotKept(t *testing.T) {
 		t.Fatal("the replaced database below was not indexed again")
 	}
 	quiet(t, f, "after the move")
+}
+
+// The stats file reads back as written, and one cut short or of another
+// format counts as lost; 4,000 folders read in a few milliseconds.
+func TestTheStatsFileReadsBackAndACutOneIsLost(t *testing.T) {
+	m := map[string]folderIDs{}
+	for i := 0; i < 4000; i++ {
+		f := fileID{Ino: uint64(i + 1), Size: 123456, Mtime: 1733900000000000000 + int64(i), Mode: 0o755, Uid: 501, Gid: 20}
+		v := folderIDs{Dir: f, DB: f}
+		if i%10 == 0 {
+			v.Ext = map[string]fileID{"ext_ur.db": f, "ext_or.db": f}
+		}
+		m[fmt.Sprintf("d%d/a b\u00e9/d%d", i%8, i)] = v
+	}
+	b := formatIDs(m)
+	t0 := time.Now()
+	got, ok := parseIDs(b)
+	took := time.Since(t0)
+	if !ok || len(got) != len(m) {
+		t.Fatalf("read back %d of %d (%v)", len(got), len(m), ok)
+	}
+	for k, v := range m {
+		if !got[k].same(v) {
+			t.Fatalf("%s: %+v, want %+v", k, got[k], v)
+		}
+	}
+	t.Logf("read %d bytes in %v", len(b), took)
+	if took > 50*time.Millisecond {
+		t.Errorf("reading 4,000 folders took %v", took)
+	}
+	if _, ok := parseIDs(b[:len(b)-7]); ok {
+		t.Error("a file cut short is read")
+	}
+	if _, ok := parseIDs([]byte(`{"a":{}}`)); ok {
+		t.Error("a file of another format is read")
+	}
 }

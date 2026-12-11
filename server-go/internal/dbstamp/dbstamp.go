@@ -96,7 +96,9 @@ func Get(h *sql.DB) (s Stamp, ok bool, err error) {
 
 // Open opens the database at file to write its stamp.
 func Open(file string) (*sql.DB, error) {
-	return sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
+	// No sync to disk: a stamp a power cut loses only has its folder
+	// judged again, and the wait cost each changed folder milliseconds.
+	return sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)&_pragma=synchronous(OFF)"))
 }
 
 // OpenRead opens the database at file read-only.
