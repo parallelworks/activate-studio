@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -223,8 +224,9 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 			}
 		case "tool_call":
 			t := cur()
+			toolName, _ := studioTool(str("toolName"))
 			t.parts = append(t.parts, conversations.Part{Kind: "tool_call", ID: firstNonEmpty(str("callId"), fmt.Sprintf("h%d", len(t.parts))),
-				Name: strings.TrimPrefix(str("toolName"), studioToolPrefix), Args: str("toolArgs"), Status: "ok"})
+				Name: toolName, Args: str("toolArgs"), Status: "ok"})
 		case "tool_result":
 			t := cur()
 			id := str("callId")
@@ -476,6 +478,20 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	d, err := pwcode.GetSession(ctx, t.client, l.Session)
 	var de *pwcode.DaemonError
 	if errors.As(err, &de) && de.Status == http.StatusNotFound {
+		if !t.relay && pwcode.NotStored(err) {
+			// pw code on the machine answered: it no longer has the session.
+			line := "The pw code session this chat continues is no longer on " + where
+			if s := pwSites(); s != nil && l.Workspace != "" {
+				if ok, err := s.FolderThere(ctx, t.site, m.viewerPlatformKey(r), l.Workspace); err == nil && !ok {
+					line += ", and its folder " + l.Workspace + " is gone"
+				}
+			}
+			line += "."
+			if w := m.cloudWhere(ctx, r, t.site); w != nil && w.Cloud && !w.HomeShared {
+				line += " " + cloudhome.StoreFate(where)
+			}
+			return pwErr(409, line+" Start a new chat to go on.")
+		}
 		return pwErr(409, "The pw code session this chat continues is no longer on "+where+", or ACTIVATE does not reach that machine for you now. Start a new chat to go on.")
 	} else if err != nil {
 		return err
@@ -497,6 +513,9 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 		if status == "live_elsewhere" {
 			return pwErr(409, heldWhy(liveHost))
 		}
+		if why := m.relayedToolsReady(ctx, r, l); l.HasTools {
+			l.ToolsError = why
+		}
 		return nil
 	}
 	if status == "live_elsewhere" {
@@ -506,7 +525,7 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && notLiveMessage(de.Message) {
 			if _, err := pwcode.AttachSession(ctx, t.client, l.Session); err != nil {
-				return err
+				return m.goneErr(ctx, r, t, err)
 			}
 		}
 	}
@@ -546,6 +565,10 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	workspace := jsonv.String(jsonv.Path(d, "workspace"))
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	set, has := m.relayedTools(r, mach.ID, d)
+	if set {
+		// Opened now, so it is up by the chat's first message.
+		m.toolsRelayReady(ctx, r, mach.ID, 0)
+	}
 	if !confirmed {
 		return reqbody.OK(w, reqbody.O("confirm", relayConfirm(mach.Name, workspace, status, liveHost, m.A.Cfg.AuthEnabled(), set), "status", status, "title", v.Title, "relay", true,
 			"studioTools", m.bridgeOffer(r, bridgeMach{ID: mach.ID, Kind: mach.Kind, Name: mach.Name, Owner: mach.Owner, Status: mach.Status})))
@@ -590,7 +613,7 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 // them to a session as it opens, so another of them may or may not.
 func (m *Module) relayedTools(r *http.Request, machine string, d any) (set, has bool) {
 	url, why := m.bridgeReach(r)
-	p := m.bridgePrefs().get(userID(r), machine)
+	p := m.bridgePrefs().get(m.toolsWho(r), machine)
 	if why != "" || p.URL == "" || p.URL != url {
 		return false, false
 	}
@@ -599,7 +622,7 @@ func (m *Module) relayedTools(r *http.Request, machine string, d any) (set, has 
 		return true, true
 	}
 	for _, x := range jsonv.Arr(jsonv.Path(d, "history")) {
-		if jsonv.String(jsonv.Path(x, "kind")) == "tool_call" && strings.HasPrefix(jsonv.String(jsonv.Path(x, "toolName")), studioToolPrefix) {
+		if jsonv.String(jsonv.Path(x, "kind")) == "tool_call" && strings.HasPrefix(jsonv.String(jsonv.Path(x, "toolName")), entryPrefix(toolsEntry(url))) {
 			return true, true
 		}
 	}

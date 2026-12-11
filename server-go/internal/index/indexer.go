@@ -44,6 +44,8 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // Paths are the files and folders the index lives in (config.ts).
@@ -51,6 +53,9 @@ type Paths struct {
 	KBRoot, IndexBase, IndexDir, GufiIndex, GufiBin, ProjectRoot string
 	ExtractCache, EmbedCache, SemanticMapDir                     string
 	SkipFile, SweepState, DepthState, EmbedModel, RunsFile       string
+	// SkipTypesFile names the file types left out of documents, text
+	// and meaning (skipfile.Types), beside SkipFile.
+	SkipTypesFile string
 	// LaunchMark asks for a full index as the server starts.
 	LaunchMark                   string
 	RootMark, OldRootMark, Stash string
@@ -63,7 +68,8 @@ func PathsOf(c config.Config) Paths {
 	p.ExtractCache = filepath.Join(c.IndexDir, "extract")
 	p.EmbedCache = filepath.Join(c.IndexDir, "embed-cache.db")
 	p.SemanticMapDir = filepath.Join(c.IndexDir, "semantic-map")
-	p.SkipFile = filepath.Join(c.IndexBase, "skip-dirs.txt")
+	p.SkipFile = filepath.Join(c.IndexBase, skipfile.DirsFile)
+	p.SkipTypesFile = filepath.Join(c.IndexBase, skipfile.TypesFile)
 	p.SweepState = filepath.Join(c.IndexBase, "sweep-state.json")
 	p.LaunchMark = filepath.Join(c.IndexBase, "index-on-launch")
 	p.DepthState = filepath.Join(c.IndexBase, "index-depth.json")
@@ -114,6 +120,9 @@ type Indexer struct {
 	Log      *Log
 	Hooks    Hooks
 	History  *History
+	// library is the id of the library a LibraryWork's indexer builds,
+	// "" for the main folder's: its log lines carry it (LibraryTag).
+	library string
 
 	mu           sync.Mutex
 	seq          int
@@ -269,22 +278,29 @@ type Progress struct {
 
 // IndexJob is an index job as the API shows it.
 type IndexJob struct {
-	ID           int       `json:"id"`
-	Kind         string    `json:"kind"`
-	Dir          string    `json:"dir"`
-	Label        string    `json:"label"`
-	State        string    `json:"state"`
-	StartedAt    string    `json:"startedAt"`
-	RunningAt    *string   `json:"runningAt"`
-	FinishedAt   *string   `json:"finishedAt"`
-	MS           *int64    `json:"ms"`
-	Error        *string   `json:"error"`
-	Threads      int       `json:"threads"`
-	Phases       []*Phase  `json:"phases"`
-	SearchableAt *string   `json:"searchableAt"`
-	Warnings     []string  `json:"warnings"`
-	WarningCount int       `json:"warningCount"`
-	Progress     *Progress `json:"progress,omitempty"`
+	ID           int      `json:"id"`
+	Kind         string   `json:"kind"`
+	Dir          string   `json:"dir"`
+	Label        string   `json:"label"`
+	State        string   `json:"state"`
+	StartedAt    string   `json:"startedAt"`
+	RunningAt    *string  `json:"runningAt"`
+	FinishedAt   *string  `json:"finishedAt"`
+	MS           *int64   `json:"ms"`
+	Error        *string  `json:"error"`
+	Threads      int      `json:"threads"`
+	Phases       []*Phase `json:"phases"`
+	SearchableAt *string  `json:"searchableAt"`
+	Warnings     []string `json:"warnings"`
+	WarningCount int      `json:"warningCount"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first extract.UnreadMax of them, with why.
+	UnreadCount int              `json:"unreadCount"`
+	Unread      []extract.Unread `json:"unread,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is not
+	// in the index (WordsResult.Missing); the index log names them.
+	NotIndexed int       `json:"notIndexed,omitempty"`
+	Progress   *Progress `json:"progress,omitempty"`
 }
 
 // clone is a deep copy, for reading outside the lock.
@@ -296,6 +312,7 @@ func (j *IndexJob) clone() IndexJob {
 		c.Phases[i] = &x
 	}
 	c.Warnings = append([]string{}, j.Warnings...)
+	c.Unread = append([]extract.Unread(nil), j.Unread...)
 	if j.Progress != nil {
 		p := *j.Progress
 		p.Failed = append([]string{}, j.Progress.Failed...)
@@ -364,6 +381,9 @@ func (c *jobCtx) log(msg string) {
 	c.ix.mu.Lock()
 	id, kind := c.rec.pub.ID, c.rec.pub.Kind
 	c.ix.mu.Unlock()
+	if c.ix.library != "" {
+		kind += " " + LibraryTag(c.ix.library)
+	}
 	c.ix.Log.Write(fmt.Sprintf("[%d %s] %s", id, kind, msg))
 }
 
@@ -372,6 +392,31 @@ func (c *jobCtx) with(fn func(j *IndexJob)) {
 	c.ix.mu.Lock()
 	fn(c.rec.pub)
 	c.ix.mu.Unlock()
+}
+
+// addUnread adds files that could not be read, count of them named in
+// list, to the job and to the documents pass's DocumentsRead.
+func (c *jobCtx) addUnread(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	add := func(to []extract.Unread) []extract.Unread {
+		for _, u := range list {
+			if len(to) >= extract.UnreadMax {
+				break
+			}
+			to = append(to, u)
+		}
+		return to
+	}
+	c.with(func(j *IndexJob) {
+		j.UnreadCount += count
+		j.Unread = add(j.Unread)
+		if c.read != nil {
+			c.read.Failed += count
+			c.read.Unread = add(c.read.Unread)
+		}
+	})
 }
 
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
@@ -643,6 +688,11 @@ func (h *phaseH) finish(note string) {
 		h.sync()
 	})
 	h.seen()
+	// The log keeps what each phase did ("3 converted", "12 files with
+	// text"): what a build read can be told from it afterwards.
+	if note != "" {
+		h.c.log(h.p.ID + ": " + note)
+	}
 }
 
 func (h *phaseH) skip(note string) {

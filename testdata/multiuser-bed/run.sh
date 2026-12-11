@@ -27,6 +27,9 @@
 #   PULL          docker's --pull for rockylinux:8 (default missing)
 #   RESULTS=FILE  the scenarios' results as JSON
 #   ADMIN_SHELL   olivia's login shell in extdb-remote: tcsh (default) or bash
+#   CLUSTER_PROVIDER  the platform's provider of teamcluster as the workflow
+#                 passes it (aws makes it a cloud cluster, whose home is
+#                 deleted when it is destroyed; default none)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -94,11 +97,11 @@ scale="${RETRY_SCALE:-0.02}"
 
 echo "== the hosts"
 docker run -d --name "$BED-team" --hostname teamcluster --network "$BED-net" --network-alias studio.bed --network-alias platform.bed \
-  -p "127.0.0.1:$PORT:7700" "${studio_mounts[@]}" "${web_env[@]}" -e ROLE=studio -e RETRY_SCALE="$scale" \
+  -p "127.0.0.1:$PORT:7700" "${studio_mounts[@]}" "${web_env[@]}" -e ROLE=studio -e RETRY_SCALE="$scale" -e STUDIO_CLUSTER_PROVIDER="${CLUSTER_PROVIDER:-}" \
   -e ACCOUNTS="olivia:2001:/bin/bash ada:2002:/bin/bash:sudo bob:2003:/usr/bin/tcsh cy:2004:/bin/bash dan:2005:/bin/bash eve:2006:/bin/bash" \
   --entrypoint /opt/stand/start studio-mubed:1 >/dev/null
 docker run -d --name "$BED-ada" --hostname ada-box --network "$BED-net" "${mounts[@]}" -e RETRY_SCALE="$scale" \
-  -e ACCOUNTS="ada:2002:/bin/bash:sudo" --entrypoint /opt/stand/start studio-mubed:1 >/dev/null
+  -e ACCOUNTS="ada:2002:/bin/bash:sudo bob:2003:/usr/bin/tcsh" --entrypoint /opt/stand/start studio-mubed:1 >/dev/null
 docker run -d --name "$BED-old" --hostname oldbox --network "$BED-net" "${mounts[@]}" -e RETRY_SCALE="$scale" \
   -e ACCOUNTS="cy:2004:/bin/bash" --pull "${PULL:-missing}" --entrypoint /opt/stand/start rockylinux:8 >/dev/null
 

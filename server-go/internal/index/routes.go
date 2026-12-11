@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
 
@@ -556,8 +557,8 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			{"location", ordered{
 				{"current", ix.P.IndexDir}, {"default", ix.P.IndexBase}, {"folder", ix.P.KBRoot},
 				{"canChange", !ix.authEnabled() && launcher}, {"saved", saved},
-				// Under home on a cloud cluster, which destroying it deletes.
-				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase)},
+				// Under home on a cloud cluster, which can lose it.
+				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase, ix.P.KBRoot)},
 			}.Map()},
 		}.Map())
 	}))
@@ -585,6 +586,70 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			ix.Hooks.RequestAllLibrarySyncs()
 		}
 		return writeOK(w, ordered{{"settings", s}, {"threads", ix.Settings.Threads("kb")}, {"readers", ix.report()}}.Map())
+	}))
+
+	// The lists for all libraries of what is left out: the folders
+	// gufi_dir2index passes over, and the file types not read. The main
+	// folder's index uses them, and each library the Studio builds follows
+	// them until its own lists are changed.
+	skipAnswer := func(w http.ResponseWriter) error {
+		return writeOK(w, ordered{{"dirs", ix.SkipDirs()}, {"types", ix.SkipTypes()}, {"default", skipfile.Default}}.Map())
+	}
+	mux.HandleFunc("GET /api/index/skip", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		return skipAnswer(w)
+	}))
+	mux.HandleFunc("PUT /api/index/skip", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if kb.MainAdmin != nil {
+			if ok, _ := kb.MainAdmin(r); !ok {
+				return apierr.New(403, "%s", mainlib.Settings)
+			}
+		}
+		body := readBody(r)
+		list := func(k string) ([]string, bool, error) {
+			v, ok := body[k]
+			if !ok {
+				return nil, false, nil
+			}
+			l, ok := v.([]any)
+			if !ok {
+				return nil, true, apierr.New(400, "%s: a list of names", k)
+			}
+			out := make([]string, 0, len(l))
+			for _, x := range l {
+				s, ok := x.(string)
+				if !ok {
+					return nil, true, apierr.New(400, "%s: a list of names", k)
+				}
+				out = append(out, s)
+			}
+			return out, true, nil
+		}
+		dirs, hasDirs, err := list("dirs")
+		if err != nil {
+			return err
+		}
+		types, hasTypes, err := list("types")
+		if err != nil {
+			return err
+		}
+		if !hasDirs && !hasTypes {
+			return apierr.New(400, "dirs or types: a list of names")
+		}
+		if hasDirs {
+			if err := skipfile.Write(ix.P.SkipFile, skipfile.CleanDirs(dirs)); err != nil {
+				return err
+			}
+		}
+		if hasTypes {
+			if err := skipfile.Write(ix.P.SkipTypesFile, skipfile.CleanTypes(types)); err != nil {
+				return err
+			}
+		}
+		// Applied at the next sync of the main folder and of each library
+		// that follows the lists.
+		ix.RequestSweep(2 * time.Second)
+		ix.Hooks.RequestAllLibrarySyncs()
+		return skipAnswer(w)
 	}))
 
 	mux.HandleFunc("POST /api/index/location", wrap(func(w http.ResponseWriter, r *http.Request) error {

@@ -17,13 +17,11 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // ---- dirScan.ts ----
-
-// ExcludeDirs are config.ts's EXCLUDE_DIRS.
-var ExcludeDirs = []string{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints"}
 
 // Scan is scanLatestDetail's answer.
 type Scan struct {
@@ -44,16 +42,10 @@ type Scan struct {
 }
 
 // ScanLatest is dirScan.ts's scanLatestDetail: names starting with a dot
-// are passed over, and so are the folders exclude names.
-func ScanLatest(root string, exclude, skip []string) Scan {
-	ex := map[string]bool{}
-	for _, e := range exclude {
-		ex[e] = true
-	}
-	passOver := map[string]bool{}
-	for _, e := range append(append([]string{}, exclude...), skip...) {
-		passOver[e] = true
-	}
+// are passed over, and so are the folders skip names, the skip file's that
+// gufi_dir2index passes over.
+func ScanLatest(root string, skip []string) Scan {
+	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
 	// result is put together in the order a walk one folder at a time
@@ -102,7 +94,7 @@ func ScanLatest(root string, exclude, skip []string) Scan {
 				continue
 			}
 			if e.IsDir() {
-				if !ex[e.Name()] {
+				if !passOver[e.Name()] {
 					dirs = append(dirs, e.Name())
 				}
 				continue
@@ -180,12 +172,91 @@ type DepthRecord struct {
 	Depth        Depth  `json:"depth"`
 	OCR          bool   `json:"ocr"`
 	MeaningSpeed string `json:"meaningSpeed"`
+	// SkipTypes are the file types its files were not read for
+	// (skipfile.Types): a change of them reads the text again.
+	SkipTypes []string `json:"skipTypes,omitempty"`
+	// SkipDirs are the folder names it left out (its skip file). A record
+	// written before they were kept has none, so every name listed now
+	// counts as newly left out once: a sync looks at no folder whose name
+	// starts with a dot, and an index built before .snapshot was listed
+	// holds every snapshot.
+	SkipDirs []string `json:"skipDirs,omitempty"`
+}
+
+// With is r for an index that leaves out the folders named dirs and does
+// not read the files of types.
+func (r DepthRecord) With(dirs, types []string) DepthRecord {
+	r.SkipDirs, r.SkipTypes = nil, nil
+	if len(dirs) > 0 {
+		r.SkipDirs = slices.Clone(dirs)
+	}
+	if len(types) > 0 {
+		r.SkipTypes = slices.Clone(types)
+	}
+	return r
+}
+
+// PruneLeftOut removes from the index tree at root each folder named in
+// names, wherever it is, with what is under it: folders an earlier build
+// indexed that a list of what is left out now names. It is how many, and
+// the names it found.
+func PruneLeftOut(root string, names []string) (int, []string) {
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[n] = true
+	}
+	n := 0
+	var found []string
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			abs := filepath.Join(dir, e.Name())
+			if set[e.Name()] {
+				RmTree(abs)
+				n++
+				if !slices.Contains(found, e.Name()) {
+					found = append(found, e.Name())
+				}
+				continue
+			}
+			walk(abs)
+		}
+	}
+	walk(root)
+	slices.Sort(found)
+	return n, found
+}
+
+// PrunedLine is what the log says of PruneLeftOut's n folders named found.
+func PrunedLine(n int, found []string) string {
+	what := "1 folder"
+	if n != 1 {
+		what = fmt.Sprintf("%d folders", n)
+	}
+	return fmt.Sprintf("took %s named %s out of the index, as they are left out now", what, strings.Join(found, ", "))
 }
 
 // DepthChange is what applying a new depth runs over the whole library.
 type DepthChange struct {
 	Text, Meaning bool
 	Label         string
+	// LeftOut are the folder names now left out that were not before:
+	// their folders are taken out of the index (PruneLeftOut).
+	LeftOut []string
+	// Lists: only what is left out changed, not the depth.
+	Lists bool
+}
+
+// Work is whether the change has anything to run.
+func (ch *DepthChange) Work() bool {
+	return ch != nil && (ch.Text || ch.Meaning || len(ch.LeftOut) > 0)
 }
 
 var (
@@ -218,6 +289,15 @@ func ReadDepthRecord(file string) *DepthRecord {
 	if r["meaningSpeed"] == "faster" {
 		out.MeaningSpeed = "faster"
 	}
+	for k, to := range map[string]*[]string{"skipTypes": &out.SkipTypes, "skipDirs": &out.SkipDirs} {
+		if l, ok := r[k].([]any); ok {
+			for _, t := range l {
+				if t, ok := t.(string); ok {
+					*to = append(*to, t)
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -236,17 +316,29 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 
 // DepthChangeOf is depthChange: nil when the records are the same.
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
-	if was == now {
+	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
+	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed
+	if same && !types && !dirs {
 		return nil
+	}
+	var leftOut []string
+	for _, n := range now.SkipDirs {
+		if !slices.Contains(was.SkipDirs, n) {
+			leftOut = append(leftOut, n)
+		}
 	}
 	newText := rank(was.Depth) < rank(DepthText) && rank(now.Depth) >= rank(DepthText)
 	newOCR := now.OCR && !was.OCR
-	text := newText || newOCR
+	// Files of a type now left out lose their text, and those of one no
+	// longer left out are read.
+	types = types && rank(now.Depth) >= rank(DepthText)
+	text := newText || newOCR || types
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
 	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || text)
 	var parts []string
-	if text {
+	if newText || newOCR {
 		switch {
 		case newText && newOCR:
 			parts = append(parts, "text and OCR")
@@ -256,10 +348,16 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 			parts = append(parts, "OCR")
 		}
 	}
+	if len(leftOut) > 0 {
+		parts = append(parts, "the folders left out")
+	}
+	if types {
+		parts = append(parts, "the file types left out")
+	}
 	if meaning {
 		parts = append(parts, "search by meaning")
 	}
-	return &DepthChange{Text: text, Meaning: meaning, Label: strings.Join(parts, " and ")}
+	return &DepthChange{Text: text, Meaning: meaning, Label: strings.Join(parts, " and "), LeftOut: leftOut, Lists: same}
 }
 
 // ---- omissions.ts, the index's part ----

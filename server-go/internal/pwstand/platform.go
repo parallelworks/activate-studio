@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -146,7 +147,7 @@ func (p *Platform) listing(w http.ResponseWriter, cfg *Config, a *Account, key s
 		if kind == "" {
 			kind = "existing"
 		}
-		out, _ := onMachine(cfg, &k, key, "pw auth whoami >/dev/null 2>&1 && echo signed-in; pw code daemon status")
+		out, _ := onMachine(cfg, &k, key, `sh -c "pw auth whoami >/dev/null 2>&1 && echo signed-in; pw code daemon status"`)
 		status := "disconnected"
 		if strings.Contains(out, "signed-in") {
 			status = "connected"
@@ -308,8 +309,32 @@ func (p *Platform) relay(w http.ResponseWriter, r *http.Request, cfg *Config, a 
 // token from pw auth token --print) as its bearer, and sends it on to the
 // Studio with a session token for them (x-pw-user-token, minted with the
 // bed's key) and where it came in (X-Forwarded-*), the prefix taken off.
+//
+// WaitFile, where it names a file that holds a number of seconds, is how
+// long the proxy waits for the Studio to begin its answer, read at each
+// request: past it the proxy gives up and answers 503 with nothing of the
+// Studio's, as the platform's proxy does in front of a Studio slow to
+// answer. No file, or 0, waits as long as the Studio takes.
 type SessionProxy struct {
 	Config, Upstream, Priv, Prefix string
+	WaitFile                       string
+}
+
+// wait is how long the proxy waits for the Studio's answer now, 0 for as
+// long as it takes.
+func (s *SessionProxy) wait() time.Duration {
+	if s.WaitFile == "" {
+		return 0
+	}
+	b, err := os.ReadFile(s.WaitFile)
+	if err != nil {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+	if err != nil || f <= 0 {
+		return 0
+	}
+	return time.Duration(f * float64(time.Second))
 }
 
 func (s *SessionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +379,15 @@ func (s *SessionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Set("X-Forwarded-Host", host)
 			pr.Out.Header.Set("X-Forwarded-Prefix", s.Prefix)
 		},
+	}
+	if d := s.wait(); d > 0 {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.ResponseHeaderTimeout = d
+		rp.Transport = t
+		rp.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+			cfg.log(Entry{Key: who, Args: "PROXY gave up: " + err.Error()})
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 	}
 	rp.ServeHTTP(w, r)
 }

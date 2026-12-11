@@ -33,7 +33,7 @@ export interface Waiting {
 
 export interface UpdateFlow {
   status: UpdatesStatus | null
-  /** This Studio has no updates: a hosted deployment, or a server without them. */
+  /** This Studio says nothing of updates: an older server. */
   none: boolean
   /** The status could not be read, and why. */
   readError: string
@@ -216,7 +216,7 @@ function read(first: boolean): void {
   updatesApi.status()
     .then(s => {
       if (my !== gen) return
-      if (s && s.mode !== 'hosted') apply(s)
+      if (s) apply(s)
       else set({ none: true })
     })
     .catch(e => { if (my === gen && first) set({ readError: errText(e) }) })
@@ -231,7 +231,7 @@ function start(): void {
   const onShow = () => {
     if (document.visibilityState !== 'hidden' && idle() && Date.now() - lastRead >= options.focusGapMs) read(false)
   }
-  const onCheck = () => { if (!flow.none && !flow.busy) void updateActions.check() }
+  const onCheck = () => { if (!flow.none && !flow.status?.adminsOnly && !flow.busy) void updateActions.check() }
   document.addEventListener('visibilitychange', onShow)
   window.addEventListener('focus', onShow)
   window.addEventListener(CHECK_EVENT, onCheck)

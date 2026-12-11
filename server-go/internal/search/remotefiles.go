@@ -223,24 +223,48 @@ func (e *Engine) RemoteFile(ctx context.Context, root, rel string) (*kb.Obj, err
 	if err != nil {
 		return o, err
 	}
-	if src, _ := o.Get("source"); src != "none" {
-		return o, nil
+	return e.withIndexedText(ctx, t, root, rel, o), nil
+}
+
+// WithIndexedText is a file of a library read with no text of its own (a
+// PDF, an Office file or an image) with the text the library's index at
+// root holds for it, as the file view shows a local file's extracted
+// text: for a file read through the host named for reading originals,
+// whose index is elsewhere. Any other file is returned as it is.
+func (e *Engine) WithIndexedText(ctx context.Context, root, rel string, o *kb.Obj) *kb.Obj {
+	var t *libraries.Target
+	if strings.HasPrefix(root, libraries.RemotePrefix) {
+		t, _ = e.Target(root)
 	}
-	// A PDF, an Office file or an image: the text its index there holds,
-	// as the file view shows a local file's extracted text.
+	return e.withIndexedText(ctx, t, root, rel, o)
+}
+
+// withIndexedText is WithIndexedText; t, the library on another system,
+// says why the text is missing or older than the file, and is nil for an
+// index here.
+func (e *Engine) withIndexedText(ctx context.Context, t *libraries.Target, root, rel string, o *kb.Obj) *kb.Obj {
+	if src, _ := o.Get("source"); src != "none" {
+		return o
+	}
 	sub, _ := CleanRel(rel)
 	dir, name := path.Split(sub)
 	if it := e.IndexedTextState(ctx, root, strings.TrimSuffix(dir, "/"), name); it.State == "text" {
-		o = o.Set("truncated", kb.UTF16Len(it.Text) > PreviewBytes).Set("content", kb.SliceUTF16(it.Text, PreviewBytes)).Set("format", "text").Set("source", "extracted")
+		o = o.Set("truncated", kb.UTF16Len(it.Text) > PreviewBytes).Set("content", kb.SliceUTF16(it.Text, PreviewBytes)).Set("format", "text").Set("source", "extracted").Set("textFrom", "index")
+		if t == nil {
+			return o
+		}
 		if note := staleNote(t, root, o); note != nil {
 			o = o.Set("index", note)
 		}
-		return o, nil
+		return o
+	}
+	if t == nil {
+		return o
 	}
 	if note := indexNote(t, root, o); note != nil {
 		o = o.Set("index", note)
 	}
-	return o, nil
+	return o
 }
 
 // IndexQueued says whether a build of the library at indexRoot is waiting

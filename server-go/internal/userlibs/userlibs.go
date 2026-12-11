@@ -124,7 +124,7 @@ func Of(a *app.App) *Module {
 	}
 	p := platform.Of(a)
 	pool, runners := remote.Shared(a, func() remote.Options {
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
 	})
 	m := New(p, pool, runners, a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Log)
 	// The libraries track's one registry keeps the same stores, so both
@@ -535,6 +535,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Users.OnRemoved(m.linksRemoved)
 	search.IndexQueued = m.spaceQueued
 	a.Providers.SpaceFolder = m.SpaceFolder
+	a.Providers.CloudWhere = m.CloudWhere
 	a.Providers.SpaceChanged = m.SpaceTransferred
 	a.Providers.SpaceAccount = m.SpaceAccount
 	a.Providers.WriteShares = func(root string) []string {
@@ -718,7 +719,12 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("POST "+base+"/warm", h(true, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return jsonv.NewObject("hosts", float64(m.warm(w))), nil
 	}))
+	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
+	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
+	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
+	mux.HandleFunc("POST "+base+"/{id}/old-folder", h(true, m.forgetOldFolder))
 	// ?index=1 deletes the index the Studio built first, as the person.
 	mux.HandleFunc("DELETE "+base+"/{id}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		index := ""
@@ -904,6 +910,16 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	// The folder of an index the Studio built there, which Remove can delete.
 	if f := IndexFolder(d); f != "" {
 		o.Set("indexFolder", f)
+	}
+	if d.OldFolder != "" {
+		o.Set("oldFolder", d.OldFolder)
+	}
+	if busy := d.State == "updating"; busy && built && d.Build.Move {
+		o.Set("moving", true)
+		// Where its folder goes; its index goes in indexFolder.
+		if d.Build.FolderFrom != "" {
+			o.Set("movingTo", d.Build.SourceRoot)
+		}
 	}
 	o.Set("access", libraries.UserAccess(*d, writable))
 	if d.Space != nil {
@@ -1374,7 +1390,8 @@ func (m *Module) setSSHOptions(ctx context.Context, w who, id string, text any) 
 
 // warm opens the shared ssh connection to each host the viewer's
 // libraries are on, and the session kept open with their own key to each
-// cluster they reach with pw ssh, without waiting for either. A session to
+// cluster they reach with pw ssh, without waiting for either, and puts back
+// a GUFI of the Studio's lost there (gufiBack). A session to
 // a cluster takes about a second to start, which the first click in the
 // Library would otherwise wait for.
 func (m *Module) warm(w who) int {
@@ -1404,7 +1421,12 @@ func (m *Module) warm(w who) int {
 	}
 	for site := range sites {
 		wait := m.Pool.Warm(site)
-		go wait()
+		go func() {
+			wait()
+			ctx, cancel := context.WithTimeout(m.Background(), 5*time.Minute)
+			defer cancel()
+			m.gufiBack(ctx, owner, site, "")
+		}()
 	}
 	key := m.keyOf(w, owner)
 	if key == "" {
@@ -1418,9 +1440,12 @@ func (m *Module) warm(w who) int {
 				// Also reads which account the session reaches, which
 				// the first write would otherwise wait for.
 				m.sameAccount(ctx, site, key, uid)
-				return
+			} else {
+				m.Pool.Run(ctx, site, key, []string{"true"}, 60*time.Second)
 			}
-			m.Pool.Run(ctx, site, key, []string{"true"}, 60*time.Second)
+			back, done := context.WithTimeout(m.Background(), 5*time.Minute)
+			defer done()
+			m.gufiBack(back, owner, site, key)
 		}()
 	}
 	return len(sites) + len(clusters)

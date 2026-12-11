@@ -2,6 +2,138 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.231 (2026-12-09)
+
+### ONNX Runtime sends no telemetry to Microsoft (#1150)
+
+The ONNX Runtime library the Studio embeds passages and queries with (1.31.0) carries a telemetry client that reports to Microsoft. During a chat whose tools searched by meaning, the server looked up `mobile.events.data.microsoft.com`, although it already called the library's `DisableTelemetryEvents`. The library reads `ORT_DISABLE_TELEMETRY`, so the server now sets it to 1 when it starts, before the library loads, and the programs it starts inherit it; the Python embedder sets it before it imports onnxruntime. Run with only the loopback interface, a local model and a fresh library, the Studio now looks up one outside host, `api.github.com`, for the update check, which Settings, Updates can turn off. HELP and REFERENCE (Working offline) say so, and that a new Studio starts with AI off.
+
+## v1.230 (2026-12-08)
+
+### A file read through another host shows its indexed text (#1148)
+
+A library whose files are read through another host (Settings, Indexing, Libraries, **Originals via**) opened a PDF, Office file or image from that host and showed no **Indexed text**, saying the index held none, although search and the Query page found the file's text in the library's index. The read-through branch of the file view returned the host's answer as it was, and only the library's own location asked the index for a document's text. That step is now shared (`WithIndexedText`), so a file read through the other host gets the index's text, for an index on another system and for one here. A test puts a GUFI index with a PDF's text in `ext_bm25` on a host whose login runs only `gufi_query` and reads the originals through a second host; HELP and LIBRARIES say what Indexed text shows in that case.
+
+### New pw code chats start in auto, or the widest mode the machine allows (#1146)
+
+New pw code chats used to start read-only unless the person picked another mode. With nothing picked, a new chat now starts in the mode set under Settings, External access, **pw code permissions**, or in `auto` when that is empty, held to the machine: `accept-edits` under an accept-edits ceiling or a pw code older than auto, `read-only` under a read-only ceiling. It never starts in bypass unless the person picks it, and a person's pick for a chat is kept. The composer shows auto until it knows the machine's limits and sends no mode, and the server applies the same rule; a mode above another machine's ceiling is still refused. Settings labels the empty choice "Default: auto, or the most the machine allows". The Studio's built-in chat engine has no permission modes and is unchanged.
+
+## v1.229 (2026-12-08)
+
+### An embedded session or 3D model stays put while the chat redraws (#1145)
+
+An embedded session or 3D model in a chat reply reloaded every 15 seconds and lost what the person had done in it: a Design Explorer page cleared its brushing, and a 3D model went back to its first view. The chat view made the markdown tags it hands to the chat package inside its render, with the image renderer as an inline function, and the package's renderer rebuilds its tags whenever that object changes, so each redraw of the chat remounted every reply's images, frames included. The tags are now one object made once, and a test checks that an embed's frame is the same element after the chat redraws.
+
+## v1.228 (2026-12-08)
+
+### A 3D model shows in a chat while All libraries is open (#1139)
+
+A 3D model shown inline in a chat reply failed with "Could not load model: no library named models" when the tab had All libraries open. The chat's model embed gives its path in the main library, the same way the reply's images and HTML pages do, but the model viewer passed the path through the tab's All libraries rule, which reads the first folder as a library id, so `models/assemblies/part.stp` asked for library "models". The embed now names its library, the main one when its link names none, and the Library's own viewer reads paths as before.
+
+### An update never removes the copy the server still runs from (#1138)
+
+A newly deployed Studio could report "embed: fork/exec <workdir>/.payload.retired/app/bin/studio-server: no such file or directory" for every folder of a library: the server was still running from the copy an update had moved aside, and the updater removed that copy under it. The updater now keeps the copy while this server's own program is in it and leaves it to the next start, refuses a second install while the server runs from that copy, and the minute after a start clears only the update mark that start found. The workflow's run loop keeps the update mark when the server stops to hand over to an update, so its rollback after three failed starts still has it. docs/UPDATES.md describes the three rules.
+
+### Voice: say plainly when no microphone is found (#1133)
+
+On a computer with no microphone, WebKit rejects the microphone request with an OverconstrainedError whose message is "Invalid constraint", so the voice card read "No microphone is available: Invalid constraint" (the Linux app, Preview v1.227.1). A NotFoundError or OverconstrainedError now reads "No microphone was found. Connect one, or open the Studio on a computer that has one, then start again." Any other error keeps its message. HELP's voice paragraph says the Linux app's window cannot use a microphone yet, so on Linux the Studio is opened in a browser for voice.
+
+### Deploy form test reads the stub's whole environment (#1132)
+
+A deploy form test on the Go server could read a partial environment from its stub server. The stub now writes its environment file under a temporary name and moves it into place. Test only; no change to the Studio.
+
+### Voice conversations in the Studio, through a Speakrail service it relays (#1130)
+
+Stable release of this change from Preview v1.227.1, with the microphone message from #1133. See v1.227.1 below.
+
+### deps: @parallelworks/ui 0.159.0 (#1129)
+
+Stable release of this change from Preview v1.227.1, with nothing further. See v1.227.1 below.
+
+## v1.227.1 (2026-12-07)
+
+### Voice conversations in the Studio, through a Speakrail service it relays (#1130)
+
+Voice conversations now run inside the Studio. The Voice button above the chat opens a card under the chat's controls instead of an Unmute page: whether the assistant is listening, thinking or speaking, a level meter drawn in the theme's accent (your voice at full strength, the assistant's lighter), what each of you said, and what the assistant does for its answer, such as asking the Studio, with Interrupt and End. The conversation runs on a Speakrail voice service, which can look things up in the Studio's libraries while you talk. Turn it on in Settings, Feature previews, Voice conversations, with the service's address as the Studio's server reaches it (the speakrail workflow with a page port on the same host gives `http://127.0.0.1:<port>`), and use Check to see that it answers. Where people sign in, only administrators see the Voice button, since the service looks things up with its own access, not each person's.
+
+The page's socket, `GET /api/voice/ws`, is relayed by the Go server to the service's `/ws`, only from the Studio's own pages, with none of the browser's cookies, sign-in headers or `Origin`. New settings `voicePreview` (`VOICE_PREVIEW=1`) and `voiceService` (`VOICE_SERVICE_URL`); `/api/config` reports `features.voice.enabled` only, never the address. The Unmute preview's `voiceEnabled`, `voiceUrl`, `VOICE_ENABLED`, `VOICE_URL`, the overlay and `deploy/workflow-unmute.yaml` are removed.
+
+### deps: @parallelworks/ui 0.159.0 (#1129)
+
+Takes @parallelworks/ui from 0.151.1 to 0.159.0. In the Studio's chats, a turn of hundreds of tool calls opens and scrolls without drawing all of it at once, a code block streaming into an answer redraws only the line still arriving and keeps its colors when the reply finishes, comments in code blocks are drawn in italics as the code theme sets them, a folded run's running calls hang under its line with the newest call's time and a count of failed calls once done, and find in a long chat waits for a pause in typing. The Studio's patch of the built package is carried forward to 0.159.0 with all four parts, since none is in a release yet.
+
+## v1.227 (2026-12-06)
+
+### A library on a network share keeps its text (#1125)
+
+On a Mac, an SMB share served by Samba shows every inode above 2^63-1. A library there read its documents and indexed their text, but the write in GUFI's common format parsed inodes as signed numbers, skipped every file, read back 0 of 0, and dropped the Studio's own `words`, `gchunks` and `gvec` from every `db.db`, so search said the index had no text while the viewer still showed it. The write now reads inodes as unsigned, and text that GUFI's format cannot key stays in the folder's own tables, each file named in the index log. No folder's tables are dropped unless its shards hold every file it has text for. The check for documents read whose text is not in the index also runs after each write in GUFI's format and at start, so a library an earlier version emptied shows the card's line, and Rebuild puts the text back. Indexed text in the viewer, for a library on this computer, now says it is the text read from the file to index it, and that the index log says why when search does not find it. On a tree that mixes both formats, the Query page compares inodes as text.
+
+### Leave out folders and file types in the app, and a library's own log (#1126)
+
+Settings, Indexing, Building has What is left out: the folder names and file types left out of the main library and of every library the Studio builds here, kept in `skip-dirs.txt` and the new `skip-types.txt` so a hand edit still works. Each library built here shows Left out on its card, and Change… gives it lists of its own. The Add a library forms that build here take more folders and types to leave out. Snapshot folders (`.snapshot`, `~snapshot`, `.zfs`, `.snapshots` and `#snapshot`) are left out by default, an unedited list picks up the new default, and the first sync after upgrading takes snapshot trees an older build indexed out of the index. A file of a listed type keeps its name in the index but gets no text or meaning and costs no reading time, since `gufi_dir2index` matches its skip file by exact name. Every line a library's build, sync and passes write to the index log carries its id, View log on a library's card shows its lines alone, and Copy for support… shows one plain-text block to read before copying, with the Studio's version and OS, the library's settings and skip lists, its last pass and its log lines, and no keys, tokens or passwords. The lists don't apply to an index connected as it is or built on another system, and the app says so.
+
+## v1.226 (2026-12-05)
+
+### Writes answer before the re-index, and chat attachments go into My library (#1120)
+
+A delete, rename, move, copy or file from a web address in the main library now answers once the files have changed, and the re-index of what they touched runs after as a job that the panel below the tree follows. Before, a delete on a large main library waited for the re-index, the platform's session proxy gave up with an empty 503, and a second Delete said "not found". A delete of a file that is already gone now counts as done, and a 502, 503 or 504 from a proxy says "The Studio did not answer in time. The change may have been made." and reads the folder again. On a Studio with sign-in, a person's chat attachments go into their My library under `uploads/chat`, written as them and readable by them alone, so people who are not administrators can attach files. With no My library the refusal says how to add one.
+
+### Write in ACTIVATE bucket libraries as the person (#1121)
+
+A bucket library added from ACTIVATE was read only in the Library. New folder, New file, Upload files and Upload a folder, Edit and save, Rename, Move, Copy and Delete now work there, each run with the person's own ACTIVATE sign-in (the short-term credential from `pw buckets get-token`, never stored, with `pw buckets cp` and `pw buckets rm` as the fallback), never with the Studio's own account. A save checks for someone else's change, a delete of a folder or several items says how many objects it removes first, and the library's index takes each write at once. When the store or the platform refuses a write, the action says so in one line and the library turns read only with that reason until it is listed again in Settings. The assistant's write tools and save to library work in a bucket library the same way. Azure and Oracle buckets write through the pw CLI, which cannot make an empty folder, and New folder says so.
+
+### Library viewer: Reload, and the open file and its folder follow changes (#1122)
+
+A Reload button in the viewer's header reads the file again for every kind the viewer shows, and the previews' addresses carry a fresh version so a rewrite within the same second is not served from the browser's cache. The open file also follows changes made elsewhere, by the assistant's write tools, another person, a sync or on disk. The viewer checks the new `GET /api/kb/stat` every 10 seconds while the page shows, and the Studio's own writes to a library make it look at once over the live socket. A change under an edit shows one line above the editor and keeps the text typed. The folder that holds the open file follows its listing the same way.
+
+### Edit CSV and TSV files as tables, new tables, and Markdown task boxes (#1123)
+
+Where a person may edit the file, Edit on the Table tab of a CSV or TSV opens a table editor. Cells can be typed over or edited in place, a block pasted from a spreadsheet goes over the selection, rows and columns can be inserted, deleted and renamed, and undo, redo and Edit as text work as expected. Saving shares the text editor's path, with its version check and choices. Rows that were not changed keep their original text, quoting, delimiter, BOM and line endings, and new values are quoted only where they need it. A file over 10,000 rows, 256 columns or 300,000 values opens read only in the grid. New file offers Table (CSV), which takes the column names and opens in the table editor. On a Markdown file's Rendered tab, `- [ ]` and `- [x]` boxes can be ticked and are saved over the version shown. `.xlsx` stays read only.
+
+## v1.225 (2026-12-04)
+
+### A scoped chat stays inside the libraries chosen (#1117)
+
+A chat scoped to some libraries now holds every tool to them, enforced on the server for the Studio's own loop, later turns and pw code chats through /api/mcp. "All" or no library means the chosen libraries, a library outside the scope is not searched or read and the tool result says so in one line, and list_libraries lists only the chosen ones. Before, the model could pass "all" or name another library and search every library.
+
+### New libraries join every list when built, and read documents missing from the index are named (#1118)
+
+A library added with Index a folder, Connect or the setup step shows in the left Library list, the pickers, Settings and the chat scope as soon as its first build finishes, without a restart. After the text pass, any document that was read but whose text is not in the index is named in the index log with why, and the card says so in one line. Each phase's note is logged as it ends, and a file the account cannot open reads "no permission to open it".
+
+### Indexing time for Meaning on whole files (#1115)
+
+The index depth help, the rebuild prompt and the user guide no longer quote a fixed multiplier for Meaning on whole files, and recommend Meaning on all files for libraries with many long files.
+
+## v1.224 (2026-12-04)
+
+### Name the documents a pass could not read, and keep a cloud folder's download switch (#1114)
+
+The note that some documents could not be read now opens in one click to each document by its path in the library, with why: password protected, could not be downloaded from the provider, a format the Studio cannot read, too large, timed out, no text found, or the reader's own message. The first 50 are named and the index log keeps a line for every file. The count now includes only files nothing read. On a library in a cloud storage folder the download switch is always there, so Stop downloading can be undone after every file has been downloaded, and a file kept online only is copied to a temporary folder before it is read, so a failed download is named as one.
+
+### Edits to a library's skip-dirs.txt are kept and followed (#1107)
+
+A library's skip-dirs.txt is written once, as a copy of the main folder's, and builds and syncs no longer overwrite it. The scan before a build, the sync scan, the names count, gufi_dir2index, the documents pass and the text pass all read the same file, so a folder it leaves out stays out and a folder taken off it gets its text. CUSTOMIZATION.md describes the file.
+
+## v1.223 (2026-12-04)
+
+### Make a folder that is not there when a library is added (#1111)
+
+When the folder typed in Add a library does not exist and the account can make it, the card says in one line that it is made, closed to other accounts, when you confirm, and the button reads Make the folder and index. Where the account cannot write in the folder above but has passwordless sudo, and no other account could change the folders above, the Studio makes the folder with sudo, owned by the person and closed to others, and says so before it does. Without sudo the card says in one line that the folder cannot be made and why. When the first missing part is one or two letters off a folder that exists, the card asks whether that folder was meant and offers it in one click. On a cloud cluster, a folder under home or on the cluster's own disks gets a line saying it is deleted when the cluster is destroyed, with the person's folder on attached storage offered in one click.
+
+### No warning about a folder above that others could change (#1112)
+
+Add a library no longer warns that other accounts could move a folder above the one chosen, or advises a folder under home, which on a cloud cluster is deleted with the cluster. The Library still stops writing when the folder is replaced, and where the Studio's write helper cannot run the folder is read only, said in one line. A folder whose only issue is a folder above it can be My library. Libraries saved by earlier versions drop the old sentence when they are next read. On a cloud cluster with attached storage, the refusal for home names the person's folder on that storage.
+
+## v1.222 (2026-12-04)
+
+### Say when a pw code session, folder or library is gone, and keep pw code's folders on attached storage (#1106)
+
+Destroying a cloud cluster deletes home there, with pw code's session store and the folders under home. The Studio now says in one line when a pw code session, its folder or a library's folder or index is gone, naming it and the machine, and on a cloud cluster that home there is deleted when the cluster is destroyed. A chat whose session is gone shows its own thread, and its next message starts a new session with the earlier messages. The Code page names sessions the Studio opened that the cluster no longer lists, and library cards say "Folder gone" or "Index gone" with what to do. On a cloud cluster with attached storage, pw code's chat and agent folders default to a private per-person folder there, and the pw code note and Add a library say which folder is used and why.
+
+### New libraries show at once, network shares, and cloud storage folders (#1104)
+
+A library added from the Library page shows in Settings and Feature previews without a restart. A library card shows the build's phase with its counts and how many documents could not be read. On a network share the text pass copies each document to a local file first with large sequential reads, which makes extraction several times faster over a slow link. On macOS the folders in Cloud Storage (OneDrive, Google Drive, Dropbox, Box and others) are offered as libraries, and files kept online only are indexed by name until Download and read them is chosen.
+
 ## v1.221 (2026-12-03)
 
 ### Add a library on a GUFI server whose login runs only gufi_query (#1103)

@@ -11,7 +11,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', historyIntervalSec: 86400, suggestedPrompts: ['What is here?'],
   visionModel: '', disabledTools: [], customTools: [{ name: 'greet', description: 'Says hi', command: 'echo hi' }], ragDefaultModel: '', ragTopK: 6,
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voiceEnabled: false, voiceUrl: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
   bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: 'Our lab.', workflowCollection: ['hello'],
   sections: [], aiEnabled: true,

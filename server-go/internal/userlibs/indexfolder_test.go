@@ -55,11 +55,13 @@ func TestAFolderOthersCouldChangeIsReadOnlyWithoutTheHelper(t *testing.T) {
 	// Under it, someone else could rename a folder of the person's away.
 	p := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/mine"})
 	eq(t, p.Body["ok"], true, "indexed")
-	match(t, warned(p, "path"), `/open can be written by every account, so another account could move or replace a folder under it\..*does not write in it`, "unsafe path")
+	eq(t, warned(p, "path"), "", "no warning of the folder above")
+	match(t, p.Body["readOnly"], `^The Library does not write in it here: .*/open can be written by every account, so another account could put a folder in its place\. The Studio's write helper is not built for Plan9\.$`, "read only, in one line")
+	match(t, p.Body["myLibraryWhy"], `has to be a folder the Library writes in`, "not My library")
 	// Said of a folder to be made there too, before it is made.
 	n := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/new"})
-	eq(t, []any{n.Body["ok"], n.Body["canShare"]}, []any{true, false}, "a new folder there")
-	match(t, warned(n, "path"), `/open can be written by every account`, "a new folder there")
+	eq(t, []any{n.Body["ok"], n.Body["canShare"], warned(n, "path")}, []any{true, false, ""}, "a new folder there")
+	match(t, n.Body["readOnly"], `/open can be written by every account`, "a new folder there")
 	os.Chmod(open, 0o777|os.ModeSticky)
 	p = h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/mine"})
 	if p.Body["ok"] != true || p.Body["readOnly"] != nil || p.Body["canShare"] != true {
@@ -202,7 +204,7 @@ func TestAFolderOfOnesOwnBesideMyLibrary(t *testing.T) {
 	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "gufiBin": theirs, "myLibrary": true}); r.Status != 409 {
 		t.Fatalf("My library with a GUFI others can change: %v", r.Body)
 	}
-	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "indexRoot": "~/elsewhere", "myLibrary": true}); r.Status != 409 || !strings.Contains(r.Body["error"].(string), "keeps its index in ~/.activate-studio") {
+	if r := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/fresh", "create": true, "indexRoot": "~/elsewhere", "myLibrary": true}); r.Status != 409 || !strings.Contains(r.Body["error"].(string), "keeps its index in a folder only you can open") {
 		t.Fatalf("My library with its index elsewhere: %v", r.Body)
 	}
 	again := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": "~/results", "myLibrary": false})

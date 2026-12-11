@@ -159,13 +159,47 @@ describe('what the check found', () => {
     expect(within(card()).getByText('Reached as ada.')).toBeInTheDocument()
   })
 
-  it('says when the folder is new', async () => {
-    space = { ...SPACE, create: ['/data'] }
+  it('says when the folder is new, how it is made, and that the button makes it', async () => {
+    const line = '/data does not exist yet. It is made, closed to other accounts, when you confirm.'
+    space = { ...SPACE, create: ['/data'], steps: [{ name: 'folder', ok: true, detail: line }] }
     stub()
     await show(SIGN_IN)
     await chooseFolder('/data')
     await checked()
-    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you index it')
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you confirm')
+    // The line is on the card, not only under Details.
+    expect(screen.getByTestId('folder-check-made')).toHaveTextContent(line)
+    expect(screen.getByRole('button', { name: 'Make the folder and index' })).toBeEnabled()
+  })
+
+  it('says a folder is made with sudo, and asks before it is', async () => {
+    const line = '/data/team does not exist yet, and your account cannot write in /data. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.'
+    space = { ...SPACE, sourceRoot: '/data/team', create: ['/data/team'], sudo: ['/data/team'], steps: [{ name: 'folder', ok: true, detail: line }] }
+    stub()
+    await show(SIGN_IN)
+    await chooseFolder('/data/team')
+    await checked()
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made with sudo when you confirm')
+    expect(screen.getByTestId('folder-check-made')).toHaveTextContent(line)
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder with sudo and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
+    expect(dialog).toHaveTextContent('Your account cannot write where it goes, so the Studio makes it with sudo, owned by you and closed to other accounts.')
+    expect(within(dialog).getByRole('button', { name: 'Make it with sudo and build' })).toBeInTheDocument()
+  })
+
+  it('offers the folder one or two letters off, with a refusal, as one click', async () => {
+    const refused = '/sharde/ada/studio does not exist, and your account cannot make it: it cannot write in /. Did you mean /shared/ada/studio?'
+    space = { ...SPACE, ok: false, sourceRoot: '/sharde/ada/studio', create: [], steps: [{ name: 'folder', ok: false, detail: refused }], choices: [{ field: 'source', path: '/shared/ada/studio' }] }
+    stub()
+    await show(SIGN_IN)
+    await chooseFolder('/sharde/ada/studio')
+    await checked()
+    const card = screen.getByTestId('folder-check')
+    expect(card).toHaveTextContent('/sharde/ada/studio does not exist, and your account cannot make it: it cannot write in /.')
+    expect(card).toHaveTextContent('Did you mean /shared/ada/studio?')
+    space = { ...SPACE, sourceRoot: '/shared/ada/studio' }
+    fireEvent.click(within(card).getByRole('button', { name: '/shared/ada/studio' }))
+    await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('/shared/ada/studio'))
   })
 
   it('warns in a few words, with the detail and the chmod on expand, and indexes all the same', async () => {
@@ -250,7 +284,7 @@ describe('Add a library, step two', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
     fireEvent.click(button('More options'))
     expect(screen.getByRole('checkbox', { name: 'Use as My library' })).toBeChecked()
-    for (const l of ['Index folder', 'GUFI bin directory']) expect(screen.getByLabelText(l)).toBeInTheDocument()
+    for (const l of ['Index folder', 'GUFI bin directory']) expect(screen.getByRole('textbox', { name: new RegExp(`^${l}`) })).toBeInTheDocument()
     expect(screen.queryByText(/Build with|Workflow job/)).toBeNull()
   })
 })

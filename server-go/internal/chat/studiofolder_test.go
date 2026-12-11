@@ -206,11 +206,11 @@ func TestAContinuedSessionIsToldOfTheTools(t *testing.T) {
 			toolsReach(m, nil)
 			if c.set {
 				r := httptest.NewRequest("GET", "/", nil)
-				m.bridgePrefs().set(userID(r), "m2", bridgePref{URL: testToolsURL})
+				m.bridgePrefs().set(m.toolsWho(r), "m2", bridgePref{URL: testToolsURL})
 				s := m.bridgePrefs()
-				p := s.all[userID(r)]["m2"]
+				p := s.all[m.toolsWho(r)]["m2"]
 				p.At = "2026-11-10T00:00:00Z"
-				s.all[userID(r)]["m2"] = p
+				s.all[m.toolsWho(r)]["m2"] = p
 			}
 			_, ask, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m2","session":"s1"}`)
 			if q, _ := ask["confirm"].(string); strings.Contains(q, "pw code there has this Studio's tools") != c.set {

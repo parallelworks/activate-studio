@@ -7,8 +7,9 @@ that existed before libraries has changed. Any other library is read only
 (a site's index built by root on a schedule, an index someone handed over
 on a drive, or an index the Studio builds itself of a folder on this
 computer), except those written as the person: My library, a folder
-shared with them for writing, and an index they built on one of their
-own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)).
+shared with them for writing, an index they built on one of their
+own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)),
+and their own ACTIVATE buckets ([Writing in a bucket](#writing-in-a-bucket)).
 
 ## What the libraries are called
 
@@ -491,6 +492,16 @@ is gone is removed. Files added to the folder by any means are picked up
 this way. The pass reads the time of every folder and file on a worker
 thread (`server/src/dirScan.ts`), so the server goes on answering while
 it runs. A build that a restart interrupted runs again at startup.
+The build, the sync and their passes leave out the folders named in the
+library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, and read no file
+of a type in `skip-types.txt` beside it. Each follows the main folder's
+list until someone changes it, and a changed list stays as it was made
+(CUSTOMIZATION.md, "Folders left out of the index"). Each line the build
+and its passes write in the index log carries the library's id,
+`[12 folder library=<id>]` or `[library=<id>]`, so **View log** on its
+card (`GET /api/libraries/<id>/log`) shows its lines alone, and
+**Copy for support** (`GET /api/libraries/<id>/support`) adds the
+version, the system, its settings and lists, and how its last build went.
 **Rebuild** (`POST /api/libraries/<id>/rebuild`) indexes the whole folder
 again. **Remove** forgets the library and removes
 `INDEX_BASE/libraries/<id>`; an index folder that was chosen for it stays
@@ -531,9 +542,72 @@ While it builds, the card shows the phase and its counts
 meaning, 40 of 120 files". The index package reports each phase of a
 library's passes as it starts, moves and finishes
 (`index.LibraryWorkOptions.Phase`). After a pass over the whole folder,
-`build.unread` counts the documents no reader could read (the index log
-names them), `build.onlineOnly` the files left online only (below), and
-`build.share` names the network share the folder is on.
+`build.unread` counts the files no reader could read and
+`build.unreadFiles` names the first 50, `{path, reason}`, the path below
+the library's folder; `build.onlineOnly` counts the files left online
+only (below), and `build.share` names the network share the folder is on.
+
+### Files that could not be read
+
+The extraction pass gives each file it could not read a reason in plain
+words (`extract.ReasonFor`), which its summary carries (`unreadCount`,
+and `unread`, the first 50 by path), the index log has for every file
+("extract: cannot read Finance/q3.xlsx: password protected", with the
+reader's message after), and the card lists one click from its note.
+The text pass adds the text files it could not read. A document that
+downmark could not convert and another reader then read is not counted.
+The reasons:
+
+| Reason | When |
+|---|---|
+| password protected | an Office file saved with a password (a compound file holding an `EncryptedPackage` stream), an OpenDocument file whose manifest names its encryption, a PDF whose reader asks for a password |
+| could not be downloaded from the provider | a file online only, with downloads on, that could not be read in full, or is still online only after the read (macOS) |
+| a format the Studio cannot read | not a zip where one was expected, a compound file with none of the streams of its kind, an unsupported encoding |
+| too large | over the converter's input limit |
+| timed out | a reader that ran past its time |
+| no text found | a reader that read it and found none: a scanned PDF with OCR off, an empty document |
+| no permission to open it | the file could not be opened for this account (`EACCES`, `EPERM`): its mode, or on an SMB share a file another program holds open |
+| the reader's message | anything else: its last line, up to 160 characters |
+
+A build's job (`GET /api/index/status`) carries the same, `unreadCount`
+and `unread`; the main folder's build shows them when it ends.
+
+### Documents read but not in the index
+
+A pass can read a document and still leave its text out of the index:
+the text pass writes the words of the files it lists in each folder of
+the index tree, so a folder the names pass left out of the tree, or one
+whose source cannot be listed, gets none. After writing, the text pass
+(`index.WriteWords`) walks the extract cache in scope: each document with
+an entry there, still in the folder, that got no row is counted
+(`WordsResult.Missing`) and the first 50 named with why ("its folder is
+not in the index", "its folder could not be listed", "its folder's
+listing did not name it", "its text could not be read back"). Images,
+text files, files gone since, online only files, skipped folders and,
+under a root build, files whose permissions are narrower than their
+folder's are not counted. The index log names each ("text: not in the
+index: Briefings/2025/review.pptx: its folder is not in the index"), the
+job carries `notIndexed`, and a library's card `build.notIndexed`, which
+it says in one line: "3 documents were read, but their text is not in
+the index; the index log says why." The main folder's build says it when
+it ends.
+
+A second check looks at the index as it is, after a write in GUFI's
+format (EXTDB-PREVIEW.md, Text in the shards alone) and at start for a
+library in that format: each document the extract cache holds text for,
+that its folder's `db.db` lists, with no row in that folder's `words`
+and no record in its shards, is named in the index log ("library HPC:
+text: not in the index: Staffing Plans/plan.pptx: its folder in the
+index has no words table, and its inode number is too large for GUFI's
+external databases") and counted in `build.notIndexed`, with the same
+card line. **Rebuild** puts the text back from what was read.
+
+The index log also has each phase's note when it ends, for a library's
+build as for the main folder's: "documents: 3 converted, 1 could not be
+read", "text: 6 files with text". With the names pass's own lines
+(`gufi_dir2index: Total Dirs:` and `Total Non-Dirs:`) they say what a
+build read: a share whose folders the names pass did not enter shows
+fewer folders than it has, and its documents named as not in the index.
 
 ### Network shares
 
@@ -568,6 +642,13 @@ With OCR on at 10 ms: 268.2 s in place, 9.9 s staged. The extract cache
 the two write is the same byte for byte. A whole build of that folder
 (names, text and meaning) at 10 ms took 32 s.
 
+A Samba share mounted on macOS gives inodes above 2^63-1 (smbfs shows
+the server's file ids, whose top bit Samba sets). The names pass and the
+text pass keep them as unsigned text, so search reads them; a write in
+GUFI's common format cannot key them and leaves their text in the
+index's own tables (EXTDB-PREVIEW.md, Files GUFI's format cannot key).
+`stat -f '%i %N'` on the share shows them.
+
 ### Cloud storage folders
 
 OneDrive, Google Drive, Dropbox, Box and iCloud Drive keep files on a
@@ -580,11 +661,20 @@ them (`onlineOnly`, text files included), which the card shows as "N
 files are online only: indexed by name, not downloaded". **Download and
 read them** (`PUT /api/libraries/<id>/download {download: true}`, kept as
 `build.download`) builds the library again with `--download`, which reads
-and so downloads them; `false` goes back for the next build. A file
+and so downloads them; `false` goes back for the next build. A file online
+only is copied to a temporary folder before it is read, whether or not
+the folder is on a network share: the copy is its download, and a copy
+that fails is the download's failure. The switch is on the card of every
+library whose folder is in a provider's folder, `build.cloud`
+(`dataless.CloudFolder`: below `~/Library/CloudStorage` or iCloud Drive's
+`~/Library/Mobile Documents`, a link to one included), with nothing online
+only too: off, it says "Files kept online only are indexed by name, not
+downloaded." A file
 downloaded later, by opening it, is read at the next Rebuild: its
 folder's time does not change, so a sync does not see it. Elsewhere there
 are no such files; `STUDIO_DATALESS_XATTR=<attribute>` makes files that
-carry that extended attribute count as online only, for tests on Linux.
+carry that extended attribute count as online only, for tests on Linux,
+and one whose value is `unavailable` fails its download.
 
 ## Copies of a location
 
@@ -765,6 +855,47 @@ Signing out of ACTIVATE or changing the key drops what was held at once.
 URI, the folder, the cloud, the region, the store's bucket and when it was
 listed. The index is a plain GUFI tree.
 
+#### Writing in a bucket
+
+A library of an ACTIVATE bucket takes the Library's writes, and the
+assistant's file tools, as the person whose library it is (on a Studio of
+one, the Studio's own sign-in, which is that person's). Each write is made
+in the bucket with the same credential its reads use
+(`server-go/internal/pwbucket/write.go`): on S3, PutObject, CopyObject,
+DeleteObjects in batches of 1,000 and a multipart upload above 64 MB; on
+Google Cloud Storage, the JSON interface for an object, a rewrite and a
+delete, and the XML interface for an upload in parts. Where the store
+refuses the token or cannot be reached, and for Azure, it is `pw buckets
+cp` from a private file here, or `pw buckets rm`, with `--context`. Nothing
+is written with the Studio's own account; a library of the Studio's own
+from when sign-in was off is read only.
+
+*What each action is.* A new folder is a zero-byte object named
+`<folder>/`, as ACTIVATE's file explorer makes one; through the pw CLI
+none can be made, and the action says so. A rename or move copies each
+object and then deletes the old one, in the store; a folder of over 10,000
+objects is left to Transfers. A copy is named `<name> copy` as in the main
+library. A save reads the object, compares it with the version the editor
+opened, and writes with `If-Match` on its ETag (S3) or
+`ifGenerationMatch` (Google), so a change in between is refused by the
+store; through the CLI only the comparison is made. `GET
+/api/libraries/<id>/bucket/count?path=...` is how many objects a delete of
+those paths removes, which the Library says before it asks.
+
+*The index.* Each write changes the library's index at once, as
+gufi_trace2index would have from a listing that held it: an object's row in
+its folder's `db.db` is added, changed or removed and the folder's totals
+counted again, and a folder's database is made from its parent's tables or
+removed with what is under it. Changes made while a listing runs are made
+again in the index it swaps in. Labels stay the Studio's, as before.
+
+*A refusal.* Where the store or the pw CLI refuses a write (a grant to
+read only, a bucket policy), the request answers 403 with the store's
+reason in one line, the library's `readOnlyWhy` says it, and it is read
+only for the Library until **List again**, which tries writing again. The
+refusal is kept in the library's folder (`writes.json`), never with a
+credential.
+
 ### Buckets of rclone remotes
 
 On a Studio with sign-in off, **Another bucket (rclone remote)** indexes a
@@ -933,13 +1064,20 @@ form asked.
 
 ### Folders another account could change
 
-A folder that belongs to another account, that its group, every account or
-an ACL lets others write in, or that is under a folder another account
-could move (owned by another account other than root, or writable by others
-without the sticky bit), is indexed, read and written as the person, with a
-warning that says who else can change it (`othersWrite`, `spaceFound.Loose`,
-kept on the library as `loose`). Project folders on clusters are usually
-like this.
+A folder that belongs to another account, or that its group, every account
+or an ACL lets others write in, is indexed, read and written as the person,
+with a warning that says who else can change it (`othersWrite`,
+`spaceFound.Loose`, kept on the library as `loose`). Project folders on
+clusters are usually like this. A folder under one another account could
+move (owned by another account other than root, or writable by others
+without the sticky bit, as storage attached to a cloud cluster often is) is
+indexed, read and written the same way, and nothing is said of it: the
+helper writes only in the folder that was added (`pin`, below), so one put
+in its place stops the Library's writes rather than receiving them. Where
+the helper cannot run, it is read only, with one line that says why
+(`readOnlyWhy`), and it cannot be My library. What earlier versions kept on
+a library about such a folder above it, with advice to use a folder under
+home, is dropped when the libraries are read.
 
 Another account that can write in such a folder can rename what is in it, or
 put a link in its place, at any moment. A program that looks at a path and
@@ -996,6 +1134,34 @@ folder again (`spaceFound.keep`). Saved locations in Transfers that are no
 library are written as before, and so is the main library, which is on the
 Studio's own computer.
 
+### Folders made for a library
+
+A folder to index, or an index folder, that does not exist yet is made
+only once the person confirms, and the check says how in one line. Made
+by their account, it is closed to other accounts. Where their account
+cannot write in the nearest folder above it, the check runs `sudo -n true`
+there as them. Where that works and no other account could change that
+folder or one above it, the folder is made with sudo when they confirm:
+under sudo the Studio runs only `mkdir -p` of the missing parts and
+`chown` to the person and `chmod 700` of the folder, and the checks after
+run as them. The check answers `create`, the folders it makes, and `sudo`,
+those of them made with sudo. Without sudo there, the check refuses, and
+says the account cannot write in that folder.
+
+Where the first missing part of the path is one or two letters off a
+folder at that level (a letter missing, added, changed, or two side by
+side swapped; one letter for names of four or fewer), the check says
+"Did you mean ...?" and answers it in `choices`, `{field: source | index,
+path}`, which the form offers as one click. A name with a number or a
+word added after a separator, such as `data2` beside `data`, is taken as
+a new folder.
+
+On a cloud cluster, the form says in the same line when the folder is
+under home or on the cluster's own disks, which can be lost when its
+nodes are replaced, as for maintenance, and when the cluster is
+destroyed, and offers a folder of the person's own on storage
+attached to the cluster.
+
 ### The check before a build
 
 The same build can be asked for without the form, as a library list does.
@@ -1006,11 +1172,17 @@ for where the connection test looks for `gufi_query`, and if not, a plain
 message saying so and where to get it; the source folder is readable, or
 does not exist yet and can be made; the index folder is new, empty, or
 holds an index the Studio built of this folder, outside the source
-folder; and whether text extraction can run there, which needs Python
+folder or in a folder named `.activate-studio` in it; and whether text extraction can run there, which needs Python
 3.10 or later with SQLite's full-text module and only adds a note when it
 cannot. Without an index folder the index goes in
-`~/.activate-studio/indexes/<name>-<hash>` there, as the index workflow
-does, and that folder needs no confirmation. Paths are absolute or start
+`/shared/<account>/.activate-studio/indexes/<name>-<hash>` where that
+computer has a `/shared` and the person has a folder of their own in it or
+can make one and keep it to themselves, and else in
+`~/.activate-studio/indexes/<name>-<hash>`. That folder needs no
+confirmation, is mode 700, and the form shows it as **Index folder**, where
+it can be changed. Where it is inside the folder indexed, GUFI is told to
+pass over every folder named `.activate-studio` (its `--skip-file`), so an
+index never lists itself. Paths are absolute or start
 with `~`, which is resolved there. **Build the index**
 (`POST /api/user-libraries/ssh/build` or `.../pw/build`, with
 `{label?, destination | cluster, sourceRoot, indexRoot?, gufiBin?, depth?, create?}`)
@@ -1555,7 +1727,12 @@ entry for a user's library over ssh or pw ssh. A library named in
 "root": "/path"}` in its entry; Settings shows it and does not change it.
 
 The viewer uses the same places in the same order for a file's text
-(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). The
+(`GET /api/kb/file`) and for **Download** (`GET /api/kb/download`). A PDF,
+an Office document or an image read through the other host has no text of
+its own there, so its **Indexed text** is the text the library's index holds
+for it, read from the index as for a file opened at the library's own
+location (the folder's words table, or its external databases in GUFI's
+common schema). The
 original-file previews that read the file from this computer (images in the
 page, PDF pages, Office rendering) are not offered for a file that exists
 only on the other host.

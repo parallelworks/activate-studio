@@ -5,7 +5,7 @@ import { ChatMessageList, ChatProvider, type ChatAdapter, type ChatMessage } fro
 // A chat on a touch screen (iPad Safari): a finger on the thread at the latest
 // turn must not bring up "Jump to latest", and the thread follows the latest
 // turn when it changes height itself (turning the iPad, Split View). The list
-// is the package's, patched in patches/@parallelworks__ui@0.151.1.patch.
+// is the package's, patched in patches/@parallelworks__ui@0.159.0.patch.
 
 type Observed = { cb: ResizeObserverCallback; targets: Element[] }
 let observers: Observed[]

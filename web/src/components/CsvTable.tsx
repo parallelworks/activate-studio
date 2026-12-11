@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { type GridCell, type GridSheetData, SheetGrid } from './SheetGrid'
+import { TABLE_MAX } from '../csvDoc'
 
 
 export const DELIMITED_SUFFIXES = ['.csv', '.tsv']
@@ -67,49 +68,63 @@ function asNumber(v: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+/** Rows of values as the grid draws them: the first row is the header,
+ *  frozen and bold; numbers sit to the right; columns are as wide as their
+ *  values ask, within limits. */
+export function sheetOf(rows: string[][], suffix: string, minCols = 0): GridSheetData {
+  const cols = rows.reduce((n, r) => Math.max(n, r.length), minCols)
+  const widths = Array.from({ length: cols }, (_, c) => {
+    let longest = 0
+    for (let r = 0; r < Math.min(rows.length, 300); r++) longest = Math.max(longest, Math.min(60, (rows[r][c] ?? '').length))
+    return Math.max(56, Math.min(400, longest * 7 + 18))
+  })
+  return {
+    name: suffix.slice(1).toUpperCase(),
+    rows: rows.length,
+    cols,
+    totalRows: rows.length,
+    totalCols: cols,
+    colWidths: widths,
+    frozenRows: rows.length > 1 ? 1 : 0,
+    styles: [{ b: true }],
+    cells: rows.map((row, r) => ({
+      r,
+      c: row.flatMap((v, c): GridCell[] => v === '' ? [] : [r === 0 ? [c, v, 0] : asNumber(v) !== null ? [c, v, -1, '', '', 'n'] : [c, v]]),
+    })),
+  }
+}
+
+export const delimiterName = (delim: string) => delim === '\t' ? 'tab' : delim === ',' ? 'comma' : delim === ';' ? 'semicolon' : 'pipe'
+
 /**
  * A CSV or TSV file in the spreadsheet grid (SheetGrid.tsx), as a workbook
- * sheet is: its first row is the header, frozen and bold; numbers sit to
- * the right; columns are as wide as their values ask, within limits. Rows
- * filter, and sort by the selected column under the header.
+ * sheet is (sheetOf). Rows filter, and sort by the selected column under
+ * the header. `editable`: the person may edit the file, so one too large
+ * to edit as a table says it is edited as text.
  */
-export function CsvTable({ text, suffix, truncated }: { text: string; suffix: string; truncated?: boolean }) {
-  const { data, partial, delim, body } = useMemo(() => {
+export function CsvTable({ text, suffix, truncated, editable }: { text: string; suffix: string; truncated?: boolean; editable?: boolean }) {
+  const { data, partial, delim, body, large } = useMemo(() => {
     const delim = detectDelimiter(text, suffix)
     const { rows, partial } = parseDelimited(text, delim, truncated)
-    const cols = rows.reduce((n, r) => Math.max(n, r.length), 0)
-    const widths = Array.from({ length: cols }, (_, c) => {
-      let longest = 0
-      for (let r = 0; r < Math.min(rows.length, 300); r++) longest = Math.max(longest, Math.min(60, (rows[r][c] ?? '').length))
-      return Math.max(56, Math.min(400, longest * 7 + 18))
-    })
-    const data: GridSheetData = {
-      name: suffix.slice(1).toUpperCase(),
-      rows: rows.length,
-      cols,
-      totalRows: rows.length,
-      totalCols: cols,
-      colWidths: widths,
-      frozenRows: rows.length > 1 ? 1 : 0,
-      styles: [{ b: true }],
-      cells: rows.map((row, r) => ({
-        r,
-        c: row.flatMap((v, c): GridCell[] => v === '' ? [] : [r === 0 ? [c, v, 0] : asNumber(v) !== null ? [c, v, -1, '', '', 'n'] : [c, v]]),
-      })),
-    }
-    return { data, partial, delim, body: Math.max(0, rows.length - 1) }
+    const data = sheetOf(rows, suffix)
+    let values = 0
+    for (const r of rows) values += r.length
+    const large = rows.length > TABLE_MAX.rows ? `more than ${TABLE_MAX.rows.toLocaleString()} rows`
+      : data.cols > TABLE_MAX.cols ? `more than ${TABLE_MAX.cols} columns`
+      : values > TABLE_MAX.values ? `more than ${TABLE_MAX.values.toLocaleString()} values` : ''
+    return { data, partial, delim, body: Math.max(0, rows.length - 1), large }
   }, [text, suffix, truncated])
 
   if (!data.cols) return <p className="muted pad">This file has no rows.</p>
-  const delimName = delim === '\t' ? 'tab' : delim === ',' ? 'comma' : delim === ';' ? 'semicolon' : 'pipe'
   return (
     <SheetGrid
       data={data}
       label="Table"
       sortable
       note={<>
-        {`${body.toLocaleString()} rows, ${data.cols} columns, ${delimName} separated. `}
-        {(truncated || partial) && 'The first part of the file is shown; use Download for all of it.'}
+        {`${body.toLocaleString()} rows, ${data.cols} columns, ${delimiterName(delim)} separated. `}
+        {(truncated || partial) && 'The first part of the file is shown; use Download for all of it. '}
+        {editable && large && `It has ${large}, too many to edit as a table; Edit opens it as text.`}
       </>}
     />
   )

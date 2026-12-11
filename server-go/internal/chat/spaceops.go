@@ -60,7 +60,7 @@ func (m *Module) destIn(r *http.Request, p place, raw string) (string, error) {
 }
 
 func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []string, name, rawDest string, hasDest bool) (*Outcome, error) {
-	fs := kb.SpaceFiles
+	fs := kb.FilesOf(p.lib)
 	for _, rel := range paths {
 		if err := p.check(rel); err != nil {
 			return nil, err
@@ -146,6 +146,34 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 	var lines []string
 	var files []conversations.File
 	var made []string
+	// A store that copies in place (a bucket) copies folders too.
+	if c, ok := kb.FilesOf(p.lib).(kb.Copier); ok {
+		var in []string
+		for _, rel := range paths {
+			if err := p.check(rel); err != nil {
+				lines = append(lines, "Skipped "+rel+": not a path in "+p.label())
+				continue
+			}
+			in = append(in, rel)
+		}
+		copied, skipped, err := c.Copy(r, p.lib, in, dest)
+		for _, cp := range copied {
+			made = append(made, cp.To)
+			files = append(files, p.file(cp.To))
+			m.note(tctx, p.id(), cp.To)
+			lines = append(lines, "Copied "+p.shown(cp.From)+" to "+p.link(cp.To))
+		}
+		for _, s := range skipped {
+			lines = append(lines, "Skipped "+p.shown(s.Path)+": "+s.Reason)
+		}
+		if err != nil {
+			lines = append(lines, err.Error())
+		}
+		if len(made) == 0 {
+			lines = append(lines, "Nothing was copied.")
+		}
+		return &Outcome{Result: strings.Join(lines, "\n"), Summary: "copied " + countOf(len(made), "item", "items") + " in " + p.label(), Failed: len(made) == 0, Files: files}, nil
+	}
 	for _, rel := range paths {
 		if err := p.check(rel); err != nil {
 			lines = append(lines, "Skipped "+rel+": not a path in "+p.label())
@@ -174,7 +202,7 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 		lines = append(lines, "Copied "+p.shown(rel)+" to "+p.link(to))
 	}
 	if len(made) > 0 {
-		kb.SpaceFiles.Changed(r, p.lib, made)
+		kb.FilesOf(p.lib).Changed(r, p.lib, made)
 	} else {
 		lines = append(lines, "Nothing was copied.")
 	}

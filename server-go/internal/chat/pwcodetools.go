@@ -184,13 +184,17 @@ type mcpCheck struct {
 	Detail  string
 }
 
+// mcpServersOf is a session's MCP servers.
+func mcpServersOf(v any) []any {
+	if list, ok := v.([]any); ok {
+		return list
+	}
+	return jsonv.Arr(jsonv.Path(v, "servers"))
+}
+
 // studioServer is the studio server among a session's MCP servers, or nil.
 func studioServer(v any) *jsonv.Object {
-	list, ok := v.([]any)
-	if !ok {
-		list = jsonv.Arr(jsonv.Path(v, "servers"))
-	}
-	for _, x := range list {
+	for _, x := range mcpServersOf(v) {
 		if o := jsonv.Obj(x); o != nil && jsonv.String(jsonv.Path(o, "name")) == studioMCPName {
 			return o
 		}

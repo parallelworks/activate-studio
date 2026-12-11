@@ -34,6 +34,8 @@ import type { Translate } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
 import { STUDIO_MACHINE } from './newChatStart'
+import { canRestart, RestartPWCode } from './platform'
+import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
 import { notListed } from './chatCommands'
 import { AccountChip, AccountPanelModal } from './session/AccountPanel'
@@ -63,6 +65,8 @@ import { announceModel } from './liveModel'
 import { announceName } from './chatNames'
 import { PlanAnswer, openPlan } from './session/PlanAnswer'
 import { focusComposer, focusWaiting } from './session/focusAnswer'
+import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
+import { VoiceButton } from '../components/VoiceMode'
 
 export { describeError }
 
@@ -339,6 +343,21 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // missed before the person's message: the chat draws those turns from
   // its record, where they came, and the message as the person typed it.
   const shownMessages = useMemo(() => withoutCarried(stored ?? withEarlier(messages, record, owed)), [stored, messages, record, owed])
+  // Voice mode's way into this chat (voice/answer.ts): the person's words
+  // go out as this composer sends a message, and the reply is read from
+  // the session's transcript.
+  const voiceAnswerer = useRef<Answerer | null>(null)
+  useEffect(() => {
+    voiceAnswerer.current = {
+      conversationId: conversationId ?? null,
+      busy: running,
+      messages: shownMessages ?? [],
+      send: text => { void page.send(text) },
+      stop: () => { void page.turn.stop() },
+    }
+    setAnswerer('pwcode', voiceAnswerer.current)
+  })
+  useEffect(() => () => releaseAnswerer('pwcode', voiceAnswerer.current), [])
 
   // The library files its replies name open in the Library: its paths are
   // from its folder, on its machine.
@@ -348,6 +367,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     cwd: detail.workspace,
   } : null), [detail?.workspace, machine, !!sessions.data, listedMachine?.name, listedMachine?.hostname]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // pw code there is not on this Studio's platform, and nothing went to it.
+  const refused = useRefused(ofMachine(machine))
+  const restart = refused && canRestart(refused)
+    ? <RestartPWCode platform={refused} conversationId={conversationId ?? null} machine={machine} onRestarted={screen.retry} />
+    : null
   const noticeText = notice?.text ?? note
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
@@ -457,6 +481,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 <div className="pwcode-session-failed">
                   <p role="alert">{describeError(read.error) || 'The session could not be read.'}</p>
                   <button type="button" className="code-approval-more" onClick={screen.retry}>Try again</button>
+                  {restart}
                 </div>
               ) : undefined}
               banners={banner}
@@ -501,6 +526,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
                   )}
                   {noticeCard}
+                  {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,
@@ -536,6 +562,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     onAccounts={openAccounts}
                   />
                   <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />
+                  <VoiceButton />
                 </>,
                 hint: state.hint || undefined,
               }}

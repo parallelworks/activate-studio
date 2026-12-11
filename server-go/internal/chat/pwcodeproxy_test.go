@@ -818,12 +818,13 @@ func TestATranscriptFromAnOlderPWCodeIsBuiltFromItsDetail(t *testing.T) {
 	if strings.Join(asked, " | ") != "GET /v1/sessions/s1/transcript?tail=2&previews=refs | GET /v1/sessions/s1?previews=refs" {
 		t.Errorf("asked: %v", asked)
 	}
-	// A session the daemon does not have stays not found.
+	// A session the daemon does not have is said to be gone (pwcodegone.go).
 	f.mu.Lock()
 	f.routes["GET /v1/sessions/s1"] = notFound
 	f.mu.Unlock()
-	if code, _, h := send(t, http.MethodGet, base+"/api/code/machines/studio/sessions/s1/transcript", ""); code != 404 || h.Get("Content-Type") != "application/problem+json" {
-		t.Errorf("gone: %d", code)
+	if code, out, h := send(t, http.MethodGet, base+"/api/code/machines/studio/sessions/s1/transcript", ""); code != 409 || h.Get("Content-Type") != "application/problem+json" ||
+		!strings.HasPrefix(fmt.Sprint(out["detail"]), "This chat's pw code session is no longer on this computer.") {
+		t.Errorf("gone: %d %v", code, out)
 	}
 }
 

@@ -67,6 +67,12 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "written in GUFI's format: %d files in %d shards, %d with vectors\n", rep.Files, rep.Shards, rep.Vectors)
+	for _, k := range rep.Kept {
+		fmt.Fprintf(stdout, "text kept in the index's own tables: %s: %s\n", k.Path, k.Why)
+	}
+	if rep.Left > len(rep.Kept) {
+		fmt.Fprintf(stdout, "text kept in the index's own tables: and %d more files\n", rep.Left-len(rep.Kept))
+	}
 	if rep.Error != "" {
 		fmt.Fprintln(stderr, rep.Error)
 	}

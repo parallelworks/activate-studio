@@ -92,6 +92,33 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
     expect(screen.getByRole('button', { name: 'Set them up once' })).toBeInTheDocument()
   })
 
+  it('over the Studio\'s own connection, sets it up with nothing to paste, and says how it stands', async () => {
+    const relayed = { ...offer, relay: true }
+    let setup: BridgeReach['setup'] = relayed
+    serve(() => ({ available: true, relay: true, tools: 44, seen: null, setup }), () => { setup = { ...relayed, state: 'set' }; return [200, { done: true, worked: true, changed: true, tools: 44, live: 'next', relay: true }] })
+    render(<StudioToolsSetup conversationId="c1" />)
+    expect(await screen.findByTestId('tools-reach')).toHaveTextContent('The tools reach build-box over a connection the Studio opens to it, while the Studio is open.')
+    expect(screen.queryByRole('button', { name: 'Do it myself' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up for me' }))
+    const done = await screen.findByTestId('studio-tools-done')
+    expect(done).toHaveTextContent("now has this Studio's tools (44 of them), as you, over a connection the Studio opens to it")
+    expect(done).not.toHaveTextContent('no key was made')
+    cleanup()
+    // Open again, with the connection up and then down.
+    render(<StudioToolsSetup conversationId="c1" />)
+    expect(await screen.findByText(/They come over a connection the Studio opens to it/)).toBeInTheDocument()
+    cleanup()
+    setup = { ...relayed, state: 'set', relayDown: 'ssh: connect to host build-box: no route' }
+    render(<StudioToolsSetup conversationId="c1" />)
+    expect(await screen.findByText(/connection to build-box is down now: ssh: connect to host build-box: no route\. It opens again by itself/)).toBeInTheDocument()
+    cleanup()
+    // One it has no way to: why, and no steps that would not work.
+    setup = { state: 'unavailable', machine: 'lap', machineId: 'm9', relay: true, why: 'lap is a computer that connected itself to ACTIVATE. Start it on one of those.' }
+    render(<StudioToolsSetup conversationId="c1" />)
+    expect(await screen.findByText(/lap is a computer that connected itself/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set them up once' })).toBeNull()
+  })
+
   it('shows the command for this Studio, copies it, and checks that it worked', async () => {
     let reach: BridgeReach = { available: true, command, keyHole: '<your ACTIVATE API key>', keyPage: 'https://platform.example/settings/keys', tools: 44, ownKey: true, platformTools: true, seen: null }
     serve(() => reach)
