@@ -72,18 +72,58 @@ stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 # shell does not answer. The same shell's KRB5CCNAME, when it sets one,
 # comes along, so ssh to a host that takes Kerberos tickets finds the cache
 # the person's terminal uses.
-login_env() {
-  local sh out n=0 pid
-  sh="${SHELL:-}"
-  [ -x "$sh" ] || sh="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
-  [ -x "$sh" ] || return 0
+#
+login_probe() {
+  local sh="$1" owner="${2:-}" out n=0 pid stat parent
   out="$(mktemp "${TMPDIR:-/tmp}/studio-path.XXXXXX")" || return 0
   "$sh" -ilc 'printf "\n__STUDIO_PATH__=%s\n__STUDIO_KRB5CCNAME__=%s\n" "$PATH" "${KRB5CCNAME:-}"' </dev/null >"$out" 2>/dev/null &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-  kill "$pid" 2>/dev/null
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+    if [ -n "$owner" ]; then
+      # PPID in Bash is static; procfs shows reparenting when the server group dies.
+      # A read that fails says nothing about the parent, so the probe then keeps to its timeout.
+      if IFS= read -r stat 2>/dev/null </proc/self/stat; then
+        read -r _ parent _ <<<"${stat##*) }"
+        [ "$parent" = "$owner" ] || break
+      fi
+    fi
+    sleep 0.1
+    n=$((n + 1))
+  done
   grep -E '^__STUDIO_(PATH|KRB5CCNAME)__=' "$out" | tail -n 2
   rm -f "$out"
+  if [ -n "$owner" ]; then
+    # The watchdog is the group leader; kill same-group helpers even if the shell exited.
+    kill -KILL 0
+  elif [ "$n" -eq 50 ]; then
+    # With a terminal there is no group of its own; the shell shares our group.
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+}
+
+login_env() {
+  local sh="${SHELL:-}" owner="$BASHPID" pid
+  [ -x "$sh" ] || sh="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
+  [ -x "$sh" ] || return 0
+  if command -v setsid >/dev/null 2>&1; then
+    # A background login shell can stop the server's whole group with SIGTTIN (#1099).
+    # Detach the watchdog with the shell; owner was captured before the async fork.
+    setsid /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
+    wait "$!" 2>/dev/null || true
+  elif ! (exec 9</dev/tty) 2>/dev/null; then
+    # The same watchdog without setsid: job control makes it the leader of a
+    # group of its own, so a kill of the run loop's group leaves it running to
+    # end the login shell's group (docs/LINUX-APP.md, Use).
+    set -m
+    /bin/bash -c "$(declare -f login_probe); login_probe \"\$@\"" probe "$sh" "$owner" &
+    pid=$!
+    set +m
+    wait "$pid" 2>/dev/null || true
+  else
+    # A terminal could stop a group of its own (SIGTTIN); the probe stays in the
+    # run loop's group, whose leftover is named in docs/LINUX-APP.md, Use.
+    login_probe "$sh" 2>/dev/null
+  fi
 }
 LOGIN_ENV="$(login_env)"
 LOGIN_PATH="$(printf '%s\n' "$LOGIN_ENV" | sed -n 's/^__STUDIO_PATH__=//p' | tail -n 1)"
