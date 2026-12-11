@@ -9,9 +9,10 @@
 #   --check   only check the manifests and the flag; change nothing
 #
 # Needs gh, signed in with rights to edit releases. The manifests are signed
-# by deploy/mac/sign_release.sh and deploy/linux/sign_release.sh with
-# STUDIO_RELEASE_CHANNEL=preview; this script cannot add the field, since the
-# signature covers the manifest's bytes.
+# by deploy/mac/sign_release.sh, deploy/linux/sign_release.sh and
+# deploy/windows/sign_release.sh with STUDIO_RELEASE_CHANNEL=preview; this
+# script cannot add the field, since the signature covers the manifest's
+# bytes.
 set -euo pipefail
 
 REPO="${STUDIO_RELEASE_REPO:-parallelworks/activate-studio}"

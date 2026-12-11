@@ -15,7 +15,7 @@ How a change gets into `main`, and how `main` reaches installed apps and deploym
 3. Title it as a [Conventional Commit](https://www.conventionalcommits.org/) (`fix: …`, `feat(scope): …`, `docs: …`). The title becomes the squashed commit's subject, and GitHub ends that subject with ` (#N)`; the release scripts find pull requests by that suffix, so never edit it off.
 4. Write the description as the change note a reader will see: what was wrong or missing, what changed, how you verified it. The change log entry is made from it.
 5. Documentation goes in the same pull request as the change people will see: `docs/HELP.md`, the topic document it touches (`docs/REFERENCE.md`, `docs/LIBRARIES.md`, …), and `README.md` when it adds or removes a part of the app or changes how to get started ([`CONTRIBUTING.md`](../CONTRIBUTING.md), "The user guide"). `docs/HELP.md`'s paragraphs are single long lines: edit only the paragraph about your change, and never re-wrap, reorder or retitle the ones around it. Leave `CHANGELOG.md` to the release.
-6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml), `build-test` (container.yaml; skipped, which counts as passing, when only `web/` or `docs/` changed) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go`, `go-crossvet` and `mac-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
+6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml), `build-test` (container.yaml; skipped, which counts as passing, when only `web/` or `docs/` changed) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go`, `go-crossvet`, `mac-app` and `windows-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac`, `deploy/windows` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
 
    ```
    gh pr checks N --watch --required
@@ -37,7 +37,7 @@ Commit messages carry no automated-assistant attribution (the organization's rul
 | Version | `vX.Y.N`, after the newest Stable `vX.Y` | `vX.Y` |
 | GitHub release | prerelease, never "latest" | "latest" |
 | Manifests | signed with `"channel": "preview"` | no channel field |
-| Fixed `macos` and `linux` releases (new installs, deployments that follow Stable) | left alone | updated to it |
+| Fixed `macos`, `linux` and `windows` releases (new installs, deployments that follow Stable) | left alone | updated to it |
 | Container image on ghcr.io | `:vX.Y.N` | `:vX.Y` and `:latest` |
 | Made by | `deploy/release_preview.sh` | a change log pull request, then `deploy/release_stable.sh` |
 
@@ -55,7 +55,7 @@ DRY_RUN=1 deploy/release_preview.sh    # the checks, and what it would do
 WAIT=1 deploy/release_preview.sh       # origin/main's tip as the next vX.Y.N, then wait for its builds
 ```
 
-It refuses a commit whose required checks have not passed, tags it, publishes the prerelease with standard notes (`PREVIEW_NOTES` adds text above them), and builds the macOS and Linux apps for the Preview channel. No change log pull request. The script's header lists its options; [`UPDATES.md`](UPDATES.md), "Publishing a Preview release", says what each step guarantees. Tell the team the version and the pull requests in it.
+It refuses a commit whose required checks have not passed, tags it, publishes the prerelease with standard notes (`PREVIEW_NOTES` adds text above them), and builds the macOS, Linux and Windows apps for the Preview channel. No change log pull request. The script's header lists its options; [`UPDATES.md`](UPDATES.md), "Publishing a Preview release", says what each step guarantees. Tell the team the version and the pull requests in it.
 
 ## A Stable release
 
@@ -121,7 +121,7 @@ One person releases at a time. Tell the others before you start: nothing else me
    deploy/release_stable.sh vX.Y notes.md
    ```
 
-   It releases `origin/main`'s tip (or the COMMIT given as a third argument), after checking that `CHANGELOG.md` there starts with the `vX.Y` section and that it names every pull request since the last Stable release, the commit's required checks, and the signing secrets. It lists the pull requests it releases. Then it tags (annotated), runs `gh release create vX.Y --verify-tag --latest --title vX.Y --notes-file notes.md`, waits a minute (a build dispatched sooner fails with "release not found"), dispatches `mac-app` and `linux-app` on the tag with `channel=stable`, watches `mac-app`, `linux-app`, `extractor` (started by the release) and `container-go` (started by `linux-app`) to success, and runs the checks below. That takes 30 to 45 minutes.
+   It releases `origin/main`'s tip (or the COMMIT given as a third argument), after checking that `CHANGELOG.md` there starts with the `vX.Y` section and that it names every pull request since the last Stable release, the commit's required checks, and the signing secrets. It lists the pull requests it releases. Then it tags (annotated), runs `gh release create vX.Y --verify-tag --latest --title vX.Y --notes-file notes.md`, waits a minute (a build dispatched sooner fails with "release not found"), dispatches `mac-app`, `linux-app` and `windows-app` on the tag with `channel=stable`, watches `mac-app`, `linux-app`, `windows-app`, `extractor` (started by the release) and `container-go` (started by `linux-app`) to success, and runs the checks below. That takes 45 minutes to an hour; the Windows build and its two install tests take about half an hour of it.
 
 6. **Announce it only when this passes:**
 
@@ -129,7 +129,7 @@ One person releases at a time. Tell the others before you start: nothing else me
    deploy/release_stable.sh vX.Y --check
    ```
 
-   It checks that the release is "latest" and not a prerelease; carries the macOS and Linux apps with their signed manifests (neither signed for Preview) and `index-extract-linux-x86_64` and `-aarch64`; that the `macos` and `linux` releases' manifests name `vX.Y`; and that the newest run of each of the four workflows for the tag passed.
+   It checks that the release is "latest" and not a prerelease; carries the macOS, Linux and Windows apps with their signed manifests (none signed for Preview), the two Windows setup exes, and `index-extract-linux-x86_64` and `-aarch64`; that the `macos`, `linux` and `windows` releases' manifests name `vX.Y`; and that the newest run of each of the five workflows for the tag passed.
 
 The same steps by hand, to redo one:
 
@@ -139,7 +139,8 @@ gh release create vX.Y --verify-tag --latest --title vX.Y --notes-file notes.md
 sleep 60
 gh workflow run mac-app.yml --ref vX.Y -f release=vX.Y -f channel=stable
 gh workflow run linux-app.yml --ref vX.Y -f release=vX.Y -f channel=stable
-gh run list --branch vX.Y            # mac-app, linux-app, extractor, container-go
+gh workflow run windows-app.yml --ref vX.Y -f release=vX.Y -f channel=stable
+gh run list --branch vX.Y            # mac-app, linux-app, windows-app, extractor, container-go
 gh workflow run extractor.yml -f release=vX.Y       # only if the release did not start it
 gh workflow run container-go.yml --ref vX.Y -f release=vX.Y   # only if linux-app's release job did not
 ```
@@ -156,7 +157,7 @@ Read the failed step's log first (`gh run view RUN_ID --log-failed`). Then:
 | `make_dmg.sh`: `hdiutil` "Resource busy" or "Resource temporarily unavailable" on convert or detach (issue #851) | `gh run rerun RUN_ID --failed` |
 | `linux-app`, Rocky Linux 8: "nothing provides libgcc…" (its mirrors out of step) | wait a few minutes, then `gh run rerun RUN_ID --failed` |
 | `mac-app` `sign` job, notarization: "HTTP 403 A required agreement is missing" | the Apple Developer account holder accepts the new agreement in the developer account; then `gh run rerun RUN_ID --failed` |
-| `mac-app` or `linux-app` fails at once with "release not found" | it was dispatched too soon: dispatch it again |
+| `mac-app`, `linux-app` or `windows-app` fails at once with "release not found" | it was dispatched too soon: dispatch it again |
 | A required check fails on the change log pull request | fix it or rerun it; the change log pull request never merges ahead of its checks |
 
 Rerunning `linux-app` starts `container-go` again when its release job passes. After the reruns pass, run `deploy/release_stable.sh vX.Y --check` again.

@@ -19,6 +19,7 @@
 package updates
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -56,6 +57,8 @@ const (
 	repo          = "parallelworks/activate-studio"
 	appName       = "ACTIVATE Studio.app"
 	linuxTop      = "activate-studio"
+	windowsTop    = "ACTIVATE Studio"
+	windowsExe    = "ACTIVATE Studio.exe"
 	installKind   = "install-kind"
 	defaultPkg    = "activate-studio"
 	bundleID      = "com.parallelworks.activate-studio"
@@ -364,6 +367,22 @@ func (u *Updater) linuxKit() kit {
 	return kit{flavor: "linux", asset: a, manifest: m, signature: m + ".sig", top: linuxTop, label: "Linux app"}
 }
 
+// WindowsAsset is the Windows archive's name for this computer: the app is
+// built for x64 and for ARM64.
+func (u *Updater) WindowsAsset() string {
+	arch := "x64"
+	if u.o.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	return "activate-studio-windows-" + arch + ".zip"
+}
+
+func (u *Updater) windowsKit() kit {
+	a := u.WindowsAsset()
+	m := strings.TrimSuffix(a, ".zip") + ".manifest.json"
+	return kit{flavor: "windows", asset: a, manifest: m, signature: m + ".sig", top: windowsTop, label: "Windows app"}
+}
+
 type payloadInfo struct {
 	root        string
 	marker      string // user, deb, rpm or ""
@@ -378,10 +397,20 @@ type payloadInfo struct {
 func (u *Updater) payloadRoot() string {
 	root := u.env("STUDIO_PAYLOAD_ROOT")
 	if root == "" {
-		if u.o.GOOS != "linux" || filepath.Base(u.o.ProjectRoot) != "app" {
+		if filepath.Base(u.o.ProjectRoot) != "app" {
 			return ""
 		}
-		root = filepath.Dir(u.o.ProjectRoot)
+		parent := filepath.Dir(u.o.ProjectRoot)
+		// The Linux payload starts through a run loop; the Windows one is a
+		// folder with the window's program in it, which the shell names.
+		if u.o.GOOS == "windows" {
+			if !isFile(filepath.Join(parent, windowsExe)) {
+				return ""
+			}
+		} else if u.o.GOOS != "linux" {
+			return ""
+		}
+		root = parent
 	}
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -390,8 +419,10 @@ func (u *Updater) payloadRoot() string {
 	root = real
 	// A payload that replaced this one with no run loop (requiresRelaunch)
 	// starts through bin/activate-studio; until the app reopens, this server
-	// runs from the copy moved aside and still counts as the app.
-	started := isFile(filepath.Join(root, "studio-run.sh")) || isFile(filepath.Join(root, "bin", "activate-studio"))
+	// runs from the copy moved aside and still counts as the app. A Windows
+	// tree has the window's own program instead.
+	started := isFile(filepath.Join(root, "studio-run.sh")) || isFile(filepath.Join(root, "bin", "activate-studio")) ||
+		isFile(filepath.Join(root, windowsExe))
 	if started && isFile(filepath.Join(root, "app", "build-info.json")) {
 		return root
 	}
@@ -508,7 +539,11 @@ func (u *Updater) kit() *kit {
 		k := macosKit
 		return &k
 	}
-	if u.payload() != nil {
+	if p := u.payload(); p != nil {
+		if isFile(filepath.Join(p.root, windowsExe)) {
+			k := u.windowsKit()
+			return &k
+		}
 		k := u.linuxKit()
 		return &k
 	}
@@ -1576,9 +1611,27 @@ func orText(v, d string) string {
 	return v
 }
 
+// checkWindows: the unpacked Windows app is this app, complete, and the
+// version the manifest says. The window's program, the server it starts and
+// the key a later update is verified with are all there.
+func (u *Updater) checkWindows(dir, version string) error {
+	for _, f := range []string{windowsExe, filepath.Join("app", "bin", "studio-server.exe"), "update-signing.pub", "manifest.json"} {
+		if !isFile(filepath.Join(dir, f)) {
+			return refuse("The new app has no %s.", f)
+		}
+	}
+	if v := u.versionOf(dir); v == "" || !sameVersion(v, version) {
+		return refuse("The new app is %s, not %s.", orText(v, "of no known version"), version)
+	}
+	return nil
+}
+
 func (u *Updater) checkBundle(dir, version string, relaunch bool) error {
-	if u.kit().flavor == "linux" {
+	switch u.kit().flavor {
+	case "linux":
 		return u.checkPayload(dir, version, relaunch)
+	case "windows":
+		return u.checkWindows(dir, version)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "Contents", "Info.plist"))
 	if err != nil {
@@ -1627,7 +1680,7 @@ func fileSHA(p string) string {
 // shellHash is the window's program: for the Linux payload the file
 // manifest.json's shell names, for the macOS app its executable.
 func (u *Updater) shellHash(bundle string) string {
-	if u.kit().flavor == "linux" {
+	if f := u.kit().flavor; f == "linux" || f == "windows" {
 		var m map[string]any
 		if !readJSON(filepath.Join(bundle, "manifest.json"), &m) {
 			return ""
@@ -1657,9 +1710,77 @@ func containsDotDot(rel string) bool {
 	return false
 }
 
+// unpackZip checks every entry is under the one app folder and unpacks the
+// zip beside the app as .<name>.new. Windows' tar reads a zip too, but not
+// every Windows the app runs on has it; Go's zip reader always is.
+func (u *Updater) unpackZip(archive string) (string, error) {
+	top := u.kit().top
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return "", refuse("The download is not a zip archive.")
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		e := strings.TrimPrefix(f.Name, "./")
+		if e == top || e == top+"/" {
+			continue
+		}
+		if !strings.HasPrefix(e, top+"/") || containsDotDot(e) || strings.Contains(e, `\`) ||
+			strings.HasPrefix(e, "/") || filepath.IsAbs(e) || f.Mode()&os.ModeSymlink != 0 {
+			return "", refuse("The archive holds %s, outside %s.", f.Name, top)
+		}
+	}
+	work, next := u.beside("unpack"), u.beside("new")
+	if err := rmTree(work); err != nil {
+		return "", err
+	}
+	if err := rmTree(next); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(work, 0o755); err != nil {
+		return "", err
+	}
+	for _, f := range zr.File {
+		e := strings.TrimPrefix(f.Name, "./")
+		dst := filepath.Join(work, filepath.FromSlash(e))
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(dst, 0o755); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
+		r, err := f.Open()
+		if err != nil {
+			return "", err
+		}
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err == nil {
+			_, err = io.Copy(out, r)
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+		}
+		r.Close()
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := os.Rename(filepath.Join(work, top), next); err != nil {
+		return "", err
+	}
+	_ = rmTree(work)
+	return next, nil
+}
+
 // unpack checks every entry is under the one app folder and unpacks it
 // beside the app as .<name>.new.
 func (u *Updater) unpack(archive string) (string, error) {
+	if u.kit().flavor == "windows" {
+		return u.unpackZip(archive)
+	}
 	top := u.kit().top
 	out, err := exec.Command("tar", "-tzf", archive).Output()
 	if err != nil {
@@ -1825,7 +1946,10 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 	// A deployment has no window: its run loop starts whatever payload is
 	// in place, so every release restarts the server, and the window's
 	// files are left out as the deployment leaves them out.
-	relaunch := man.RequiresRelaunch && !u.deployment()
+	// A Windows app is one folder with the window's program in it, which
+	// cannot be replaced while it runs: every update there waits for the app
+	// to close and relaunches it.
+	relaunch := (man.RequiresRelaunch || k.flavor == "windows") && !u.deployment()
 	if err := u.checkBundle(next, man.Version, relaunch); err != nil {
 		return nil, err
 	}
@@ -1866,6 +1990,14 @@ func (u *Updater) restart() {
 		if u.deployment() {
 			u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Launch its workflow again to start it.")
 		}
+	}
+	if k := u.kit(); k != nil && k.flavor == "windows" {
+		// The window quits with the server, and the helper the install
+		// started swaps the folder and opens the new app.
+		if !u.o.Restart(RelaunchExitCode) {
+			failed()
+		}
+		return
 	}
 	if k := u.kit(); (k != nil && k.flavor == "linux") || u.env("STUDIO_SUPERVISOR") == "detached" {
 		if !u.o.Restart(RelaunchExitCode) {
@@ -1936,6 +2068,21 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 	}
 	if _, err := u.state.TakeSnapshot(state.SnapshotOpts{From: p.From, To: strp(p.Version), Reason: reason}); err != nil {
 		return refuse("The state could not be saved before the change, so nothing was changed: %s.", err.Error())
+	}
+	if u.kit().flavor == "windows" {
+		// The app's folder holds the program that is running, so it cannot
+		// be renamed from inside it: a helper outside it waits for this
+		// app to end, moves the old folder aside and the new one in, and
+		// starts it again. The server then exits with RelaunchExitCode,
+		// which quits the window too.
+		if err := u.swapWindows(p); err != nil {
+			return err
+		}
+		if err := writeJSON(u.inUpdates("pending.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())}); err != nil {
+			return err
+		}
+		_ = writeJSON(u.inUpdates("relaunch.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())})
+		return nil
 	}
 	if err := rmTree(prev); err != nil {
 		return err
@@ -2066,7 +2213,7 @@ func (u *Updater) install(rel release, o installOpts) {
 			Noted  bool    `json:"noted"`
 		}{p.From, &to, state.ISO(time.Now()), "rolled back from Settings", true})
 	}
-	if p.Relaunch {
+	if p.Relaunch && u.kit().flavor != "windows" {
 		// The new copy replaces the whole app: this server keeps running
 		// from the old copy until the app is reopened, and never restarts
 		// into it.

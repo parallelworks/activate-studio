@@ -137,6 +137,13 @@ func (s *Supervisor) Run() {
 			reason = "exit-75"
 			retryOf = ""
 			attempts = 0
+		case err == nil && code == exitRelaunch && runtime.GOOS == "windows" && s.Tree != "":
+			// The update is unpacked beside the app, and a helper outside it
+			// waits for this window to end before it moves the folders and
+			// opens the new copy: quit rather than start the old server
+			// again.
+			s.emit(ServerEvent{Kind: "relaunch", Reason: "exit-76"})
+			return
 		case err == nil && code == exitRelaunch:
 			reason = "exit-76"
 			retryOf = ""

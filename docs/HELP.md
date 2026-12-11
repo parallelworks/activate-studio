@@ -1,6 +1,6 @@
 ### Quick start
 
-Files collect in many folders, drives and systems. Studio indexes your folders with GUFI, so you can find a file without remembering where it was saved. **Search** finds files by name, by the words inside them (PDFs and office documents, and text in images and scanned pages where OCR is available, as it is in the macOS app), and by meaning. **Query** answers questions about the files themselves, such as the largest, the newest, or the totals by type.<!-- ai --> **Assistant** answers questions from the files and links each source it used.<!-- /ai -->
+Files collect in many folders, drives and systems. Studio indexes your folders with GUFI, so you can find a file without remembering where it was saved. **Search** finds files by name, by the words inside them (PDFs and office documents, and text in images and scanned pages where OCR is available, as it is in the desktop apps), and by meaning. **Query** answers questions about the files themselves, such as the largest, the newest, or the totals by type.<!-- ai --> **Assistant** answers questions from the files and links each source it used.<!-- /ai -->
 
 Files stay where they are. Studio keeps its index in a folder of its own, reads each file in place, and follows the file system's permissions. Indexing, search, and query run where Studio runs and need no network connection.<!-- ai --> Assistant sends text only to the models you connect, which can be on the same computer.<!-- /ai --> The same index works for a folder on a laptop and for a cluster's file systems.
 
@@ -26,11 +26,11 @@ Several people use this Studio, each signed in as themselves. The **Shared libra
 
 A Studio of one needs no account. Setup chooses the folder that is **My library**, and you add, rename, move and delete its files in the **Library** page. <!-- ai -->For Assistant, connect a model under **Settings**, **Accounts**: an endpoint of your own, or a model on this computer. The Studio answers with it and its own tools. <!-- /ai -->Signing in with ACTIVATE is optional and adds pw code, workflows, desktops, ACTIVATE systems and their models.
 
-Setup can run again at any time, starting from what is set now: **Run setup again** in **Settings**, **General**, or **Run Setup…** in the macOS app's menu.
+Setup can run again at any time, starting from what is set now: **Run setup again** in **Settings**, **General**, or **Run Setup…** in the macOS app's menu (on Windows, **File**, **Run Setup…**).
 
 - **macOS:** the app needs no administrator rights. Opened from its disk image, it offers to install itself in Applications in your home folder (`~/Applications`), where it updates itself. An administrator can put it in `/Applications` instead; that copy updates itself only for users who can write there. On a Mac that does not allow the app's background item (a LaunchAgent), the app starts its server when it opens, instead of at login.
 - **Linux:** the app installs for one user with no administrator rights (`install.sh` from the unpacked archive), or for everyone with a `.deb` or `.rpm` package. It opens in its own window where WebKitGTK is installed, and in the default browser where it is not; then `activate-studio --stop` stops it. `activate-studio --uninstall` removes a per-user install and never your documents. See `docs/LINUX-APP.md`.
-- **Windows:** the Linux app runs inside WSL2 (Windows Subsystem for Linux), in its own window on the Windows desktop, or with `activate-studio --browser` in a Windows browser. Windows folders are under `/mnt/c`, and a Windows path such as `C:\Users\me\Documents` can be typed wherever a folder is asked for. Labels on files in Windows folders are kept by Studio, and changes made in Windows are found by the background sync. See `docs/WINDOWS.md`.
+- **Windows:** download `ACTIVATE-Studio-Setup.exe` (or `ACTIVATE-Studio-Setup-arm64.exe` on ARM64) from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows) and run it; it installs for one user with no administrator rights. The app updates itself from the Stable or Preview channel (**Settings**, **Updates**), and **Settings**, **Apps**, **Installed apps** uninstalls it, keeping your documents and data. See `docs/WINDOWS-NATIVE.md`. Running the Linux app inside WSL2 instead is in `docs/WINDOWS.md`.
 
 # Basics
 
@@ -450,7 +450,7 @@ On a computer of its own, Studio opens with a short setup. **Skip this step** mo
 - **Your Studio**: the name and icon. **Appearance**: Light, Dark or System, and the accent color.
 - **AI features**: off on a new install until turned on. Set an OpenAI-compatible endpoint, its key and a default model; **Test** lists its models and whether the model calls tools. Off, Assistant and Agents leave the sidebar, the settings only they use are hidden, and nothing is sent to a model. Search, the library, query and statistics work the same. Turn it on in **Settings**, **General**, **AI features**.
 - **Sidebar**: which pages show. Workflows starts hidden on a new install; it needs an ACTIVATE credential.
-- **My library**: the folder to index. Choosing another folder restarts Studio on it in the macOS app; elsewhere set `KB_ROOT` and restart. **Index depth** sets how far its index goes, and **Build the index** runs in the background.
+- **My library**: the folder to index. Choosing another folder restarts Studio on it in the macOS and Windows apps; elsewhere set `KB_ROOT` and restart. **Index depth** sets how far its index goes, and **Build the index** runs in the background.
 - **Other libraries**: another folder on this computer to index, or under **Other kinds** an existing GUFI index here, over ssh, or on one of your running clusters. A machine behind a jump host works with its Host alias, or `-J you@jumphost` in **SSH options**. A machine whose login runs only `gufi_query` can be browsed, searched and queried, but not opened or indexed. **Import a library list from your administrator** adds the libraries in a file.
 
 **Settings**, **General** has tabs for **Appearance**, **Sidebar**, **AI features**, **Updates** and **Server**. **Settings**, **Indexing** has **Libraries**, **Sync and search**, **Building** and **Storage and logs**. Each setting saves as it changes, except where a **Save** shows. The tab icon, and the icon of Studio added to an iPhone or iPad Home Screen, are the Studio's brand icon where it has one. When the icon this Studio was given cannot be shown (a missing file, a file the server cannot read, an address that fails), **Appearance** says why under **Branding**, and the Studio mark is shown instead. **Width**, on the Sidebar tab, sets how wide the sidebar is, and dragging its edge does the same.
@@ -501,11 +501,11 @@ pw code and other MCP clients can search this knowledge base, and any OpenAI-com
 
 ## Updates
 
-When a newer version is available, the version at the bottom of the navigation says **Update available**; click it for the **Build** panel, where **What's new** lists the changes. The macOS app, and the Linux app installed in your home folder, offer **Update now**: it downloads the release, checks its signature, installs it and restarts. A Linux package copy updates with `apt` or `dnf`, and a clone shows its commands. A hosted Studio is updated by its operator, or, when the ACTIVATE workflow launched it, by the person who launched it.
+When a newer version is available, the version at the bottom of the navigation says **Update available**; click it for the **Build** panel, where **What's new** lists the changes. The macOS, Linux and Windows apps offer **Update now**: it downloads the release, checks its signature, installs it and restarts, and on Windows the app quits and opens again on the new version. A Linux package copy updates with `apt` or `dnf`, and a clone shows its commands. A hosted Studio is updated by its operator, or, when the ACTIVATE workflow launched it, by the person who launched it.
 
 **Settings**, **General**, **Updates** also has **Roll back**, **Check for updates automatically**, and **Install updates automatically when idle**. Before every change of version Studio saves your settings, conversations and credentials, and puts them back if an older version cannot read them. **Channel** is **Stable** or **Preview**, which gets new versions first. If a new version fails to start three times, the app puts the earlier one back.
 
-To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu; it never removes your documents.
+To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu; on Windows, uninstall it from **Settings**, **Apps**, **Installed apps**. Neither removes your documents.
 
 ## The index
 

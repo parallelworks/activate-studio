@@ -22,12 +22,16 @@
 # rest needs Go, Python 3, curl, git and pnpm.
 #
 # Usage: deploy/windows/build_app.sh
+#   ARCH        amd64 (x64, the default) or arm64
 #   GUFI_DIR    the gufi folder build_gufi.sh made (bin\, extras\); default
 #               deploy/windows/out/gufi when it is there
 #   GUFI_ZIP    or a zip holding that folder as gufi/
 #   OCR_DIR     the ocr folder build_ocr.sh made; default deploy/windows/out/ocr
 #               when it is there
 #   OCR_ZIP     or a zip holding it as ocr/; with neither the app has no OCR
+#   VC_DIR      the folder build_vc.ps1 made (the Visual C++ runtime DLLs);
+#               default deploy/windows/out/vc when it is there
+#   VC_ZIP      or a zip holding it as vc/
 #   OUT_DIR     where the outputs go (default deploy/windows/out)
 #   CACHE_DIR   downloads, kept between builds (default deploy/windows/.cache)
 #   SKIP_BUILD  1 to use the existing web/dist
@@ -35,7 +39,8 @@
 #               and their licenses), used instead of building them
 #
 # Outputs in OUT_DIR: "ACTIVATE Studio" (the app's folder) and
-# activate-studio-windows-x64.zip with its .sha256.
+# activate-studio-windows-x64.zip (arm64: activate-studio-windows-arm64.zip)
+# with its .sha256.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,13 +54,25 @@ NAME=build_app
 OUT_DIR="${OUT_DIR:-$HERE/out}"
 CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
 APP_NAME="ACTIVATE Studio"
-ASSET=activate-studio-windows-x64
+ARCH="${ARCH:-amd64}"
+case "$ARCH" in
+  amd64) PLATFORM=x64 ;;
+  arm64) PLATFORM=arm64 ;;
+  *) die "ARCH is amd64 or arm64, not '$ARCH'" ;;
+esac
+ASSET="activate-studio-windows-$PLATFORM"
 
 # ONNX Runtime has no Windows archive in its own release; its NuGet package
 # carries the DLLs (runtimes/win-x64/native).
 ORT_VERSION=1.31.0
 ORT_NUPKG_SHA256=7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
 GUFI_LICENSE_SHA256=9e40647012a77d1fdcac90a9b7241843900cb589631b5c7f7cbad793a91828aa
+# The licenses of the programs the payload copies: Cygwin's runtime is LGPL 3,
+# attr's tools (getfattr, setfattr) LGPL 2.1, and tesseract and its trained
+# data Apache 2.0. Each is shipped as its full text.
+LGPL3_SHA256=e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118
+LGPL21_SHA256=20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95
+APACHE2_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 # go-winres writes the window's icon, version and manifest as a resource file.
 WINRES=github.com/tc-hib/go-winres@v0.3.3
 
@@ -84,7 +101,7 @@ case "$DESCRIBE" in v*) VERSION="$DESCRIBE" ;; *) VERSION=dev ;; esac
 # Windows' file version: four numbers (v1.220-3-gabc: 1.220.3.0).
 NUMERIC="$(printf '%s' "$VERSION" | sed -n 's/^v\([0-9][0-9]*\)\.\([0-9][0-9]*\)\(-\([0-9][0-9]*\)-g.*\)*$/\1.\2.\4/p' | sed 's/\.$/.0/')"
 NUMERIC="${NUMERIC:-0.0.0}.0"
-echo "Building $APP_NAME for Windows x64 $VERSION ($COMMIT)"
+echo "Building $APP_NAME for Windows $PLATFORM $VERSION ($COMMIT)"
 
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   echo "Building the web app..."
@@ -95,7 +112,7 @@ fi
 mkdir -p "$APP/app/bin" "$APP/app/web" "$APP/app/deploy" "$APP/app/indexer" "$APP/app/occt" "$APP/models" "$APP/licenses"
 
 echo "The Go server (studio-server.exe, semantic-map.exe)..."
-(cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
+(cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" \
   -o "$APP/app/bin/" ./cmd/studio-server ./cmd/semantic-map)
 # The helper a library's build on another system runs, for each system it is
 # sent to (internal/userlibs), as in the other apps.
@@ -131,12 +148,14 @@ NUPKG="$CACHE_DIR/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
 fetch "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg" \
   "$NUPKG" "$ORT_NUPKG_SHA256"
 # Beside studio-server.exe: the embedder looks there, and Windows looks for a
-# DLL's own imports in the program's folder.
-python3 -I - "$NUPKG" "$APP/app/bin" "$APP/licenses" <<'PY'
+# DLL's own imports in the program's folder. The package carries both the x64
+# and the ARM64 runtime.
+python3 -I - "$NUPKG" "$APP/app/bin" "$APP/licenses" "$PLATFORM" <<'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
-for src, dst in (('runtimes/win-x64/native/onnxruntime.dll', sys.argv[2] + '/onnxruntime.dll'),
-                 ('runtimes/win-x64/native/onnxruntime_providers_shared.dll', sys.argv[2] + '/onnxruntime_providers_shared.dll'),
+native = 'runtimes/win-%s/native/' % sys.argv[4]
+for src, dst in ((native + 'onnxruntime.dll', sys.argv[2] + '/onnxruntime.dll'),
+                 (native + 'onnxruntime_providers_shared.dll', sys.argv[2] + '/onnxruntime_providers_shared.dll'),
                  ('LICENSE', sys.argv[3] + '/onnxruntime-LICENSE.txt'),
                  ('ThirdPartyNotices.txt', sys.argv[3] + '/onnxruntime-ThirdPartyNotices.txt')):
     with z.open(src) as i, open(dst, 'wb') as o:
@@ -160,6 +179,18 @@ PY
   fi
 }
 
+# copy_license SRC DST SHA256: a license text from deploy/windows/licenses,
+# checked against its pin. The texts are in the repository because the FSF's
+# site is not reachable from GitHub's Windows runners (www.gnu.org timed out
+# every attempt on 2026-12-10), and they are static.
+copy_license() {
+  local src="$1" dst="$2" sum="$3" got
+  [ -f "$src" ] || die "$src is missing"
+  got="$(sha256_of "$src")"
+  [ "$got" = "$sum" ] || die "$src has SHA-256 $got, expected $sum"
+  cp "$src" "$dst"
+}
+
 echo "GUFI${GUFI_DIR:+ from $GUFI_DIR}${GUFI_ZIP:+ from $GUFI_ZIP}..."
 unpack_into "$APP/gufi" "$GUFI_DIR" "${GUFI_ZIP:-}" gufi
 for f in bin/gufi_query.exe bin/gufi_dir2index.exe bin/gufi_sqlite3.exe bin/cygwin1.dll bin/getfattr.exe bin/setfattr.exe; do
@@ -170,18 +201,28 @@ fetch "https://raw.githubusercontent.com/mar-file-system/GUFI/$GUFI_COMMIT/LICEN
   "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$GUFI_LICENSE_SHA256"
 cp "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$APP/gufi/licenses/GUFI-LICENSE.txt"
 gcc_licenses "$APP/gufi/licenses" gcc
+copy_license "$HERE/licenses/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt" "$LGPL3_SHA256"
+copy_license "$HERE/licenses/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt" "$LGPL21_SHA256"
 cat >"$APP/gufi/README.txt" <<README
 GUFI, the Grand Unified File Index (Los Alamos National Laboratory)
 https://github.com/mar-file-system/GUFI, commit $GUFI_COMMIT
 
 Built for Windows in Cygwin by deploy/windows/build_gufi.sh, which copies
 in every Cygwin DLL the tools load so that they run without Cygwin:
-cygwin1.dll (the Cygwin runtime, LGPL 3, https://cygwin.com), GCC's
-runtime libraries (cyggcc_s, cygstdc++, cyggomp: GPL 3 with the GCC Runtime
-Library Exception, licenses/gcc-*), and the libraries GUFI links. bin/
-also holds getfattr and setfattr (attr, LGPL 2.1), with which the Studio
+cygwin1.dll (the Cygwin runtime, LGPL 3, https://cygwin.com, the text in
+licenses/cygwin-LGPL-3.0.txt), GCC's runtime libraries (cyggcc_s,
+cygstdc++, cyggomp: GPL 3 with the GCC Runtime Library Exception,
+licenses/gcc-*), and the libraries GUFI links. bin/ also holds getfattr and
+setfattr (attr, LGPL 2.1, licenses/attr-LGPL-2.1.txt), with which the Studio
 keeps labels. extras/sh.exe is Cygwin's bash, which gufi_vt runs.
 README
+if [ "$PLATFORM" = arm64 ]; then
+  cat >>"$APP/gufi/README.txt" <<'NOTE'
+
+On ARM64 Windows these are the x64 build: Cygwin, which GUFI is built in,
+has no ARM64 port, and Windows 11 on ARM runs x64 programs emulated.
+NOTE
+fi
 
 if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   echo "OCR${OCR_DIR:+ from $OCR_DIR}${OCR_ZIP:+ from $OCR_ZIP}..."
@@ -189,32 +230,68 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   for f in bin/tesseract.exe share/tessdata/eng.traineddata; do
     [ -f "$APP/ocr/$f" ] || die "OCR has no $f; it is not what deploy/windows/build_ocr.sh makes"
   done
+  # tesseract and its trained data are Apache 2.0; Cygwin's tesseract is a
+  # package of the upstream sources, and the package's license text is not on
+  # the build computer, so the full Apache text goes in.
+  mkdir -p "$APP/ocr/licenses"
+  copy_license "$HERE/licenses/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
+  cat >"$APP/ocr/README.txt" <<OCRREADME
+tesseract for native Windows, from Cygwin's tesseract-ocr package
+(deploy/windows/build_ocr.sh), with English from tessdata_fast.
+tesseract and tessdata_fast are Apache 2.0: the text is in
+licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr has
+the sources. The Cygwin DLLs beside it are LGPL 3; their text is in
+../gufi/licenses/cygwin-LGPL-3.0.txt.
+OCRREADME
 else
   echo "OCR: no OCR_DIR or OCR_ZIP (deploy/windows/build_ocr.sh); this app has no OCR"
+fi
+
+VC_DIR="${VC_DIR:-}"
+if [ -z "$VC_DIR" ] && [ -z "${VC_ZIP:-}" ] && [ -d "$HERE/out/vc" ]; then VC_DIR="$HERE/out/vc"; fi
+if [ -n "$VC_DIR" ] || [ -n "${VC_ZIP:-}" ]; then
+  echo "The Visual C++ runtime${VC_DIR:+ from $VC_DIR}${VC_ZIP:+ from $VC_ZIP}..."
+  unpack_into "$APP/vcdlls" "$VC_DIR" "${VC_ZIP:-}" vc
+  # VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+  # ARM64 programs import it from VCRUNTIME140.dll.
+  need="msvcp140.dll msvcp140_1.dll vcruntime140.dll"
+  if [ "$ARCH" = amd64 ]; then need="$need vcruntime140_1.dll"; fi
+  for f in $need; do
+    [ -f "$APP/vcdlls/$f" ] || die "the Visual C++ runtime has no $f"
+  done
+  # Beside the programs that load them, so the zip is whole on its own: the
+  # updater replaces the folder with this zip, and Windows looks for a
+  # program's DLLs in the program's own folder, not in vcdlls.
+  for d in "$APP" "$APP/app/bin"; do
+    cp "$APP"/vcdlls/*.dll "$d/"
+  done
+else
+  echo "The Visual C++ runtime: no VC_DIR or VC_ZIP (deploy/windows/build_vc.ps1); a computer without it cannot load the embedder"
 fi
 
 echo "The window..."
 # Built from a copy, with the icon, version and manifest (per-monitor DPI,
 # the common controls' current look) as a resource file beside main.go.
 cp -R "$PROJECT_ROOT/desktop/wails" "$WORK/shell"
-(cd "$WORK/shell" && GOOS='' GOARCH='' go run "$WINRES" simply --arch amd64 --out rsrc --manifest gui \
+(cd "$WORK/shell" && GOOS='' GOARCH='' go run "$WINRES" simply --arch "$ARCH" --out rsrc --manifest gui \
   --icon "$HERE/../mac/AppIcon-1024.png" --product-name "$APP_NAME" --file-description "$APP_NAME" \
   --original-filename "$APP_NAME.exe" --product-version "$NUMERIC" --file-version "$NUMERIC" \
   --copyright "$(sed -n 's/^\(Copyright .*\)$/\1/p' "$PROJECT_ROOT/NOTICE" | head -n 1)")
-[ -f "$WORK/shell/rsrc_windows_amd64.syso" ] || die "go-winres wrote no rsrc_windows_amd64.syso"
-(cd "$WORK/shell" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags desktop,production \
+[ -f "$WORK/shell/rsrc_windows_$ARCH.syso" ] || die "go-winres wrote no rsrc_windows_$ARCH.syso"
+(cd "$WORK/shell" && CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build -trimpath -tags desktop,production \
   -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" -o "$APP/$APP_NAME.exe" .)
 
 echo "Install scripts, manifest..."
 cp "$HERE/install.ps1" "$HERE/uninstall.ps1" "$APP/"
-GUFI_FROM="${GUFI_ZIP:-$GUFI_DIR}" OCR_FROM="${OCR_ZIP:-$OCR_DIR}" VERSION="$VERSION" COMMIT="$COMMIT" BUILT_AT="$BUILT_AT" \
+GUFI_FROM="${GUFI_ZIP:-$GUFI_DIR}" OCR_FROM="${OCR_ZIP:-$OCR_DIR}" VC_FROM="${VC_ZIP:-$VC_DIR}" \
+  VERSION="$VERSION" COMMIT="$COMMIT" BUILT_AT="$BUILT_AT" PLATFORM="$PLATFORM" \
   ORT_VERSION="$ORT_VERSION" GUFI_COMMIT="$GUFI_COMMIT" python3 -I - "$APP" "$APP_NAME" <<'PY'
 import json, os, sys
 root, name = sys.argv[1], sys.argv[2]
 e = os.environ
 m = {
     'name': name,
-    'platform': 'windows-x64',
+    'platform': 'windows-' + e['PLATFORM'],
     'version': e['VERSION'],
     'commit': e['COMMIT'],
     'builtAt': e['BUILT_AT'],
@@ -230,6 +307,8 @@ m = {
 }
 if e.get('OCR_FROM'):
     m['components']['tesseract'] = {'from': os.path.basename(e['OCR_FROM'])}
+if e.get('VC_FROM'):
+    m['components']['vcruntime'] = {'from': os.path.basename(e['VC_FROM'])}
 with open(os.path.join(root, 'manifest.json'), 'w') as f:
     json.dump(m, f, indent=1)
     f.write('\n')

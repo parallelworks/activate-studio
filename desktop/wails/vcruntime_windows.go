@@ -14,6 +14,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,10 +23,27 @@ import (
 )
 
 // vcRuntimeDLLs: the Visual C++ runtime DLLs onnxruntime.dll 1.31.0 imports,
-// as deploy/windows/check_app.sh lists them for a build.
-var vcRuntimeDLLs = []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+// as deploy/windows/check_app.sh lists them for a build. The ARM64 programs
+// import the exception-handling runtime from vcruntime140.dll, not from
+// vcruntime140_1.dll, which is the x64 programs' (and which Visual Studio's
+// arm64 folder holds in its x64 build, so the app does not carry it).
+var vcRuntimeDLLs = vcRuntimeDLLsFor(runtime.GOARCH)
 
-const vcRuntimeURL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+func vcRuntimeDLLsFor(goarch string) []string {
+	if goarch == "arm64" {
+		return []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll"}
+	}
+	return []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+}
+
+// vcRuntimeURL: Microsoft's installer for this computer's architecture, as
+// deploy/windows/install.ps1 picks it.
+func vcRuntimeURL() string {
+	if runtime.GOARCH == "arm64" {
+		return "https://aka.ms/vs/17/release/vc_redist.arm64.exe"
+	}
+	return "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+}
 
 func (a *App) platformStarted() { go a.checkVCRuntime() }
 
@@ -65,7 +83,7 @@ func (a *App) checkVCRuntime() {
 	}
 	switch answer {
 	case "Yes":
-		wruntime.BrowserOpenURL(a.ctx, vcRuntimeURL)
+		wruntime.BrowserOpenURL(a.ctx, vcRuntimeURL())
 	case "No":
 		if os.MkdirAll(filepath.Dir(declined), 0o755) == nil {
 			_ = os.WriteFile(declined, []byte(strings.Join(missing, " ")+"\n"), 0o644)

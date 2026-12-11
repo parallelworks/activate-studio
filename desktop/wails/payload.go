@@ -143,6 +143,9 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 		e.setDefault("STUDIO_OCCT_WASM", occt)
 	}
 	e.set("STUDIO_PROJECT_ROOT", filepath.Join(p.Tree, "app"))
+	// The tree this server runs from: the updater replaces it beside itself
+	// and has the window reopened into the new copy.
+	e.set("STUDIO_PAYLOAD_ROOT", p.Tree)
 	if p.SemanticMap != "" {
 		e.setDefault("STUDIO_SEMANTIC_MAP_BIN", p.SemanticMap)
 	}

@@ -30,7 +30,7 @@ The user guide, [`docs/HELP.md`](docs/HELP.md), covers each part and is also the
 
 ```mermaid
 flowchart TB
-  U["Mac or Linux app, or a browser"] --> S["Studio server, one Go program"]
+  U["Mac, Linux or Windows app, or a browser"] --> S["Studio server, one Go program"]
   T["Other tools"] -- "MCP or /v1" --> S
   S --> L1[("Library on this computer")]
   S -- "ssh or pw ssh" --> L2[("Library on a cluster or host,<br/>indexed beside its files")]
@@ -79,7 +79,7 @@ curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/ma
 
 **Linux** (x86_64, glibc 2.28 or newer: RHEL 8 and 9, Ubuntu 20.04 and later, Debian 11 and later): a per-user install with no administrator rights, or an administrator's `.deb` or `.rpm`. See [`docs/LINUX-APP.md`](docs/LINUX-APP.md).
 
-**Windows:** the Linux app runs inside WSL2 and indexes Windows folders through `/mnt/c`. See [`docs/WINDOWS.md`](docs/WINDOWS.md).
+**Windows** (Windows 11, or Windows 10 22H2, on x64 or ARM64): download `ACTIVATE-Studio-Setup.exe` (or `ACTIVATE-Studio-Setup-arm64.exe`) from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows) and run it. It installs the app for one user with no administrator rights; the app updates itself from the Stable or Preview channel, and Settings, Apps removes it and keeps your documents and data. See [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Running the Linux app inside WSL2 instead is in [`docs/WINDOWS.md`](docs/WINDOWS.md).
 
 **ACTIVATE:** run the workflow in [`deploy/workflow.yaml`](deploy/workflow.yaml) on a connected resource with its "Knowledge Base Directory" set to your folder. It builds the index and opens the Studio as a session, with the platform's models and no setup. Containers and plain servers are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
@@ -95,7 +95,7 @@ indexer/reindex.sh                         # indexes the folder (later: Settings
 pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
 ```
 
-Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
+On Windows, `deploy/windows/build_app.sh` builds the app folder from a clone, and the app is `ACTIVATE Studio.exe` in it; [`deploy/windows/run.ps1`](deploy/windows/run.ps1) runs the server from a folder laid out by hand (not the one `build_app.sh` makes); see [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
 
 ## Documentation
 
@@ -115,6 +115,7 @@ The same documents, grouped by what you want to do, are listed in [`docs/README.
 | [`docs/MULTI-USER.md`](docs/MULTI-USER.md) | several people on one deployment |
 | [`docs/MACOS.md`](docs/MACOS.md) | the macOS app, and running from a clone on macOS |
 | [`docs/LINUX-APP.md`](docs/LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall |
+| [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md) | the Windows app: setup exe, install, update and uninstall |
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2 |
 | [`docs/UPDATES.md`](docs/UPDATES.md) | update channels (Stable and Preview), installing another version, and the state snapshot |
 | [`docs/RELEASING.md`](docs/RELEASING.md) | landing a change, the Preview and Stable channels, and publishing a release |

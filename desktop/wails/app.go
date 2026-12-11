@@ -161,6 +161,14 @@ func (a *App) fitWindow() {
 		// the size the test expects.
 		return
 	}
+	// On Windows the monitor's work area is read directly: Wails'
+	// ScreenGetAll answers a size that does not match the surface a remote
+	// desktop session draws on, so a window fitted from it still hangs off
+	// the edges.
+	if x, y, w, h, ok := workArea(); ok {
+		fitTo(a, x, y, w, h)
+		return
+	}
 	screens, err := wruntime.ScreenGetAll(a.ctx)
 	if err != nil || len(screens) == 0 {
 		return
@@ -175,11 +183,16 @@ func (a *App) fitWindow() {
 			scr = s
 		}
 	}
-	w, h := scr.Size.Width, scr.Size.Height
+	fitTo(a, 0, 0, scr.Size.Width, scr.Size.Height)
+}
+
+// fitTo sizes the window to fit w x h at x, y and centers it there, leaving
+// a margin so the title bar and the taskbar or dock stay visible.
+func fitTo(a *App, x, y, w, h int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	maxW, maxH := w-80, h-120
+	maxW, maxH := w-40, h-40
 	if maxW < windowMinW {
 		maxW = w
 	}
@@ -194,10 +207,14 @@ func (a *App) fitWindow() {
 		nh = maxH
 	}
 	if nw == windowWidth && nh == windowHeight {
+		if x == 0 && y == 0 {
+			return
+		}
+		wruntime.WindowSetPosition(a.ctx, x+(w-nw)/2, y+(h-nh)/2)
 		return
 	}
 	wruntime.WindowSetSize(a.ctx, nw, nh)
-	wruntime.WindowCenter(a.ctx)
+	wruntime.WindowSetPosition(a.ctx, x+(w-nw)/2, y+(h-nh)/2)
 }
 
 // show brings the window forward (a second launch asked for it).
@@ -275,6 +292,15 @@ func (a *App) onServerEvent(e ServerEvent) {
 			// loads again from the server now answering.
 			a.reloadStudio()
 		}
+	case "relaunch":
+		// The Windows updater put the new version beside the app and left a
+		// helper waiting for this window to end; it swaps the folders and
+		// opens the new copy. Quit so it can.
+		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			wruntime.Quit(a.ctx)
+		}()
 	case "failed":
 		a.proxy.SetServer(e.Port, false)
 		a.setState(ShellState{Phase: "failed", Message: e.Message})

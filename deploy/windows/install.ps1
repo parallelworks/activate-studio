@@ -58,6 +58,8 @@ if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
 # before running each program that has it.
 Get-ChildItem -LiteralPath $Dest -Recurse -File | Unblock-File
 
+$sys = [Environment]::SystemDirectory
+
 # The Start menu shortcut.
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$Name.lnk"
 $shell = New-Object -ComObject WScript.Shell
@@ -82,19 +84,58 @@ foreach ($k in $values.Keys) { Set-ItemProperty -Path $key -Name $k -Value $valu
 Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
 
-# What the app needs from Windows. The window offers to install WebView2 when
-# it is missing; search by meaning needs the Visual C++ runtime.
-$webview = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$hasWebView = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$webview",
-  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$webview") | Where-Object { Test-Path $_ }
-if (-not $hasWebView) {
-  Write-Warning "The Microsoft Edge WebView2 Runtime was not found; $Name offers to install it when it opens."
+# What the app needs from Windows: the window renders in the WebView2 runtime,
+# which Windows 11 ships and Edge installs on Windows 10; on a machine without
+# it the shell builds its own runtime folder from Microsoft Edge's own files,
+# so Edge has to be installed. A ClientState key alone does not mean the
+# runtime is there (an uninstall can leave one behind), so the files are
+# checked. Search by meaning needs the Visual C++ runtime.
+$runtime = @('{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', '{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}',
+  '{0D50BFEC-CD6A-4F9A-964C-C7416E3ACB10}', '{65C35B14-6C1D-4122-AC46-7148CC9D6497}')
+$runtimeArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+function Test-WebView2Payload([string]$Dir) {
+  Test-Path (Join-Path $Dir "EBWebView\$runtimeArch\EmbeddedBrowserWebView.dll")
 }
-$sys = [Environment]::SystemDirectory
-$noVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path (Join-Path $sys $_)) }
+$runtimeBases = @("$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application",
+  "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:ProgramFiles\Microsoft\EdgeWebView\Application")
+$hasRuntime = $false
+foreach ($id in $runtime) {
+  foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState', 'HKCU:\Software\Microsoft\EdgeUpdate\ClientState') {
+    $key = Join-Path $root $id
+    if (-not (Test-Path $key)) { continue }
+    $props = Get-ItemProperty $key -ErrorAction SilentlyContinue
+    if (-not $props.pv) { continue }
+    $candidates = @()
+    if ($props.location) { $candidates += (Join-Path $props.location $props.pv) }
+    foreach ($base in $runtimeBases) { $candidates += (Join-Path $base $props.pv) }
+    foreach ($dir in $candidates) { if (Test-WebView2Payload $dir) { $hasRuntime = $true } }
+  }
+}
+$hasEdge = (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}') -or
+  (Test-Path 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}')
+if (-not $hasRuntime -and -not $hasEdge) {
+  Write-Warning 'No WebView2 runtime and no Microsoft Edge were found on this computer; the window will not open.'
+}
+# The Visual C++ runtime the app carries (vcdlls, deploy/windows/build_vc.ps1):
+# beside the programs that load it, which Windows looks in first, so the app
+# does not depend on the redistributable being installed. Both places: the
+# window's program is in the app's folder, the server in app\bin.
+$vcDir = Join-Path $Dest 'vcdlls'
+if (Test-Path -LiteralPath $vcDir) {
+  foreach ($f in @(Get-ChildItem -LiteralPath $vcDir -Filter '*.dll' -File)) {
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Dest $f.Name) -Force
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path (Join-Path $Dest 'app\bin') $f.Name) -Force
+  }
+}
+# VCRUNTIME140_1.dll is the x64 programs' exception-handling runtime; the
+# ARM64 ones import it from VCRUNTIME140.dll.
+$needVC = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
+if ($runtimeArch -eq 'x64') { $needVC += 'vcruntime140_1.dll' }
+$noVC = @($needVC | Where-Object { -not (Test-Path (Join-Path $sys $_)) -and -not (Test-Path (Join-Path $Dest $_)) })
 if ($noVC) {
-  Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this computer lacks ($($noVC -join ', ')). " +
-    'Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe')
+  $vcRedist = if ($runtimeArch -eq 'arm64') { 'vc_redist.arm64.exe' } else { 'vc_redist.x64.exe' }
+  Write-Warning ("Search by meaning needs the Microsoft Visual C++ runtime, which this copy does not carry and this computer lacks ($($noVC -join ', ')). " +
+    "Install it from https://aka.ms/vs/17/release/$vcRedist")
 }
 
 Write-Host "Installed: $Exe"
