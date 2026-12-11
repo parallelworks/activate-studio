@@ -40,8 +40,8 @@ func TestGoneLineSaysWhatIsGoneAndWhatToDo(t *testing.T) {
 		w             *cloudhome.Where
 		want          string
 	}{
-		{built, "/home/ann/papers", idx, true, true, w, "/home/ann/papers on c1 is gone, and so is its index. c1 is a cloud cluster: home there is deleted when the cluster is destroyed. Remove it from the list, or rebuild it once the folder is back."},
-		{built, "/shared/papers", idx, false, true, w, "Its index " + idx + " on c1 is gone. c1 is a cloud cluster: home there is deleted when the cluster is destroyed. Rebuild makes it again from the folder."},
+		{built, "/home/ann/papers", idx, true, true, w, "/home/ann/papers on c1 is gone, and so is its index. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed. Remove it from the list, or rebuild it once the folder is back."},
+		{built, "/shared/papers", idx, false, true, w, "Its index " + idx + " on c1 is gone. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed. Rebuild makes it again from the folder."},
 		{built, "/data/papers", "/data/idx", true, false, nil, "/data/papers on c1 is gone. Search finds what its index still holds. Remove it from the list, or rebuild it once the folder is back."},
 		{connected, "", idx, false, true, nil, "Its index " + idx + " on c1 is gone. Remove it from the list, or connect the index again where it is now."},
 	} {

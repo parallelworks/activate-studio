@@ -86,11 +86,20 @@ type Registry struct {
 	generation map[string]int
 	counting   map[string]bool
 
+	// The probes and counts that run in the background, which write
+	// library-caps.json: Close waits for them.
+	bgMu     sync.Mutex
+	bg       sync.WaitGroup
+	bgClosed bool
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+
 	removedHooks  []func(id string)
 	progressOf    func(id string) *BuildProgress
 	copyRunning   func(id string) (bool, *string)
 	bucketListing func(id string) bool
 	bucketReading func(id string) bool
+	bucketWrites  func(d Def) (bool, string)
 	mapSchedule   func(id string, delay time.Duration)
 	names         namesStore
 	sharedOutFn   func(owner, id string) bool
@@ -140,9 +149,47 @@ func New(o Options) *Registry {
 	if o.Users == nil {
 		o.Users = &Users{IndexBase: o.IndexBase, AuthEnabled: o.AuthEnabled}
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Registry{o: o, probeCache: map[string]probeEntry{}, probing: map[string]*probeCall{},
 		generation: map[string]int{}, counting: map[string]bool{}, progressOf: func(string) *BuildProgress { return nil },
-		copyRunning: func(string) (bool, *string) { return false, nil }}
+		copyRunning: func(string) (bool, *string) { return false, nil }, bgCtx: bgCtx, bgCancel: bgCancel}
+}
+
+// background runs fn in its own goroutine as work Close waits for; false,
+// and fn does not run, once the registry is closed.
+func (r *Registry) background(fn func()) bool {
+	r.bgMu.Lock()
+	defer r.bgMu.Unlock()
+	if r.bgClosed {
+		return false
+	}
+	r.bg.Add(1)
+	go func() {
+		defer r.bg.Done()
+		fn()
+	}()
+	return true
+}
+
+// Close is the server's stop: no probe or count starts in the background
+// any more, the counts running end, and it waits up to d for the probes
+// and counts to finish writing. False when some still ran at d.
+func (r *Registry) Close(d time.Duration) bool {
+	r.bgMu.Lock()
+	r.bgClosed = true
+	r.bgMu.Unlock()
+	r.bgCancel()
+	done := make(chan struct{})
+	go func() {
+		r.bg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // Users is the user library store.
@@ -385,7 +432,7 @@ func (r *Registry) capsOf(a string, fallback func() Caps) Caps {
 	k, hasKnown := r.knownLocked()[a]
 	r.mu.Unlock()
 	if r.gufiInstalled() && index {
-		go r.Probe(context.Background(), a)
+		r.background(func() { r.Probe(context.Background(), a) })
 	}
 	var c Caps
 	switch {
@@ -766,8 +813,8 @@ func (r *Registry) countInBackgroundLocked(a string) {
 	}
 	r.counting[a] = true
 	gen := r.generation[a]
-	go func() {
-		c, ok := r.countTables(context.Background(), a)
+	started := r.background(func() {
+		c, ok := r.countTables(r.bgCtx, a)
 		w, v := c.Words, c.Vectors
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -777,7 +824,7 @@ func (r *Registry) countInBackgroundLocked(a string) {
 			return
 		}
 		cur, has := r.knownLocked()[a]
-		if !ok || !has || cur.Stale {
+		if !ok || !has || cur.Stale || r.bgCtx.Err() != nil {
 			return
 		}
 		// Text and vectors in external databases below the folders the
@@ -796,7 +843,10 @@ func (r *Registry) countInBackgroundLocked(a string) {
 		if fresh, ok := r.probeCache[a]; ok {
 			r.probeCache[a] = probeEntry{caps: cur.Caps, at: fresh.at}
 		}
-	}()
+	})
+	if !started {
+		delete(r.counting, a)
+	}
 }
 
 // CountedForTests waits until no tree is being counted.
@@ -825,7 +875,7 @@ func (r *Registry) StaleProbe(indexRoot string) {
 	}
 	r.mu.Unlock()
 	if r.gufiInstalled() {
-		go r.Probe(context.Background(), a)
+		r.background(func() { r.Probe(context.Background(), a) })
 	}
 }
 
@@ -917,6 +967,9 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
 		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
 	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+	if d.Bucket != nil && r.bucketWrites != nil {
+		l.Writable, l.ReadOnlyWhy = r.bucketWrites(d)
+	}
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -1407,6 +1460,11 @@ func (r *Registry) SetBucketText(id string, on bool) bool {
 // SetBucketReadingSource is how Settings learns whether a bucket
 // library's text is being read now.
 func (r *Registry) SetBucketReadingSource(fn func(id string) bool) { r.bucketReading = fn }
+
+// SetBucketWritesSource is how a bucket library learns whether the Library
+// may write in it, and why not: an ACTIVATE bucket is written as the
+// person whose library it is, until the store refuses (internal/libapi).
+func (r *Registry) SetBucketWritesSource(fn func(d Def) (bool, string)) { r.bucketWrites = fn }
 
 // SetBucketListingSource is how Settings learns whether a bucket library
 // is being listed now.

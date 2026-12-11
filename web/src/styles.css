@@ -615,6 +615,9 @@ textarea.field { line-height: 1.5; }
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* The viewer's Reload while it reads the file again. */
+.viewer-reloading svg { animation: spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .viewer-reloading svg { animation: none; } }
 
 /* ---- pills ---- */
 /* A semantic match's badge: the badge tones have no purple. */
@@ -722,8 +725,20 @@ textarea.field { line-height: 1.5; }
 .text-editor-area:focus-visible { outline: 2px solid color-mix(in srgb, var(--pw-link) 45%, transparent); outline-offset: -2px; }
 .text-editor-choices { display: flex; flex: 1; justify-content: flex-end; gap: 8px; }
 .text-editor-error { margin: 10px 20px; flex-shrink: 0; }
+.text-editor-elsewhere { margin: 8px 20px 0; padding: 2px 10px; flex-shrink: 0; font-size: 13px; border-left: 3px solid var(--pw-amber); }
 .text-editor-ask { margin: 0; font-size: 14px; }
 .text-editor-ask + * { margin-top: 10px; }
+.table-editor { height: 100%; min-height: 0; }
+.table-editor .viewer-head { flex-shrink: 0; }
+.table-editor-grid { flex: 1; min-height: 0; overflow: auto; }
+.library-main:has(> .table-editor) { overflow: hidden; }
+/* The New file dialog's choice of a text file or a table. */
+.name-dialog-kind { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.name-dialog-kind > :last-child:not(:first-child) { align-self: stretch; }
+/* A Markdown task list box that can be ticked (TaskMarkdown.tsx). */
+.md-body input.md-task { cursor: pointer; }
+.md-body input.md-task:disabled { cursor: progress; }
+.md-task-error { margin-bottom: 10px; }
 .text-note { margin: 0; padding: 6px 20px; font-size: 12px; color: var(--pw-muted); border-bottom: 1px solid var(--pw-border); flex-shrink: 0; }
 .text-note.failed { color: var(--theme-error-text); }
 .index-stale { margin: 0 0 8px; font-size: 0.85rem; }
@@ -1130,6 +1145,19 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
    code chat's model is chosen there, and one with none set takes no message
    until it is, so on a phone the slot stays, with the effort beside it. */
 .chat-composer:not(.pwcode-session *) [class*='shrink-[10]']:has(> .pwcode-new-model) { display: block; }
+/* An outside harness's agent is there too, in a chat one answers, with or
+   without room for the effort. Its wrapper gives way, so that the agent
+   comes after the model, where pw code's permission mode is. */
+.chat-composer div:has(> .harness-agent-slot) { display: contents; }
+.chat-composer .harness-agent-slot { order: 8; flex: 0 2 auto; min-width: 2.5rem; }
+.chat-composer .composer-effort:has(+ .harness-agent-slot) { flex: none; }
+.harness-agent-slot > .code-setting-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.harness-agent-slot > .code-setting-chip:focus-visible { outline-offset: -2px; }
+@container (max-width: 28rem) {
+  .chat-composer .composer-effort:has(+ .harness-agent-slot) { display: none; }
+}
+/* All of them in view at once where there is room. */
+#harness-agent-list, #harness-agent-list [role='listbox'] { max-height: min(26rem, var(--available-height)); }
 /* A long model name is cut short before the effort is. */
 .pwcode-new-model { display: flex; min-width: 0; }
 .pwcode-new-model > .code-effort-chip { flex: none; }
@@ -1642,7 +1670,64 @@ a.identity-btn { text-decoration: none; }
    composer under the bottom bar. */
 @media (max-height: 620px) { .empty-with-brand h1::before { display: none; } }
 
-.voice-btn { margin-right: 6px; }
+/* Voice mode (components/VoiceMode.tsx). The Voice button is in the
+   composer, beside send: in the Studio's composer it comes through the
+   usage slot, whose wrapper the package hides on a narrow composer, so the
+   wrapper gives way (display: contents) and the button is ordered last,
+   before send; the effort picker beside it keeps the package's narrow rule. */
+.chat-composer div:has(> .composer-voice) { display: contents !important; }
+.composer-voice { order: 9; }
+@container (max-width: 28rem) {
+  .chat-composer div:has(> .composer-voice) > :not(.composer-voice, .harness-agent-slot) { display: none; }
+}
+.composer-voice {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 999px; border: 0; background: transparent;
+  color: var(--pw-muted); cursor: pointer; transition: background-color 120ms, color 120ms;
+}
+.composer-voice:hover { background: var(--theme-hover); color: var(--pw-text); }
+.composer-voice:focus-visible { outline: 2px solid var(--pw-navy); outline-offset: 1px; }
+.composer-voice.on { background: var(--pw-navy); color: var(--pw-panel); }
+/* The bar over the composer while voice mode runs. The composer's dock
+   grows by the bar's height (--voice-bar-h), so the bar covers none of the
+   thread; height:auto beats .chat-canvas > * { height:100% }. */
+.chat-canvas.voice-on .chat-composer-dock { padding-top: calc(var(--voice-bar-h, 0px) + 14px); }
+/* The next-step chips are for typing; the bar takes their place. */
+.chat-canvas.voice-on .next-up { display: none; }
+.voice-bar {
+  position: absolute; z-index: 15; height: auto; left: 50%; bottom: 120px; width: min(640px, calc(100% - 32px)); transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 8px 12px;
+  border: 1px solid var(--pw-border); border-radius: 14px; background: var(--pw-panel); color: var(--pw-text);
+  box-shadow: var(--theme-shadow-lg); font-size: 13px;
+}
+.voice-bar.docked { transform: none; }
+.voice-bar { container: voice-bar / inline-size; }
+.voice-bar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.voice-phase { font-weight: 600; flex: none; }
+.voice-bar .voice-meter { flex: 1; min-width: 24px; height: 22px; }
+/* A narrow composer (pw code's, a phone) keeps the controls and drops the tag. */
+@container voice-bar (max-width: 470px) { .voice-bar .voice-preview-tag { display: none; } }
+.voice-bar-fill { flex: 1; }
+.voice-preview-tag {
+  flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--pw-muted); border: 1px solid var(--pw-border); border-radius: 99px; padding: 0 7px; line-height: 17px;
+}
+.voice-meter { position: relative; height: 36px; }
+.voice-meter canvas { display: block; width: 100%; height: 100%; }
+.voice-meter-ink { position: absolute; width: 0; height: 0; overflow: hidden; color: var(--pw-navy); }
+.voice-message { margin: 0; color: var(--pw-muted); line-height: 1.45; }
+.voice-message.failed { color: var(--theme-error-text, var(--pw-text)); }
+.voice-task { margin: 0; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.voice-task-label { flex: none; font-weight: 500; }
+.voice-task-text { flex: 1; min-width: 0; color: var(--pw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-caption {
+  margin: 0; line-height: 1.4; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.voice-caption .voice-who { font-size: 11px; font-weight: 600; color: var(--pw-muted); margin-right: 6px; }
+.voice-caption.hearing .voice-text { opacity: 0.7; }
+.voice-caption.hint, .voice-caption.note { color: var(--pw-muted); }
+.voice-caption.note { font-size: 12px; font-style: italic; }
 
 /* What to type next: chips above the composer while it is empty. */
 .next-up {
@@ -2071,7 +2156,7 @@ a.identity-btn { text-decoration: none; }
 .agents-filter { padding: 10px 14px; }
 /* A long library scrolls inside the menu instead of running off screen. */
 .persona-menu { max-height: min(60vh, 520px, var(--available-height)); }
-.engine-menu { width: min(360px, calc(100vw - 32px)); }
+.engine-menu { width: min(360px, calc(100vw - 32px)); max-height: min(80vh, 680px, var(--available-height)); }
 .engine-menu .persona-row:disabled { opacity: .6; cursor: not-allowed; }
 .engine-web { margin: 6px 10px 4px; font-size: 13px; }
 .engine-web a { text-decoration: underline; text-underline-offset: 2px; }
@@ -2083,6 +2168,7 @@ a.identity-btn { text-decoration: none; }
 .chat-canvas > .cred-banner:not(.pwcode-approval) { left: var(--chat-main-x, 50%); width: max-content; max-width: min(680px, calc(var(--chat-main-w, 100%) - 32px)); }
 .engine-tools { margin: 8px 4px 0; font-size: 12px; color: var(--pw-muted); }
 .engine-tools-off { color: var(--pw-text); }
+.pwcode-restart { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .pwcode-approval .pwcode-command { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 .pwcode-approval .pwcode-plan { margin: 4px 0 0; white-space: pre-wrap; }
 .pwcode-approval .pwcode-plan-whole { max-height: 40vh; overflow-y: auto; }
@@ -2140,6 +2226,22 @@ a.identity-btn { text-decoration: none; }
   .extdb-path { grid-template-columns: minmax(0, 1fr) auto; }
   .extdb-path > span { grid-column: 1 / -1; }
 }
+/* Feature previews, voice conversations: set apart from the preview above,
+   and its address's check. */
+.voice-preview { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
+.voice-preview .access-switch { margin-bottom: 0; }
+.voice-preview .view-sub { margin: 0; }
+.voice-preview > p.muted { margin: 0; font-size: 13px; }
+.ursa-install { margin: 6px 0 12px; padding: 8px 12px; overflow-x: auto; background: var(--theme-muted-panel-bg); border-radius: 8px; font-size: 12px; }
+.voice-local { border: 1px solid var(--color-border); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.voice-local p { margin: 0; }
+.voice-local .voice-licenses { font-size: 12px; }
+.voice-preview-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.service-token-row { display: flex; align-items: center; gap: 8px; }
+.service-token-row > :first-child { flex: 1; min-width: 0; }
+.connect-activate { display: flex; flex-direction: column; gap: 8px; }
+.connect-activate-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.connect-activate-else { margin: 0; font-size: 12px; }
 .mcp-snippet { margin-bottom: 6px; }
 
 /* The More button and its sheet are phone furniture; at desktop width
@@ -2380,6 +2482,13 @@ a.identity-btn { text-decoration: none; }
 .lib-build { display: flex; flex-direction: column; gap: 8px; max-width: 40rem; }
 .lib-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 6px 10px 6px 16px; border-top: 1px solid var(--pw-border); font-size: 12px; color: var(--pw-muted); }
 .lib-card-foot .ix-note { margin: 0; flex: 1 1 20rem; }
+/* What is left out (LeaveOut.tsx): the lists, a library's line, and the editor. */
+.leave-out-lists { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.leave-out-lists dt { color: var(--pw-muted); }
+.leave-out-lists dd { margin: 0; overflow-wrap: anywhere; }
+.leave-out-names code { font-size: 12px; }
+.leave-out-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.leave-out-edit { display: grid; gap: 12px; }
 .lib-card-foot > :last-child { margin-left: auto; }
 .lib-depth-note { font-size: 12px; margin: 8px 0 0; max-width: var(--settings-measure); }
 .lib-no { color: var(--pw-muted); }
@@ -2415,6 +2524,10 @@ a.identity-btn { text-decoration: none; }
 .ix-card-body .ix-installs { margin: 0; }
 .ix-where { display: flex; flex-direction: column; gap: 4px; }
 .ix-path { display: flex; align-items: center; gap: 4px; margin: 0; }
+/* The steps that move a Studio off home on a cloud cluster (StudioUnderHome.tsx). */
+.ix-moves > p { margin: 0 0 6px; }
+.ix-moves ol { list-style: decimal; margin: 0; padding-left: 18px; }
+.ix-moves li { margin: 0 0 4px; }
 @container indexing (max-width: 560px) { .ix-card-head { flex-direction: column; } .ix-card-actions { justify-content: flex-start; } }
 /* Add a library: a computer and a folder on one row, the card of what the
    check found, then a short review. */
@@ -2493,6 +2606,8 @@ a.identity-btn { text-decoration: none; }
 .lib-form-errors { display: flex; flex-direction: column; gap: 8px; scroll-margin-bottom: 80px; }
 .lib-more-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; width: 100%; }
 .lib-more-fields > .lib-add-my { grid-column: 1 / -1; }
+.lib-index-folder > :first-child { flex: 1 1 260px; min-width: 0; }
+.lib-review-row.lib-index-folder > :last-child { flex: 0 0 auto; }
 .lib-path-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .lib-path-option > :first-child { width: 100%; }
 .lib-add-my { display: flex; flex-direction: column; gap: 4px; }
@@ -3251,7 +3366,7 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-setting-chip { font-size: 11px; padding: 2px 6px; max-width: 12rem; }
 .code-chip:hover, .code-setting-chip:hover { background: var(--theme-hover); color: var(--pw-text); }
 .code-chip:focus-visible, .code-setting-chip:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 1px; }
-.code-chip[disabled], .code-setting-chip[disabled] { opacity: .5; cursor: not-allowed; }
+.code-chip[disabled], .code-setting-chip:is([disabled], [aria-disabled='true']) { opacity: .5; cursor: not-allowed; }
 .code-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-chip-group { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-group-blocked { padding: 6px 8px; font-size: 12px; max-width: 20rem; }
@@ -3888,12 +4003,35 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .sg-tab.on { background: var(--theme-panel-bg); color: var(--pw-text); font-weight: 600; box-shadow: inset 0 2px 0 var(--sg-act); }
 .sg-tab:focus-visible { outline: 2px solid var(--pw-link); outline-offset: -2px; }
 .sg-note { font-size: 12px; }
+/* Editing (the table editor): a cell's field over the cell, the bar's
+   field in place of the value, and the hidden field a paste lands in. */
+.sg-editing {
+  padding: 0; z-index: 2; outline: 2px solid var(--sg-act); outline-offset: -1px;
+  background: var(--theme-input-bg, var(--pw-panel)); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.sg-input {
+  width: 100%; height: 100%; box-sizing: border-box; margin: 0; padding: 2px 5px; border: none; outline: none; resize: none;
+  background: transparent; color: var(--pw-text); font: inherit; white-space: pre-wrap; overflow: auto;
+  user-select: text; -webkit-user-select: text;
+}
+.sg-what:has(> .sg-edit-bar) { padding: 0; overflow: hidden; }
+.sg-edit-bar {
+  width: 100%; height: 100%; box-sizing: border-box; margin: 0; padding: 3px 8px; resize: none;
+  border: 1px solid var(--theme-border-field); border-radius: 6px; background: var(--theme-input-bg);
+  color: var(--pw-text); font: inherit; font-size: 13px; line-height: 18px;
+}
+.sg-edit-bar:focus { outline: 2px solid var(--theme-focus-ring); border-color: var(--theme-focus); }
+.sg-paste { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 .sheet-print-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 20px 0; font-size: 13px; }
 @media (max-width: 640px) {
   .sg { padding: 8px 8px 10px; }
   .sg-tools { margin-left: 0; }
   .sg-filter { width: 8rem; }
   .sg-scroll { height: max(260px, calc(100dvh - 400px)); }
+}
+/* 16px on a touch screen, or iOS zooms the page into the field. */
+@media (pointer: coarse) {
+  .sg-input, .sg-edit-bar { font-size: 16px; }
 }
 
 /* A chat both engines answered: each reply names its engine beside its

@@ -20,7 +20,7 @@ const haveGufi = fs.existsSync(path.join(gufiBin, 'gufi_query')) && fs.existsSyn
 const skip = !haveGufi && 'GUFI not installed'
 const sqlite3Bin = path.join(gufiBin, 'gufi_sqlite3')
 const hasVec = (() => {
-  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8' }).trim().length > 0 } catch { return false }
+  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8', timeout: 30_000 }).trim().length > 0 } catch { return false }
 })()
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libmaps-'))
@@ -50,9 +50,9 @@ if (haveGufi) {
   }
   write(path.join(big, 'deep', '1', '2', '3', '4', '5', '6', '7', '8', 'end.txt'), '12345')
   fs.mkdirSync(path.join(home, 'idx'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', '-n', '8', big, path.join(home, 'idx')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', '-n', '8', big, path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 
 // The fake login: runs gufi_query and nothing else, and logs each command.
@@ -176,7 +176,7 @@ test('every library\'s map at a glance, for the picker and its default', { skip 
 test('an index used as it is, with no vectors the Studio reads, says so and takes no depth', { skip }, async () => {
   // Without vectors (or with them only in another schema's tables).
   const plain = path.join(dir, 'connected', 'plain')
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', desk, path.dirname(plain)], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', desk, path.dirname(plain)], { stdio: 'ignore', timeout: 120_000 })
   fs.renameSync(path.join(path.dirname(plain), 'desk'), plain)
   assert.equal((await call('POST', '/api/libraries', { id: 'lab', label: 'Lab index', indexRoot: plain })).status, 200)
   // Known to have none once the whole tree is counted.
@@ -209,14 +209,14 @@ const vecFolder = (root, folder, files) => {
     cid++
     sql.push(`INSERT INTO gchunks VALUES (${cid}, '1', '${fname}', ${cid}, 'text of ${fname}', 'h${cid}');`, `INSERT INTO gvec (cid, fp384) VALUES (${cid}, ${hex});`)
   }
-  execFileSync(sqlite3Bin, [path.join(root, folder, 'db.db')], { input: sql.join('\n') })
+  execFileSync(sqlite3Bin, [path.join(root, folder, 'db.db')], { input: sql.join('\n'), timeout: 120_000 })
 }
 
 test('a file\'s nearest files by meaning come from its own library', { skip: (skip || !hasVec) && 'needs GUFI\'s sqlite3 with sqlite-vec' }, async () => {
   const vec = path.join(dir, 'connected', 'vec')
   fs.mkdirSync(path.dirname(vec), { recursive: true })
   write(path.join(dir, 'vsrc', 'vec', 'x', 'keep.txt'), 'x')
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'vsrc', 'vec'), path.dirname(vec)], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'vsrc', 'vec'), path.dirname(vec)], { stdio: 'ignore', timeout: 120_000 })
   vecFolder(vec, '', [['a.md', vecHex(10)], ['b.md', vecHex(10, 11, 0.3)], ['far.md', vecHex(200)]])
   vecFolder(vec, 'x', [['c.md', vecHex(10, 12, 0.5)]])
   // The same file name in the main folder, along another axis: not asked.
@@ -318,7 +318,7 @@ const farFolder = (folder, model, files) => {
       `INSERT INTO gchunks (tinode, fname, seq, ctext, h) VALUES ('${f.inode}', '${f.name}', ${seq}, '${f.text}', 'h${f.inode}${seq}');`,
       `INSERT INTO gvec (cid, fp384) VALUES ((SELECT max(cid) FROM gchunks), X'${hexOf(v)}');`))
   }
-  execFileSync(sqlite3Bin, [path.join(far, folder, 'db.db')], { input: sql.join('\n') })
+  execFileSync(sqlite3Bin, [path.join(far, folder, 'db.db')], { input: sql.join('\n'), timeout: 120_000 })
 }
 const farFile = (folder, i, axis, text) => {
   const f = { p: `${folder}/${folder[0]}${i}.md`, name: `${folder[0]}${i}.md`, inode: 5000 + farFiles.length, text,
@@ -330,7 +330,7 @@ const vecSkip = (skip || !hasVec) && 'needs GUFI\'s sqlite3 with sqlite-vec'
 if (haveGufi && hasVec) {
   for (const folder of ['turbines', 'kitchen', 'other']) write(path.join(home, 'vsrc', folder, 'keep.txt'), 'x')
   fs.mkdirSync(path.join(home, 'vidx'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'vsrc'), path.join(home, 'vidx')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'vsrc'), path.join(home, 'vidx')], { stdio: 'ignore', timeout: 120_000 })
   farFolder('turbines', 'minilm-l6-mean-int8', Array.from({ length: 30 }, (_, i) => farFile('turbines', i, 10, 'turbine blade rotor wind turbine blade')))
   farFolder('kitchen', 'minilm-l6-mean-int8', Array.from({ length: 30 }, (_, i) => farFile('kitchen', i, 200, 'sourdough starter flour oven sourdough bread')))
   farFolder('other', 'another-model', Array.from({ length: 4 }, (_, i) => farFile('other', i, 10, 'turbine elsewhere')))
@@ -498,7 +498,7 @@ test('a library on another system with no vectors says so, after one count there
 test('a library on another system with too few files with vectors for a map says how many', { skip: vecSkip, timeout: 120_000 }, async () => {
   write(path.join(home, 'fsrc', 'x', 'keep.txt'), 'x')
   fs.mkdirSync(path.join(home, 'fidx'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'fsrc'), path.join(home, 'fidx')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'fsrc'), path.join(home, 'fidx')], { stdio: 'ignore', timeout: 120_000 })
   const few = path.join(home, 'fidx', 'fsrc')
   const sql = [
     'CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);',
@@ -507,7 +507,7 @@ test('a library on another system with too few files with vectors for a map says
     `INSERT INTO gchunks VALUES (1, '7001', 'one.md', 0, 'one', 'h1'); INSERT INTO gvec (cid, fp384) VALUES (1, X'${hexOf(unit384(3, 4, 0.1))}');`,
     `INSERT INTO gchunks VALUES (2, '7002', 'two.md', 0, 'two', 'h2'); INSERT INTO gvec (cid, fp384) VALUES (2, X'${hexOf(unit384(5, 6, 0.1))}');`,
   ]
-  execFileSync(sqlite3Bin, [path.join(few, 'x', 'db.db')], { input: sql.join('\n') })
+  execFileSync(sqlite3Bin, [path.join(few, 'x', 'db.db')], { input: sql.join('\n'), timeout: 120_000 })
   const added = await call('POST', '/api/user-libraries/ssh', { destination: 'me@query-only', label: 'Few', indexRoot: few })
   assert.equal(added.status, 200, JSON.stringify(added.body))
   await overviewOf(added.body.id)

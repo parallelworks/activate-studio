@@ -51,10 +51,15 @@ func fileIn(path, library string) conversations.File {
 	return conversations.File{Path: path, Library: &library}
 }
 
-// scopeParam is String(name ?? ”).trim() || the conversation's libraries.
+// scopeParam is the libraries a call names (ids or names, separated by
+// commas, or "all"), else the conversation's libraries.
 func scopeParam(v any, ctx ToolCtx) []string {
-	if s := jsTrim(jsString(v)); s != "" {
-		return []string{s}
+	if s := libraryArg(v); len(s) > 0 && jsTrim(strings.Join(s, "")) != "" {
+		if all, ids := libraries.ScopeIDs(s); all {
+			return []string{libraries.All}
+		} else if len(ids) > 0 {
+			return ids
+		}
 	}
 	return ctx.Library
 }
@@ -209,13 +214,21 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 	if err != nil {
 		return nil, err
 	}
-	remoteLib := false
+	remoteLib, mainLib := false, false
 	for _, l := range libs {
 		if l.Site != "" {
 			remoteLib = true
 		}
+		if l.ID == libraries.PrimaryID {
+			mainLib = true
+		}
 	}
 	if !m.gufiInstalled() && !remoteLib {
+		// Without GUFI only the main library's files can be read, by grep;
+		// the chat's libraries may leave it out.
+		if !mainLib {
+			return &Outcome{Result: "No matches. GUFI is not installed here, so only the main library can be searched, and this chat does not search it.", Summary: "0 hits in " + strconv.Itoa(len(libs)) + " " + map[bool]string{true: "library", false: "libraries"}[len(libs) == 1]}, nil
+		}
 		return traced(r, func(c context.Context) (*Outcome, error) {
 			q := query
 			if ref != nil {
@@ -435,6 +448,20 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	}
 	reg := m.Corpus.Reg
 	libs := reg.List(m.primaryLabel(), viewerOfCtx(ctx))
+	// A chat the person scoped to some libraries is told only of those.
+	head := ""
+	if scopeChosen(ctx.Library) {
+		var in []libraries.Library
+		for _, l := range libs {
+			if inScope(l.ID, ctx.Library) {
+				in = append(in, l)
+			}
+		}
+		if hidden := len(libs) - len(in); hidden > 0 {
+			head = "This chat is scoped to these libraries, chosen by the person in the chat's Scope menu; the tools search and read only these.\n"
+		}
+		libs = in
+	}
 	lines := make([]string, len(libs))
 	// On a Studio with spaces, what the person may do in each library.
 	own, spaces := ownSpaceLib(r)
@@ -442,7 +469,7 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	if spaces {
 		if all, err := kb.LibraryResolver.All(r); err == nil {
 			for _, l := range all {
-				if l.AsViewer() && l.Writable {
+				if l.WrittenThrough() && l.Writable {
 					writes[l.ID] = true
 				}
 			}
@@ -483,7 +510,7 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	if len(libs) == 1 {
 		noun = "library"
 	}
-	return &Outcome{Result: orStr(strings.Join(lines, "\n"), "No libraries."), Summary: strconv.Itoa(len(libs)) + " " + noun}, nil
+	return &Outcome{Result: head + orStr(strings.Join(lines, "\n"), "No libraries."), Summary: strconv.Itoa(len(libs)) + " " + noun}, nil
 }
 
 func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {

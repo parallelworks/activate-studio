@@ -20,11 +20,11 @@ import (
 
 // What is allowed on a machine is chatReadTools by name, and nothing else.
 func TestMachineRulesOnlyRead(t *testing.T) {
-	got := machineRules([]string{"search_kb", "delegate", "apply_labels", "hpc_status", "pw_help", "agent_sites", "query_corpus", "search_kb"})
+	got := machineRules(studioMCPName, []string{"search_kb", "delegate", "apply_labels", "hpc_status", "pw_help", "agent_sites", "query_corpus", "search_kb"})
 	if want := []string{"mcp__studio__agent_sites", "mcp__studio__hpc_status", "mcp__studio__pw_help", "mcp__studio__query_corpus", "mcp__studio__search_kb"}; !slices.Equal(got, want) {
 		t.Errorf("rules %v, want %v", got, want)
 	}
-	for _, r := range machineRulesAll() {
+	for _, r := range machineRulesAll(studioMCPName) {
 		n := strings.TrimPrefix(r, studioToolPrefix)
 		if !chatReadTools[n] || asksFirst(n) || chatNoAsk[n] || strings.ContainsAny(r, "*( ") {
 			t.Errorf("%s is allowed", r)

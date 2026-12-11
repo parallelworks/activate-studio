@@ -48,8 +48,8 @@ const forcedLog = path.join(dir, 'forced.log')
 const odd = ['with space.md', "it's.md", 'café ☕.md', '-dash.md', '$(touch pwned).md']
 
 if (!skip) {
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')])
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')])
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')], { timeout: 30_000 })
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')], { timeout: 30_000 })
   fs.copyFileSync(path.join(dir, 'id.pub'), path.join(dir, 'authorized_keys'))
   fs.chmodSync(path.join(dir, 'authorized_keys'), 0o600)
   exe(path.join(dir, 'fake-gufi', 'gufi_query'), `#!/usr/bin/env python3
@@ -102,7 +102,7 @@ db.execute('CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDE
 for n, (name, text) in enumerate(json.load(sys.stdin)):
     db.execute('INSERT INTO words VALUES (?, ?, ?)', (str(n), name, text))
 db.commit()
-`, folder], { input: JSON.stringify(rows) })
+`, folder], { input: JSON.stringify(rows), timeout: 30_000 })
   }
   idxFolder(idx, [['report.md', 'report, from the index\n']])
   write(path.join(data, 'report.md'), 'report, the original file\n')

@@ -910,3 +910,20 @@ func TestPlanFollowsTheSkipList(t *testing.T) {
 		t.Errorf("plan with the built-in list %v", got)
 	}
 }
+
+// A file of a type left out is not read: the pass passes it by, case
+// aside.
+func TestPlanPassesByTypesLeftOut(t *testing.T) {
+	kb := t.TempDir()
+	for _, rel := range []string{"a.docx", "b.PDF", "c.pdf", "d.xlsx"} {
+		put(t, filepath.Join(kb, rel), []byte("x"))
+	}
+	x := newX(t, Options{})
+	got, err := x.Plan(PassOptions{KBRoot: kb, SkipTypes: []string{".pdf", ".xlsx"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "a.docx" {
+		t.Errorf("plan %v", got)
+	}
+}

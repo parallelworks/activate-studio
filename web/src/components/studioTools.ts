@@ -25,6 +25,10 @@ export interface MachineTools {
   uncommand?: string
   /** Whether the machine reached this Studio over HTTPS when last asked. */
   reach?: ToolsReachState
+  /** The tools come over a connection the Studio opens to the machine, so
+   *  the machine reaches no address; why it is down now, when it is. */
+  relay?: boolean
+  relayDown?: string
 }
 
 /** Whether a machine reaches the Studio's address over HTTPS (server-go
@@ -50,6 +54,8 @@ export interface SetupResult {
   tools?: number
   worked?: boolean
   why?: string
+  /** They come over the Studio's own connection to the machine. */
+  relay?: boolean
   /** now: the session in front has them already; next: sessions started
    *  there from now on do. */
   live?: 'now' | 'next'
@@ -122,7 +128,7 @@ export function setupSaid(r: SetupResult, where: string, inChat = true): string 
   const n = r.tools ? ` (${r.tools} of them)` : ''
   const how = r.already || r.changed === false
     ? `pw code on ${where} already has this Studio's tools${n}, as you.`
-    : `pw code on ${where} now has this Studio's tools${n}, as you, through its own ACTIVATE sign-in; no key was made.`
+    : `pw code on ${where} now has this Studio's tools${n}, as you, ${r.relay ? RELAYED : 'through its own ACTIVATE sign-in; no key was made'}.`
   const live = r.live === 'now'
     ? ' This session has them now.'
     : ` Sessions you start there from now on have them${r.liveWhy ? `; this one could not take them now (${r.liveWhy.replace(/\.$/, '')})` : inChat ? `; one already open, this one included, ${KEEPS_TOOLS}` : `; one already open ${KEEPS_TOOLS}`}.`
@@ -130,6 +136,14 @@ export function setupSaid(r: SetupResult, where: string, inChat = true): string 
     ? ` Its tools that only read still ask there, as the Studio could not allow them: ${r.allowWhy.replace(/\.$/, '')}.`
     : r.allows?.length ? ` The ${r.allows.length} that only read run without asking when you type in a session there.` : ''
   return how + live + reads
+}
+
+/** How the tools reach a machine the Studio keeps a connection to. */
+export const RELAYED = 'over a connection the Studio opens to it, while the Studio is open'
+
+/** What is said where that connection is down. */
+export function relayDownSaid(where: string, why: string): string {
+  return `The Studio's connection to ${where} is down now: ${why.replace(/\.$/, '')}. It opens again by itself, and before a message you send there.`
 }
 
 /** What pw code does with MCP servers: it reads them when a session

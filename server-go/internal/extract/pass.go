@@ -401,6 +401,9 @@ type PassOptions struct {
 	// Skip are the folder names the pass does not enter, the index's skip
 	// file's. Nil is SkipDirs.
 	Skip map[string]bool
+	// SkipTypes are the file types (skipfile.CleanTypes) whose files are
+	// passed by unread: they keep their names in the index alone.
+	SkipTypes []string
 	// Progress is called with the files done of those found.
 	Progress func(done, total int)
 }
@@ -693,6 +696,9 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if p.NoRecurse || skip[d.Name()] || staging.Name(d.Name()) {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if skipfile.TypeOf(d.Name(), p.SkipTypes) {
 			return nil
 		}
 		k := x.KindOf(d.Name())

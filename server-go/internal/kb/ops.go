@@ -527,12 +527,13 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 	return nil
 }
 
-// DeleteFile removes one file and its caches, then re-indexes what covers it.
-func (f *Files) DeleteFile(ctx context.Context, rel, abs string) (int64, error) {
+// DeleteFile removes one file and its caches. What covers it in the index
+// is the caller's to re-index (indexAfter).
+func (f *Files) DeleteFile(rel, abs string) error {
 	if err := os.Remove(abs); err != nil {
-		return 0, err
+		return err
 	}
 	f.dropCaches(rel)
 	f.Links.Deleted("", PrimaryID, trimSlashes(rel))
-	return ReindexForFile(ctx, f.Indexer, rel)
+	return nil
 }

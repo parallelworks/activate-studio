@@ -444,3 +444,43 @@ func TestAPageMayFollowThePlatformSignIn(t *testing.T) {
 		t.Fatal("/api/me/platform-sign-in may not be followed")
 	}
 }
+
+// A write to a library reads its files again at once on every socket that
+// follows them, whatever their pace, and nothing else.
+func TestAPokeReadsALibrarysFilesAtOnce(t *testing.T) {
+	st, s, base := start(t)
+	st.set("/api/kb/stat", `{"size":1}`)
+	ws, err := dial(t, base, "/api/live", "ada", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat := "/api/kb/stat?path=a.md&library=kb"
+	say(t, ws, want(map[string][2]int64{stat: {3_600_000, 0}, "/api/fleet": {3_600_000, 0}}))
+	for seen := map[any]bool{}; len(seen) < 2; {
+		seen[next(t, ws)["path"]] = true
+	}
+	fleet := st.count("/api/fleet")
+	st.set("/api/kb/stat", `{"size":2}`)
+	began := time.Now()
+	s.Poke()
+	// Within a second of its last read, it is read when the second is over.
+	f := next(t, ws)
+	if f["path"] != stat || f["body"].(map[string]any)["size"] != 2.0 {
+		t.Fatalf("poked: %v", f)
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("read after %v", took)
+	}
+	// A burst of them is one read or two.
+	reads := st.count(stat)
+	for range 20 {
+		s.Poke()
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if n := st.count(stat) - reads; n < 1 || n > 2 {
+		t.Fatalf("%d reads for a burst", n)
+	}
+	if st.count("/api/fleet") != fleet {
+		t.Fatal("a path that shows no library's files was read")
+	}
+}

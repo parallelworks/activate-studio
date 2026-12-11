@@ -229,3 +229,67 @@ func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 		t.Fatalf("the whole caches were pruned %d times, want 1 within the hour of the last", alls)
 	}
 }
+
+// Stopping a sweep stops its prune of the whole caches, which can take
+// minutes over a large cache and holds every queued job behind it; the
+// next sweep prunes them.
+func TestStoppingASweepStopsItsPrune(t *testing.T) {
+	f := newFixture(t)
+	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
+		t.Fatalf("build %s %v", j.State, j.Error)
+	}
+	gone := filepath.Join(f.ix.P.ExtractCache, "gone-top.md.txt")
+	write(t, gone, "cached")
+	f.ix.mu.Lock()
+	f.ix.prunedAll = time.Now().Add(-pruneAllEvery)
+	f.ix.mu.Unlock()
+	change := func(file, text string) {
+		t.Helper()
+		write(t, filepath.Join(f.kb, file), text)
+		later := time.Now().Add(2 * time.Second)
+		os.Chtimes(filepath.Join(f.kb, file), later, later)
+	}
+
+	release := make(chan struct{})
+	began := make(chan struct{}, 1)
+	pruneStarted = func() {
+		began <- struct{}{}
+		<-release
+	}
+	t.Cleanup(func() { pruneStarted = nil })
+	change("alpha/note.md", "now about the bilbyfish\n")
+	swept := make(chan struct{})
+	go func() {
+		f.ix.Sweep(context.Background(), func(string) {})
+		close(swept)
+	}()
+	select {
+	case <-began:
+	case <-time.After(30 * time.Second):
+		close(release)
+		t.Fatal("the sweep did not prune the whole caches")
+	}
+	f.ix.CancelAll()
+	close(release)
+	select {
+	case <-swept:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the stopped sweep did not end")
+	}
+	f.ix.mu.Lock()
+	last := f.ix.lastFinished
+	f.ix.mu.Unlock()
+	if last == nil || last.State != "cancelled" {
+		t.Fatalf("the stopped sweep: %+v", last)
+	}
+	if !exists(gone) {
+		t.Fatal("the prune walked on after its sweep was stopped")
+	}
+
+	pruneStarted = nil
+	change("beta/note.md", "now about the quollfish\n")
+	f.ix.Sweep(context.Background(), func(string) {})
+	if exists(gone) {
+		t.Fatal("the next sweep did not prune what the stopped one left")
+	}
+}

@@ -41,10 +41,10 @@ write(path.join(home, 'scratch', 'tmp', 'spill.bin'), Buffer.alloc(7000, 97))
 for (const d of ['idx', 'arch-idx', 'scr-idx']) fs.mkdirSync(path.join(home, d), { recursive: true })
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'archive'), path.join(home, 'arch-idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'scratch'), path.join(home, 'scr-idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'archive'), path.join(home, 'arch-idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'scratch'), path.join(home, 'scr-idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 
 const R = await import('../dist/remoteExec.js')
@@ -162,7 +162,7 @@ test('a site carries its options: read back, shown, a socket per place reached, 
   // (user, host name, port, jump host), which ssh works out itself, and a
   // hash of the library's options when it has any: options apply when ssh
   // logs in, so a set of options gets a connection of its own.
-  const sockOf = argv => execFileSync('ssh', ['-G', ...argv], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').find(l => l.startsWith('controlpath '))
+  const sockOf = argv => execFileSync('ssh', ['-G', ...argv], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }).toString().split('\n').find(l => l.startsWith('controlpath '))
   const withJump = R.sshArgv(site, 'CMD').slice(1, -1)
   const plain = R.sshArgv(R.sshSite('me@box', 2222), 'CMD').slice(1, -1)
   const timeoutOnly = R.sshArgv(R.sshSite('me@box', 2222, R.parseSshOptions('-o ConnectTimeout=20')), 'CMD').slice(1, -1)
@@ -193,7 +193,7 @@ test('a socket per account reached and set of options: the same options share on
   // As ssh expands them, with no ~/.ssh/config: an alias and user@host
   // with no options are one socket, and the same with options another.
   const me = os.userInfo().username
-  const expand = site => execFileSync('ssh', ['-G', '-F', '/dev/null', ...R.sshArgv(site, 'x').slice(1, -1)], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const expand = site => execFileSync('ssh', ['-G', '-F', '/dev/null', ...R.sshArgv(site, 'x').slice(1, -1)], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 })
     .toString().split('\n').find(l => l.startsWith('controlpath '))
   assert.equal(expand(R.sshSite('127.0.0.1')), expand(R.sshSite(`${me}@127.0.0.1`)))
   assert.notEqual(expand(R.sshSite(`${me}@127.0.0.1`, null, kh)), expand(R.sshSite(`${me}@127.0.0.1`)))
@@ -394,7 +394,7 @@ test('a library that names the user and one that takes it from ssh config are on
   // Indexes of their own: a folder can be one library only.
   for (const [src, to] of [['proj', 't-idx'], ['scratch', 'c-idx']]) {
     fs.mkdirSync(path.join(home, to), { recursive: true })
-    execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, src), path.join(home, to)], { stdio: 'ignore' })
+    execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, src), path.join(home, to)], { stdio: 'ignore', timeout: 120_000 })
   }
   for (const [label, destination, indexRoot] of [['Typed', 'me@restricted-box', path.join(home, 't-idx', 'proj')], ['Config', 'restricted-box', path.join(home, 'c-idx', 'scratch')]]) {
     const r = await call('POST', '/api/user-libraries/ssh', { destination, gufiBin, label, indexRoot })
@@ -435,7 +435,7 @@ test('libraries on one host with different ssh options are a connection and a wa
   if (!(await V.gufiVtAvailable())) return t.skip('this GUFI has no gufi_vt')
   for (const [src, to] of [['proj', 'p-idx'], ['archive', 'o-idx']]) {
     fs.mkdirSync(path.join(home, to), { recursive: true })
-    execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, src), path.join(home, to)], { stdio: 'ignore' })
+    execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, src), path.join(home, to)], { stdio: 'ignore', timeout: 120_000 })
   }
   const kh = path.join(dir, 'known_hosts_opts')
   const opts = `-o UserKnownHostsFile=${kh} -o StrictHostKeyChecking=accept-new`

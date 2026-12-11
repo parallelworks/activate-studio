@@ -28,9 +28,9 @@ const index = (name, tables) => {
   const src = path.join(dir, 'src', name)
   for (let i = 0; i < 30; i++) write(path.join(src, `a${String(i).padStart(2, '0')}`, 'deep', 'x', 'y', 'f.txt'), 'x')
   fs.mkdirSync(path.join(dir, 'indexes'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', src, path.join(dir, 'indexes')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', src, path.join(dir, 'indexes')], { stdio: 'ignore', timeout: 120_000 })
   const root = path.join(dir, 'indexes', name)
-  for (const [rel, sql] of tables) execFileSync(path.join(gufiBin, 'gufi_sqlite3'), [path.join(root, rel, 'db.db'), sql])
+  for (const [rel, sql] of tables) execFileSync(path.join(gufiBin, 'gufi_sqlite3'), [path.join(root, rel, 'db.db'), sql], { timeout: 120_000 })
   return root
 }
 const GVEC = 'CREATE TABLE gvec (cid INTEGER PRIMARY KEY, fp384 BLOB); CREATE TABLE gvecmodel (model TEXT);'
@@ -38,7 +38,7 @@ const WORDS = 'CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT);'
 let few, none
 if (!skip) {
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
   few = index('few', [['a29/deep/x/y', GVEC], ['a28/deep/x', WORDS]])
   none = index('none', [])
 }
@@ -101,7 +101,7 @@ test('an index with none is known to have none once counted, and not searched fo
 
 test('a count that began before a change is not taken: the tree is counted again', { skip }, async () => {
   // Vectors arrive in a folder past the sample while a count may be running.
-  execFileSync(path.join(gufiBin, 'gufi_sqlite3'), [path.join(none, 'a27', 'deep', 'db.db'), GVEC])
+  execFileSync(path.join(gufiBin, 'gufi_sqlite3'), [path.join(none, 'a27', 'deep', 'db.db'), GVEC], { timeout: 120_000 })
   L.staleProbe(none)
   await L.probeLibrary(none)
   await L.capsCountedForTests()

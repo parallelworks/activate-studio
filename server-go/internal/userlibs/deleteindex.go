@@ -39,7 +39,11 @@ func IndexFolder(d *libraries.UserDef) string {
 // and says what it did: deleted, kept (the folder holds other files, which
 // stay), gone (nothing there), or why not: refused (the folder is /, home,
 // or the indexed folder, inside it or around it), foreign (no index the
-// Studio wrote), notdir.
+// Studio wrote), notdir. A folder inside the indexed one is the Studio's
+// where it is in a .activate-studio there, which the index leaves out.
+// What says the Studio wrote it is its record, or the mark a build leaves
+// until it has one (build_run.sh); only under the Studio's own folder at
+// home is one with neither taken for its own.
 const indexDeleteSh = `idx=$1 src=$2
 [ -e "$idx" ] || [ -L "$idx" ] || { echo gone; exit 0; }
 [ -d "$idx" ] && [ ! -L "$idx" ] || { echo notdir; exit 0; }
@@ -48,18 +52,23 @@ home=$(cd ~ 2>/dev/null && pwd -P)
 case "$real" in /|"$home") echo refused; exit 0 ;; esac
 for s in "$src" "$(cd -P -- "$src" 2>/dev/null && pwd -P)"; do
   [ -n "$s" ] || continue
-  case "$real/" in "${s%/}/"*) echo refused; exit 0 ;; esac
+  case "$real/" in "${s%/}/"*)
+    case "${real#"${s%/}"}" in */.activate-studio/?*) ;; *) echo refused; exit 0 ;; esac ;;
+  esac
   case "${s%/}/" in "$real/"*) echo refused; exit 0 ;; esac
 done
-if [ ! -f "$real/.studio-index.json" ]; then
+if [ ! -f "$real/.studio-index.json" ] && [ ! -f "$real/.studio-index-of" ]; then
   case "$real" in "$home"/.activate-studio/indexes/?*) ;; *) echo foreign; exit 0 ;; esac
 fi
 for t in "$real"/*; do
   [ -d "$t" ] && [ ! -L "$t" ] && [ -f "$t/db.db" ] && rm -rf -- "$t"
 done
-rm -rf -- "$real/.studio-index.json" "$real/.studio-index.json.tmp" "$real/.build" "$real"/.build-* "$real/.old" "$real"/.old-* \
+rm -rf -- "$real/.studio-index.json" "$real/.studio-index.json.tmp" "$real/.studio-index-of" "$real/.build" "$real"/.build-* "$real/.old" "$real"/.old-* \
   "$real/.extract" "$real/.embed-cache.db" "$real/.extdb" "$real/.parking" "$real/.skip" "$real/.update.log"
 rmdir -- "$real" 2>/dev/null
+# The Studio's own folder on shared storage goes with its last index.
+up=${real%/*}
+case "$up" in "$home"/*) ;; */.activate-studio/indexes) rmdir -- "$up" "${up%/*}" 2>/dev/null ;; esac
 if [ -d "$real" ]; then echo kept; else echo deleted; fi
 exit 0`
 

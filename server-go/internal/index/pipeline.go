@@ -639,9 +639,12 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	if err != nil {
 		return "", err
 	}
-	skip := ix.SkipDirs()
+	skip, types := ix.SkipDirs(), ix.SkipTypes()
 	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
 		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile)
+	if len(types) > 0 {
+		args = append(args, "--skip-types-file", ix.P.SkipTypesFile)
+	}
 	if s.subdir != "" {
 		args = append(args, "--subdir", s.subdir)
 	}
@@ -667,7 +670,7 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip); ok {
+	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types); ok {
 		if c.aborted() {
 			return "", ErrCancelled
 		}
@@ -726,8 +729,8 @@ func convertedNote(converted, reused, failed int) string {
 // cache private) is left to the child, which reports it as before. ocr is
 // the OCR setting: where tesseract can't run, a thin PDF entry still
 // starts the child, which then keeps it. skip is the skip file's names,
-// which the child passes over.
-func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip []string) (reused, online int, ok bool) {
+// which the child passes over, and types the file types it does not read.
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string) (reused, online int, ok bool) {
 	if posixaccess.FileLevel() {
 		return 0, 0, false
 	}
@@ -756,7 +759,7 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		return 0, 0, false
 	}
 	reused, online, ok, err = x.UnchangedOnline(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse,
-		Skip: skipfile.Set(skip)})
+		Skip: skipfile.Set(skip), SkipTypes: types})
 	if err != nil || !ok || logged {
 		return 0, 0, false
 	}
@@ -839,9 +842,10 @@ func (c *jobCtx) text(o textScope) error {
 	res, err := WriteWords(c.ctx, WordsOptions{
 		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, Download: c.download, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
-		Skip:     skipfile.Set(ix.SkipDirs()),
-		Progress: func(done, total int) { ph.progress(done, total, nil) },
-		Warn:     func(s string) { c.log("text: " + strings.TrimSpace(s)) },
+		Skip:      skipfile.Set(ix.SkipDirs()),
+		SkipTypes: ix.SkipTypes(),
+		Progress:  func(done, total int) { ph.progress(done, total, nil) },
+		Warn:      func(s string) { c.log("text: " + strings.TrimSpace(s)) },
 		Unread: func(u extract.Unread) {
 			c.log("text: cannot read " + u.Path + ": " + u.Reason)
 			c.addUnread(1, []extract.Unread{u})
@@ -853,11 +857,33 @@ func (c *jobCtx) text(o textScope) error {
 	if err != nil {
 		return fmt.Errorf("text: %w", err)
 	}
+	c.notIndexed(res.Missing, res.Absent)
 	if res.NameOnly > 0 {
 		c.log(fmt.Sprintf("text: %s files indexed by name only: their permissions are narrower than their folder's, and anyone who can enter a folder can read its index (%s)", enUS(res.NameOnly), posixaccess.Env))
 	}
 	ph.finish(fmt.Sprintf("%s files with text", enUS(res.Files)))
 	return nil
+}
+
+// notIndexed records documents that were read but whose text is not in
+// the index: each named in the log with why, and counted on the job and
+// the documents pass's DocumentsRead, for the card's one line.
+func (c *jobCtx) notIndexed(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	for _, u := range list {
+		c.log("text: not in the index: " + u.Path + ": " + u.Reason)
+	}
+	if count > len(list) {
+		c.log(fmt.Sprintf("text: and %s more documents read are not in the index", enUS(count-len(list))))
+	}
+	c.with(func(j *IndexJob) {
+		j.NotIndexed += count
+		if c.read != nil {
+			c.read.NotIndexed += count
+		}
+	})
 }
 
 // startClones starts the text phase's clones of previous, the live index
@@ -1571,7 +1597,7 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
-	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
+	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 // StartBuild is startBuild: the whole main folder, as one job; a second
@@ -1643,13 +1669,18 @@ const KindExtdb = "extdb"
 
 // RunOtherJob runs work as a job of the folder's index, in turn with its
 // other jobs, so no sync swaps a folder of its tree while work runs, and
-// waits for it: its error, ErrCancelled, or ctx's.
+// waits for it: its error, ErrCancelled, or ctx's. When ctx ends first, the
+// job is stopped and waited for, so nothing of it is left running.
 func (ix *Indexer) RunOtherJob(ctx context.Context, kind, label string, work func(log func(string)) error) error {
 	rec, err := ix.enqueue(kind, "", label, func(c *jobCtx) error { return work(c.log) }, "")
 	if err != nil {
 		return err
 	}
 	_, err = rec.wait(ctx)
+	if ctx.Err() != nil {
+		ix.Cancel(rec.pub.ID)
+		<-rec.done
+	}
 	return err
 }
 

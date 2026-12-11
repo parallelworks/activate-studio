@@ -9,7 +9,7 @@ const EFFECTIVE = {
   sweepIntervalSec: 300, searchEngine: 'parallel', historyIntervalSec: 86400, suggestedPrompts: [], visionModel: '', disabledTools: [],
   customTools: [], ragDefaultModel: '', ragTopK: 6, ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true,
   mcpServers: [], delegationEnabled: true, delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner',
-  voiceEnabled: false, voiceUrl: '', ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false,
+  voicePreview: false, voiceService: '', ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false,
   chatSharedHistory: false, bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: '', sections: [], aiEnabled: true,
 }
 

@@ -116,12 +116,37 @@ type ConvertReport struct {
 	Dropped int `json:"dropped"`
 	// VectorsKept: the index's vectors stayed in its own tables (gvec),
 	// since Vectors was not asked for.
-	VectorsKept bool   `json:"vectorsKept,omitempty"`
-	WrittenAt   string `json:"writtenAt,omitempty"`
+	VectorsKept bool `json:"vectorsKept,omitempty"`
+	// Left counts the files whose text stays in their folders' own
+	// tables, since no record in GUFI's format can key them; Kept names
+	// the first of them, with why (ExportStats).
+	Left      int        `json:"left,omitempty"`
+	Kept      []LeftFile `json:"kept,omitempty"`
+	WrittenAt string     `json:"writtenAt,omitempty"`
 	// Error is a failure after the shards were read back (dropping the
 	// Studio's tables): the tree is in GUFI's format, with some of the
 	// Studio's tables left, which the next conversion drops.
 	Error string `json:"error,omitempty"`
+}
+
+// IndexRel is a folder of an index tree as WalkIndex names it: relative
+// to the tree, with slashes, "" for the tree itself.
+func IndexRel(tree, dir string) string {
+	rel, err := filepath.Rel(tree, dir)
+	if err != nil || rel == "." {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+// LeftNote says, in one line, that n files keep their text in the
+// Studio's own tables.
+func LeftNote(n int) string {
+	what := "1 file keeps its"
+	if n != 1 {
+		what = fmt.Sprintf("%d files keep their", n)
+	}
+	return what + " text in the index's own tables: GUFI's external databases cannot key them (the index log says why)"
 }
 
 // studioTables are the Studio's own text and vector tables in a db.db.
@@ -277,14 +302,27 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	rep.Format, rep.Files, rep.Shards, rep.Vectors, rep.Chunks = Prefix, sh.Files, sh.Shards, sh.Vectors, got.vectors
 	rep.VectorsKept = gvec && !moveVecs
 	rep.WrittenAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	// Now the Studio's own tables go: text always, vectors where they moved.
+	// Now the Studio's own tables go: text always, vectors where they
+	// moved; but not in a folder with text the export could not put.
 	drop := []string{"words"}
 	if moveVecs {
 		drop = append(drop, "gvec", "gvecmodel", "gchunks")
 	}
+	rep.Left, rep.Kept = ex.Left, ex.Kept
+	dirs := make([]string, len(owns))
+	for i, w := range owns {
+		dirs[i] = w.dir
+	}
+	keep, held := Droppable(tree, dirs, ex)
 	var dbs []string
-	for _, w := range owns {
-		dbs = append(dbs, filepath.Join(w.dir, "db.db"))
+	for _, d := range keep {
+		dbs = append(dbs, filepath.Join(d, "db.db"))
+	}
+	for d, why := range held {
+		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, d), Why: "the folder keeps its own tables: " + why})
+	}
+	if ex.Left > 0 {
+		note = strings.TrimPrefix(note+"; "+LeftNote(ex.Left), "; ")
 	}
 	n, derr := dropTables(ctx, sqlite3, dbs, drop)
 	rep.Dropped = n

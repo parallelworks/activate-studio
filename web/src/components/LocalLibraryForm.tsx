@@ -4,6 +4,7 @@ import { api, type FolderChoice, type IndexDepth, type SettingsLibrary } from '.
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
 import { CreateConfirm, makeLabel, postJson, StepList, type CheckStep } from './LibraryFormParts'
 import { FolderBrowser } from './PrimaryFolder'
+import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from './LeaveOut'
 
 const EMPTY = { indexRoot: '', sourceRoot: '', label: '', id: '' }
 
@@ -69,6 +70,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
   const [confirming, setConfirming] = useState(false)
   const [more, setMore] = useState(false)
   const [depth, setDepth] = useState<IndexDepth>(DEFAULT_LIBRARY_DEPTH)
+  const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
   const ocr = useOcrHere(build)
   const [suggestions, reloadSuggestions] = useFolderSuggestions(build && browse)
   const [picked, setPicked] = useState<FolderSuggestion | null>(null)
@@ -103,8 +105,8 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
   const startBuild = async () => {
     setBusy('add'); setError(null)
     try {
-      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length })
-      setForm(EMPTY); setCheck(null); setChecked(''); setPicked(null)
+      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length, ...leaveOutBody(leave) })
+      setForm(EMPTY); setCheck(null); setChecked(''); setPicked(null); setLeave(NO_LEAVE_OUT)
       reloadSuggestions()
       onAdded?.(r.library)
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(null) }
@@ -191,6 +193,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
           <Input label="Identifier" hint="optional" placeholder="made from the label" spellCheck={false} value={form.id}
             description="Lowercase letters, digits, dashes. Names the library's folder under All libraries."
             onChange={e => set({ id: e.target.value })} />
+          {build && <LeaveOutFields value={leave} onChange={setLeave} disabled={busy !== null} />}
         </div>
       )}
       {browsing && (

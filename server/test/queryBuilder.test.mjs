@@ -42,8 +42,8 @@ write(path.join(dir, 'other', 'data', 'tiny.txt'), 10, day('2018-03-03'))
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 fs.mkdirSync(path.join(dir, 'other-idx'), { recursive: true })
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'other'), path.join(dir, 'other-idx')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'other'), path.join(dir, 'other-idx')], { stdio: 'ignore', timeout: 120_000 })
 }
 fs.writeFileSync(path.join(dir, 'ix', 'libraries.json'), JSON.stringify([{ id: 'other', label: 'other', indexRoot: path.join(dir, 'other-idx', 'other') }]))
 

@@ -134,7 +134,7 @@ function archiveOf(version, { outside = false, ...opts } = {}) {
   payloadTree(path.join(dir, 'activate-studio'), version, opts)
   if (outside) write(path.join(dir, 'evil.txt'), 'x\n')
   const file = path.join(dir, ASSET)
-  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'activate-studio', ...(outside ? ['evil.txt'] : [])])
+  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'activate-studio', ...(outside ? ['evil.txt'] : [])], { timeout: 120_000 })
   assert.equal(r.status, 0, String(r.stderr))
   return file
 }
@@ -194,7 +194,7 @@ async function fresh(version = 'v1.139', { kind = 'user', tree = {}, timings } =
   for (const d of [LIB, tmp + '/ro']) {
     try { fs.chmodSync(d, 0o755) } catch { /* not there */ }
   }
-  spawnSync('chmod', ['-R', 'u+w', LIB])
+  spawnSync('chmod', ['-R', 'u+w', LIB], { timeout: 120_000 })
   fs.rmSync(LIB, { recursive: true, force: true })
   fs.rmSync(UPD, { recursive: true, force: true })
   fs.rmSync(CALLS, { force: true })
@@ -665,7 +665,7 @@ async function killedAt(hang) {
 
 /** The launcher's way in: the recovery script of whichever copy is left, run on the payload's path. */
 function recoverFrom(dir, { wait = '0' } = {}) {
-  const r = spawnSync('bash', [path.join(dir, 'studio-recover.sh'), ROOT, DATA], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', STUDIO_RECOVER_WAIT: wait } })
+  const r = spawnSync('bash', [path.join(dir, 'studio-recover.sh'), ROOT, DATA], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', STUDIO_RECOVER_WAIT: wait }, timeout: 120_000 })
   return { status: r.status, out: String(r.stdout) + String(r.stderr) }
 }
 const log = () => { try { return fs.readFileSync(path.join(DATA, 'logs', 'studio.log'), 'utf8') } catch { return '' } }
@@ -787,7 +787,7 @@ test('a payload that is there, with no swap file, is left alone; a tree that is 
   const before = snapshot(ROOT)
   assert.equal(recoverFrom(ROOT).status, 0)
   assert.deepEqual(snapshot(ROOT), before)
-  const lone = spawnSync('bash', [path.join(ROOT, 'studio-recover.sh'), path.join(tmp, 'nowhere', 'activate-studio'), DATA], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', STUDIO_RECOVER_WAIT: '0' } })
+  const lone = spawnSync('bash', [path.join(ROOT, 'studio-recover.sh'), path.join(tmp, 'nowhere', 'activate-studio'), DATA], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', STUDIO_RECOVER_WAIT: '0' }, timeout: 120_000 })
   assert.equal(lone.status, 1)
   assert.match(String(lone.stdout), /nothing to restore it from/)
 })
@@ -881,18 +881,18 @@ test('the three-stop rollback still applies to an update the run loop finished i
 
 // ---- the signing script ----
 
-const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8' }).stdout ?? ''
+const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8', timeout: 30_000 }).stdout ?? ''
 test('deploy/linux/sign_release.sh signs a manifest the server accepts', { skip: /^OpenSSL [3-9]/.test(opensslVersion) ? false : 'needs OpenSSL 3' }, async () => {
   const dir = fs.mkdtempSync(path.join(tmp, 'sign-'))
   const key = path.join(dir, 'key.pem')
   const pub = path.join(dir, 'pub.pem')
-  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key]).status, 0)
-  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub]).status, 0)
+  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key], { timeout: 30_000 }).status, 0)
+  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub], { timeout: 30_000 }).status, 0)
   const pubText = fs.readFileSync(pub, 'utf8')
   // Built one commit past the tag; the manifest names the release.
   const archive = archiveOf('v1.140-1-gabc1234', { key: pubText, manifest: { minGlibc: '2.34' } })
   const sign = (env, ...args) => spawnSync('bash', [path.join(LINUX, 'sign_release.sh'), archive, ...args], {
-    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8', timeout: 120_000,
   })
   let r = sign({ STUDIO_UPDATE_SIGNING_KEY_FILE: key })
   assert.notEqual(r.status, 0, 'a key that does not match the committed public key is refused')
@@ -1000,7 +1000,7 @@ test('a root-owned read-only /opt install (a package) is told the command and wr
     const root = path.join(opt, 'activate-studio')
     process.env.STUDIO_PAYLOAD_ROOT = root
     // Read-only the way a package leaves it: no write bit in the tree, nor in the directory above.
-    spawnSync('chmod', ['-R', 'a-w', opt])
+    spawnSync('chmod', ['-R', 'a-w', opt], { timeout: 120_000 })
     try {
       const before = snapshot(root)
       assert.equal(U.updateMode(), 'package', String(kind))
@@ -1021,7 +1021,7 @@ test('a root-owned read-only /opt install (a package) is told the command and wr
       assert.deepEqual(snapshot(root), before)
       assert.deepEqual(stops, [])
     } finally {
-      spawnSync('chmod', ['-R', 'u+w', opt])
+      spawnSync('chmod', ['-R', 'u+w', opt], { timeout: 120_000 })
       fs.renameSync(opt, LIB)
     }
   }
@@ -1035,6 +1035,6 @@ test('a tree with no run loop is not a payload', async () => {
 
 test.after(() => {
   server.close()
-  spawnSync('chmod', ['-R', 'u+w', tmp])
+  spawnSync('chmod', ['-R', 'u+w', tmp], { timeout: 120_000 })
   fs.rmSync(tmp, { recursive: true, force: true })
 })

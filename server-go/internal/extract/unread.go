@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -32,6 +33,7 @@ const (
 	ReasonTooLarge = "too large"
 	ReasonTimeout  = "timed out"
 	ReasonNoText   = "no text found"
+	ReasonDenied   = "no permission to open it"
 )
 
 // ErrDownload is a file online only whose download failed.
@@ -59,6 +61,8 @@ func ReasonFor(path string, err error) string {
 		return false
 	}
 	switch {
+	case errors.Is(err, fs.ErrPermission) || has("permission denied", "operation not permitted", "access is denied"):
+		return ReasonDenied
 	case has("password", "encrypted"):
 		return ReasonPassword
 	case errors.Is(err, context.DeadlineExceeded) || has("timed out", "deadline exceeded"):

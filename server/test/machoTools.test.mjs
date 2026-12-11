@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 const REPO = path.resolve(import.meta.dirname, '..', '..')
 const MAC = path.join(REPO, 'deploy', 'mac')
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'macho-')))
-const hasPython = spawnSync('python3', ['--version']).status === 0
+const hasPython = spawnSync('python3', ['--version'], { timeout: 30_000 }).status === 0
 
 const LC_ID_DYLIB = 0xd, LC_LOAD_DYLIB = 0xc, LC_RPATH = 0x8000001c, LC_CODE_SIGNATURE = 0x1d, LC_BUILD_VERSION = 0x32
 const PAGE = 4096
@@ -101,7 +101,7 @@ const write = (file, body, mode = 0o755) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, body, { mode })
 }
-const py = (script, args) => spawnSync('python3', [path.join(MAC, script), ...args], { encoding: 'utf8' })
+const py = (script, args) => spawnSync('python3', [path.join(MAC, script), ...args], { encoding: 'utf8', timeout: 60_000 })
 // A build-machine path long enough for its @loader_path form to fit in place.
 const BUILT = '/Users/runner/work/studio/deploy/mac/out/.gufi-work.abc123/deps/lib'
 
@@ -199,7 +199,7 @@ function gufiTree(root, { minos = '14.0', target = '14.0' } = {}) {
   write(path.join(root, 'README.txt'), 'GUFI\n', 0o644)
   write(path.join(root, 'manifest.json'), JSON.stringify({ deploymentTarget: target }), 0o644)
 }
-const checkGufi = args => spawnSync('bash', [path.join(MAC, 'check_gufi.sh'), ...args], { encoding: 'utf8' })
+const checkGufi = args => spawnSync('bash', [path.join(MAC, 'check_gufi.sh'), ...args], { encoding: 'utf8', timeout: 120_000 })
 
 test('check_gufi.sh passes a tree built for its target, and fails one that needs a newer macOS', { skip: !hasPython }, () => {
   const good = path.join(tmp, 'tree-good', 'gufi')
@@ -227,7 +227,7 @@ test('check_gufi.sh unpacks an archive and refuses one whose .sha256 does not ma
   const src = path.join(tmp, 'archive')
   gufiTree(path.join(src, 'gufi'))
   const archive = path.join(tmp, 'gufi-macos-arm64.tar.gz')
-  assert.equal(spawnSync('tar', ['-czf', archive, '-C', src, 'gufi']).status, 0)
+  assert.equal(spawnSync('tar', ['-czf', archive, '-C', src, 'gufi'], { timeout: 120_000 }).status, 0)
   const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
   fs.writeFileSync(`${archive}.sha256`, `${sum}  gufi-macos-arm64.tar.gz\n`)
   let r = checkGufi(['--static', archive])
@@ -240,7 +240,7 @@ test('check_gufi.sh unpacks an archive and refuses one whose .sha256 does not ma
 
 test('build_gufi.sh refuses a malformed deployment target or GUFI ref before doing anything', () => {
   const run = env => spawnSync('bash', [path.join(MAC, 'build_gufi.sh')], {
-    env: { PATH: process.env.PATH, HOME: tmp, OUT_DIR: path.join(tmp, 'never'), ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, OUT_DIR: path.join(tmp, 'never'), ...env }, encoding: 'utf8', timeout: 120_000,
   })
   let r = run({ MACOSX_DEPLOYMENT_TARGET: '14.0; touch /tmp/x' })
   assert.equal(r.status, 1)

@@ -94,7 +94,7 @@ test("enrich.py's and embed.py's index_text drop the line and nothing else", () 
     const r = spawnSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'indexer'))}); from ${mod} import index_text
 print(repr(index_text(${JSON.stringify(`${HEADER}\n\nSolver Handbook`)})))
 print(repr(index_text('plain text')))
-print(repr(index_text(${JSON.stringify(HEADER)})))`], { encoding: 'utf8' })
+print(repr(index_text(${JSON.stringify(HEADER)})))`], { encoding: 'utf8', timeout: 30_000 })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.stdout.trim().split('\n'), ["'Solver Handbook'", "'plain text'", "''"], mod)
   }
