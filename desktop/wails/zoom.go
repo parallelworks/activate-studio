@@ -1,9 +1,10 @@
 package main
 
-// The window's zoom: View, Zoom In, Zoom Out and Actual Size on macOS, and
-// Ctrl+=, Ctrl+- and Ctrl+0 on Linux (shell/shim.js). It is the web view's
-// own page zoom, WKWebView.pageZoom on macOS and WebKitGTK's zoom level on
-// Linux, as a browser zooms: the page lays out at the new size, and the
+// The window's zoom: View, Zoom In, Zoom Out and Actual Size on macOS and
+// Windows, and Ctrl+=, Ctrl+- and Ctrl+0 on Linux and Windows
+// (shell/shim.js). It is the web view's own page zoom, WKWebView.pageZoom on
+// macOS, WebKitGTK's zoom level on Linux and the WebView2 controller's zoom
+// factor on Windows, as a browser zooms: the page lays out at the new size, and the
 // pointer, the page's layout and what is drawn agree. The macOS window of
 // v1.190 and v1.191 zoomed with CSS zoom on the page's body instead, and in
 // WebKit that left them apart: menus opened away from their buttons, by
@@ -68,6 +69,16 @@ func (a *App) restoreZoom() {
 	a.zoom = z
 	a.mu.Unlock()
 	initPageZoom(z)
+}
+
+// launchZoom is the level the window opens at (restoreZoom).
+func (a *App) launchZoom() float64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.zoom <= 0 {
+		return 1
+	}
+	return a.zoom
 }
 
 // setZoom changes the window's zoom by op (nextZoom) and answers the level.

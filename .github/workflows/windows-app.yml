@@ -1,0 +1,257 @@
+# Build the Windows app (docs/WINDOWS-NATIVE.md) and test it on Windows, as
+# mac-app tests the macOS app on a Mac and linux-app the Linux one in each
+# distribution: the window's own tests on Windows, then the zip installed and
+# used the way a person does on a Windows runner (windows-2025, Windows
+# Server 2025, which shares Windows 11 24H2's code), by
+# deploy/windows/test_install.ps1: unzipped from a download, installed with
+# install.ps1, opened from the Start menu, its window starting the server and
+# drawing the Studio in WebView2, an index build and searches through the
+# window (by word, by meaning, by text OCR read), a library added, a Query,
+# the View menu's zoom, a second launch bringing the first window forward,
+# closing the window and killing it ending the server, the Visual C++
+# runtime offer, and uninstall.ps1 keeping the data. Screenshots of the
+# window are in the windows-window-shots artifact.
+#
+# GUFI and tesseract are built here in Cygwin (deploy/windows/build_gufi.sh,
+# build_ocr.sh); the rest of the app, Go and the web build, is built on
+# Linux by deploy/windows/build_app.sh, as a release would build it. Nothing
+# is published: the zip is a workflow artifact for 30 days.
+name: windows-app
+
+on:
+  workflow_dispatch:
+  # A change to the app, its build or the window, or to the Go server the
+  # window runs, is built and installed on Windows. The web client is only
+  # bundled, not exercised there, so it is left to CI.
+  pull_request:
+    paths:
+      - deploy/windows/**
+      - deploy/common/**
+      - desktop/wails/**
+      - server-go/**
+      - .github/workflows/windows-app.yml
+
+permissions: {}
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # GUFI (the lean build, sqlite-vec without llama.cpp) and tesseract, each
+  # with every Cygwin DLL it loads, built side by side in Cygwin.
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: gufi
+            packages: attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel
+          - component: ocr
+            packages: curl python3 tesseract-ocr
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # Cygwin's bash runs the scripts, which must keep their LF line ends.
+      - name: line ends
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
+        with:
+          packages: ${{ matrix.packages }}
+      - name: build ${{ matrix.component }} in Cygwin
+        shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          export PATH="/usr/local/bin:/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32"
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          start=$(date +%s)
+          OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash "deploy/windows/build_$COMPONENT.sh"
+          # The zip build_app.sh takes (GUFI_ZIP, OCR_ZIP), holding gufi/ or
+          # ocr/; Cygwin's links are stored as the files they lead to.
+          cd "$tmp/out"
+          python3 -I -c 'import os, sys, zipfile
+          top, out = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for d, dirs, files in os.walk(top):
+                  dirs.sort()
+                  for f in sorted(files):
+                      z.write(os.path.join(d, f))' "$COMPONENT" "$COMPONENT-windows-x64.zip"
+          sha256sum "$COMPONENT-windows-x64.zip" >"$COMPONENT-windows-x64.zip.sha256"
+          echo "build_$COMPONENT took $(( $(date +%s) - start )) s; $(du -sh "$COMPONENT" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.component }}
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The window's tests (desktop/wails) on Windows itself: its paths, its
+  # environment, its file lock and the DLL search, which the build job only
+  # compiles.
+  shell:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: desktop/wails/go.mod
+          cache: false
+      - name: go vet
+        working-directory: desktop/wails
+        run: go vet -tags desktop,production ./...
+      - name: the Wails window's tests
+        working-directory: desktop/wails
+        run: go test -tags desktop,production -p 4 ./...
+
+  # The app: the Go server, the web app and the window built here, with the
+  # two archives above, put together and checked (check_app.sh).
+  app:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # git describe names the build.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          # No cache: this job's output is what a release would ship.
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server-go/go.mod
+          # No cache: this job's output is what a release would ship.
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
+          merge-multiple: true
+      - name: the scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck -x -s bash -S warning deploy/windows/*.sh
+          pwsh -NoProfile -NonInteractive -File deploy/windows/lint.ps1
+      - name: install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: build the app
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+          CACHE_DIR: ${{ runner.temp }}/cache
+          SKIP_BUILD: "1"
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-windows-x64.zip.sha256 ocr-windows-x64.zip.sha256)
+          start=$(date +%s)
+          GUFI_ZIP="$RUNNER_TEMP/native/gufi-windows-x64.zip" OCR_ZIP="$RUNNER_TEMP/native/ocr-windows-x64.zip" \
+            deploy/windows/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### The app"
+            echo "build_app took $(( $(date +%s) - start )) s (the server, window and downloads included)"
+            echo '```'
+            ls -l "$OUT_DIR"/activate-studio-windows-x64.*
+            du -sh "$OUT_DIR/ACTIVATE Studio"
+            echo '```'
+            echo '```'
+            cat "$OUT_DIR/ACTIVATE Studio/manifest.json"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: activate-studio-windows-x64
+          path: |
+            ${{ runner.temp }}/out/activate-studio-windows-x64.zip
+            ${{ runner.temp }}/out/activate-studio-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The zip installed, used and uninstalled on Windows as a person would, in
+  # Windows PowerShell 5.1, the one every Windows has
+  # (deploy/windows/test_install.ps1, which runs by hand on any Windows 10 or
+  # 11 too).
+  install:
+    needs: app
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/windows/test_install.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-x64
+          path: ${{ runner.temp }}/in
+      # The runner's desktop is 1024x768; a laptop's is larger. Not every
+      # runner image can change it, which the test's first line records.
+      - name: the screen
+        shell: powershell
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Output "the screen stays as it is: $_" }
+          }
+      - name: install, use and uninstall it
+        shell: powershell
+        run: |
+          & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-x64.zip" -Out "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: shots
+        if: always()
+        with:
+          name: windows-window-shots
+          path: ${{ runner.temp }}/out/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-install-log
+          path: ${{ runner.temp }}/out
+          retention-days: 30
+      - name: summary
+        if: always()
+        shell: powershell
+        env:
+          SHOTS_URL: ${{ steps.shots.outputs.artifact-url }}
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'out\test.log'
+          $lines = @('### Installed and used on Windows', '```')
+          if (Test-Path -LiteralPath $log) {
+            $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
+          } else {
+            $lines += 'the test wrote no log'
+          }
+          $lines += '```'
+          $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'out') -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          if ($shots.Count -gt 0 -and $env:SHOTS_URL) {
+            $lines += "Screenshots of the window ($($shots -join ', ')): [windows-window-shots]($env:SHOTS_URL)"
+          }
+          [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))

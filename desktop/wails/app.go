@@ -48,6 +48,10 @@ type Config struct {
 	TestDir    string
 	TestFolder string // chooseFolder's answer
 	TestSearch string // "words:file name": a search the page runs and must find
+	// TestVCRuntime: the DLLs the Windows Visual C++ check looks for in the
+	// self test, "default" for its own list; empty, it does not run
+	// (vcruntime_windows.go).
+	TestVCRuntime string
 	// FocusGuard: hold the window's focus handling while a dialog is open
 	// (Windows; see focusguard_windows.go).
 	FocusGuard bool
@@ -142,6 +146,7 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	go a.sup.Run()
+	a.platformStarted()
 }
 
 // fitWindow shrinks the window to fit the screen it opened on. Wails creates
@@ -247,14 +252,21 @@ func (a *App) onServerEvent(e ServerEvent) {
 			a.moved = nil
 		}
 		a.mu.Unlock()
+		// A startup-retry keeps the page behavior of the reason it makes
+		// good on: after an update or a relaunch the Studio page is showing
+		// and must load again, while at launch the start page opens it.
+		reason := e.Reason
+		if reason == "startup-retry" && e.RetryOf != "" {
+			reason = e.RetryOf
+		}
 		switch {
 		case moved != nil && moved.port == e.Port:
 			a.showStudio(moved.hash)
-		case e.Reason == "launch" || e.Reason == "retry":
+		case reason == "launch" || reason == "retry":
 			// The start page is showing; it sees "ready" and opens the
 			// Studio itself. Opening it from here too would load the page
 			// twice.
-		case e.Reason == "exit-75":
+		case reason == "exit-75":
 			// A setting changed. The page that changed it waits for the
 			// server and carries on, as it does in the macOS window; a
 			// reload would send setup back to its first step.
