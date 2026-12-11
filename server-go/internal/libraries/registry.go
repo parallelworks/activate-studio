@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
@@ -170,8 +171,7 @@ func (r *Registry) file() string     { return filepath.Join(r.o.IndexBase, "libr
 func (r *Registry) capsFile() string { return filepath.Join(r.o.IndexBase, "library-caps.json") }
 
 func (r *Registry) gufiInstalled() bool {
-	_, err := os.Stat(filepath.Join(r.o.GufiBin, "gufi_query"))
-	return err == nil
+	return config.HasTool(r.o.GufiBin, "gufi_query")
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -516,7 +516,7 @@ var twoNums = regexp.MustCompile(`(?m)^(\d+)\|(\d+)\s*$`)
 var oneNum = regexp.MustCompile(`(?m)^(\d+)\s*$`)
 
 func (r *Registry) aggregate(ctx context.Context, a string, args []string) string {
-	if !exists(filepath.Join(r.o.GufiBin, "gufi_query")) {
+	if !config.HasTool(r.o.GufiBin, "gufi_query") {
 		return ""
 	}
 	args = append(args, a)

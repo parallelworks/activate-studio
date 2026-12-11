@@ -62,6 +62,15 @@ import (
 
 const windowTitle = "ACTIVATE Studio"
 
+// The window's size, in logical pixels, when the screen has room for it
+// (fitWindow in app.go shrinks it on smaller screens).
+const (
+	windowWidth  = 1400
+	windowHeight = 900
+	windowMinW   = 720
+	windowMinH   = 480
+)
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -121,10 +130,10 @@ func main() {
 
 	err = wails.Run(&options.App{
 		Title:     windowTitle,
-		Width:     1400,
-		Height:    900,
-		MinWidth:  720,
-		MinHeight: 480,
+		Width:     windowWidth,
+		Height:    windowHeight,
+		MinWidth:  windowMinW,
+		MinHeight: windowMinH,
 		AssetServer: &assetserver.Options{
 			Handler: app.proxy.AssetHandler(),
 		},
@@ -196,9 +205,14 @@ func loadConfig() (Config, error) {
 		// macOS: the launcher runs the server (launcher_darwin.go).
 	} else if tree := findTree(); tree != "" {
 		cfg.Tree = tree
-		cfg.RunScript = filepath.Join(tree, "studio-run.sh")
+		// Linux starts the server through the payload's run script. A
+		// Windows tree has none (the shell sets the same environment
+		// itself, see Supervisor.serverEnv), so the Go server runs directly.
+		if p := filepath.Join(tree, "studio-run.sh"); fileExists(p) {
+			cfg.RunScript = p
+		}
 		cfg.AppDir = filepath.Join(tree, "app")
-		cfg.Node = filepath.Join(tree, "node", "bin", "node")
+		cfg.Node = nodeInTree(tree)
 	} else {
 		cfg.AppDir = os.Getenv("STUDIO_APP_DIR")
 		if cfg.AppDir == "" {
@@ -228,13 +242,15 @@ func loadConfig() (Config, error) {
 }
 
 // findTree is the payload tree: STUDIO_TREE, else the folder above the one
-// this executable is in (<tree>/bin/activate-studio-wk41), when it holds
-// studio-run.sh. The path is used as given, not resolved: an install's
-// "current" link points at a different folder after an update, and the next
-// start of the server must read the new one.
+// this executable is in (<tree>/bin/activate-studio-wk41), or on Windows
+// the folder this executable is in (<tree>/ACTIVATE Studio.exe). A tree
+// holds studio-run.sh (Linux and macOS), or the manifest and the server
+// (a Windows tree, which has no run script). The path is used as given, not
+// resolved: an install's "current" link points at a different folder after
+// an update, and the next start of the server must read the new one.
 func findTree() string {
 	if t := os.Getenv("STUDIO_TREE"); t != "" {
-		if _, err := os.Stat(filepath.Join(t, "studio-run.sh")); err == nil {
+		if isTree(t) {
 			return t
 		}
 		return ""
@@ -243,11 +259,54 @@ func findTree() string {
 	if err != nil {
 		return ""
 	}
-	t := filepath.Dir(filepath.Dir(exe))
-	if _, err := os.Stat(filepath.Join(t, "studio-run.sh")); err == nil && !strings.Contains(exe, "(deleted)") {
+	if strings.Contains(exe, "(deleted)") {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	// Windows: the shell sits at the tree's root.
+	if isTree(dir) {
+		return dir
+	}
+	// Linux: <tree>/bin/<shell>.
+	t := filepath.Dir(dir)
+	if isTree(t) {
 		return t
 	}
 	return ""
+}
+
+// isTree reports whether dir is a payload tree: it holds studio-run.sh, or
+// (a Windows tree) manifest.json and the Go server under app/bin.
+func isTree(dir string) bool {
+	if fileExists(filepath.Join(dir, "studio-run.sh")) {
+		return true
+	}
+	if !fileExists(filepath.Join(dir, "manifest.json")) {
+		return false
+	}
+	return fileExists(filepath.Join(dir, "app", "bin", binName("studio-server")))
+}
+
+// nodeInTree is the tree's node binary, when it has a real one (a Go-only
+// payload has node/PLACEHOLDER instead).
+func nodeInTree(tree string) string {
+	if fileExists(filepath.Join(tree, "node", "PLACEHOLDER")) {
+		return ""
+	}
+	for _, p := range []string{
+		filepath.Join(tree, "node", "bin", "node"),
+		filepath.Join(tree, "node", "node.exe"),
+	} {
+		if fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 // findAppDir looks for server/dist/main.js beside and above the

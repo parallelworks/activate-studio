@@ -417,7 +417,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(filepath.Join(src, e.Name()), st), text: isText})
 	}
 	return out, nameOnly, true
 }

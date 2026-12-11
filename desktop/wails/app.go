@@ -104,6 +104,7 @@ func NewApp(cfg Config) *App {
 	}
 	a.sup = &Supervisor{
 		RunScript:   cfg.RunScript,
+		Tree:        cfg.Tree,
 		Node:        cfg.Node,
 		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
 		GoServer:    cfg.GoServer,
@@ -122,6 +123,7 @@ func NewApp(cfg Config) *App {
 // startup runs once the window exists (Wails OnStartup).
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.fitWindow()
 	wruntime.OnFileDrop(ctx, a.onFileDrop)
 	// TERM, INT or HUP (a logout, kill, Ctrl-C) stop the server first.
 	sig := make(chan os.Signal, 1)
@@ -140,6 +142,57 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	go a.sup.Run()
+}
+
+// fitWindow shrinks the window to fit the screen it opened on. Wails creates
+// it at windowWidth x windowHeight whatever the display is; on a smaller
+// desktop it hangs off the edges, with the title bar above the top of the
+// screen, and the window looks fullscreen and cannot be moved back. The
+// margins leave the title bar and the taskbar or dock visible.
+func (a *App) fitWindow() {
+	if a.test != nil {
+		// The self test's screenshots compare against fixed positions (the
+		// zoom check's menu, the title bar's controls); leave the window at
+		// the size the test expects.
+		return
+	}
+	screens, err := wruntime.ScreenGetAll(a.ctx)
+	if err != nil || len(screens) == 0 {
+		return
+	}
+	scr := screens[0]
+	for _, s := range screens {
+		if s.IsCurrent {
+			scr = s
+			break
+		}
+		if s.IsPrimary {
+			scr = s
+		}
+	}
+	w, h := scr.Size.Width, scr.Size.Height
+	if w <= 0 || h <= 0 {
+		return
+	}
+	maxW, maxH := w-80, h-120
+	if maxW < windowMinW {
+		maxW = w
+	}
+	if maxH < windowMinH {
+		maxH = h
+	}
+	nw, nh := windowWidth, windowHeight
+	if nw > maxW {
+		nw = maxW
+	}
+	if nh > maxH {
+		nh = maxH
+	}
+	if nw == windowWidth && nh == windowHeight {
+		return
+	}
+	wruntime.WindowSetSize(a.ctx, nw, nh)
+	wruntime.WindowCenter(a.ctx)
 }
 
 // show brings the window forward (a second launch asked for it).

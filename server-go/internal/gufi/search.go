@@ -806,11 +806,21 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
 	if len(vecs) > 0 {
-		vals := make([]string, len(vecs))
-		for i, v := range vecs {
-			vals[i] = fmt.Sprintf("(%s, X'%s')", q(v.Pattern), v.Hex)
+		// Each vector is written once, for every pattern that shares it: a
+		// Windows program passes GUFI built under Cygwin each argument only
+		// up to about 8 KB, and three copies of one vector passed that.
+		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);")
+		var order []string
+		pats := map[string][]string{}
+		for _, v := range vecs {
+			if _, ok := pats[v.Hex]; !ok {
+				order = append(order, v.Hex)
+			}
+			pats[v.Hex] = append(pats[v.Hex], "("+q(v.Pattern)+")")
 		}
-		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);", "INSERT INTO qv VALUES "+strings.Join(vals, ", ")+";")
+		for _, h := range order {
+			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
+		}
 	}
 	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
 	if len(ext) > 0 {

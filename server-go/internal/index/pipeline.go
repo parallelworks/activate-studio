@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
@@ -427,7 +428,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if maxLevel0 {
 		args = append(args, "--max-level", "0")
 	}
-	args = append(args, "--skip-file", ix.P.SkipFile, src, dest)
+	// GUFI built under Cygwin splits paths on "/" only: given C:\kb it
+	// named the tree it wrote "C:\kb" instead of "kb".
+	args = append(args, "--skip-file", ix.P.SkipFile, filepath.ToSlash(src), filepath.ToSlash(dest))
 	_, err := c.runTool(nil, tool{
 		name: "gufi_dir2index", cmd: filepath.Join(ix.P.GufiBin, "gufi_dir2index"), args: args, env: ix.gufiEnv(nil, false),
 		onDenied: func(paths []string) {
@@ -954,7 +957,7 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 		return t, "no embedding model", nil
 	}
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
-	if !exists(sqlite3) {
+	if !config.HasTool(ix.P.GufiBin, "gufi_sqlite3") {
 		return t, "no gufi_sqlite3", nil
 	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
@@ -1515,7 +1518,7 @@ func (ix *Indexer) EarlierIndexOf(root string) map[string]any {
 
 // verifyTree checks that GUFI reads a tree it just wrote.
 func (ix *Indexer) verifyTree(ctx context.Context, tree string) error {
-	if !exists(filepath.Join(ix.P.GufiBin, "gufi_query")) || ix.App == nil || ix.App.Gufi == nil {
+	if !config.HasTool(ix.P.GufiBin, "gufi_query") || ix.App == nil || ix.App.Gufi == nil {
 		return nil
 	}
 	threads := min(max(CPUCount(), 1), 16)
