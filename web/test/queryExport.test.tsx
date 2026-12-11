@@ -6,7 +6,7 @@ import { resetScopesForTests } from '../src/scope'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const ROWS = { columns: ['path', 'bytes'], rows: [['reports/q1.pdf', '1000'], ['reports/q2.pdf', '900']], elapsedMs: 3, truncated: true }
 const LIBRARY = {
-  id: 'kb', label: 'Knowledge base', primary: true, writable: true, pinned: true, source: true, fullExport: true,
+  id: 'kb', label: 'Knowledge base', primary: true, writable: true, pinned: true, source: true, fullExport: true, fullDownload: true,
   caps: { index: true, fullText: true, vectors: false },
   access: { where: 'here', readAs: 'studio', write: true, index: 'built' },
 }
@@ -18,6 +18,7 @@ const EXPORTED = {
   download: ['/api/query/exports/query-20261207-1200.tsv'],
 }
 
+let library: Record<string, unknown> = LIBRARY
 let exports: any[] = []
 let runs: any[] = []
 let blobs: Blob[] = []
@@ -25,6 +26,7 @@ let names: string[] = []
 let hrefs: string[] = []
 beforeEach(() => {
   resetScopesForTests()
+  library = LIBRARY
   exports = []
   runs = []
   blobs = []
@@ -40,7 +42,7 @@ beforeEach(() => {
     if (url === '/api/query/saved') return json([])
     if (url === '/api/query') { runs.push(JSON.parse(String(init?.body))); return json(ROWS) }
     if (url === '/api/query/export') { exports.push(JSON.parse(String(init?.body))); return json(EXPORTED) }
-    if (url === '/api/config') return json({ appName: 'Studio', libraries: [LIBRARY] })
+    if (url === '/api/config') return json({ appName: 'Studio', libraries: [library] })
     return json({})
   }))
 })
@@ -79,6 +81,14 @@ describe('exporting from the Query page', () => {
     expect(screen.getByText('Full query, downloaded')).toBeInTheDocument()
     expect(screen.getByText(/written where the query runs/)).toBeInTheDocument()
     expect(screen.getByText(/sent to this computer/)).toBeInTheDocument()
+  })
+
+  it('on a Studio people sign in to, the arrow offers only the export kept on the server', async () => {
+    library = { ...LIBRARY, fullDownload: false }
+    await run()
+    fireEvent.click(screen.getByRole('button', { name: 'More export choices' }))
+    expect(await screen.findByText('Full query, kept on the server')).toBeInTheDocument()
+    expect(screen.queryByText('Full query, downloaded')).toBeNull()
   })
 
   it('Full query, kept on the server writes every row as TSV and shows the path, downloads and warnings', async () => {

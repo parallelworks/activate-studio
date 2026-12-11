@@ -323,7 +323,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
   // A full export is offered for the one library chosen, to a person who may
   // run one there; everyone else has only the export of the rows shown.
-  const exportFullOffered = !!exportLibrary && !!libraries.find(x => x.id === exportLibrary)?.fullExport
+  const exportLib = exportLibrary ? libraries.find(x => x.id === exportLibrary) : undefined
+  const exportFullOffered = !!exportLib?.fullExport
+  const exportDownloadOffered = !!exportLib?.fullDownload
   // Where a kept full export lands: this computer, or the library's host.
   const exportRemoteHost = (() => {
     const l = libraries.find(x => x.id === exportLibrary)
@@ -535,12 +537,12 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                           disabled: exporting,
                           onClick: () => void exportAll('server'),
                         },
-                        {
+                        ...(exportDownloadOffered ? [{
                           label: 'Full query, downloaded',
                           description: 'Every matching row, sent to this computer. Can be large or slow.',
                           disabled: exporting,
                           onClick: () => void exportAll('download'),
-                        },
+                        }] : []),
                       ]}
                     >
                       <ChevronDownIcon aria-hidden="true" />

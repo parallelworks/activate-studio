@@ -86,6 +86,12 @@ const exportRefused = search.ExportRefused
 // default) writes every row the query matches where the query runs, on the
 // library's own host for one there (search.Engine.Export); "download" sends
 // the file to the person: it answers a one-time link the page saves from, so
+
+// FullDownloadOff is why a full export is not sent to the person's computer
+// on a Studio people sign in to: it is kept on the server instead, where
+// its size is the host's to bear, not every visitor's.
+const FullDownloadOff = "On a Studio people sign in to, a full export is kept on the server, not downloaded."
+
 // the download streams to disk (search.Engine.ExportDownload).
 func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r)
@@ -128,6 +134,9 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 		return c
 	}
 	if b.Destination == search.ExportDownload {
+		if s.authEnabled(r) {
+			return apierr.New(403, "%s", FullDownloadOff)
+		}
 		res, err := s.Engine.ExportDownload(ctx, body, viewer, s.kbLabel(), access)
 		if err != nil {
 			return gufiError(w, err, cmds())

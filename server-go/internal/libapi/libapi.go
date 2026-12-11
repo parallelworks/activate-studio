@@ -92,6 +92,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		for _, l := range s.Reg.List(kbLabel, v) {
 			p := libraries.Public(s.forRequest(r, l))
 			p.FullExport = s.mayFullExport(r, l, v)
+			p.FullDownload = p.FullExport && !s.authEnabled(r)
 			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err

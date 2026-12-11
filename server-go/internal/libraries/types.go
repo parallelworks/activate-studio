@@ -410,7 +410,10 @@ type PublicLibrary struct {
 	// Studio's administrators, a library's owner, or everyone where the
 	// Studio's setting says so.
 	FullExport bool `json:"fullExport,omitempty"`
-	SharedFrom string  `json:"sharedFrom,omitempty"`
+	// FullDownload: a full export may also be sent to the viewer's computer,
+	// only on a Studio nobody signs in to, so the computer is the operator's.
+	FullDownload bool   `json:"fullDownload,omitempty"`
+	SharedFrom   string `json:"sharedFrom,omitempty"`
 	// FromBucket: its files are objects read from a bucket one at a time.
 	FromBucket bool `json:"fromBucket,omitempty"`
 	// Host is the cluster a library in a folder on this server is on, by

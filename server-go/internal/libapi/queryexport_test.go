@@ -66,6 +66,14 @@ func TestQueryExportIsTheAdministrators(t *testing.T) {
 			if want := map[bool]int{true: 400, false: 403}[may]; w.Code != want || (may && !strings.Contains(w.Body.String(), "file name")) {
 				t.Errorf("sign-in %v, %s: export %d %s", signIn, name, w.Code, w.Body.String())
 			}
+			// Downloading a full export is for a Studio nobody signs in to.
+			w = post(`{"canned":"largest","name":"../out.tsv","destination":"download"}`)
+			if may && signIn && (w.Code != 403 || !strings.Contains(w.Body.String(), FullDownloadOff)) {
+				t.Errorf("sign-in %v, %s: full download %d %s", signIn, name, w.Code, w.Body.String())
+			}
+			if !signIn && w.Code == 403 {
+				t.Errorf("sign-in %v, %s: full download refused %s", signIn, name, w.Body.String())
+			}
 			w = post(`{"saved":"no-such-query"}`)
 			if want := map[bool]int{true: 404, false: 403}[may]; w.Code != want {
 				t.Errorf("sign-in %v, %s: unknown saved query %d %s", signIn, name, w.Code, w.Body.String())
