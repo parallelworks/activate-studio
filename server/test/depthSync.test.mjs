@@ -23,7 +23,7 @@ const IX = tmp('dsync-ix-')
 const REAL_GUFI = process.env.GUFI_BIN || '/opt/gufi/bin'
 const GUFI = fs.existsSync(path.join(REAL_GUFI, 'gufi_dir2index')) ? REAL_GUFI : path.join(ROOT, 'testdata', 'fake-gufi')
 const REAL = GUFI === REAL_GUFI && fs.existsSync(path.join(GUFI, 'gufi_query'))
-const TESSERACT = spawnSync('tesseract', ['--version'], { stdio: 'ignore' }).status === 0
+const TESSERACT = spawnSync('tesseract', ['--version'], { stdio: 'ignore', timeout: 30_000 }).status === 0
 
 // The indexer's programs run through wrappers that note the phase each
 // reads for (text, meaning) and fail the text phase while the FAIL file

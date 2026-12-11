@@ -61,7 +61,7 @@ test('ssh gets no prompts, a bounded connect, keepalives, the port, then the des
   // arguments, and a socket per host and port once ssh expands them.
   const realSsh = ['/usr/bin/ssh', '/bin/ssh'].find(f => fs.existsSync(f))
   if (share('me@box.example')[3].endsWith('/%C"') && realSsh) {
-    const sock = port => execFileSync(realSsh, ['-G', ...share('me@box.example', port), ...(port ? ['-p', String(port)] : []), 'me@box.example'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const sock = port => execFileSync(realSsh, ['-G', ...share('me@box.example', port), ...(port ? ['-p', String(port)] : []), 'me@box.example'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 })
       .toString().split('\n').find(l => l.startsWith('controlpath '))
     assert.notEqual(sock(2222), sock(null), 'a socket per host and port')
   } else assert.notDeepEqual(share('me@box.example', 2222), share('me@box.example'), 'a socket per host and port')

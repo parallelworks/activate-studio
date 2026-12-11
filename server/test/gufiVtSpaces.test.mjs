@@ -62,7 +62,7 @@ const localIdx = path.join(base, 'other idx', "local it's")
 const remoteIdx = path.join(base, 'cluster idx', "it's proj")
 const oddIdx = path.join(base, `odd "x" it's`, 'both')
 if (haveGufi) {
-  const index = (src, dest) => { fs.mkdirSync(dest, { recursive: true }); execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', src, dest], { stdio: 'ignore' }) }
+  const index = (src, dest) => { fs.mkdirSync(dest, { recursive: true }); execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', src, dest], { stdio: 'ignore', timeout: 120_000 }) }
   index(process.env.KB_ROOT, path.join(process.env.INDEX_BASE, 'gufi'))
   index(path.join(base, 'src', "local it's"), path.join(base, 'other idx'))
   index(path.join(base, 'src', "it's proj"), path.join(base, 'cluster idx'))
@@ -175,11 +175,11 @@ test('a text condition across libraries runs through gufi_vt, with the rows the 
   // db.db, keyed by the file's inode as text.
   const sqlite = path.join(gufiBin, 'gufi_sqlite3')
   const addWords = (root, file, text) => {
-    const dbs = execFileSync('find', [root, '-name', 'db.db'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+    const dbs = execFileSync('find', [root, '-name', 'db.db'], { encoding: 'utf8', timeout: 30_000 }).split('\n').filter(Boolean)
     for (const db of dbs) {
-      const ino = execFileSync(sqlite, [db, `SELECT inode FROM entries WHERE name = '${file}';`], { encoding: 'utf8' }).trim()
+      const ino = execFileSync(sqlite, [db, `SELECT inode FROM entries WHERE name = '${file}';`], { encoding: 'utf8', timeout: 120_000 }).trim()
       if (!ino) continue
-      execFileSync(sqlite, [db, `CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf); INSERT INTO words VALUES ('${ino}', '${file}', '${text}');`])
+      execFileSync(sqlite, [db, `CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf); INSERT INTO words VALUES ('${ino}', '${file}', '${text}');`], { timeout: 120_000 })
       return
     }
     throw new Error(`${file} is not in ${root}`)

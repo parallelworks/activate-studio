@@ -1,10 +1,13 @@
 package updates
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,11 +56,34 @@ func TestInUseIgnoresDeletedPrograms(t *testing.T) {
 	}
 	gone, kept := start("activate-studio-wk41"), start("studio-server")
 	os.Remove(filepath.Join(prev, "bin", "activate-studio-wk41"))
-	pids := procsUnder(prev)
+	// Start returns after the child has exec'd, but /proc/PID/exe is read
+	// from this process: under load, the read can come up short for a
+	// moment after Start. Wait for it rather than fail on the first look,
+	// and say what the links held if it never appears.
+	var pids []int
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pids = procsUnder(prev)
+		if slices.Contains(pids, kept.Process.Pid) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if slices.Contains(pids, gone.Process.Pid) {
-		t.Fatal("a process running a deleted program counts as in use")
+		t.Fatalf("a process running a deleted program counts as in use: pids %v; gone %d %s", pids, gone.Process.Pid, procLinks(gone.Process.Pid))
 	}
 	if !slices.Contains(pids, kept.Process.Pid) {
-		t.Fatal("a process running from the copy does not count as in use")
+		t.Fatalf("a process running from the copy does not count as in use: pids %v; kept %d %s; gone %d %s", pids, kept.Process.Pid, procLinks(kept.Process.Pid), gone.Process.Pid, procLinks(gone.Process.Pid))
 	}
+}
+
+// procLinks names a process's exe and cwd as /proc reads them now, for a
+// failure that must say why the process was not found under the copy.
+func procLinks(pid int) string {
+	var b strings.Builder
+	for _, link := range []string{"exe", "cwd"} {
+		p, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), link))
+		fmt.Fprintf(&b, "%s=%q(%v) ", link, p, err)
+	}
+	return b.String()
 }
