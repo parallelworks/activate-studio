@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/fsctime"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -91,7 +92,7 @@ func EntryVersion(file string) string {
 // Python reads them back, so an existing cache stays valid. Go writes
 // "\n" everywhere.
 func ReadEntry(file string) (string, error) {
-	b, err := os.ReadFile(file)
+	b, err := cacheentry.Read(file)
 	if err != nil {
 		return "", err
 	}
@@ -127,12 +128,16 @@ func entryHasText(file string) bool {
 	if err != nil {
 		return false
 	}
-	head := readHead(file, 256)
+	b, err := cacheentry.Head(file, 256)
+	if err != nil {
+		return false
+	}
+	head := string(b)
 	nl := strings.IndexByte(head, '\n')
 	if nl < 0 {
 		return false
 	}
-	size := est.Size() - int64(nl+1)
+	size := entrySize(file, est.Size()) - int64(nl+1)
 	if strings.HasPrefix(head, ProvenancePrefix) {
 		// IndexText trims the blank line after the provenance line.
 		for i := nl + 1; i < len(head) && head[i] == '\n'; i++ {
@@ -140,6 +145,61 @@ func entryHasText(file string) bool {
 		}
 	}
 	return size > 0
+}
+
+// CompressEntry rewrites a plain entry with the full stamp compressed,
+// where that saves space: entries written before compression, read on a
+// tidy of the cache. Its modification time is the one it had, set before
+// it is in place, so an entry an extraction writes meanwhile is either
+// kept or, overwritten, older than its source and read again by the next
+// pass.
+func CompressEntry(file string) {
+	head := readHead(file, 512)
+	if s, ok := stampFromHead(head); !ok || len(strings.Fields(s)) != 4 {
+		return
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return
+	}
+	st, err := f.Stat()
+	var b []byte
+	if err == nil {
+		b, err = io.ReadAll(f)
+	}
+	f.Close()
+	if err != nil {
+		return
+	}
+	out := cacheentry.Compress(string(b))
+	if len(out) >= len(b) {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), "entry-*.tmp")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(out)
+	werr = errors.Join(werr, tmp.Close())
+	if werr == nil {
+		werr = os.Chtimes(tmp.Name(), st.ModTime(), st.ModTime())
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), file)
+	}
+	if werr != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+// entrySize is the size an entry's text and first line take, which is
+// size, its file's, unless its text is compressed: then the first line
+// says how long the text is.
+func entrySize(file string, size int64) int64 {
+	if n, ok := cacheentry.Size([]byte(readHead(file, 512))); ok {
+		return n
+	}
+	return size
 }
 
 // CacheFile is the entry for the KB-relative path rel.
@@ -189,7 +249,7 @@ func writeStamped(file, text, stamp string) error {
 		return err
 	}
 	name := tmp.Name()
-	_, werr := tmp.WriteString(text)
+	_, werr := tmp.Write(cacheentry.Compress(text))
 	cerr := tmp.Close()
 	if werr == nil {
 		werr = cerr
@@ -254,10 +314,11 @@ func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 		return false, 0
 	}
 	f := strings.Fields(s)
-	if len(f) != 4 {
+	if len(f) != 4 && len(f) != 6 {
 		// A size and mtime stamp from studio/bugfixes has no hash to decide
 		// by: an older one is stale, and the pass that reads the source
-		// writes the full stamp.
+		// writes the full stamp. Six fields are four and a compressed
+		// entry's encoding and length (cacheentry).
 		return false, 0
 	}
 	sz, err1 := strconv.ParseInt(f[0], 10, 64)
@@ -432,7 +493,7 @@ func stripStamp(text string) string {
 // fails leaves the old stamp, which names the old times: the next pass
 // hashes the source again and tries once more.
 func restampEntry(file, stamp string) {
-	b, err := os.ReadFile(file)
+	b, err := cacheentry.Read(file)
 	if err != nil {
 		return
 	}

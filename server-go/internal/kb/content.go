@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
 )
 
@@ -20,7 +21,7 @@ func CachedText(rel, cacheRoot string) (content string, truncated bool, format s
 	if err != nil {
 		return "", false, "", false
 	}
-	b, err := os.ReadFile(file)
+	b, err := cacheentry.Read(file)
 	if err != nil {
 		return "", false, "", false
 	}

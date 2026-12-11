@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/odf"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
@@ -126,7 +127,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		if r.Action == "" {
 			r.Action = Reused
 		}
-		if x.rechecks(name, size) {
+		if x.rechecks(name, cache, size) {
 			x.recheck(ctx, src, cache, orig, st)
 		}
 		return r
@@ -255,9 +256,11 @@ func (x *Extractor) ownEntry(cache string) bool {
 	return was == x.version || (was == x.version+noOCR && !x.ocr)
 }
 
-// rechecks reports whether Update reads a current entry of this size again.
-func (x *Extractor) rechecks(name string, size int64) bool {
-	return Suffix(name) == ".pdf" && x.ocr && size < ocrTextCeiling*4
+// rechecks reports whether Update reads a current entry again, size being
+// the entry file's: a compressed entry's text is longer than its file, and
+// its first line says how long.
+func (x *Extractor) rechecks(name, cache string, size int64) bool {
+	return Suffix(name) == ".pdf" && x.ocr && entrySize(cache, size) < ocrTextCeiling*4
 }
 
 // recheck reads a current PDF entry whose text is thin for its page count
@@ -265,7 +268,7 @@ func (x *Extractor) rechecks(name string, size int64) bool {
 // how text drawn as vector outlines, which downmark's OCR cannot see (it
 // reads the images a page paints), gets read: pdftoppm renders the page.
 func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.FileInfo) {
-	b, err := os.ReadFile(cache)
+	b, err := cacheentry.Read(cache)
 	if err != nil {
 		return
 	}
@@ -425,10 +428,10 @@ func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 
 // thinAgain reports whether Update reads a current entry with OCR again.
 func (x *Extractor) thinAgain(ctx context.Context, k *kept) bool {
-	if !x.rechecks(k.name, k.size) {
+	if !x.rechecks(k.name, k.cache, k.size) {
 		return false
 	}
-	b, err := os.ReadFile(k.cache)
+	b, err := cacheentry.Read(k.cache)
 	if err != nil {
 		return true
 	}
