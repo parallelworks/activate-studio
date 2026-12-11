@@ -138,6 +138,29 @@ func uniqueStrings(in []string) []string {
 // where gufi_query runs: gufi_query -o (or -O for SQLite) writes it into a
 // staging folder there, the files a thread of SQL of your own are joined
 // there, and it takes its name in the exports folder beside the index.
+// NoFullExportThere is why a library on a host whose login runs only
+// gufi_query has no full export: the host cannot write or keep a file, and
+// the rows it prints would be held whole on this server.
+func NoFullExportThere(site string) string {
+	return remote.SiteName(site) + " runs only gufi_query for this login, so full exports are off for its libraries; export the rows shown."
+}
+
+// FullExportThere is whether a full export of l can be made where l is: not
+// on a host known to run only gufi_query for its login.
+func (e *Engine) FullExportThere(l libraries.Library) bool { return e.noFullExport(l) == nil }
+
+// noFullExport is the refusal of a full export of l on such a host, or nil.
+func (e *Engine) noFullExport(l libraries.Library) error {
+	if !l.Remote() {
+		return nil
+	}
+	t, err := e.Target(l.IndexRoot)
+	if err != nil || !e.Pool.IsDirect(t.Site, t.Key) {
+		return nil
+	}
+	return apierr.New(409, "%s", NoFullExportThere(t.Site))
+}
+
 func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportResult, error) {
 	t, err := e.Target(l.IndexRoot)
 	if err != nil {
@@ -381,6 +404,9 @@ func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer librari
 		return nil, err
 	}
 	if l.Remote() {
+		if err := e.noFullExport(l); err != nil {
+			return nil, err
+		}
 		return e.downloadRemote(ctx, o, l, plan, res)
 	}
 	return e.downloadLocal(ctx, o, l, plan, res)
@@ -513,19 +539,14 @@ rm -f -- $files
 				}
 			}
 		}
-	} else if o.Format == gufi.ExportSQLite {
-		cleanup()
-		return nil, apierr.New(400, "%s runs only gufi_query, so an SQLite export cannot be written there: export it as text", remote.SiteName(t.Site))
 	} else {
-		// A host without a shell prints the rows, as the export always did.
-		var printed gufi.Result
-		printed, err = e.exportRemote(ctx, l, plan)
-		run = remote.Result{Code: printed.ExitCode, Stdout: string(printed.Stdout), Stderr: printed.Stderr}
-		if err == nil {
-			if werr := os.WriteFile(file, printed.Stdout, 0o644); werr != nil {
-				err = apierr.New(500, "the export could not be written here: %v", werr)
-			}
+		// A login that runs only gufi_query cannot stage a file, and its
+		// printed rows would be held whole on this server: no full export.
+		cleanup()
+		if err != nil {
+			return nil, err
 		}
+		return nil, apierr.New(409, "%s", NoFullExportThere(t.Site))
 	}
 	// One file here: what the host wrote (its threads joined there) or the
 	// rows it printed, whatever the query was.

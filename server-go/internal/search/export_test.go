@@ -330,6 +330,38 @@ func exportRemoteEngine(t *testing.T, n int) (*Engine, string) {
 	return e, exports
 }
 
+// A host whose login runs only gufi_query cannot write or keep a file, and
+// the rows it prints would be held whole on this server, so neither full
+// export runs there and the page is not offered one.
+func TestNoFullExportOnAGufiQueryOnlyHost(t *testing.T) {
+	e, _ := exportRemoteEngine(t, 10)
+	single := libraries.ViewerOf("")
+	body := []byte(`{"sql":"SELECT name FROM vrpentries","library":"u-remote","name":"x.tsv","format":"tsv"}`)
+	libs, _, err := e.Reg.Scope([]string{"u-remote"}, single, "kb")
+	if err != nil || len(libs) != 1 || !libs[0].Remote() {
+		t.Fatalf("library: %+v %v", libs, err)
+	}
+	lib := libs[0]
+	tg, err := e.Target(lib.IndexRoot)
+	if err != nil || tg == nil {
+		t.Fatalf("target: %v %v", tg, err)
+	}
+	if !e.FullExportThere(lib) {
+		t.Fatal("a host with a shell offers no full export")
+	}
+	e.Pool.SetDirect(tg.Site, tg.Key, true)
+	if e.FullExportThere(lib) {
+		t.Fatal("a gufi_query-only host still offers full exports")
+	}
+	want := NoFullExportThere(tg.Site)
+	if _, err := e.Export(context.Background(), body, single, "kb", ExportAccess{Admin: true}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("kept export: %v", err)
+	}
+	if _, err := e.ExportDownload(context.Background(), []byte(`{"sql":"SELECT name FROM vrpentries","library":"u-remote","name":"x.tsv","format":"tsv","destination":"download"}`), single, "kb", ExportAccess{Admin: true}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("downloaded export: %v", err)
+	}
+}
+
 // A library on another computer exports every row where it lives: its
 // gufi_query -o writes the file in the exports folder beside the index on
 // that host, and nothing comes back here. SQLite is written there too.

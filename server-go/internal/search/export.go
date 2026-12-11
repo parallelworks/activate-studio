@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -24,7 +23,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
-	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
 	_ "modernc.org/sqlite"
@@ -505,6 +503,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		return nil, err
 	}
 	if l.Remote() {
+		if err := e.noFullExport(l); err != nil {
+			return nil, err
+		}
 		return e.exportRemoteHost(ctx, o, l, plan, res)
 	}
 	dir := e.ExportDir()
@@ -597,49 +598,6 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		res.Warning = "gufi_query " + orExit(run)
 	}
 	return res, nil
-}
-
-// exportRemote runs plan's export on the library's host, since the file
-// gufi_query would write there is not this computer's. It returns what
-// gufi_query printed, which is the text -o would have written, and its
-// diagnostics for the export's warning. An older GUFI that lacks an option is
-// asked again without its --internal-copy stages, as exportRun does.
-func (e *Engine) exportRemote(ctx context.Context, l libraries.Library, plan gufi.Plan) (gufi.Result, error) {
-	t, err := e.Target(l.IndexRoot)
-	if err != nil {
-		return gufi.Result{}, err
-	}
-	sub, err := gufi.CleanSubtree(plan.Subtree)
-	if err != nil {
-		return gufi.Result{}, err
-	}
-	target := t.IndexRoot
-	if sub != "" {
-		target = path.Join(t.IndexRoot, sub)
-	}
-	for {
-		args := withThreads(plan.ExportPrintArgs(), e.Pool.Threads(ctx, t.Site, t.Key))
-		cmd := append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target)
-		r, err := e.RemoteGufi(ctx, t.Site, t.Key, cmd, GufiOpts{Timeout: ExportTimeout})
-		if err != nil {
-			return gufi.Result{}, err
-		}
-		if len(plan.Stages.C) > 0 && unknownOptionRe.MatchString(r.Stderr) {
-			plan.Stages.C = nil
-			continue
-		}
-		// A GUFI that fails after printing some rows is kept, as a local
-		// export's file is, and its exit is the export's warning; with no rows
-		// there is nothing to keep.
-		if r.Code != 0 && len(r.Raw) == 0 {
-			why := lastLine(r.Stderr)
-			if why == "" {
-				why = strconv.Itoa(r.Code)
-			}
-			return gufi.Result{}, apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
-		}
-		return gufi.Result{Stdout: r.Raw, Stderr: r.Stderr, ExitCode: r.Code}, nil
-	}
 }
 
 // exportRun runs plan's export, again without its --internal-copy stages on

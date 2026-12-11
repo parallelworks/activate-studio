@@ -391,6 +391,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 // setting says so. A person who may not is offered only the export of the
 // rows shown.
 func (s *Service) mayFullExport(r *http.Request, l libraries.Library, v libraries.Viewer) bool {
+	if !s.Engine.FullExportThere(l) {
+		return false
+	}
 	if ok, _ := mainlib.AdminRequest(s.a, r); ok {
 		return true
 	}
