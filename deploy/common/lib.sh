@@ -66,19 +66,29 @@ release_asset_via_api() {
   curl -fsSL --retry 3 "$@" ${auth[@]+"${auth[@]}"} -H 'Accept: application/octet-stream' -o "$out" "$api"
 }
 
+# URL may list mirrors separated by spaces, tried in order. A mirror's file
+# is kept only when it has the SHA-256, so one that answers with other bytes
+# (an error page, a repacked archive) hands over to the next.
 fetch() {
-  local url="$1" file="$2" sum="$3"
+  local url="$1" file="$2" sum="$3" u got urls
   shift 3
-  if [ ! -f "$file" ] || [ "$(sha256_of "$file")" != "$sum" ]; then
-    echo "  fetching $url"
-    if ! curl -fsSL --retry 3 "$@" -o "$file.part" "$url"; then
-      release_asset_via_api "$url" "$file.part" "$@" || die "could not fetch $url"
+  if [ -f "$file" ] && [ "$(sha256_of "$file")" = "$sum" ]; then return 0; fi
+  read -r -a urls <<<"$url"
+  for u in ${urls[@]+"${urls[@]}"}; do
+    echo "  fetching $u"
+    # Without a connect timeout, a host that drops connections holds each
+    # of the four tries for the system's own timeout, minutes in all.
+    if curl -fsSL --connect-timeout 10 --retry 3 "$@" -o "$file.part" "$u" || release_asset_via_api "$u" "$file.part" "$@"; then
+      got="$(sha256_of "$file.part")"
+      if [ "$got" = "$sum" ]; then
+        mv "$file.part" "$file"
+        return 0
+      fi
+      echo "  $u gave SHA-256 $got, expected $sum"
     fi
-    mv "$file.part" "$file"
-  fi
-  local got
-  got="$(sha256_of "$file")"
-  [ "$got" = "$sum" ] || die "$file has SHA-256 $got, expected $sum"
+  done
+  rm -f "$file.part"
+  die "could not fetch $file with SHA-256 $sum from $url"
 }
 
 # el8_tools: on RHEL 8 and its rebuilds, a compiler and a Python new enough
