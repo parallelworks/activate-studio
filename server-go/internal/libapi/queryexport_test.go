@@ -177,10 +177,20 @@ func TestQueryExportEveryoneIsAPerson(t *testing.T) {
 			t.Errorf("%s %s with no one: %d %s", r.Method, r.URL.Path, w.Code, w.Body.String())
 		}
 	}
-	// A person who signs in: the setting opens it to them.
+	// A person who signs in: the setting opens it to them, for an export
+	// they made.
+	if err := recordMakers(exports, []string{"done.tsv"}, "u:e1"); err != nil {
+		t.Fatal(err)
+	}
 	eve := auth.WithUser(httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil), &auth.User{ID: "e1", Username: "eve"})
 	if w := do(eve); w.Code != 200 || w.Body.String() != "/ix/a.txt\t5\t2026-01-01 00:00:00\n" {
 		t.Fatalf("eve's download: %d %s", w.Code, w.Body.String())
+	}
+	// Another person does not fetch eve's export by its name, which is easy
+	// to guess.
+	mallory := auth.WithUser(httptest.NewRequest("GET", "/api/query/exports/done.tsv", nil), &auth.User{ID: "m1", Username: "mallory"})
+	if w := do(mallory); w.Code == 200 || strings.Contains(w.Body.String(), "/ix/a.txt") {
+		t.Fatalf("mallory fetched eve's export: %d %s", w.Code, w.Body.String())
 	}
 }
 

@@ -164,6 +164,11 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	// in, unless the setting opens full exports to everyone): a library's
 	// owner exports their own library, and reads the path it names.
 	var download []string
+	if !res.Remote {
+		if err := recordMakers(s.Engine.ExportDir(), res.Files, viewerKey(viewer)); err != nil {
+			s.a.Log.Warn("query export: who made it was not recorded: " + err.Error())
+		}
+	}
 	if !res.Remote && (admin || access.Everyone) {
 		download = make([]string, len(res.Files))
 		for i, f := range res.Files {
@@ -231,6 +236,11 @@ func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
 	p, err := search.ExportPath(s.Engine.ExportDir(), name)
 	if err != nil {
 		return err
+	}
+	// Opened to everyone, a person fetches only an export they made: the
+	// folder is shared, and its names are the maker's or the time.
+	if !admin && !madeBy(s.Engine.ExportDir(), name, viewerKey(viewer)) {
+		return apierr.New(404, "no export named %s", name)
 	}
 	// A link put in the folder is not followed: only what an export wrote.
 	// The file opened must be the one Lstat saw, in case a link took its
