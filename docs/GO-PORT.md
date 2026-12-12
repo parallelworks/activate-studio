@@ -548,7 +548,7 @@ Latency and CPU match within run-to-run spread, since both spend their time in t
 - Retention of persisted OIDC sessions: they last `OIDC_SESSION_MAX_AGE_SEC`, or as long as refresh succeeds with `offline_access`, and are pruned every ten minutes; deleting `INDEX_BASE/.oidc-session-key` ends them all. Whether to offer a setting that ends them at restart, as the branch's in-memory sessions did, is open.
 - `/v1/` and `/internal/` are left to Node's own checks under required sign-in, where the `oidc-signin` branch redirected them to sign-in.
 - Where the Go server lives in the packaged apps: the desktop supervisor and `deploy/` start `node server/dist/main.js` today. Switching them to `studio-server` with `STUDIO_NODE_SPAWN=1` is one change per launcher.
-- The ONNX embedder in Go is onnxruntime through purego (see "The index in Go"). Open: whether Intel macOS keeps onnxruntime 1.23.2, or drops meaning search there.
+- The ONNX embedder in Go is onnxruntime through purego (see "The index in Go"). Intel macOS keeps onnxruntime 1.23.2, its last release with Intel wheels (`deploy/mac/build_app.sh`).
 - `semanticmap.Build` panics when given zero-valued `Options`; the index passes the defaults (sample 3000, fit 20000) and recovers, but the package should reject them.
 - Document extraction (step 4): the helper job objects on a Windows host, so far only cross-compiled.
 - `semantic_map.py` labels the map with the model most files use but maps the files of every model; the Go port does the same. Whether files of other models should be left out, as the docstring says, is a decision for the Python and Go code together.

@@ -25,7 +25,7 @@ z.close()`, file, JSON.stringify(members)], { timeout: 30_000 })
 }
 
 /** A copy of fetch_embed.py whose pins name one onnxruntime wheel, cached. */
-function setup(members, { version = '1.31.0' } = {}) {
+function setup(members, { version = '1.31.0', wheelVersion = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ort-'))
   const whl = path.join(dir, 'onnxruntime-1.31.0-cp312-cp312-manylinux_2_28_x86_64.whl')
   wheel(whl, members)
@@ -38,7 +38,7 @@ function setup(members, { version = '1.31.0' } = {}) {
   fs.copyFileSync(path.join(root, 'indexer', 'fetch_embed.py'), script)
   fs.writeFileSync(path.join(dir, 'indexer', 'embed_deps.json'), JSON.stringify({
     packages: { onnxruntime: version },
-    wheels: { 'linux-x86_64-cp312': { onnxruntime: { url: `http://127.0.0.1:9/${path.basename(whl)}`, sha256: sha, size: 1 } } },
+    wheels: { 'linux-x86_64-cp312': { onnxruntime: { ...(wheelVersion && { version: wheelVersion }), url: `http://127.0.0.1:9/${path.basename(whl)}`, sha256: sha, size: 1 } } },
   }))
   const run = (...args) => spawnSync(PY, ['-I', script, '--platform', 'linux-x86_64-cp312', '--cache', cache, ...args], { encoding: 'utf8', timeout: 120_000 })
   return { dir, run }
@@ -87,4 +87,16 @@ test('--ort-library refuses a version other than the pinned one, a wheel without
   r = spawnSync(PY, ['-I', path.join(dir, 'indexer', 'fetch_embed.py'), '--platform', 'macos-arm64-cp312', '--ort-library', lib], { encoding: 'utf8', timeout: 120_000 })
   assert.equal(r.status, 1)
   assert.match(r.stderr, /no pinned onnxruntime wheel for macos-arm64-cp312/)
+})
+
+test('--ort-library holds a platform to its wheel\'s own version, as for Intel Macs', () => {
+  const { dir, run } = setup(LIBRARY, { wheelVersion: '1.23.2' })
+  const lib = path.join(dir, 'lib.so')
+  let r = run('--ort-library', lib, '--ort-version', '1.31.0')
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /the build wants ONNX Runtime 1\.31\.0, but embed_deps\.json pins onnxruntime 1\.23\.2 for linux-x86_64-cp312/)
+  assert.equal(fs.existsSync(lib), false)
+  r = run('--ort-library', lib, '--ort-version', '1.23.2')
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(fs.readFileSync(lib, 'utf8'), 'the library')
 })
