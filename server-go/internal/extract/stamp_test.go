@@ -229,9 +229,12 @@ func TestASizeChangeIsStaleWithoutHashing(t *testing.T) {
 }
 
 // An entry from before the stamp is current while it is newer than its
-// source's last change, with no read; one older than the source is stale and
-// the pass that reads the source stamps it. One older than a copy that kept
-// the old times is read again.
+// source's last change, with no read. One whose source only had its
+// metadata changed since (newer than its mtime, older than its ctime) is
+// stamped by the source's hash, not read again; one older than the source's
+// mtime is stale and the pass that reads the source stamps it. A copy that
+// kept the old times before the upgrade goes unnoticed, as it did before the
+// stamp, until the source next changes; once stamped, a copy is caught.
 func TestAnEntryFromBeforeTheStamp(t *testing.T) {
 	needsCtime(t)
 	ctx := context.Background()
@@ -265,14 +268,36 @@ func TestAnEntryFromBeforeTheStamp(t *testing.T) {
 			t.Fatalf("stamp %q, want size, mtime, ctime and a hash", got)
 		}
 	})
-	t.Run("copied over since", func(t *testing.T) {
+	t.Run("metadata changed since", func(t *testing.T) {
 		kb, cache := t.TempDir(), t.TempDir()
 		src, entry := filepath.Join(kb, "plan.eml"), CacheFile(cache, "plan.eml")
 		put(t, src, mailOf("first draft"))
-		was := time.Now().Add(-time.Hour)
-		os.Chtimes(src, was, was)
 		laterOnDisk(t, src)
 		put(t, entry, []byte("From: a@example.com\nSubject: Plan\n\nfirst draft"))
+		laterOnDisk(t, entry)
+		// A chmod moves the ctime and not the mtime: the entry is hashed
+		// and stamped once, not read again.
+		if err := os.Chmod(src, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := Current(entry, src, st); ok {
+			t.Fatal("Current took an unstamped entry; a pass is due to stamp it")
+		}
+		hashes := countHashes(t)
+		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Reused || hashes.Load() != 1 {
+			t.Fatalf("after a chmod: %+v, %d hashes, want the entry kept after one hash", r, hashes.Load())
+		}
+		if got := EntryStamp(entry); len(strings.Fields(got)) != 4 {
+			t.Fatalf("stamp %q, want size, mtime, ctime and a hash", got)
+		}
+		if got := read(t, entry); !strings.Contains(got, "first draft") {
+			t.Fatalf("entry: %q", got)
+		}
+		// Stamped now, so a copy that keeps the times is caught.
 		laterOnDisk(t, entry)
 		copyKeepingTimes(t, src, mailOf("final draft"))
 		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Written {
