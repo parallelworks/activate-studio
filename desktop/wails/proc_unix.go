@@ -2,8 +2,15 @@
 
 package main
 
-// The server runs in a process group of its own, so the shell can end it
-// and everything it started with one signal to the group.
+// The server runs in a session of its own, which also makes it the leader
+// of a process group of its own, so the shell can end it and everything it
+// started with one signal to the group. A group alone is not enough: a
+// window started from a terminal would leave that terminal the server's
+// controlling terminal, with the server's group in the background, and
+// anything the server starts that takes the terminal (an interactive login
+// shell, a prompt on /dev/tty) stops the whole group with SIGTTIN or SIGTTOU
+// (#1099). In a session of its own, as when the window is opened from the
+// desktop, there is no terminal to take.
 
 import (
 	"os/exec"
@@ -18,13 +25,13 @@ type serverProcess struct {
 }
 
 func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	setParentDeathSignal(cmd.SysProcAttr)
 	guardCommand(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	// Setpgid with Pgid 0 makes the child the leader of a new group.
+	// setsid makes the child the leader of a new group, whose id is its pid.
 	return &serverProcess{cmd: cmd, pgid: cmd.Process.Pid, done: make(chan struct{})}, nil
 }
 

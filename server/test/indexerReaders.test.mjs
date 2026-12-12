@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const indexer = path.join(root, 'indexer')
 // By its full path, so a test can give Python a PATH of its own.
-const python = execFileSync('sh', ['-c', `command -v ${process.env.PYTHON_BIN || 'python3'}`], { encoding: 'utf8' }).trim()
+const python = execFileSync('sh', ['-c', `command -v ${process.env.PYTHON_BIN || 'python3'}`], { encoding: 'utf8', timeout: 15_000 }).trim()
 const py = (code, env = {}) => JSON.parse(execFileSync(python, ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(indexer)}); import enrich; ${code}`],
-  { encoding: 'utf8', env: { ...process.env, ...env } }))
-const hasPypdf = (() => { try { execFileSync(python, ['-c', 'import pypdf']); return true } catch { return false } })()
+  { encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } }))
+const hasPypdf = (() => { try { execFileSync(python, ['-c', 'import pypdf'], { timeout: 30_000 }); return true } catch { return false } })()
 
 test('Office and LibreOffice lock files are not documents', () => {
   const names = ['~$RevisedBOM.xlsx', '.~lock.report.odt#', 'report.docx', '~notes.txt', 'budget~$.xlsx']
@@ -44,13 +44,13 @@ test('with no PDF reader, a pass says so in its report: the PDF counted, with no
   fs.mkdirSync(kb); fs.mkdirSync(index)
   fs.copyFileSync(path.join(root, 'testdata', 'corpus', 'docs', 'report.pdf'), path.join(kb, 'report.pdf'))
   fs.writeFileSync(path.join(kb, 'note.md'), 'a note\n')
-  execFileSync(python, ['-c', 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).close()', path.join(index, 'db.db')])
+  execFileSync(python, ['-c', 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).close()', path.join(index, 'db.db')], { timeout: 30_000 })
   // -S: no site-packages, so no pypdf; an empty PATH, so no poppler; and a
   // copy of the script, away from the indexer/.deps a clone may have pypdf in.
   const script = path.join(dir, 'enrich.py')
   fs.copyFileSync(path.join(indexer, 'enrich.py'), script)
   execFileSync(python, ['-S', script, '--kb-root', kb, '--index', index, '--extract-cache', path.join(dir, 'x'), '--report', report, '--jobs', '1'],
-    { env: { PATH: fs.mkdtempSync(path.join(os.tmpdir(), 'emptybin-')) }, stdio: 'ignore' })
+    { env: { PATH: fs.mkdtempSync(path.join(os.tmpdir(), 'emptybin-')) }, stdio: 'ignore', timeout: 120_000 })
   const r = JSON.parse(fs.readFileSync(report, 'utf8'))
   assert.deepEqual(r.documents, { '.pdf': { files: 1, noText: 1 } })
   assert.equal(r.pdfReader, '')

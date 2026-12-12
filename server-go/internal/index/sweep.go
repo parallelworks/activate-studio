@@ -32,21 +32,28 @@ const pruneAllEvery = time.Hour
 
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
-func (ix *Indexer) pruneCaches(rel string, deep bool) {
-	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
 }
 
-// pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
+// pruneCache removes cache entries whose source file no longer exists,
+// until ctx ends.
+func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, deep bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
+		if ctx.Err() != nil {
+			return
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
 		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			abs := filepath.Join(dir, e.Name())
 			childRel := e.Name()
 			if rel != "" {
@@ -422,14 +429,15 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		// what a prune removes: entries whose file is gone, and temporary
 		// files an hour old. The job ends once they are pruned.
 		if rootChanged {
-			ix.pruneCaches("", false)
+			ix.pruneCaches(c.ctx, "", false)
 		}
 		for _, rel := range append(synced, removed...) {
-			ix.pruneCaches(rel, false)
+			ix.pruneCaches(c.ctx, rel, false)
 		}
 		pruned := make(chan error, 1)
 		ix.mu.Lock()
-		all := time.Since(ix.prunedAll) >= pruneAllEvery
+		prev := ix.prunedAll
+		all := time.Since(prev) >= pruneAllEvery
 		if all {
 			ix.prunedAll = time.Now()
 		}
@@ -437,12 +445,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if !all {
 			pruned <- nil
 		} else {
+			// A stopped job stops its prune, and the next sweep that syncs
+			// a change prunes the whole caches again.
 			go func() {
 				pruned <- safeErr(func() error {
 					if pruneStarted != nil {
 						pruneStarted()
 					}
-					ix.pruneCaches("", true)
+					ix.pruneCaches(c.ctx, "", true)
+					if c.aborted() {
+						ix.mu.Lock()
+						ix.prunedAll = prev
+						ix.mu.Unlock()
+					}
 					return nil
 				})
 			}()

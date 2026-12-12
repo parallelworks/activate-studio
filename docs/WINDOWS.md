@@ -46,7 +46,7 @@ Without it the Studio opens in a Windows browser. Optionally, `sudo apt install 
 activate-studio
 ```
 
-With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
+With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. In v1.221 and earlier, a launch from a terminal could wait for the server and show "The Studio's server stopped (exit status -1)" after 90 seconds. Stop the affected launch with `activate-studio --stop` (using the same `STUDIO_DATA_DIR`), then retry with `setsid -f activate-studio`. See [Linux app: Use](LINUX-APP.md#use). Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
 
 ```
 activate-studio --browser
