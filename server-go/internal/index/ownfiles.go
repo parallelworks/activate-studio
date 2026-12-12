@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // LeaveOutOwn takes the AGENTS.md files the Studio keeps for pw code
@@ -58,7 +59,7 @@ var folderTotals = strings.NewReplacer("LEAST", "9223372036854775807", "GREATEST
 
 // leaveOut takes the file name out of one folder's database.
 func leaveOut(file, name string) error {
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(60000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return err
 	}

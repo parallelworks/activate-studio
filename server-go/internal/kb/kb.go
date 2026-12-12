@@ -78,6 +78,16 @@ const MaxPreviewBytes = 512 * 1024
 // (preextract.ts).
 const ProvenancePrefix = "<!-- extracted by downmark "
 
+// StampPrefix opens the line an extract cache entry carries, naming the
+// size, mtime, ctime and SHA-256 its source had when the entry was read.
+// A downmark entry carries it after the provenance line; another entry
+// carries it as its first line. It is metadata, not content: the readers
+// skip it and a rewritten entry carries exactly one.
+const StampPrefix = "<!-- studio source "
+
+// StampEnd closes the stamp line.
+const StampEnd = " -->"
+
 func set(v ...string) map[string]bool {
 	m := make(map[string]bool, len(v))
 	for _, s := range v {

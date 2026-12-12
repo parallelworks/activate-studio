@@ -43,7 +43,7 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 			t.Fatal(err)
 		}
 		for j, h := range hs {
-			part = append(part, pend{h, i, int64(j + 1)})
+			part = append(part, pend{h: h, db: i, cid: int64(j + 1)})
 		}
 	}
 	if len(part) != len(want) || len(want) < 4 {
@@ -51,7 +51,7 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 	}
 
 	texts, got, errs := pendingTexts(dbs, "m", part)
-	if len(errs) > 0 || !slices.Equal(texts, want) || !slices.Equal(got, part) {
+	if len(errs) > 0 || !slices.Equal(texts, want) || !samePend(got, part) {
 		t.Fatalf("pendingTexts = %d texts, %d entries, errors %v; want the %d passages chunkDB wrote", len(texts), len(got), errs, len(want))
 	}
 
@@ -59,15 +59,32 @@ func TestPendingTextsReadsBackWhatChunkDBWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("UPDATE gchunks SET ctext = 'indexed again' WHERE cid = 2"); err != nil {
+	if _, err := db.Exec("UPDATE gchunks SET ctext = 'indexed again' WHERE cid = 2; DELETE FROM gchunks WHERE cid = 3"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
-	texts, got, errs = pendingTexts(dbs, "m", part)
-	n0 := len(part) - 1
-	if len(errs) != 1 || !strings.Contains(errs[0], dbs[0]) || !slices.Equal(texts, want[n0:]) || !slices.Equal(got, part[n0:]) {
-		t.Fatalf("after a passage changed: %d texts, %d entries, errors %v; want only the other folder's passage", len(texts), len(got), errs)
+	if part[2].db != 0 {
+		t.Fatalf("the first folder has %d passages, want at least 3", slices.IndexFunc(part, func(p pend) bool { return p.db != 0 }))
 	}
+	texts, got, errs = pendingTexts(dbs, "m", part)
+	others, otherTexts := slices.Delete(slices.Clone(part), 1, 3), slices.Delete(slices.Clone(want), 1, 3)
+	if len(errs) != 2 || !strings.Contains(errs[0], dbs[0]) || !strings.Contains(errs[1], dbs[0]) || !slices.Equal(texts, otherTexts) || !samePend(got, others) {
+		t.Fatalf("after a passage changed and one went: %d texts, %d entries, errors %v; want every other passage", len(texts), len(got), errs)
+	}
+}
+
+// samePend is got and want's hashes and locations, in order: pend carries
+// a slice now, so it is not comparable.
+func samePend(got, want []pend) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i, g := range got {
+		if g.h != want[i].h || g.db != want[i].db || g.cid != want[i].cid {
+			return false
+		}
+	}
+	return true
 }
 
 func TestChunkDBKeepsNoChunksWhereThereAreNone(t *testing.T) {
