@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
@@ -22,9 +23,9 @@ func LeaveOutOwn(built, src string, warn func(string)) {
 }
 
 // LeaveOutOwnProgress is LeaveOutOwn, calling progress about every half
-// second with the folders walked and the folders the tree holds: the walk
-// stats the source of each folder that keeps its own index, which on a
-// network file system is slow over a big tree.
+// second with the folders checked and the folders the tree holds: each
+// check reads the folder's source, which on a network file system is slow
+// over a big tree.
 func LeaveOutOwnProgress(built, src string, warn func(string), progress func(done, total int)) {
 	total := 0
 	if progress != nil {
@@ -35,19 +36,46 @@ func LeaveOutOwnProgress(built, src string, warn func(string), progress func(don
 			return nil
 		})
 	}
+	// The walk of the built tree is local and stays here; the checks of
+	// the source, three round trips each over NFS, go to as many workers
+	// as a scan has. Done counts checks finished, not folders walked, so
+	// the bar does not run ahead of the work. mu keeps warn and progress
+	// from being called at once.
+	var mu sync.Mutex
 	done := 0
 	last := time.Now()
-	report := func() {
+	checked := func() {
+		if progress == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
 		done++
-		if progress != nil && time.Since(last) >= 500*time.Millisecond {
+		if time.Since(last) >= 500*time.Millisecond {
 			last = time.Now()
 			progress(done, total)
 		}
 	}
-	filepath.WalkDir(built, func(p string, d fs.DirEntry, err error) error {
-		if d != nil && d.IsDir() {
-			report()
+	warnOne := func(s string) {
+		if warn != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			warn(s)
 		}
+	}
+	rels := make(chan string, scanWorkers())
+	var wg sync.WaitGroup
+	for range scanWorkers() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for rel := range rels {
+				leaveOutOwnAt(filepath.Join(built, rel), filepath.Join(src, rel, ownfile.Name), warnOne)
+				checked()
+			}
+		}()
+	}
+	filepath.WalkDir(built, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() && p != built {
 				return fs.SkipDir
@@ -58,20 +86,32 @@ func LeaveOutOwnProgress(built, src string, warn func(string), progress func(don
 			return nil
 		}
 		rel, err := filepath.Rel(built, p)
-		if err != nil || !ownfile.At(filepath.Join(src, rel, ownfile.Name)) {
+		if err != nil {
+			checked()
 			return nil
 		}
-		db := filepath.Join(p, "db.db")
-		if _, err := os.Stat(db); err != nil {
-			return nil
-		}
-		if err := leaveOut(db, ownfile.Name); err != nil && warn != nil {
-			warn(fmt.Sprintf("%s could not be left out of the index: %v", filepath.Join(src, rel, ownfile.Name), err))
-		}
+		rels <- rel
 		return nil
 	})
+	close(rels)
+	wg.Wait()
 	if progress != nil {
 		progress(done, total)
+	}
+}
+
+// leaveOutOwnAt takes own out of the folder dir's database when it is the
+// Studio's. A folder without a database is passed over.
+func leaveOutOwnAt(dir, own string, warn func(string)) {
+	if !ownfile.At(own) {
+		return
+	}
+	db := filepath.Join(dir, "db.db")
+	if _, err := os.Stat(db); err != nil {
+		return
+	}
+	if err := leaveOut(db, ownfile.Name); err != nil {
+		warn(fmt.Sprintf("%s could not be left out of the index: %v", own, err))
 	}
 }
 
