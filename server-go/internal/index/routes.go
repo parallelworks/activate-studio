@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -325,6 +326,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		apierr.JSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
+	ix.registerEmbedEndpoint(mux, wrap)
 	jobID := func(r *http.Request) int {
 		f := jsNum(r.PathValue("id"))
 		if f != math.Trunc(f) || math.IsNaN(f) {
@@ -554,6 +556,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			{"threads", ix.Settings.Threads("kb")},
 			{"readers", ix.report()},
 			{"ai", ordered{{"enabled", aiOn}, {"visionModel", vm}}.Map()},
+			{"embed", embedendpoint.Of(ix.P.IndexBase).Summary()},
 			{"location", ordered{
 				{"current", ix.P.IndexDir}, {"default", ix.P.IndexBase}, {"folder", ix.P.KBRoot},
 				{"canChange", !ix.authEnabled() && launcher}, {"saved", saved},
@@ -576,13 +579,17 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			return err
 		}
 		ForgetExtractors()
-		for _, k := range []string{"depth", "documents", "ocr", "meaning", "embeddings", "meaningSpeed"} {
+		for _, k := range []string{"depth", "documents", "ocr", "meaning", "embeddings", "meaningSpeed", "embedModel"} {
 			if _, ok := body[k]; ok {
 				ix.RequestSweep(2 * time.Second)
 				break
 			}
 		}
-		if _, ok := body["meaningSpeed"]; ok {
+		// Built libraries follow the main folder's speed and endpoint
+		// model (builtLibrarySettings), so a change of either syncs them.
+		_, speed := body["meaningSpeed"]
+		_, model := body["embedModel"]
+		if speed || model {
 			ix.Hooks.RequestAllLibrarySyncs()
 		}
 		return writeOK(w, ordered{{"settings", s}, {"threads", ix.Settings.Threads("kb")}, {"readers", ix.report()}}.Map())

@@ -312,6 +312,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	if v, ok := in("extdbPreview"); ok {
 		set("extdbPreview", jsval.Truthy(v))
 	}
+	if v, ok := in("embedEndpointPreview"); ok {
+		set("embedEndpointPreview", jsval.Truthy(v))
+	}
 	if v, ok := in("ursaPreview"); ok {
 		set("ursaPreview", jsval.Truthy(v))
 	}

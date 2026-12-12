@@ -338,7 +338,7 @@ func vectorsMain(args []string, stdout, stderr io.Writer) int {
 	model := fs.String("model", "", "the GGUF embedding model")
 	name := fs.String("model-name", extdb.DefaultModelName, "the name the vectors carry (vector_model_name)")
 	dims := fs.Int("dims", 384, "the model's dimensions")
-	maxChars := fs.Int("max-chars", 800, "the most characters of a chunk embedded")
+	maxChars := fs.Int("max-chars", 800, "the model's window: the most characters one passage of a chunk reads; a longer chunk is embedded as several passages")
 	pooling := fs.String("pooling", "mean", "how token states become the vector, mean or cls (a model that declares none is loaded from a copy that declares it)")
 	if err := fs.Parse(args); err != nil {
 		return 2

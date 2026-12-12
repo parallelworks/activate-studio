@@ -3,6 +3,7 @@ import { mainLibraryAccess, mainLibrarySettings, type MainLibraryAccess } from '
 import { LibrariesSection } from '../components/LibrariesSection'
 import { ModelAccessSection } from '../components/ModelAccessSection'
 import { AccountsSection } from '../components/AccountsSection'
+import { EmbeddingEndpointSection } from '../components/EmbeddingEndpointSection'
 import { IndexBuildSettings, IndexStorageSettings } from '../components/IndexingSection'
 import { IndexGroup } from '../components/IndexGroup'
 import { WorkflowsSection } from '../components/WorkflowsSection'
@@ -12,6 +13,7 @@ import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
 import { UrsaPreview } from '../components/UrsaPreview'
 import { VoicePreview } from '../components/VoicePreview'
+import { EmbedEndpointPreview } from '../components/EmbedEndpointPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON } from '../api'
 import {
@@ -80,6 +82,9 @@ interface Effective {
   queryExporters?: 'admins' | 'everyone'
   /** Feature previews: the GUFI common external database schema. */
   extdbPreview?: boolean
+  /** Feature previews: embedding models from an endpoint (Settings,
+   *  Indexing, Embedding model). */
+  embedEndpointPreview?: boolean
   /** Feature previews: voice conversations, through the voice service at
    *  voiceService (server-go/internal/voice). */
   voicePreview?: boolean
@@ -224,6 +229,7 @@ export const INDEXING_TABS = [
   { value: 'libraries', label: 'Libraries' },
   { value: 'sync-search', label: 'Sync and search' },
   { value: 'building', label: 'Building' },
+  { value: 'embedding', label: 'Embedding model' },
   { value: 'storage', label: 'Storage and logs' },
 ] as const
 export type IndexingTab = typeof INDEXING_TABS[number]['value']
@@ -334,6 +340,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const [form, setForm] = useState<Effective | null>(null)
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
+  const [savedEmbedPreview, setSavedEmbedPreview] = useState(false)
   const [savedVoice, setSavedVoice] = useState(false)
   const [savedUrsa, setSavedUrsa] = useState<string | null>(null)
   // Agent mode is refused, and not listed, where people sign in.
@@ -488,7 +495,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
       .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
-      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -869,7 +876,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
           {section === 'indexing' && (
             <>
               <h1>Indexing</h1>
-              <Tabs label="Indexing settings" items={[...INDEXING_TABS]} value={tab} onValueChange={v => goSection(v)} className="settings-tabs">
+              <Tabs label="Indexing settings" items={INDEXING_TABS.filter(t => t.value !== 'embedding' || savedEmbedPreview)}
+                value={tab === 'embedding' && !savedEmbedPreview ? INDEXING_TABS[0].value : tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="libraries">
                   <LibrariesSection heading={false} />
                   {me?.authEnabled && (
@@ -951,6 +959,10 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                       readers, embeddings (IndexingSection). Saves as it changes. */}
                   <IndexBuildSettings visionModel={form.visionModel} deploymentCred={deploymentCred} />
                 </TabPanel>
+
+                {savedEmbedPreview && <TabPanel value="embedding">
+                  <EmbeddingEndpointSection />
+                </TabPanel>}
 
                 <TabPanel value="storage">
                   <Locked why={locked}>
@@ -1380,6 +1392,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
+                    <EmbedEndpointPreview checked={!!form.embedEndpointPreview} onChange={v => setForm({ ...form, embedEndpointPreview: v })} />
                     <VoicePreview checked={!!form.voicePreview} service={form.voiceService ?? ''} saved={savedVoice} signIn={!!cfg.signIn}
                       onChange={v => setForm({ ...form, voicePreview: v })} onService={u => setForm({ ...form, voiceService: u })}
                       onLocal={on => {

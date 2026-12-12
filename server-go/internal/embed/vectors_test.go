@@ -89,7 +89,7 @@ func hashes(docs []doc) []string {
 	for _, d := range docs {
 		for _, c := range Chunk(indexText(d.text), 4) {
 			if pytext.Strip(c) != "" {
-				out = append(out, ChunkHash(LembedModel, c))
+				out = append(out, ChunkHash(LembedModel, OfflineWindow(), c))
 			}
 		}
 	}

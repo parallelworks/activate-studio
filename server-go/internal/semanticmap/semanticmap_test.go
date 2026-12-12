@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // testdata/python_golden.json holds indexer/semantic_map.py's own answers
@@ -40,7 +42,7 @@ func TestPythonGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, c := range g.WholeWords {
-		if got := wholeWords(c.In); got != c.Out {
+		if got := wholeWords(c.In, embed.Window{}); got != c.Out {
 			t.Errorf("wholeWords case %d:\n got %q\nwant %q", i, got, c.Out)
 		}
 	}

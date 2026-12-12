@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
@@ -227,6 +229,21 @@ type DepthRecord struct {
 	// starts with a dot, and an index built before .snapshot was listed
 	// holds every snapshot.
 	SkipDirs []string `json:"skipDirs,omitempty"`
+	// EmbedModel is the endpoint model the passages were embedded with
+	// (Settings.EmbedModel, "" for the offline one). A change re-runs the
+	// meaning pass over the whole folder, which writes the new model's
+	// vectors beside gvec.
+	EmbedModel string `json:"embedModel,omitempty"`
+	// EmbedEndpoint is the base URL of the endpoint EmbedModel was embedded
+	// with. A change of endpoint with the same model name re-runs the pass
+	// too: two providers' vectors of one model name are different spaces,
+	// and comparing them would rank by the wrong distances.
+	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window the endpoint model's passages were
+	// cut at: the limit its server reports, the one set in Settings, the
+	// one a pass learned, or the default. A change re-cuts and re-embeds,
+	// since a passage's stored hash names its cut.
+	EmbedChars int `json:"embedChars,omitempty"`
 }
 
 // With is r for an index that leaves out the folders named dirs and does
@@ -316,12 +333,35 @@ func TesseractAvailable() bool {
 	return tessFound
 }
 
-// DepthRecordOf is the record for settings an index was built with now.
-func DepthRecordOf(s Settings) DepthRecord {
-	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed}
+// DepthRecordOf is the record for settings an index was built with now. A
+// model the deployment does not serve is left out: the pass cannot write
+// its vectors, so the index is not at it.
+func DepthRecordOf(s Settings, indexBase string) DepthRecord {
+	model, endpoint, chars := s.EmbedModel, "", 0
+	if model != "" {
+		e := embedendpoint.Of(indexBase)
+		c := e.Resolve()
+		if c.BaseURL == "" || !e.Listed(model) {
+			model = ""
+		} else {
+			endpoint = c.BaseURL
+			// The window in force without asking the server: the one set in
+			// Settings, else the one a pass resolved or learned and kept.
+			chars = c.MaxChars
+			if chars == 0 {
+				chars = embed.ReadWindow(filepath.Join(indexBase, embed.WindowFile), endpoint, model)
+			}
+			if chars == 0 {
+				chars = embed.DefaultEndpointChars
+			}
+		}
+	}
+	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model, EmbedEndpoint: endpoint, EmbedChars: chars}
 }
 
-// ReadDepthRecord reads a record; nil when there is none.
+// ReadDepthRecord reads a record; nil when there is none. A record from
+// before embedModel was kept has none, which reads as the offline model:
+// a library set to an endpoint model then re-embeds on its next sync.
 func ReadDepthRecord(file string) *DepthRecord {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -344,6 +384,15 @@ func ReadDepthRecord(file string) *DepthRecord {
 			}
 		}
 	}
+	if v, ok := r["embedModel"].(string); ok {
+		out.EmbedModel = v
+	}
+	if v, ok := r["embedEndpoint"].(string); ok {
+		out.EmbedEndpoint = v
+	}
+	if v, ok := r["embedChars"].(float64); ok && v > 0 {
+		out.EmbedChars = int(v)
+	}
 	return out
 }
 
@@ -360,11 +409,14 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 	return os.Rename(tmp, file)
 }
 
-// DepthChangeOf is depthChange: nil when the records are the same.
+// DepthChangeOf is depthChange: nil when the records are the same. A
+// change of the endpoint model is a change of what search by meaning
+// reads, so it runs the meaning pass over the whole folder even where the
+// depth and its speed are unchanged.
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
 	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
-	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel && was.EmbedEndpoint == now.EmbedEndpoint && was.EmbedChars == now.EmbedChars
 	if same && !types && !dirs {
 		return nil
 	}
@@ -382,7 +434,7 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 	text := newText || newOCR || types
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
-	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || text)
+	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || was.EmbedEndpoint != now.EmbedEndpoint || was.EmbedChars != now.EmbedChars || text)
 	var parts []string
 	if newText || newOCR {
 		switch {

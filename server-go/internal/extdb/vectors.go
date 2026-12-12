@@ -2,12 +2,16 @@ package extdb
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // StoredDims is how many floats ext_vectors stores per vector: a model's
@@ -28,8 +32,9 @@ type Embedder struct {
 	// Dims its dimensions.
 	Model, ModelName string
 	Dims             int
-	// MaxChars is the most characters of a chunk that are embedded: past
-	// the model's context the rest is not seen anyway.
+	// MaxChars is the model's window: the most characters of a chunk one
+	// passage reads. 0 is the offline model's 800. A chunk longer than the
+	// window is embedded as several passages, so every character is seen.
 	MaxChars int
 	// Pooling is how token states become the vector, "mean" (the
 	// default, how all-MiniLM-L6-v2 is trained) or "cls". sqlite-lembed
@@ -37,6 +42,22 @@ type Embedder struct {
 	// first token's state, so a model that declares none is loaded from a
 	// copy that declares this; one that declares another is refused.
 	Pooling string
+	// Endpoint, when set, makes the vectors here with an OpenAI-compatible
+	// embeddings endpoint instead of sqlite-lembed from a GGUF file. The
+	// model's own dimensions are kept (up to StoredDims), a chunk longer
+	// than MaxChars is embedded as several passages, and ModelName is the
+	// vector_model_name the endpoint's model goes by. Model and Pooling are
+	// then unused.
+	Endpoint *embed.OpenAI
+	// Force embeds every chunk again, replacing the rows of ModelName,
+	// instead of only the chunks without one. A new endpoint under the same
+	// model name answers different vectors, so its rows must be made
+	// again; the rows it replaces are the same model's, not another's.
+	Force bool
+	// WindowFile, when set, is where the endpoint model's input window is
+	// kept (embed.WindowFile): a refusal narrows it and writes the size
+	// that worked, so the next conversion starts there.
+	WindowFile string
 }
 
 // DefaultModelName is the name of the vectors of the Studio's GGUF model
@@ -44,7 +65,24 @@ type Embedder struct {
 const DefaultModelName = "sentence-transformers/all-MiniLM-L6-v2"
 
 func (e Embedder) check() error {
-	if e.GufiSqlite3 == "" || e.Model == "" || e.ModelName == "" || e.Dims <= 0 || e.Dims > StoredDims {
+	if e.ModelName == "" {
+		return errors.New("extdb: an embedder needs its model's name")
+	}
+	if e.Endpoint != nil {
+		// The walk finds a model's vectors by the name the query's model
+		// goes by, so the stored name and the endpoint's model are one.
+		if e.Endpoint.Model == "" {
+			return errors.New("extdb: an endpoint embedder needs the endpoint's model")
+		}
+		if e.ModelName != e.Endpoint.Model {
+			return fmt.Errorf("extdb: the vectors' name %q is not the endpoint model %q", e.ModelName, e.Endpoint.Model)
+		}
+		if e.Dims < 0 || e.Dims > StoredDims {
+			return fmt.Errorf("extdb: %d dimensions do not fit the %d stored", e.Dims, StoredDims)
+		}
+		return nil
+	}
+	if e.GufiSqlite3 == "" || e.Model == "" || e.Dims <= 0 || e.Dims > StoredDims {
 		return errors.New("extdb: an embedder needs gufi_sqlite3, a model, its name and its dimensions")
 	}
 	if _, ok := PoolingTypes[e.pooling()]; !ok {
@@ -103,20 +141,246 @@ func runSqlite3(ctx context.Context, bin, db string, stmts ...string) error {
 // EmbedStats is what embedding an artifact did.
 type EmbedStats struct {
 	Chunks int `json:"chunks"`
+	// Failed counts the passages the embedder could not embed, which keep
+	// their text but no vector, and FirstError is why the first failed.
+	Failed     int    `json:"failed,omitempty"`
+	FirstError string `json:"firstError,omitempty"`
+	// Window is the input window the passages were cut at, in characters.
+	Window int `json:"window,omitempty"`
 }
 
-// EmbedArtifact gives each chunk of the artifact that has no vector of
-// this model one, in studio_vectors: unit length at the model's own
-// dimensions. The files it embedded are marked as recorded now, so a
-// LoadSpreadSince of this run carries their vectors; each asset's
-// indexing_provenance names the model.
+// embedPart is one passage of a chunk to embed: the chunk it belongs to,
+// its index within the chunk, how many passages the chunk has, and its
+// text.
+type embedPart struct {
+	asset, uuid    string
+	chunk, passage int
+	total          int
+	text           string
+}
+
+// headStep is headWindow's step: past any chunk, so a chunk is one passage.
+const headStep = 1 << 30
+
+// headWindow embeds each chunk's first maxChars characters alone (0 is
+// 800), the cut before passages tiled.
+func headWindow(maxChars int) embed.Window {
+	if maxChars <= 0 {
+		maxChars = embed.OfflineWindow().Cap
+	}
+	return embed.Window{Cap: maxChars, Step: headStep}
+}
+
+// chunkPassages cuts a chunk's text at the model's window: every passage
+// of it, so every character is embedded.
+func chunkPassages(asset, uuid string, chunk int, text string, w embed.Window) []embedPart {
+	ps := embed.Passages(text, w)
+	out := make([]embedPart, len(ps))
+	for i, p := range ps {
+		out[i] = embedPart{asset: asset, uuid: uuid, chunk: chunk, passage: i, total: len(ps), text: p}
+	}
+	return out
+}
+
+// pendingParts is every passage of the artifact's chunks that has no
+// vector of model yet: a chunk whose passages are all there is skipped,
+// one with a passage missing (a failed one, or a cut before the window
+// tiled it) is embedded whole again. force embeds every chunk.
+func pendingParts(db *sql.DB, model string, win embed.Window, force bool) ([]embedPart, error) {
+	sel := "SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content, " +
+		"(SELECT count(*) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
+		"(SELECT coalesce(min(passage), -1) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
+		"(SELECT coalesce(max(passage), -1) FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = ? AND v.vector_mechanism = ?), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.cut'), ''), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.embedded_chars'), 0), " +
+		"coalesce(json_extract(a.indexing_provenance, '$.semantic.passage_step'), 0) " +
+		"FROM ext_bm25 b LEFT JOIN ext_assets a ON a.asset_id = b.asset_id"
+	args := []any{model, Mechanism, model, Mechanism, model, Mechanism}
+	if force {
+		sel = "SELECT b.asset_id, b.outer_file_uuid, b.chunk_sequence, b.content, -1, -1, -1, '', 0, 0 FROM ext_bm25 b"
+		args = nil
+	}
+	rows, err := db.Query(sel, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []embedPart
+	for rows.Next() {
+		var asset, uuid, text, cut string
+		var chunk, n, lo, hi, chars, step int
+		if err := rows.Scan(&asset, &uuid, &chunk, &text, &n, &lo, &hi, &cut, &chars, &step); err != nil {
+			return nil, err
+		}
+		if text == "" {
+			continue
+		}
+		ps := chunkPassages(asset, uuid, chunk, text, win)
+		// The stored rows are this cut's when the chunk was cut at the
+		// window in force: a count that happens to match a different
+		// window is not enough, since its passages hold other text. Rows
+		// written before the cut was recorded name the same window by its
+		// characters and step.
+		sameCut := cut == embed.CutVersion(win) || (cut == "" && chars == win.Cap && step == win.Step) ||
+			(win.Step == headStep && cut == "" && chars == win.Cap && step == 0)
+		if !force && n == len(ps) && lo == 0 && hi == len(ps)-1 && sameCut {
+			continue
+		}
+		out = append(out, ps...)
+	}
+	return out, rows.Err()
+}
+
+// writeParts puts the passages to embed in studio_embed_parts, which the
+// gufi_sqlite3 script reads; a part table a failed run left is cleared.
+func writeParts(db *sql.DB, parts []embedPart) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{
+		"DROP TABLE IF EXISTS studio_embed_parts",
+		"CREATE TABLE studio_embed_parts (asset_id TEXT, outer_file_uuid TEXT, chunk_id INTEGER, passage INTEGER, text TEXT)",
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	st, err := tx.Prepare("INSERT INTO studio_embed_parts VALUES (?, ?, ?, ?, ?)")
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	for _, p := range parts {
+		if _, err := st.Exec(p.asset, p.uuid, p.chunk, p.passage, p.text); err != nil {
+			st.Close()
+			tx.Rollback()
+			return err
+		}
+	}
+	st.Close()
+	return tx.Commit()
+}
+
+// writeEmbedded stores the passages embedded and marks their assets as
+// recorded now. A passage past a chunk's cut (an older, longer window) is
+// dropped; a passage the embedder refused loses the row it had, since the
+// text around it is now cut differently and its old vector covers
+// characters this cut gives to another passage.
+func writeEmbedded(db *sql.DB, model, prov string, done, refused []embedPart, vecs [][]byte, dims int) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	cut := map[[2]any]bool{}
+	for _, p := range done {
+		k := [2]any{p.asset, p.chunk}
+		if cut[k] {
+			continue
+		}
+		cut[k] = true
+		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ? AND chunk_id = ? AND vector_model_name = ? AND vector_mechanism = ? AND passage >= ?",
+			p.asset, p.chunk, model, Mechanism, p.total); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	for _, p := range refused {
+		// The refused passage's row goes, and so does any passage past the
+		// chunk's new cut: a smaller window than before leaves rows the
+		// chunk's text no longer reaches.
+		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ? AND chunk_id = ? AND vector_model_name = ? AND vector_mechanism = ? AND (passage = ? OR passage >= ?)",
+			p.asset, p.chunk, model, Mechanism, p.passage, p.total); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	if len(done) == 0 {
+		return tx.Commit()
+	}
+	st, err := tx.Prepare("INSERT OR REPLACE INTO studio_vectors (" + vecRowCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	assets := map[string]bool{}
+	for i, p := range done {
+		if len(vecs[i]) != dims*4 {
+			st.Close()
+			tx.Rollback()
+			return fmt.Errorf("extdb: a vector of %d bytes, not %d", len(vecs[i]), dims*4)
+		}
+		v := append([]byte(nil), vecs[i]...)
+		normalize(v)
+		if _, err := st.Exec(p.asset, p.uuid, p.chunk, p.passage, Mechanism, model, dims, v, p.text); err != nil {
+			st.Close()
+			tx.Rollback()
+			return err
+		}
+		assets[p.asset] = true
+	}
+	st.Close()
+	ids := make([]string, 0, len(assets))
+	for id := range assets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, prov)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	if _, err := tx.Exec("UPDATE ext_assets SET indexing_provenance = json_set(coalesce(indexing_provenance, '{}'), '$.semantic', json(?)) WHERE asset_id IN ("+marks+")", args...); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := tx.Exec("UPDATE studio_extract_files SET at = unixepoch() WHERE EXISTS (SELECT 1 FROM ext_assets x WHERE x.asset_id IN ("+marks+") "+
+		"AND x.inode = studio_extract_files.inode AND x.mtime = studio_extract_files.mtime AND x.extra_info IS studio_extract_files.extra_info)", args[1:]...); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// EmbedArtifact gives each passage of the artifact's chunks that has no
+// vector of this model one, in studio_vectors: unit length at the model's
+// own dimensions. A chunk is embedded as the passages the model's window
+// cuts it into, so a chunk longer than the window is covered whole. The
+// files it embedded are marked as recorded now, so a LoadSpreadSince of
+// this run carries their vectors; each asset's indexing_provenance names
+// the model.
 func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStats, error) {
 	var st EmbedStats
 	if err := e.check(); err != nil {
 		return st, err
 	}
+	if e.Endpoint != nil {
+		return e.embedEndpoint(ctx, artifact)
+	}
 	a, err := Create(artifact) // brings its schema up to date
 	if err != nil {
+		return st, err
+	}
+	win := embed.WindowForChars(e.MaxChars)
+	head := !embed.Tiling()
+	if head {
+		// Passages do not tile (the preview is off): each chunk's head
+		// alone, as before, so an artifact embedded then is kept.
+		win = headWindow(e.MaxChars)
+	}
+	parts, err := pendingParts(a.db, e.ModelName, win, false)
+	if err != nil {
+		a.Close()
+		return st, err
+	}
+	if len(parts) == 0 {
+		a.Close()
+		return st, nil
+	}
+	if err := writeParts(a.db, parts); err != nil {
+		a.Close()
 		return st, err
 	}
 	a.Close()
@@ -129,24 +393,23 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 	if err != nil {
 		return st, err
 	}
-	max := e.MaxChars
-	if max <= 0 {
-		max = 800
-	}
 	name, mech := quote(e.ModelName), quote(Mechanism)
-	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
-		name, e.Dims, StoredDims, max, quote(e.pooling()), quote(e.Model))
+	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
+		name, e.Dims, StoredDims, win.Cap, win.Step, quote(embed.CutVersion(win)), quote(e.pooling()), quote(e.Model))
+	if head {
+		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
+			name, e.Dims, StoredDims, win.Cap, quote(e.pooling()), quote(e.Model))
+	}
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
 		"INSERT INTO temp.lembed_models (name, model) SELECT 'm', lembed_model_from_file("+quote(model)+");",
-		"CREATE TEMP TABLE todo AS SELECT b.asset_id AS asset_id, b.outer_file_uuid AS outer_file_uuid, b.chunk_sequence AS chunk_id, b.content AS content FROM ext_bm25 b "+
-			"WHERE NOT EXISTS (SELECT 1 FROM studio_vectors v WHERE v.asset_id = b.asset_id AND v.chunk_id = b.chunk_sequence AND v.vector_model_name = "+name+" AND v.vector_mechanism = "+mech+");",
 		"BEGIN; "+
-			"INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") SELECT asset_id, outer_file_uuid, chunk_id, "+mech+", "+name+", "+fmt.Sprint(e.Dims)+", "+
-			fmt.Sprintf("vec_normalize(lembed('m', substr(content, 1, %d))), NULL FROM temp.todo; ", max)+
-			"UPDATE ext_assets SET indexing_provenance = json_set(coalesce(indexing_provenance, '{}'), '$.semantic', "+prov+") WHERE asset_id IN (SELECT asset_id FROM temp.todo); "+
-			"UPDATE studio_extract_files SET at = unixepoch() WHERE EXISTS (SELECT 1 FROM ext_assets x WHERE x.asset_id IN (SELECT asset_id FROM temp.todo) "+
+			"DELETE FROM studio_vectors WHERE vector_model_name = "+name+" AND EXISTS (SELECT 1 FROM studio_embed_parts p WHERE p.asset_id = studio_vectors.asset_id AND p.chunk_id = studio_vectors.chunk_id); "+
+			"INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") SELECT p.asset_id, p.outer_file_uuid, p.chunk_id, p.passage, "+mech+", "+name+", "+fmt.Sprint(e.Dims)+", "+
+			"vec_normalize(lembed('m', p.text)), p.text FROM studio_embed_parts p; "+
+			"UPDATE ext_assets SET indexing_provenance = json_set(coalesce(indexing_provenance, '{}'), '$.semantic', "+prov+") WHERE asset_id IN (SELECT asset_id FROM studio_embed_parts); "+
+			"UPDATE studio_extract_files SET at = unixepoch() WHERE EXISTS (SELECT 1 FROM ext_assets x WHERE x.asset_id IN (SELECT asset_id FROM studio_embed_parts) "+
 			"AND x.inode = studio_extract_files.inode AND x.mtime = studio_extract_files.mtime AND x.extra_info IS studio_extract_files.extra_info); "+
-			"COMMIT;",
+			"DROP TABLE studio_embed_parts; COMMIT;",
 	)
 	if err != nil {
 		return st, err
@@ -195,12 +458,14 @@ func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 				" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);"+
 				" INSERT INTO d.ext_vectors (inode, mtime, extra_info, outer_file_uuid, asset_id, embedding_id, chunk_id, vector_mechanism, vector_model_name,"+
 				" vector_native_dimensions, vector_stored_dimensions, page_number, chunk_content, embedding)"+
-				" SELECT a.inode, a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id), v.chunk_id,"+
+				" SELECT a.inode, a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id, v.passage), v.chunk_id,"+
 				fmt.Sprintf(" v.vector_mechanism, v.vector_model_name, v.vector_native_dimensions, %d, c.page_start, coalesce(v.chunk_content, c.content),", StoredDims)+
 				// || makes text of blobs; hex and unhex keep the bytes.
 				fmt.Sprintf(" vec_f32(unhex(hex(v.embedding) || hex(zeroblob(4 * (%d - v.vector_native_dimensions)))))", StoredDims)+
 				" FROM d.studio_vectors v JOIN d.ext_assets a ON a.asset_id = v.asset_id AND a.outer_file_uuid = v.outer_file_uuid"+
-				" LEFT JOIN temp.c ON c.asset_id = v.asset_id AND c.chunk_sequence = v.chunk_id AND v.chunk_content IS NULL"+
+				// passage -1 is a folder library's own passage, whose
+				// chunk_id is its gchunk sequence, not an ext_bm25 chunk.
+				" LEFT JOIN temp.c ON c.asset_id = v.asset_id AND c.chunk_sequence = v.chunk_id AND v.passage >= 0"+
 				" WHERE v.chunk_content IS NOT NULL OR c.asset_id IS NOT NULL;"+
 				" DROP TABLE d.studio_vectors; DROP TABLE temp.c; COMMIT;",
 			// studio_vectors' pages are given back.

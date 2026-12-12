@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,34 @@ type PassOptions struct {
 	// and vectors are updated in place; elsewhere they are written whole,
 	// and a folder with no passages loses them, as a fresh write has none.
 	PreviousVectors bool
+	// EmbedModel is the endpoint embedding model the library selects
+	// (index.Settings.EmbedModel), e.g. "BAAI/bge-small-en-v1.5". When set,
+	// the pass embeds each passage with it as well as the offline model and
+	// writes the vectors into each folder's studio_vectors table, named by
+	// the model at its own dimensions; the offline pass is unchanged, so a
+	// folder keeps its gvec and only gains the model's rank. Empty: the
+	// offline model alone, and the tables are as before.
+	EmbedModel string
+	// Endpoint is the OpenAI-compatible API root the model is served at
+	// (STUDIO_EMBED_ENDPOINT); EndpointKey is its bearer token, if any
+	// (STUDIO_EMBED_API_KEY).
+	Endpoint, EndpointKey string
+	// EndpointModels is the deployment's endpoint models
+	// (STUDIO_EMBED_MODELS). When non-nil, EmbedModel must be one of them:
+	// the search embeds queries with these names alone, so a model not
+	// listed would be embedded and never matched. Such a mismatch is
+	// reported and the offline model's vectors alone are written.
+	EndpointModels []string
+	// EndpointBatch is how many passages go per endpoint request (default
+	// 32).
+	EndpointBatch int
+	// EndpointChars is the input limit set in Settings for the endpoint
+	// model, in characters: used when the server reports none. 0 is unset.
+	EndpointChars int
+	// WindowFile is where the window a pass resolves or learns for the
+	// endpoint model is kept (embed.WindowFile), so the next pass starts at
+	// it and the depth record can tell that it changed. Empty keeps none.
+	WindowFile string
 }
 
 // ErrCalledOff is a pass that Wait ended before it began.
@@ -123,6 +152,17 @@ type PassResult struct {
 	Tables  int    `json:"-"`
 	// Updated counts the folders updated in place.
 	Updated int `json:"-"`
+	// EndpointErrors counts the folders the library's endpoint model could
+	// not be written for (or, on the offline model, whose old endpoint
+	// vectors could not be dropped). The pass reports them and exits
+	// non-zero, so the sync that asked for a model change is not recorded
+	// as applied and the next one tries again; the folders' rows are
+	// dropped first, so none are read meanwhile.
+	EndpointErrors int `json:"endpointErrors,omitempty"`
+	// EndpointChars is the window the endpoint model's passages were cut
+	// at: the limit its server reports, the one set in Settings, the one a
+	// pass learned, or the default.
+	EndpointChars int `json:"endpointChars,omitempty"`
 }
 
 func prefixOK(name string, suffixes []string) bool {
@@ -164,16 +204,164 @@ var asciiProse = func() (t [utf8.RuneSelf]bool) {
 	return t
 }()
 
-// Chunk is chunk(): windows of 1,000 characters stepping by 880, those
-// that read as prose, at most limit of them. Only the characters the
-// windows reach are decoded: a text can run to 500,000 of them. Each
-// passage is a copy, so it doesn't hold the text in memory.
+// Window is how a model reads a passage: Cap is the characters from the
+// passage's start it embeds, and Step is how far passage starts advance so
+// those heads run into the next passage's with an overlap shared between
+// neighbours. A model asked for the whole passage has Cap 0.
+type Window struct{ Cap, Step int }
+
+// offlineWindow is all-MiniLM-L6-v2's at the default 256 tokens: it reads
+// about 800 characters. Its passages step by the window less the overlap,
+// so no character is left between one passage's vector and the next's;
+// stepping by the passage length instead would leave the last chunkOverlap
+// characters of every head unread.
+var offlineWindow = Window{Cap: embedCap, Step: embedCap - chunkOverlap}
+
+// OfflineWindow is the offline model's window: what the Studio's own
+// MiniLM reads, and the narrowest window any model is assumed to have.
+func OfflineWindow() Window { return offlineWindow }
+
+// PassageChars is the characters a stored passage holds: a full passage's
+// length, its last may be shorter.
+func PassageChars() int { return chunkChars }
+
+// LegacyWindow is the cut passages had before their hash carried the
+// window: passages stepping by their length less the overlap, the same
+// 120 characters neighbours share. A hash without a cut version is one of
+// those.
+func LegacyWindow() Window { return Window{Cap: embedCap, Step: chunkChars - chunkOverlap} }
+
+// CutFromHash is the window a stored passage was cut with, from the cut
+// version its gchunks hash starts with (cutVersion). ok is false for a
+// hash written before the cut version, which LegacyWindow names.
+func CutFromHash(h string) (Window, bool) {
+	c := strings.IndexByte(h, ':')
+	if c < 0 || h[0] != 'w' {
+		return Window{}, false
+	}
+	dot := strings.IndexByte(h[:c], '.')
+	if dot < 0 {
+		return Window{}, false
+	}
+	cap, err1 := strconv.Atoi(h[1:dot])
+	step, err2 := strconv.Atoi(h[dot+1 : c])
+	if err1 != nil || err2 != nil || cap <= 0 || step <= 0 || step > cap {
+		return Window{}, false
+	}
+	return Window{Cap: cap, Step: step}, true
+}
+
+// Tiling reports whether passages tile the text (the embedding endpoint
+// preview, docs/EMBEDDING-MODELS.md). Off, the offline model cuts as it
+// always did, LegacyWindow with hashes of the model and the head alone, so
+// an index made before is kept as it is. A pass learns it from
+// STUDIO_EMBED_TILE=1, which the server sets while the preview is on; the
+// server sets it from its settings.
+var Tiling = func() bool { return os.Getenv("STUDIO_EMBED_TILE") == "1" }
+
+// OfflineCut is the window the offline model's passages are cut with now:
+// WindowForTokens while passages tile, else LegacyWindow.
+func OfflineCut(maxTokens int) Window {
+	if !Tiling() {
+		return LegacyWindow()
+	}
+	return WindowForTokens(maxTokens)
+}
+
+// cutMatches reports whether stored hash h was made by window w.
+func cutMatches(h string, w Window) bool {
+	if w == LegacyWindow() {
+		_, tiled := CutFromHash(h)
+		return !tiled
+	}
+	return strings.HasPrefix(h, cutVersion(w)+":")
+}
+
+// WindowForTokens is the offline model's window at maxTokens, its cut:
+// embedCap characters at the default MaxTokens, proportionally fewer at a
+// smaller cut, so the step stays inside what the model actually reads.
+func WindowForTokens(maxTokens int) Window {
+	if maxTokens <= 0 || maxTokens >= MaxTokens {
+		return offlineWindow
+	}
+	cap := maxTokens * embedCap / MaxTokens
+	overlap := cap * chunkOverlap / embedCap
+	if cap < 1 {
+		cap = 1
+	}
+	return Window{Cap: cap, Step: max(1, cap-overlap)}
+}
+
+// DefaultEndpointChars is what an endpoint model reads when it reports no
+// input limit: the offline model's window, so a model no wider than MiniLM
+// still sees every character.
+const DefaultEndpointChars = embedCap
+
+// WindowForChars is a model's window from the most characters it reads
+// (0 is the offline model's), stepped with the same share of overlap.
+func WindowForChars(cap int) Window {
+	if cap <= 0 {
+		return offlineWindow
+	}
+	overlap := cap * chunkOverlap / embedCap
+	return Window{Cap: cap, Step: max(1, cap-overlap)}
+}
+
+// EndpointWindow is an endpoint model's window from its input limit in
+// characters (0 is DefaultEndpointChars).
+func EndpointWindow(limitChars int) Window {
+	if limitChars <= 0 {
+		limitChars = DefaultEndpointChars
+	}
+	return WindowForChars(limitChars)
+}
+
+// Passages cuts text into passages of w: each is w.Cap characters from its
+// start (the last may be shorter) and the next starts w.Step later, so
+// every character is in at least one passage. A text no longer than w.Cap
+// is one passage; w with Cap 0 is the whole text. It cuts on runes, so a
+// model is never sent half a character.
+func Passages(text string, w Window) []string {
+	if w.Cap <= 0 {
+		return []string{text}
+	}
+	if w.Step <= 0 {
+		w.Step = w.Cap
+	}
+	r := []rune(text)
+	var out []string
+	for start := 0; start < len(r); start += w.Step {
+		end := min(start+w.Cap, len(r))
+		out = append(out, string(r[start:end]))
+		if end == len(r) {
+			break
+		}
+	}
+	return out
+}
+
+// Chunk is chunk(): windows of chunkChars characters stepping by the
+// offline model's window, those that read as prose, at most limit of them.
+// Only the characters the windows reach are decoded: a text can run to
+// 500,000 of them. Each passage is a copy, so it doesn't hold the text in
+// memory.
 func Chunk(text string, limit int) []string {
+	return ChunkStep(text, offlineWindow.Step, limit)
+}
+
+// ChunkStep is Chunk with the step chosen: passages of chunkChars
+// characters stepping step (which must be less than chunkChars), those that
+// read as prose, at most limit. The evaluation harness uses it to measure
+// other windows; the index cuts with the offline model's.
+func ChunkStep(text string, step, limit int) []string {
+	if step <= 0 {
+		step = offlineWindow.Step
+	}
 	var out []string
 	for start := 0; len(out) < limit && start < len(text); {
 		end, next, n, prose, invalid := start, -1, 0, 0, false
 		for ; n < chunkChars && end < len(text); n++ {
-			if n == chunkChars-chunkOverlap {
+			if n == step {
 				next = end
 			}
 			if c := text[end]; c < utf8.RuneSelf {
@@ -217,10 +405,30 @@ func headRunes(s string, n int) string {
 	return s
 }
 
-// ChunkHash is the cache key: the model and the text that is embedded.
-func ChunkHash(model, text string) string {
-	h := sha1.Sum([]byte(model + "\x00" + headRunes(text, embedCap)))
-	return hex.EncodeToString(h[:])
+// cutVersion names a cut's shape: the window its passages were cut with.
+// A passage's stored hash carries it, so a sync can tell a passage cut
+// before the window tiled the text (or with another window) from one it
+// would cut now, and cut that file again.
+func cutVersion(w Window) string {
+	return fmt.Sprintf("w%d.%d", w.Cap, w.Step)
+}
+
+// CutVersion is cutVersion for other packages: the w<cap>.<step> prefix a
+// passage's stored hash carries, so a window change re-embeds what was cut
+// at another one.
+func CutVersion(w Window) string { return cutVersion(w) }
+
+// ChunkHash is the cache key: the model, the cut's shape and the text that
+// is embedded, the window from the passage's start.
+func ChunkHash(model string, w Window, text string) string {
+	if w == LegacyWindow() {
+		// The hash an index made before the cut version holds.
+		h := sha1.Sum([]byte(model + "\x00" + headRunes(text, embedCap)))
+		return hex.EncodeToString(h[:])
+	}
+	text = headRunes(text, w.Cap)
+	h := sha1.Sum([]byte(model + "\x00" + cutVersion(w) + "\x00" + text))
+	return cutVersion(w) + ":" + hex.EncodeToString(h[:])
 }
 
 func sqlStr(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
@@ -471,11 +679,12 @@ type pend struct {
 }
 
 // pendingTexts reads part's passages back from their gchunks, as embedded
-// (the first embedCap runes), with the entries they belong to. A folder with
-// a passage that can't be read, or whose hash isn't the one it was queued
-// under (the folder was indexed again meanwhile), is left out of this part and
-// reported, as a folder whose vectors can't be written is.
-func pendingTexts(dbs []string, model string, part []pend) (texts []string, got []pend, errs []string) {
+// (the offline model's window from each passage's start), with the entries
+// they belong to. A folder with a passage that can't be read, or whose hash
+// isn't the one it was queued under (the folder was indexed again meanwhile),
+// is left out of this part and reported, as a folder whose vectors can't be
+// written is.
+func pendingTexts(dbs []string, model string, win Window, part []pend) (texts []string, got []pend, errs []string) {
 	for lo := 0; lo < len(part); {
 		hi := lo + 1
 		for hi < len(part) && part[hi].db == part[lo].db {
@@ -499,10 +708,10 @@ func pendingTexts(dbs []string, model string, part []pend) (texts []string, got 
 				if err := st.QueryRow(x.cid).Scan(&t); err != nil {
 					return fmt.Errorf("passage %d: %w", x.cid, err)
 				}
-				if ChunkHash(model, t) != x.h {
+				if ChunkHash(model, win, t) != x.h {
 					return fmt.Errorf("passage %d changed during the pass", x.cid)
 				}
-				ts = append(ts, headRunes(t, embedCap))
+				ts = append(ts, headRunes(t, win.Cap))
 			}
 			return nil
 		}(); err != nil {
@@ -537,6 +746,20 @@ func Pass(ctx context.Context, o PassOptions) (PassResult, error) {
 	o.MaxChunks = max(1, o.MaxChunks)
 	if o.Backend == "" {
 		o.Backend = "auto"
+	}
+	// A library set to an endpoint model that the deployment's search does
+	// not embed queries with, or with no endpoint configured, would write
+	// nothing a search could match; say so and write the offline model's
+	// vectors alone, as a pass without the setting does.
+	if o.EmbedModel != "" {
+		switch {
+		case o.EndpointModels != nil && !slices.Contains(o.EndpointModels, o.EmbedModel):
+			fmt.Fprintf(o.Err, "embed error: %s is the library's embedding model, but it is not one of the deployment's embedding models (STUDIO_EMBED_MODELS); the offline model's vectors alone are written\n", o.EmbedModel)
+			o.EmbedModel = ""
+		case o.Endpoint == "":
+			fmt.Fprintf(o.Err, "embed error: %s is the library's embedding model, but no embeddings endpoint is configured (STUDIO_EMBED_ENDPOINT); the offline model's vectors alone are written\n", o.EmbedModel)
+			o.EmbedModel = ""
+		}
 	}
 	// Choosing the backend loads the ONNX Runtime library (tens of ms), so
 	// it runs while the folders' texts are read and cut into passages;
@@ -816,7 +1039,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			go func() {
 				defer ewg.Done()
 				for t := range tasks {
-					texts, got, rerrs := pendingTexts(dbs, bc.model, pending[t[0]:t[1]])
+					texts, got, rerrs := pendingTexts(dbs, bc.model, OfflineCut(o.MaxTokens), pending[t[0]:t[1]])
 					for _, m := range rerrs {
 						addErr(m)
 					}
@@ -886,7 +1109,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		tx, _ := p.Begin()
 		st, _ := tx.Prepare("INSERT OR IGNORE INTO pending (h, t) VALUES (?, ?)")
 		for lo := 0; lo < nPending; lo += onnxTask {
-			texts, got, rerrs := pendingTexts(dbs, bc.model, pending[lo:min(lo+onnxTask, nPending)])
+			texts, got, rerrs := pendingTexts(dbs, bc.model, OfflineCut(o.MaxTokens), pending[lo:min(lo+onnxTask, nPending)])
 			for _, m := range rerrs {
 				addErr(m)
 			}
@@ -942,7 +1165,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 				defer lw.Done()
 				defer func() { slots <- slot }()
 				hi := min(lo+lembedBatch-1, nPending)
-				embedRange(lo, hi, embedCap, filepath.Join(scratch, fmt.Sprintf("out-%d.db", slot)))
+				embedRange(lo, hi, offlineWindow.Cap, filepath.Join(scratch, fmt.Sprintf("out-%d.db", slot)))
 				prog.add(hi - lo + 1)
 			}()
 		}
@@ -1046,6 +1269,72 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		return PassResult{}, err
 	}
 
+	// The library's endpoint model, beside the offline model: its vectors
+	// go into each folder's studio_vectors, which the walk reads per
+	// configured model. A folder it cannot embed loses the vectors it had,
+	// so nothing stale is read, and the pass fails so the next sync tries
+	// again. On the offline model, a folder that still has endpoint vectors
+	// (the setting was cleared) loses them.
+	endpointErrors := 0
+	endpointChars := 0
+	if o.EmbedModel != "" {
+		ws := newEndpointWindow(ctx, o)
+		// On the error stream so the Studio's index log carries it: a
+		// build logs the child's stdout, a library's index logs its stderr.
+		fmt.Fprintf(o.Err, "endpoint: %s reads at most %d characters (%s)\n", o.EmbedModel, ws.cap(), ws.why)
+		prog.start("endpoint", len(dbs))
+		keys := map[string]bool{}
+		n, perrs, perr := endpointPass(ctx, o, dbs, cachePath, keys, ws)
+		// A refusal the pass could not answer narrows the window; the
+		// library is cut again at the size that fits, and again if that
+		// pass learns a smaller one, so no folder keeps vectors of a wider
+		// cut and none is left without them.
+		for i, last := 0, ws.start; i < 3; i++ {
+			now := ws.cap()
+			if now >= last {
+				break
+			}
+			fmt.Fprintf(o.Err, "endpoint: %s refused passages longer than it reads; cutting the whole library again at %d characters\n", o.EmbedModel, now)
+			last = now
+			keys = map[string]bool{}
+			n, perrs, perr = endpointPass(ctx, o, dbs, cachePath, keys, ws)
+		}
+		for k := range keys {
+			used[k] = true
+		}
+		for _, e := range perrs {
+			addErr(e)
+		}
+		if perr != nil {
+			addErr(perr.Error())
+		}
+		endpointErrors = len(perrs)
+		if perr != nil {
+			endpointErrors++
+		}
+		if err := ctx.Err(); err != nil {
+			return PassResult{}, err
+		}
+		endpointChars = ws.cap()
+		// On the error stream, like the window lines: a library's index run
+		// logs its child's stderr, so its log says how many passages got the
+		// model's vectors and at which cut.
+		fmt.Fprintf(o.Err, "endpoint: %d passages with %s, cut at %d characters\n", n, o.EmbedModel, endpointChars)
+		prog.add(len(dbs))
+	} else {
+		dropped, cerrs := clearStudioVectors(ctx, dbs)
+		for _, e := range cerrs {
+			addErr(e)
+		}
+		endpointErrors = len(cerrs)
+		if err := ctx.Err(); err != nil {
+			return PassResult{}, err
+		}
+		if dropped > 0 {
+			fmt.Fprintf(o.Out, "endpoint: cleared %d folders\n", dropped)
+		}
+	}
+
 	if o.Prune && o.Cache != "" && o.Subdir == "" && !o.NoRecurse {
 		cache, err := OpenCache(cachePath)
 		if err == nil {
@@ -1069,7 +1358,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 	if o.PreviousVectors {
 		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
 	}
-	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated}
+	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated, EndpointErrors: endpointErrors, EndpointChars: endpointChars}
 	if len(errs) > 0 {
 		res.First = headRunes(errs[0], 300)
 	}
@@ -1196,6 +1485,9 @@ type passages struct {
 	db     *sql.DB
 	hasVec bool
 	rows   []chunkRow // h unset
+	// win is the offline model's window at this pass's token cut: passages
+	// advance by its step so its heads tile the text.
+	win Window
 	// prev is the gchunks rows a sync's folder kept.
 	prev []prevRow
 }
@@ -1213,7 +1505,7 @@ func readPassages(file string, o PassOptions) (passages, error) {
 	if err != nil {
 		return passages{}, err
 	}
-	p := passages{db: db}
+	p := passages{db: db, win: OfflineCut(o.MaxTokens)}
 	if _, err := db.Exec("PRAGMA synchronous=OFF"); err != nil {
 		return p, err
 	}
@@ -1246,7 +1538,7 @@ func readPassages(file string, o PassOptions) (passages, error) {
 }
 
 func (p *passages) cut(tinode, fname, text string, limit int) {
-	for seq, c := range Chunk(indexText(text), limit) {
+	for seq, c := range ChunkStep(indexText(text), p.win.Step, limit) {
 		if pytext.Strip(c) != "" {
 			p.rows = append(p.rows, chunkRow{tinode: tinode, fname: fname, seq: seq, text: c})
 		}
@@ -1274,7 +1566,10 @@ func (p *passages) cutKept(o PassOptions) bool {
 			k = &kept{tinode: r.tinode.String, ok: true}
 			byName[r.fname.String] = k
 		}
-		if !r.tinode.Valid || !r.fname.Valid || !r.seq.Valid || !r.ctext.Valid || !r.h.Valid || r.tinode.String != k.tinode {
+		// A hash names the cut it was made by: one cut before this pass's
+		// window tiled the text, or with another window, is cut again.
+		if !r.tinode.Valid || !r.fname.Valid || !r.seq.Valid || !r.ctext.Valid || !r.h.Valid ||
+			!cutMatches(r.h.String, p.win) || r.tinode.String != k.tinode {
 			k.ok = false
 		}
 		seq := int(r.seq.Int64)
@@ -1375,7 +1670,7 @@ func (p passages) write(model string, previous bool) (written, error) {
 			return written{}, err
 		}
 		for j, c := range p.rows {
-			h := ChunkHash(model, c.text)
+			h := ChunkHash(model, p.win, c.text)
 			hs = append(hs, h)
 			if _, err := st.Exec(j+1, c.tinode, c.fname, c.seq, c.text, h); err != nil {
 				st.Close()

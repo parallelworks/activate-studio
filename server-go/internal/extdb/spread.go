@@ -147,7 +147,7 @@ func begin(db *sql.DB, file, prefix string, vecRows bool) (*sql.Tx, error) {
 	}
 	schema := schemaFor(prefix, tx)
 	if vecRows && !Legacy(prefix) {
-		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(tx)
+		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(tx) + "\n" + vecPassageColumn(tx)
 	}
 	if _, err := tx.Exec(schema); err != nil {
 		tx.Rollback()
@@ -298,7 +298,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	return st, nil
 }
 
-const vecRowCols = "asset_id, outer_file_uuid, chunk_id, vector_mechanism, vector_model_name, vector_native_dimensions, embedding, chunk_content"
+const vecRowCols = "asset_id, outer_file_uuid, chunk_id, passage, vector_mechanism, vector_model_name, vector_native_dimensions, embedding, chunk_content"
 
 // deleteKey removes one version of a file's records, with vecs its
 // studio_vectors too.
@@ -344,11 +344,16 @@ func copyChunks(src *sql.DB, tx *sql.Tx, assetID any) (int, error) {
 // copyVecRows copies an asset's studio_vectors rows from src into tx.
 func copyVecRows(src *sql.DB, tx *sql.Tx, assetID any) (int, error) {
 	cols := vecRowCols
-	var col int
+	var col, pass int
 	src.QueryRow("SELECT count(*) FROM pragma_table_info('studio_vectors') WHERE name = 'chunk_content'").Scan(&col)
+	src.QueryRow("SELECT count(*) FROM pragma_table_info('studio_vectors') WHERE name = 'passage'").Scan(&pass)
 	if col == 0 {
 		// Written before studio_vectors had chunk_content.
-		cols = strings.Replace(vecRowCols, ", chunk_content", ", NULL", 1)
+		cols = strings.Replace(cols, ", chunk_content", ", NULL", 1)
+	}
+	if pass == 0 {
+		// Written before a chunk could be several passages.
+		cols = strings.Replace(cols, ", passage", ", 0", 1)
 	}
 	rows, err := src.Query("SELECT "+cols+" FROM studio_vectors WHERE asset_id = ?", assetID)
 	if err != nil {
@@ -356,8 +361,8 @@ func copyVecRows(src *sql.DB, tx *sql.Tx, assetID any) (int, error) {
 	}
 	var all [][]any
 	for rows.Next() {
-		vals := make([]any, 8)
-		ptrs := make([]any, 8)
+		vals := make([]any, 9)
+		ptrs := make([]any, 9)
 		for i := range vals {
 			ptrs[i] = &vals[i]
 		}
@@ -372,7 +377,7 @@ func copyVecRows(src *sql.DB, tx *sql.Tx, assetID any) (int, error) {
 		return 0, err
 	}
 	for _, v := range all {
-		if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)", v...); err != nil {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", v...); err != nil {
 			return 0, err
 		}
 	}

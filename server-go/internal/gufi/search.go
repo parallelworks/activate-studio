@@ -640,12 +640,25 @@ type WalkLimits struct {
 const (
 	HasWordsSQL = "SELECT 1 FROM tree.sqlite_master WHERE name = 'words';"
 	HasGvecSQL  = "SELECT 1 FROM (SELECT count(DISTINCT name) AS n FROM tree.sqlite_master WHERE name IN ('gvec', 'gchunks', 'gvecmodel')) WHERE n = 3;"
+	// HasStudioVectorsSQL tests a folder for the endpoint models' vectors,
+	// which the meaning pass writes beside gvec (embed/studiovectors.go). A
+	// guarded walk reads them only where the table is; an older GUFI fails
+	// that statement alone, as it does for gvec.
+	HasStudioVectorsSQL = "SELECT 1 FROM tree.sqlite_master WHERE name = 'studio_vectors';"
 )
 
 // QueryVector is a query embedding for the models a LIKE pattern names.
 type QueryVector struct {
 	Pattern string `json:"pattern"`
 	Hex     string `json:"hex"`
+	// K, when positive, is this model's own vector limit for a directory,
+	// and makes it a rank of its own in the final reciprocal rank fusion:
+	// a model that ranks well with a smaller K does not spend another
+	// model's budget of rows, and distances from different models are
+	// never compared, only their ranks. Zero keeps the walk's shared
+	// vector limit, for the patterns of one model (the ONNX model's
+	// truncations, say) that must fuse as one kind.
+	K int `json:"k,omitempty"`
 }
 
 // RRFK is reciprocal rank fusion's constant.
@@ -712,13 +725,20 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.Vectors <= 0 {
 		vecs = nil
 	}
+	combined, per := splitVectors(vecs)
 	studioWords := lim.StudioText && expr != ""
-	studioVecs := lim.StudioVectors && len(vecs) > 0
+	studioVecs := lim.StudioVectors && len(combined) > 0
+	// studioModels: the library's own endpoint-model vectors, which rank
+	// per model like the external databases' (one statement each, below).
+	// They are read even where the offline model's shared vector is not
+	// here, so a deployment whose queries are all endpoint embeddings still
+	// walks its folders.
+	studioModels := lim.StudioVectors && len(per) > 0
 	external := ""
 	if lim.External != nil && *lim.External != "" && (expr != "" || len(vecs) > 0) {
 		external = *lim.External
 	}
-	if nWhere == "0" && pWhere == "0" && !studioWords && !studioVecs && external == "" {
+	if nWhere == "0" && pWhere == "0" && !studioWords && !studioVecs && !studioModels && external == "" {
 		return nil
 	}
 	const cols = "k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT"
@@ -727,11 +747,18 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		entries, named = walkFiles, walkFiles+" vrpentries"
 	}
-	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
+	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3, heldCases(per), lim.Vectors*3)
+	if len(per) == 0 {
+		// No per-model ranks: keep the plan exactly as before.
+		held = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
+	}
 	// Trimming in every folder costs a big tree more than the rows it drops,
 	// so the trim waits until t holds 4x what is kept (a LIMIT of 0 skips
 	// its subquery), which still bounds t.
 	keep := lim.Names + lim.Paths + lim.Words + lim.Vectors*3
+	for _, m := range per {
+		keep += m.k * 3
+	}
 	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", held, 4*keep)}
 	names, paths := "", ""
 	if nWhere != "0" {
@@ -773,14 +800,30 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25_by_file MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
-	if external != "" && len(vecs) > 0 && !lim.CommonOnly {
+	patternRestrict := ""
+	if len(per) > 0 {
+		patternRestrict = inPatterns(combined)
+	}
+	if external != "" && len(combined) > 0 && !lim.CommonOnly {
 		ext = append(ext, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+
+			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+patternRestrict+
 			"JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE length(x.embedding) >= 1536%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
-	common := commonExternal(external, expr, vecs, lim, and, entries)
+	if external != "" && !lim.CommonOnly {
+		// A model has one name, exactly: its vectors are named by it, so
+		// equality (not LIKE) keeps a name's wildcards and SQLite's
+		// case-folding from matching another model's vectors.
+		for _, m := range per {
+			w := len(m.qv.Hex) / 2
+			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
+				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
+		}
+	}
+	common := commonExternal(external, expr, combined, per, patternRestrict, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -800,14 +843,34 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
 		}
 	}
-	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
+	if studioModels {
+		// The library's own endpoint-model vectors, one statement per model
+		// and its rank, from each folder's studio_vectors. The model is
+		// matched by its exact name and its dimensions, so a row another
+		// model wrote is never measured against this model's query.
+		for _, m := range per {
+			w := len(m.qv.Hex) / 2
+			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+				chunkSnippet+" "+
+				fmt.Sprintf("FROM studio_vectors s JOIN gchunks g ON g.cid = s.cid JOIN %s e ON e.inode = g.tinode WHERE s.model = %s AND s.dims * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", entries, q(m.qv.Pattern), w, and("e."), m.k))
+		}
+	}
+	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",
+		lim.Names, lim.Paths, lim.Words, lim.Vectors, capCases(per), lim.Vectors)
+	if len(per) == 0 {
+		capSQL = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
+	}
 	I := []string{"CREATE TABLE t (" + cols + ");"}
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
-	if len(vecs) > 0 {
-		vals := make([]string, len(vecs))
-		for i, v := range vecs {
+	// qv holds the vectors that share the walk's limit: the offline model's
+	// patterns (one vector, several names). A model's own vector (K > 0) is
+	// written into its statement directly, so a model name never becomes a
+	// qv pattern.
+	if len(combined) > 0 {
+		vals := make([]string, len(combined))
+		for i, v := range combined {
 			vals[i] = fmt.Sprintf("(%s, X'%s')", q(v.Pattern), v.Hex)
 		}
 		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);", "INSERT INTO qv VALUES "+strings.Join(vals, ", ")+";")
@@ -829,6 +892,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		out = append(out, "-a", "1")
 	}
 	out = append(out, guarded...)
+	finalSelect := "SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",
@@ -836,8 +900,57 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			"ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), "+
 			fmt.Sprintf("kept AS (SELECT * FROM ranked WHERE rn <= %s), ", capSQL)+
 			fmt.Sprintf("fused AS (SELECT p AS fp, sum(1.0 / (%d.0 + rn)) AS score FROM kept GROUP BY p) ", RRFK)+
-			"SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;",
+			finalSelect,
 	)
+}
+
+// modelVector is one query vector that ranks on its own: its kind in the
+// fusion, and its limit per directory.
+type modelVector struct {
+	qv   QueryVector
+	kind string
+	k    int
+}
+
+// splitVectors separates the query vectors with their own K (one rank
+// each) from the rest, which share the walk's vector limit and fuse as
+// one kind. The kinds are v1, v2, ... so they never collide with the
+// shared 'v'.
+func splitVectors(vecs []QueryVector) (combined []QueryVector, per []modelVector) {
+	for _, v := range vecs {
+		if v.K > 0 {
+			per = append(per, modelVector{qv: v, kind: fmt.Sprintf("v%d", len(per)+1), k: v.K})
+			continue
+		}
+		combined = append(combined, v)
+	}
+	return combined, per
+}
+
+// inPatterns restricts a qv join to the patterns of the combined vectors,
+// so a per-model vector is not counted twice.
+func inPatterns(vs []QueryVector) string {
+	ps := make([]string, len(vs))
+	for i, v := range vs {
+		ps[i] = q(v.Pattern)
+	}
+	return " AND qv.pat IN (" + strings.Join(ps, ", ") + ")"
+}
+
+func capCases(per []modelVector) string {
+	var b strings.Builder
+	for _, m := range per {
+		fmt.Fprintf(&b, " WHEN '%s' THEN %d", m.kind, m.k)
+	}
+	return b.String()
+}
+
+func heldCases(per []modelVector) string {
+	var b strings.Builder
+	for _, m := range per {
+		fmt.Fprintf(&b, " WHEN '%s' THEN %d", m.kind, m.k*3)
+	}
+	return b.String()
 }
 
 // commonExternal is the walk's reading of GUFI's common external database
@@ -850,7 +963,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, combined []QueryVector, per []modelVector, restrict string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
@@ -861,12 +974,19 @@ func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, a
 			"FROM extdb.ext_bm25 JOIN "+entries+" e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25 MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
-	if len(vecs) > 0 {
+	if len(combined) > 0 {
 		out = append(out, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-			"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat "+
-			"JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
+			"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat"+restrict+
+			" JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE x.vector_native_dimensions * 4 = length(qv.qe)%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
+	}
+	for _, m := range per {
+		w := len(m.qv.Hex) / 2
+		out = append(out, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
+			"FROM extdb.ext_vectors x JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
+			fmt.Sprintf("WHERE x.vector_model_name = %s AND x.vector_native_dimensions * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 	}
 	return out
 }

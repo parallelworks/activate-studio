@@ -23,6 +23,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
@@ -90,6 +92,10 @@ func run() int {
 	// what a Node it fronts needs (bridge.RegisterNodeEnv) before Node
 	// starts; Node is attached once it is up.
 	a := app.New(cfg, log, nil, nil)
+	// The embedding endpoint is a feature preview: off, the store answers
+	// as if none were set up.
+	embedendpoint.Enabled = func() bool { return a.Settings.Effective().EmbedEndpointPreview }
+	embed.Tiling = embedendpoint.Enabled
 	fsrv := server.NewWithApp(cfg, log, a, nil, front)
 
 	var node *url.URL
