@@ -62,13 +62,21 @@ type Effective struct {
 	// nothing reads it now. Kept so saved settings and the legacy Node
 	// server keep their shape.
 	AgentExecution string `json:"agentExecution"`
-	// VoicePreview is the voice conversations preview: a Voice button in
-	// the chat that talks with a voice service through this Studio's
-	// server (internal/voice). VOICE_PREVIEW=1 turns it on for a
-	// deployment. VoiceService is that service's address as this server
-	// reaches it (VOICE_SERVICE_URL), such as http://127.0.0.1:8770.
+	// VoicePreview is the voice mode preview: a Voice button in the chat's
+	// composer that lets the person talk in the chat in place of typing,
+	// through a voice service this Studio's server relays (internal/voice).
+	// VOICE_PREVIEW=1 turns it on for a deployment. VoiceService is that
+	// service's address as this server reaches it (VOICE_SERVICE_URL),
+	// DefaultVoiceService unless set.
 	VoicePreview bool   `json:"voicePreview"`
 	VoiceService string `json:"voiceService"`
+	// UrsaPreview is the URSA preview: URSA, an agent harness for
+	// scientific work (internal/harness/ursa), among what answers a chat.
+	// URSA_PREVIEW=1 turns it on for a deployment. UrsaDashboard is its
+	// ursa-dashboard command, or the address of one that runs already
+	// (URSA_DASHBOARD); empty finds the command.
+	UrsaPreview   bool   `json:"ursaPreview"`
+	UrsaDashboard string `json:"ursaDashboard"`
 	// ExtdbPreview is the GUFI common external database preview
 	// (docs/EXTDB-PREVIEW.md): libraries' next index passes write their
 	// external databases in GUFI's common schema. EXTDB_PREVIEW=1 turns
@@ -298,6 +306,11 @@ func (s *Store) envOr(k, d string) string {
 // defaults.
 func (s *Store) Effective() Effective { return s.EffectiveOf(s.Saved()) }
 
+// DefaultVoiceService is the voice service's address when neither
+// Settings nor VOICE_SERVICE_URL name one: Speakrail's page port on this
+// host, where the speakrail workflow serves it next to the Studio.
+const DefaultVoiceService = "http://127.0.0.1:8770"
+
 // EffectiveOf is the effective settings were m the saved ones: what a save
 // of m would make them.
 func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
@@ -381,8 +394,14 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	// The voice preview replaced one through Unmute, whose saved
 	// voiceEnabled and voiceUrl are not read.
 	e.VoicePreview = or(b("voicePreview"), env("VOICE_PREVIEW") == "1")
-	e.VoiceService = or(str("voiceService"), env("VOICE_SERVICE_URL"))
+	voiceService := env("VOICE_SERVICE_URL")
+	if voiceService == "" {
+		voiceService = DefaultVoiceService
+	}
+	e.VoiceService = or(str("voiceService"), voiceService)
 	e.ExtdbPreview = or(b("extdbPreview"), env("EXTDB_PREVIEW") == "1")
+	e.UrsaPreview = or(b("ursaPreview"), env("URSA_PREVIEW") == "1")
+	e.UrsaDashboard = or(str("ursaDashboard"), env("URSA_DASHBOARD"))
 	e.SetupDone = or(setupDone, false)
 	ai := env("AI_ENABLED") != "0"
 	if freshPersonal {

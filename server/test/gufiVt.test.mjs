@@ -41,8 +41,8 @@ write(path.join(dir, 'cluster', 'proj', 'tiny.txt'), 5)
 if (haveGufi) {
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
   fs.mkdirSync(path.join(dir, 'cluster', 'idx'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'cluster', 'proj'), path.join(dir, 'cluster', 'idx')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'cluster', 'proj'), path.join(dir, 'cluster', 'idx')], { stdio: 'ignore', timeout: 120_000 })
 }
 
 // The user's library on "the cluster", and one whose index is gone.

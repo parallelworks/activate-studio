@@ -27,23 +27,16 @@ import (
 
 // A person's own space (docs/MULTI-USER.md, Personal spaces): a folder they
 // own on the cluster the Studio runs beside, indexed, read and written as
-// them over their own session. The index goes in their ~/.activate-studio,
-// which only they can open, and GUFI runs from their own copy there, so no
-// other account can change what runs as them.
-
-// SuggestedSpace is the folder offered first.
-const SuggestedSpace = "~/studio"
+// them over their own session. The index goes in a folder only they can
+// open (indexplace.go), and GUFI runs from their own copy in their
+// ~/.activate-studio, so no other account can change what runs as them.
 
 // chooseInstead is home's line, "Choose a folder inside it, such as
-// ~/studio.", for a folder that cannot be a library: on a cloud cluster
-// with storage that outlives it, the person's folder there instead, since
-// home is deleted with the cluster (docs/MULTI-USER.md, Home folders on
-// cloud clusters).
+// ~/studio.", for a folder that cannot be a library: where My library goes
+// in /shared there, the folder it goes in instead.
 func (m *Module) chooseInstead(ctx context.Context, h probeHost, home string) string {
-	if !remote.IsSSH(h.Site) {
-		if p := m.CloudWhere(ctx, h.Site, h.Key).Lasting("studio"); p != "" {
-			return "Choose a folder of yours on storage that outlives the cluster, such as " + p + "."
-		}
+	if p, err := m.suggestedSpace(ctx, h.Site, h.Key); err == nil && p != SuggestedSpace {
+		return "Choose a folder of yours, such as " + p + "."
 	}
 	return home + ", such as " + SuggestedSpace + "."
 }
@@ -485,7 +478,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	case self != "":
 		others("folder", "Who can write it is not known", "Who can write in "+f.Real+" could not be read", "Another account may be able to.", "Check it there, then"+strings.TrimPrefix(again, " and"))
 	case mode&0o055 != 0:
-		add(step{Name: "folder", OK: true, Warn: true, Short: "Others can read it", Detail: fmt.Sprintf("Other accounts can open %s now (mode %s). The index stays in your ~/.activate-studio, which only you can open; to keep the files to yourself too, run chmod 700 on the folder.", f.Real, kv["mode"])})
+		add(step{Name: "folder", OK: true, Warn: true, Short: "Others can read it", Detail: fmt.Sprintf("Other accounts can open %s now (mode %s). The index stays in a folder only you can open; to keep the files to yourself too, run chmod 700 on the folder.", f.Real, kv["mode"])})
 	default:
 		add(step{Name: "folder", OK: true, Detail: "Only you can open " + f.Real + "."})
 	}
@@ -755,10 +748,14 @@ func (m *Module) spaceStatus(w who) *jsonv.Object {
 		"pw", m.keyOf(w, w.owner()) != "", "ssh", w.sshAllowed())
 }
 
-func spaceFolder(b *jsonv.Object) (string, error) {
+func (m *Module) spaceFolder(ctx context.Context, t *spaceTarget, b *jsonv.Object) (string, error) {
 	v := field(b, "sourceRoot")
 	if v == nil || str(v) == "" {
-		return SuggestedSpace, nil
+		p, err := m.suggestedSpace(ctx, t.site, t.key)
+		if err != nil {
+			return "", m.reachErr(ctx, t, err)
+		}
+		return p, nil
 	}
 	p, err := remotePath(v, "folder")
 	if err != nil {
@@ -769,8 +766,8 @@ func spaceFolder(b *jsonv.Object) (string, error) {
 
 // spaceRequest is the folder a request asks to index, and the parts of a
 // build it may name: the index folder and GUFI's.
-func spaceRequest(b *jsonv.Object) (spaceAsk, *string, error) {
-	folder, err := spaceFolder(b)
+func (m *Module) spaceRequest(ctx context.Context, t *spaceTarget, b *jsonv.Object) (spaceAsk, *string, error) {
+	folder, err := m.spaceFolder(ctx, t, b)
 	if err != nil {
 		return spaceAsk{}, nil, err
 	}
@@ -798,7 +795,7 @@ func myLibraryWhy(f *spaceFound, idx *string) string {
 	case f.GufiLoose:
 		return "My library is indexed only with a GUFI no other account can change, which runs as you."
 	case deref(idx) != "":
-		return "My library keeps its index in ~/.activate-studio, which only you can open. Leave the index folder empty."
+		return "My library keeps its index in a folder only you can open. Leave the index folder as it is."
 	}
 	return ""
 }
@@ -810,7 +807,7 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 	if err != nil {
 		return nil, err
 	}
-	q, idx, err := spaceRequest(b)
+	q, idx, err := m.spaceRequest(ctx, t, b)
 	if err != nil {
 		return nil, err
 	}
@@ -837,7 +834,7 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 			}
 		}
 		f.OK = allOK(f.Steps)
-		o = f.json().Set("embedMB", undef(p.EmbedMB)).Set("embedWhy", undef(p.EmbedWhy))
+		o = f.json().Set("indexDir", undef(p.IndexDir)).Set("embedMB", undef(p.EmbedMB)).Set("embedWhy", undef(p.EmbedWhy))
 		// The source folder as the folder check found it, then the index's.
 		sudo := []string{}
 		if f.Sudo {
@@ -914,7 +911,7 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 		return nil, 0, "", err
 	}
 	owner, site, key := t.owner, t.site, t.key
-	q, idx, err := spaceRequest(b)
+	q, idx, err := m.spaceRequest(ctx, t, b)
 	if err != nil {
 		return nil, 0, "", err
 	}

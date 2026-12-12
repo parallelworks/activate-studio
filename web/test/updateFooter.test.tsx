@@ -187,11 +187,11 @@ describe('a newer version, in the footer', () => {
     expect(within(box).getByRole('link', { name: 'Release page' })).toHaveAttribute('href', 'https://example.org/releases/v1.142')
   })
 
-  it('a hosted deployment, refused or reported, shows none of it, expanded or on the rail', async () => {
+  it('a hosted Studio shows none of it to those who do not administer it, expanded or on the rail', async () => {
     localStorage.setItem(SEEN_KEY, 'v1.139')
     for (const s of [
       server({ code: 403 }),
-      server({ updates: status({ mode: 'hosted', reopen: true }) }),
+      server({ updates: status({ mode: 'hosted', adminsOnly: true, reopen: true }) }),
     ]) {
       for (const collapsed of [false, true]) {
         stubServer(s)
@@ -268,7 +268,10 @@ describe('a newer version, in the footer', () => {
     expect(sessionStorage.getItem(REOPEN_KEY)).toBe('v1.142')
   })
 
-  it('an install started from Settings, or by the server, reads "updating…" too, and "updating…" opens the progress', async () => {
+  // Its own budget: it polls at 5 ms, so on a loaded runner the poll waits
+  // below can near Vitest's 5 s default, which would then be the limit
+  // rather than the behavior under test (it timed out once on Linux).
+  it('an install started from Settings, or by the server, reads "updating…" too, and "updating…" opens the progress', { timeout: 15_000 }, async () => {
     setUpdateFlowOptions({ pollMs: 5 })
     const s = server({ updates: status({ state: 'verifying' }) })
     stubServer(s)

@@ -1,8 +1,9 @@
 // Package cloudhome says when a folder under home is at risk: on a cloud
 // cluster the platform provisions (aws-slurm, google-slurm, azure-slurm and
-// so on), home is on the controller's disks, which stopping the cluster
-// keeps and destroying it deletes. A system the platform only connects to
-// ("existing") keeps its home as its owners keep it.
+// so on), home is on the cluster's own disks, which can be lost when its
+// nodes are replaced, as for maintenance, and when it is destroyed. A
+// system the platform only connects to ("existing") keeps its home as its
+// owners keep it.
 //
 // It also reads the mounts of a host for storage that outlives the
 // cluster: NFS, Lustre and other shared file systems, and buckets mounted
@@ -141,28 +142,4 @@ func Under(p, dir string) bool {
 	}
 	p, dir = path.Clean(p), path.Clean(dir)
 	return p == dir || dir == "/" || strings.HasPrefix(p, dir+"/")
-}
-
-// StudioNote is where the Studio keeps its settings, chats and libraries
-// (dir, INDEX_BASE) when that is under home on the cloud cluster it was
-// started on, with the shared storage mounted there; nil where it is not,
-// or home there is itself on shared storage.
-func StudioNote(dir string) map[string]any {
-	if !IsCloud(StudioProvider(), "") || dir == "" {
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || !Under(dir, home) {
-		return nil
-	}
-	b, _ := os.ReadFile("/proc/mounts")
-	all := Parse(string(b))
-	if HomeShared(all, home) {
-		return nil
-	}
-	storage := []string{}
-	for _, m := range Shared(all, home) {
-		storage = append(storage, m.Path)
-	}
-	return map[string]any{"path": dir, "storage": storage}
 }

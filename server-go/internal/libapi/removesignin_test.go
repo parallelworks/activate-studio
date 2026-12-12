@@ -36,7 +36,9 @@ func TestTheDeploymentsLibrariesAreRemovedByItsAdministrators(t *testing.T) {
 			t.Fatal(err)
 		}
 		mux := http.NewServeMux()
-		Register(mux, app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil))
+		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+		Register(mux, a)
+		t.Cleanup(func() { a.Drain("test", 0) })
 		return mux
 	}
 	// Added before sign-in was turned on.

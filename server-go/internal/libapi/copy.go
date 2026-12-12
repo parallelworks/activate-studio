@@ -235,7 +235,7 @@ func (b *builds) startCopies(ctx context.Context) {
 			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
 				continue
 			}
-			go b.update(ctx, id)
+			b.goWork(func() { b.update(b.ctx, id) })
 		}
 	}
 }
@@ -369,10 +369,13 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(409, "%s is being built; it looks for changes when the build has finished", d.Label)
 	}
 	s.builds.copies.look(id, 1)
-	go func() {
+	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
 		copyLook(s.builds, s.builds.ctx, id)
-	}()
+	})
+	if !started {
+		s.builds.copies.look(id, -1)
+	}
 	lib, err := s.settingsLibrary(id)
 	if err != nil {
 		return err
@@ -380,7 +383,7 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	apierr.JSON(w, 200, struct {
 		Library libraries.SettingsLibrary `json:"library"`
 		Started bool                      `json:"started"`
-	}{lib, true})
+	}{lib, started})
 	return nil
 }
 

@@ -31,7 +31,7 @@ func TestEnsureWritesOnlyAMissingFile(t *testing.T) {
 		t.Fatalf("new file lists %q", got)
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n" {
+	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.activate-studio\n" {
 		t.Fatalf("new file %q %v", b, err)
 	}
 	// The mode os.WriteFile gave the file before.

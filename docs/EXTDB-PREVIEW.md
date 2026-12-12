@@ -85,7 +85,7 @@ Before this, the export skipped those files without a word, and the write droppe
 
 A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My library, and a folder indexed there), is written there, by the Studio's helper (`studio-remote extdb`, in `~/.activate-studio/go/<version>`), as the person who owns it, with their own key and session. Nothing needs root, and it runs under any login shell (bash, sh, zsh, csh, tcsh).
 
-**What is written, and where.** Its GUFI index is where its build puts it, `~/.activate-studio/indexes/<name>-<hash>/<folder>` unless given. In GUFI's format:
+**What is written, and where.** Its GUFI index is where its build puts it, `.activate-studio/indexes/<name>-<hash>/<folder>` in the person's folder in `/shared`, or in their home where there is none, unless given. In GUFI's format:
 
 | | Where, on that system |
 | --- | --- |
@@ -130,7 +130,7 @@ The tables and views are those of GUFI's reference external databases:
 
 - `ext_assets`: one row per file (`component_type` `file`, `asset_id` equal to `outer_file_uuid`), keyed by `inode`, `mtime` and `extra_info`. `file_metadata` holds the Studio's extraction facts (`bytes`, `chars`, `chunks`, `reader`, `extension`), and `indexing_provenance` names the reader and the chunking.
 - `ext_bm25`: fts5, the file's text in chunks of about 2,000 characters, one row per chunk.
-- `ext_vectors`: vec0, `FLOAT32[4096] distance_metric=cosine`, unit length, the native 384 dimensions first and zeros after. Written unless `EXTDB_VECTORS=0` (see Vectors).
+- `ext_vectors`: vec0, `FLOAT32[4096] distance_metric=cosine`, unit length, the native 384 dimensions first and zeros after. Written unless `EXTDB_VECTORS=0` (see Vectors). Its `chunk_size` is sized to the shard's vectors (8 to 1024 rows, a multiple of 8), as `gvec` is, so a shard with a few files does not reserve vec0's default thousand rows (about 16 MB a shard).
 - Views `ext_bm25_v`, `ext_vectors_v` (with vectors), `ext_assets_by_file_v` (`assets_json`), `ext_assets_by_file_sv` (`file_metadata_jsons` and the other per-file arrays), `ext_assets_by_file_flat_sv`.
 
 The spread configuration is the older `prefix` and `prefixtables` tables in `extdbprefix.db`, with `ext.sql` holding the schema, since GUFI's `extdb` configuration table format is not settled.

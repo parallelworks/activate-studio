@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1023,8 +1024,12 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 }
 
 // keepKeyOnHost follows a redirect as net/http does, but a key sent in a
-// header of its own (x-api-key, api-key) does not follow it to another
-// host; net/http drops only Authorization and Cookie there.
+// header of its own (x-api-key, api-key) and the endpoint's own header
+// values, which are kept as secrets whatever their names, do not follow it
+// to another host. A value the Studio sent over the endpoint's goes on, and
+// the Studio's own Content-Type and anthropic-version go in place of the
+// endpoint's. net/http drops only Authorization and Cookie there, and keeps
+// them for a subdomain.
 func keepKeyOnHost(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
@@ -1032,6 +1037,46 @@ func keepKeyOnHost(req *http.Request, via []*http.Request) error {
 	if req.URL.Host != via[0].URL.Host {
 		req.Header.Del("x-api-key")
 		req.Header.Del("api-key")
+		if ep, _ := req.Context().Value(endpointKey{}).(*modelkeys.Endpoint); ep != nil {
+			for _, x := range ep.Headers {
+				k := http.CanonicalHeaderKey(x.Name)
+				if studioValue(k, x.Value) {
+					continue
+				}
+				// net/http hands every hop the first request's slices.
+				vv := slices.DeleteFunc(slices.Clone(req.Header[k]), func(v string) bool { return v == x.Value })
+				if len(vv) == 0 {
+					delete(req.Header, k)
+				} else {
+					req.Header[k] = vv
+				}
+			}
+			// Every body the Studio sends a model is JSON.
+			if req.GetBody != nil && req.Header.Get("Content-Type") == "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if IsAnthropic(ep) && req.Header.Get("anthropic-version") == "" {
+				req.Header.Set("anthropic-version", AnthropicVersion)
+			}
+		}
 	}
 	return nil
 }
+
+// studioValue is whether v is a value the Studio sends k with itself, which
+// is no secret whoever configured it.
+func studioValue(k, v string) bool {
+	switch k {
+	case "Accept":
+		return v == "text/event-stream"
+	case "Content-Type":
+		return v == "application/json"
+	case "Anthropic-Version":
+		return v == AnthropicVersion
+	}
+	return false
+}
+
+// endpointKey holds, in a request's context, the endpoint whose headers it
+// carries, for keepKeyOnHost.
+type endpointKey struct{}

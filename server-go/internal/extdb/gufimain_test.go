@@ -155,6 +155,11 @@ func TestVectorsToShards(t *testing.T) {
 	if got := q("SELECT sql LIKE '%distance_metric=cosine%' FROM sqlite_master WHERE name = 'ext_vectors';"); got != "1" {
 		t.Errorf("ext_vectors not declared cosine: %s", got)
 	}
+	// Two vectors reserve two rows' worth of chunks, not vec0's default
+	// thousand (about 16 MiB of a shard no reader uses).
+	if got := q("SELECT sql LIKE '%chunk_size=8%' FROM sqlite_master WHERE name = 'ext_vectors';"); got != "1" {
+		t.Errorf("ext_vectors chunk size not sized to its vectors: %s", got)
+	}
 	got := q("SELECT count(*), min(vec_length(embedding)), max(vector_native_dimensions), round(min(vec_distance_l2(substr(embedding, 1, 1536), vec_f32(zeroblob(1536)))), 3) FROM ext_vectors_v;")
 	if got != "2|4096|384|1.0" {
 		t.Errorf("vectors: %s (count, stored, native, unit length)", got)

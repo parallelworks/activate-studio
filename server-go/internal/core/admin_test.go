@@ -55,7 +55,9 @@ var deploymentChanges = map[string]any{
 	"workflowCollection":   []any{"marketplace/hello"},
 	"extdbPreview":         true,
 	"voicePreview":         true,
-	"voiceService":         "http://127.0.0.1:8770",
+	"voiceService":         "http://127.0.0.1:8771",
+	"ursaPreview":          true,
+	"ursaDashboard":        "/opt/ursa/bin/ursa-dashboard",
 	"appName":              "Lab",
 	"kbMission":            "Our lab.",
 	"claudeCodeAccounts":   "on",
@@ -293,16 +295,14 @@ func voiceOn(t *testing.T, b map[string]any) bool {
 	return voice["enabled"] == true
 }
 
-// The voice service answers from the Studio with access of its own, so
-// where people sign in only administrators are offered it; on a Studio
-// without sign-in its person is. It needs the preview and an address.
-func TestVoiceIsOfferedToAdministrators(t *testing.T) {
-	on := map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}
+// Voice mode puts the person's words into their chat and the chat's own
+// replies into speech, through the chat as theirs, so it is offered to
+// everyone who may chat: on a Studio with sign-in, those signed in. It
+// needs the preview; the address defaults to Speakrail's page port here.
+func TestVoiceIsOfferedToEveryoneWhoChats(t *testing.T) {
+	on := map[string]string{"VOICE_PREVIEW": "1"}
 	if !voiceOn(t, newEnv(t, on).do("GET", "/api/config", nil).body) {
-		t.Error("a Studio without sign-in: not offered")
-	}
-	if voiceOn(t, newEnv(t, map[string]string{"VOICE_PREVIEW": "1", "VOICE_SERVICE_URL": ""}).do("GET", "/api/config", nil).body) {
-		t.Error("offered with no service address")
+		t.Error("a Studio without sign-in, the default address: not offered")
 	}
 	if voiceOn(t, newEnv(t, map[string]string{"VOICE_PREVIEW": "", "VOICE_SERVICE_URL": "http://127.0.0.1:8770"}).do("GET", "/api/config", nil).body) {
 		t.Error("offered with the preview off")
@@ -311,9 +311,38 @@ func TestVoiceIsOfferedToAdministrators(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	e := signedIn(t)
-	for who, want := range map[string]bool{"boss": true, "deputy": true, "ada": false} {
-		if got := voiceOn(t, e.doAs(who, "GET", "/api/config", nil).body); got != want {
-			t.Errorf("%s: offered %v", who, got)
+	for _, who := range []string{"boss", "deputy", "ada"} {
+		if !voiceOn(t, e.doAs(who, "GET", "/api/config", nil).body) {
+			t.Errorf("%s: not offered", who)
+		}
+	}
+	jwks := map[string]string{"VOICE_PREVIEW": "1", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}
+	if voiceOn(t, newEnv(t, jwks).do("GET", "/api/config", nil).body) {
+		t.Error("offered to someone not signed in")
+	}
+}
+
+// URSA is off until it is switched on, and its setting names no program but
+// its own.
+func TestUrsaPreviewSaved(t *testing.T) {
+	e := newEnv(t, nil)
+	effective := func() map[string]any {
+		return e.do("GET", "/api/settings", nil).body["effective"].(map[string]any)
+	}
+	if eff := effective(); eff["ursaPreview"] == true {
+		t.Fatal("on before anyone switched it on")
+	}
+	for _, bad := range []string{"/bin/sh", "ursa-dashboard --host 0.0.0.0", "ftp://ursa.example"} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaDashboard": bad}); r.status != 400 {
+			t.Errorf("%q: %d %s", bad, r.status, r.raw)
+		}
+	}
+	for _, good := range []string{"~/ursa/venv/bin/ursa-dashboard", "http://127.0.0.1:8765", ""} {
+		if r := e.do("PUT", "/api/settings", map[string]any{"ursaPreview": true, "ursaDashboard": " " + good}); r.status != 200 {
+			t.Fatalf("%q: %d %s", good, r.status, r.raw)
+		}
+		if eff := effective(); eff["ursaPreview"] != true || eff["ursaDashboard"] != good {
+			t.Errorf("after a save of %q: %v %v", good, eff["ursaPreview"], eff["ursaDashboard"])
 		}
 	}
 }

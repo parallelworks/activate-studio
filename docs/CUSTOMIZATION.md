@@ -46,7 +46,7 @@ A library built on this computer has its own pair, `$INDEX_BASE/libraries/<id>/s
 
 A change applies at the next sync. The index's depth record (`index-depth.json`, or the library's) keeps the lists it was built with. When a folder name is newly listed, the sync takes every folder of that name out of the index tree, at any depth; a record from before the lists were kept counts every name as new, so the first sync after an upgrade takes out snapshot folders an older build indexed. When a file type is added or removed, the sync reads the text and meaning of the whole index again, from the extract cache, as a change of depth does. A folder no longer listed is indexed at the next sync when the scan sees it; the scan looks at no folder whose name starts with a dot, so one of those comes back at a full build or **Rebuild**.
 
-All of this is the Go server's indexing on this computer. An index connected as it is has no list, since the Studio does not build it. A library built on a cluster or over ssh has no list: `gufi_dir2index` there enters every folder, and its text pass leaves out the default names. The legacy Node server writes a library's list again at each build.
+All of this is the Go server's indexing on this computer. An index connected as it is has no list, since the Studio does not build it. A library built on a cluster or over ssh has no list: `gufi_dir2index` there enters every folder but the Studio's own (`.activate-studio`), and its text pass leaves out the default names. The legacy Node server writes a library's list again at each build.
 
 ## Tools, skills, and agent files
 

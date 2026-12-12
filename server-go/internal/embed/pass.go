@@ -1120,6 +1120,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 
 // vec0ChunkSize fits a folder's vector table to its vectors: vec0 writes a
 // whole chunk, 1,024 vectors (1.5 MB) by default, for the first one.
+// extdb.vecChunkSize applies the same rule to ext_vectors in the shards.
 func vec0ChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
 
 // cachedHashes is which of need the cache holds. A sync of one folder looks

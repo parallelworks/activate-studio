@@ -1,5 +1,6 @@
 import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PWCodeSignInNotice } from '../pwcode/signIn'
+import { PWCodePlatformNotice } from '../pwcode/platform'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
@@ -18,8 +19,9 @@ import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
 import { NextUp } from '../components/NextUp'
-import { VoicePanel, startVoice } from '../components/VoicePanel'
-import type { VoiceSession } from '../voice/session'
+import { VoiceBar, VoiceButton } from '../components/VoiceMode'
+import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
+import { endVoiceMode } from '../voice/mode'
 import { rememberHash } from '../lastLocation'
 import {
   ChatProvider, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
@@ -356,10 +358,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const credNoteRef = useRef<string | null>(null)
   credNoteRef.current = credNote
   const effectiveTheme = useEffectiveTheme()
-  // A spoken conversation (the voice preview), from the Voice button's
-  // click until it is closed; leaving the chat ends it.
-  const [voice, setVoice] = useState<VoiceSession | null>(null)
-  useEffect(() => () => { voice?.stop() }, [voice])
+  // Voice mode (voice/mode.ts) is the open chat's: leaving the chat ends it.
+  useEffect(() => () => endVoiceMode(), [])
   const vocab = useLabelVocabulary()
   const [scope, setScope] = useState<Set<string>>(new Set())
   const [chatFilter, setChatFilterState] = useState<'all' | 'mine'>(getChatListFilter())
@@ -707,7 +707,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         // and fold with the other finished calls.
         // A pw code session's running Bash step offers moving it to the
         // background (Ctrl+B); the hint draws nothing in other chats.
-        slots: { composerUsage: <ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} />, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
+        slots: { composerUsage: <><ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} /><VoiceButton /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
         strings: {
           effort: EFFORT_WORDS,
           thinking: {
@@ -752,8 +752,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
-          {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} />}
+          {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />
@@ -762,6 +763,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           <LeaveOtherChat conversationId={activeId} sessionShown={pw.shown} />
           <PwCodeOwnModel conversationId={activeId} fresh={pw.known && !pw.link?.session} />
           <RetryWithModel />
+          <VoiceChatAnswerer activeId={activeId} enabled={!pw.shown} />
           <ModelShare />
           <StudioChatLayout
             sidebarMode={chatListPlacement(phone, touch)}
@@ -821,16 +823,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <MentionPalette canvas={canvasRef} />}
           <MentionLinks canvas={canvasRef} libraries={libraries} />
           {!showAttachments && !showManage && <NextUp canvas={canvasRef} />}
-          {voice && !showManage && <VoicePanel session={voice} onRestart={() => setVoice(startVoice())} onClose={() => setVoice(null)} />}
+          {!showManage && !showAttachments && <VoiceBar canvas={canvasRef} />}
           <div className="chat-controls" hidden={showManage}>
-            {cfg.features?.voice?.enabled && (
-              <button className={voice ? 'scope-btn voice-btn active' : 'scope-btn voice-btn'} aria-pressed={!!voice}
-                title={voice ? 'End the voice conversation' : 'Talk with the assistant (feature preview)'}
-                onClick={() => setVoice(voice ? null : startVoice())}>
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2M5.5 14.5h5"/></svg>
-                <span className="persona-label">Voice</span>
-              </button>
-            )}
             <Popover
               open={personaOpen}
               onOpenChange={setPersonaOpen}
@@ -951,6 +945,32 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       </div>
     </ChatProvider>
   )
+}
+
+/**
+ * Voice mode's way into a chat the Studio's assistant answers: the
+ * person's words go out as a typed message would, through the chat's own
+ * send, and the reply is read from the conversation (voice/answer.ts). A
+ * pw code session shown for the chat has its own (PWCodeSession).
+ */
+function VoiceChatAnswerer({ activeId, enabled }: { activeId: string | null; enabled: boolean }) {
+  const { currentConversation, isStreaming, sendMessage, stopStreaming } = useChat()
+  const mine = useRef<Answerer | null>(null)
+  useEffect(() => {
+    if (!enabled) { releaseAnswerer('studio', mine.current); mine.current = null; return }
+    const id = activeId ?? currentConversation?.id ?? null
+    const own = !!currentConversation && currentConversation.id === id
+    mine.current = {
+      conversationId: id,
+      busy: isStreaming,
+      messages: own ? currentConversation.messages ?? [] : [],
+      send: text => { void sendMessage(text) },
+      stop: stopStreaming,
+    }
+    setAnswerer('studio', mine.current)
+  })
+  useEffect(() => () => releaseAnswerer('studio', mine.current), [])
+  return null
 }
 
 /** What changes the open chat, for the one who may: another person's is

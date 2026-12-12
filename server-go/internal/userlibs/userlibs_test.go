@@ -88,6 +88,7 @@ var noNetwork = []string{"https_proxy=http://127.0.0.1:9", "HTTPS_PROXY=http://1
 func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
 	dir := t.TempDir()
+	noShared(t, dir)
 	h := &harness{t: t, dir: dir, homes: map[string]string{}, failing: map[string]string{}, failCode: 255, path: map[string]string{}}
 	h.env = map[string]string{
 		"PW_GATEWAY_URL":     "https://platform.test/api/openai/v1",
@@ -321,7 +322,9 @@ func TestSSHConnectionTestStepByStep(t *testing.T) {
 	eq(t, r.Body["directories"], 2.0, "directories")
 	eq(t, r.Body["shell"], true, "shell")
 	match(t, stepDetail(r, "index"), `2 directories and 3 files`, "index step")
-	eq(t, len(r.Body), 7, "the test's fields")
+	eq(t, r.Body["vectors"], false, "no vector tables")
+	eq(t, r.Body["fullText"], false, "no words tables")
+	eq(t, len(r.Body), 9, "the test's fields")
 	if !h.sawSession("ssh://me@linux-box:2222", "") {
 		t.Error("the session is the user's own ssh, on the port given")
 	}
@@ -847,4 +850,22 @@ esac
 	if left := h.m.Users.Load("single"); len(left) != 0 {
 		t.Errorf("still listed: %v", left)
 	}
+}
+
+// noShared keeps this computer's own /shared out of a test: the stand-in
+// hosts' is dir/shared, which a test makes to have one.
+func noShared(t *testing.T, dir string) string {
+	was := sharedTop
+	sharedTop = filepath.Join(dir, "shared")
+	t.Cleanup(func() { sharedTop = was })
+	return sharedTop
+}
+
+func accountHere(t *testing.T) string {
+	t.Helper()
+	b, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
 }

@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -31,6 +32,8 @@ type spaceWrites struct {
 	accounts map[string]reachedAccount
 	// rebuilds is the pending re-index of a space, by owner and id.
 	rebuilds map[string]*time.Timer
+	// starting are the libraries whose move is being started.
+	starting sync.Map
 	// lists is the Library's listings kept for each viewer (listcache.go).
 	lists listCache
 }
@@ -48,6 +51,16 @@ type spaceFiles struct{ m *Module }
 
 // SpaceFiles is the module's kb.SpaceFS.
 func (m *Module) SpaceFiles() kb.SpaceFS { return spaceFiles{m} }
+
+// writing is target for what changes the space, which waits while its
+// folder is being moved.
+func (s spaceFiles) writing(r *http.Request, lib kb.Library) (*transfers.RemoteFS, who, string, *libraries.UserDef, error) {
+	fs, w, owner, d, err := s.target(r, lib)
+	if err == nil {
+		err = moving(d)
+	}
+	return fs, w, owner, d, err
+}
 
 // target is the space a request's viewer may write in, as a remote folder
 // reached with their key.
@@ -292,7 +305,7 @@ func (s spaceFiles) Mkdir(r *http.Request, lib kb.Library, rel string) error {
 	if err != nil {
 		return err
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, _, d, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}
@@ -341,7 +354,7 @@ func (s spaceFiles) Put(r *http.Request, lib kb.Library, rel string, src io.Read
 	if rel == "" {
 		return apierr.New(400, "a file needs a name")
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}
@@ -379,7 +392,7 @@ func (s spaceFiles) StartParts(r *http.Request, lib kb.Library, rel string, size
 	if rel == "" {
 		return "", apierr.New(400, "a file needs a name")
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, _, d, err := s.writing(r, lib)
 	if err != nil {
 		return "", err
 	}
@@ -413,7 +426,7 @@ func (s spaceFiles) WritePart(r *http.Request, lib kb.Library, dir string, off, 
 	if err != nil {
 		return err
 	}
-	fs, _, _, _, err := s.target(r, lib)
+	fs, _, _, _, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}
@@ -428,7 +441,7 @@ func (s spaceFiles) LandParts(r *http.Request, lib kb.Library, dir, rel string, 
 	if err != nil {
 		return err
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}
@@ -462,7 +475,7 @@ func (s spaceFiles) Rename(r *http.Request, lib kb.Library, rel, name string) (s
 	if rel == "" || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return "", apierr.New(400, "unusable name")
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return "", err
 	}
@@ -488,7 +501,7 @@ func (s spaceFiles) Move(r *http.Request, lib kb.Library, rels []string, dest st
 	if err != nil {
 		return nil, nil, err
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -552,7 +565,7 @@ func (s spaceFiles) Delete(r *http.Request, lib kb.Library, rels []string) ([]st
 			return nil, nil, apierr.New(400, "refusing to remove the space's own folder")
 		}
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -677,6 +690,9 @@ func (m *Module) SpaceAccount(ctx context.Context, viewer string, authOn bool, k
 	w, owner, d := m.spaceOfRoot(viewer, authOn, key, root)
 	if d == nil {
 		return nil
+	}
+	if err := moving(d); err != nil {
+		return err
 	}
 	if d.IsSSH() {
 		site, _, err := m.writeSession(w, owner, d)
