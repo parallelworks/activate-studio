@@ -147,7 +147,7 @@ func (p *Platform) listing(w http.ResponseWriter, cfg *Config, a *Account, key s
 		if kind == "" {
 			kind = "existing"
 		}
-		out, _ := onMachine(cfg, &k, key, "pw auth whoami >/dev/null 2>&1 && echo signed-in; pw code daemon status")
+		out, _ := onMachine(cfg, &k, key, `sh -c "pw auth whoami >/dev/null 2>&1 && echo signed-in; pw code daemon status"`)
 		status := "disconnected"
 		if strings.Contains(out, "signed-in") {
 			status = "connected"

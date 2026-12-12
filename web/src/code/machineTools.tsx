@@ -3,7 +3,7 @@ import { isConnected, type PwCodeMachine } from '@parallelworks/code'
 import { Button, Checkbox, CopyButton, InfoTip, type MenuEntry, Popover, toast, useConfirm } from '@parallelworks/ui'
 import { ToolsIcon } from '@parallelworks/ui/icons'
 import { AllowsNote, allowsSaid } from '../components/MachineToolsAllow'
-import { forgetMachineTools, type MachineTools, removedSaid, removeTools, runSetup, type SetupResult, setupSaid } from '../components/studioTools'
+import { forgetMachineTools, type MachineTools, RELAYED, relayDownSaid, removedSaid, removeTools, runSetup, type SetupResult, setupSaid } from '../components/studioTools'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { ToolsReach } from '../components/ToolsReach'
 
@@ -158,6 +158,7 @@ export function ToolsMarkButton({ machine, control, mode }: { machine: M; contro
   if (v.on) {
     body = <>
       <p>{v.own ? `Sessions here on ${machine.name} start with this Studio's tools.` : `${label}.`}</p>
+      {tools?.relay && <p className="muted" data-testid="machine-tools-relay">{tools.relayDown ? relayDownSaid(machine.name, tools.relayDown) : `They come ${RELAYED}.`}</p>}
       {!v.own && (mode === 'read-only' || mode === 'plan') && <p className="muted" data-testid="machine-tools-mode">In {mode === 'plan' ? 'plan' : 'read-only'} mode it does not run them for a chat here.</p>}
     </>
   } else if (tools?.state === 'command' && tools.command) {

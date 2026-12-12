@@ -34,7 +34,7 @@ const heldCheckEvery = 30 * time.Second
 // choice the person made for the resource, where they made none for it:
 // the setup is the same entry in the same home directory.
 func (m *Module) twinPrefs(r *http.Request, alias map[string]string) {
-	who := userID(r)
+	who := m.toolsWho(r)
 	for res, comp := range alias {
 		if m.bridgePrefs().get(who, comp) != (bridgePref{}) {
 			continue

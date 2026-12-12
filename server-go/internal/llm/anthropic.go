@@ -22,6 +22,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,8 +47,8 @@ const AnthropicVersion = "2023-06-01"
 // request is sent again at its ceiling.
 const anthropicMaxTokens = 32000
 
-// anthropicMinTokens is the least output cap sent: Claude's thinking counts
-// against it, and a smaller cap can end a turn before its first word.
+// anthropicMinTokens is the least output cap sent with thinking: thinking
+// counts against it, and a smaller cap can end a turn before its first word.
 const anthropicMinTokens = 1024
 
 // IsAnthropic is whether requests to the endpoint go out in Anthropic's
@@ -56,6 +58,9 @@ func IsAnthropic(ep *modelkeys.Endpoint) bool { return ep != nil && ep.Protocol 
 // Do sends a request to a model endpoint, converting it for an endpoint
 // that speaks Anthropic's format. ep is nil for the platform gateway.
 func (c *Client) Do(req *http.Request, ep *modelkeys.Endpoint) (*http.Response, error) {
+	if ep != nil && len(ep.Headers) > 0 {
+		req = req.WithContext(context.WithValue(req.Context(), endpointKey{}, ep))
+	}
 	if !IsAnthropic(ep) {
 		return c.HTTP.Do(req)
 	}
@@ -307,6 +312,28 @@ func mapEffort(e string) string {
 	return ""
 }
 
+// effortLevels are output_config.effort's values, lowest first. Models
+// differ in the ones above high they take.
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// anthropicRetries is one retry for each thing relax can take out of a
+// request (thinking and a forced tool choice never go together), and two
+// more for max stepping down to xhigh and high before effort goes.
+const anthropicRetries = 8
+
+// effortFor is e, or below xhigh or max the highest level the model has
+// not refused.
+func (q anthropicQuirks) effortFor(e string) string {
+	i := slices.Index(effortLevels, e)
+	if i < 0 {
+		return e
+	}
+	for i > 2 && q.refusedEffort&(1<<i) != 0 {
+		i--
+	}
+	return effortLevels[i]
+}
+
 func toolChoiceOf(raw json.RawMessage) *aToolChoice {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || string(t) == "null" {
@@ -339,6 +366,8 @@ type anthropicCall struct {
 	req          aRequest
 	clientStream bool
 	cached       bool
+	// asked is the caller's output cap, or anthropicMaxTokens.
+	asked int
 }
 
 // toAnthropic converts a chat completion request. quirks is what the model
@@ -436,22 +465,19 @@ func toAnthropic(body []byte, q anthropicQuirks) (*anthropicCall, error) {
 		out.ToolChoice = &aToolChoice{Type: "none"}
 	}
 
-	out.MaxTokens = anthropicMaxTokens
+	asked := anthropicMaxTokens
 	if in.MaxTokens != nil && *in.MaxTokens > 0 {
-		out.MaxTokens = int(*in.MaxTokens)
+		asked = int(*in.MaxTokens)
 	} else if in.MaxCompletionTokens != nil && *in.MaxCompletionTokens > 0 {
-		out.MaxTokens = int(*in.MaxCompletionTokens)
-	}
-	out.MaxTokens = max(out.MaxTokens, anthropicMinTokens)
-	if q.maxTokens > 0 && out.MaxTokens > q.maxTokens {
-		out.MaxTokens = q.maxTokens
+		asked = int(*in.MaxCompletionTokens)
 	}
 
 	forced := out.ToolChoice != nil && (out.ToolChoice.Type == "any" || out.ToolChoice.Type == "tool")
 	if !q.noThinking && !forced {
 		out.Thinking = &aThinking{Type: "adaptive", Display: "summarized"}
 	}
-	if e := mapEffort(in.ReasoningEffort); e != "" && !q.noEffort {
+	out.MaxTokens = q.tokenCap(asked, out.Thinking != nil)
+	if e := q.effortFor(mapEffort(in.ReasoningEffort)); e != "" && !q.noEffort {
 		out.OutputConfig = &aOutputConfig{Effort: e}
 	}
 	if !q.noSampling {
@@ -470,8 +496,21 @@ func toAnthropic(body []byte, q anthropicQuirks) (*anthropicCall, error) {
 			}
 		}
 	}
-	call := &anthropicCall{req: out, clientStream: in.Stream, cached: !q.noCache}
+	call := &anthropicCall{req: out, clientStream: in.Stream, cached: !q.noCache, asked: asked}
 	return call, nil
+}
+
+// tokenCap is the output cap sent for asked: at least anthropicMinTokens
+// with thinking, which counts against it, and at most the model's own.
+func (q anthropicQuirks) tokenCap(asked int, thinking bool) int {
+	n := asked
+	if thinking {
+		n = max(n, anthropicMinTokens)
+	}
+	if q.maxTokens > 0 && n > q.maxTokens {
+		n = q.maxTokens
+	}
+	return n
 }
 
 // body is the request as sent, with its cache breakpoints.
@@ -560,8 +599,16 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 		r.Temperature, r.TopP, q.noSampling = nil, nil, true
 	case r.Thinking != nil && thinkingRe.MatchString(errText):
 		r.Thinking, q.noThinking = nil, true
+		r.MaxTokens = q.tokenCap(a.asked, false)
 	case r.OutputConfig != nil && effortRe.MatchString(errText):
-		r.OutputConfig, q.noEffort = nil, true
+		// A level above high steps down; a model that refuses high or
+		// below takes no effort at all.
+		if i := slices.Index(effortLevels, r.OutputConfig.Effort); i > 2 {
+			q.refusedEffort |= 1 << i
+			r.OutputConfig = &aOutputConfig{Effort: q.effortFor(r.OutputConfig.Effort)}
+		} else {
+			r.OutputConfig, q.noEffort = nil, true
+		}
 	case r.ToolChoice != nil && (r.ToolChoice.Type == "any" || r.ToolChoice.Type == "tool") && choiceRe.MatchString(errText):
 		r.ToolChoice = &aToolChoice{Type: "auto"}
 	case a.cached && cacheRe.MatchString(errText):
@@ -576,6 +623,8 @@ func (a *anthropicCall) relax(errText string, q *anthropicQuirks) bool {
 type anthropicQuirks struct {
 	noThinking, noEffort, noSampling, noCache bool
 	maxTokens                                 int
+	// refusedEffort has bit i set for effortLevels[i] refused (xhigh, max).
+	refusedEffort uint8
 }
 
 // quirksKey is the endpoint (host and path) and the credential it was
@@ -660,7 +709,7 @@ func (c *Client) anthropicChat(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		if res.StatusCode == http.StatusBadRequest && attempt < 6 {
+		if res.StatusCode == http.StatusBadRequest && attempt < anthropicRetries {
 			eb, _ := io.ReadAll(res.Body)
 			res.Body.Close()
 			if call.relax(apiErrorText(eb), &q) {
@@ -837,11 +886,13 @@ func (s *anthropicAnswer) usageOut() *oaiUsage {
 
 func finishReason(stop string) string {
 	switch stop {
-	case "end_turn", "stop_sequence", "pause_turn", "":
+	case "end_turn", "stop_sequence", "":
 		return "stop"
 	case "tool_use":
 		return "tool_calls"
-	case "max_tokens", "model_context_window_exceeded":
+	// pause_turn: the API stopped mid-turn, to be sent back and continued,
+	// so the answer so far is not all of it.
+	case "max_tokens", "model_context_window_exceeded", "pause_turn":
 		return "length"
 	case "refusal":
 		return "content_filter"

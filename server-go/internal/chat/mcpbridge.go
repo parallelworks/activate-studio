@@ -32,6 +32,12 @@ import (
 // it does for every request (internal/auth). Such a request gets the tools
 // a pw code chat of theirs gets, as them: the libraries they may use, and
 // their own ACTIVATE credential for the platform, never the Studio's.
+//
+// Where no such request can come (sign-in off, as in the desktop app, or a
+// sign-in of the Studio's own), and on a machine that does not reach the
+// Studio over HTTPS, the tools go over a pw ssh the Studio opens instead
+// (toolsrelay.go).
+//
 // GET /api/mcp/bridge is the chat's setup card: the command for this
 // Studio, and when a session of theirs last reached the tools.
 
@@ -43,17 +49,29 @@ const bridgeKeyHole = "<your ACTIVATE API key>"
 // token, no bearer of the Studio's own, and not a browser page, which
 // sends an Origin with every POST and is never an MCP client of this
 // endpoint (a page on another site cannot use a person's platform
-// sign-in to call the Studio's tools as them).
+// sign-in to call the Studio's tools as them). A message over a tools relay
+// (toolsrelay.go) is the person's the Studio opened it as.
 func (m *Module) personGrant(r *http.Request, token string) bool {
+	if relayGranted(r) {
+		return token == ""
+	}
 	u := user(r)
 	return m.A.Cfg.AuthEnabled() && u != nil && u.Source == "proxy" && token == "" &&
 		r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == ""
 }
 
 // personCtx is the person's tool context: their own platform key, the
-// main library by default, no chat of the Studio's.
+// main library by default, no chat of the Studio's. On a Studio with
+// sign-in off, which is one person's, it is the ACTIVATE credential the
+// Studio works with, named, so a call never runs on another by default.
 func (m *Module) personCtx(r *http.Request) ToolCtx {
 	tc := ToolCtx{UserID: strOrNil(userID(r))}
+	if !m.A.Cfg.AuthEnabled() {
+		if key := m.toolsKey(r); key != "" {
+			tc.UserKey = sp(key)
+		}
+		return tc
+	}
 	if cred := m.platformCred(r); cred != nil && cred.Key != "" {
 		tc.UserKey = sp(cred.Key)
 	}
@@ -92,7 +110,7 @@ type bridgeVisit struct {
 
 // bridgeSeen records a person's session reaching the tools.
 func (m *Module) bridgeSeen(r *http.Request, method string) {
-	id := userID(r)
+	id := m.toolsWho(r)
 	if id == "" {
 		return
 	}
@@ -160,24 +178,31 @@ func (m *Module) bridgeRoute(w http.ResponseWriter, r *http.Request) error {
 		out.SetValue("why", why)
 		return reqbody.OK(w, out)
 	}
-	u := user(r)
 	tc := m.personCtx(r)
 	tools := m.personTools(r, tc)
+	// Over a relay there is no address to give, and no command to run:
+	// the Studio sets it up.
+	relay := toolsEntry(url) == relayEntry
 	out.SetValue("available", true)
-	out.SetValue("url", url)
-	out.SetValue("command", bridgeCommand(url))
+	out.SetValue("relay", relay)
+	if !relay {
+		out.SetValue("url", url)
+		out.SetValue("command", bridgeCommand(url))
+	}
 	var setup *bridgeOfferT
 	on := ""
 	if id := r.URL.Query().Get("conversation"); id != "" {
 		o := m.bridgeSetupOffer(r, id)
 		setup, on = &o, o.MachineID
 	}
-	out.SetValue("paste", bridgeFetch(url, on, m.authHost()))
+	if !relay {
+		out.SetValue("paste", bridgeFetch(url, on, m.authHost()))
+	}
 	out.SetValue("tools", len(tools))
 	out.SetValue("ownKey", deref(tc.UserKey) != "")
 	out.SetValue("platformTools", slices.ContainsFunc(tools, func(s ToolSpec) bool { return isPlatformTool(s.Name) }))
 	m.bridgeMu.Lock()
-	v, ok := m.bridgeVisits[u.ID]
+	v, ok := m.bridgeVisits[m.toolsWho(r)]
 	m.bridgeMu.Unlock()
 	if ok {
 		out.SetValue("seen", reqbody.O("at", v.At.Format(time.RFC3339), "method", v.Method, "client", v.Client))
@@ -190,21 +215,35 @@ func (m *Module) bridgeRoute(w http.ResponseWriter, r *http.Request) error {
 	return reqbody.OK(w, out)
 }
 
-// bridgeReach is the Studio's MCP endpoint for r's viewer on another
-// machine, or why there is none.
+// bridgeReach is where an entry in pw code on another machine finds the
+// Studio's tools for r's viewer: the Studio's MCP endpoint on ACTIVATE, or
+// the address of a relay ("relay:<id>", toolsrelay.go) where no machine
+// reaches one; or why they go to none, and what to do.
 func (m *Module) bridgeReach(r *http.Request) (url, why string) {
 	if m.bridgeReachFn != nil {
 		return m.bridgeReachFn(r)
 	}
 	u := user(r)
-	switch {
-	case !m.A.Cfg.AuthEnabled() || u == nil || u.Source != "proxy":
-		return "", "This Studio is not open through the ACTIVATE session proxy, so a pw code session on another machine cannot reach its tools this way."
-	case !m.eff().McpEnabled:
+	if !m.eff().McpEnabled {
+		if !m.A.Cfg.AuthEnabled() {
+			return "", "MCP access is off for this Studio. Turn it on under Settings, External access."
+		}
 		return "", "MCP access is off for this Studio. An administrator turns it on under Settings, External access."
 	}
+	if m.relayOnly(r) {
+		if _, err := m.toolsRelayPin(m.toolsKey(r)); err != nil {
+			return "", apiMessage(err)
+		}
+		if url = m.relayAddress(r); url == "" {
+			return "", "The Studio could not write to its data folder, which its tools on other machines need."
+		}
+		return url, ""
+	}
+	if u == nil || u.Source != "proxy" {
+		return "", "Sign in to this Studio, so its tools can go to your machines."
+	}
 	if url = bridgeURL(r); url == "" {
-		return "", "The Studio could not tell its address on ACTIVATE from this request."
+		return "", "The Studio could not tell its address on ACTIVATE from this request. Open it from ACTIVATE, under Sessions."
 	}
 	return url, ""
 }

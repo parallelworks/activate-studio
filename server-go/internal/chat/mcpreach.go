@@ -166,11 +166,14 @@ func (m *Module) bridgeReachRoute(w http.ResponseWriter, r *http.Request) error 
 	if why != "" {
 		return pwErr(409, why)
 	}
+	if toolsEntry(url) == relayEntry {
+		return pwErr(409, "This Studio's tools go over pw ssh, and need no address the machine reaches.")
+	}
 	mach, err := m.bridgeListed(r, rb.Str("machineId"), "")
 	if err != nil {
 		return err
 	}
-	who := userID(r)
+	who := m.toolsWho(r)
 	if fresh, _ := rb.Get("fresh").(bool); !fresh {
 		if a, ok := m.bridgeReaches().kept(who, mach.ID, url); ok {
 			return reqbody.OK(w, a)

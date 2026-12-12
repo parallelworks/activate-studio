@@ -43,11 +43,11 @@ const src = path.join(tmp, 'src', 'activate-studio')
 payload(src, 'v1')
 write(path.join(src, 'install.sh'), fs.readFileSync(path.join(REPO, 'desktop', 'linux', 'install.sh')), 0o755)
 write(path.join(src, 'share', 'applications', 'activate-studio.desktop'), 'Exec=@BIN@\n')
-const inst = spawnSync('bash', [path.join(src, 'install.sh'), '--move'], { encoding: 'utf8', env })
+const inst = spawnSync('bash', [path.join(src, 'install.sh'), '--move'], { encoding: 'utf8', env, timeout: 120_000 })
 assert.equal(inst.status, 0, String(inst.stderr) + String(inst.stdout))
 
 const swap = (from, to) => write(path.join(DATA, 'updates', 'swap.json'), `{\n "from": "${from}",\n "to": "${to}",\n "at": "2026-11-04T00:00:00Z",\n "reopen": "no"\n}\n`)
-const launch = () => spawnSync('bash', [COMMAND], { encoding: 'utf8', env })
+const launch = () => spawnSync('bash', [COMMAND], { encoding: 'utf8', env, timeout: 120_000 })
 function cutOff({ stagedComplete = true, recover = true } = {}) {
   fs.rmSync(LIB + '/.activate-studio.new', { recursive: true, force: true })
   fs.rmSync(LIB + '/.activate-studio.previous', { recursive: true, force: true })

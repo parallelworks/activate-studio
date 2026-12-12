@@ -25,10 +25,10 @@ write(path.join(dir, 'kb', 'notes', 'a.md'), '# a\n')
 write(path.join(dir, 'kb', 'notes', 'b.md'), '# b\n')
 // Labels on the main folder: one on a folder, one on a file in it.
 if (!skip) {
-  execFileSync('setfattr', ['-n', 'user.studio.tags', '-v', 'project', path.join(dir, 'kb', 'notes')])
-  execFileSync('setfattr', ['-n', 'user.studio.tags', '-v', 'draft,review', path.join(dir, 'kb', 'notes', 'a.md')])
+  execFileSync('setfattr', ['-n', 'user.studio.tags', '-v', 'project', path.join(dir, 'kb', 'notes')], { timeout: 30_000 })
+  execFileSync('setfattr', ['-n', 'user.studio.tags', '-v', 'draft,review', path.join(dir, 'kb', 'notes', 'a.md')], { timeout: 30_000 })
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 const papers = path.join(dir, 'papers')
 write(path.join(papers, 'intro.md'), '# Introduction\nThe turbine blade study.\n')

@@ -195,7 +195,7 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 // Without them the session starts all the same, and its chat says so.
 func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwcode.RelayClient, mach *jsonv.Object, p startPick, chatModel string) (*conversations.PWCodeLink, error) {
 	name := firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), p.machine)
-	has, give, toolsURL, toolsWhy := m.machineTools(r, mach, p.tools)
+	has, give, toolsURL, toolsWhy := m.machineTools(ctx, r, mach, p.tools)
 	attach := give == "attach"
 	// Given with the create request, it has them from its first turn.
 	has = has || give == "create"
@@ -215,7 +215,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 	if give == "create" {
 		req.Set("mcpServers", []any{jsonv.NewObject("name", studioMCPName, "url", toolsURL, "platformAuth", true)})
 		allows := []any{}
-		for _, rule := range machineRules(m.bridgeAllows(r)) {
+		for _, rule := range machineRules(studioMCPName, m.bridgeAllows(r)) {
 			allows = append(allows, rule)
 		}
 		req.Set("allowedTools", allows)
@@ -283,7 +283,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 			return nil, pwErr(502, "The session started on "+name+", but it did not take the message: "+apiMessage(err))
 		}
 	}
-	if !has && give == "" && toolsURL != "" && m.bridgePrefs().get(userID(r), p.machine).URL == toolsURL {
+	if pref := m.bridgePrefs().get(m.toolsWho(r), p.machine); !has && give == "" && toolsURL != "" && pref.URL == toolsURL && !pref.Relay {
 		// It reached them as it started, through an entry the person added.
 		has, link.ToolsError = true, ""
 	}
@@ -296,16 +296,25 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 // tools for the viewer: pw code there has them (has), as the Studio last set
 // it up or sets it up now (bridgeAtStart), or the session is given them, with
 // its create request ("create") or attached as it starts ("attach"), at
-// toolsURL. why is what kept them from being added there.
-func (m *Module) machineTools(r *http.Request, mach *jsonv.Object, chose *bool) (has bool, give, toolsURL, why string) {
+// toolsURL. why is what kept them from being added there. Tools that come
+// over a relay (toolsrelay.go) need it up first, as pw code asks for them
+// when a session starts.
+func (m *Module) machineTools(ctx context.Context, r *http.Request, mach *jsonv.Object, chose *bool) (has bool, give, toolsURL, why string) {
 	toolsURL, why = m.bridgeReach(r)
 	if why != "" {
 		return false, "", "", ""
 	}
 	b := machOf(mach)
-	p := m.bridgePrefs().get(userID(r), b.ID)
+	if toolsEntry(toolsURL) == relayEntry {
+		// No machine reaches an address of the Studio's.
+		b.Attach, b.Create = false, false
+	}
+	p := m.bridgePrefs().get(m.toolsWho(r), b.ID)
 	switch {
 	case p.URL == toolsURL:
+		if relayed, up, why := m.toolsRelayReady(ctx, r, b.ID, 15*time.Second); relayed && !up {
+			return false, "", toolsURL, relayDownWhy(firstNonEmpty(b.Name, b.ID), why)
+		}
 		return true, "", toolsURL, ""
 	case !b.gives():
 		has, why = m.bridgeAtStart(r, b, toolsURL, chose)
@@ -327,8 +336,14 @@ const relayInstructionsHead = "\n\nFrom ACTIVATE Studio, for this session (the p
 // one the Studio makes. The platform's create takes no instructions, and
 // pw code gives the model none that an MCP server sends.
 func (m *Module) relayInstructions(r *http.Request) string {
-	return relayInstructionsHead + m.pwcodePrompt(m.personTools(r, m.personCtx(r)), folderElsewhere, false) +
-		"\n\nIf this session has no " + studioToolPrefix + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
+	url, _ := m.bridgeReach(r)
+	entry := toolsEntry(url)
+	other := ""
+	if entry == relayEntry {
+		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
+	}
+	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
+		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
 }
 
 // startFromCode is codesessions.StartInChat: a Code page session starts as
