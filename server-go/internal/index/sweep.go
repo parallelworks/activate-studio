@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
@@ -35,13 +36,28 @@ const pruneAllEvery = time.Hour
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
 func (ix *Indexer) pruneCaches(rel string, deep bool) {
-	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+	// The first tidy of the whole extract cache compresses the entries
+	// written before compression (extract.CompressEntry), once: a marker
+	// file says it is done, so later tidies read no entry.
+	marker := filepath.Join(ix.P.ExtractCache, compressedMarker)
+	compress := rel == "" && deep && !exists(marker)
+	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep, compress)
+	if compress {
+		if f, err := os.Create(marker); err == nil {
+			f.Close()
+		}
+	}
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep, false)
+	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep, false)
 }
 
-// pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
+// compressedMarker is the file in the extract cache that says its entries
+// from before compression have been compressed.
+const compressedMarker = ".compressed"
+
+// pruneCache removes cache entries whose source file no longer exists,
+// compressing those it keeps where compress is set.
+func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep, compress bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
 		entries, err := os.ReadDir(dir)
@@ -89,6 +105,9 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
 				keep = hasSource(e.Name())
+				if keep && compress {
+					extract.CompressEntry(abs)
+				}
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

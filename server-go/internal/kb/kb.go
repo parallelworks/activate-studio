@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -119,14 +120,12 @@ const MaxPreviewBytes = 512 * 1024
 const ProvenancePrefix = "<!-- extracted by downmark "
 
 // StampPrefix opens the line an extract cache entry carries, naming the
-// size, mtime, ctime and SHA-256 its source had when the entry was read.
-// A downmark entry carries it after the provenance line; another entry
-// carries it as its first line. It is metadata, not content: the readers
-// skip it and a rewritten entry carries exactly one.
-const StampPrefix = "<!-- studio source "
-
-// StampEnd closes the stamp line.
-const StampEnd = " -->"
+// size, mtime, ctime and SHA-256 its source had when it was read, and
+// StampEnd closes it (cacheentry describes the line).
+const (
+	StampPrefix = cacheentry.StampPrefix
+	StampEnd    = cacheentry.StampEnd
+)
 
 func set(v ...string) map[string]bool {
 	m := make(map[string]bool, len(v))

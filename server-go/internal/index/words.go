@@ -18,6 +18,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
@@ -590,7 +591,7 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		}
 		return pytext.ReadText(b, extract.MaxText), true
 	}
-	b, err := os.ReadFile(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
+	b, err := cacheentry.Read(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
 	if err != nil {
 		return "", false
 	}
