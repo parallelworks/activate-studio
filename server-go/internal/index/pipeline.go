@@ -1163,6 +1163,9 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if c.aborted() {
 		return ErrCancelled
 	}
+	if err := StampTree(built, src, ix.digest(c.settings), false); err != nil {
+		return err
+	}
 	if err := swapIn(built, filepath.Join(ix.P.GufiIndex, cleaned)); err != nil {
 		return err
 	}
@@ -1213,11 +1216,17 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if c.aborted() {
 		return ErrCancelled
 	}
+	if err := StampTree(built, src, ix.digest(c.settings), true); err != nil {
+		return err
+	}
 	dest := filepath.Join(ix.P.GufiIndex, rel)
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
 	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
+		return err
+	}
+	if err := TakeAccess(dest, built); err != nil {
 		return err
 	}
 	c.searchable()
@@ -1607,6 +1616,9 @@ func (c *jobCtx) buildWholeFolder() error {
 	if c.aborted() {
 		return ErrCancelled
 	}
+	if err := StampTree(target, ix.P.KBRoot, ix.digest(c.settings), false); err != nil {
+		return err
+	}
 	if live {
 		if err := swapIn(built, ix.P.GufiIndex); err != nil {
 			return err
@@ -1617,7 +1629,14 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
 		return err
 	}
-	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
+	if err := WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes())); err != nil {
+		return err
+	}
+	if err := LoadIDs(ix.P.SweepState).KeepTree(ix.P.GufiIndex); err != nil {
+		return err
+	}
+	os.WriteFile(CheckedPath(ix.P.SweepState), nil, 0o644)
+	return ix.setBuildState(BuildReady)
 }
 
 // StartBuild is startBuild: the whole main folder, as one job; a second
@@ -1660,6 +1679,12 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
+		// Recorded first, so a stop partway leaves a deleted index, which
+		// no sync builds again.
+		if err := ix.setBuildState(BuildDeleted); err != nil {
+			return err
+		}
+		RemoveIDs(p.SweepState)
 		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
 			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
 			if err := rmTree(d); err != nil {

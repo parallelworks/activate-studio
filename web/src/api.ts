@@ -1002,6 +1002,8 @@ export const api = {
   pdfPageUrl: (path: string, page: number, version?: number) => withLibrary(`/api/kb/pdf-page?path=${encodeURIComponent(path)}&page=${page}${version ? `&v=${version}` : ''}`),
   indexStatus: () => getJson<IndexStatus>(`/api/index/status`),
   sweepNow: () => postJson<{ changed: string[] }>(`/api/index/sweep`, {}),
+  /** Reads every database of the main library's index and indexes again those damaged. */
+  checkMainIndex: () => postJson<{ started: boolean }>(`/api/index/check-index`, {}),
   uploadUrl: async (url: string, dir: string) => {
     const r = await postJson<{ saved: string[]; indexMs: number }>(`/api/kb/upload-url`, { url, dir })
     return { ...r, saved: r.saved.map(prefixFor(dir)) }
@@ -1219,6 +1221,8 @@ export const api = {
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
   rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  /** Reads every database of a library's index and indexes again those damaged. */
+  checkLibraryIndex: (id: string) => postJson<{ started: boolean }>(`/api/libraries/${encodeURIComponent(id)}/check-index`, {}),
   /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
   setLibraryDownload: (id: string, download: boolean) =>
     sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),

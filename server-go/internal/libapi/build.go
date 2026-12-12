@@ -53,17 +53,20 @@ type builds struct {
 	kicks   map[string]*time.Timer
 	// phases are the phases of each library's last pass that ended, with
 	// their notes, for its support text (librarySupport).
-	phases   map[string][]index.Phase
-	syncOn   bool
-	stopping atomic.Bool
-	ctx      context.Context
-	cancel   context.CancelFunc
-	copies   copies
-	buckets  buckets
-	texts    bucketTexts
-	pwb      pwBuckets
-	ext      extWrites
-	bw       bucketWriting
+	phases map[string][]index.Phase
+	syncOn bool
+	// damageHooked: the hook that has a sync look at a damaged database is
+	// set (once).
+	damageHooked bool
+	stopping     atomic.Bool
+	ctx          context.Context
+	cancel       context.CancelFunc
+	copies       copies
+	buckets      buckets
+	texts        bucketTexts
+	pwb          pwBuckets
+	ext          extWrites
+	bw           bucketWriting
 }
 
 func newBuilds(s *Service) *builds {
@@ -595,6 +598,27 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	apierr.JSON(w, 200, libraryAndJob{lib, job})
+	return nil
+}
+
+// checkIndex is POST /api/libraries/{id}/check, "Check index": SQLite's
+// quick_check on every database of a library built here, by its next sync,
+// which indexes again each one it finds damaged. For whoever may build it.
+func (s *Service) checkIndex(w http.ResponseWriter, r *http.Request) error {
+	if s.otherSite(r) {
+		return apierr.New(403, "A page of another site cannot check your libraries."+sessions.OtherSiteRemedy)
+	}
+	if !s.localBuildOffered(r) {
+		return apierr.New(403, singleUserBuild)
+	}
+	id := r.PathValue("id")
+	d := s.Reg.AddedDef(id)
+	if d == nil || d.Build == nil {
+		return apierr.New(404, "%s is not a library the Studio built", id)
+	}
+	index.WantCheckAll(d.IndexRoot)
+	s.builds.requestSync(id, 0)
+	apierr.JSON(w, 200, map[string]bool{"started": true})
 	return nil
 }
 
@@ -1168,6 +1192,9 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 			if err := b.enrich(w, d, built, "", "", false, false, progress, s); err != nil {
 				return err
 			}
+			if err := index.StampTree(built, src, b.digest(id, s), false); err != nil {
+				return err
+			}
 		}
 		old := filepath.Join(bd.IndexDir, ".old")
 		if err := index.RmTree(old); err != nil {
@@ -1187,6 +1214,9 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		index.RmTree(stage)
 		if !replacing {
 			if err := b.enrich(w, d, tree, "", "", false, true, progress, s); err != nil {
+				return err
+			}
+			if err := index.StampTree(tree, src, b.digest(id, s), false); err != nil {
 				return err
 			}
 		}
@@ -1209,6 +1239,10 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
 			return err
 		}
+		if err := index.LoadIDs(b.stateFile(id)).KeepTree(tree); err != nil {
+			return err
+		}
+		os.WriteFile(index.CheckedPath(b.stateFile(id)), nil, 0o644)
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
 		})
@@ -1276,6 +1310,9 @@ func (b *builds) indexSubtree(w *index.LibraryWork, d *libraries.Def, rel string
 	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, false, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
+	if err := index.StampTree(built, filepath.Join(*d.SourceRoot, rel), b.digest(d.ID, s), false); err != nil {
+		return err
+	}
 	target := filepath.Join(d.IndexRoot, rel)
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
@@ -1301,11 +1338,32 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 	if err := b.enrich(w, d, built, filepath.Join(d.IndexRoot, rel), rel, true, false, func(string, int, *string) {}, s); err != nil {
 		return err
 	}
+	if err := index.StampTree(built, filepath.Join(*d.SourceRoot, rel), b.digest(d.ID, s), true); err != nil {
+		return err
+	}
 	dest := filepath.Join(d.IndexRoot, rel)
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
+	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
+		return err
+	}
+	return index.TakeAccess(dest, built)
+}
+
+// digest is the settings digest a database of library id built now at s
+// is stamped with.
+func (b *builds) digest(id string, s index.Settings) string {
+	return index.SettingsDigest(index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id)))
+}
+
+// recordedDigest is the digest of the record library id was last built or
+// synced at; the settings s when there is none.
+func (b *builds) recordedDigest(id string, s index.Settings) string {
+	if r := index.ReadDepthRecord(b.depthFile(id)); r != nil {
+		return index.SettingsDigest(*r)
+	}
+	return b.digest(id, s)
 }
 
 // pendingDepthChange is the depth change the library's next sync applies:
@@ -1348,7 +1406,11 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 			return err
 		}
 	}
-	return index.WriteDepthRecord(b.depthFile(d.ID), index.DepthRecordOf(s).With(b.skipDirs(d.ID), b.skipTypes(d.ID)))
+	now := index.DepthRecordOf(s).With(b.skipDirs(d.ID), b.skipTypes(d.ID))
+	if err := index.RestampSettings(d.IndexRoot, index.SettingsDigest(now)); err != nil {
+		return err
+	}
+	return index.WriteDepthRecord(b.depthFile(d.ID), now)
 }
 
 // sync brings a ready library's index up to its folder: folders whose
@@ -1368,6 +1430,13 @@ func (b *builds) sync(id string) ([]string, error) {
 		msg := *d.SourceRoot + " is not a folder any more"
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Error = &msg })
 		return []string{}, nil
+	}
+	if !exists(filepath.Join(d.IndexRoot, "db.db")) {
+		// Ready with no index: lost, so built once again, after this sync
+		// lets go of the library.
+		b.logLib(id, fmt.Sprintf("library %s: its index is missing; building it again", b.libName(id)))
+		go b.start(id)
+		return []string{"(index missing)"}, nil
 	}
 	s := b.ix().Settings.Built(id)
 	depth := b.pendingDepthChange(id, s)
@@ -1414,9 +1483,44 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 		}
 	}
+	// The index checked: each folder's database statted against the stats
+	// file, and those changed underneath judged.
+	ids := index.LoadIDs(b.stateFile(id))
+	changedSet := map[string]bool{"": top}
+	for _, rel := range changed {
+		changedSet[rel] = true
+	}
+	chk := index.CheckIndex(index.IntegrityIn{
+		Src: *d.SourceRoot, Index: d.IndexRoot, Scan: sc, IDs: ids,
+		Settings: b.recordedDigest(id, s),
+		Legacy:   !exists(index.CheckedPath(b.stateFile(id))),
+		Text:     index.IsText(s.Depth),
+		Full:     ids.Lost || saved == nil,
+		Skip:     func(rel string) bool { return changedSet[rel] },
+		Damaged:  index.TakeDamaged(d.IndexRoot),
+		CheckAll: index.TakeCheckAll(d.IndexRoot),
+	})
+	why := chk.Redo
+	for rel, reason := range why {
+		if rel == "" {
+			top = true
+		} else {
+			changed = append(changed, rel)
+		}
+		b.logLib(id, fmt.Sprintf("library %s: %s is indexed again: %s", b.libName(id), orTopFolder(rel), reason))
+	}
+	for _, rel := range chk.Fixed {
+		b.logLib(id, fmt.Sprintf("library %s: %s: put back its index folder's permissions", b.libName(id), orTopFolder(rel)))
+	}
+	keepIDs := func(indexed []string) {
+		ids.Keep(d.IndexRoot, chk.IDs, indexed)
+		os.WriteFile(index.CheckedPath(b.stateFile(id)), nil, 0o644)
+	}
 	slices.Sort(changed)
 	changed = slices.Compact(changed)
-	steps := index.SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(d.IndexRoot, rel, "db.db")) })
+	steps := index.SyncSteps(changed, func(rel string) bool {
+		return exists(filepath.Join(d.IndexRoot, rel, "db.db")) || why[rel] != "" && isDir(filepath.Join(d.IndexRoot, rel))
+	})
 	var removed []string
 	for _, rel := range before.order {
 		if rel == "" {
@@ -1431,18 +1535,81 @@ func (b *builds) sync(id string) ([]string, error) {
 			removed = append(removed, rel)
 		}
 	}
-	if !top && len(steps) == 0 && len(removed) == 0 && depth == nil && !tidy {
+	for _, rel := range chk.Orphans {
+		if !slices.Contains(removed, rel) {
+			removed = append(removed, rel)
+			b.logLib(id, fmt.Sprintf("library %s: %s has no folder any more; its index is removed", b.libName(id), rel))
+		}
+	}
+	// A folder gone and one new that is the same folder renamed: its index
+	// and cache move with it, and it is not read again.
+	var moves []index.Move
+	if len(removed) > 0 {
+		var added []string
+		for _, st := range steps {
+			if !st.Alone {
+				added = append(added, st.Rel)
+			}
+		}
+		var gone []string
+		for _, rel := range index.Outermost(removed) {
+			if exists(filepath.Join(d.IndexRoot, rel, "db.db")) {
+				gone = append(gone, rel)
+			}
+		}
+		moves = index.FindMoves(*d.SourceRoot, d.IndexRoot, gone, added)
+		for _, m := range moves {
+			removed = slices.DeleteFunc(removed, func(r string) bool { return r == m.From || strings.HasPrefix(r, m.From+"/") })
+			steps = slices.DeleteFunc(steps, func(st index.SyncStep) bool { return st.Rel == m.To })
+		}
+	}
+	if !top && len(steps) == 0 && len(removed) == 0 && len(moves) == 0 && depth == nil && !tidy {
 		if !ct.Recorded() {
 			ct.Save(sc, nil)
+		}
+		if ids.Lost || chk.Checked > 0 {
+			keepIDs(nil)
 		}
 		b.settleDenied(id)
 		return []string{}, nil
 	}
 	done := []string{}
-	var failed []string
+	var failed, again []string
 	next := scan.clone()
 	kept := map[string]bool{}
 	w := b.work(d, 0, s)
+	lib := b.moveLib(d)
+	lib.Scan, lib.IDs, lib.Ctimes, lib.Settings = sc, ids, ct, b.recordedDigest(id, s)
+	lib.Latest = func(rel string) (int64, bool) { v, ok := before.latest[rel]; return v, ok }
+	lib.RebuildOwn = func(rel string) error { return b.indexAlone(w, d, rel, s) }
+	lib.RebuildTree = func(rel string) error { return b.indexSubtree(w, d, rel, sc, s) }
+	for _, m := range moves {
+		b.logLib(id, fmt.Sprintf("library %s: %s was %s; moving its index and cache", b.libName(id), m.To, m.From))
+		redone, err := lib.Do(m)
+		if err != nil {
+			// As if it were new: indexed whole, the old one removed.
+			if err = b.indexSubtree(w, d, m.To, sc, s); err == nil {
+				index.RmTree(filepath.Join(d.IndexRoot, m.From))
+			}
+		}
+		if err != nil {
+			failed = append(failed, m.To+": "+err.Error())
+			for _, k := range slices.Clone(next.order) {
+				if k == m.To || strings.HasPrefix(k, m.To+"/") {
+					kept[k] = true
+					next.del(k)
+				}
+			}
+			continue
+		}
+		done = append(done, m.To+" (moved from "+m.From+")")
+		done = append(done, redone...)
+		for _, k := range scan.order {
+			if k == m.To || strings.HasPrefix(k, m.To+"/") {
+				again = append(again, k)
+			}
+		}
+	}
 	for _, rel := range removed {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
@@ -1470,6 +1637,14 @@ func (b *builds) sync(id string) ([]string, error) {
 			continue
 		}
 		done = append(done, st.Covers...)
+		again = append(again, st.Rel)
+		if !st.Alone {
+			for _, k := range scan.order {
+				if strings.HasPrefix(k, rel+"/") {
+					again = append(again, k)
+				}
+			}
+		}
 	}
 	if top {
 		if err := b.indexAlone(w, d, "", s); err != nil {
@@ -1482,10 +1657,12 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 		} else {
 			done = append(done, "(top folder)")
+			again = append(again, "")
 		}
 	}
 	b.saveState(id, next)
 	ct.Save(sc, func(rel string) bool { return kept[rel] })
+	keepIDs(again)
 	if depth != nil {
 		// Shown as updating while it runs; a failure keeps the old record, so
 		// the next sync tries again.
@@ -1516,6 +1693,10 @@ func (b *builds) sync(id string) ([]string, error) {
 				done = append(done, "(indexed text tidied)")
 			}
 		}
+	}
+	if depth != nil || tidy {
+		// Every database was written in place: their stats now.
+		ids.KeepTree(d.IndexRoot)
 	}
 	c, _ := b.settle(d, nil)
 	b.settleDenied(id)
@@ -1617,12 +1798,29 @@ func (b *builds) requestAllSyncs() {
 func (b *builds) startSync(ctx context.Context) {
 	b.mu.Lock()
 	b.syncOn = true
+	first := !b.damageHooked
+	b.damageHooked = true
 	b.mu.Unlock()
 	b.stopping.Store(false)
+	if first {
+		// A search that reaches a damaged database of a library has its
+		// sync look at it soon.
+		index.OnDamaged(func(p string) {
+			for _, id := range b.builtIDs() {
+				if d := b.s.Reg.AddedDef(id); d != nil && within(p, d.IndexRoot) {
+					b.requestSync(id, 5*time.Second)
+				}
+			}
+		})
+	}
 	for _, id := range b.builtIDs() {
 		d := b.s.Reg.AddedDef(id)
 		if d == nil || d.Build == nil {
 			continue
+		}
+		// A move a stop cut off: put back, so the next sync moves it again.
+		if m := index.RecoverMove(b.moveLib(d)); m != "" {
+			b.logLib(id, fmt.Sprintf("library %s: put back a move a stop cut off (%s)", b.libName(id), m))
 		}
 		// A swap a stop cut off between its renames: the old index is put back before anything else.
 		if index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")}) != "" {
@@ -1712,4 +1910,20 @@ func (b *builds) stop() int {
 	}
 	b.cancel()
 	return n
+}
+
+func orTopFolder(rel string) string {
+	if rel == "" {
+		return "the files at the top"
+	}
+	return rel
+}
+
+// moveLib is library d for a move.
+func (b *builds) moveLib(d *libraries.Def) index.MoveLib {
+	return index.MoveLib{
+		Src: *d.SourceRoot, Index: d.IndexRoot, Cache: d.Build.CacheRoot,
+		Staging: filepath.Join(d.Build.IndexDir, ".moves"),
+		Intent:  filepath.Join(d.Build.IndexDir, "move-intent.json"),
+	}
 }
