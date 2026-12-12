@@ -37,9 +37,11 @@ import (
 // moved (a label, a share, a chmod, a save with no change, or a copy that
 // kept the old times: cp -p, scp -p, touch -r) is hashed, and only a
 // different content is read again. An entry from before the stamp is
-// current while it is newer than its source's last change, and stamped on
-// that pass; one carrying only a size and mtime (the stamp change on
-// studio/bugfixes) while its size is that recorded and it is newer.
+// current with no read while it is newer than its source's last change; one
+// newer than its source's mtime but not its ctime (a chmod, chown, xattr
+// change or rename since) is hashed and stamped on the pass, not read again;
+// an older one is read. One carrying only a size and mtime (the stamp change
+// on studio/bugfixes) is current while it is newer, and read when not.
 //
 // An entry downmark wrote names it on its first line,
 //
