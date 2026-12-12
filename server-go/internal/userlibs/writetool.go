@@ -283,8 +283,10 @@ func (m *Module) settle(owner string, d *libraries.UserDef, site, key string, t 
 }
 
 // recheck reads again who else can change a library's folder, and keeps it.
+// It runs on its own, so it writes nothing in a folder the library's path
+// leads to now unless that folder is still the library's (its pin).
 func (m *Module) recheck(ctx context.Context, owner string, d *libraries.UserDef, site, key string) {
-	if f := m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, spaceRoot(d), m.writeShares(owner, d.ID)); f != nil {
+	if f := m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, spaceRoot(d), m.writeShares(owner, d.ID), d.Pin); f != nil {
 		m.update(owner, d.ID, f.keep)
 	}
 }

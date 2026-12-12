@@ -555,7 +555,7 @@ func (m *Module) addBuildFor(ctx context.Context, w who, transport string, r *bu
 	if o.Shared == nil {
 		f := o.found
 		if f == nil {
-			f = m.foundAt(ctx, r.host, build.SourceRoot, nil)
+			f = m.foundAt(ctx, r.host, build.SourceRoot, nil, "")
 		}
 		f.keep(&d)
 	}
@@ -617,7 +617,7 @@ func (m *Module) rebuildAt(ctx context.Context, w who, owner string, d *librarie
 	// Library's writes on or off.
 	var found *spaceFound
 	if d.Shared == nil {
-		found = m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, spaceRoot(d), m.writeShares(owner, d.ID))
+		found = m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, spaceRoot(d), m.writeShares(owner, d.ID), "")
 		m.lookAgain(owner, d.ID)
 	}
 	state := "building"
