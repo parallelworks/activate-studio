@@ -404,6 +404,7 @@ func TestASizeAndMtimeStampIsReplacedWhenTheSourceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := fmt.Sprintf("<!-- studio source %d %d -->\n", st.Size(), st.ModTime().UnixNano())
+	laterOnDisk(t, src)
 	put(t, entry, []byte(old+"From: a@example.com\nSubject: Plan\n\nfirst draft"))
 	hashes := countHashes(t)
 	if _, same, err := x.Unchanged(ctx, PassOptions{KBRoot: kb, CacheRoot: cache}); err != nil || !same {

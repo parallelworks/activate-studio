@@ -245,8 +245,11 @@ func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	// Nothing has touched the source since the entry was written: no read.
 	// A copy that restores the mtime still moves the ctime, so it falls
 	// through to the stamp and the hash below. A system that gives no ctime
-	// cannot tell by the stat alone, so its entries are read.
-	if fsctime.Nanos(st) != 0 && !est.ModTime().Before(lastChange(st)) {
+	// cannot tell by the stat alone, so its entries are read. Strictly
+	// newer: Linux takes file times from a clock that moves every few
+	// milliseconds, so a change in the tick the entry was written in has
+	// the entry's own time, and goes to the stamp.
+	if fsctime.Nanos(st) != 0 && est.ModTime().After(lastChange(st)) {
 		return true, size
 	}
 	head := readHead(file, 256)
