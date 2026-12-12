@@ -221,11 +221,12 @@ func Current(file, src string, st os.FileInfo) (bool, int64) {
 // decide is fresh's and Current's rule. An entry is current while it is
 // newer than its source's last change (the entry is written after the
 // source is read, so nothing has touched the source since), with no read.
-// An entry that is older is read: one with no stamp, or only a size and
-// mtime (studio/bugfixes), is stale, and the pass that reads the source
-// writes the full stamp; one with the full stamp is current while the stats
-// are those recorded, or the source of the same size hashes to the one
-// recorded.
+// An entry that is older is read: one with no stamp is current if the
+// earlier rule takes it (no older than the source's mtime), and the pass
+// stamps it by the source's hash; one with only a size and mtime
+// (studio/bugfixes) is stale, and the pass that reads the source writes the
+// full stamp; one with the full stamp is current while the stats are those
+// recorded, or the source of the same size hashes to the one recorded.
 func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	est, err := os.Stat(file)
 	if err != nil {
@@ -249,9 +250,22 @@ func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	head := readHead(file, 256)
 	s, has := stampFromHead(head)
 	if !has {
-		// An entry from before the stamp that is older than its source's
-		// last change is stale; the pass that reads the source stamps it.
-		return false, 0
+		// An entry from before the stamp. One the earlier rule still takes
+		// (no older than its source's mtime) was read from this content
+		// unless a copy restored the mtime before the upgrade, which that
+		// rule never caught either: a pass stamps it with the source's hash
+		// instead of reading the file again, so a chmod, chown or xattr
+		// change made since costs a hash, not an extraction. Any other is
+		// stale, and the pass that reads the source stamps it.
+		if est.ModTime().Before(st.ModTime()) || !restamp {
+			return false, 0
+		}
+		stamp, ok := stampOf(src, st)
+		if !ok {
+			return false, 0
+		}
+		restampEntry(file, stamp)
+		return true, size
 	}
 	f := strings.Fields(s)
 	if len(f) != 4 {
