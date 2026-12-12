@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import {
-  EMBED_CACHE, EXCLUDE_DIRS, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
+  EMBED_CACHE, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
   gufiEnv, indexerEnv,
 } from './config.js'
 import { invalidateDbList, verifyTree } from './gufi.js'
@@ -22,6 +22,7 @@ import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap
 import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
 import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
+import { DEFAULT_SKIP, skipToWrite } from './skipfile.js'
 
 /**
  * Building the index, and every later change to it, as jobs that run one at
@@ -474,12 +475,36 @@ function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, 
   })
 }
 
+/** The skip file, written with the defaults when missing, and written
+ *  again with them where it still lists an earlier Studio's defaults in
+ *  their order: a file no one has changed (skipfile.ts). */
 function ensureSkipFile(): string {
   if (!fs.existsSync(SKIP_FILE)) {
     fs.mkdirSync(INDEX_BASE, { recursive: true })
-    fs.writeFileSync(SKIP_FILE, [...EXCLUDE_DIRS, '.claude', '.github'].join('\n') + '\n')
+    fs.writeFileSync(SKIP_FILE, DEFAULT_SKIP.join('\n') + '\n')
+    return SKIP_FILE
+  }
+  // A file that cannot be read or rewritten is left as it is: skipNames
+  // answers the defaults, and the build passes the path on as before.
+  try {
+    const names = fs.readFileSync(SKIP_FILE, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    const write = skipToWrite(names)
+    if (write) fs.writeFileSync(SKIP_FILE, write.join('\n') + '\n')
+  } catch {
+    // read-only index, or permissions: nothing to upgrade
   }
   return SKIP_FILE
+}
+
+/** The skip file's names, or the defaults where it cannot be written or
+ *  read, as Go's skipfile.Ensure answers: one bad file must not stop the
+ *  sweep. */
+function skipNames(): string[] {
+  try {
+    return fs.readFileSync(ensureSkipFile(), 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  } catch {
+    return DEFAULT_SKIP
+  }
 }
 
 /** Folders under a directory that indexing enters, for the names count,
@@ -488,7 +513,7 @@ function ensureSkipFile(): string {
 async function surveyDirs(root: string, maxLevel: number | null): Promise<{ count: number; locked: Locked[] }> {
   let n = 0
   const locked: Locked[] = []
-  const skip = new Set([...EXCLUDE_DIRS, '.claude', '.github'])
+  const skip = new Set(skipNames())
   // Root writes in an index folder whatever its mode.
   const modes = lockingUser()
   const walk = async (dir: string, rel: string, level: number): Promise<void> => {
@@ -573,7 +598,8 @@ async function documentsPhase(ctx: JobCtx, scope: { subdir?: string; noRecurse?:
   const ph = phase(ctx, 'documents')
   if (!ctx.settings.documents) { ph.skip('the index depth is names'); return }
   ph.start()
-  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress']
+  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress',
+    '--skip-file', ensureSkipFile()]
   if (scope.subdir) args.push('--subdir', scope.subdir)
   if (scope.noRecurse) args.push('--no-recurse')
   if (!ctx.settings.ocr) args.push('--no-ocr')
@@ -608,7 +634,8 @@ async function textPhase(ctx: JobCtx, o: { kbRoot: string; index: string; cache:
   if (!depth) { ph.skip('the index depth is names'); return }
   ph.start()
   const args = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', o.kbRoot, '--index', o.index,
-    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader, ...depth]
+    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader,
+    '--skip-file', ensureSkipFile(), ...depth]
   if (o.noRecurse) args.push('--no-recurse')
   const soffice = ctx.settings.legacyOffice ? sofficeFound() : null
   if (soffice) args.push('--soffice', soffice)
@@ -1007,7 +1034,13 @@ interface DirScan { latest: number; ctime: number; files: number }
 /** Latest mtime and ctime a directory presents: itself plus its direct files. */
 async function scanKbDirs(): Promise<Map<string, DirScan>> {
   const out = new Map<string, DirScan>()
-  const r = await scanLatestDetail(KB_ROOT, EXCLUDE_DIRS)
+  // The same names gufi_dir2index passes over, the skip file's as written;
+  // a dot folder the build skips (.claude, .github) must not move its
+  // folder's time here, or the sweep re-indexes a folder nothing changed in.
+  const skip = skipNames()
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(KB_ROOT, [], skip)
   for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
   // Folders macOS (or a plain permission) keeps the Studio out of: said in
   // search and Query (omissions.ts), and kept as last indexed by the sweep.

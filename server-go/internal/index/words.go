@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -50,6 +51,10 @@ type WordsOptions struct {
 	Subdir               string
 	NoRecurse            bool
 	Jobs                 int
+	// Root is the library's folder, which KBRoot is or is in; empty is
+	// KBRoot. A symbolic link's text is read only where its target is in
+	// it (extract.LinkInside).
+	Root string
 	// NoDocuments: PDFs and Office documents index by name only.
 	NoDocuments bool
 	// Soffice set: the formats LibreOffice reads are read from the cache.
@@ -81,6 +86,8 @@ type WordsOptions struct {
 	// ahead holds clones of Previous started before the text phase
 	// (startClonesAhead); those it takes no folder's rows from are removed.
 	ahead *clonesAhead
+	// realRoot is Root with its links resolved (extract.RealRoot).
+	realRoot string
 	// Progress gets the directories written of those found.
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
@@ -179,6 +186,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 	if skip == nil {
 		skip = excludeDirs
 	}
+	if o.Root == "" {
+		o.Root = o.KBRoot
+	}
+	o.realRoot = extract.RealRoot(o.Root)
 	var dirs []wordDir
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -295,6 +306,29 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 	online := !o.Download && dataless.Possible()
 	n := 0
 	var out []extract.Unread
+	// A name too long for its entry was cut short with a hash
+	// (kb.ExtractName): its file is found by listing its folder once.
+	longNames := map[string]map[string]string{}
+	sourceName := func(dir, entry string) (string, bool) {
+		// A cut entry's name less ".txt" is a short name of its own, so the
+		// folder's long names are looked at first.
+		names, seen := longNames[dir]
+		if !seen {
+			names = map[string]string{}
+			if es, err := os.ReadDir(filepath.Join(o.KBRoot, filepath.FromSlash(dir))); err == nil {
+				for _, e := range es {
+					if n := kb.ExtractName(e.Name()); n != e.Name()+".txt" {
+						names[n] = e.Name()
+					}
+				}
+			}
+			longNames[dir] = names
+		}
+		if name, ok := names[entry]; ok {
+			return name, true
+		}
+		return strings.CutSuffix(entry, ".txt")
+	}
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -305,7 +339,18 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 			}
 			return nil
 		}
-		name, ok := strings.CutSuffix(d.Name(), ".txt")
+		if !strings.HasSuffix(d.Name(), ".txt") {
+			return nil
+		}
+		r, err := filepath.Rel(o.Cache, filepath.Dir(p))
+		if err != nil {
+			return nil
+		}
+		dir := filepath.ToSlash(r)
+		if dir == "." {
+			dir = ""
+		}
+		name, ok := sourceName(dir, d.Name())
 		if !ok {
 			return nil
 		}
@@ -313,17 +358,9 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 		if !cacheable[suffix] || extract.ImageSuffixes[suffix] || extract.TextSuffixes[suffix] || skipfile.TypeOf(name, o.SkipTypes) {
 			return nil
 		}
-		r, err := filepath.Rel(o.Cache, p)
-		if err != nil {
-			return nil
-		}
-		rel := strings.TrimSuffix(filepath.ToSlash(r), ".txt")
+		rel := path.Join(dir, name)
 		if texted[rel] {
 			return nil
-		}
-		dir := path.Dir(rel)
-		if dir == "." {
-			dir = ""
 		}
 		if excludedRel(dir, skip) {
 			return nil
@@ -383,8 +420,8 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []wordFile
 	for _, e := range entries {
-		// DirEntry.is_file() follows a symbolic link, and so does stat().
 		abs := filepath.Join(src, e.Name())
+		// DirEntry.is_file() follows a symbolic link, and so does stat().
 		if ownfile.At(abs) {
 			continue
 		}
@@ -403,10 +440,24 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if !isText && !cacheable[suffix] {
 			continue
 		}
+		ino := inodeOf(st)
+		if e.Type()&fs.ModeSymlink != 0 {
+			// GUFI lists a link under its own inode, which its row must
+			// carry for a search to join them.
+			lst, err := os.Lstat(abs)
+			if err != nil || !extract.LinkInside(abs, o.realRoot) {
+				continue
+			}
+			ino = inodeOf(lst)
+		}
 		if !isText && extract.ImageSuffixes[suffix] && !o.ImagesUseful {
 			// Passed by unless its entry is current: nothing here reads it.
+			// An entry written before stamps has no stamp to be current by,
+			// and no pass here will write one while images are off, so it is
+			// kept while it is not older than the image, as before. A
+			// stamped entry the image has outgrown still goes.
 			entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, e.Name())))
-			if ok, _ := extract.Current(entry, abs, st); !ok {
+			if ok, _ := extract.Current(entry, abs, st); !ok && !extract.UnstampedFresh(entry, st) {
 				continue
 			}
 		}
@@ -417,7 +468,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: ino, text: isText})
 	}
 	return out, nameOnly, true
 }

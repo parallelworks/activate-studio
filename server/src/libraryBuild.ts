@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { authEnabled } from './auth.js'
-import { EXCLUDE_DIRS, GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
+import { GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
 import { sofficeFound } from './extractors.js'
 import { invalidateDbList, treeStats, verifyTree } from './gufi.js'
 import { getIndexJob, startIndexJob, type IndexJob } from './indexing.js'
@@ -22,6 +22,7 @@ import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sou
 import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
+import { DEFAULT_SKIP, followSkip, mainSkipNames } from './skipfile.js'
 import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
 
 /**
@@ -271,14 +272,26 @@ export function stopLibraryJobs(): number {
   return n
 }
 
-/** Folders gufi_dir2index passes over besides EXCLUDE_DIRS. */
-const SKIP_ALSO = ['.claude', '.github']
-
+/** The folders a library's index passes over: the list for all libraries
+ *  (the main folder's skip file), which this library's own file follows
+ *  until someone changes it (skipfile.followSkip), so a library of a home
+ *  folder keeps keys and tokens out of search too, and an edit to either
+ *  list applies at its next sync. */
 function skipFile(id: string): string {
   const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
   fs.mkdirSync(path.dirname(f), { recursive: true })
-  fs.writeFileSync(f, [...EXCLUDE_DIRS, ...SKIP_ALSO].join('\n') + '\n')
+  followSkip(f, mainSkipNames(INDEX_BASE))
   return f
+}
+
+/** The names a library's skip file lists now, following the list for all
+ *  until someone changes it: what a build or sync passes to the scan. */
+export function librarySkipNames(id: string): string[] { return skipNamesOf(id) }
+
+function skipNamesOf(id: string): string[] {
+  const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
+  fs.mkdirSync(path.dirname(f), { recursive: true })
+  return followSkip(f, mainSkipNames(INDEX_BASE)).names
 }
 
 /**
@@ -317,8 +330,10 @@ function countDbs(root: string, cap = 200_000): number {
  *  sweep records them; the folders that could not be listed for want of
  *  permission, by their path below the root; and the folders whose owner
  *  may not write them (indexModes.ts). */
-async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
-  const r = await scanLatestDetail(root, EXCLUDE_DIRS, SKIP_ALSO)
+export async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(root, [], libraryId ? skipNamesOf(libraryId) : DEFAULT_SKIP)
   if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
   return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
 }
@@ -397,8 +412,11 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
   const extra = [...(scope.subdir ? ['--subdir', scope.subdir] : []), ...(scope.noRecurse ? ['--no-recurse'] : [])]
   const depth = textArgs(s.depth)
   if (!depth) return { documents: null, text: null, meaning: null }
+  // The folders left out are the person's list, as the build and the scan
+  // read it: a name taken off it is read for text here too.
+  const skipPath = skipFile(def.id)
   const text = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', def.sourceRoot!, '--index', def.indexRoot,
-    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, ...extra, ...depth]
+    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, '--skip-file', skipPath, ...extra, ...depth]
   const soffice = s.legacyOffice ? sofficeFound() : null
   if (soffice) text.push('--soffice', soffice)
   const level = meaningArgs(s.meaning, s.meaningSpeed)
@@ -408,7 +426,7 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
         '--cache', path.join(builtLibraryDir(def.id), 'embed-cache.db'), ...extra, ...(scope.subdir || scope.noRecurse ? [] : ['--prune']), ...level]
     : null
   return {
-    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr },
+    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr, skipFile: skipPath },
     text,
     meaning,
   }

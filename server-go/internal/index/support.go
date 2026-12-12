@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // ---- dirScan.ts ----
@@ -32,6 +33,8 @@ type Scan struct {
 	// Ctime is each folder's newest ctime, its own and its files', in
 	// whole milliseconds (Ctimes).
 	Ctime map[string]int64
+	// Ino is each folder's inode, 0 where the platform has none (Ctimes).
+	Ino map[string]uint64
 	// Files is how many files each folder holds directly.
 	Files map[string]int
 	Order []string
@@ -41,9 +44,16 @@ type Scan struct {
 	Locked []Locked
 }
 
-// ScanLatest is dirScan.ts's scanLatestDetail: names starting with a dot
-// are passed over, and so are the folders skip names, the skip file's that
-// gufi_dir2index passes over.
+// finderFiles are the files Finder writes in a folder it shows. Their times
+// do not move their folder's: opening a folder in Finder is no change to
+// its files, and would have the next sync read it again.
+var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
+
+// ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
+// indexes: the folders the skip file names (and the defaults skipfile.Set
+// adds) are passed over, and every other folder and file is taken, dot
+// names too, so a hidden folder or file changed is synced as the build
+// indexed it. Finder's own files (finderFiles) are counted, not timed.
 func ScanLatest(root string, skip []string) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
@@ -56,6 +66,7 @@ func ScanLatest(root string, skip []string) Scan {
 		denied bool
 		latest float64
 		ctime  int64
+		ino    uint64
 		files  int
 		locked *Locked
 		kids   []*folder
@@ -85,16 +96,15 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		f.listed = true
 		if st, err := os.Stat(abs); err == nil {
-			f.latest, f.ctime = msOf(st), ctimeMs(st)
+			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(st)
 			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
 		}
 		var dirs, files []string
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
 			if e.IsDir() {
-				if !passOver[e.Name()] {
+				// The Studio's own in-progress folders are not listed, read
+				// or indexed (staging.Name).
+				if !passOver[e.Name()] && !staging.Name(e.Name()) {
 					dirs = append(dirs, e.Name())
 				}
 				continue
@@ -109,6 +119,9 @@ func ScanLatest(root string, skip []string) Scan {
 			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
 			spawn(&wg, func() {
 				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
+					if finderFiles[name] {
+						continue
+					}
 					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {
 						latest[p] = max(latest[p], msOf(st))
 						ctime[p] = max(ctime[p], ctimeMs(st))
@@ -130,7 +143,7 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		return f
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Files: map[string]int{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
 	var add func(f *folder)
 	add = func(f *folder) {
 		if !f.listed {
@@ -144,6 +157,7 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 		s.Latest[f.rel] = int64(f.latest)
 		s.Ctime[f.rel] = f.ctime
+		s.Ino[f.rel] = f.ino
 		s.Files[f.rel] = f.files
 		s.Order = append(s.Order, f.rel)
 		for _, k := range f.kids {
@@ -177,9 +191,9 @@ type DepthRecord struct {
 	SkipTypes []string `json:"skipTypes,omitempty"`
 	// SkipDirs are the folder names it left out (its skip file). A record
 	// written before they were kept has none, so every name listed now
-	// counts as newly left out once: a sync looks at no folder whose name
-	// starts with a dot, and an index built before .snapshot was listed
-	// holds every snapshot.
+	// counts as newly left out once: an index built before .snapshot was
+	// listed holds every snapshot, which the first sync after the upgrade
+	// takes out.
 	SkipDirs []string `json:"skipDirs,omitempty"`
 }
 

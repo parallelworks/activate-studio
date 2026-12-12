@@ -47,7 +47,7 @@ func embedderFixture(t *testing.T) (f *fixture, started func() []int) {
 
 const allDone = "names:done documents:done text:done meaning:done"
 
-var passagesNote = regexp.MustCompile(`^[0-9,]+ passages, [0-9,]+ new$`)
+var passagesNote = regexp.MustCompile(`^[0-9,]+ passages, [0-9,]+ new(; [0-9,]+ not embedded: .+)?$`)
 
 // heldSync is a sync of rel held at the start of its text phase, once its
 // embedder has started: that start's pid.

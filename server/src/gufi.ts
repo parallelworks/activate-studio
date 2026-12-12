@@ -251,7 +251,7 @@ export function nameRank(parsed: ParsedQuery): string {
   const whole = clean(first.map(i => i.text).join(' '))
   const lead = clean(first[0]?.text ?? '')
   if (!whole) return '2'
-  return `CASE WHEN name LIKE ${q(whole)} OR name LIKE ${q(whole + '.%')} THEN 0 WHEN name LIKE ${q(lead + '%')} THEN 1 ELSE 2 END`
+  return `CASE WHEN ${likeOver('name', whole)} OR ${likeOver('name', whole + '.%')} THEN 0 WHEN ${likeOver('name', lead + '%')} THEN 1 ELSE 2 END`
 }
 
 /** A full-text row as a hit, its path already relative to the library. */
@@ -274,13 +274,62 @@ function likeClause(col: string, term: string): string {
   const t = term.replace(/%/g, '')
   if (!t.replace(/_/g, '')) return '0'
   // An underscore is part of many file names: NIST_SP811 matches itself.
-  if (t.includes('_')) return `${col} LIKE ${q('%' + t.replace(/\\/g, '\\\\').replace(/_/g, '\\_') + '%')} ESCAPE '\\'`
-  if (t.length > 3) return `${col} LIKE ${q('%' + t + '%')}`
+  if (t.includes('_')) return likeOver(col, '%' + t.replace(/\\/g, '\\\\').replace(/_/g, '\\_') + '%', LIKE_ESCAPE)
+  if (t.length > 3) return likeOver(col, '%' + t + '%')
   const starts = ['', ' ', '-', '_', '.', '(', '[', ',', ...(col === 'name' ? [] : ['/'])]
   // LIKE reads a bare "_" as any one character.
   return '(' + starts.map(sep => sep === '_'
-    ? `${col} LIKE ${q('%\\_' + t.replace(/\\/g, '\\\\') + '%')} ESCAPE '\\'`
-    : `${col} LIKE ${q((sep ? '%' + sep : '') + t + '%')}`).join(' OR ') + ')'
+    ? likeOver(col, '%\\_' + t.replace(/\\/g, '\\\\') + '%', LIKE_ESCAPE)
+    : likeOver(col, (sep ? '%' + sep : '') + t + '%')).join(' OR ') + ')'
+}
+
+const LIKE_ESCAPE = ` ESCAPE '\\'`
+
+/**
+ * col LIKE pattern, matched as a person reads a name: a letter in either
+ * case, in a name kept precomposed (NFC) or decomposed (NFD), as macOS and
+ * files from it often keep them. SQLite's LIKE folds ASCII letters alone
+ * and compares the rest byte for byte, and GUFI's SQLite has no ICU, so a
+ * pattern with other characters is tried in both forms, with its letters
+ * lowered and their capitals in the column replaced by them. escape is ''
+ * or LIKE_ESCAPE. internal/gufi's likeOver writes the same SQL.
+ */
+export function likeOver(col: string, pattern: string, escape = ''): string {
+  if (!/[\u0080-\uffff]/.test(pattern)) return `${col} LIKE ${q(pattern)}${escape}`
+  const nfc = pattern.normalize('NFC')
+  const nfd = pattern.normalize('NFD')
+  const c = foldedLike(col, nfc, escape)
+  return nfd === nfc ? c : `(${c} OR ${foldedLike(col, nfd, escape)})`
+}
+
+function foldedLike(col: string, pattern: string, escape: string): string {
+  let out = ''
+  const seen = new Set<string>()
+  for (const c of pattern) {
+    const pair = casePair(c)
+    if (!pair) {
+      out += c
+      continue
+    }
+    const [lo, up] = pair
+    out += lo
+    if (!seen.has(up)) {
+      seen.add(up)
+      col = `replace(${col}, ${q(up)}, ${q(lo)})`
+    }
+  }
+  return `${col} LIKE ${q(out)}${escape}`
+}
+
+/** A non-ASCII letter's lower and upper case where each is one character
+ *  that maps back to the other (not ß, whose capital is SS, nor the final
+ *  sigma, whose capital lowers to σ), or null. */
+function casePair(c: string): [string, string] | null {
+  if ((c.codePointAt(0) ?? 0) < 0x80) return null
+  const lo = c.toLowerCase()
+  const up = c.toUpperCase()
+  if (lo === up || [...lo].length !== 1 || [...up].length !== 1) return null
+  return up.toLowerCase() === lo && lo.toUpperCase() === up ? [lo, up] : null
 }
 
 function whereOver(col: string, parsed: ParsedQuery): string {
@@ -582,7 +631,7 @@ export function nameFilterSql(groups: NameTok[][], roots: string[], pre: string,
   const one = (t: NameTok): string => {
     if (t.kind === 'glob') {
       const col = t.text.includes('/') ? `ltrim(${rel}||'/'||${name}, '/')` : name
-      return `${col} LIKE ${q(globLike(t.text))} ESCAPE '\\'`
+      return likeOver(col, globLike(t.text), LIKE_ESCAPE)
     }
     const n = likeClause(name, t.text)
     return words === 'name' ? n : `(${n} OR ${likeClause(rel, t.text)})`

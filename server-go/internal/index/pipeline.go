@@ -840,7 +840,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
+		KBRoot: o.kbRoot, Root: ix.P.KBRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, Download: c.download, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Skip:      skipfile.Set(ix.SkipDirs()),
 		SkipTypes: ix.SkipTypes(),
@@ -925,7 +925,11 @@ func enUS(n int) string {
 	return b.String()
 }
 
-var chunkedRe = regexp.MustCompile(`chunked: (\d+) chunks .*?, (\d+) to embed`)
+var (
+	chunkedRe     = regexp.MustCompile(`chunked: (\d+) chunks .*?, (\d+) to embed`)
+	embeddedRe    = regexp.MustCompile(`embedded: (\d+) new chunks`)
+	notEmbeddedRe = regexp.MustCompile(`not embedded: (\d+) chunks: (.*)`)
+)
 
 type meaningScope struct {
 	index     string
@@ -1062,15 +1066,9 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 	if err != nil {
 		return err
 	}
-	m := chunkedRe.FindStringSubmatch(strings.Join(out, "\n"))
-	note := ""
-	if m != nil {
-		a, _ := strconv.Atoi(m[1])
-		b, _ := strconv.Atoi(m[2])
-		note = fmt.Sprintf("%s passages, %s new", enUS(a), enUS(b))
-	}
+	note, embedded := meaningNote(strings.Join(out, "\n"))
 	ph.finish(note)
-	if o.prune || (m != nil && m[2] != "0") {
+	if o.prune || embedded > 0 {
 		d := 10 * time.Minute
 		if c.kind() == "build" || o.prune {
 			d = 5 * time.Second
@@ -1078,6 +1076,26 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		ix.Hooks.ScheduleMapRebuild(d)
 	}
 	return nil
+}
+
+// meaningNote is the meaning phase's note from the embedder's output: its
+// passages and how many got a new vector, and of those it had to embed,
+// how many did not and why.
+func meaningNote(out string) (note string, embedded int) {
+	m := chunkedRe.FindStringSubmatch(out)
+	if m == nil {
+		return "", 0
+	}
+	a, _ := strconv.Atoi(m[1])
+	if e := embeddedRe.FindStringSubmatch(out); e != nil {
+		embedded, _ = strconv.Atoi(e[1])
+	}
+	note = fmt.Sprintf("%s passages, %s new", enUS(a), enUS(embedded))
+	if n := notEmbeddedRe.FindStringSubmatch(out); n != nil {
+		k, _ := strconv.Atoi(n[1])
+		note += fmt.Sprintf("; %s not embedded: %s", enUS(k), n[2])
+	}
+	return note, embedded
 }
 
 // swapIn puts a built tree at dest, the old one out of the way first.
@@ -1428,6 +1446,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{p.EmbedCache, filepath.Join(to, "embed-cache.db")},
 			{p.SweepState, filepath.Join(to, "sweep-state.json")},
 			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
+			{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1478,6 +1497,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "embed-cache.db"), p.EmbedCache},
 			{filepath.Join(mine, "sweep-state.json"), p.SweepState},
 			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
+			{filepath.Join(mine, "sweep-state-ino.json"), InoPath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -1640,7 +1660,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
 			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
 			if err := rmTree(d); err != nil {
 				return err

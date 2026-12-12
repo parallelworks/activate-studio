@@ -11,9 +11,12 @@
 package kb
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
@@ -38,7 +41,41 @@ func RootsFrom(c config.Config) Roots {
 func (r Roots) ExtractCache() string { return filepath.Join(r.IndexDir, "extract") }
 
 // ExtractPath is the extracted-text cache file of a KB-relative path.
-func (r Roots) ExtractPath(rel string) string { return filepath.Join(r.ExtractCache(), rel+".txt") }
+func (r Roots) ExtractPath(rel string) string {
+	return filepath.Join(r.ExtractCache(), ExtractRel(rel))
+}
+
+// ExtractRel is a KB-relative path's extract cache entry, relative to the
+// cache: its folders as they are, and its name made by ExtractName.
+func ExtractRel(rel string) string {
+	i := strings.LastIndexAny(rel, "/"+string(filepath.Separator))
+	return rel[:i+1] + ExtractName(rel[i+1:])
+}
+
+// nameMax is the longest name a directory entry takes, in bytes, on APFS,
+// ext4 and most other file systems.
+const nameMax = 255
+
+// ExtractName is the name of a file's extract cache entry: <name>.txt, or,
+// where that would not fit a directory entry, the name cut short with a
+// hash of the whole of it.
+func ExtractName(name string) string {
+	if len(name)+len(".txt") <= nameMax {
+		return name + ".txt"
+	}
+	sum := sha256.Sum256([]byte(name))
+	tail := "~" + hex.EncodeToString(sum[:8]) + ".txt"
+	cut := nameMax - len(tail)
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + tail
+}
+
+// DropExtract removes a KB-relative path's extract cache entry.
+func (r Roots) DropExtract(rel string) {
+	os.Remove(r.ExtractPath(rel))
+}
 
 // PDFCache is where office documents rendered as PDF are kept. Node keeps
 // it under INDEX_BASE, not the index folder (preview.ts).
@@ -47,9 +84,12 @@ func (r Roots) PDFCache() string { return filepath.Join(r.IndexBase, "pdf-previe
 // PDFPages is where PDF pages rendered as PNG are kept (INDEX_BASE too).
 func (r Roots) PDFPages() string { return filepath.Join(r.IndexBase, "pdf-pages") }
 
+// ModelCache is where model.ts caches 3D models (INDEX_BASE too).
+func (r Roots) ModelCache() string { return filepath.Join(r.IndexBase, "model-cache") }
+
 // ModelCachePath is model.ts's cache file of a 3D model.
 func (r Roots) ModelCachePath(rel string) string {
-	return filepath.Join(r.IndexBase, "model-cache", rel+".mdl")
+	return filepath.Join(r.ModelCache(), rel+".mdl")
 }
 
 // Error is a KbError: a status and a message the client sees.

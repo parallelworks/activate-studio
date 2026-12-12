@@ -20,7 +20,8 @@ import (
 )
 
 // The extract cache holds one entry per document, <cache>/<rel>.txt, the
-// text of <kb>/<rel>. An entry records what its source was when it was
+// text of <kb>/<rel> (a name too long for that is cut short with a hash,
+// kb.ExtractName). An entry records what its source was when it was
 // read, on the line
 //
 //	<!-- studio source <size> <mtime> <ctime> <sha256> -->
@@ -145,14 +146,15 @@ func entryHasText(file string) bool {
 
 // CacheFile is the entry for the KB-relative path rel.
 func CacheFile(cacheRoot, rel string) string {
-	return filepath.Join(cacheRoot, filepath.FromSlash(rel)+".txt")
+	return filepath.Join(cacheRoot, filepath.FromSlash(kb.ExtractRel(rel)))
 }
 
 // writeEntry writes an entry whole or not at all: a temporary file in the
 // same directory renamed into place, so a pass stopped part way never
 // leaves half an entry that a later pass would take as current. The
 // temporary name ends in .tmp, which the server's cache prune sweeps when
-// a killed pass leaves one behind.
+// a killed pass leaves one behind, and is short, so the longest name an
+// entry has still leaves it room.
 //
 // An entry is the text of a file that may be private, so it is the
 // builder's alone (0600, in folders of 0700) whoever else can reach the
@@ -168,6 +170,9 @@ func writeEntry(file, text, src string, st os.FileInfo) error {
 	return writeStamped(file, text, stamp)
 }
 
+// rename is os.Rename, which a test makes fail as a full disk would.
+var rename = os.Rename
+
 // errSourceChanged is writeEntry's result for a source that changed while
 // it was read: a stamp would name a version that is not the one read, so
 // nothing is written, the old entry stands, and the next pass reads the
@@ -181,7 +186,7 @@ func writeStamped(file, text, stamp string) error {
 		return err
 	}
 	closeDir(filepath.Dir(file))
-	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(file), "entry-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -193,7 +198,7 @@ func writeStamped(file, text, stamp string) error {
 	}
 	if werr == nil {
 		// CreateTemp makes the file 0600, which it keeps.
-		werr = os.Rename(name, file)
+		werr = rename(name, file)
 	}
 	if werr != nil {
 		os.Remove(name)
@@ -459,4 +464,41 @@ func closeDir(dir string) {
 	if d, err := os.Stat(dir); err == nil && d.Mode().Perm()&0o077 != 0 {
 		os.Chmod(dir, d.Mode().Perm()&0o700)
 	}
+}
+
+// UnstampedFresh reports whether an entry written before stamps has no stamp
+// and is not older than its source's stat src. It is for a file nothing here
+// reads again, such as an image with OCR and vision off: the entry cannot be
+// current by a stamp it never had, and its age is all there is to judge it by.
+func UnstampedFresh(file string, src os.FileInfo) bool {
+	st, err := os.Stat(file)
+	if err != nil || EntryStamp(file) != "" {
+		return false
+	}
+	return !st.ModTime().Before(src.ModTime())
+}
+
+// stale reports whether an entry holds the text of an earlier version of
+// its source, by its stat src alone (the source may not be readable): its
+// stamp records another size or mtime, or it has none and is older than
+// the source. A stamp's ctime does not count here: a chmod that makes the
+// source unreadable moves it and leaves the text as it was. An entry from
+// before stamps that is not older is the one an upgrade reads again, whose
+// text is still good.
+func stale(file string, src os.FileInfo) bool {
+	st, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+	s := EntryStamp(file)
+	if s == "" {
+		return st.ModTime().Before(src.ModTime())
+	}
+	f := strings.Fields(s)
+	if len(f) < 2 {
+		return true
+	}
+	sz, err1 := strconv.ParseInt(f[0], 10, 64)
+	mt, err2 := strconv.ParseInt(f[1], 10, 64)
+	return err1 != nil || err2 != nil || sz != src.Size() || mt != src.ModTime().UnixNano()
 }

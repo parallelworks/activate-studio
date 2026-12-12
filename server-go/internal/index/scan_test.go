@@ -12,7 +12,9 @@ import (
 )
 
 // The scan reads folders side by side; what it answers must not depend on
-// which finished first.
+// which finished first. It takes what gufi_dir2index indexes: dot names
+// too, but not the folders the skip file names or the Studio's staging
+// folders. Finder's own files do not count toward a folder's time.
 func TestScanLatest(t *testing.T) {
 	root := t.TempDir()
 	base := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -26,14 +28,26 @@ func TestScanLatest(t *testing.T) {
 		{"top.md", false, 5},
 		{"a", true, 1},
 		{"a/x.md", false, 7},
+		{"a/.later", false, 8},
 		{"a/b", true, 2},
 		{"a/b/c", true, 30},
 		{"a/b/c/deep.md", false, 3},
 		{"many", true, 1},
 		{".hidden", true, 1},
 		{".hidden/new.md", false, 900},
+		{".claude", true, 1},
+		{".claude/new.md", false, 900},
+		// The Studio's own in-progress folders, as new as can be: never
+		// listed or read.
+		{".studio-upload-1", true, 1},
+		{".studio-upload-1/part", false, 900},
+		{".studio-transfer-x", true, 1},
+		{".studio-transfer-x/b.md", false, 900},
 		{"node_modules", true, 1},
 		{"node_modules/new.md", false, 900},
+		// What Finder writes as it shows a folder does not move its time.
+		{"a/.DS_Store", false, 950},
+		{"a/b/.localized", false, 950},
 		{"ro", true, 1},
 		{"ro/inner", true, 4},
 	}
@@ -45,7 +59,6 @@ func TestScanLatest(t *testing.T) {
 		}
 		items = append(items, item{fmt.Sprintf("many/f%04d.txt", i), false, m})
 	}
-	items = append(items, item{"many/.newer", false, 950})
 	// Enough folders that several are read at once.
 	for i := range 40 {
 		items = append(items, item{fmt.Sprintf("w/%02d", i), true, 20 + i}, item{fmt.Sprintf("w/%02d/n.md", i), false, 100 - i})
@@ -92,9 +105,9 @@ func TestScanLatest(t *testing.T) {
 
 	ms := func(minutes int) int64 { return at(minutes).UnixMilli() }
 	want := map[string]int64{
-		"": ms(5), "a": ms(7), "a/b": ms(2), "a/b/c": ms(30), "many": ms(600), "ro": ms(1), "ro/inner": ms(4), "w": ms(1),
+		"": ms(5), ".hidden": ms(900), "a": ms(8), "a/b": ms(2), "a/b/c": ms(30), "many": ms(600), "ro": ms(1), "ro/inner": ms(4), "w": ms(1),
 	}
-	wantOrder := []string{"", "a", "a/b", "a/b/c", "many", "ro", "ro/inner", "w"}
+	wantOrder := []string{"", ".hidden", "a", "a/b", "a/b/c", "many", "ro", "ro/inner", "w"}
 	for i := range 40 {
 		rel := fmt.Sprintf("w/%02d", i)
 		want[rel] = ms(100 - i)

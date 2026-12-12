@@ -588,9 +588,7 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 		}
 		return fmt.Sprintf("%s = %s", field, num(start)), nil
 	}
-	like := func(expr string) string {
-		return fmt.Sprintf("%s LIKE '%%%s%%'", expr, esc(likeMeta.ReplaceAllString(v, "")))
-	}
+	like := func(expr string) string { return likeOver(expr, "%"+likeMeta.ReplaceAllString(v, "")+"%", "") }
 	if f.Field == "path" {
 		rel := fmt.Sprintf("substr(%s, %d)", field, utf8.RuneCountInString(p.rootPrefix())+1)
 		if f.Op == "eq" {

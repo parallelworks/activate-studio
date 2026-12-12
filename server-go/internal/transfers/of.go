@@ -376,7 +376,7 @@ func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string
 		return
 	}
 	for _, f := range files {
-		os.Remove(m.Roots.ExtractPath(f))
+		m.Roots.DropExtract(f)
 		m.Previews.RemovePreview(f)
 		os.Remove(m.Roots.ModelCachePath(f))
 	}

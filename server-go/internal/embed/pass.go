@@ -123,6 +123,8 @@ type PassResult struct {
 	Tables  int    `json:"-"`
 	// Updated counts the folders updated in place.
 	Updated int `json:"-"`
+	// Embedded is how many of the Pending passages got a vector.
+	Embedded int `json:"embedded"`
 }
 
 func prefixOK(name string, suffixes []string) bool {
@@ -811,6 +813,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		return ok, msg
 	}
 
+	embedded := 0
 	switch {
 	case nPending > 0 && bc.backend == "onnx":
 		prog.start("embed", nPending+len(withChunks))
@@ -897,8 +900,12 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 				}
 				continue
 			}
-			if err := insertRows(cache, d.rows); err != nil && firstErr == nil {
-				firstErr = err
+			if err := insertRows(cache, d.rows); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				embedded += len(d.rows)
 			}
 			prog.add(d.n)
 		}
@@ -914,6 +921,13 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		}
 	case nPending > 0:
 		prog.start("embed", nPending+len(withChunks))
+		if why := lembedUnusable(o.Model, sqlite3); why != "" {
+			if bc.why != "" {
+				why = "the ONNX backend cannot run (" + bc.why + "), and neither can its fallback: " + why
+			}
+			addErr(why)
+			break
+		}
 		// The pending passages in a table gufi_sqlite3 reads, rowid from 1.
 		pdb := filepath.Join(scratch, "pending.db")
 		p, err := sql.Open("sqlite", sqliteuri.File(pdb, "_pragma=synchronous(OFF)&_pragma=journal_mode(OFF)"))
@@ -939,11 +953,10 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		st.Close()
 		tx.Commit()
 		p.Close()
-		model := sqlStr(o.Model)
 		var embedRange func(lo, hi, cap int, out string) bool
 		embedRange = func(lo, hi, cap int, out string) bool {
 			script := strings.Join([]string{
-				fmt.Sprintf("INSERT INTO temp.lembed_models(name, model) SELECT '%s', lembed_model_from_file(%s);", LembedModel, model),
+				lembedLoad(o.Model),
 				fmt.Sprintf("ATTACH %s AS p;", sqlStr(pdb)),
 				fmt.Sprintf("ATTACH %s AS o;", sqlStr(out)),
 				"PRAGMA o.synchronous=OFF;",
@@ -1003,8 +1016,10 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 				addErr(fmt.Sprintf("%s: %v", filepath.Base(out), err))
 				continue
 			}
-			if _, err := cache.Exec("INSERT OR IGNORE INTO emb (h, v) SELECT h, v FROM o.e"); err != nil {
+			if r, err := cache.Exec("INSERT OR IGNORE INTO emb (h, v) SELECT h, v FROM o.e"); err != nil {
 				addErr(fmt.Sprintf("%s: %v", filepath.Base(out), err))
+			} else if n, err := r.RowsAffected(); err == nil {
+				embedded += int(n)
 			}
 			cache.Exec("DETACH o")
 		}
@@ -1107,15 +1122,44 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		}
 		fmt.Fprintln(o.Err, "embed error:", e)
 	}
-	fmt.Fprintf(o.Out, "embedded: %d new chunks with %s, %d directory tables written, %d errors\n", nPending, bc.model, len(withChunks), len(errs))
+	fmt.Fprintf(o.Out, "embedded: %d new chunks with %s, %d directory tables written, %d errors\n", embedded, bc.model, len(withChunks), len(errs))
 	if o.PreviousVectors {
 		fmt.Fprintf(o.Out, "updated in place: %d directory tables, %d vectors\n", updated, updatedVectors)
 	}
-	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Tables: len(withChunks), Updated: updated}
+	res := PassResult{Model: bc.model, Chunks: nChunks, Errors: len(errs), Pending: nPending, Embedded: embedded, Tables: len(withChunks), Updated: updated}
 	if len(errs) > 0 {
 		res.First = headRunes(errs[0], 300)
 	}
+	if embedded < nPending {
+		why := res.First
+		if why == "" {
+			why = "no vector came back for them"
+		}
+		fmt.Fprintf(o.Out, "not embedded: %d chunks: %s\n", nPending-embedded, why)
+	}
 	return res, nil
+}
+
+// lembedLoad is the statement that loads the GGUF model into sqlite-lembed.
+func lembedLoad(model string) string {
+	return fmt.Sprintf("INSERT INTO temp.lembed_models(name, model) SELECT '%s', lembed_model_from_file(%s);", LembedModel, sqlStr(model))
+}
+
+// lembedUnusable is why the lembed backend cannot embed here, or "": no
+// GGUF model, or a gufi_sqlite3 without sqlite-lembed (GUFI's lean build).
+// Either fails every passage alike, so it is asked once, before them.
+func lembedUnusable(model string, sqlite3 func(script string) (bool, string)) string {
+	if st, err := os.Stat(model); err != nil || st.IsDir() {
+		return "there is no GGUF model for sqlite-lembed at " + model
+	}
+	ok, msg := sqlite3(lembedLoad(model))
+	switch {
+	case ok:
+		return ""
+	case strings.Contains(msg, "no such table: temp.lembed_models"):
+		return "this gufi_sqlite3 has no sqlite-lembed"
+	}
+	return "sqlite-lembed cannot load " + model + ": " + msg
 }
 
 // vec0ChunkSize fits a folder's vector table to its vectors: vec0 writes a

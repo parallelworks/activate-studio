@@ -7,8 +7,9 @@ import { lockedEntry, type Locked } from './indexModes.js'
 /**
  * Each folder's latest change under a root: the folder's own time and the
  * newest of the files directly in it, keyed by its path below the root ('' for
- * the root itself), as the background sync records them. Names starting with
- * a dot are passed over, and so are the folders `exclude` names.
+ * the root itself), as the background sync records them. Every folder and
+ * file is taken, dot names too, as gufi_dir2index indexes them, except the
+ * folders `exclude` and `skip` name and the Studio's own staging folders.
  *
  * The walk runs on a worker thread with synchronous calls. The sync asked for
  * every folder and every file one await at a time on the server's own thread,
@@ -48,6 +49,18 @@ export function scanLatestDetail(root: string, exclude: Iterable<string>, skip: 
 
 interface Walked { pairs: [string, number][]; ctimes: [string, number][]; files: [string, number][]; denied: string[]; locked: Locked[] }
 
+/** The Studio's own in-progress folders (staging.go): nothing lists, reads
+ *  or indexes what is in them. */
+function stagingName(name: string): boolean {
+  if (!name.startsWith('.')) return false
+  const n = name.toLowerCase()
+  return n.startsWith('.studio-upload-') || n.startsWith('.studio-transfer-')
+}
+
+/** What Finder writes in a folder it shows: counted, not timed, so opening a
+ *  folder in Finder does not have the next sync read it again. */
+const FINDER_FILES = new Set(['.DS_Store', '.localized'])
+
 function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
   const out: [string, number][] = []
   const ctimes: [string, number][] = []
@@ -74,9 +87,9 @@ function walk(root: string, exclude: Set<string>, skip: Set<string>): Walked {
     const dirs: fs.Dirent[] = []
     let count = 0
     for (const e of entries) {
-      if (e.name.startsWith('.')) continue
-      if (e.isDirectory()) { if (!exclude.has(e.name)) dirs.push(e); continue }
+      if (e.isDirectory()) { if (!passOver.has(e.name) && !stagingName(e.name)) dirs.push(e); continue }
       count++
+      if (FINDER_FILES.has(e.name)) continue
       try {
         const s = fs.statSync(path.join(abs, e.name), { throwIfNoEntry: false })
         if (s && s.mtimeMs > latest) latest = s.mtimeMs

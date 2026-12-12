@@ -179,9 +179,13 @@ func TestDownmarkEntryAndReuse(t *testing.T) {
 	if r.Action != Written || !r.Converted {
 		t.Fatalf("first pass: %+v", r)
 	}
-	entry := read(t, CacheFile(cache, "a.docx"))
+	entryFile := CacheFile(cache, "a.docx")
+	entry := read(t, entryFile)
 	if want := "<!-- extracted by downmark " + x.Version() + " --> <!-- studio source "; !strings.HasPrefix(entry, want) {
 		t.Fatalf("entry starts %q", entry[:min(60, len(entry))])
+	}
+	if EntryStamp(entryFile) == "" {
+		t.Fatalf("the entry carries no stamp: %q", entry[:min(120, len(entry))])
 	}
 	if !strings.Contains(entry, "Hello") || IndexText(entry) == entry {
 		t.Fatalf("entry %q", entry)
@@ -294,6 +298,28 @@ func TestThinPDFRecheck(t *testing.T) {
 	}
 }
 
+// The stamp line is metadata: a PDF whose text layer is thin only until
+// the stamp is counted is still read as ink.
+func TestAStampLineDoesNotThickenAThinPDF(t *testing.T) {
+	dir := t.TempDir()
+	pdf := filepath.Join(dir, "thin.pdf")
+	put(t, pdf, pdfDoc(strings.Repeat("a", 100)))
+	st, err := os.Stat(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := newX(t, Options{})
+	stamp, ok := stampOf(pdf, st)
+	if !ok {
+		t.Fatal("no stamp")
+	}
+	text := withStamp(strings.Repeat("a", 100), stamp)
+	pages, thin := x.thinText(context.Background(), pdf, text)
+	if pages != 1 || !thin {
+		t.Fatalf("thinText: %d pages, thin=%v", pages, thin)
+	}
+}
+
 func TestPDFPageCount(t *testing.T) {
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "three.pdf"), pdfDoc("a", "b", "c"))
@@ -346,9 +372,10 @@ func TestCaptionFailureNotCached(t *testing.T) {
 		t.Fatal("a failed caption was cached")
 	}
 	// An empty entry is not current while a vision model is configured.
-	put(t, CacheFile(cache, "p.png"), nil)
-	future := time.Now().Add(time.Hour)
-	os.Chtimes(CacheFile(cache, "p.png"), future, future)
+	st, _ := os.Stat(filepath.Join(kb, "p.png"))
+	if err := writeEntry(CacheFile(cache, "p.png"), "", filepath.Join(kb, "p.png"), st); err != nil {
+		t.Fatal(err)
+	}
 	if r := x.Update(context.Background(), filepath.Join(kb, "p.png"), "p.png", cache); r.Action == Reused {
 		t.Fatalf("empty entry reused: %+v", r)
 	}
@@ -446,6 +473,11 @@ func TestPlan(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		os.Symlink(filepath.Join(kb, "a.docx"), filepath.Join(kb, "link.docx"))
 		os.Symlink(filepath.Join(kb, "sub"), filepath.Join(kb, "linkdir"))
+		// A link out of the knowledge base, and one that loops, are not read.
+		outside := filepath.Join(t.TempDir(), "secret.docx")
+		put(t, outside, []byte("x"))
+		os.Symlink(outside, filepath.Join(kb, "out.docx"))
+		os.Symlink(filepath.Join(kb, "loop.docx"), filepath.Join(kb, "loop.docx"))
 	}
 	x := newX(t, Options{})
 	got, err := x.Plan(PassOptions{KBRoot: kb})
@@ -778,16 +810,20 @@ sys.stdout.buffer.write(f(pathlib.Path(sys.argv[2])).encode())`
 	}
 }
 
-// TestWindowsLineEnds: entries enrich.py wrote on Windows end lines in
-// "\r\n"; they stay current and read as "\n".
+// TestWindowsLineEnds: an entry whose lines end in "\r\n", as enrich.py
+// wrote them on Windows, stays current and reads as "\n".
 func TestWindowsLineEnds(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(kb, "a.docx"), docx(t, "Hello"))
 	put(t, filepath.Join(kb, "b.odt"), []byte("x"))
 	x := newX(t, Options{})
 	crlf := "<!-- extracted by downmark " + x.Version() + " -->\r\n\r\nHello\r\nWorld\r\n"
-	put(t, CacheFile(cache, "a.docx"), []byte(crlf))
-	put(t, CacheFile(cache, "b.odt"), []byte("plain\r\ntext"))
+	for rel, text := range map[string]string{"a.docx": crlf, "b.odt": "plain\r\ntext"} {
+		st, _ := os.Stat(filepath.Join(kb, rel))
+		if err := writeEntry(CacheFile(cache, rel), text, filepath.Join(kb, rel), st); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, rel := range []string{"a.docx", "b.odt"} {
 		if r := x.Update(context.Background(), filepath.Join(kb, rel), rel, cache); r.Action != Reused {
 			t.Errorf("%s: %+v", rel, r)
