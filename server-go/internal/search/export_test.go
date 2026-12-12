@@ -741,7 +741,7 @@ func TestExportDefaultsToTSVAndOneFile(t *testing.T) {
 	ctx := context.Background()
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
 
-	res, err := e.Export(ctx, []byte(`{`+all+`,"name":"all-default"}`), single, "kb", ExportAccess{Admin: true})
+	res, err := e.Export(ctx, []byte(`{`+all+`,"name":"all-default.tsv"}`), single, "kb", ExportAccess{Admin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,7 +758,7 @@ func TestExportDefaultsToTSVAndOneFile(t *testing.T) {
 		t.Fatalf("%d lines, not %d", got, n)
 	}
 
-	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw-default"}`), single, "kb", ExportAccess{Admin: true})
+	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw-default.tsv"}`), single, "kb", ExportAccess{Admin: true})
 	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw-default.tsv")}) ||
 		!reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
 		t.Fatalf("SQL of your own: %+v %v", raw, err)
@@ -921,19 +921,25 @@ func status(err error) int {
 func TestExportPermission(t *testing.T) {
 	e, _ := exportEngine(t, 20)
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
-	body := []byte(`{` + all + `,"name":"perm.tsv","format":"tsv"}`)
+	body := func(name string) []byte { return []byte(`{` + all + `,"name":"` + name + `","format":"tsv"}`) }
 	ctx := context.Background()
 	stranger := libraries.ViewerOf("bob")
-	if _, err := e.Export(ctx, body, stranger, "kb", ExportAccess{}); status(err) != 403 {
+	if _, err := e.Export(ctx, body("perm.tsv"), stranger, "kb", ExportAccess{}); status(err) != 403 {
 		t.Fatalf("a stranger got %v, not a 403", err)
 	}
-	if _, err := e.Export(ctx, body, stranger, "kb", ExportAccess{Everyone: true}); err != nil {
+	if _, err := e.Export(ctx, body("perm.tsv"), stranger, "kb", ExportAccess{Everyone: true}); err != nil {
 		t.Fatalf("everyone: %v", err)
 	}
-	if _, err := e.Export(ctx, body, stranger, "kb", ExportAccess{Admin: true}); err != nil {
+	if _, err := e.Export(ctx, body("perm-admin.tsv"), stranger, "kb", ExportAccess{Admin: true}); err != nil {
 		t.Fatalf("an administrator: %v", err)
 	}
 }
+
+// personalKeys is each person's own platform key, as a Studio where people
+// sign in keeps them.
+type personalKeys map[string]string
+
+func (k personalKeys) KeyOf(owner string) string { return k[owner] }
 
 // A library's owner runs a full export of it where people sign in.
 func TestExportOwnedLibrary(t *testing.T) {
@@ -947,6 +953,8 @@ func TestExportOwnedLibrary(t *testing.T) {
 		"run": nil, "error": nil, "builtAt": nil, "directories": 10, "files": 20, "scheduler": nil}
 	b, _ := json.Marshal([]any{def})
 	os.WriteFile(filepath.Join(bd, "libraries.json"), b, 0o644)
+	// A signed-in owner's library on a cluster is read with their own key.
+	e.Keys = personalKeys{"bob": "bob-key"}
 	all := `"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"0"}],"groupBy":"none","sort":"size","dir":"desc","limit":50}`
 	res, err := e.Export(context.Background(), []byte(`{`+all+`,"library":"u-bob","name":"mine.tsv","format":"tsv"}`), libraries.ViewerOf("bob"), "kb", ExportAccess{})
 	if err != nil {

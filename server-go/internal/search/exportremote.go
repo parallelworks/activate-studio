@@ -239,7 +239,10 @@ printf '%s\n' "$s"
 	if err != nil {
 		return nil, err
 	}
-	if run.Code != 0 && strings.TrimSpace(run.Stdout) == "" {
+	// gufi_query writes its rows to the file, not its output: one that
+	// fails after writing some keeps them, its exit the warning, as a local
+	// export does. Only one that wrote nothing fails the export.
+	if run.Code != 0 && !e.remoteWroteRows(ctx, t, staged) {
 		why := lastLine(run.Stderr)
 		if why == "" {
 			why = strconv.Itoa(run.Code)
@@ -304,6 +307,13 @@ fi
 		res.Warning = strings.TrimSpace(strings.Join(nonEmpty(res.Warning, "gufi_query "+orExit(gufi.Result{Stderr: run.Stderr, ExitCode: run.Code})), "; "))
 	}
 	return res, nil
+}
+
+// remoteWroteRows is whether gufi_query left rows at file on the host: the
+// file, or one a thread of SQL of your own.
+func (e *Engine) remoteWroteRows(ctx context.Context, t *libraries.Target, file string) bool {
+	r, err := e.remoteSh(ctx, t, `for f in `+shQuote(file)+` `+shQuote(file)+`.*; do [ -s "$f" ] && exit 0; done; exit 1`, time.Minute)
+	return err == nil && r.Code == 0
 }
 
 func nonEmpty(a, b string) []string {
