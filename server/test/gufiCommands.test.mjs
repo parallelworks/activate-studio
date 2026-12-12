@@ -36,7 +36,7 @@ write(path.join(dir, 'kb', 'runs', 'a', 'out.log'), 'run a')
 write(path.join(dir, 'kb', 'big.dat'), 'x'.repeat(4000))
 if (haveGufi) {
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 
 // The model: a query_corpus call, then an answer from its result.

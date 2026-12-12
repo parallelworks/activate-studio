@@ -23,7 +23,7 @@ const PY = process.env.PYTHON_BIN || 'python3'
 /** Runs Python with enrich.py importable; the code's last expression is printed as JSON. */
 const py = (code, input) => JSON.parse(execFileSync(PY, ['-B', '-c',
   `import sys, json; sys.path.insert(0, ${JSON.stringify(indexer)}); import enrich\nfrom pathlib import Path\n${code}`],
-{ encoding: 'utf8', input }))
+{ encoding: 'utf8', input, timeout: 60_000 }))
 const read = (fn, file) => py(`print(json.dumps(enrich.${fn}(Path(${JSON.stringify(file)}))))`)
 
 // A minimal OpenDocument package: the mimetype first and stored, then the parts.
@@ -38,7 +38,7 @@ function odf(file, mimetype, body, styles = '') {
 with zipfile.ZipFile(sys.argv[1], 'w') as z:
     z.writestr(zipfile.ZipInfo('mimetype'), sys.argv[2])
     z.writestr('content.xml', sys.argv[3], zipfile.ZIP_DEFLATED)
-    z.writestr('styles.xml', sys.argv[4], zipfile.ZIP_DEFLATED)`, file, mimetype, content, stylesXml])
+    z.writestr('styles.xml', sys.argv[4], zipfile.ZIP_DEFLATED)`, file, mimetype, content, stylesXml], { timeout: 30_000 })
   return file
 }
 

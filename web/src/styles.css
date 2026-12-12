@@ -1147,6 +1147,19 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
    code chat's model is chosen there, and one with none set takes no message
    until it is, so on a phone the slot stays, with the effort beside it. */
 .chat-composer:not(.pwcode-session *) [class*='shrink-[10]']:has(> .pwcode-new-model) { display: block; }
+/* An outside harness's agent is there too, in a chat one answers, with or
+   without room for the effort. Its wrapper gives way, so that the agent
+   comes after the model, where pw code's permission mode is. */
+.chat-composer div:has(> .harness-agent-slot) { display: contents; }
+.chat-composer .harness-agent-slot { order: 8; flex: 0 2 auto; min-width: 2.5rem; }
+.chat-composer .composer-effort:has(+ .harness-agent-slot) { flex: none; }
+.harness-agent-slot > .code-setting-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.harness-agent-slot > .code-setting-chip:focus-visible { outline-offset: -2px; }
+@container (max-width: 28rem) {
+  .chat-composer .composer-effort:has(+ .harness-agent-slot) { display: none; }
+}
+/* All of them in view at once where there is room. */
+#harness-agent-list, #harness-agent-list [role='listbox'] { max-height: min(26rem, var(--available-height)); }
 /* A long model name is cut short before the effort is. */
 .pwcode-new-model { display: flex; min-width: 0; }
 .pwcode-new-model > .code-effort-chip { flex: none; }
@@ -1667,7 +1680,7 @@ a.identity-btn { text-decoration: none; }
 .chat-composer div:has(> .composer-voice) { display: contents !important; }
 .composer-voice { order: 9; }
 @container (max-width: 28rem) {
-  .chat-composer div:has(> .composer-voice) > :not(.composer-voice) { display: none; }
+  .chat-composer div:has(> .composer-voice) > :not(.composer-voice, .harness-agent-slot) { display: none; }
 }
 .composer-voice {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
@@ -2147,13 +2160,6 @@ a.identity-btn { text-decoration: none; }
 .persona-menu { max-height: min(60vh, 520px, var(--available-height)); }
 .engine-menu { width: min(360px, calc(100vw - 32px)); max-height: min(80vh, 680px, var(--available-height)); }
 .engine-menu .persona-row:disabled { opacity: .6; cursor: not-allowed; }
-/* The ways an outside harness works, under it once it is chosen. */
-.harness-agents { display: flex; flex-direction: column; margin: 2px 0 4px 10px; padding-left: 8px; border-left: 1px solid var(--pw-border); }
-.harness-agent { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 5px 10px; border: 0; background: none; border-radius: 6px; cursor: pointer; text-align: left; font-size: 13px; }
-.harness-agent:hover { background: var(--theme-hover); }
-.harness-agent.on { background: var(--pw-active-pill); }
-.harness-agent:disabled { opacity: .6; cursor: not-allowed; }
-.harness-agent .muted { font-size: 12px; line-height: 1.4; }
 .engine-web { margin: 6px 10px 4px; font-size: 13px; }
 .engine-web a { text-decoration: underline; text-underline-offset: 2px; }
 /* An approval comes while a reply runs, so it sits above the composer,
@@ -3362,7 +3368,7 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-setting-chip { font-size: 11px; padding: 2px 6px; max-width: 12rem; }
 .code-chip:hover, .code-setting-chip:hover { background: var(--theme-hover); color: var(--pw-text); }
 .code-chip:focus-visible, .code-setting-chip:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 1px; }
-.code-chip[disabled], .code-setting-chip[disabled] { opacity: .5; cursor: not-allowed; }
+.code-chip[disabled], .code-setting-chip:is([disabled], [aria-disabled='true']) { opacity: .5; cursor: not-allowed; }
 .code-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-chip-group { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-group-blocked { padding: 6px 8px; font-size: 12px; max-width: 20rem; }

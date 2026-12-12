@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -72,10 +73,10 @@ func TestAFolderOthersCanWriteInIsWritten(t *testing.T) {
 	if strings.Contains(fmt.Sprint(p.Body["steps"]), "home folder") {
 		t.Errorf("no advice to use home: %v", p.Body["steps"])
 	}
-	if os.Getuid() != 0 {
-		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "/usr/share"})
+	if root := rootsFolder(); os.Getuid() != 0 && root != "" {
+		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": root})
 		eq(t, []any{o.Body["ok"], o.Body["readOnly"], o.Body["canShare"]}, []any{true, nil, false}, "root's folder")
-		match(t, warned(o, "folder"), `^/usr/share belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
+		match(t, warned(o, "folder"), `^`+regexp.QuoteMeta(root)+` belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
 	}
 }
 

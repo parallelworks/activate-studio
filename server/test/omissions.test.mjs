@@ -411,7 +411,7 @@ test('a stop leaves a build to resume, and a cut-off change of depth is finished
     // its process group was stopped, while it would otherwise run on.
     const { execFileSync } = await import('node:child_process')
     const cache = L.addedDef('shelf').build.cacheRoot
-    await until(() => !execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).split('\n').some(l => l.includes(cache)), 10_000)
+    await until(() => !execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8', timeout: 30_000 }).split('\n').some(l => l.includes(cache)), 10_000)
     await finished(rb.body.job.id)
   } finally { fs.rmSync(HOLD, { force: true }) }
   assert.equal(L.addedDef('shelf').build.state, 'updating', 'left for the next start, not failed')

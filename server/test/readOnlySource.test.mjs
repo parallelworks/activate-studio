@@ -45,7 +45,7 @@ const change = (dir, fn) => {
     fs.chmodSync(dir, 0o555)
   }
 }
-const openAll = root => { try { execFileSync('chmod', ['-R', 'u+rwx', root]) } catch { /* gone */ } }
+const openAll = root => { try { execFileSync('chmod', ['-R', 'u+rwx', root], { timeout: 30_000 }) } catch { /* gone */ } }
 
 for (const root of [KB, SRC]) {
   write(root, 'top.md', 'the top file about wombatword\n')
@@ -92,7 +92,7 @@ const finished = id => until(async () => {
 const names = async (q, root) => (await G.searchNames(q, 10, root)).map(h => h.path).sort()
 const words = async (q, root) => (await G.searchFts(q, 10, root).catch(() => [])).map(h => h.path).sort()
 /** What GUFI recorded of each folder and file: name and mode, from the index. */
-const recorded = (root, table) => execFileSync(path.join(GUFI, 'gufi_query'), ['-d', '|', '-E', `SELECT name, mode FROM ${table};`, root], { encoding: 'utf8' })
+const recorded = (root, table) => execFileSync(path.join(GUFI, 'gufi_query'), ['-d', '|', '-E', `SELECT name, mode FROM ${table};`, root], { encoding: 'utf8', timeout: 120_000 })
   .trim().split('\n').filter(Boolean).map(l => l.split('|')).map(([n, m]) => [path.basename(n), Number(m) & 0o7777])
 
 test('the index folders made ahead and opened after: only where a folder locks, and parents first', () => {
