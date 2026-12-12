@@ -1,5 +1,6 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { CountBadge, IconButton, SearchInput, StatusDot } from '@parallelworks/ui'
+import { TerminalIcon } from '@parallelworks/ui/icons'
 import { buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
@@ -26,6 +27,7 @@ import { NoticesView } from './views/NoticesView'
 import { AgentsView } from './views/AgentsView'
 import { HelpView } from './views/HelpView'
 import { SettingsView } from './views/SettingsView'
+import { TerminalPanel } from './terminal/TerminalPanel'
 import { TransfersView } from './views/TransfersView'
 import { TRANSFERS_SEEN, transferApi, transfersPresent, type TransferSummary } from './transferApi'
 import { SetupWizard } from './views/SetupWizard'
@@ -219,6 +221,16 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // The terminal panel owns its shells and whether it is up; the sidebar
+  // asks it to toggle and follows the state it reports, so closing from
+  // either place goes through the same close (and its confirm).
+  const [termOpen, setTermOpen] = useState(false)
+  useEffect(() => {
+    const onOpen = (e: Event) => setTermOpen(Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open))
+    window.addEventListener('ade:terminal-open', onOpen)
+    return () => window.removeEventListener('ade:terminal-open', onOpen)
+  }, [])
+  const toggleTerminal = () => window.dispatchEvent(new Event('ade:toggle-terminal'))
   const submitNavSearch = () => {
     const q = navQuery.trim()
     if (!q) return
@@ -236,6 +248,8 @@ export default function App() {
     return next
   })
   const cfg = useAppConfig()
+  // A deployment whose sidebar pages leave out the terminal has none.
+  const terminalOn = sectionAllowed('terminal', cfg)
   const { canInstall, install } = useInstall()
   const installedApp = useRunsInstalled()
   // A deployment can leave sections out, which is how the Studio becomes an
@@ -647,12 +661,23 @@ export default function App() {
             <img className="brand-icon" src={brandIcon ?? studioMark(cfg.accent)} alt="" />
             {(cfg.loaded || cfg.brandRemembered) && <span className="brand-text"><b>{cfg.appName}</b></span>}
           </div>
-          <IconButton
-            className="nav-collapse"
-            label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-            onClick={() => setNavCollapsed(c => !c)}
-            icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
-          />
+          {/* ACTIVATE keeps the terminal beside the collapse toggle, in the
+              head row with the window's controls; Ctrl+` does the same. */}
+          <div className="sidenav-head-tools">
+            {terminalOn && <IconButton
+              className="nav-terminal"
+              label="Terminal (Ctrl+`)"
+              pressed={termOpen}
+              onClick={toggleTerminal}
+              icon={<TerminalIcon />}
+            />}
+            <IconButton
+              className="nav-collapse"
+              label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              onClick={() => setNavCollapsed(c => !c)}
+              icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
+            />
+          </div>
         </div>
         {allowed('search') && (
           <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}>
@@ -745,6 +770,10 @@ export default function App() {
                   {navMark(item.id)}
                 </button>
               ))}
+              {terminalOn && <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
+                <TerminalIcon />
+                <span>Terminal</span>
+              </button>}
               {/* A phone's installed app has no other way to reload; it fits
                   here in a phone's browser too. */}
               <ReloadItem onDone={() => setMoreOpen(false)} />
@@ -788,6 +817,7 @@ export default function App() {
       </nav>
       {!navCollapsed && <NavResize width={cfg.navWidth} />}
       <main className="content">
+        <div className="content-views">
         {view in PAGE_NOTES && (
           <header className="page-head">
             <h1>{NAV.find(n => n.id === view)?.label}</h1>
@@ -825,6 +855,8 @@ export default function App() {
           {view === 'help' && <PanelToggle className="panel-toggle-float" />}
         </div>
         <GettingStarted />
+        </div>
+        {terminalOn && <TerminalPanel />}
       </main>
       <StatusPanel view={view} cfg={cfg} />
       <FullViewHost />

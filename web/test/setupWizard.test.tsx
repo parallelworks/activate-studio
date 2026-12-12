@@ -347,7 +347,7 @@ describe('the setup wizard', () => {
     expect(screen.getByRole('link', { name: /Meridian/ })).toHaveAttribute('href', 'https://github.com/parallelworks/meridian')
     expect(screen.getByRole('switch', { name: 'Assistant' })).not.toHaveAttribute('data-disabled')
     fireEvent.click(screen.getByRole('switch', { name: 'History' }))
-    await waitFor(() => expect(s.sections).toEqual(['chat', 'library', 'transfers', 'search', 'query', 'overview', 'workflows', 'agents', 'code', 'settings', 'help']))
+    await waitFor(() => expect(s.sections).toEqual(['chat', 'library', 'transfers', 'search', 'query', 'overview', 'workflows', 'agents', 'code', 'terminal', 'settings', 'help']))
     next()
 
     heading('My library')
@@ -432,7 +432,7 @@ describe('the setup wizard', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'AI features' })).toHaveAttribute('aria-checked', 'true'))
     fireEvent.click(screen.getByRole('switch', { name: 'AI features' }))
     await waitFor(() => expect(s.aiEnabled).toBe(false))
-    expect(sent(s, 'PUT', '/api/settings').at(-1)).toEqual({ aiEnabled: false, sections: ['library', 'transfers', 'search', 'query', 'overview', 'history', 'workflows', 'code', 'settings', 'help'] })
+    expect(sent(s, 'PUT', '/api/settings').at(-1)).toEqual({ aiEnabled: false, sections: ['library', 'transfers', 'search', 'query', 'overview', 'history', 'workflows', 'code', 'terminal', 'settings', 'help'] })
     expect(await screen.findByText(/^Off: Assistant and Agents leave the sidebar/)).toHaveTextContent('can be turned back on at any time in Settings, General, AI features')
     expect(screen.queryByLabelText('Base URL')).toBeNull()
     // Off is a choice made, so there is nothing to skip.

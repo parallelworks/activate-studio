@@ -448,6 +448,16 @@ How the tools are added depends on the machine:
 - The tools that only read run without asking on that machine in turns you type; a turn sent from a chat or PW Code on the web asks, and in read-only or plan mode does not run them. **Remove** takes out the entry and these rules and leaves the rest. A project with its own `.mcp.json` needs the Studio added there too.
 - **An account several people share:** where several people log in to a machine as the same Linux account, they share that account's pw code, its entry and the Studio's connection to it, so a session of anyone's there can use the tools of whoever set them up last. Set them up only on an account that is yours.
 
+## Terminal
+
+The terminal is a panel pulled up from the bottom of whatever page you are on, not a page of its own. Open it with the terminal icon at the top of the navigation, beside the Studio's mark, or press Ctrl and the backquote key from anywhere, and it stays open as you move between pages. Drag its top edge to make it taller or shorter.
+
+The toolbar works as ACTIVATE's does: **+** opens a shell, the chevron beside it picks where one runs, **split** puts a second shell beside the first, **…** holds the terminal actions (split, unsplit, clear, close), **maximize** fills the window with the terminal, and **close** ends its shells after asking if one is still running. A double-click on the toolbar also maximizes it. Each tab holds its shells and a tab's **×** ends them.
+
+Pick a target: **This computer**, a library the Studio already reaches over ssh, or a cluster over `pw ssh`. Only clusters that are up are offered; one that is stopped or still being made waits until it answers. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so on a shared Studio an ssh login does not act as the person; use a cluster for that. Only sites the Studio already has are offered; if a connection still fails, the shell shows ssh's own message.
+
+With sign-in on, **This computer** is not offered: that shell would run as the Studio's own account, which no person may borrow. Use a host or a cluster instead. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
+
 # More
 
 ## Getting around

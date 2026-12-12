@@ -1,0 +1,454 @@
+// Package terminal serves the Studio's terminal: a PTY over a WebSocket on
+// this computer, on a host over ssh, or on a cluster over pw ssh.
+//
+// The page sends binary frames, one byte of type and the rest its payload:
+//
+//	0x01 resize  {"cols":N,"rows":N}
+//	0x02 input   the bytes typed
+//
+// and the server sends:
+//
+//	0x03 output  the PTY's bytes
+//	0x04 exit    {"code":N}
+//	0x05 error   text for a session that could not start
+//
+// The component that draws a terminal is the shared one proposed for
+// @parallelworks/ui (foundation#859); its connection object is the page's
+// side of this wire, so a different host can replace the transport without
+// touching the view.
+//
+// Who runs it: a plain ssh site or this computer runs as the Studio's own
+// POSIX user, with that user's keys and ~/.ssh/config. This computer's
+// shell is offered only when sign-in is off: with sign-in on it would act
+// as the Studio's account, which no person may borrow. A cluster's login
+// over pw ssh runs with the viewer's own platform key in PW_API_KEY, never
+// the deployment's, so people sharing a Studio act as themselves there.
+package terminal
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/websocket"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+)
+
+// The frame types on the terminal's WebSocket, in both directions. Each is
+// the first byte of a binary frame; the rest is the payload.
+const (
+	frameResize byte = 0x01
+	frameInput  byte = 0x02
+	frameOutput byte = 0x03
+	frameExit   byte = 0x04
+	frameError  byte = 0x05
+)
+
+const (
+	defaultCols = 80
+	defaultRows = 24
+	maxCols     = 500
+	maxRows     = 300
+	// A cluster's site, or one of its own pw://owner/name addresses, with
+	// no shell metacharacter; pw ssh receives it as one argument.
+	pwSite = `^(?:pw://[A-Za-z0-9_.@-]{1,120}/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$`
+)
+
+var pwSiteRe = regexp.MustCompile(pwSite)
+
+// winsize is a PTY's columns and rows.
+type winsize struct{ Cols, Rows uint16 }
+
+// Routes serves the terminal's routes.
+type Routes struct {
+	p    *platform.Platform
+	a    *app.App
+	pool *remote.Pool
+
+	viewer     func(*http.Request) (*platform.Viewer, error)
+	key        func(*platform.Viewer) (string, error)
+	sameOrigin func(*http.Request) bool
+	// sections is the deployment's sidebar pages (settings' sections); an
+	// empty list is every page.
+	sections func() []string
+}
+
+// Register registers the terminal's WebSocket route.
+func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
+	pool, _ := libraries.SharedRemote(a)
+	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
+		sections: func() []string { return a.Settings.Effective().Sections }}
+	r.key = r.terminalKey
+	mux.HandleFunc("GET /api/terminal/ready", platform.Handler(a.Log, r.ready))
+	mux.HandleFunc("GET /api/terminal/socket", r.socket)
+}
+
+// prepare runs the checks a terminal and a readiness look share: who asks,
+// their credential, and the target.
+func (s *Routes) prepare(r *http.Request) (target, string, error) {
+	if s.sections != nil {
+		if l := s.sections(); len(l) > 0 && !slices.Contains(l, "terminal") {
+			return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
+		}
+	}
+	v, err := s.viewer(r)
+	if err != nil {
+		return target{}, "", err
+	}
+	if !v.AuthEnabled && !localHost(r) {
+		return target{}, "", platform.KbError(403, "With sign-in off, a terminal opens only from this computer's own address (localhost or an IP address).")
+	}
+	key, err := s.key(v)
+	if err != nil {
+		return target{}, "", err
+	}
+	t, err := parseTarget(r.URL.Query())
+	if err != nil {
+		return target{}, "", err
+	}
+	// Agentsites.LocalSiteAllowed, for the same reason: the shell runs as
+	// the Studio's account, so with sign-in on no person may have it.
+	if t.local && v.AuthEnabled {
+		return target{}, "", platform.KbError(409, "A shell on this computer runs as the Studio's own account, so with sign-in on it is not offered. Open a cluster instead, where your own ACTIVATE sign-in logs you in as yourself.")
+	}
+	if !t.local && !remote.IsSSH(t.site) && key == "" {
+		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
+	}
+	return t, key, nil
+}
+
+// localHost is whether the request was sent to an address, localhost, or
+// a proxy that names the host it was sent to. A page on another site can
+// point its own name at this computer (DNS rebinding); its requests then
+// carry that name as both Host and Origin, so SameOrigin passes, and with
+// sign-in off nothing else would stop it. Such a request always names a
+// host, never an address, and a page's WebSocket cannot set
+// X-Forwarded-Host, which the window shell and the session ingress do.
+func localHost(r *http.Request) bool {
+	if r.Header.Get("X-Forwarded-Host") != "" {
+		return true
+	}
+	h := r.Host
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost") || net.ParseIP(h) != nil
+}
+
+// ready is GET /api/terminal/ready: the checks the socket makes, as JSON,
+// so a page can say why a terminal would be refused before opening one.
+func (s *Routes) ready(w http.ResponseWriter, r *http.Request) (any, error) {
+	t, key, err := s.prepare(r)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.command(t, key); err != nil {
+		return nil, err
+	}
+	return jsonv.NewObject("label", t.label, "local", t.local), nil
+}
+
+// target is where a terminal opens: this computer, or a site the Studio
+// already knows how to reach.
+type target struct {
+	local bool
+	site  string // "" for this computer
+	label string
+}
+
+// parseTarget reads the request's connection: kind=local (the default),
+// kind=ssh with destination/port/sshOptions, or kind=pw with site.
+func parseTarget(q url.Values) (target, error) {
+	switch kind := q.Get("kind"); kind {
+	case "", "local":
+		return target{local: true, label: "This computer"}, nil
+	case "ssh":
+		dest, port, opts, err := remote.SSHDest(q.Get("destination"), q.Get("port"), q.Get("sshOptions"))
+		if err != nil {
+			return target{}, err
+		}
+		p := 0
+		if port != nil {
+			p = *port
+		}
+		site, err := remote.SSHSite(dest, p, opts)
+		if err != nil {
+			return target{}, err
+		}
+		return target{site: site, label: remote.SiteName(site)}, nil
+	case "pw":
+		site := strings.TrimSpace(q.Get("site"))
+		if !pwSiteRe.MatchString(site) {
+			return target{}, platform.KbError(400, "site: a cluster's name, or pw://owner/name.")
+		}
+		return target{site: site, label: remote.ShortName(site)}, nil
+	default:
+		return target{}, platform.KbError(400, "kind: local, ssh or pw.")
+	}
+}
+
+// terminalKey is the credential a site's login runs with. With sign-in on
+// the viewer must be signed in; a cluster needs their own platform key, and
+// the deployment's is never used for them. This computer and a plain ssh
+// site need no platform key (the latter uses the Studio user's own ssh).
+func (s *Routes) terminalKey(v *platform.Viewer) (string, error) {
+	if v == nil {
+		return "", platform.KbError(401, "Sign in to the Studio to open a terminal.")
+	}
+	if v.AuthEnabled || v.User != nil {
+		if v.UserID() == "" {
+			return "", platform.KbError(401, "Sign in to the Studio to open a terminal.")
+		}
+	}
+	key, _ := s.p.KeyFor(v)
+	return key, nil
+}
+
+// command is the process the PTY runs: the user's login shell here, or the
+// ssh / pw ssh login on a site.
+func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
+	if t.local {
+		shell := os.Getenv("SHELL")
+		if !filepath.IsAbs(shell) {
+			shell = "/bin/sh"
+		}
+		cmd := exec.Command(shell, "-l")
+		// Not the deployment's secrets: this shell is for a person, and
+		// PW_API_KEY, model keys and cloud tokens are not theirs to read.
+		cmd.Env = platform.WithoutSecrets(os.Environ())
+		if home, err := os.UserHomeDir(); err == nil {
+			cmd.Dir = home
+		}
+		return withTerm(cmd), nil
+	}
+	if !remote.IsSSH(t.site) && key == "" {
+		return nil, platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
+	}
+	cmd, err := s.pool.InteractiveCommand(t.site, key)
+	if err != nil {
+		return nil, platform.KbError(400, err.Error())
+	}
+	return withTerm(cmd), nil
+}
+
+// termValue is the terminal the page draws with: xterm.js, which speaks
+// xterm-256color.
+const termValue = "xterm-256color"
+
+// withTerm tells the shell what terminal draws it, replacing any TERM it
+// would inherit. The app starts from the desktop, which has none, and zsh's
+// line editor then stops moving the cursor: Backspace writes a bare space
+// and a shorter history line is appended after the longer one. ssh and pw
+// ssh forward TERM from their own environment, so the remote login gets it
+// too.
+func withTerm(cmd *exec.Cmd) *exec.Cmd {
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k == "TERM" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	cmd.Env = append(out, "TERM="+termValue)
+	return cmd
+}
+
+// socket is GET /api/terminal/socket: a WebSocket whose binary frames are
+// the terminal's input and output.
+func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
+	if !isWebSocket(r) {
+		apierr.Write(w, s.a.Log, platform.KbError(400, "This address takes a WebSocket from the Studio's terminal."))
+		return
+	}
+	if !s.sameOrigin(r) {
+		apierr.Write(w, s.a.Log, platform.KbError(403, "A terminal opens only from the Studio's own pages."))
+		return
+	}
+	t, key, err := s.prepare(r)
+	if err != nil {
+		apierr.Write(w, s.a.Log, err)
+		return
+	}
+	cmd, err := s.command(t, key)
+	if err != nil {
+		apierr.Write(w, s.a.Log, err)
+		return
+	}
+	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
+	ptmx, err := startPTY(cmd, size)
+	if err != nil {
+		apierr.Write(w, s.a.Log, platform.KbError(502, "The terminal could not start: "+err.Error()))
+		return
+	}
+	// The PTY outlives this handler only while the socket does; a page that
+	// goes away takes the shell with it.
+	context.AfterFunc(r.Context(), func() {
+		_ = ptmx.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	})
+	srv := websocket.Server{
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+		Handler:   func(ws *websocket.Conn) { s.serve(ws, ptmx, cmd) },
+	}
+	srv.ServeHTTP(hijacker{w}, r)
+}
+
+func sizeOf(r *http.Request, name string, def, max int) uint16 {
+	n := def
+	if v := r.URL.Query().Get(name); v != "" {
+		if p, err := parseUint(v); err == nil && p > 0 && p <= max {
+			n = p
+		}
+	}
+	return uint16(n)
+}
+
+func parseUint(s string) (int, error) {
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' || n > 1_000_000 {
+			return 0, errors.New("not a number")
+		}
+		n = n*10 + int(c-'0')
+	}
+	if len(s) == 0 {
+		return 0, errors.New("not a number")
+	}
+	return n, nil
+}
+
+// serve moves bytes between the WebSocket and the PTY until either side
+// ends.
+func (s *Routes) serve(ws *websocket.Conn, ptmx *os.File, cmd *exec.Cmd) {
+	ws.PayloadType = websocket.BinaryFrame
+	ws.MaxPayloadBytes = 1 << 20
+	var wmu sync.Mutex
+	send := func(kind byte, payload []byte) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		b := make([]byte, 1+len(payload))
+		b[0] = kind
+		copy(b[1:], payload)
+		_ = ws.SetWriteDeadline(time.Now().Add(20 * time.Second))
+		_, _ = ws.Write(b)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	exited := make(chan int, 1)
+	go func() {
+		code := 0
+		var ee *exec.ExitError
+		switch err := cmd.Wait(); {
+		case errors.As(err, &ee):
+			code = ee.ExitCode()
+		case err != nil:
+			code = -1
+		}
+		exited <- code
+	}()
+
+	// PTY output to the page.
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := ptmx.Read(buf)
+			if n > 0 {
+				send(frameOutput, buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// The page's input and resizes to the PTY.
+	go func() {
+		for {
+			var b []byte
+			if err := websocket.Message.Receive(ws, &b); err != nil {
+				cancel()
+				_ = ptmx.Close()
+				return
+			}
+			if len(b) == 0 {
+				continue
+			}
+			switch b[0] {
+			case frameInput:
+				if len(b) > 1 {
+					_, _ = ptmx.Write(b[1:])
+				}
+			case frameResize:
+				var sz struct {
+					Cols int `json:"cols"`
+					Rows int `json:"rows"`
+				}
+				if json.Unmarshal(b[1:], &sz) == nil && sz.Cols > 0 && sz.Rows > 0 && sz.Cols <= maxCols && sz.Rows <= maxRows {
+					_ = resizePTY(ptmx, winsize{Cols: uint16(sz.Cols), Rows: uint16(sz.Rows)})
+				}
+			}
+		}
+	}()
+
+	select {
+	case code := <-exited:
+		b, _ := json.Marshal(map[string]int{"code": code})
+		send(frameExit, b)
+	case <-ctx.Done():
+	}
+	_ = ptmx.Close()
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
+// isWebSocket is whether the request asks to become a WebSocket.
+func isWebSocket(r *http.Request) bool {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hijacker reaches the connection under the server's response wrappers,
+// which x/net/websocket asks for as an http.Hijacker.
+type hijacker struct{ http.ResponseWriter }
+
+func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(h.ResponseWriter).Hijack()
+}

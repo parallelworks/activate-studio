@@ -1,0 +1,93 @@
+import type { PwSystem, UserLibrary } from '../api'
+import type { TerminalTarget } from './socket'
+
+/** A shell the terminal panel offers to open. */
+export interface TerminalPick {
+  key: string
+  label: string
+  detail: string
+  target: TerminalTarget
+  /** The platform resource a cluster pick opens, for its provider icon. */
+  system?: PwSystem
+}
+
+/**
+ * The shells the panel offers: this computer when the Studio does not sign
+ * people in, the libraries it already reaches over ssh or pw ssh, and the
+ * clusters its pw CLI says are up.
+ *
+ * A cluster is offered only while it answers, the rule ACTIVATE's SSH menu
+ * goes by: one that is listed but stopped or still being made would open a
+ * tab that dead-ends. A host named only in ~/.ssh/config is not offered
+ * either; the Studio has no way to know it answers, and a pick that
+ * dead-ends is worse than one that is not there. What it does offer is a
+ * site it already uses, so opening it is the same connection the Studio
+ * makes elsewhere.
+ */
+export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSystem[], signedIn: boolean): TerminalPick[] {
+  const out: TerminalPick[] = []
+  const seen = new Set<string>()
+  const add = (pick: TerminalPick) => {
+    if (seen.has(pick.key)) return
+    seen.add(pick.key)
+    out.push(pick)
+  }
+
+  if (!signedIn) {
+    add({ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } })
+  }
+  for (const l of libraries ?? []) {
+    const target = targetOf(l)
+    if (!target) continue
+    add({
+      key: targetKey(target),
+      label: l.label,
+      detail: target.kind === 'pw' ? `over pw ssh, ${target.site}` : `over ssh, ${target.destination}`,
+      target,
+    })
+  }
+  for (const s of systems) {
+    if (!connectable(s)) continue
+    add({ key: `pw:${s.name}`, label: s.name, detail: 'over pw ssh', target: { kind: 'pw', site: s.name }, system: s })
+  }
+  return out
+}
+
+/** Whether a cluster the pw CLI lists answers now. ACTIVATE counts a live
+ *  tunnel as active or on; anything else is not up. */
+function connectable(s: PwSystem): boolean {
+  return s.status === 'active' || s.status === 'on'
+}
+
+type RemoteTarget = Extract<TerminalTarget, { kind: 'ssh' }> | Extract<TerminalTarget, { kind: 'pw' }>
+
+/** The target a library's shell uses, or null when it is not a remote site
+ *  a shell can open. */
+function targetOf(l: UserLibrary): RemoteTarget | null {
+  if (l.transport === 'pw' && l.site) return { kind: 'pw', site: l.site }
+  const destination = l.destination || l.reached
+  if (l.transport === 'ssh' && destination) {
+    return { kind: 'ssh', destination, port: l.port ?? undefined, sshOptions: l.sshOptions ?? undefined }
+  }
+  return null
+}
+
+// The cluster CLI's answer when a cluster is listed but its tunnel is down.
+// ACTIVATE's own libraries reach a cluster over the same `pw ssh`; when that
+// path fails, the pane says what happened instead of only "exited (1)".
+const TUNNEL_FAILURE = /Cluster tunnel not connected/i
+export const TUNNEL_MESSAGE = 'ACTIVATE could not reach the cluster: its tunnel is not connected. If the cluster is still starting, wait for it, then Reconnect.'
+
+/** The message a cluster pane shows for what its shell has printed so far,
+ *  or null when the output says nothing about the tunnel. */
+export function tunnelFailure(output: string): string | null {
+  return TUNNEL_FAILURE.test(output) ? TUNNEL_MESSAGE : null
+}
+
+export function targetKey(t: TerminalTarget): string {
+  switch (t.kind) {
+    case 'local': return 'local'
+    case 'pw': return `pw:${t.site}`
+    case 'ssh': return `ssh:${t.destination}`
+  }
+}

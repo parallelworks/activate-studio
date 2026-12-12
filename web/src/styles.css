@@ -345,6 +345,9 @@ main.content { min-height: 0; min-width: 0; background: var(--pw-content-bg); }
   padding: 12px; overflow-y: auto;
 }
 .sidenav-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; padding: 0 4px; }
+/* The terminal and collapse toggles sit together at the head's end, where
+   ACTIVATE keeps them, beside the window's controls. */
+.sidenav-head-tools { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
 /* The sidebar's right edge as a handle: no width of its own, a 7px target
    centered on the border. */
 .sidenav-resize { position: relative; flex: 0 0 0; width: 0; z-index: 6; outline: none; }
@@ -366,6 +369,7 @@ html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; user-sel
 .sidenav.collapsed { width: 64px; padding: 12px; }
 .sidenav.collapsed .brand-text { display: none; }
 .sidenav.collapsed .sidenav-head { flex-direction: column; gap: 8px; }
+.sidenav.collapsed .sidenav-head-tools { margin-left: 0; flex-direction: column; gap: 8px; }
 .sidenav.collapsed .sidenav-item { justify-content: center; padding: 10px 0; }
 .sidenav.collapsed .sidenav-item span { display: none; }
 .sidenav.collapsed .sidenav-footer { display: flex; justify-content: center; }
@@ -463,7 +467,7 @@ html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; user-sel
 .identity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- content area ---- */
-.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; height: 100%; }
 .view.hidden { display: none; }
 /* Assistant is hidden differently. Its thread measures the container it scrolls
@@ -3241,7 +3245,7 @@ html.shell-inset .sidenav-brand .brand-text { text-overflow: ellipsis; }
   html.shell-inset .app:not(:has(> .cls-banner)) .sidenav { padding-top: 0; overflow-x: clip; }
   html.shell-inset .app:not(:has(> .cls-banner)) .sidenav:not(.collapsed) .sidenav-head { flex-wrap: wrap; }
   html.shell-inset .app:not(:has(> .cls-banner)) .sidenav:not(.collapsed) .sidenav-brand { order: 1; flex: 1 0 100%; }
-  html.shell-inset .app:not(:has(> .cls-banner)) .sidenav:not(.collapsed) .nav-collapse { margin: calc(var(--shell-top) / 2 - 14px) 0 calc(var(--shell-top) / 2 - 14px) auto; }
+  html.shell-inset .app:not(:has(> .cls-banner)) .sidenav:not(.collapsed) .sidenav-head-tools { margin: calc(var(--shell-top) / 2 - 14px) 0 calc(var(--shell-top) / 2 - 14px) auto; }
   /* Collapsed, the rail is as wide as the controls and keeps the row under
      them empty, so nothing of the page's sits under the controls. */
   html.shell-inset .app:not(:has(> .cls-banner)) .sidenav.collapsed { width: max(64px, var(--shell-controls)); padding-top: var(--shell-top); }
@@ -4104,3 +4108,188 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
   .getting-started-step { flex-wrap: wrap; }
   .getting-started-action { margin-left: 32px; }
 }
+
+/* ---- Terminal: a panel pulled up from the bottom of any page ---- */
+.content-views { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* The panel is the terminal's own dark surface in both page themes, as
+   ACTIVATE's is; the tokens below are the ones the panel and xterm read. */
+.terminal-panel {
+  --theme-app: #e8e8e6;
+  --theme-panel-bg: #16181d;
+  --theme-panel-hover: #24262c;
+  --theme-hover: #262930;
+  --theme-muted-text-color: #a6a6a2;
+  --theme-border: #2b2e35;
+  --pw-border: #2b2e35;
+  --pw-panel: #16181d;
+  --pw-muted: #a6a6a2;
+  --pw-hover-row: #24262c;
+  flex: 0 0 auto; position: relative; display: flex; flex-direction: column;
+  min-height: 120px; max-height: 80vh; border-top: 1px solid var(--pw-border); background: var(--theme-panel-bg);
+  color: var(--theme-app);
+}
+/* Maximized covers the page the terminal was pulled up over, as ACTIVATE's
+   does, and the page behind comes back on restore. */
+.terminal-panel.maximized { position: absolute; inset: 0; z-index: 30; height: auto; max-height: none; border-top: 0; }
+.terminal-panel-grip { position: absolute; top: -4px; left: 0; right: 0; height: 9px; cursor: row-resize; z-index: 4; outline: none; }
+.terminal-panel-grip::after {
+  content: ''; position: absolute; left: 50%; top: 4px; width: 44px; height: 3px; margin-left: -22px;
+  border-radius: 2px; background: var(--pw-muted); opacity: 0; transition: opacity 0.12s;
+}
+.terminal-panel-grip:hover::after, .terminal-panel-grip.dragging::after, .terminal-panel-grip:focus-visible::after { opacity: 0.7; }
+body.terminal-resizing { cursor: row-resize; user-select: none; }
+/* ACTIVATE's toolbar: the terminal's own background, a title at the left,
+   and the controls at the right. */
+.terminal-panel-head {
+  display: flex; align-items: center; gap: 10px; height: 40px; flex: none; padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--pw-border); background: var(--theme-panel-bg); color: var(--theme-app);
+  user-select: none;
+}
+.terminal-panel-title { display: flex; align-items: center; gap: 6px; flex: none; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.terminal-panel-title svg { width: 15px; height: 15px; }
+.terminal-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; height: 100%; overflow-x: auto; scrollbar-width: thin; }
+.terminal-tab {
+  display: flex; align-items: center; gap: 4px; max-width: 220px; height: 26px; padding: 0 4px 0 10px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--theme-muted-text-color);
+  font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; outline: none;
+}
+.terminal-tab:hover { background: var(--theme-hover); color: var(--theme-app); }
+.terminal-tab.active { color: var(--theme-app); background: var(--theme-panel-hover); }
+.terminal-tab.ended .terminal-tab-label { opacity: 0.55; }
+.terminal-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.terminal-tab-close {
+  flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent;
+  color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0.65;
+}
+.terminal-tab-close:hover { background: var(--theme-hover); color: var(--theme-app); opacity: 1; }
+.terminal-panel-actions { display: flex; align-items: center; gap: 1px; flex: none; height: 100%; }
+.terminal-btn-group { display: flex; align-items: center; height: 100%; }
+.terminal-head-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; padding: 0 6px;
+  border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; outline: none;
+}
+.terminal-head-btn:hover { background: var(--theme-hover); }
+.terminal-head-btn:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.terminal-head-btn:disabled, .terminal-head-btn[aria-disabled='true'] { opacity: 0.4; cursor: not-allowed; }
+.terminal-head-btn[aria-disabled='true']:hover { background: transparent; }
+.terminal-head-btn svg { width: 16px; height: 16px; }
+/* The plus and its chevron read as one button, as in ACTIVATE. */
+.terminal-new { padding-right: 1px; }
+.terminal-new-chevron { padding-left: 1px; min-width: 18px; }
+.terminal-confirm {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 12px;
+  border-bottom: 1px solid var(--pw-border); background: var(--theme-panel-bg); font-size: 12px; color: var(--theme-app);
+}
+.terminal-confirm button {
+  font: inherit; font-size: 12px; cursor: pointer; padding: 3px 10px; border-radius: 6px;
+  border: 1px solid var(--pw-border); background: var(--theme-panel-bg); color: inherit;
+}
+.terminal-confirm button:hover { background: var(--theme-hover); }
+.terminal-confirm .terminal-confirm-end { border-color: var(--theme-danger, #b4453c); color: var(--theme-danger, #b4453c); }
+.terminal-panel-body { display: flex; flex: 1; min-height: 0; }
+/* The panes fill the body; with more than one tab, or a split, the tab list
+   takes a column at its right, as ACTIVATE's does. */
+.terminal-panel-main { position: relative; flex: 1 1 auto; min-width: 0; }
+.terminal-tablist {
+  flex: none; width: 210px; display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  overflow-y: auto; border-left: 1px solid var(--pw-border); background: var(--theme-panel-bg);
+  scrollbar-width: thin;
+}
+.terminal-tabgroup { display: flex; flex-direction: column; gap: 1px; flex: none; }
+.terminal-list-row {
+  display: flex; align-items: center; gap: 4px; flex: none; height: 26px; padding: 0 2px 0 8px;
+  border-radius: 6px; font-size: 12px; color: var(--theme-muted-text-color); cursor: pointer; outline: none;
+}
+.terminal-list-row:hover { background: var(--theme-hover); color: var(--theme-app); }
+.terminal-list-row.active { background: var(--theme-panel-hover); color: var(--theme-app); }
+.terminal-list-row.ended .terminal-list-label { opacity: 0.55; }
+.terminal-list-row:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.terminal-list-tab { font-weight: 500; }
+.terminal-list-pane { padding-left: 4px; }
+.terminal-list-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-list-connector {
+  flex: none; width: 12px; text-align: center; color: var(--pw-muted);
+  font-family: var(--font-mono); font-size: 11px; line-height: 1;
+}
+/* A row's split and close show while the pointer or the keyboard is on it. */
+.terminal-list-actions { display: none; align-items: center; flex: none; }
+.terminal-list-row:hover .terminal-list-actions, .terminal-list-row:focus-within .terminal-list-actions { display: flex; }
+.terminal-list-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer;
+}
+.terminal-list-btn:hover { background: var(--theme-hover); color: var(--theme-app); }
+.terminal-list-btn svg { width: 13px; height: 13px; }
+/* A tab is a row of panes; splitting adds one beside the first. */
+.terminal-tabpanes { position: absolute; inset: 0; display: none; }
+.terminal-tabpanes.active { display: flex; }
+.terminal-pane { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
+.terminal-pane + .terminal-pane { border-left: 1px solid var(--pw-border); }
+.terminal-pane.active::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent) 55%, transparent);
+}
+.terminal-pane .terminal-view { border: 0; border-radius: 0; }
+.terminal-pane .terminal-bar { display: none; }
+.terminal-chooser { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.terminal-note { margin: 0; color: var(--pw-muted); font-size: 13px; max-width: 70ch; }
+.terminal-note code { font-family: var(--font-mono); font-size: 12px; }
+/* Menus opened from the terminal carry the terminal's dark surface; they are
+   portaled to the page, so the tokens are set on the popup itself. */
+.terminal-menu-popup {
+  --theme-app-bg: #1c1f26;
+  --theme-panel-bg: #1c1f26;
+  --theme-panel-hover: #24262c;
+  --theme-hover: #2b2e35;
+  --theme-app: #e8e8e6;
+  --theme-muted-text-color: #a6a6a2;
+  --theme-border: #2b2e35;
+  --pw-panel: #1c1f26;
+  --pw-border: #2b2e35;
+  --pw-muted: #a6a6a2;
+  background: var(--theme-panel-bg);
+  color: var(--theme-app);
+  min-width: 240px;
+}
+.terminal-menu-icon { width: 18px; height: 18px; object-fit: contain; }
+.terminal-view { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--pw-border); border-radius: 8px; overflow: hidden; background: var(--theme-panel-bg); }
+.terminal-bar { display: flex; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--pw-border); background: var(--theme-muted-panel-bg); }
+.terminal-title { font-size: 12px; color: var(--pw-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.terminal-body { position: relative; flex: 1; min-height: 0; }
+.terminal-host { position: absolute; inset: 0; padding: 6px; touch-action: pan-y; }
+.terminal-host .xterm { height: 100%; }
+.terminal-cover {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; text-align: center; padding: 20px; color: var(--pw-muted);
+  background: color-mix(in srgb, var(--theme-panel-bg) 82%, transparent);
+  /* Above xterm's helper layer, whose z-index is 5: otherwise the cursor
+     passes through the cover to the shell and Reconnect cannot be pressed. */
+  z-index: 6;
+}
+.terminal-cover p { margin: 0; max-width: 50ch; }
+.terminal-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--theme-accent); animation: terminal-pulse 1s ease-in-out infinite; }
+@keyframes terminal-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+.terminal-reconnect { font: inherit; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--pw-border); background: var(--pw-panel); color: inherit; }
+.terminal-reconnect:hover { background: var(--pw-hover-row); }
+/* The Light terminal theme: a paper-white view inside the panel's dark frame. */
+.terminal-view.theme-light { background: #fbfbfa; }
+.terminal-view.theme-light .terminal-cover { background: rgba(251, 251, 250, 0.86); color: #4b4f56; }
+.terminal-view.theme-light .terminal-reconnect { background: #ffffff; border-color: #d3d4d0; color: #24262b; }
+.terminal-view.theme-light .terminal-reconnect:hover { background: #f0f0ee; }
+/* The terminal settings, opened from the actions menu, over the panes. */
+.terminal-settings {
+  position: absolute; top: 44px; right: 8px; z-index: 8; width: 340px; max-width: calc(100% - 16px);
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 12px;
+  border: 1px solid var(--pw-border); border-radius: 8px; background: var(--theme-panel-bg);
+  color: var(--theme-app); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.terminal-settings-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  height: 32px; margin-bottom: 2px; font-size: 13px; font-weight: 500;
+}
+.terminal-font-size { width: 96px; }
+.terminal-rename {
+  font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 6px; min-width: 220px;
+  border: 1px solid var(--pw-border); background: var(--theme-panel-hover); color: inherit;
+}
+@media (max-width: 760px) { .terminal-tablist { width: 160px; } }

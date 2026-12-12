@@ -1,0 +1,311 @@
+package terminal
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/websocket"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+func TestParseTarget(t *testing.T) {
+	cases := []struct {
+		name, query string
+		local       bool
+		site        string
+		fails       bool
+	}{
+		{"default is this computer", "", true, "", false},
+		{"local", "kind=local", true, "", false},
+		{"ssh destination", "kind=ssh&destination=ada%40host.example", false, "ssh://ada@host.example", false},
+		{"ssh with a port", "kind=ssh&destination=host&port=2222", false, "ssh://host:2222", false},
+		{"an ssh destination that is not one", "kind=ssh&destination=host%3Brm%20-rf", false, "", true},
+		{"a cluster", "kind=pw&site=cluster-a", false, "cluster-a", false},
+		{"a cluster by its address", "kind=pw&site=pw%3A%2F%2Fada%2Fcluster-a", false, "pw://ada/cluster-a", false},
+		{"a cluster name with a shell word", "kind=pw&site=cluster-a%3B%20rm", false, "", true},
+		{"an unknown kind", "kind=ftp", false, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := parseTarget(mustQuery(c.query))
+			if c.fails {
+				if err == nil {
+					t.Fatalf("want an error, got %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.local != c.local || got.site != c.site {
+				t.Fatalf("got %+v, want local=%v site=%q", got, c.local, c.site)
+			}
+		})
+	}
+}
+
+func mustQuery(raw string) map[string][]string {
+	v, _ := url.ParseQuery(raw)
+	return v
+}
+
+// TestCommandBuildsLoginShell checks the argv the PTY runs, without
+// connecting anywhere.
+func TestCommandBuildsLoginShell(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	// The app starts from the desktop, where no TERM names a terminal.
+	t.Setenv("TERM", "dumb")
+	pool := remote.New(remote.Options{
+		Getenv:      os.Getenv,
+		PwCLI:       func() string { return "/bin/echo" },
+		GatewayBase: func() string { return "" },
+	})
+	s := &Routes{pool: pool}
+
+	local, err := s.command(target{local: true}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(local.Args, " "); got != "/bin/sh -l" {
+		t.Fatalf("local shell: got %q", got)
+	}
+	// The shell is for a person: not the deployment's own key.
+	t.Setenv("PW_API_KEY", "deployment-key")
+	scrubbed, err := s.command(target{local: true}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range scrubbed.Env {
+		if strings.HasPrefix(kv, "PW_API_KEY=") {
+			t.Fatalf("the local shell inherits the deployment's key: %q", kv)
+		}
+	}
+
+	ssh, err := s.command(target{site: "ssh://ada@host.example"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ssh.Args[0] != "ssh" || !contains(ssh.Args, "-tt") || ssh.Args[len(ssh.Args)-1] != "ada@host.example" {
+		t.Fatalf("ssh argv: got %q", ssh.Args)
+	}
+
+	if _, err := s.command(target{site: "cluster-a"}, ""); err == nil {
+		t.Fatal("a pw ssh login without a key must be refused")
+	}
+	pw, err := s.command(target{site: "cluster-a"}, "own-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pw.Args[len(pw.Args)-1] != "cluster-a" || !contains(pw.Args, "ssh") {
+		t.Fatalf("pw ssh argv: got %q", pw.Args)
+	}
+
+	// The page draws with xterm.js whatever the server inherited, and a
+	// shell that is not told so cannot move the cursor: zsh's line editor
+	// writes a bare space for Backspace and appends a shorter history
+	// line after the longer one instead of overwriting it.
+	for _, c := range []struct {
+		name string
+		cmd  *exec.Cmd
+	}{{"local", local}, {"ssh", ssh}, {"pw", pw}} {
+		if got := envValue(c.cmd, "TERM"); got != "xterm-256color" {
+			t.Errorf("%s shell: TERM is %q, want %q", c.name, got, "xterm-256color")
+		}
+	}
+}
+
+// envValue is what cmd runs with, or what it inherits when it names none.
+func envValue(cmd *exec.Cmd, name string) string {
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k == name {
+			return v
+		}
+	}
+	return ""
+}
+
+func contains(words []string, want string) bool {
+	for _, w := range words {
+		if w == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestReadyGatesTheTerminal checks the preflight the page asks before
+// opening a socket, whose answer a refused WebSocket cannot show: a cluster
+// needs the viewer's own key, and this computer needs sign-in off, as
+// agentsites.LocalSiteAllowed has it.
+func TestReadyGatesTheTerminal(t *testing.T) {
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	signedIn := &Routes{
+		a:    &app.App{Log: slog.Default()},
+		pool: pool,
+		viewer: func(*http.Request) (*platform.Viewer, error) {
+			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+		},
+		key: func(*platform.Viewer) (string, error) { return "", nil },
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+	if _, err := signedIn.ready(httptest.NewRecorder(), req); err == nil {
+		t.Fatal("a cluster with no key of the viewer's own must be refused")
+	}
+	local := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=local", nil)
+	if _, err := signedIn.ready(httptest.NewRecorder(), local); err == nil {
+		t.Fatal("with sign-in on, a shell on this computer must be refused")
+	}
+
+	alone := &Routes{
+		a:      &app.App{Log: slog.Default()},
+		pool:   pool,
+		viewer: func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+		key:    func(*platform.Viewer) (string, error) { return "", nil },
+	}
+	local.Host = "127.0.0.1:4100"
+	if v, err := alone.ready(httptest.NewRecorder(), local); err != nil {
+		t.Fatalf("without sign-in this computer needs no key: %v", err)
+	} else if v == nil {
+		t.Fatal("ready says nothing")
+	}
+}
+
+// TestTerminalRefusesARebindingName checks that with sign-in off a request
+// sent to a name (as a page that pointed its own name at this computer
+// sends it) is refused, while an address, localhost or a proxy's request is
+// not; and that a deployment whose pages leave out the terminal refuses it.
+func TestTerminalRefusesARebindingName(t *testing.T) {
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	open := func(signIn bool, sections []string) *Routes {
+		return &Routes{
+			a:    &app.App{Log: slog.Default()},
+			pool: pool,
+			viewer: func(*http.Request) (*platform.Viewer, error) {
+				if signIn {
+					return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+				}
+				return &platform.Viewer{}, nil
+			},
+			key:      func(*platform.Viewer) (string, error) { return "k", nil },
+			sections: func() []string { return sections },
+		}
+	}
+	ask := func(s *Routes, host, fwd string) error {
+		r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+		r.Host = host
+		if fwd != "" {
+			r.Header.Set("X-Forwarded-Host", fwd)
+		}
+		_, err := s.ready(httptest.NewRecorder(), r)
+		return err
+	}
+	alone := open(false, nil)
+	for _, h := range []string{"127.0.0.1:4100", "localhost:4100", "[::1]:4100", "studio.localhost", "192.168.1.5:4100"} {
+		if err := ask(alone, h, ""); err != nil {
+			t.Errorf("host %s refused: %v", h, err)
+		}
+	}
+	if err := ask(alone, "attacker.example:4100", ""); err == nil {
+		t.Error("a name with sign-in off must be refused")
+	}
+	if err := ask(alone, "studio.example", "studio.example"); err != nil {
+		t.Errorf("a proxy's request refused: %v", err)
+	}
+	if err := ask(open(true, nil), "studio.example", ""); err != nil {
+		t.Errorf("with sign-in on a name is the deployment's own: %v", err)
+	}
+	if err := ask(open(false, []string{"search", "settings", "help"}), "127.0.0.1:4100", ""); err == nil {
+		t.Error("a deployment whose pages leave out the terminal must refuse it")
+	}
+	if err := ask(open(false, []string{"search", "terminal", "settings"}), "127.0.0.1:4100", ""); err != nil {
+		t.Errorf("a deployment that lists the terminal refused it: %v", err)
+	}
+}
+
+// TestLocalShellOverWebSocket runs a real shell in a PTY and types into it.
+func TestLocalShellOverWebSocket(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("TERM", "dumb")
+	s := &Routes{
+		a:          &app.App{Log: slog.Default()},
+		viewer:     func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+		key:        func(*platform.Viewer) (string, error) { return "", nil },
+		sameOrigin: func(*http.Request) bool { return true },
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	origin := "http://" + strings.TrimPrefix(srv.URL, "http://")
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?kind=local&cols=100&rows=30", "", origin)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+	ws.PayloadType = websocket.BinaryFrame
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+
+	// The echo of this line holds STUDIO_%s_OK; only the shell's answer
+	// holds STUDIO_terminal_OK, so finding it proves output came back.
+	line := []byte("printf 'STUDIO_%s_OK\\n' terminal\n")
+	if _, err := ws.Write(append([]byte{frameInput}, line...)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	// The shell is told what terminal draws it, whatever this process has.
+	// The command's own echo holds no "TERM=", so only the answer matches.
+	term := []byte("printf '%s=%s\\n' TERM \"$TERM\"\n")
+	if _, err := ws.Write(append([]byte{frameInput}, term...)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	// A resize the shell ignores but the PTY must accept.
+	if _, err := ws.Write(append([]byte{frameResize}, []byte(`{"cols":120,"rows":40}`)...)); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+
+	var out bytes.Buffer
+	for {
+		var b []byte
+		if err := websocket.Message.Receive(ws, &b); err != nil {
+			t.Fatalf("read: %v (output so far %q)", err, out.String())
+		}
+		if len(b) == 0 {
+			continue
+		}
+		switch b[0] {
+		case frameOutput:
+			out.Write(b[1:])
+			seen := out.String()
+			if i := strings.Index(seen, "TERM="); i >= 0 {
+				rest := seen[i+len("TERM="):]
+				if j := strings.IndexAny(rest, "\r\n"); j >= 0 && rest[:j] != "xterm-256color" {
+					t.Fatalf("the shell's TERM is %q, want %q", rest[:j], "xterm-256color")
+				}
+			}
+			// Both answers, whichever the shell runs first.
+			if strings.Contains(seen, "TERM=xterm-256color") && strings.Contains(seen, "STUDIO_terminal_OK") {
+				return
+			}
+		case frameExit:
+			t.Fatalf("shell exited before the marker: %q", out.String())
+		}
+	}
+}
