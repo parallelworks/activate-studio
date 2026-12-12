@@ -36,12 +36,7 @@ mkdir -p "$STAGING"
 # stay. skipfile.Default's list; quoted where a shell reads a name otherwise.
 SKIP_FILE="$INDEX_BASE/skip-dirs.txt"
 [ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github \
-  .snapshot '~snapshot' .zfs .snapshots '#snapshot' \
-  .Trash .Trashes .Spotlight-V100 .fseventsd .npm .cargo .local .config \
-  .svn .hg .ssh .gnupg .aws .kube .docker .azure .terraform.d \
-  .rustup .nvm .pyenv .conda .gradle .m2 .gem .pnpm-store .yarn .bun .vagrant.d .minikube .ollama \
-  .next .nuxt .turbo .output .vercel .parcel-cache .tox .mypy_cache .ruff_cache .terraform .worktrees \
-  .idea .vscode .playwright-mcp .devstack .tanstack .vinxi .activate-studio > "$SKIP_FILE"
+  .snapshot '~snapshot' .zfs .snapshots '#snapshot' .activate-studio > "$SKIP_FILE"
 # nproc is GNU; macOS answers through sysctl.
 THREADS="${INDEX_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 t0=$(date +%s)

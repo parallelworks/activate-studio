@@ -32,7 +32,7 @@ func TestEnsureWritesOnlyAMissingFile(t *testing.T) {
 		t.Fatalf("new file lists %q", got)
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.Trash\n.Trashes\n.Spotlight-V100\n.fseventsd\n.npm\n.cargo\n.local\n.config\n.svn\n.hg\n.ssh\n.gnupg\n.aws\n.kube\n.docker\n.azure\n.terraform.d\n.rustup\n.nvm\n.pyenv\n.conda\n.gradle\n.m2\n.gem\n.pnpm-store\n.yarn\n.bun\n.vagrant.d\n.minikube\n.ollama\n.next\n.nuxt\n.turbo\n.output\n.vercel\n.parcel-cache\n.tox\n.mypy_cache\n.ruff_cache\n.terraform\n.worktrees\n.idea\n.vscode\n.playwright-mcp\n.devstack\n.tanstack\n.vinxi\n.activate-studio\n" {
+	if err != nil || string(b) != ".git\nnode_modules\n.venv\nvenv\n__pycache__\ndist\nbuild\n.cache\n.pytest_cache\nscreenshots\n.ipynb_checkpoints\n.claude\n.github\n.snapshot\n~snapshot\n.zfs\n.snapshots\n#snapshot\n.activate-studio\n" {
 		t.Fatalf("new file %q %v", b, err)
 	}
 	// The mode os.WriteFile gave the file before.
@@ -119,7 +119,7 @@ func TestEnsureFromAnotherAtOnce(t *testing.T) {
 }
 
 // The list for all libraries starts as Default; one an earlier Studio
-// wrote, unchanged, becomes Default, snapshot and system folders and all;
+// wrote, unchanged, becomes Default, snapshot folders and all;
 // one a person changed stays as they made it.
 func TestDirsUpgradesAnUnchangedEarlierDefault(t *testing.T) {
 	dir := t.TempDir()
@@ -130,7 +130,7 @@ func TestDirsUpgradesAnUnchangedEarlierDefault(t *testing.T) {
 	for i, e := range Earlier {
 		old := filepath.Join(dir, fmt.Sprint("old", i), DirsFile)
 		Write(old, e)
-		if got := Dirs(old); !slices.Equal(got, Default) || !slices.Contains(got, ".Trash") {
+		if got := Dirs(old); !slices.Equal(got, Default) || !slices.Contains(got, ".snapshot") {
 			t.Fatalf("earlier default %d: %q", i, got)
 		}
 		if got, _ := Read(old); !slices.Equal(got, Default) {
