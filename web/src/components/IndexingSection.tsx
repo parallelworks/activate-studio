@@ -6,7 +6,7 @@ import { MoreIcon } from '@parallelworks/ui/icons'
 import { api, type IndexSettings, type IndexSettingsInfo, type InstallItem, type ReadersReport } from '../api'
 import { useIndexStatus } from '../indexActivity'
 import { aiOn, useAppConfig } from '../config'
-import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBuild, useIndexControls } from './IndexActivity'
+import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, IndexScanView, LastBuild, useIndexControls } from './IndexActivity'
 import { FolderBrowser, errText, waitForRestart } from './PrimaryFolder'
 import { IndexDepthControl } from './IndexDepth'
 import { IndexGroup } from './IndexGroup'
@@ -131,6 +131,7 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
           <section className="ix-section" aria-label="Now">
             {status?.job
               ? <IndexJobView job={status.job} onStop={() => void controls.stop()} stopping={controls.busy === 'stop'} />
+              : status?.scan ? <IndexScanView scan={status.scan} />
               : <><LastBuild status={status} /><div className="ix-actions"><IndexLogButton /></div></>}
             <DeleteIndexDialog controls={controls} folder={info.location.folder} />
           </section>

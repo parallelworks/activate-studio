@@ -773,7 +773,13 @@ export interface LibraryStats { id: string; label: string; site: string | null; 
 
 /** The index's status, one answer for every view that shows indexing
  *  (GET /api/index/status; server/src/indexing.ts). */
+/** The sync's walk of the folder while it runs: folders read so far, and
+ *  when it began. The total is not known until it ends. */
+export interface IndexScan { folders: number; since: string }
+
 export interface IndexStatus {
+  /** The sync's walk of the folder, while it runs. */
+  scan?: IndexScan | null
   /** An index job is running or waiting. */
   running: boolean
   lastSweepAt: string | null

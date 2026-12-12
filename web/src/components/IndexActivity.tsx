@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { shownInterval } from '../live'
 import { Button, Callout, ConfirmModal, CopyButton, Modal, ProgressBar, StatusDot, Table, toast, type BadgeVariant } from '@parallelworks/ui'
-import { api, type IndexJob, type IndexPhase, type IndexStatus } from '../api'
+import { api, type IndexJob, type IndexPhase, type IndexScan, type IndexStatus } from '../api'
 import { elapsed, fmtDuration, jobPercent, kickIndexStatus, phaseTimes, useIndexStatus } from '../indexActivity'
 
 /**
@@ -22,8 +22,13 @@ const PHASE_TONE: Record<IndexPhase['state'], BadgeVariant> = {
 function phaseCount(p: IndexPhase): string {
   if (p.state === 'skipped') return p.note ?? 'skipped'
   if (p.state === 'pending') return 'waiting'
-  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : null
-  if (p.state === 'running' && !p.total) return step ? `${step}…` : 'counting…'
+  // Steps the server names in words show as they are; its internal ids
+  // (embed, extract) say nothing a person needs.
+  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : p.step?.includes(' ') ? p.step : null
+  if (p.state === 'running' && !p.total) {
+    if (p.done > 0) return `${n(p.done)} ${p.unit} so far${step ? `, ${step}` : ''}`
+    return step ? `${step}…` : 'counting…'
+  }
   if (p.total) return `${n(p.done)} of ${n(p.total)} ${p.unit}${p.state === 'running' && step ? `, ${step}` : ''}`
   return p.note ?? ''
 }
@@ -55,6 +60,17 @@ export function IndexPhaseList({ job }: { job: IndexJob }) {
         )
       })}
     </ol>
+  )
+}
+
+/** The look for changes a build or sync makes before its job starts: how
+ *  many folders it has checked. Its total is not known until it ends. */
+export function IndexScanView({ scan }: { scan: IndexScan }) {
+  return (
+    <div className="ix-job" aria-live="polite">
+      <ProgressBar label="Looking for changes" value={null} max={1}
+        detail={`${n(scan.folders)} folders checked so far`} />
+    </div>
   )
 }
 

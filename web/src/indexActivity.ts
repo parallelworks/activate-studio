@@ -20,7 +20,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null } = { running: false, searchable: null, changes: null }
+let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean } = { running: false, searchable: null, changes: null, scan: false }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -28,7 +28,7 @@ let SLOW_MS = 15_000
 /** Tests poll faster. */
 export function setIndexPollingForTests(fastMs: number, slowMs: number): void { FAST_MS = fastMs; SLOW_MS = slowMs }
 /** Tests start from nothing read. */
-export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null } }
+export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false } }
 
 function notify(): void { for (const fn of subs) fn() }
 
@@ -39,10 +39,15 @@ function take(s: IndexStatus): void {
   // that restarted counts from 0 again.
   const counted = changes !== null && seen.changes !== null && changes !== seen.changes
   const changed = (seen.running && !s.running) || (!!searchable && searchable !== seen.searchable) || counted
-  seen = { running: s.running, searchable, changes }
+  // A scan begins between two readings of a page that was not told: read once
+  // more now, so its first count shows, and go on at the running job's pace.
+  const scanStarted = !!s.scan && !seen.scan
+  seen = { running: s.running, searchable, changes, scan: !!s.scan }
   state = s
-  watching?.every(s.running ? FAST_MS : SLOW_MS)
+  // A scan runs before the job exists; read it at the pace of a running job.
+  watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
   if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()
 }
 
@@ -62,7 +67,7 @@ export function kickIndexStatus(): void { void refreshIndexStatus() }
 
 function subscribe(fn: () => void): () => void {
   subs.add(fn)
-  watching ??= watch<IndexStatus>(PATH, state?.running ? FAST_MS : SLOW_MS, take, notify)
+  watching ??= watch<IndexStatus>(PATH, state?.running || state?.scan ? FAST_MS : SLOW_MS, take, notify)
   return () => {
     subs.delete(fn)
     if (!subs.size) { watching?.stop(); watching = null }
@@ -91,21 +96,67 @@ export interface IndexSummary {
 
 const SHORT: Record<IndexPhase['id'], string> = { names: 'names', documents: 'documents', text: 'text', meaning: 'meaning' }
 
+/** What each phase is doing, in the words a person reads in the footer. */
+const STAGE: Record<IndexPhase['id'], string> = { names: 'file names', documents: 'finding documents', text: 'reading file contents', meaning: 'search by meaning' }
+
 /** The phase a job is in now, if any. */
 export function currentPhase(job: IndexJob | null | undefined): IndexPhase | null {
   return job?.phases?.find(p => p.state === 'running') ?? null
 }
 
-/** How far a job has come, counting each phase it runs equally. */
+/** About how long one of each phase's units takes, in milliseconds, as
+ *  measured on a build of 5,232 folders, 65,472 files and 1,320 documents:
+ *  a folder named, a document converted, a folder's text read, a passage
+ *  given meaning. Only their ratios matter. */
+const UNIT_MS: Record<IndexPhase['id'], number> = { names: 0.67, documents: 14.8, text: 1.9, meaning: 3 }
+/** For a phase that has not counted its work yet: documents and passages
+ *  a folder gives, as in that build. */
+const DOCUMENTS_PER_FOLDER = 0.25
+const PASSAGES_PER_FOLDER = 10
+
+/** The share of a job each phase is, by its own count of work (folders,
+ *  documents, passages) times how long one takes, so the bar moves as fast
+ *  as the work does whatever the tree holds. A phase that has not counted
+ *  yet is estimated from the folders. */
+function phaseCosts(phases: IndexPhase[]): number[] {
+  const folders = phases.find(p => p.id === 'names')?.total || 0
+  return phases.map(p => {
+    // Running or not, a phase still counting its work is estimated from the
+    // folders: counted as nothing, it would let the bar run to the end of
+    // the phase before it.
+    let units = p.total > 0 ? p.total : 0
+    if (!units && p.state !== 'done') {
+      units = p.id === 'text' ? folders : p.id === 'meaning' ? folders * PASSAGES_PER_FOLDER : p.id === 'documents' ? folders * DOCUMENTS_PER_FOLDER : 0
+    }
+    return Math.max(units * (UNIT_MS[p.id] ?? 1), 1)
+  })
+}
+
+/** The highest each job has shown: a phase that counts its work late can
+ *  make the estimate fall, and a bar going back reads as a fault. */
+const shown = new Map<string, number>()
+
+/** How far a job has come, each phase weighted by the time its work takes. */
 export function jobPercent(job: IndexJob | null | undefined): number | null {
   const phases = (job?.phases ?? []).filter(p => p.state !== 'skipped')
   if (!phases.length) return null
+  const costs = phaseCosts(phases)
   let sum = 0
-  for (const p of phases) {
-    if (p.state === 'done') sum += 1
-    else if (p.state === 'running' && p.total > 0) sum += Math.min(1, p.done / p.total)
+  let all = 0
+  phases.forEach((p, i) => {
+    all += costs[i]
+    if (p.state === 'done') sum += costs[i]
+    else if (p.state === 'running' && p.total > 0) sum += costs[i] * Math.min(1, p.done / p.total)
+  })
+  let pct = Math.min(99, Math.round((sum / all) * 100))
+  if (phases.every(p => p.state === 'done')) pct = 100
+  if (job?.id != null) {
+    const key = `${job.id}:${job.startedAt}`
+    pct = Math.max(pct, shown.get(key) ?? 0)
+    shown.set(key, pct)
+    if (shown.size > 20) shown.delete(shown.keys().next().value as string)
   }
-  return Math.round((sum / phases.length) * 100)
+  return pct
 }
 
 /** The running phase as a short line: "meaning 21%". */
@@ -126,9 +177,15 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const ph = currentPhase(job)
     const pct = jobPercent(job)
     const what = job.kind === 'delete' ? 'Deleting the index' : job.kind === 'move' ? 'Moving the index' : job.kind === 'extdb' ? "Writing GUFI's format" : 'Indexing'
-    const text = ph ? `${what}: ${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ''}` : `${what}…`
+    // The whole job's share, so the number never drops back as a phase ends,
+    // then what it is doing now.
+    // The percent is always shown when there is one, so it matches the bar.
+    const text = ph
+      ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
+      : `${what}${pct != null ? ` ${pct}%` : '…'}`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
+  if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked`, detail: 'Looking for what changed since the last sync.', running: true }
   if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
   if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
   if (s.incomplete) {

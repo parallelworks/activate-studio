@@ -16,7 +16,7 @@ import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
 import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
 import { FolderPicker, errText, json, type SetupStatus } from './PrimaryFolder'
-import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, LastBuild, LibraryLogButton, useIndexControls } from './IndexActivity'
+import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, IndexScanView, LastBuild, LibraryLogButton, useIndexControls } from './IndexActivity'
 import { LibraryLeaveOut } from './LeaveOut'
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
@@ -517,7 +517,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             disabledReason: !indexed ? 'There is no index to delete.' : 'Wait for indexing to finish, or stop it.', onClick: () => mainControls.setConfirming(true) }]
           : [],
         // The build as it runs; how the last one went, with the log, at the foot.
-        detail: job ? <IndexJobView job={job} /> : undefined,
+        detail: job ? <IndexJobView job={job} /> : ix?.scan ? <IndexScanView scan={ix.scan} /> : undefined,
         footer: <><LastBuild status={ix} /><IndexLogButton /></>,
       })
       continue
