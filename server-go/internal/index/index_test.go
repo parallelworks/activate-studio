@@ -215,8 +215,8 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	}
 	before := f.ix.Changes()
 	st := f.ix.Status()["\x00ordered"].(ordered)
-	if fmt.Sprint(st[2][1]) != "[alpha beta beta/inner (removed)]" {
-		t.Fatalf("lastChanges %v", st[2][1])
+	if fmt.Sprint(st[3][1]) != "[alpha beta beta/inner (removed)]" {
+		t.Fatalf("lastChanges %v", st[3][1])
 	}
 	if len(words(t, filepath.Join(root, "alpha", "db.db"))) != 2 {
 		t.Fatal("alpha's new file not indexed")
