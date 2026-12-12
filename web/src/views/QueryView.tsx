@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea,
+  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea, toast,
   type SelectItem, type TabItem,
 } from '@parallelworks/ui'
 import { ChevronDownIcon, CloseIcon } from '@parallelworks/ui/icons'
@@ -14,7 +14,8 @@ import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
-import { exportName, saveText, toCsv, toTsv } from '../tableExport'
+import { exportName, saveText, toTsv } from '../tableExport'
+import { saveFromStudio } from '../libraryDownload'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
 import {
@@ -35,6 +36,26 @@ interface QueryResult {
   omitted?: Omission[]
   /** The GUFI commands that produced the rows. */
   gufi?: GufiCommand[]
+}
+
+/** What POST /api/query/export answered: the file written on the Studio's
+ *  computer, the rows in it, and any warning. */
+interface ExportedResult {
+  library: string
+  format: 'tsv' | 'sqlite'
+  path: string
+  files: string[]
+  table?: string
+  columns?: string[]
+  rows: number
+  bytes: number
+  elapsedMs: number
+  /** gufi_query's own diagnostic line, when it wrote one. */
+  warning?: string
+  /** The export folder, or one above it, is writable by other accounts. */
+  folderWarning?: string
+  omitted?: Omission[]
+  download: string[]
 }
 
 interface SavedQuery { id: string; name: string; payload: any; createdAt: string }
@@ -74,6 +95,9 @@ const ORDERS: SelectItem<'asc' | 'desc'>[] = [
   { value: 'asc', label: 'ascending' },
 ]
 
+/** A file's own name, for a download's label. */
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p
+
 function fmtBytes(v: string): string {
   const n = Number(v)
   if (!Number.isFinite(n)) return v
@@ -105,6 +129,21 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // The commands a failed query ran, with their error output.
   const [failedGufi, setFailedGufi] = useState<GufiCommand[] | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  // The payload and libraries whose rows are on screen, so an export writes
+  // the query the result came from even after the form or the ticks change.
+  const [resultPayload, setResultPayload] = useState<any>(null)
+  const [resultScope, setResultScope] = useState<Scope | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exported, setExported] = useState<ExportedResult | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
+  // The libraries whose rows are on screen: an export writes their result,
+  // not one from ticks changed after it ran.
+  const exportScope = resultScope ?? scope
+  const exportLibrary = exportScope !== 'all' && exportScope.length === 1 ? exportScope[0] : libraries.length === 1 ? libraries[0].id : ''
+  // A full export (every matching row) is kept where the query runs or sent
+  // here; the server allows it to administrators and each library's owner,
+  // or everyone where the Studio's setting says so.
+  const [downloaded, setDownloaded] = useState<{ rows: number; name: string } | null>(null)
   // saved
   const [saved, setSaved] = useState<SavedQuery[]>([])
   const [saveName, setSaveName] = useState('')
@@ -137,15 +176,18 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const currentPayload = () => (mode === 'builder' ? payloadOf(b) : { sql, subtree })
 
   const runQuery = async (payload?: any, over: Scope = scopeRef.current) => {
+    const asked = payload ?? currentPayload()
     setBusy(true)
     setError(null)
     setFailedGufi(undefined)
+    setExported(null)
+    setExportError(null)
     try {
       const res = await fetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // The libraries ticked above: all, one, or several (sent as a list).
-        body: JSON.stringify({ ...(payload ?? currentPayload()), ...scopeBody(over, countRef.current) }),
+        body: JSON.stringify({ ...asked, ...scopeBody(over, countRef.current) }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -153,6 +195,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         throw new Error(data.message ?? data.error ?? `${res.status}`)
       }
       setResult(data)
+      setResultPayload(asked)
+      setResultScope(over)
       setSel(new Set())
       setTagMenuOpen(false)
       setTransferOpen(false)
@@ -162,6 +206,59 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  // Every row the query matches, past the 2,000-row cap the rows on screen
+  // stop at: kept where the query runs (the library's own host for one
+  // there), or sent here. One library, since an export reads one.
+  const exportAll = async (destination: 'server' | 'download') => {
+    if (!exportLibrary) {
+      setExportError('Choose one library to export every row: the menu’s full exports read one library.')
+      return
+    }
+    setExporting(true)
+    setExportError(null)
+    setExported(null)
+    setDownloaded(null)
+    try {
+      const res = await fetch('/api/query/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(resultPayload ?? currentPayload()),
+          ...scopeBody(exportScope, countRef.current),
+          format: 'tsv',
+          destination,
+        }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.message ?? data.error ?? `${res.status}`)
+      }
+      if (destination === 'download') {
+        // The Studio made the file and answers a link to it: the browser or
+        // the app window saves it as it arrives, so the page never holds the
+        // rows, however many there are.
+        const made = await res.json() as { rows: number; name: string; url: string }
+        saveFromStudio(made.url, made.name)
+        setDownloaded({ rows: made.rows, name: made.name })
+      } else {
+        const kept = await res.json()
+        setExported(kept)
+        toast.success(`Wrote ${Number(kept.rows).toLocaleString()} ${kept.rows === 1 ? 'row' : 'rows'} to ${kept.path}.`)
+      }
+    } catch (e) {
+      setExportError(String((e as Error).message ?? e))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  // Export itself: the rows on screen, at most 2,000, to this computer, as
+  // tab-separated text like the full exports. The arrow beside it has the
+  // full-query choices.
+  const exportRows = (r: QueryResult) => {
+    saveText(exportName('query', '', new Date(), 'tsv'), toTsv(r.columns, r.rows), 'text/tab-separated-values;charset=utf-8')
   }
 
   const saveQuery = async () => {
@@ -226,6 +323,17 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // A row's library: its own across several, else the one queried. "all"
   // is a row totalled over libraries, which is no single file or folder.
   const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
+  // A full export is offered for the one library chosen, to a person who may
+  // run one there; everyone else has only the export of the rows shown.
+  const exportLib = exportLibrary ? libraries.find(x => x.id === exportLibrary) : undefined
+  const exportFullOffered = !!exportLib?.fullExport
+  const exportDownloadOffered = !!exportLib?.fullDownload
+  // Where a kept full export lands: this computer, or the library's host.
+  const exportRemoteHost = (() => {
+    const l = libraries.find(x => x.id === exportLibrary)
+    const m = l ? /\(on ([^)]+)\)/.exec(libraryLabel(l, cfg.signIn)) : null
+    return m ? m[1] : ''
+  })()
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
@@ -351,7 +459,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           <Button variant="primary" loading={busy} onClick={() => runQuery()}>{busy ? 'Running…' : 'Run query'}</Button>
           <Button
             onClick={() => {
-              setResult(null); setError(null); setFailedGufi(undefined); setSel(new Set()); setTagMenuOpen(false); setTransferOpen(false)
+              setResult(null); setResultPayload(null); setResultScope(null); setError(null); setFailedGufi(undefined); setSel(new Set()); setTagMenuOpen(false); setTransferOpen(false)
+              setExported(null); setExportError(null)
               setB(BLANK); setSubtree('')
             }}
           >Reset</Button>
@@ -410,13 +519,64 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 {/* The rows as returned, sizes in bytes, for a spreadsheet or a script. */}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => toTsv(result.columns, result.rows)}
                   title="Copy the rows as tab-separated text, which a spreadsheet pastes into columns" />
-                <Button size="sm" variant="outline" onClick={() => saveText(exportName('query'), toCsv(result.columns, result.rows))}
-                  title={result.truncated ? `The first ${result.rows.length.toLocaleString()} rows, as shown; the query had more` : 'Save the rows as a CSV file'}>
-                  Export CSV
-                </Button>
+                {/* Export: the rows shown, as TSV to this computer; the arrow
+                    beside it has the full-query choices, kept where the query
+                    runs or sent here. */}
+                <span className="export-split">
+                  <Button size="sm" variant="outline" loading={exporting} onClick={() => exportRows(result)}
+                    title="The rows shown, at most 2,000, as tab-separated text, saved to your computer">
+                    Export
+                  </Button>
+                  {exportFullOffered && (
+                    <ActionMenu
+                      label="More export choices"
+                      align="end"
+                      triggerClassName={buttonClasses({ variant: 'outline', size: 'sm' })}
+                      items={[
+                        {
+                          label: 'Full query, kept on the server',
+                          description: `Every matching row, written where the query runs${exportRemoteHost ? ` (on ${exportRemoteHost})` : ''}. Can be large.`,
+                          disabled: exporting,
+                          onClick: () => void exportAll('server'),
+                        },
+                        ...(exportDownloadOffered ? [{
+                          label: 'Full query, downloaded',
+                          description: 'Every matching row, sent to this computer. Can be large or slow.',
+                          disabled: exporting,
+                          onClick: () => void exportAll('download'),
+                        }] : []),
+                      ]}
+                    >
+                      <ChevronDownIcon aria-hidden="true" />
+                    </ActionMenu>
+                  )}
+                </span>
               </span>
             </div>
           )}
+          {exported && (
+            <Callout tone={exported.folderWarning || exported.warning ? 'warning' : 'success'} live className="query-exported">
+              <div>
+                Wrote {exported.rows.toLocaleString()} {exported.rows === 1 ? 'row' : 'rows'} to <code>{exported.path}</code>.
+              </div>
+              {exported.download?.length > 0 && (
+                <div>
+                  Download: {exported.download.map((d, i) => (
+                    <span key={d}>{i > 0 && ', '}<a href={d} download>{baseName(exported.files?.[i] ?? d)}</a></span>
+                  ))}
+                </div>
+              )}
+              {exported.folderWarning && <div className="query-export-warning">{exported.folderWarning}</div>}
+              {exported.warning && <div className="query-export-warning">{exported.warning}</div>}
+              <OmittedLine omitted={exported.omitted} what="query" />
+            </Callout>
+          )}
+          {downloaded && (
+            <Callout tone="success" live className="query-exported">
+              Downloading {downloaded.rows.toLocaleString()} {downloaded.rows === 1 ? 'row' : 'rows'} as <code>{downloaded.name}</code>. It is saved as it arrives, in your Downloads folder.
+            </Callout>
+          )}
+          {exportError && <Callout tone="error" live className="query-export-error">{exportError}</Callout>}
           <Table stickyHeader density="compact" borderless wrapperClassName="table-scroll">
             {pathCol >= 0 && <Table.Header className="sel-col" />}
             {/* Named as the server names them (a raw SELECT's AS aliases); two may share a name. */}

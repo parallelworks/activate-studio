@@ -65,6 +65,12 @@ export interface PublicLibrary {
   mine?: boolean
   /** One whose folder the viewer owns, so they can share it. */
   own?: boolean
+  /** The viewer may run a full query export of it (every matching row, kept
+   *  where the query runs or downloaded): a Studio's administrators, the
+   *  library's owner, or everyone where the Studio's setting says so. */
+  fullExport?: boolean
+  /** A full export may also be downloaded: only on a Studio nobody signs in to. */
+  fullDownload?: boolean
   /** Where it is, whose account reads it, whether the viewer may write in
    *  it, and whether its index was built or connected. */
   access?: LibraryAccess

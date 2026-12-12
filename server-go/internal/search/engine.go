@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path"
@@ -152,6 +153,9 @@ type GufiOpts struct {
 	Timeout time.Duration
 	Hide    bool
 	Source  string
+	// To, when set, takes the command's output as it arrives instead of
+	// keeping it: for a file too large to hold whole here.
+	To io.Writer
 }
 
 // RemoteGufi is remoteGufi: a GUFI command on another system, through that
@@ -177,7 +181,11 @@ func (e *Engine) RemoteGufi(ctx context.Context, site, key string, argv []string
 		res, err = e.Remote.For(site, key, bin).Run(ctx, gufi.Command{Tool: tool, Args: argv[1:], Timeout: timeout})
 	} else {
 		var r remote.Result
-		r, err = e.Pool.Run(ctx, site, key, argv, timeout)
+		if o.To != nil {
+			r, err = e.Pool.RunTo(ctx, site, key, argv, timeout, o.To)
+		} else {
+			r, err = e.Pool.Run(ctx, site, key, argv, timeout)
+		}
 		res = gufi.Result{Stdout: r.Raw, Stderr: r.Stderr, StderrCut: r.StderrCut, ExitCode: r.Code}
 	}
 	if err != nil {

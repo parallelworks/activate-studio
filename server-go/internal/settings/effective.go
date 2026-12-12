@@ -127,6 +127,12 @@ type Effective struct {
 	// "everyone" (the default) or "admins", which leaves the rest adding
 	// only (mainlib).
 	MainLibraryEditors string `json:"mainLibraryEditors"`
+	// QueryExporters is who may run a full query export (every matching
+	// row, kept on the server or downloaded) where people sign in:
+	// "admins", the default there, for the Studio's administrators and a
+	// library's own owner, or "everyone" who signs in. A Studio of one
+	// allows it to its one person either way.
+	QueryExporters string `json:"queryExporters"`
 	// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0 (Store.CustomToolsOff); not
 	// a setting, so not in the JSON.
 	CustomToolsOff bool `json:"-"`
@@ -140,7 +146,9 @@ var (
 	MainLibraryAdderModes = []string{"everyone", "admins"}
 	// MainLibraryEditorModes are mainLibraryEditors' values.
 	MainLibraryEditorModes = []string{"everyone", "admins"}
-	PWCodeModes            = []string{"", "read-only", "accept-edits", "auto", "plan"}
+	// QueryExporterModes are queryExporters' values.
+	QueryExporterModes = []string{"admins", "everyone"}
+	PWCodeModes        = []string{"", "read-only", "accept-edits", "auto", "plan"}
 	// ClaudeCodeModes are claudeCodeAccounts's values.
 	ClaudeCodeModes = []string{"auto", "on", "off"}
 )
@@ -448,6 +456,16 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.MainLibraryEditors = or(str("mainLibraryEditors"), env("MAIN_LIBRARY_EDITORS"))
 	if !slices.Contains(MainLibraryEditorModes, e.MainLibraryEditors) {
 		e.MainLibraryEditors = "everyone"
+	}
+	// A Studio of one allows full exports to its one person; where people
+	// sign in they are the administrators' and each library owner's until
+	// this setting says everyone.
+	e.QueryExporters = or(str("queryExporters"), env("QUERY_EXPORTERS"))
+	if !slices.Contains(QueryExporterModes, e.QueryExporters) {
+		e.QueryExporters = "admins"
+		if !s.authEnabled {
+			e.QueryExporters = "everyone"
+		}
 	}
 	e.PWCodeModel = or(str("pwcodeModel"), env("PWCODE_MODEL"))
 	e.PWCodePermissionMode = or(str("pwcodePermissionMode"), env("PWCODE_PERMISSION_MODE"))

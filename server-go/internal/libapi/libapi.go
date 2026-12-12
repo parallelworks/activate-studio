@@ -97,7 +97,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		var out []json.RawMessage
 		for _, l := range s.Reg.List(kbLabel, v) {
-			b, err := json.Marshal(libraries.Public(s.forRequest(r, l)))
+			p := libraries.Public(s.forRequest(r, l))
+			p.FullExport = s.mayFullExport(r, l, v)
+			p.FullDownload = p.FullExport && !s.authEnabled(r)
+			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err
 			}
@@ -120,6 +123,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("POST /internal/gufi-vt", s.Engine.ServeGufiVt)
 	mux.HandleFunc("POST /api/query", h(s.query))
 	mux.HandleFunc("POST /api/query/sql", h(s.querySQL))
+	mux.HandleFunc("POST /api/query/export", h(s.queryExport))
+	mux.HandleFunc("GET /api/query/exports/{name}", h(s.exportFile))
+	mux.HandleFunc("GET /api/query/export-downloads/{token}", h(s.exportDownload))
 	mux.HandleFunc("GET /api/query/saved", h(s.savedList))
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))
@@ -393,6 +399,23 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 // forRequest is l as the person in r may use it: the main library is
 // written by everyone signed in unless Settings narrows that, to adding
 // new files and folders (AddOnly) or to its administrators (mainlib).
+// mayFullExport is whether the person in r may run a full query export of l:
+// the Studio's administrators, l's owner, or everyone where the Studio's
+// setting says so. A person who may not is offered only the export of the
+// rows shown.
+func (s *Service) mayFullExport(r *http.Request, l libraries.Library, v libraries.Viewer) bool {
+	if !s.Engine.FullExportThere(l) {
+		return false
+	}
+	if ok, _ := mainlib.AdminRequest(s.a, r); ok {
+		return true
+	}
+	if s.a.Settings.Effective().QueryExporters == "everyone" {
+		return true
+	}
+	return s.Engine.MayExportFull(l, v)
+}
+
 func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Library {
 	if r == nil {
 		return l

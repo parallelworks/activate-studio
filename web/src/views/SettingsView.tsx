@@ -74,6 +74,10 @@ interface Effective {
   /** Who changes what is already there, among those who add: everyone
    *  (the default) or its administrators, which leaves the rest adding. */
   mainLibraryEditors?: 'everyone' | 'admins'
+  /** Who may run a full query export (every matching row, kept on the
+   *  server or downloaded) where people sign in: its administrators and each
+   *  library's owner (the default), or everyone. */
+  queryExporters?: 'admins' | 'everyone'
   /** Feature previews: the GUFI common external database schema. */
   extdbPreview?: boolean
   /** Feature previews: voice conversations, through the voice service at
@@ -885,6 +889,25 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                         </IndexGroup>
                       </div>
                       {saveRow('main-adders', false)}
+                    </Locked>
+                  )}
+                  {me?.authEnabled && (
+                    <Locked why={locked}>
+                      <div className="ix-cards" data-testid="query-exporters">
+                        <IndexGroup title="Full query exports" help="Who may export every row a query matches, not only the rows on screen.">
+                          <Field label="Let everyone export full query results"
+                            description={<>
+                              A full export writes every matching row where the query runs, or sends it to the person,
+                              and can be large. On a Studio with sign-in its administrators and each library's owner
+                              may always; turn this on to let everyone who signs in.
+                            </>}>
+                            <Switch disabled={!!locked} checked={form.queryExporters === 'everyone'}
+                              onCheckedChange={v => setForm({ ...form, queryExporters: v ? 'everyone' : 'admins' })}
+                              onLabel="On" offLabel="Off" aria-label="Let everyone export full query results" />
+                          </Field>
+                        </IndexGroup>
+                      </div>
+                      {saveRow('query-exporters', false)}
                     </Locked>
                   )}
                 </TabPanel>

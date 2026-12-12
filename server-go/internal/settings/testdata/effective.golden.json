@@ -83,6 +83,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -154,6 +155,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -225,6 +227,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "admins",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -302,6 +305,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -391,6 +395,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -473,6 +478,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -551,6 +557,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -640,6 +647,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -729,6 +737,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -818,6 +827,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -907,6 +917,7 @@
    "chatEngine": "auto",
    "mainLibraryAdders": "everyone",
    "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone",
    "pwcodeModel": "",
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto"
@@ -997,7 +1008,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   },
   "name": "Unmute voice saved is not read"
  },
@@ -1086,7 +1098,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   },
   "name": "voice from the environment"
  },
@@ -1176,7 +1189,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   }
  },
  {
@@ -1264,7 +1278,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   },
   "name": "GUFI preview saved"
  },
@@ -1353,7 +1368,8 @@
    "pwcodePermissionMode": "",
    "claudeCodeAccounts": "auto",
    "mainLibraryAdders": "everyone",
-   "mainLibraryEditors": "everyone"
+   "mainLibraryEditors": "everyone",
+   "queryExporters": "everyone"
   },
   "name": "GUFI preview from the environment"
  }

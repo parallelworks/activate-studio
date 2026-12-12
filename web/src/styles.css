@@ -812,6 +812,15 @@ textarea.field { line-height: 1.5; }
 .saved-sql pre { margin: 0; padding: 8px 2.75rem 8px 10px; font-size: 0.76rem; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }
 .query-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .query-error { margin-top: 12px; }
+/* The file an export of every row wrote, above the rows it came from. */
+.query-exported { margin: 8px 12px; }
+.query-exported .query-export-warning { margin-top: 4px; }
+/* Export and the arrow to its full-query choices read as one control. */
+.export-split { display: inline-flex; align-items: center; }
+/* Only where the arrow is there: Export alone keeps its own corners. */
+.export-split > :first-child:not(:only-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.export-split > :last-child:not(:only-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.query-export-error { margin: 8px 12px; }
 /* The results never shrink: where the controls fill the pane, the results
    keep their height and the pane scrolls to them. They used to shrink to
    the toolbar and column heads, with no rows and nothing to scroll, on a
