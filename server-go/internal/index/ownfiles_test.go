@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
@@ -133,5 +135,106 @@ func TestABuildLeavesOutTheStudiosOwnAgentsFile(t *testing.T) {
 	}
 	if got := names(""); got != "AGENTS.md,README.md" {
 		t.Errorf("the top, written in: %s", got)
+	}
+}
+
+// The walk that leaves the Studio's own files out says how far it has got
+// over the folders of the tree, which on a slow file system is slow.
+func TestLeaveOutOwnProgressCountsFolders(t *testing.T) {
+	src, built := t.TempDir(), filepath.Join(t.TempDir(), "kb")
+	write(t, filepath.Join(src, "a.md"), "a wombatfish\n")
+	for _, d := range []string{"", "one", "two"} {
+		gufiDir(t, filepath.Join(built, d), map[string][2]int64{"a.md": {1, 1}})
+	}
+	var done, total int
+	LeaveOutOwnProgress(built, src, func(s string) { t.Error(s) }, func(d, all int) { done, total = d, all })
+	if total != 3 || done != 3 {
+		t.Fatalf("progress %d of %d, want 3 of 3", done, total)
+	}
+}
+
+// Over many folders checked side by side, each Studio file goes and each
+// person's stays, a folder without a database is passed over, one whose
+// database cannot be written warns, the count ends at the folders, and
+// warn and progress are never called at once.
+func TestLeaveOutOwnChecksManyFoldersAtOnce(t *testing.T) {
+	src, built := t.TempDir(), filepath.Join(t.TempDir(), "kb")
+	gufiDir(t, built, map[string][2]int64{})
+	const n = 300
+	var want []string
+	for i := range n {
+		d := fmt.Sprintf("d%03d", i)
+		switch i % 5 {
+		case 0, 1:
+			write(t, filepath.Join(src, d, "AGENTS.md"), ownAgents(""))
+			gufiDir(t, filepath.Join(built, d), map[string][2]int64{"AGENTS.md": {500, 300}, "a.md": {10, 100}})
+		case 2:
+			write(t, filepath.Join(src, d, "AGENTS.md"), "# My rules\n")
+			gufiDir(t, filepath.Join(built, d), map[string][2]int64{"AGENTS.md": {11, 300}, "a.md": {10, 100}})
+		case 3:
+			write(t, filepath.Join(src, d, "AGENTS.md"), ownAgents(""))
+			if err := os.MkdirAll(filepath.Join(built, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		case 4:
+			write(t, filepath.Join(src, d, "AGENTS.md"), ownAgents(""))
+			write(t, filepath.Join(built, d, "db.db"), "not a database")
+			want = append(want, filepath.Join(src, d, "AGENTS.md")+" could not be left out of the index")
+		}
+	}
+	var inside atomic.Bool
+	alone := func() func() {
+		if inside.Swap(true) {
+			t.Error("warn or progress called while another call runs")
+		}
+		time.Sleep(time.Millisecond)
+		return func() { inside.Store(false) }
+	}
+	var warned []string
+	done, total := -1, -1
+	LeaveOutOwnProgress(built, src, func(s string) {
+		defer alone()()
+		warned = append(warned, s)
+	}, func(d, all int) {
+		defer alone()()
+		if d < done {
+			t.Errorf("progress went back from %d to %d", done, d)
+		}
+		done, total = d, all
+	})
+	if done != n+1 || total != n+1 {
+		t.Errorf("progress %d of %d, want %d of %d", done, total, n+1, n+1)
+	}
+	if len(warned) != len(want) {
+		t.Errorf("%d warnings, want %d", len(warned), len(want))
+	}
+	for _, w := range want {
+		found := false
+		for _, s := range warned {
+			found = found || strings.HasPrefix(s, w+": ")
+		}
+		if !found {
+			t.Errorf("no warning %q", w)
+		}
+	}
+	for i := range n {
+		d := fmt.Sprintf("d%03d", i)
+		var wantTotals string
+		switch i % 5 {
+		case 0, 1:
+			wantTotals = "a.md 1 10 10 10 100 100"
+		case 2:
+			wantTotals = "AGENTS.md,a.md 2 21 10 11 100 300"
+		default:
+			continue
+		}
+		if got := totalsOf(t, filepath.Join(built, d)); got != wantTotals {
+			t.Errorf("%s: %s, want %s", d, got, wantTotals)
+		}
+	}
+	for i := 3; i < n; i += 5 {
+		if _, err := os.Stat(filepath.Join(built, fmt.Sprintf("d%03d", i), "db.db")); err == nil {
+			t.Errorf("d%03d: a database was made", i)
+		}
 	}
 }

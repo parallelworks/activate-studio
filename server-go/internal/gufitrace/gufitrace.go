@@ -115,8 +115,11 @@ var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_/.,:=@+%-]+$`)
 
 // ShellQuote is gufiTrace.ts's shellQuote.
 func ShellQuote(a string) string {
-	if a == "\x1e" {
+	switch a {
+	case "\x1e":
 		return `$'\x1e'`
+	case "\t":
+		return `$'\t'`
 	}
 	if shellSafe.MatchString(a) {
 		return a

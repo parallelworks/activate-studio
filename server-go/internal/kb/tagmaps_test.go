@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -223,6 +224,36 @@ func TestHitLabelsOnARolledUpIndexAreTheMaps(t *testing.T) {
 	}
 	if want := mapLabels(t, tags); !reflect.DeepEqual(got, want) {
 		t.Errorf("labels %q, the maps give %q", got, want)
+	}
+}
+
+// A folder whose one summary row is not its root has entries the walk
+// leaves out, so its labels are the walk's, as a rolled-up folder's are.
+func TestHitLabelsOfAFolderWhoseRowIsNotItsRootAreTheWalks(t *testing.T) {
+	bin, root := labeledIndex(t)
+	labelIn(t, root, "a", "f1.txt", false, "delta")
+	db, err := sql.Open("sqlite", filepath.Join(root, "a", "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("UPDATE summary SET isroot = 0")
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
+	walked := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
+	tags.walkMaps(t.Context(), walked)
+	if v, _ := walked.file("a/f1.txt"); slices.Contains(v, "delta") {
+		t.Fatalf("the walk returns a/f1.txt's labels %q from a folder whose row is not its root", v)
+	}
+	walks := runner.Stats().Runs
+	got := tags.LabelsFor(t.Context(), hitPaths)
+	if want := labelsOf(hitPaths, walked.file, walked.dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("labels %q, the walk gives %q", got, want)
+	}
+	if n := runner.Stats().Runs - walks; n != 1 {
+		t.Errorf("%d index walks, want 1 (the maps answer when a folder's row is not its root)", n)
 	}
 }
 

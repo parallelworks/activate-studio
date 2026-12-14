@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +18,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -45,15 +49,7 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 		cmds = []gufitrace.Command{}
 	}
 	if err != nil {
-		var kb *apierr.Error
-		if errors.As(err, &kb) {
-			apierr.JSON(w, kb.Status, struct {
-				Error string              `json:"error"`
-				Gufi  []gufitrace.Command `json:"gufi"`
-			}{kb.Message, cmds})
-			return nil
-		}
-		return err
+		return gufiError(w, err, cmds)
 	}
 	b, err := jsonobj.Marshal(res)
 	if err != nil {
@@ -62,6 +58,224 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	g, _ := jsonobj.Marshal(cmds)
 	out := append(append(append(b[:len(b)-1:len(b)-1], []byte(`,"gufi":`)...), g...), '}')
 	writeRaw(w, 200, out)
+	return nil
+}
+
+// gufiError answers an error the client may see with the GUFI commands that
+// ran before it; any other error is the handler's.
+func gufiError(w http.ResponseWriter, err error, cmds []gufitrace.Command) error {
+	var kb *apierr.Error
+	if errors.As(err, &kb) {
+		apierr.JSON(w, kb.Status, struct {
+			Error string              `json:"error"`
+			Gufi  []gufitrace.Command `json:"gufi"`
+		}{kb.Message, cmds})
+		return nil
+	}
+	return err
+}
+
+// exportRefused: a full export writes every row where the query runs, or
+// sends them, so where people sign in its administrators and each library's
+// owner run one, or everyone where the Studio's setting says so.
+const exportRefused = search.ExportRefused
+
+// queryExport is POST /api/query/export: the body POST /api/query takes,
+// or saved naming a saved query (the body's other fields over its payload),
+// with name, format, overwrite and destination. destination "server" (the
+// default) writes every row the query matches where the query runs, on the
+// library's own host for one there (search.Engine.Export); "download" sends
+// the file to the person: it answers a one-time link the page saves from, so
+
+// FullDownloadOff is why a full export is not sent to the person's computer
+// on a Studio people sign in to: it is kept on the server instead, where
+// its size is the host's to bear, not every visitor's.
+const FullDownloadOff = "On a Studio people sign in to, a full export is kept on the server, not downloaded."
+
+// the download streams to disk (search.Engine.ExportDownload).
+func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
+	body, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	viewer, err := s.viewer(r)
+	if err != nil {
+		return err
+	}
+	admin, _ := mainlib.AdminRequest(s.a, r)
+	// A person, never the deployment's own listing: where people sign in the
+	// front refuses a request without one, and the setting is people's.
+	everyone := viewer != nil && s.a.Settings.Effective().QueryExporters == "everyone"
+	access := search.ExportAccess{Admin: admin, Everyone: everyone}
+	// Refused before the name or a saved query it names is read, so a person
+	// who may not export learns nothing of either. A saved query's payload
+	// can name the library of whoever saved it, so a refusal is asked again
+	// over the payload, and answered with the first one.
+	refusal := s.Engine.ExportPermit(body, viewer, s.kbLabel(), access)
+	merged, mergeErr := s.withSaved(body)
+	if refusal != nil {
+		if mergeErr != nil || s.Engine.ExportPermit(merged, viewer, s.kbLabel(), access) != nil {
+			return refusal
+		}
+	} else if mergeErr != nil {
+		return mergeErr
+	}
+	body = merged
+	var b struct {
+		Destination string `json:"destination"`
+		Name        string `json:"name"`
+		Overwrite   bool   `json:"overwrite"`
+	}
+	_ = json.Unmarshal(body, &b)
+	// A person who is not an administrator overwrites only their own export:
+	// the folder is shared, and the file would be theirs to fetch before its
+	// record said so.
+	if !admin && b.Overwrite && b.Name != "" && b.Destination != search.ExportDownload {
+		dir := s.Engine.ExportDir()
+		if p, err := search.ExportPath(dir, b.Name); err == nil {
+			if _, err := os.Lstat(p); err == nil && !madeBy(dir, filepath.Base(p), viewerKey(viewer)) {
+				return apierr.New(403, "%s is another person's export; choose another name.", b.Name)
+			}
+		}
+	}
+	ctx, commands := gufitrace.Start(r.Context(), "query")
+	cmds := func() []gufitrace.Command {
+		c := commands()
+		if c == nil {
+			return []gufitrace.Command{}
+		}
+		return c
+	}
+	if b.Destination == search.ExportDownload {
+		if s.authEnabled(r) {
+			return apierr.New(403, "%s", FullDownloadOff)
+		}
+		res, err := s.Engine.ExportDownload(ctx, body, viewer, s.kbLabel(), access)
+		if err != nil {
+			return gufiError(w, err, cmds())
+		}
+		// The file waits for the page's download link, which the browser or
+		// the app window streams to disk; the page never holds the rows.
+		tok, err := keepForFetch(res, viewer)
+		if err != nil {
+			return err
+		}
+		apierr.JSON(w, 200, struct {
+			*search.ExportResult
+			Name string              `json:"name"`
+			URL  string              `json:"url"`
+			Gufi []gufitrace.Command `json:"gufi"`
+		}{res.ExportResult, filepath.Base(res.File), "/api/query/export-downloads/" + tok, cmds()})
+		return nil
+	}
+	res, err := s.Engine.Export(ctx, body, viewer, s.kbLabel(), access)
+	if err != nil {
+		return gufiError(w, err, cmds())
+	}
+	// Only a file on this computer has a link here, and only for a person who
+	// may fetch it (an export's file is the administrators' where people sign
+	// in, unless the setting opens full exports to everyone): a library's
+	// owner exports their own library, and reads the path it names.
+	var download []string
+	if !res.Remote {
+		if err := recordMakers(s.Engine.ExportDir(), res.Files, viewerKey(viewer)); err != nil {
+			s.a.Log.Warn("query export: who made it was not recorded: " + err.Error())
+		}
+	}
+	if !res.Remote && (admin || access.Everyone) {
+		download = make([]string, len(res.Files))
+		for i, f := range res.Files {
+			download[i] = "/api/query/exports/" + url.PathEscape(filepath.Base(f))
+		}
+	}
+	apierr.JSON(w, 200, struct {
+		*search.ExportResult
+		Download []string            `json:"download"`
+		Gufi     []gufitrace.Command `json:"gufi"`
+	}{res, download, cmds()})
+	return nil
+}
+
+// withSaved is body with the payload of the saved query its saved names
+// under its own fields; a body without saved is as it is.
+func (s *Service) withSaved(body []byte) ([]byte, error) {
+	var b map[string]json.RawMessage
+	if json.Unmarshal(body, &b) != nil || b == nil {
+		return nil, &apierr.Validation{Message: "body must be an object"}
+	}
+	raw, ok := b["saved"]
+	if !ok {
+		return body, nil
+	}
+	var id string
+	if json.Unmarshal(raw, &id) != nil || id == "" {
+		return nil, apierr.New(400, "saved is the id of a saved query")
+	}
+	for _, e := range s.loadSaved() {
+		var q struct {
+			ID      any                        `json:"id"`
+			Payload map[string]json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(e, &q) != nil || q.ID != id {
+			continue
+		}
+		if q.Payload == nil {
+			q.Payload = map[string]json.RawMessage{}
+		}
+		for k, v := range b {
+			if k != "saved" {
+				q.Payload[k] = v
+			}
+		}
+		return json.Marshal(q.Payload)
+	}
+	return nil, apierr.New(404, "no saved query %s", id)
+}
+
+// exportFile is GET /api/query/exports/{name}: an export's file, for whoever
+// may run a full export.
+func (s *Service) exportFile(w http.ResponseWriter, r *http.Request) error {
+	admin, _ := mainlib.AdminRequest(s.a, r)
+	viewer, err := s.viewer(r)
+	if err != nil {
+		return err
+	}
+	// A person, never the deployment's own listing, as the export itself asks.
+	everyone := viewer != nil && s.a.Settings.Effective().QueryExporters == "everyone"
+	if !admin && !everyone {
+		return apierr.New(403, exportRefused)
+	}
+	name := r.PathValue("name")
+	p, err := search.ExportPath(s.Engine.ExportDir(), name)
+	if err != nil {
+		return err
+	}
+	// Opened to everyone, a person fetches only an export they made: the
+	// folder is shared, and its names are the maker's or the time.
+	if !admin && !madeBy(s.Engine.ExportDir(), name, viewerKey(viewer)) {
+		return apierr.New(404, "no export named %s", name)
+	}
+	// A link put in the folder is not followed: only what an export wrote.
+	// The file opened must be the one Lstat saw, in case a link took its
+	// name in between.
+	seen, err := os.Lstat(p)
+	if err != nil || !seen.Mode().IsRegular() {
+		return apierr.New(404, "no export named %s", name)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return apierr.New(404, "no export named %s", name)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(seen, st) {
+		return apierr.New(404, "no export named %s", name)
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, st.ModTime(), f)
 	return nil
 }
 

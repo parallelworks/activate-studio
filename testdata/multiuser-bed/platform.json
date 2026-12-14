@@ -10,6 +10,7 @@
   "clusters": [
     {"owner": "olivia", "name": "teamcluster", "shared": ["ada", "bob", "cy", "dan", "eve"], "broker": "/run/bed/teamcluster.sock"},
     {"owner": "ada", "name": "ada-box", "broker": "/run/bed/ada-box.sock"},
+    {"owner": "bob", "name": "bob-box", "broker": "/run/bed/ada-box.sock"},
     {"owner": "cy", "name": "oldbox", "broker": "/run/bed/oldbox.sock"}
   ],
   "log": "/run/bed/pw.log"

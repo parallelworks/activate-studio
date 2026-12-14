@@ -825,11 +825,15 @@ func (m *Module) logModeChange(r *http.Request, c *conversations.Conversation, t
 // drives directly has the Studio's tools: a session the daemon let go is
 // taken up again (the daemon restarted, or evicted it while idle), and a
 // studio server that is down is reconnected, once more after a wait. What
-// failed is kept on the chat, where its note says so; a relayed session
-// cannot be given them yet (relayToolsNote).
+// failed is kept on the chat, where its note says so. A relayed session has
+// them from pw code on its machine; where they come over a tools relay,
+// that is up first (relayedToolsReady).
 func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *conversations.Conversation, t *pwTarget) {
 	l := c.PWCode
 	if t.relay {
+		if why := m.relayedToolsReady(ctx, r, l); l.HasTools {
+			m.setToolsNote(c, why)
+		}
 		return
 	}
 	if _, err := pwcode.SessionMCP(ctx, t.client, l.Session); err != nil {

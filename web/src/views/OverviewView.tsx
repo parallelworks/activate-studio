@@ -5,7 +5,7 @@ import { api, type FormatReadiness } from '../api'
 import { useLabelVocabulary } from '../labelVocabulary'
 import { indexSummary, phaseLine, useIndexStatus } from '../indexActivity'
 import { useShared } from '../statusShare'
-import { IndexControls, IndexJobView, IndexRuns, LastBuild, useIndexControls } from '../components/IndexActivity'
+import { IndexControls, IndexJobView, IndexRuns, IndexScanView, LastBuild, useIndexControls } from '../components/IndexActivity'
 import { SemanticMap, TopologyMap } from '../components/CorpusMaps'
 import { currentLibrary, onLibraryChange } from '../api'
 import type { LibraryStats } from '../api'
@@ -173,9 +173,11 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         {loading && <Loader inline size={14} label="Counting…" />}
         <span className="ov-refresh"><RefreshButton onRefresh={refresh} updatedAt={updatedAt ?? undefined} size="sm" /></span>
       </div>
-      {idx?.job && (
+      {(idx?.job || idx?.scan) && (
         <section className="card ov-index-job" aria-label="Indexing">
-          <IndexJobView job={idx.job} onStop={() => void controls.stop()} stopping={controls.busy === 'stop'} />
+          {idx.job
+            ? <IndexJobView job={idx.job} onStop={() => void controls.stop()} stopping={controls.busy === 'stop'} />
+            : idx.scan && <IndexScanView scan={idx.scan} />}
         </section>
       )}
       <StatTileGroup>
