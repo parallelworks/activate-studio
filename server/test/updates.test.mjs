@@ -73,7 +73,7 @@ function archiveOf(version, opts) {
   const dir = fs.mkdtempSync(path.join(tmp, 'build-'))
   appTree(path.join(dir, 'ACTIVATE Studio.app'), version, opts)
   const file = path.join(dir, ASSET)
-  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'])
+  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'], { timeout: 120_000 })
   assert.equal(r.status, 0, String(r.stderr))
   return file
 }
@@ -674,17 +674,17 @@ test('the change log: the bundled file, with the notes of releases up to the run
   }
 })
 
-const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8' }).stdout ?? ''
+const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8', timeout: 30_000 }).stdout ?? ''
 test('sign_release.sh signs a manifest the server accepts, from a key file or the key in a variable', { skip: /^OpenSSL [3-9]/.test(opensslVersion) ? false : 'needs OpenSSL 3' }, async () => {
   const dir = fs.mkdtempSync(path.join(tmp, 'sign-'))
   const key = path.join(dir, 'key.pem')
   const pub = path.join(dir, 'pub.pem')
-  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key]).status, 0)
-  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub]).status, 0)
+  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key], { timeout: 30_000 }).status, 0)
+  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub], { timeout: 30_000 }).status, 0)
   // Built one commit past the tag; the manifest names the release.
   const archive = archiveOf('v1.140-1-gabc1234', { key: fs.readFileSync(pub, 'utf8') })
   const sign = (env, ...args) => spawnSync('bash', [path.join(MAC, 'sign_release.sh'), archive, ...args], {
-    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8', timeout: 120_000,
   })
   let r = sign({ STUDIO_UPDATE_SIGNING_KEY_FILE: key })
   assert.notEqual(r.status, 0, 'a key that does not match the committed public key is refused')
@@ -712,7 +712,7 @@ test('sign_release.sh signs a manifest the server accepts, from a key file or th
   const nodePub = path.join(dir, 'node.pub')
   fs.writeFileSync(nodePub, PUB)
   r = spawnSync('bash', [path.join(MAC, 'sign_release.sh'), nodeArchive], {
-    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: nodePub }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: nodePub }, encoding: 'utf8', timeout: 120_000,
   })
   assert.equal(r.status, 0, r.stderr)
   assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE KEY|BEGIN/)
@@ -795,7 +795,7 @@ test('the launcher names the app in the agent, clears a reopen request, and remo
   write(path.join(bin, 'curl'), `#!/bin/bash\n[ -f "${state}/loaded" ] || exit 7\necho '{"version":"v1.140","builtAt":"2026-10-01T00:00:00Z"}'\n`, 0o755)
   for (const b of ['open', 'osascript']) write(path.join(bin, b), '#!/bin/sh\n', 0o755)
   const run = (...args) => spawnSync(path.join(app, 'Contents', 'MacOS', 'ACTIVATE Studio'), args, {
-    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8',
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8', timeout: 120_000,
   })
   let r = run()
   assert.equal(r.status, 0, r.stderr)

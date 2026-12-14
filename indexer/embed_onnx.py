@@ -16,8 +16,13 @@ their own (MODEL_ID with a -t128 suffix), so an index never mixes them.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+# ONNX Runtime sends usage telemetry to Microsoft unless this is set before
+# it loads (server-go/internal/embed/ort, TelemetryEnv).
+os.environ['ORT_DISABLE_TELEMETRY'] = '1'
 
 MODEL_ID = 'minilm-l6-mean-int8'
 MAX_TOKENS = 256

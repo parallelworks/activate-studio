@@ -14,11 +14,67 @@ Three ways to run the Studio, how people sign in to a shared one and what its ad
 
 A relaunch from the same release or bundle file keeps the app in place unless Load Latest Bundle is set.
 
-A deployment of a GitHub release updates itself from Settings, General, Updates, as the Linux app does: the same check, the signed and checksummed download, Roll back, and the Stable or Preview channel. Only the person who launched the workflow sees and installs updates (`STUDIO_UPDATE_OWNERS`, set from the platform's `PW_USER`, compared with the signed-in username); to everyone else the Studio says it is updated by its deployment, as before. A deployment without sign-in (the `single` posture) is one person's, and that person updates it. The workflow runs the server under a run loop, `studio-serve.sh` in the workdir: after an install the server exits with status 76 and the loop starts the new copy at once, so the page reloads onto it within seconds and the session keeps its address. The previous copy is kept as `.payload.previous`, and a new version that stops three times within two minutes of starting is replaced by it, as on the desktop. A relaunch that follows Stable keeps a copy updated this way while it is not older than the Stable release; a relaunch pinned to a release tag keeps it while the tag is unchanged, and Load Latest Bundle replaces it. A bundle from a bucket and a container deployment do not update themselves; they are updated by relaunching with a new bundle or image. The index, settings and credentials live in the Index Directory, by default `<workdir>/data/index`. A deployment that kept them in `<workdir>/app/index` under v1.188 or earlier has them moved there on its first launch of the Go version, so its index, labels, conversations and settings carry over. With Index on Launch set, the workflow starts a full index once the server answers, and the Studio serves while it builds.
+A deployment updates itself from Settings, General, Updates, as the Linux app does: the same check, the signed and checksummed download from the GitHub release, Roll back, and the Stable or Preview channel. This holds for a GitHub release and for a bundle, since it depends on how the Studio runs and not on what launched it (below, Updates). The Studio's administrators install updates: the person who launched the workflow and those named in `STUDIO_ADMINS`, or in `STUDIO_UPDATE_OWNERS` besides. Anyone else sees the version there and who installs. A deployment without sign-in (the `single` posture) is one person's, and that person updates it. The workflow runs the server under a run loop, `studio-serve.sh` in the workdir: after an install the server exits with status 76 and the loop starts the new copy at once, so the page reloads onto it within seconds and the session keeps its address. The previous copy is kept as `.payload.previous`, and a new version that stops three times within two minutes of starting is replaced by it, as on the desktop. A relaunch that follows Stable keeps a copy updated this way while it is not older than the Stable release; a relaunch pinned to a release tag keeps it while the tag is unchanged, and Load Latest Bundle replaces it. A relaunch from the same bundle file keeps an updated copy too. A container deployment does not update itself; it is updated by relaunching with a new image. The index, settings and credentials live in the Index Directory, by default `<workdir>/data/index`. A deployment that kept them in `<workdir>/app/index` under v1.188 or earlier has them moved there on its first launch of the Go version, so its index, labels, conversations and settings carry over. With Index on Launch set, the workflow starts a full index once the server answers, and the Studio serves while it builds.
 
-The session method `web` serves the Studio through a platform session that outlives the workflow, `e2e` starts it, checks `/healthz`, and stops it, and `cleanup` stops what an earlier launch left running. In `web` mode a watchdog checks the server every two minutes, and again 30 seconds later before it acts, so a restart after an update is not taken for a failure. A server that stops answering is restarted on the same port, so the session keeps its address; if the session's endpoint process is gone, the watchdog relaunches the whole deployment. The server writes `app.log` in the workdir; a launch moves the previous server's log to `app.log.prev`. The workflow can also run everything, the model server included, as one batch job on a compute node under Slurm or PBS: [`deploy/COMPUTE.md`](../deploy/COMPUTE.md).
+The session method `web` serves the Studio through a platform session that outlives the workflow, `e2e` starts it, checks `/healthz`, and stops it, and `cleanup` stops the Studio of its session and no other. In `web` mode a watchdog checks the server every two minutes, and again 30 seconds later before it acts, so a restart after an update is not taken for a failure. A server that stops answering is restarted on the same port, so the session keeps its address; if the session's endpoint process is gone, the watchdog relaunches the whole deployment. The server writes `app.log` in the workdir; a launch moves the previous server's log to `app.log.prev`. The workflow can also run everything, the model server included, as one batch job on a compute node under Slurm or PBS: [`deploy/COMPUTE.md`](../deploy/COMPUTE.md).
 
 On the platform, the assistant gains workflow tools (the account's catalog, a preview of each workflow's steps, dry-run validation, runs on request, and run monitoring) from the pw CLI. They are hidden where the CLI is absent; the knowledge base tools work everywhere.
+
+### How the workflow runs
+
+ACTIVATE refuses to run a workflow file over 100 KB (102,400 bytes): `workflow YAML exceeds 100KB limit`. A test keeps `deploy/workflow.yaml` under 95,000 bytes, so its comments stay a line or two and the longer reasons are here.
+
+On the login node the jobs run in this order: `setup` and `get_ports`, `pull_software`, `build_gufi`, `index_kb`, `run_app`, `expose_session`. `build_gufi` and `index_kb` only report, since GUFI ships in the app and the server indexes once it answers. With **Submit as a Scheduler Job** on, `stage_compute` and `submit_compute` run after `setup` instead ([`deploy/COMPUTE.md`](../deploy/COMPUTE.md)).
+
+- **A relaunch** stops the old deployment only in `run_app`, after the download has succeeded, so a failed download leaves the previous version serving. It stops the watchdog first, which would otherwise start what the relaunch stops, and only the Studio of the same work directory or session name, so other Studios of the account keep running. A process id an earlier launch recorded may since be another program's: it is stopped only when it started when the record says, or, in a record from before 10 December 2026, when its command line is a Studio's and it is no newer than the record. Cleanup stops by the same rules, and leaves the Studio in the work directory alone when that one is another session's.
+- **An earlier deployment's folders** are kept. Those of the Node version (`app`, `node-runtime`, `GUFI` and others) are used no more, and the log names them so that you can delete them.
+- **The platform key.** The platform revokes a run's own `PW_API_KEY` when the run completes, which for an endpoint is as soon as the page is up. With no key in the form, the Studio is started without it and uses the host's pw CLI sign-in.
+- **The endpoint** is started without `--keep`: a session that outlived its server would be an address that leads nowhere and would hide that the deployment is down. Once the run has ended its credential cannot register an endpoint again, so the watchdog restarts a failed server alone and leaves the endpoint's process running. It checks that process by the id the launch recorded.
+- **The first index.** Where sign-in is required the launch cannot ask for it over HTTP, so it leaves `index-on-launch` in the Index Directory, which the server takes once as it starts.
+- **The run loop** clears the mark of an update (`updates/pending.json`) when a server that has been up a minute stops, except when it stopped with 76: the mark then belongs to the version it just installed, and the rollback needs it.
+- **A container** has no pw CLI or sign-in, so the host's `pw` is bound into it and it is given the platform host. A login node whose kernel cannot mount the image (no squashfs) runs it from a sandbox folder, expanded once for each image.
+
+In a scheduler job:
+
+- **Images.** A bucket image is cached by its destination, so a changed image in the bucket is taken only with **Load Latest Bundle** on. Several sources separated by semicolons are tried in order, so one form works on systems with and without a shared copy.
+- **The endpoint's process owns the Studio's**, so deleting the session ends the job and frees the node. `pw endpoints run` joins the command it is given into one string, which breaks a value with a space in it, so it is given only `launch-studio.sh`, which reads its values from `job.env`.
+- **A crash** restarts the Studio, until its fifth, because ending it would end the job and the model served beside it. A clean exit ends the job.
+- **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
+- **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
+
+### Where the Studio keeps its data
+
+Where the resource has `/shared`, `setup` puts what is left at its default in the launching account's folder there, made if it is missing:
+
+| Input | Default | Where there is `/shared` |
+|---|---|---|
+| Work Directory | `${HOME}/studio-work` | `/shared/<you>/studio-work` |
+| Knowledge Base Directory | `${HOME}/knowledge-base` | `/shared/<you>/knowledge-base` |
+
+- Without `/shared`, or where that folder cannot be made or written, the default is under home. The folders made under `/shared` are closed to other accounts.
+- An input that is filled in is used as given. One set to the default's own text counts as left alone.
+- A folder that already holds files under home stays in use, so a relaunch never splits a deployment. A work directory that stays keeps its knowledge base under home too.
+
+Home on a cloud cluster the platform provisions is on the cluster's own disks. It can be lost when the cluster's nodes are replaced, as for maintenance, and when the cluster is destroyed, and the Studio's data under it goes with it. A launch that uses such a home says so in the run's log, and names the folder to move to.
+
+To move a Studio that is under home, which Settings, Indexing, **Storage and logs** also explains with the paths filled in:
+
+1. Stop it: run the workflow with the same Session Name, and Session Method set to Cleanup.
+2. Copy the work directory to your folder on shared storage, and the knowledge base if it is under home: `mkdir -p -m 700 /shared/$USER/studio-work && cp -a ~/studio-work/. /shared/$USER/studio-work/`.
+3. Launch it with Work Directory, and Knowledge Base Directory, set to the copies. Delete the old folders once it runs from there: a launch that leaves the inputs at their defaults would use them again.
+
+### Updates
+
+Settings, General, Updates always shows a hosted Studio's administrators the version running and the newest on its channel. **Update now** is there when both of these hold:
+
+- The server runs under a run loop, which starts the new version and puts the previous one back when it keeps stopping. The payload's own `studio-run.sh` is one, and the workflow's `studio-serve.sh` is another. Each tells the server it is there by setting `STUDIO_RUN_LOOP` to its process id.
+- The account the Studio runs as can write to the folder that holds the payload, where the new copy is unpacked and the previous one kept.
+
+Where either is missing, Updates says which in one line. A Studio started directly as `app/bin/studio-server` gains updates by being started with `studio-run.sh DATA_DIR` from its payload, with its settings in `DATA_DIR/studio.env` (docs/LINUX-APP.md).
+
+A workflow record keeps the workflow file it was made with. One made before 11 November 2026 starts the server with no run loop, however often it is launched, so its Studio says to launch it again from the current copy of the workflow.
+
+A Studio on a release from before this needs one update from outside to get it: launch its workflow again (the current copy, for updates from Settings afterwards), or replace its payload folder with the new release and start it again.
 
 ## In a container
 
@@ -71,7 +127,7 @@ A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-
 | `AUTH_ACCOUNT_CLAIM`, `AUTH_UID_CLAIM`, `AUTH_GID_CLAIM` | claims carrying a host account name and a numeric uid and gid, where the provider releases them (for example `uidNumber` and `gidNumber` from a directory). Recorded on the signed-in user for later use; nothing acts on them yet |
 | `OIDC_END_SESSION` | `1`: sign-out also ends the provider's session (its `end_session_endpoint`). By default sign-out ends the Studio's session only |
 | `OIDC_SESSION_MAX_AGE_SEC` | how long a sign-in lasts, default 43200 (12 hours) |
-| `STUDIO_ADMINS` | who changes the main library and the Studio's settings on a Studio with sign-in, besides the deployment's owner (`PW_USER`): user names, ids, e-mail addresses or `group:NAME`, separated by commas or spaces. Everyone else reads it only |
+| `STUDIO_ADMINS` | who changes the main library and the Studio's settings, and installs its updates, on a Studio with sign-in, besides the deployment's owner (`PW_USER`): user names, ids, e-mail addresses or `group:NAME`, separated by commas or spaces. Everyone else reads it only |
 | `STUDIO_CUSTOM_TOOLS` | `0`: custom tools are off. Settings hides them, the server refuses a change to them, and no tool, saved or from a tool file, is offered or run; saved ones are kept. On by default. A custom tool runs a command as the Studio's account, which reads everyone's chats and kept sign-ins ([`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see)), so a deployment holding CUI should set it unless it needs them |
 | `REQUIRE_PERSONAL_KEY` | `1`: chat, models and **Suggest labels…** refuse the administrator's endpoint and the model served beside the Studio, so each person uses their own sign-in or key; a person's own bucket library describes its images with theirs. `DISABLE_PERSONAL_KEYS=1` is its opposite, and wins when both are set |
 | `CHAT_SHARED_HISTORY` | `1`: everyone signed in can open and read everyone's chats, under **All chats**. Off by default with sign-in, and an administrator's choice in Settings, General, AI features comes first. Answers can quote files from people's own libraries |

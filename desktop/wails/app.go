@@ -153,7 +153,11 @@ func (a *App) startup(ctx context.Context) {
 // it at windowWidth x windowHeight whatever the display is; on a smaller
 // desktop it hangs off the edges, with the title bar above the top of the
 // screen, and the window looks fullscreen and cannot be moved back. The
-// margins leave the title bar and the taskbar or dock visible.
+// margins leave the title bar and the taskbar or dock visible. It starts
+// from the window's current size, not Wails' default: on a Mac the frame
+// saved at the last quit is restored before this runs (macwindow_darwin.go),
+// and resizing it here would lose it on every launch, so a size other than
+// the default is left alone unless it is larger than the screen.
 func (a *App) fitWindow() {
 	if a.test != nil {
 		// The self test's screenshots compare against fixed positions (the
@@ -186,14 +190,27 @@ func (a *App) fitWindow() {
 	if maxH < windowMinH {
 		maxH = h
 	}
-	nw, nh := windowWidth, windowHeight
+	cw, ch := wruntime.WindowGetSize(a.ctx)
+	if cw <= 0 || ch <= 0 {
+		cw, ch = windowWidth, windowHeight
+	}
+	// Windows rounds a size through the display's scale, so a custom scale
+	// can read the default back a pixel off.
+	near := func(x, y int) bool { return x-y <= 2 && y-x <= 2 }
+	if (!near(cw, windowWidth) || !near(ch, windowHeight)) && cw <= w && ch <= h {
+		// A size someone chose (a frame restored on a Mac) that fits the
+		// screen stays as it is. One larger than the screen (saved on a
+		// bigger display) shrinks to the margins like the default.
+		return
+	}
+	nw, nh := cw, ch
 	if nw > maxW {
 		nw = maxW
 	}
 	if nh > maxH {
 		nh = maxH
 	}
-	if nw == windowWidth && nh == windowHeight {
+	if nw == cw && nh == ch {
 		return
 	}
 	wruntime.WindowSetSize(a.ctx, nw, nh)

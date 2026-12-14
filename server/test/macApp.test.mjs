@@ -24,6 +24,16 @@ const waitFor = async (fn, ms = 15_000) => {
   return false
 }
 const envOf = file => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
+// Every synchronous child wait is bounded: one that blocks would hang this
+// file, and --test-timeout cannot fire while the event loop is blocked in
+// spawnSync. A timed-out child fails by name instead of as a null status.
+const spawnBounded = (file, args, opts = {}) => {
+  const timeout = opts.timeout ?? 120_000
+  const r = spawnSync(file, args, { ...opts, timeout })
+  assert.ok(r.error?.code !== 'ETIMEDOUT',
+    `${file} did not exit within ${timeout / 1000} s (args: ${args.join(' ')})`)
+  return r
+}
 
 /** An app bundle with the real scripts and a stand-in for node. */
 function bundle(root, node) {
@@ -130,7 +140,7 @@ test('the run loop gives the server the system\'s proxy unless studio.env names 
   const out = path.join(root, 'out')
   fs.mkdirSync(out, { recursive: true })
   const bin = fakeScutil(path.join(root, 'bin'), SCUTIL_PROXY)
-  const printed = spawnSync('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' })
+  const printed = spawnBounded('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' })
   assert.equal(printed.stdout, [
     'HTTPS_PROXY=http://proxy.example.org:3129',
     'HTTP_PROXY=http://proxy.example.org:3128',
@@ -139,8 +149,8 @@ test('the run loop gives the server the system\'s proxy unless studio.env names 
   ].join('\n'))
   // No proxy turned on prints nothing; nor does a Mac without scutil.
   fakeScutil(path.join(root, 'off'), '<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 0\n}\n')
-  assert.equal(spawnSync('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: `${path.join(root, 'off')}:/usr/bin:/bin` }, encoding: 'utf8' }).stdout, '')
-  assert.equal(spawnSync('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' }).stdout, '')
+  assert.equal(spawnBounded('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: `${path.join(root, 'off')}:/usr/bin:/bin` }, encoding: 'utf8' }).stdout, '')
+  assert.equal(spawnBounded('bash', [path.join(MAC, 'studio-run.sh'), '--system-proxy'], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' }).stdout, '')
 
   const run = async (name, settings) => {
     const dir = path.join(root, name)
@@ -193,7 +203,7 @@ esac`)
   log('osascript')
   write(path.join(home, 'Applications', 'Google Chrome.app', 'Contents', 'Info.plist'), '')
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` }
-  const run = (...args) => spawnSync(launcher, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const run = (...args) => spawnBounded(launcher, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const calls = () => fs.readFileSync(path.join(state, 'calls'), 'utf8')
   const reset = () => fs.writeFileSync(path.join(state, 'calls'), '')
   const uid = String(process.getuid())
@@ -246,14 +256,14 @@ esac`)
   fs.writeFileSync(path.join(state, 'loaded'), '')
   const moved = path.join(tmp, 'moved')
   fs.cpSync(root, moved, { recursive: true, verbatimSymlinks: true })
-  r = spawnSync(path.join(moved, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio'), [], { env, encoding: 'utf8' })
+  r = spawnBounded(path.join(moved, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio'), [], { env, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   assert.match(calls(), /launchctl bootout[\s\S]*launchctl bootstrap/)
   assert.match(fs.readFileSync(agent, 'utf8'), new RegExp(`${moved.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/ACTIVATE Studio\\.app/Contents/Resources/studio-run\\.sh`))
 
   // --uninstall removes the agent and the app, and keeps the data.
   reset()
-  r = spawnSync(path.join(moved, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--uninstall'], { env, encoding: 'utf8' })
+  r = spawnBounded(path.join(moved, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--uninstall'], { env, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   assert.ok(!fs.existsSync(agent))
   assert.ok(fs.existsSync(path.join(data, 'studio.env')))
@@ -285,7 +295,7 @@ echo '{"version":"v1","builtAt":"B1"}'`)
   log('osascript')
   write(path.join(home, 'Applications', 'Google Chrome.app', 'Contents', 'Info.plist'), '')
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` }
-  const run = () => spawnSync(launcher, [], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const run = () => spawnBounded(launcher, [], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const calls = () => fs.readFileSync(path.join(state, 'calls'), 'utf8')
 
   let r = run()
@@ -309,8 +319,8 @@ test('install.sh verifies the archive and puts the app in place, replacing an ol
   write(path.join(src, 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio'), '#!/bin/sh\necho opened\n', 0o755)
   write(path.join(src, 'ACTIVATE Studio.app', 'Contents', 'Resources', 'marker'), 'new')
   const archive = path.join(root, 'activate-studio-macos-arm64.tar.gz')
-  assert.equal(spawnSync('tar', ['-czf', archive, '-C', src, 'ACTIVATE Studio.app']).status, 0)
-  const sum = spawnSync('sh', ['-c', `sha256sum "${archive}" 2>/dev/null || shasum -a 256 "${archive}"`], { encoding: 'utf8' }).stdout.split(/\s+/)[0]
+  assert.equal(spawnBounded('tar', ['-czf', archive, '-C', src, 'ACTIVATE Studio.app']).status, 0)
+  const sum = spawnBounded('sh', ['-c', `sha256sum "${archive}" 2>/dev/null || shasum -a 256 "${archive}"`], { encoding: 'utf8' }).stdout.split(/\s+/)[0]
   const dest = path.join(root, 'Applications')
   write(path.join(dest, 'ACTIVATE Studio.app', 'Contents', 'Resources', 'marker'), 'old')
   // On a Mac the installer stops a running agent first and opens the app
@@ -318,7 +328,7 @@ test('install.sh verifies the archive and puts the app in place, replacing an ol
   write(path.join(root, 'bin', 'launchctl'), '#!/bin/sh\n', 0o755)
   write(path.join(root, 'bin', 'open'), '#!/bin/sh\nexec "$1/Contents/MacOS/ACTIVATE Studio"\n', 0o755)
   const env = { HOME: root, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, STUDIO_INSTALL_DIR: dest, STUDIO_INSTALL_ANY_HOST: '1' }
-  const install = args => spawnSync('bash', [path.join(MAC, 'install.sh'), ...args], { env, encoding: 'utf8' })
+  const install = args => spawnBounded('bash', [path.join(MAC, 'install.sh'), ...args], { env, encoding: 'utf8' })
 
   let r = install([archive])
   assert.notEqual(r.status, 0, 'no checksum beside the archive')
@@ -383,7 +393,7 @@ test('uninstall lists what it removes and keeps, then removes exactly that; the 
   write(agent, 'x')
 
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` }
-  const run = (...args) => spawnSync(launcher, ['--uninstall', ...args], { env, encoding: 'utf8' })
+  const run = (...args) => spawnBounded(launcher, ['--uninstall', ...args], { env, encoding: 'utf8' })
   const lines = out => out.trim().split('\n').map(l => l.split('\t'))
 
   // Without --purge: the server and the app, with the data and documents kept.
@@ -448,10 +458,10 @@ case "$1" in print) exit 1 ;; bootstrap) [ "${bootstrap}" = ok ] && touch "${sta
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STATE: state, STUDIO_NO_BROWSER: '1' }
   // A timeout, so a server left holding the launcher's output (which the
   // app's window reads to its end) fails the test instead of hanging it.
-  const run = (...args) => spawnSync(launcher, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
+  const run = (...args) => spawnBounded(launcher, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
   const pidOf = () => { try { return Number(fs.readFileSync(path.join(data, 'server.pid'), 'utf8').trim()) } catch { return null } }
   const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
-  const ps = (pid, field) => spawnSync('ps', ['-ww', '-o', `${field}=`, '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
+  const ps = (pid, field) => spawnBounded('ps', ['-ww', '-o', `${field}=`, '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
   return { root, res, state, home, data, run, pidOf, alive, ps, calls: () => { try { return fs.readFileSync(path.join(state, 'calls'), 'utf8') } catch { return '' } } }
 }
 
@@ -595,7 +605,7 @@ esac
 echo "button returned:$a"`)
   const dest = path.join(home, 'Applications', 'ACTIVATE Studio.app')
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` }
-  const run = (args = [], extra = {}) => spawnSync(src.launcher, args, { env: { ...env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const run = (args = [], extra = {}) => spawnBounded(src.launcher, args, { env: { ...env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const calls = () => { try { return fs.readFileSync(path.join(state, 'calls'), 'utf8') } catch { return '' } }
   const reset = () => fs.rmSync(path.join(state, 'calls'), { force: true })
   return { root, src, home, dest, run, calls, reset }
@@ -624,7 +634,7 @@ test('--install puts the app in ~/Applications, replaces a copy there whole, and
   r = m.run(['--install', path.join(m.root, 'Elsewhere')])
   assert.equal(r.status, 0, r.stderr)
   assert.ok(fs.existsSync(path.join(m.root, 'Elsewhere', 'ACTIVATE Studio.app', 'Contents', 'MacOS', 'ACTIVATE Studio')))
-  r = spawnSync(path.join(m.dest, 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--install'], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' })
+  r = spawnBounded(path.join(m.dest, 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--install'], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   assert.match(r.stdout, /is the one in .* already/)
   assert.ok(fs.existsSync(m.dest))
@@ -662,7 +672,7 @@ test('--install puts the app in ~/Applications, replaces a copy there whole, and
   // copies left behind (by a stop part way).
   write(path.join(m.home, 'Applications', '.ACTIVATE Studio.app.install', 'x'), 'x')
   write(path.join(m.dest, 'Contents', 'Info.plist'), '<plist><dict><key>CFBundleIdentifier</key><string>com.parallelworks.activate-studio</string></dict></plist>\n')
-  r = spawnSync(path.join(m.dest, 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--uninstall', '--dry-run'], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' })
+  r = spawnBounded(path.join(m.dest, 'Contents', 'MacOS', 'ACTIVATE Studio'), ['--uninstall', '--dry-run'], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' })
   assert.match(r.stdout, /^update-copy\t.*\/\.ACTIVATE Studio\.app\.install$/m)
 })
 
@@ -715,7 +725,7 @@ test('installing over the copy the server runs from stops that server first', as
     assert.ok(pid && m.alive(pid))
     // A newer copy, not installed yet, installed where the running one is.
     const src = bundle(path.join(m.root, 'AppTranslocation', 'X2', 'd'), '#!/bin/bash\necho new\n')
-    r = spawnSync(src.launcher, ['--install', m.root], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin`, STATE: m.state }, encoding: 'utf8', timeout: 60_000 })
+    r = spawnBounded(src.launcher, ['--install', m.root], { env: { HOME: m.home, PATH: `${path.join(m.root, 'bin')}:/usr/bin:/bin`, STATE: m.state }, encoding: 'utf8', timeout: 60_000 })
     assert.equal(r.status, 0, r.stderr)
     assert.ok(await waitFor(() => !m.alive(pid)), 'its run loop stopped')
     assert.ok(!fs.existsSync(path.join(m.state, 'serving')), 'and the server got the TERM')

@@ -85,6 +85,9 @@ type UserDef struct {
 	// write helper compares with the one it opens. The inode is 0 for a
 	// folder someone shared, which they may make again.
 	Pin string `json:"pin,omitempty"`
+	// OldFolder is the folder a move copied the library's files from, which
+	// still holds them until the owner deletes it.
+	OldFolder string `json:"oldFolder,omitempty"`
 	// Before is the reason a library was read only before the write helper
 	// (v1.203.35); Load turns it into Loose.
 	Before *string `json:"readOnly,omitempty"`
@@ -334,6 +337,14 @@ type RemoteBuild struct {
 	// Convert: this run writes the index there in GUFI's format in place
 	// (Write now in Feature previews), not a build.
 	Convert bool `json:"convert,omitempty"`
+	// MovedFrom: this build puts the index in IndexDir in place of the one
+	// in this folder, which is searched until then and deleted after.
+	MovedFrom string `json:"movedFrom,omitempty"`
+	// Move: it is the index there copied, not a build.
+	Move bool `json:"move,omitempty"`
+	// FolderFrom: the move takes the library's folder, this one, to
+	// SourceRoot too.
+	FolderFrom string `json:"folderFrom,omitempty"`
 }
 
 // IsSSH is transport ssh.

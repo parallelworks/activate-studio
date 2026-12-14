@@ -6,8 +6,8 @@ import { attachedStorage, cloudHomeFate, lastingWhy, underCloudHome, useCloudHom
  * the Studio's cluster, and why. On a cloud cluster with storage that
  * outlives it they are there (a folder of the person's own, closed to other
  * accounts); without such storage they are under home (~/studio-chat where
- * a person has no My library there, ~/studio-agents for agents), which is
- * deleted with the cluster.
+ * a person has no My library there, ~/studio-agents for agents), which
+ * can be lost with the cluster's nodes.
  */
 export function PwCodeHomeNote() {
   const cloud = useCloudHome('')

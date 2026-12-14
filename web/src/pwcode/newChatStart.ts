@@ -37,8 +37,34 @@ export interface ModeLimits { ceiling?: string; accepted?: readonly string[] }
 const modes = new Map<string, string>()
 const limits = new Map<string, ModeLimits>()
 
-/** The mode a new chat starts in where the person picked none. */
-export const DEFAULT_START_MODE = 'read-only'
+/** The mode a new chat starts in where the person picked none and Settings
+ *  names none: auto, held to what the machine takes (startModeWithin). */
+export const DEFAULT_START_MODE = 'auto'
+
+/** The mode Settings starts new chats in (pw code permissions), as the
+ *  composer's listing says; '' for none. */
+let deployed = ''
+
+/** The modes a ceiling may name, narrowest first, as the server ranks them. */
+const RANKED = ['read-only', 'accept-edits', 'auto', 'bypass-permissions']
+
+/** wanted held to what a machine takes: never wider than wanted, and the
+ *  widest mode at or below it that the machine's pw code lists and its
+ *  ceiling allows (startingMode). A ceiling the Studio does not know allows
+ *  read-only, as the server holds it. plan, which has no rank, is kept. */
+export function startModeWithin(wanted: string, on: ModeLimits): string {
+  if (wanted === 'plan') return wanted
+  if (on.ceiling && !RANKED.includes(on.ceiling)) return 'read-only'
+  return startingMode(wanted as Parameters<typeof startingMode>[0], { remoteMaxPermissionMode: on.ceiling, permissionModes: on.accepted as string[] | undefined })
+}
+
+/** Keeps the mode Settings starts new chats in, from the composer's listing. */
+export function setDeployedMode(mode: string | null | undefined): void {
+  const next = mode ?? ''
+  if (next === deployed) return
+  deployed = next
+  notify()
+}
 
 function notify(): void {
   for (const l of [...listeners]) l()
@@ -65,14 +91,23 @@ function machineOf(conversationId: string | null | undefined): string {
   return startOf(conversationId).machine?.id ?? STUDIO_MACHINE
 }
 
-/** The mode the chat's session starts in: the one picked, else the most
- *  restrictive, held to what the machine takes; read-only where that is
- *  not known yet. */
+/** The mode the person picked for the chat, if any. */
+function pickedOf(conversationId: string | null | undefined): string | undefined {
+  return modes.get(conversationId ?? NEW_CHAT) ?? (conversationId && !starts.has(conversationId) ? modes.get(NEW_CHAT) : undefined)
+}
+
+/** The mode the chat's session starts in: the one picked, else the one
+ *  Settings names, else auto, held to what the machine takes. Bypass only
+ *  where the person picked it. Until the machine's limits are known it is
+ *  the default, unheld, and the first message names none: the server
+ *  starts the session by the same rule (pwcodestart.go, defaultStartMode).
+ *  A plan from Settings goes to no other machine, which starts read-only. */
 export function modeOf(conversationId: string | null | undefined): string {
-  const picked = modes.get(conversationId ?? NEW_CHAT) ?? (conversationId && !starts.has(conversationId) ? modes.get(NEW_CHAT) : undefined)
-  const on = limits.get(machineOf(conversationId))
-  if (!on) return DEFAULT_START_MODE
-  return startingMode((picked ?? DEFAULT_START_MODE) as Parameters<typeof startingMode>[0], { remoteMaxPermissionMode: on.ceiling, permissionModes: on.accepted as string[] | undefined })
+  const machine = machineOf(conversationId)
+  const on = limits.get(machine)
+  const wanted = (on && pickedOf(conversationId)) || deployed || DEFAULT_START_MODE
+  if (wanted === 'plan' && machine !== STUDIO_MACHINE) return 'read-only'
+  return on ? startModeWithin(wanted, on) : wanted
 }
 
 /** Picks the mode the chat's session starts in. */
@@ -124,6 +159,9 @@ export function setStart(conversationId: string | null | undefined, next: NewCha
 export function firstMessageStart(conversationId: string | null | undefined): { pwcodeMachine?: string; pwcodeFolder?: string; pwcodeMode?: string; pwcodeTools?: boolean; pwcodeLibrary?: string; pwcodePath?: string } {
   const s = startOf(conversationId)
   const mode = modeOf(conversationId)
+  // The machine's limits not known yet, or a plan from Settings: the
+  // server starts the session as Settings and the machine say.
+  const asks = limits.has(machineOf(conversationId)) && mode !== 'plan'
   if (conversationId && !starts.has(conversationId) && !starts.get(NEW_CHAT)?.library) {
     if (starts.has(NEW_CHAT)) {
       starts.set(conversationId, s)
@@ -132,7 +170,7 @@ export function firstMessageStart(conversationId: string | null | undefined): { 
     moveMode(conversationId)
   }
   return {
-    pwcodeMode: mode,
+    ...(asks ? { pwcodeMode: mode } : {}),
     ...(s.machine ? { pwcodeMachine: s.machine.id, ...(s.tools !== undefined ? { pwcodeTools: s.tools } : {}) } : {}),
     ...(s.folder ? { pwcodeFolder: s.folder } : {}),
     ...(s.library ? { pwcodeLibrary: s.library.id, pwcodePath: s.library.path } : {}),
@@ -155,5 +193,6 @@ export function forgetStarts(): void {
   starts.clear()
   modes.clear()
   limits.clear()
+  deployed = ''
   notify()
 }

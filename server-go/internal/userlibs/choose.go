@@ -85,7 +85,7 @@ func (m *Module) countSpace(ctx context.Context, w who, b *jsonv.Object) (any, e
 	if err != nil {
 		return nil, err
 	}
-	folder, err := spaceFolder(b)
+	folder, err := m.spaceFolder(ctx, t, b)
 	if err != nil {
 		return nil, err
 	}

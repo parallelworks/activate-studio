@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { type SignIn, signInBlocks, useSignIns } from '../pwcode/signIn'
 import { accountsHref } from '../accounts'
-import { Button, DisclosurePanel, IconButton, StatusDot, type BadgeVariant } from '@parallelworks/ui'
+import { Button, DisclosurePanel, IconButton, ProgressBar, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { statusLook } from '../statusLook'
 import { ChevronRightIcon } from '@parallelworks/ui/icons'
 import { currentLibrary, userMachine, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
@@ -532,10 +532,11 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
             <StatusDot size={7} className="status-row-dot"
               variant={idx?.lastError ? 'warning' : idx?.running || syncing ? 'info' : idx?.lastSweepAt ? 'success' : 'muted'} pulse={!!idx?.running || syncing} />
             <span className="status-row-name" title={idx?.lastError ?? undefined}>
-              {idx?.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
+              {ix.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
             </span>
             {mainWritable(cfg) && <Button variant="ghost" size="xs" onClick={() => void sync()} disabled={syncing || !!idx?.running}>Sync now</Button>}
           </div>
+          {ix.running && <ProgressBar aria-label={ix.text} size="sm" value={ix.percent} max={100} showValue="none" />}
           <button type="button" className="status-link" onClick={() => go('#view=settings:libraries')}>Library settings</button>
         </Card>
       )}

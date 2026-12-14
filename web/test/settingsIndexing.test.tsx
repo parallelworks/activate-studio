@@ -185,12 +185,42 @@ describe('Settings, Indexing', () => {
     await waitFor(() => expect(s.puts.at(-1)?.gufiLog).toBe(true))
   })
 
-  it('Storage and logs says when the index is under home on the cloud cluster the Studio runs on', async () => {
-    stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/home/u/studio-work/data/index', cloudHome: { path: '/home/u/studio-work/data/index', storage: ['/shared'] } } as typeof INDEX_INFO.location })
+  it('Storage and logs says how to move the Studio off home on the cloud cluster it runs on', async () => {
+    const work = { field: 'Work Directory', from: '/home/u/studio-work', to: '/shared/u/studio-work' }
+    const kb = { field: 'Knowledge Base Directory', from: '/home/u/knowledge-base', to: '/shared/u/knowledge-base' }
+    const on = (storage: string, moves: typeof work[]) =>
+      stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/home/u/studio-work/data/index', cloudHome: { storage, moves } } as typeof INDEX_INFO.location })
+    const note = async () => {
+      const title = await screen.findByText('Under home on a cloud cluster')
+      return title.closest<HTMLElement>('[role]') ?? panel()
+    }
     at('#view=settings:storage')
+
+    on('/shared/u', [work, kb])
+    let shown = render(<SettingsView />)
+    let box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries, and its knowledge base \(\/home\/u\/knowledge-base\), are under home on the cloud cluster it runs on\. Home there is on the cluster's own disks, and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\.\s*To move all of it to \/shared\/u, on shared storage:/)
+    expect(box).not.toHaveTextContent(/stopped and started/)
+    const steps = within(box).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
+    expect(steps[0]).toHaveTextContent('Stop the Studio: run its workflow with Session Method set to Cleanup.')
+    expect(steps[1]).toHaveTextContent('mkdir -p -m 700 /shared/u/studio-work && cp -a /home/u/studio-work/. /shared/u/studio-work/')
+    expect(steps[1]).toHaveTextContent('cp -a /home/u/knowledge-base/. /shared/u/knowledge-base/')
+    expect(steps[2]).toHaveTextContent('Launch the workflow with Work Directory set to /shared/u/studio-work and Knowledge Base Directory set to /shared/u/knowledge-base.')
+    shown.unmount()
+
+    on('/shared/u', [work])
+    shown = render(<SettingsView />)
+    box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries are under home.*To move them to \/shared\/u/)
+    expect(box).not.toHaveTextContent(/knowledge base/i)
+    shown.unmount()
+
+    on('', [{ ...work, to: '' }])
     const { unmount } = render(<SettingsView />)
-    const title = await screen.findByText('Under home on a cloud cluster')
-    expect(title.closest('[role]') ?? panel()).toHaveTextContent(/settings, chats and libraries here, under home on the cloud cluster it runs on\. Home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. To keep them, copy this folder to storage attached to the cluster \(\/shared\) and set Index Directory/)
+    box = await note()
+    expect(box).toHaveTextContent('To keep them, mount shared storage on the cluster at /shared.')
+    expect(within(box).queryAllByRole('listitem')).toHaveLength(0)
     unmount()
     stub()
     render(<SettingsView />)

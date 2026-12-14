@@ -42,13 +42,13 @@ fs.mkdirSync(path.join(home, 'plain'), { recursive: true })
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 const index = path.join(home, 'idx', 'proj')
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
   // Full-text tables in the data folder's database, as the Studio's text
   // pass writes them: the words of notes.md under its inode.
   const db = path.join(index, 'data', 'db.db')
   execFileSync(path.join(gufiBin, 'gufi_sqlite3'), [db,
-    "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf); INSERT INTO words SELECT inode, name, 'quokka field notes' FROM entries WHERE name = 'notes.md';"])
+    "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf); INSERT INTO words SELECT inode, name, 'quokka field notes' FROM entries WHERE name = 'notes.md';"], { timeout: 120_000 })
 }
 
 // The fake logins. CMD is the command line ssh sends; the log keeps each.
@@ -101,7 +101,7 @@ let lib
 
 test('arguments are written as shell words that a POSIX shell reads back as they were', () => {
   const argv = ['printf', '%s|', '-n', '/a b/c', "it's", 'SELECT "x" FROM t WHERE a = \'1\';', '$HOME `id`', '\x1e', '']
-  const out = execFileSync('/bin/sh', ['-c', R.directCommand(argv)], { encoding: 'utf8' })
+  const out = execFileSync('/bin/sh', ['-c', R.directCommand(argv)], { encoding: 'utf8', timeout: 120_000 })
   assert.equal(out, argv.slice(2).map(a => `${a}|`).join(''))
   // The program and plain words stay bare, so a forced command that looks
   // for a leading "gufi_query " finds it.

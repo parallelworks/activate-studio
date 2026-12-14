@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@parallelworks/ui'
-import type { MachineTools, ToolsReachState } from './studioTools'
+import { type MachineTools, RELAYED, type ToolsReachState } from './studioTools'
 
 /** POST /api/mcp/bridge/reach: whether the machine reaches this Studio's
  *  address over HTTPS, as its pw code must for the Studio's tools. The
@@ -14,11 +14,21 @@ async function askReach(machineId: string, fresh: boolean): Promise<ToolsReachSt
 }
 
 /**
+ * How the Studio's tools get to a machine they are offered on: over the
+ * Studio's own connection to it, or over HTTPS from it (HttpsReach).
+ */
+export function ToolsReach({ tools }: { tools: MachineTools }) {
+  return tools.relay
+    ? <p className="muted" data-testid="tools-reach" data-state="relay">The tools reach {tools.machine} {RELAYED}.</p>
+    : <HttpsReach tools={tools} />
+}
+
+/**
  * Where the Studio's tools are offered on a machine it reaches: whether that
  * machine reaches the Studio over HTTPS, and why not, with Check again.
  * Nothing while the Studio cannot ask (the machine off, no sign-in).
  */
-export function ToolsReach({ tools }: { tools: MachineTools }) {
+function HttpsReach({ tools }: { tools: MachineTools }) {
   const [reach, setReach] = useState<ToolsReachState | undefined>(tools.reach)
   const [busy, setBusy] = useState(false)
   const [gone, setGone] = useState(false)

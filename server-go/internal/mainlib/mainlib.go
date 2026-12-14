@@ -105,6 +105,18 @@ func Admin(p Person) bool {
 	return false
 }
 
+// RunsAs is the platform user the deployment says this Studio runs as
+// (PW_USER, the person who launched the workflow), "" where it says none.
+func RunsAs() string { return strings.TrimSpace(Getenv("PW_USER")) }
+
+// Owner says whether p is the person this Studio runs as: their user name,
+// or their id less its "user:", is RunsAs, without case. An administrator
+// STUDIO_ADMINS names is not, nor is anyone where RunsAs is "".
+func Owner(p Person) bool {
+	me := RunsAs()
+	return me != "" && (strings.EqualFold(p.Username, me) || strings.EqualFold(strings.TrimPrefix(p.ID, "user:"), me))
+}
+
 // Administers says whether p may change what is the Studio's to set (its
 // settings, extensions, model endpoint, how its libraries are indexed),
 // and why not: everyone on a Studio without sign-in, its administrators
