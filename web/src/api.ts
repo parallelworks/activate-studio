@@ -65,6 +65,12 @@ export interface PublicLibrary {
   mine?: boolean
   /** One whose folder the viewer owns, so they can share it. */
   own?: boolean
+  /** The viewer may run a full query export of it (every matching row, kept
+   *  where the query runs or downloaded): a Studio's administrators, the
+   *  library's owner, or everyone where the Studio's setting says so. */
+  fullExport?: boolean
+  /** A full export may also be downloaded: only on a Studio nobody signs in to. */
+  fullDownload?: boolean
   /** Where it is, whose account reads it, whether the viewer may write in
    *  it, and whether its index was built or connected. */
   access?: LibraryAccess
@@ -767,7 +773,13 @@ export interface LibraryStats { id: string; label: string; site: string | null; 
 
 /** The index's status, one answer for every view that shows indexing
  *  (GET /api/index/status; server/src/indexing.ts). */
+/** The sync's walk of the folder while it runs: folders read so far, and
+ *  when it began. The total is not known until it ends. */
+export interface IndexScan { folders: number; since: string }
+
 export interface IndexStatus {
+  /** The sync's walk of the folder, while it runs. */
+  scan?: IndexScan | null
   /** An index job is running or waiting. */
   running: boolean
   lastSweepAt: string | null

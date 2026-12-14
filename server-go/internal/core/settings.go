@@ -512,6 +512,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set("mainLibraryEditors", v)
 	}
+	if _, ok := in("queryExporters"); ok {
+		v := jsval.Trim(str("queryExporters"))
+		if !slices.Contains(settings.QueryExporterModes, v) {
+			return bad("queryExporters must be admins or everyone")
+		}
+		set("queryExporters", v)
+	}
 	if _, ok := in("chatEngine"); ok {
 		v := jsval.Trim(str("chatEngine"))
 		if !slices.Contains(settings.ChatEngines, v) {

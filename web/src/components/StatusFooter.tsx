@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, Skeleton, StatusDot, type BadgeVariant,
+  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, ProgressBar, Skeleton, StatusDot, type BadgeVariant,
 } from '@parallelworks/ui'
 import { api, IndexStatus } from '../api'
 import { currentLibrary, onLibraryChange, withLibrary } from '../api'
 import { readNow, useWatch } from '../live'
 import { elapsed, fmtDuration, indexSummary, kickIndexStatus, useIndexStatus } from '../indexActivity'
-import { IndexJobView, IndexLogButton, IndexLogHost, jobOutcome } from './IndexActivity'
+import { IndexJobView, IndexLogButton, IndexLogHost, IndexScanView, jobOutcome } from './IndexActivity'
 import type { LibraryStats } from '../api'
 import { openAbout, openUpdates, openWhatsNew } from '../api'
 import { underWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
@@ -96,7 +96,8 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   const busy = syncing || !!idx?.running
   return (
     <FooterPanel trigger={trigger} title="Index health">
-      {job && <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />}
+      {job ? <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />
+        : idx?.scan ? <IndexScanView scan={idx.scan} /> : null}
       <DescriptionList variant="divided" className="identity-list">
         {rows.map(([k, v, dot, sub, label]) => (
           <DescriptionListItem key={k} label={label ?? k} className={sub ? 'identity-sub' : undefined}>
@@ -660,6 +661,11 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           }
         />
       </div>
+      {row.running && (
+        <div className="status-line footer-progress">
+          <ProgressBar aria-label={row.text} size="sm" value={row.percent} max={100} showValue="none" />
+        </div>
+      )}
       <div className="status-line muted2">
         {idx?.job
           ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>
