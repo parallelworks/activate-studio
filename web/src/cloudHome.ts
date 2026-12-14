@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, type CloudHome, type LibraryGone } from './api'
+import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
 
 // Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
-// on cloud clusters): home there is on the controller's disks, kept when
-// the cluster stops and deleted when it is destroyed. What the server found
+// on cloud clusters): home there is on the cluster's own disks, which can be
+// lost when its nodes are replaced or it is destroyed. What the server found
 // of each cluster is asked once a page load.
 
 const asked = new Map<string, Promise<CloudHome | null>>()
@@ -46,6 +46,9 @@ export function useCloudHome(cluster: string | null): CloudHome | null {
   return cluster === null ? null : all[cluster] ?? null
 }
 
+/** When what is on a cloud cluster's own disks can be lost. */
+const LOST = 'and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed.'
+
 /** Whether a path there, as written (~/x or absolute), is under home on a
  *  cloud cluster whose home is not itself on shared storage. */
 export function underCloudHome(c: CloudHome | null | undefined, path: string | null | undefined): boolean {
@@ -56,9 +59,24 @@ export function underCloudHome(c: CloudHome | null | undefined, path: string | n
   return !!home && (p === home || p.startsWith(`${home}/`))
 }
 
-/** What happens to home on a cloud cluster, in one sentence. */
+/** The folder My library goes in by default on a cluster: the viewer's in
+ *  /shared there, or one under home. '' until it has come (asked false), and
+ *  where it could not be told. */
+export function useMyFolder(cluster: string | null): { folder: string; asked: boolean } {
+  const [got, setGot] = useState<{ cluster: string; folder: string } | null>(null)
+  useEffect(() => {
+    if (cluster === null) return
+    let live = true
+    const told = (folder: string) => { if (live) setGot({ cluster, folder }) }
+    api.spaceFolder(cluster).then(d => told(d.folder ?? ''), () => told(''))
+    return () => { live = false }
+  }, [cluster])
+  return got && got.cluster === cluster ? { folder: got.folder, asked: true } : { folder: '', asked: false }
+}
+
+/** What can happen to home on a cloud cluster, in one sentence. */
 export const cloudHomeFate = (cluster: string) =>
-  `${cluster} is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.`
+  `${cluster} is a cloud cluster: home there is on its own disks ${LOST}`
 
 /** What happens on a cloud cluster to a folder there, as written, that is
  *  not on storage that outlives the cluster, in one sentence: home's fate,
@@ -73,7 +91,7 @@ export function clusterDiskFate(c: CloudHome | null | undefined, path: string | 
   if (home && (p === home || p.startsWith(`${home}/`))) return ''
   const under = (dir: string) => { const d = dir.replace(/\/+$/, ''); return !d || p === d || p.startsWith(`${d}/`) }
   if ((c.storage ?? []).some(s => under(s.path))) return ''
-  return `${c.cluster} is a cloud cluster: ${p} is on its own disks, which are deleted when the cluster is destroyed.`
+  return `${c.cluster} is a cloud cluster: ${p} is on its own disks ${LOST}`
 }
 
 /** A folder of the viewer's own on storage that outlives a cloud cluster,
@@ -92,13 +110,29 @@ export function attachedStorage(c: CloudHome | null | undefined): string {
 }
 
 /** The storage a default folder is on, and why it is used there, in one
- *  sentence: "NFS at /shared outlives c1, and home there is deleted when the
- *  cluster is destroyed." '' where there is none. */
+ *  sentence: "NFS at /shared outlives c1, and home there can be lost when its
+ *  nodes are replaced, as for maintenance." '' where there is none. */
 export function lastingWhy(c: CloudHome | null | undefined): string {
   const s = (c?.storage ?? []).find(x => x.folder)
   if (!c || !s) return ''
   const kind = s.kind === 'bucket' ? 'A bucket' : s.kind
-  return `${kind} at ${s.path} outlives ${c.cluster}, and home there is deleted when the cluster is destroyed.`
+  return `${kind} at ${s.path} outlives ${c.cluster}, and home there can be lost when its nodes are replaced, as for maintenance.`
+}
+
+/** Where each of these libraries would move to, off a home that can be lost,
+ *  by id; asked again when `ids` changes. */
+export function useMovePlans(ids: string[]): Record<string, MovePlan> {
+  const [plans, setPlans] = useState<Record<string, MovePlan>>({})
+  const key = JSON.stringify([...ids].sort())
+  useEffect(() => {
+    let live = true
+    setPlans(p => (Object.keys(p).length ? {} : p))
+    for (const id of JSON.parse(key) as string[]) {
+      void api.movePlan(id).then(p => { if (live && p.index) setPlans(all => ({ ...all, [id]: p })) }, () => {})
+    }
+    return () => { live = false }
+  }, [key])
+  return plans
 }
 
 /** The viewer's libraries whose folder or index is gone from their system,

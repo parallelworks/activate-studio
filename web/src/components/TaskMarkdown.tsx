@@ -1,5 +1,5 @@
 import { createContext, type ComponentProps, useContext, useMemo, useRef, useState } from 'react'
-import { Streamdown } from 'streamdown'
+import { MathMarkdown } from './MathMarkdown'
 
 /** Where a task list item starts in the Markdown source, from 1. */
 export interface TaskAt { line: number; column: number }
@@ -37,7 +37,7 @@ export function TaskMarkdown({ text, busy, onTick }: {
   }), [])
   return (
     <Ticks.Provider value={ticks}>
-      <Streamdown mode="static" components={components}>{text}</Streamdown>
+      <MathMarkdown mode="static" components={components}>{text}</MathMarkdown>
     </Ticks.Provider>
   )
 }

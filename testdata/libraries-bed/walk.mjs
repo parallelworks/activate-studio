@@ -17,7 +17,7 @@ const base = process.env.STUDIO || 'http://127.0.0.1:7790'
 const bed = process.env.BED || 'studio-libbed'
 const out = process.env.WALK_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'libbed-walk-'))
 const who = 'bob'
-const token = execFileSync('docker', ['exec', bed, '/opt/stand/pw-stand', 'mint', '/srv/stand/jwt.key', who], { encoding: 'utf8' }).trim()
+const token = execFileSync('docker', ['exec', bed, '/opt/stand/pw-stand', 'mint', '/srv/stand/jwt.key', who], { encoding: 'utf8', timeout: 120_000 }).trim()
 const api = async (method, p, body) => {
   const r = await fetch(base + p, { method, headers: { 'x-pw-user-token': token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   return { status: r.status, body: await r.json().catch(() => null) }
@@ -30,7 +30,7 @@ for (const [name, engine] of [['webkit', webkit], ['chromium', chromium]]) {
     const r = await api('DELETE', `/api/user-libraries/${l.id}`)
     if (r.status !== 200) throw new Error(`removing ${l.id}: ${r.status} ${JSON.stringify(r.body)}`)
   }
-  execFileSync('docker', ['exec', bed, 'rm', '-rf', `/home/${who}/studio`])
+  execFileSync('docker', ['exec', bed, 'rm', '-rf', `/home/${who}/studio`], { timeout: 120_000 })
   const browser = await engine.launch()
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, extraHTTPHeaders: { 'x-pw-user-token': token } })
   await ctx.addInitScript(u => { try { for (const k of [u, `user:${u}`]) localStorage.setItem(`ade-first-visit:${k}`, '1') } catch {} }, who)

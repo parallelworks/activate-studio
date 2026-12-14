@@ -615,6 +615,14 @@ func (m *Module) runSessionsNote(r *http.Request, ctx ToolCtx, slug string) stri
 	return strings.Join(lines, "\n")
 }
 
+// openInTerminal is where a session on site opens in a terminal, and the command.
+func openInTerminal(site, session string) string {
+	if s := pwSites(); s != nil && site == agentsites.Local {
+		return " on the Studio's computer with " + s.Daemon.ResumeCommand(session)
+	}
+	return " there with pw code attach " + site + "/" + session
+}
+
 var matchWords = regexp.MustCompile(`[|,\s]+`)
 
 func (m *Module) toolListSessions(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -832,7 +840,7 @@ func (m *Module) toolStartAgent(r *http.Request, args map[string]any, ctx ToolCt
 		lib = ", the library folder " + tmpl(l) + " (what it writes there is indexed and linked when agent_status finds it finished)"
 	}
 	return &Outcome{Result: "Started pw code session " + tmpl(prop(st, "session")) + " on " + site + " (" + tmpl(prop(st, "host")) + "), workspace " + tmpl(prop(st, "workspace")) + lib + ", mode " + tmpl(prop(st, "mode")) + goal +
-		". Follow it with agent_status (wait lets it block until the agent finishes); it can also be opened in a terminal there with pw code attach " + site + "/" + tmpl(prop(st, "session")) + ".", Summary: "agent started on " + site}, nil
+		". Follow it with agent_status (wait lets it block until the agent finishes); it can also be opened in a terminal" + openInTerminal(site, tmpl(prop(st, "session"))) + ".", Summary: "agent started on " + site}, nil
 }
 
 func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {

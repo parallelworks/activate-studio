@@ -1,0 +1,610 @@
+{
+ "mac-e4b": [
+  {
+   "dest": "pocket/english/embeddings/jane.safetensors",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/embeddings/jane.safetensors",
+   "size": 7374072,
+   "sha256": "37386227ca8ec5bf1b8e516c13d132ce5ff5437a304fe90129a1c62f41d9a008"
+  },
+  {
+   "dest": "pocket/english/pocket-tts-english-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/pocket-tts-english-q8_0.gguf",
+   "size": 127856704,
+   "sha256": "0315406421d515d9ffbde49ed998832ff2962562ef8abde440c85fa0a27d8b2a"
+  },
+  {
+   "dest": "speakrail-e4b-adapter-mlx/adapter_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/adapter/adapter_config.json",
+   "size": 374,
+   "git": "525246bb96b0233d8a8fda405042c31a5e1358bf"
+  },
+  {
+   "dest": "speakrail-e4b-adapter-mlx/adapter_model.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/adapter/adapter_model.safetensors",
+   "size": 139603308,
+   "sha256": "6ba3cd31e78989cb97ba0a110662851fa6c45d5f183f8dc8f2cef774f65ae8c6"
+  },
+  {
+   "dest": "speakrail-e4b-adapter/tokenizer/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b-adapter/tokenizer/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b-adapter/tokenizer/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/config.json",
+   "size": 5225,
+   "git": "180747e7db74df3720fedf625c7e19fec45b566c"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/generation_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/generation_config.json",
+   "size": 208,
+   "git": "f6bc6f4146a610a3881015c90d36a78beb1333bb"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/model-00001-of-00004.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/model-00001-of-00004.safetensors",
+   "size": 1342177433,
+   "sha256": "f0baf36b7ad7aa7c14b286ecfe1725f9d5f2f1e11009956ce86e6e4b9cfaee28"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/model-00002-of-00004.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/model-00002-of-00004.safetensors",
+   "size": 5637144740,
+   "sha256": "d93f83bad7fe1f4d243a4d58e9b898c7aec68efe826735f25048ed77f9301795"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/model-00003-of-00004.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/model-00003-of-00004.safetensors",
+   "size": 2140858371,
+   "sha256": "cef3eb6a10456123ebb0d36718fb58f615eca29f6f3b9dcf0dd30a88e82c728f"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/model-00004-of-00004.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/model-00004-of-00004.safetensors",
+   "size": 343431310,
+   "sha256": "97e48822692b52e4ac9a95a3ba30c6920123dd23ff984bb395bb6c2f8675a304"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/model.safetensors.index.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/model.safetensors.index.json",
+   "size": 132712,
+   "git": "29e18584cb9eaf268c42033e615d837a92981962"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/processor_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/processor_config.json",
+   "size": 1689,
+   "git": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b-mlx/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "76dc42d319355d3dac111d419d6e466a016d599b",
+   "path": "mlx/model/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth",
+   "size": 9464958,
+   "sha256": "dfff5d52d20611c390bfa98415c1893df9fa2e6520264fe5f554fbaf59596a4b"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth.json",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth.json",
+   "size": 538,
+   "git": "e71547065328e31f54167f3deb236fd0dd58b740"
+  },
+  {
+   "dest": "voxtral/voxtral-mini-4b-realtime-2602-q4_k.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "fd2fe4c3195bc410f8b817bf7c7519fd822686fb",
+   "path": "Voxtral-Mini-4B-Realtime-2602-GGUF/voxtral-mini-4b-realtime-2602-q4_k.gguf",
+   "size": 3097667072,
+   "sha256": "a517af0bc95ff382ecf8b97501c726ebf8ff3db44549ca01854d23c00dc80c30"
+  }
+ ],
+ "nvidia-e4b-12gb": [
+  {
+   "dest": "pocket/english/embeddings/jane.safetensors",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/embeddings/jane.safetensors",
+   "size": 7374072,
+   "sha256": "37386227ca8ec5bf1b8e516c13d132ce5ff5437a304fe90129a1c62f41d9a008"
+  },
+  {
+   "dest": "pocket/english/pocket-tts-english-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/pocket-tts-english-q8_0.gguf",
+   "size": 127856704,
+   "sha256": "0315406421d515d9ffbde49ed998832ff2962562ef8abde440c85fa0a27d8b2a"
+  },
+  {
+   "dest": "speakrail-e4b/adapter/adapter_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "adapter_config.json",
+   "size": 374,
+   "git": "525246bb96b0233d8a8fda405042c31a5e1358bf"
+  },
+  {
+   "dest": "speakrail-e4b/adapter/adapter_model.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "adapter_model.safetensors",
+   "size": 139603296,
+   "sha256": "d03b2a76f28fcddac9ab1c031f762783b0707048a1173661f82d141b2281fef4"
+  },
+  {
+   "dest": "speakrail-e4b/model/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b/model/config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "config.json",
+   "size": 22393,
+   "git": "cc8c5ca64e33c073a961fc35777c38badb2efd52"
+  },
+  {
+   "dest": "speakrail-e4b/model/generation_config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "generation_config.json",
+   "size": 208,
+   "git": "f6bc6f4146a610a3881015c90d36a78beb1333bb"
+  },
+  {
+   "dest": "speakrail-e4b/model/model.safetensors",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "model.safetensors",
+   "size": 11513861828,
+   "sha256": "19d89d2a4b3e401a3eae75ec08ab112810421a036c91d8c8226b686be7fe0c5d"
+  },
+  {
+   "dest": "speakrail-e4b/model/processor_config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "processor_config.json",
+   "size": 1689,
+   "git": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+  },
+  {
+   "dest": "speakrail-e4b/model/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b/model/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "speakrail-e4b/token_rows.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "token_rows.safetensors",
+   "size": 586000,
+   "sha256": "8d3b2e9300634bee710367fb050643fd39d4eb49db98f254008f3d30068cb480"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth",
+   "size": 9464958,
+   "sha256": "dfff5d52d20611c390bfa98415c1893df9fa2e6520264fe5f554fbaf59596a4b"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth.json",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth.json",
+   "size": 538,
+   "git": "e71547065328e31f54167f3deb236fd0dd58b740"
+  },
+  {
+   "dest": "voxtral/voxtral-mini-4b-realtime-2602-q4_k.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "fd2fe4c3195bc410f8b817bf7c7519fd822686fb",
+   "path": "Voxtral-Mini-4B-Realtime-2602-GGUF/voxtral-mini-4b-realtime-2602-q4_k.gguf",
+   "size": 3097667072,
+   "sha256": "a517af0bc95ff382ecf8b97501c726ebf8ff3db44549ca01854d23c00dc80c30"
+  }
+ ],
+ "nvidia-e4b-16gb": [
+  {
+   "dest": "pocket/english/embeddings/jane.safetensors",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/embeddings/jane.safetensors",
+   "size": 7374072,
+   "sha256": "37386227ca8ec5bf1b8e516c13d132ce5ff5437a304fe90129a1c62f41d9a008"
+  },
+  {
+   "dest": "pocket/english/pocket-tts-english-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/pocket-tts-english-q8_0.gguf",
+   "size": 127856704,
+   "sha256": "0315406421d515d9ffbde49ed998832ff2962562ef8abde440c85fa0a27d8b2a"
+  },
+  {
+   "dest": "speakrail-e4b/adapter/adapter_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "adapter_config.json",
+   "size": 374,
+   "git": "525246bb96b0233d8a8fda405042c31a5e1358bf"
+  },
+  {
+   "dest": "speakrail-e4b/adapter/adapter_model.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "adapter_model.safetensors",
+   "size": 139603296,
+   "sha256": "d03b2a76f28fcddac9ab1c031f762783b0707048a1173661f82d141b2281fef4"
+  },
+  {
+   "dest": "speakrail-e4b/model/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b/model/config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "config.json",
+   "size": 22393,
+   "git": "cc8c5ca64e33c073a961fc35777c38badb2efd52"
+  },
+  {
+   "dest": "speakrail-e4b/model/generation_config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "generation_config.json",
+   "size": 208,
+   "git": "f6bc6f4146a610a3881015c90d36a78beb1333bb"
+  },
+  {
+   "dest": "speakrail-e4b/model/model.safetensors",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "model.safetensors",
+   "size": 11513861828,
+   "sha256": "19d89d2a4b3e401a3eae75ec08ab112810421a036c91d8c8226b686be7fe0c5d"
+  },
+  {
+   "dest": "speakrail-e4b/model/processor_config.json",
+   "repo": "google/gemma-4-E4B-it-qat-w4a16-ct",
+   "revision": "6cd26aaa2357fb2bad8c51699a7558a4d1a965bb",
+   "path": "processor_config.json",
+   "size": 1689,
+   "git": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+  },
+  {
+   "dest": "speakrail-e4b/model/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b/model/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "speakrail-e4b/token_rows.safetensors",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "token_rows.safetensors",
+   "size": 586000,
+   "sha256": "8d3b2e9300634bee710367fb050643fd39d4eb49db98f254008f3d30068cb480"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/chat_template.jinja",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/tokenizer.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-e4b/tokenizer/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-E4B-it-qat-Speakrail-181026",
+   "revision": "41d5549664bd1422f679bb32c3e83ebee9b896ee",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth",
+   "size": 9464958,
+   "sha256": "dfff5d52d20611c390bfa98415c1893df9fa2e6520264fe5f554fbaf59596a4b"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth.json",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth.json",
+   "size": 538,
+   "git": "e71547065328e31f54167f3deb236fd0dd58b740"
+  },
+  {
+   "dest": "voxtral/voxtral-mini-4b-realtime-2602-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "e36610ac69b5262e914a52635324050bee8f1ad2",
+   "path": "Voxtral-Mini-4B-Realtime-2602-GGUF/voxtral-mini-4b-realtime-2602-q8_0.gguf",
+   "size": 5104567264,
+   "sha256": "0312a5ceafc6ee4a19a32da458cab6485e3b86b1b563c7bb7150aeae295c1769"
+  }
+ ],
+ "nvidia-12b-24gb-highctx": [
+  {
+   "dest": "pocket/english/embeddings/jane.safetensors",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/embeddings/jane.safetensors",
+   "size": 7374072,
+   "sha256": "37386227ca8ec5bf1b8e516c13d132ce5ff5437a304fe90129a1c62f41d9a008"
+  },
+  {
+   "dest": "pocket/english/pocket-tts-english-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "661a224e9d9adbd49c01626f85e426f5f425d771",
+   "path": "PocketTTS-GGUF/english/pocket-tts-english-q8_0.gguf",
+   "size": 127856704,
+   "sha256": "0315406421d515d9ffbde49ed998832ff2962562ef8abde440c85fa0a27d8b2a"
+  },
+  {
+   "dest": "speakrail-gemma/adapter/adapter_config.json",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "adapter_config.json",
+   "size": 374,
+   "git": "0fd0c03f409f077089ab4740012799b2b7f4dd0c"
+  },
+  {
+   "dest": "speakrail-gemma/adapter/adapter_model.safetensors",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "adapter_model.safetensors",
+   "size": 262373840,
+   "sha256": "913d0ecf6e5598592a4c4243ec013e9749cec0ad2be0d6103ea717c5bd6856e8"
+  },
+  {
+   "dest": "speakrail-gemma/model/chat_template.jinja",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-gemma/model/config.json",
+   "repo": "google/gemma-4-12B-it-qat-w4a16-ct",
+   "revision": "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee",
+   "path": "config.json",
+   "size": 6183,
+   "git": "9335eafc0d2138b6bd4adfd09f5d3999b2f2a757"
+  },
+  {
+   "dest": "speakrail-gemma/model/generation_config.json",
+   "repo": "google/gemma-4-12B-it-qat-w4a16-ct",
+   "revision": "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee",
+   "path": "generation_config.json",
+   "size": 255,
+   "git": "2528bb46703f6abf6489b1bd15e6a724ab4525d7"
+  },
+  {
+   "dest": "speakrail-gemma/model/model.safetensors",
+   "repo": "google/gemma-4-12B-it-qat-w4a16-ct",
+   "revision": "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee",
+   "path": "model.safetensors",
+   "size": 10264229896,
+   "sha256": "60b6e3989502969d8ae04185d72ecbbc7db63978d5af747a493d53895aa6bfa3"
+  },
+  {
+   "dest": "speakrail-gemma/model/processor_config.json",
+   "repo": "google/gemma-4-12B-it-qat-w4a16-ct",
+   "revision": "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee",
+   "path": "processor_config.json",
+   "size": 1382,
+   "git": "b889adcd78015bf5a0139438c5fb0b7067529a61"
+  },
+  {
+   "dest": "speakrail-gemma/model/tokenizer.json",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-gemma/model/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "speakrail-gemma/token_rows.safetensors",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "token_rows.safetensors",
+   "size": 169208,
+   "sha256": "1b8e4089a112a4a2605ce6eee58c43c787e2749bcb8c856276dc519d57e30972"
+  },
+  {
+   "dest": "speakrail-gemma/tokenizer/chat_template.jinja",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/chat_template.jinja",
+   "size": 18683,
+   "git": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+  },
+  {
+   "dest": "speakrail-gemma/tokenizer/tokenizer.json",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/tokenizer.json",
+   "size": 15150736,
+   "sha256": "f7fa088e59a7c7d935ddff8911cf0a901ccdb927ca9cc677c5c1de4bcee22b48"
+  },
+  {
+   "dest": "speakrail-gemma/tokenizer/tokenizer_config.json",
+   "repo": "speakrail/gemma-4-12B-it-qat-Speakrail",
+   "revision": "f1004b2763dafee266f108bb2f5167554b984c48",
+   "path": "tokenizer/tokenizer_config.json",
+   "size": 3671,
+   "git": "f27c2f3be3f1852d04707e64c3b1f7c8fb948d9c"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth",
+   "size": 9464958,
+   "sha256": "dfff5d52d20611c390bfa98415c1893df9fa2e6520264fe5f554fbaf59596a4b"
+  },
+  {
+   "dest": "turn_head/turn_head.vxth.json",
+   "repo": "speakrail/speakrail-voxtral-realtime-2602-turnhead-2611",
+   "revision": "f0cfe64e4941c95d3cac650bd7773ea0f75b284c",
+   "path": "turn_head.vxth.json",
+   "size": 538,
+   "git": "e71547065328e31f54167f3deb236fd0dd58b740"
+  },
+  {
+   "dest": "voxtral/voxtral-mini-4b-realtime-2602-q8_0.gguf",
+   "repo": "audio-cpp/audio.cpp-gguf",
+   "revision": "e36610ac69b5262e914a52635324050bee8f1ad2",
+   "path": "Voxtral-Mini-4B-Realtime-2602-GGUF/voxtral-mini-4b-realtime-2602-q8_0.gguf",
+   "size": 5104567264,
+   "sha256": "0312a5ceafc6ee4a19a32da458cab6485e3b86b1b563c7bb7150aeae295c1769"
+  }
+ ]
+}

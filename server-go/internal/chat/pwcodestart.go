@@ -195,7 +195,7 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 // Without them the session starts all the same, and its chat says so.
 func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwcode.RelayClient, mach *jsonv.Object, p startPick, chatModel string) (*conversations.PWCodeLink, error) {
 	name := firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), p.machine)
-	has, give, toolsURL, toolsWhy := m.machineTools(r, mach, p.tools)
+	has, give, toolsURL, toolsWhy := m.machineTools(ctx, r, mach, p.tools)
 	attach := give == "attach"
 	// Given with the create request, it has them from its first turn.
 	has = has || give == "create"
@@ -215,7 +215,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 	if give == "create" {
 		req.Set("mcpServers", []any{jsonv.NewObject("name", studioMCPName, "url", toolsURL, "platformAuth", true)})
 		allows := []any{}
-		for _, rule := range machineRules(m.bridgeAllows(r)) {
+		for _, rule := range machineRules(studioMCPName, m.bridgeAllows(r)) {
 			allows = append(allows, rule)
 		}
 		req.Set("allowedTools", allows)
@@ -236,6 +236,9 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 			}
 		}
 		s, err = m.createWithLast(auth.ContextWithUser(ctx, user(r)), r, client, req, p.last)
+	}
+	if pwcode.OnAnotherPlatform(err) != nil {
+		return nil, err
 	}
 	if err != nil {
 		code := 502
@@ -280,7 +283,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 			return nil, pwErr(502, "The session started on "+name+", but it did not take the message: "+apiMessage(err))
 		}
 	}
-	if !has && give == "" && toolsURL != "" && m.bridgePrefs().get(userID(r), p.machine).URL == toolsURL {
+	if pref := m.bridgePrefs().get(m.toolsWho(r), p.machine); !has && give == "" && toolsURL != "" && pref.URL == toolsURL && !pref.Relay {
 		// It reached them as it started, through an entry the person added.
 		has, link.ToolsError = true, ""
 	}
@@ -293,16 +296,25 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 // tools for the viewer: pw code there has them (has), as the Studio last set
 // it up or sets it up now (bridgeAtStart), or the session is given them, with
 // its create request ("create") or attached as it starts ("attach"), at
-// toolsURL. why is what kept them from being added there.
-func (m *Module) machineTools(r *http.Request, mach *jsonv.Object, chose *bool) (has bool, give, toolsURL, why string) {
+// toolsURL. why is what kept them from being added there. Tools that come
+// over a relay (toolsrelay.go) need it up first, as pw code asks for them
+// when a session starts.
+func (m *Module) machineTools(ctx context.Context, r *http.Request, mach *jsonv.Object, chose *bool) (has bool, give, toolsURL, why string) {
 	toolsURL, why = m.bridgeReach(r)
 	if why != "" {
 		return false, "", "", ""
 	}
 	b := machOf(mach)
-	p := m.bridgePrefs().get(userID(r), b.ID)
+	if toolsEntry(toolsURL) == relayEntry {
+		// No machine reaches an address of the Studio's.
+		b.Attach, b.Create = false, false
+	}
+	p := m.bridgePrefs().get(m.toolsWho(r), b.ID)
 	switch {
 	case p.URL == toolsURL:
+		if relayed, up, why := m.toolsRelayReady(ctx, r, b.ID, 15*time.Second); relayed && !up {
+			return false, "", toolsURL, relayDownWhy(firstNonEmpty(b.Name, b.ID), why)
+		}
 		return true, "", toolsURL, ""
 	case !b.gives():
 		has, why = m.bridgeAtStart(r, b, toolsURL, chose)
@@ -324,8 +336,14 @@ const relayInstructionsHead = "\n\nFrom ACTIVATE Studio, for this session (the p
 // one the Studio makes. The platform's create takes no instructions, and
 // pw code gives the model none that an MCP server sends.
 func (m *Module) relayInstructions(r *http.Request) string {
-	return relayInstructionsHead + m.pwcodePrompt(m.personTools(r, m.personCtx(r)), folderElsewhere, false) +
-		"\n\nIf this session has no " + studioToolPrefix + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
+	url, _ := m.bridgeReach(r)
+	entry := toolsEntry(url)
+	other := ""
+	if entry == relayEntry {
+		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
+	}
+	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
+		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
 }
 
 // startFromCode is codesessions.StartInChat: a Code page session starts as
@@ -441,8 +459,9 @@ func personaElsewhere(persona, machine string) string {
 }
 
 // startMode is the permission mode a session on mach starts in: the one
-// asked for, refused above the machine's remote ceiling, else the Studio's
-// own for pw code, narrowed to the ceiling, else read-only.
+// asked for, refused above the machine's remote ceiling, else the default
+// (defaultStartMode), with a deployment's plan, which goes to no other
+// machine, as read-only.
 func (m *Module) startMode(mach *jsonv.Object, name, asked string) (string, error) {
 	ceiling, why := remoteCeiling(mach)
 	if asked != "" {
@@ -455,17 +474,60 @@ func (m *Module) startMode(mach *jsonv.Object, name, asked string) (string, erro
 		}
 		return asked, nil
 	}
-	mode := m.eff().PWCodePermissionMode
-	if _, ok := modeRank[mode]; !ok {
-		return "read-only", nil
-	}
-	if modeRank[mode] > modeRank[ceiling] {
-		mode = ceiling
-	}
-	if mode == "auto" && !takesMode(mach, "auto") {
-		mode = "accept-edits"
+	mode := defaultStartMode(m.eff().PWCodePermissionMode, ceiling, func(x string) bool { return takesMode(mach, x) })
+	if mode == pwcode.PlanMode {
+		mode = "read-only"
 	}
 	return mode, nil
+}
+
+// startDefault is the mode a new chat starts in where the person chose
+// none, as its composer shows it (newChatStart.ts).
+const startDefault = "auto"
+
+// defaultStartMode is the permission mode a session starts in where the
+// person chose none: the deployment's (Settings, pw code permissions),
+// else auto, held to the machine's ceiling, and accept-edits on a pw code
+// too old for auto. It is never bypass-permissions, which only a person
+// picks, even where the machine takes it. A deployment's plan has no rank
+// and is passed back as it is. takes says whether the machine's pw code
+// lists a mode.
+func defaultStartMode(deployed, ceiling string, takes func(string) bool) string {
+	mode := firstNonEmpty(deployed, startDefault)
+	if mode == pwcode.PlanMode {
+		return mode
+	}
+	rank, ok := modeRank[mode]
+	if !ok || mode == "bypass-permissions" {
+		return "read-only"
+	}
+	if c, ok := modeRank[ceiling]; !ok {
+		return "read-only"
+	} else if rank > c {
+		mode = ceiling
+	}
+	if mode == "auto" && !takes("auto") {
+		mode = "accept-edits"
+	}
+	return mode
+}
+
+// ownStartMode is the mode a session the Studio makes on its own machine
+// starts in where nobody chose one: the default, held to what that
+// machine's pw code says it takes, as the composer holds it. Where the
+// daemon has not said, the deployment's mode as it is, or "" for pw
+// code's own default.
+func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed string) string {
+	here, err := m.pwcodeHereCached(ctx, r)
+	if err != nil || here == nil || here.status == nil {
+		return deployed
+	}
+	st := jsonv.Obj(here.status)
+	if st == nil {
+		return deployed
+	}
+	ceiling, _ := remoteCeiling(st)
+	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
 }
 
 // takesMode says whether mach's pw code lists mode; one that lists none is
@@ -600,6 +662,11 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 	persona := extensions.NormalizeName(r.URL.Query().Get("persona"))
 	out := reqbody.O("available", true, "machines", machines, "sessions", recent,
 		"machine", directMachine, "folder", m.startFolder(r, persona), "remote", remote)
+	// The mode Settings starts new chats in, which the composer shows
+	// before its own default.
+	if mode := m.eff().PWCodePermissionMode; mode != "" {
+		out.SetValue("permissionMode", mode)
+	}
 	if ownOnly {
 		out.SetValue("partial", true)
 	}

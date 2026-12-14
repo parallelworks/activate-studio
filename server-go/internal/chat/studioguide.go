@@ -150,6 +150,8 @@ func (m *Module) mcpSpecs(r *http.Request, person bool, chat *chatToken) []ToolS
 	switch {
 	case person:
 		return m.personTools(r, m.personCtx(r))
+	case chat != nil && chat.Harness != "":
+		return m.harnessTools(r)
 	case chat != nil:
 		return m.chatTools(r, grantDelegates(chat.Conv))
 	}

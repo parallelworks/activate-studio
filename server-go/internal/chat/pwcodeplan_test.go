@@ -11,7 +11,8 @@ import (
 // pw code keeps the mode of any session, /plan's too, as the mode of every
 // later one that names none: a new chat starts as the settings say all the
 // same, and a chat that plans goes on planning in the session that takes
-// over from its own.
+// over from its own. This daemon names no ceiling and lists no modes, so a
+// new chat asks for accept-edits, the widest it takes below auto.
 func TestPlanModeStaysInTheChatThatAskedForIt(t *testing.T) {
 	kept := "plan"
 	modes := []string{}
@@ -54,7 +55,7 @@ func TestPlanModeStaysInTheChatThatAskedForIt(t *testing.T) {
 	}
 	fresh := m.Conv.Create(nil, "")
 	say(fresh.ID)
-	took("plan", "deleted", "accept-edits")
+	took("accept-edits")
 
 	// The same session goes on.
 	say(fresh.ID)
@@ -80,7 +81,7 @@ func TestPlanModeStaysInTheChatThatAskedForIt(t *testing.T) {
 	old()
 	kept = "plan"
 	say(fresh.ID)
-	took("plan", "deleted", "accept-edits")
+	took("accept-edits")
 }
 
 // The Studio's own setting, Plan first, is asked for and kept.

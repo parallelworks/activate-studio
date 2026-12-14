@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,5 +122,99 @@ func TestScanLatest(t *testing.T) {
 		if got := fmt.Sprint(s.Locked); got != wantLocked {
 			t.Fatalf("Locked = %s, want %s", got, wantLocked)
 		}
+	}
+}
+
+// A folder with many folders in it is read by no more goroutines at once
+// than the scan's slots and its caller, and every folder is still found.
+func TestScansBounded(t *testing.T) {
+	root := t.TempDir()
+	const wide, deep = 100, 3
+	for i := range wide {
+		for j := range deep {
+			if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("w%02d", i), fmt.Sprintf("d%d", j)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("w%02d", i), "f.txt"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantLocked := "[]"
+	if lockingUser() {
+		ro := filepath.Join(root, "w07")
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(ro, 0o755) })
+		wantLocked = "[{w07 [d0 d1 d2]}]"
+	}
+	var inside, most atomic.Int64
+	scanVisit = func() {
+		n := inside.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(2 * time.Millisecond)
+		inside.Add(-1)
+	}
+	t.Cleanup(func() { scanVisit = nil })
+	limit := int64(scanWorkers() + 1)
+	for name, scan := range map[string]func() (int, []Locked){
+		"ScanLatest": func() (int, []Locked) {
+			s := ScanLatest(root, skipfile.Default)
+			return len(s.Order), s.Locked
+		},
+		"surveyDirs": func() (int, []Locked) { return surveyDirs(root, false, skipfile.Default) },
+	} {
+		most.Store(0)
+		folders, locked := scan()
+		if folders != 1+wide*(1+deep) {
+			t.Errorf("%s found %d folders, want %d", name, folders, 1+wide*(1+deep))
+		}
+		if got := fmt.Sprint(locked); got != wantLocked {
+			t.Errorf("%s Locked = %s, want %s", name, got, wantLocked)
+		}
+		if m := most.Load(); m < 2 || m > limit {
+			t.Errorf("%s read %d folders at once, want 2 to %d", name, m, limit)
+		}
+	}
+}
+
+// The walk of a big folder says how many folders it has read, so a sync can
+// show it is moving before it knows the total.
+func TestScanLatestProgressCountsFolders(t *testing.T) {
+	root := t.TempDir()
+	const n = 60
+	for i := range n {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%02d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var last atomic.Int64
+	s := ScanLatestProgress(root, skipfile.Default, func(done int) { last.Store(int64(done)) })
+	if got := last.Load(); got != int64(len(s.Order)) {
+		t.Fatalf("progress ended at %d folders, want the scan's %d", got, len(s.Order))
+	}
+	if got := last.Load(); got != n+1 {
+		t.Fatalf("progress ended at %d, want %d", got, n+1)
+	}
+}
+
+// The count the build makes before the index, with the same progress.
+func TestSurveyDirsProgressCountsFolders(t *testing.T) {
+	root := t.TempDir()
+	const n = 40
+	for i := range n {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%02d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var last atomic.Int64
+	total, _ := surveyDirsProgress(root, false, skipfile.Default, func(done int) { last.Store(int64(done)) })
+	if got := last.Load(); got != int64(total) {
+		t.Fatalf("progress ended at %d folders, want the survey's %d", got, total)
+	}
+	if total != n+1 {
+		t.Fatalf("survey counted %d, want %d", total, n+1)
 	}
 }

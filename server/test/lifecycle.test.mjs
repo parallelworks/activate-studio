@@ -17,7 +17,7 @@ test('settings round-trip, and a shell sources them to the same values', () => {
   L.saveLauncherSetting('KB_ROOT', '/Users/alex/Research')
   assert.deepEqual(L.readLauncherSettings(), { KB_ROOT: '/Users/alex/Research', PORT: '4180' })
   L.saveLauncherSetting('LABEL', "Alex's notes")
-  const out = execFileSync('sh', ['-c', `. "${process.env.STUDIO_CONFIG_FILE}"; printf '%s|%s' "$KB_ROOT" "$LABEL"`], { encoding: 'utf8' })
+  const out = execFileSync('sh', ['-c', `. "${process.env.STUDIO_CONFIG_FILE}"; printf '%s|%s' "$KB_ROOT" "$LABEL"`], { encoding: 'utf8', timeout: 120_000 })
   assert.equal(out, "/Users/alex/Research|Alex's notes")
   assert.throws(() => L.saveLauncherSetting('bad name', 'x'))
   assert.throws(() => L.saveLauncherSetting('X', 'two\nlines'))

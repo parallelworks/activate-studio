@@ -27,23 +27,16 @@ import (
 
 // A person's own space (docs/MULTI-USER.md, Personal spaces): a folder they
 // own on the cluster the Studio runs beside, indexed, read and written as
-// them over their own session. The index goes in their ~/.activate-studio,
-// which only they can open, and GUFI runs from their own copy there, so no
-// other account can change what runs as them.
-
-// SuggestedSpace is the folder offered first.
-const SuggestedSpace = "~/studio"
+// them over their own session. The index goes in a folder only they can
+// open (indexplace.go), and GUFI runs from their own copy in their
+// ~/.activate-studio, so no other account can change what runs as them.
 
 // chooseInstead is home's line, "Choose a folder inside it, such as
-// ~/studio.", for a folder that cannot be a library: on a cloud cluster
-// with storage that outlives it, the person's folder there instead, since
-// home is deleted with the cluster (docs/MULTI-USER.md, Home folders on
-// cloud clusters).
+// ~/studio.", for a folder that cannot be a library: where My library goes
+// in /shared there, the folder it goes in instead.
 func (m *Module) chooseInstead(ctx context.Context, h probeHost, home string) string {
-	if !remote.IsSSH(h.Site) {
-		if p := m.CloudWhere(ctx, h.Site, h.Key).Lasting("studio"); p != "" {
-			return "Choose a folder of yours on storage that outlives the cluster, such as " + p + "."
-		}
+	if p, err := m.suggestedSpace(ctx, h.Site, h.Key); err == nil && p != SuggestedSpace {
+		return "Choose a folder of yours, such as " + p + "."
 	}
 	return home + ", such as " + SuggestedSpace + "."
 }
@@ -63,7 +56,8 @@ func HomeCluster() string { return libraries.HomeCluster() }
 // how another account could write in it or move it (transfers.LooseSh,
 // with $4 the grants its owner made from the Studio; with $5 1 the way its
 // path is written as well), whether its file system takes ACLs, and where
-// GUFI ($2 the Studio's copy) can run from.
+// GUFI ($2 the Studio's copy) can run from. With $6 a library's pin, ACLs
+// are tried only in that folder: the path may lead elsewhere now.
 const spaceCheckSh = `umask 077
 LOOSE_OK=$4
 ` + transfers.LooseSh + nearFn + `
@@ -107,7 +101,12 @@ done
 # A library's folder is reached by its path again each time.
 if [ -z "$w" ] && [ "$5" = 1 ]; then w=$(looseroute "$p"); d=${w#* }; w=${w%% *}; fi
 if [ -n "$w" ]; then echo "unsafe=$w $d"; fi
-if [ "$(lz_stat %u %u "$r")" = "$lz_uid" ] && [ -w "$r" ]; then
+# Trying ACLs makes a file: never in a folder the library is not pinned to.
+now=$(lz_stat %i %i "$r"):$(lz_stat %u %u "$r")
+case "$6" in 0:*) now=0:${now#*:} ;; esac
+if [ -n "$6" ] && [ "$6" != "$now" ]; then
+  echo acl=unchecked
+elif [ "$(lz_stat %u %u "$r")" = "$lz_uid" ] && [ -w "$r" ]; then
   # A new file, held open, so that the ACL goes to it and to no other.
   t="$r/.studio-acl-$$-$RANDOM$RANDOM"
   set -C
@@ -203,6 +202,9 @@ type spaceFound struct {
 	// whether no other account could have put it there.
 	Pin    string
 	steady bool
+	// aclUnchecked: ACLs were not tried, the folder not being the one the
+	// library is pinned to (spaceAsk.pin); what was recorded stands.
+	aclUnchecked bool
 }
 
 // shareWhy is why the folder cannot be shared from here, "" when it can.
@@ -312,6 +314,9 @@ type spaceAsk struct {
 	grants []string
 	// folderOnly: what the folder is, without GUFI.
 	folderOnly bool
+	// pin: the library's, for a check of a folder it already has; ACLs
+	// are tried only when the folder is still that one.
+	pin string
 }
 
 // grantsLine is the grants as LOOSE_OK takes them.
@@ -342,7 +347,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	if m.Pool.IsDirect(h.Site, h.Key) {
 		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
 	}
-	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", sudoAsks(h, spaceCheckSh), "_", q.folder, v, flag, grantsLine(q.grants), route}, 90*time.Second)
+	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", sudoAsks(h, spaceCheckSh), "_", q.folder, v, flag, grantsLine(q.grants), route, q.pin}, 90*time.Second)
 	if err != nil && m.Pool.IsDirect(h.Site, h.Key) {
 		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
 	}
@@ -358,7 +363,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 		return nil, apierr.New(502, "%s did not say which account your session reaches: %s", h.Name, lastOrExit(res.Stderr, res.Code))
 	}
 	user, home := kv["user"], kv["home"]
-	f := &spaceFound{Home: home, Info: libraries.SpaceInfo{Account: user, UID: uid, FS: fsName(kv["fs"]), ACL: kv["acl"] == "1"}}
+	f := &spaceFound{Home: home, Info: libraries.SpaceInfo{Account: user, UID: uid, FS: fsName(kv["fs"]), ACL: kv["acl"] == "1"}, aclUnchecked: kv["acl"] == "unchecked"}
 	add := func(s step) { f.Steps = append(f.Steps, s) }
 	done := func() *spaceFound { f.OK = allOK(f.Steps); return f }
 	add(step{Name: "account", OK: true, Detail: fmt.Sprintf("Your session reaches %s as %s (uid %d). The folder is indexed and read as that account.", h.Name, user, uid)})
@@ -485,7 +490,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	case self != "":
 		others("folder", "Who can write it is not known", "Who can write in "+f.Real+" could not be read", "Another account may be able to.", "Check it there, then"+strings.TrimPrefix(again, " and"))
 	case mode&0o055 != 0:
-		add(step{Name: "folder", OK: true, Warn: true, Short: "Others can read it", Detail: fmt.Sprintf("Other accounts can open %s now (mode %s). The index stays in your ~/.activate-studio, which only you can open; to keep the files to yourself too, run chmod 700 on the folder.", f.Real, kv["mode"])})
+		add(step{Name: "folder", OK: true, Warn: true, Short: "Others can read it", Detail: fmt.Sprintf("Other accounts can open %s now (mode %s). The index stays in a folder only you can open; to keep the files to yourself too, run chmod 700 on the folder.", f.Real, kv["mode"])})
 	default:
 		add(step{Name: "folder", OK: true, Detail: "Only you can open " + f.Real + "."})
 	}
@@ -755,10 +760,14 @@ func (m *Module) spaceStatus(w who) *jsonv.Object {
 		"pw", m.keyOf(w, w.owner()) != "", "ssh", w.sshAllowed())
 }
 
-func spaceFolder(b *jsonv.Object) (string, error) {
+func (m *Module) spaceFolder(ctx context.Context, t *spaceTarget, b *jsonv.Object) (string, error) {
 	v := field(b, "sourceRoot")
 	if v == nil || str(v) == "" {
-		return SuggestedSpace, nil
+		p, err := m.suggestedSpace(ctx, t.site, t.key)
+		if err != nil {
+			return "", m.reachErr(ctx, t, err)
+		}
+		return p, nil
 	}
 	p, err := remotePath(v, "folder")
 	if err != nil {
@@ -769,8 +778,8 @@ func spaceFolder(b *jsonv.Object) (string, error) {
 
 // spaceRequest is the folder a request asks to index, and the parts of a
 // build it may name: the index folder and GUFI's.
-func spaceRequest(b *jsonv.Object) (spaceAsk, *string, error) {
-	folder, err := spaceFolder(b)
+func (m *Module) spaceRequest(ctx context.Context, t *spaceTarget, b *jsonv.Object) (spaceAsk, *string, error) {
+	folder, err := m.spaceFolder(ctx, t, b)
 	if err != nil {
 		return spaceAsk{}, nil, err
 	}
@@ -798,7 +807,7 @@ func myLibraryWhy(f *spaceFound, idx *string) string {
 	case f.GufiLoose:
 		return "My library is indexed only with a GUFI no other account can change, which runs as you."
 	case deref(idx) != "":
-		return "My library keeps its index in ~/.activate-studio, which only you can open. Leave the index folder empty."
+		return "My library keeps its index in a folder only you can open. Leave the index folder as it is."
 	}
 	return ""
 }
@@ -810,7 +819,7 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 	if err != nil {
 		return nil, err
 	}
-	q, idx, err := spaceRequest(b)
+	q, idx, err := m.spaceRequest(ctx, t, b)
 	if err != nil {
 		return nil, err
 	}
@@ -837,7 +846,7 @@ func (m *Module) testSpace(ctx context.Context, w who, b *jsonv.Object) (*jsonv.
 			}
 		}
 		f.OK = allOK(f.Steps)
-		o = f.json().Set("embedMB", undef(p.EmbedMB)).Set("embedWhy", undef(p.EmbedWhy))
+		o = f.json().Set("indexDir", undef(p.IndexDir)).Set("embedMB", undef(p.EmbedMB)).Set("embedWhy", undef(p.EmbedWhy))
 		// The source folder as the folder check found it, then the index's.
 		sudo := []string{}
 		if f.Sudo {
@@ -914,7 +923,7 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 		return nil, 0, "", err
 	}
 	owner, site, key := t.owner, t.site, t.key
-	q, idx, err := spaceRequest(b)
+	q, idx, err := m.spaceRequest(ctx, t, b)
 	if err != nil {
 		return nil, 0, "", err
 	}
@@ -1001,8 +1010,8 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 
 // foundAt is what the check finds of a library's folder now; nil where it
 // could not be read.
-func (m *Module) foundAt(ctx context.Context, h probeHost, folder string, grants []string) *spaceFound {
-	f, err := m.checkSpace(ctx, h, spaceAsk{folder: folder, grants: grants, folderOnly: true})
+func (m *Module) foundAt(ctx context.Context, h probeHost, folder string, grants []string, pin string) *spaceFound {
+	f, err := m.checkSpace(ctx, h, spaceAsk{folder: folder, grants: grants, folderOnly: true, pin: pin})
 	if err != nil || f.Real == "" || f.Missing {
 		return nil
 	}
@@ -1046,9 +1055,13 @@ func (f *spaceFound) keep(d *libraries.UserDef) {
 	if d.Space != nil {
 		return
 	}
+	was := d.Own
 	d.Own = nil
 	if f.Owned {
 		info := f.Info
+		if f.aclUnchecked && was != nil {
+			info.ACL = was.ACL
+		}
 		d.Own = &info
 	}
 }

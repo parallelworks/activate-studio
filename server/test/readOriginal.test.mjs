@@ -58,7 +58,7 @@ db.execute('CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDE
 for n, (name, text) in enumerate(json.load(sys.stdin)):
     db.execute('INSERT INTO words VALUES (?, ?, ?)', (str(n), name, text))
 db.commit()
-`, folder], { input: JSON.stringify(rows) })
+`, folder], { input: JSON.stringify(rows), timeout: 30_000 })
 }
 
 const LONG = 'x'.repeat(500_000)
@@ -78,7 +78,7 @@ write(path.join(docsFiles, 'secret', 'outside.md'), 'not for the library')
 // An index that has no words table at all.
 const bareIndex = path.join(dir, 'bare-index')
 fs.mkdirSync(path.join(bareIndex, 'notes'), { recursive: true })
-for (const d of [bareIndex, path.join(bareIndex, 'notes')]) execFileSync('python3', ['-c', 'import sqlite3,sys; sqlite3.connect(sys.argv[1]+"/db.db").execute("CREATE TABLE t(x)")', d])
+for (const d of [bareIndex, path.join(bareIndex, 'notes')]) execFileSync('python3', ['-c', 'import sqlite3,sys; sqlite3.connect(sys.argv[1]+"/db.db").execute("CREATE TABLE t(x)")', d], { timeout: 30_000 })
 // A library with an index and no files here.
 const indexOnly = path.join(dir, 'indexonly-index')
 indexDir(indexOnly, [['a.md', 'a, from the index\n']])
