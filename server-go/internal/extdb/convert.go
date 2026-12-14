@@ -315,6 +315,11 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		if err != nil {
 			return fail(fmt.Errorf("the embedding endpoint %s (%s): %w", o.Endpoint.BaseURL, o.EmbedModel, err))
 		}
+		// An endpoint that refused every passage is a failed switch too: the
+		// old model's vectors stay rather than give way to none.
+		if stale && st.Chunks == 0 && st.Failed > 0 {
+			return fail(fmt.Errorf("the embedding endpoint %s (%s) embedded none of %d passages: %s", o.Endpoint.BaseURL, o.EmbedModel, st.Failed, st.FirstError))
+		}
 		rep.EmbedModel, rep.Embedded, rep.EmbedChars = o.EmbedModel, st.Chunks, st.Window
 	}
 	// The endpoint's vectors of files the export passed by are new in the

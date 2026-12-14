@@ -252,11 +252,14 @@ func TestASyncUpdatesItsVectorsInPlace(t *testing.T) {
 		t.Fatalf("inode only:\n%s\nwant a whole write's\n%s", a, b)
 	}
 	// A passage changed past what is embedded of it: the same hash, new
-	// text in gchunks.
+	// text in gchunks. Passages overlap so every character is embedded but
+	// the last kept passage's tail, so the change goes there.
 	tail := slices.Clone(again)
 	b := []byte(tail[3].text)
-	b[850] = 'X'
+	at := 3*offlineWindow.Step + offlineWindow.Cap + (chunkChars-offlineWindow.Cap)/2
+	b[at] = 'X'
 	tail[3].text = string(b)
+	changed := string(b[at-8 : at+8])
 	if !slices.Equal(hashes(tail), hashes(again)) {
 		t.Fatal("the tail change changed a hash")
 	}
@@ -265,7 +268,7 @@ func TestASyncUpdatesItsVectorsInPlace(t *testing.T) {
 	if res.Errors > 0 || res.Updated != 1 || !strings.Contains(out, "updated in place: 1 directory tables, 0 vectors") {
 		t.Fatalf("tail only: %+v\n%s", res, out)
 	}
-	if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, tail))); a != b || !strings.Contains(a, "where tXe dingo") {
+	if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, tail))); a != b || !strings.Contains(a, changed) {
 		t.Fatalf("tail only:\n%s\nwant a whole write's\n%s", a, b)
 	}
 }
