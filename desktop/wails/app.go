@@ -152,7 +152,7 @@ func (a *App) startup(ctx context.Context) {
 // from the window's current size, not Wails' default: on a Mac the frame
 // saved at the last quit is restored before this runs (macwindow_darwin.go),
 // and resizing it here would lose it on every launch, so a size other than
-// the default shrinks only when it is larger than the screen.
+// the default is left alone unless it is larger than the screen.
 func (a *App) fitWindow() {
 	if a.test != nil {
 		// The self test's screenshots compare against fixed positions (the
@@ -189,10 +189,14 @@ func (a *App) fitWindow() {
 	if cw <= 0 || ch <= 0 {
 		cw, ch = windowWidth, windowHeight
 	}
-	if cw != windowWidth || ch != windowHeight {
-		// A size someone chose (a frame restored on a Mac) keeps its
-		// margins as they are: only one larger than the screen shrinks.
-		maxW, maxH = w, h
+	// Windows rounds a size through the display's scale, so a custom scale
+	// can read the default back a pixel off.
+	near := func(x, y int) bool { return x-y <= 2 && y-x <= 2 }
+	if (!near(cw, windowWidth) || !near(ch, windowHeight)) && cw <= w && ch <= h {
+		// A size someone chose (a frame restored on a Mac) that fits the
+		// screen stays as it is. One larger than the screen (saved on a
+		// bigger display) shrinks to the margins like the default.
+		return
 	}
 	nw, nh := cw, ch
 	if nw > maxW {
