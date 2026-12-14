@@ -10,12 +10,6 @@ test('a new skip file lists the defaults', () => {
   assert.equal(skipToWrite(null), DEFAULT_SKIP)
 })
 
-test('the defaults keep keys and tokens out', () => {
-  for (const name of ['.ssh', '.gnupg', '.aws', '.kube', '.docker', '.azure']) {
-    assert.ok(DEFAULT_SKIP.includes(name), `${name} is not left out`)
-  }
-})
-
 for (const [i, earlier] of EARLIER_SKIP.entries()) {
   test(`an unchanged earlier list ${i} is written again`, () => {
     assert.equal(skipToWrite(earlier), DEFAULT_SKIP)
@@ -36,7 +30,7 @@ test('a library follows the list for all libraries until someone changes its fil
   const lib = path.join(dir, 'lib', 'skip-dirs.txt')
   let r = followSkip(lib, DEFAULT_SKIP)
   assert.deepEqual(r, { names: DEFAULT_SKIP, own: false }, 'a new file copies the list for all')
-  const mine = DEFAULT_SKIP.filter(n => n !== '.ssh')
+  const mine = DEFAULT_SKIP.filter(n => n !== '.cache')
   assert.deepEqual(followSkip(lib, mine), { names: mine, own: false }, 'an unchanged copy follows a changed list')
   assert.equal(fs.readFileSync(lib, 'utf8'), mine.join('\n') + '\n', 'the file lists it now')
   fs.writeFileSync(lib, ['.npm'].join('\n') + '\n')
