@@ -685,6 +685,16 @@ func (s *Service) logUnknown(at daemonAt, why string) {
 	}
 }
 
+// KeyHost is the host of the platform an ACTIVATE credential names, or ""
+// for one that names none.
+func KeyHost(key string) string {
+	named, _, _ := strings.Cut(key, ".")
+	if !strings.HasPrefix(named, "pwt_") {
+		return ""
+	}
+	return keyHost(named)
+}
+
 // keyHost is the platform an ACTIVATE credential names before its first
 // dot ("pwt_<host in base64>"), or "".
 func keyHost(named string) string {

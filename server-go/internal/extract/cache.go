@@ -39,9 +39,11 @@ import (
 // moved (a label, a share, a chmod, a save with no change, or a copy that
 // kept the old times: cp -p, scp -p, touch -r) is hashed, and only a
 // different content is read again. An entry from before the stamp is
-// current while it is newer than its source's last change, and stamped on
-// that pass; one carrying only a size and mtime (the stamp change on
-// studio/bugfixes) while its size is that recorded and it is newer.
+// current with no read while it is newer than its source's last change; one
+// newer than its source's mtime but not its ctime (a chmod, chown, xattr
+// change or rename since) is hashed and stamped on the pass, not read again;
+// an older one is read. One carrying only a size and mtime (the stamp change
+// on studio/bugfixes) is current while it is newer, and read when not.
 //
 // An entry downmark wrote names it on its first line,
 //
@@ -281,11 +283,12 @@ func Current(file, src string, st os.FileInfo) (bool, int64) {
 // decide is fresh's and Current's rule. An entry is current while it is
 // newer than its source's last change (the entry is written after the
 // source is read, so nothing has touched the source since), with no read.
-// An entry that is older is read: one with no stamp, or only a size and
-// mtime (studio/bugfixes), is stale, and the pass that reads the source
-// writes the full stamp; one with the full stamp is current while the stats
-// are those recorded, or the source of the same size hashes to the one
-// recorded.
+// An entry that is older is read: one with no stamp is current if the
+// earlier rule takes it (no older than the source's mtime), and the pass
+// stamps it by the source's hash; one with only a size and mtime
+// (studio/bugfixes) is stale, and the pass that reads the source writes the
+// full stamp; one with the full stamp is current while the stats are those
+// recorded, or the source of the same size hashes to the one recorded.
 func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	est, err := os.Stat(file)
 	if err != nil {
@@ -302,16 +305,32 @@ func decide(file, src string, st os.FileInfo, restamp bool) (bool, int64) {
 	// Nothing has touched the source since the entry was written: no read.
 	// A copy that restores the mtime still moves the ctime, so it falls
 	// through to the stamp and the hash below. A system that gives no ctime
-	// cannot tell by the stat alone, so its entries are read.
-	if fsctime.Nanos(st) != 0 && !est.ModTime().Before(lastChange(st)) {
+	// cannot tell by the stat alone, so its entries are read. Strictly
+	// newer: Linux takes file times from a clock that moves every few
+	// milliseconds, so a change in the tick the entry was written in has
+	// the entry's own time, and goes to the stamp.
+	if fsctime.Nanos(st) != 0 && est.ModTime().After(lastChange(st)) {
 		return true, size
 	}
 	head := readHead(file, 256)
 	s, has := stampFromHead(head)
 	if !has {
-		// An entry from before the stamp that is older than its source's
-		// last change is stale; the pass that reads the source stamps it.
-		return false, 0
+		// An entry from before the stamp. One the earlier rule still takes
+		// (no older than its source's mtime) was read from this content
+		// unless a copy restored the mtime before the upgrade, which that
+		// rule never caught either: a pass stamps it with the source's hash
+		// instead of reading the file again, so a chmod, chown or xattr
+		// change made since costs a hash, not an extraction. Any other is
+		// stale, and the pass that reads the source stamps it.
+		if est.ModTime().Before(st.ModTime()) || !restamp {
+			return false, 0
+		}
+		stamp, ok := stampOf(src, st)
+		if !ok {
+			return false, 0
+		}
+		restampEntry(file, stamp)
+		return true, size
 	}
 	f := strings.Fields(s)
 	if len(f) != 4 && len(f) != 6 {

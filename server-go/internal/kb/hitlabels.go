@@ -51,11 +51,12 @@ func readIndexDir(db, stamp string) (*indexDir, error) {
 	}
 	defer conn.Close()
 	d := &indexDir{stamp: stamp}
-	var n, rolled int
-	if err := conn.QueryRow("SELECT count(*), coalesce(max(isrolledup), 0) FROM summary").Scan(&n, &rolled); err != nil {
+	// The walk takes a folder's own entries only from a root summary row.
+	var n, rolled, isroot int
+	if err := conn.QueryRow("SELECT count(*), coalesce(max(isrolledup), 0), coalesce(max(isroot), 0) FROM summary").Scan(&n, &rolled, &isroot); err != nil {
 		return nil, err
 	}
-	if n != 1 || rolled != 0 {
+	if n != 1 || rolled != 0 || isroot != 1 {
 		d.rolled = true
 		return d, nil
 	}

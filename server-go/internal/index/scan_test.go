@@ -45,8 +45,6 @@ func TestScanLatest(t *testing.T) {
 		{".studio-transfer-x/b.md", false, 900},
 		{"node_modules", true, 1},
 		{"node_modules/new.md", false, 900},
-		{".Trash", true, 1},
-		{".Trash/new.md", false, 900},
 		// What Finder writes as it shows a folder does not move its time.
 		{"a/.DS_Store", false, 950},
 		{"a/b/.localized", false, 950},

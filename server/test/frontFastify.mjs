@@ -20,7 +20,7 @@ process.env.STUDIO_BRIDGE_SECRET ||= `test-${process.pid}-${Math.random().toStri
 // `studio-server routes`, Go patterns written as Fastify's.
 const STRICT = process.env.STUDIO_TEST_FRONT_STRICT === '1'
 const goRoutes = STRICT
-  ? new Set(JSON.parse(execFileSync(BIN, ['routes'], { encoding: 'utf8' })).ported
+  ? new Set(JSON.parse(execFileSync(BIN, ['routes'], { encoding: 'utf8', timeout: 120_000 })).ported
     .map(r => r.replace(/\{([A-Za-z_]+)\.\.\.\}/g, '*').replace(/\{([A-Za-z_]+)\}/g, ':$1')))
   : null
 // Test files that change the environment, the restart hook or the port

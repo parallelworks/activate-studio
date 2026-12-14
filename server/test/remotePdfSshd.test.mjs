@@ -81,8 +81,8 @@ exec bash
 
 let wheels = false
 if (!skip) {
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')])
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')])
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'id')], { timeout: 30_000 })
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, 'host')], { timeout: 30_000 })
   fs.copyFileSync(path.join(dir, 'id.pub'), path.join(dir, 'authorized_keys'))
   fs.chmodSync(path.join(dir, 'authorized_keys'), 0o600)
   process.env.GUFI_BIN = gufiBin
@@ -93,7 +93,7 @@ if (!skip) {
   process.env.PW_API_KEY = 'cli-key'
   delete process.env.AUTH_JWKS_URL
   const script = fileURLToPath(new URL('../../indexer/fetch_embed.py', import.meta.url))
-  wheels = spawnSync('python3', [script, '--download-readers', '--cache', path.join(process.env.INDEX_BASE, 'embed-wheels')]).status === 0
+  wheels = spawnSync('python3', [script, '--download-readers', '--cache', path.join(process.env.INDEX_BASE, 'embed-wheels')], { timeout: 300_000 }).status === 0
   // From here on, nothing downloads: not the Studio, not the hosts.
   Object.assign(process.env, NO_NETWORK)
   delete process.env.no_proxy; delete process.env.NO_PROXY
@@ -158,7 +158,7 @@ for d, _, fs in os.walk(sys.argv[1]):
         if db.execute("select 1 from sqlite_master where name = 'words'").fetchone():
             n += db.execute("select count(*) from words where fname like '%.pdf'").fetchone()[0]
 print(n)
-`, root], { encoding: 'utf8' }).trim())
+`, root], { encoding: 'utf8', timeout: 60_000 }).trim())
 const pdfHits = async (id, q) => {
   const lib = L.listLibraries('kb', null).find(x => x.id === id)
   return (await S.searchScope([lib], q, 10, { semantic: false })).filter(h => h.path.endsWith('.pdf'))

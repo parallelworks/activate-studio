@@ -13,8 +13,8 @@ var tsQuoted = regexp.MustCompile(`'([^']*)'`)
 
 // nodeSkipLists reads the lists the Node server writes into a new skip
 // file (server/src/skipfile.ts), which must be these: the packaged app
-// runs the Node indexer unless STUDIO_GO_INDEX is set, and a home folder
-// whose index entered .ssh or .aws would hold keys and tokens.
+// runs the Node indexer unless STUDIO_GO_INDEX is set, so both servers
+// must leave out the same folders.
 func nodeSkipLists(t *testing.T) (def []string, earlier [][]string) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "server", "src", "skipfile.ts")
@@ -89,7 +89,7 @@ func TestNodeSkipListsMatch(t *testing.T) {
 // Both places the Node server writes a skip-dirs.txt (the main folder's
 // index and a library's) and both places it scans with one must take the
 // list from skipfile.ts: a literal list there is how the library build kept
-// the old 13 names and scanned .ssh and .aws into a home-folder library.
+// the old 13 names after the default grew.
 func TestNodeSkipFilesTakeTheSharedList(t *testing.T) {
 	const writes = `writeFileSync\([^,]+,\s*DEFAULT_SKIP\.join`
 	for _, c := range []struct {

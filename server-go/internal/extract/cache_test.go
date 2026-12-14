@@ -134,29 +134,13 @@ func TestAnUnreadableNewVersionDropsTheEarlierText(t *testing.T) {
 }
 
 // A file whose reader fails today (no LibreOffice, a reader timing out, a
-// caption request refused) keeps an entry that still matches it: one from
-// before stamps that is not older than the file, which an upgrade reads
-// again, and a stamped one.
+// caption request refused) keeps a stamped entry that still matches it.
+// An entry from before stamps is never in this case: one not older than
+// the file's last edit is hashed and stamped rather than read, and an older
+// one was read from an earlier version, so a failed read drops it.
 func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
 	ctx := context.Background()
 	kb, cache := t.TempDir(), t.TempDir()
-	src := filepath.Join(kb, "notes.odt")
-	put(t, src, []byte("not a zip"))
-	hourAgo := time.Now().Add(-time.Hour)
-	os.Chtimes(src, hourAgo, hourAgo)
-	entry := CacheFile(cache, "notes.odt")
-	put(t, entry, []byte("the minutes name the tapir"))
-	// Written after the file's last edit but before its last change (a
-	// chmod since, say), so it is read again rather than kept unread.
-	halfHourAgo := time.Now().Add(-30 * time.Minute)
-	os.Chtimes(entry, halfHourAgo, halfHourAgo)
-	if r := newX(t, Options{}).Update(ctx, src, "notes.odt", cache); r.Action != Failed {
-		t.Fatalf("an unreadable file: %+v", r)
-	}
-	if _, err := os.Stat(entry); err != nil {
-		t.Errorf("an entry from before stamps was dropped: %v", err)
-	}
-
 	img := filepath.Join(kb, "p.png")
 	put(t, img, bytes.Repeat([]byte{1}, MinImageBytes+1))
 	st, _ := os.Stat(img)
