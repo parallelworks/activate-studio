@@ -180,7 +180,7 @@ func TestDownmarkEntryAndReuse(t *testing.T) {
 		t.Fatalf("first pass: %+v", r)
 	}
 	entry := read(t, CacheFile(cache, "a.docx"))
-	if want := "<!-- extracted by downmark " + x.Version() + " -->\n\n"; !strings.HasPrefix(entry, want) {
+	if want := "<!-- extracted by downmark " + x.Version() + " --> <!-- studio source "; !strings.HasPrefix(entry, want) {
 		t.Fatalf("entry starts %q", entry[:min(60, len(entry))])
 	}
 	if !strings.Contains(entry, "Hello") || IndexText(entry) == entry {
@@ -239,7 +239,7 @@ func TestFallbackWhenDownmarkFails(t *testing.T) {
 	if r.Action != Written || r.Converted {
 		t.Fatalf("%+v", r)
 	}
-	if got := read(t, CacheFile(cache, "bare.docx")); got != "Tom &amp; Jerry\ntwo" {
+	if got := IndexText(read(t, CacheFile(cache, "bare.docx"))); got != "Tom &amp; Jerry\ntwo" {
 		t.Fatalf("flat text %q", got)
 	}
 }
@@ -270,11 +270,14 @@ func TestThinPDFRecheck(t *testing.T) {
 	if r.Action != Written {
 		t.Fatalf("%+v", r)
 	}
-	got := read(t, CacheFile(cache, "thin.pdf"))
+	raw := read(t, CacheFile(cache, "thin.pdf"))
+	if want := "<!-- extracted by downmark " + x.Version() + " -->"; !strings.HasPrefix(raw, want) {
+		t.Fatalf("entry does not open with the provenance line: %q", raw[:min(60, len(raw))])
+	}
 	// downmark's Markdown ends in a newline, and enrich.py joins with
 	// two more.
-	want := "<!-- extracted by downmark " + x.Version() + " -->\n\nHeader line\n\n\n" + OCRHeader + "\nink read from page-1.png\n\nink read from page-2.png"
-	if got != want {
+	want := "Header line\n\n\n" + OCRHeader + "\nink read from page-1.png\n\nink read from page-2.png"
+	if got := IndexText(raw); got != want {
 		t.Fatalf("entry\n got %q\nwant %q", got, want)
 	}
 	calls := read(t, log)
@@ -319,7 +322,7 @@ func TestImages(t *testing.T) {
 			t.Errorf("%s: %+v", rel, r)
 			continue
 		}
-		if got := read(t, CacheFile(cache, rel)); got != want {
+		if got := IndexText(read(t, CacheFile(cache, rel))); got != want {
 			t.Errorf("%s: %q", rel, got)
 		}
 	}
@@ -382,10 +385,10 @@ func TestExternal(t *testing.T) {
 	if r := x.Update(ctx, filepath.Join(kb, "a.dwg"), "a.dwg", cache); r.Action != Written {
 		t.Fatalf("%+v", r)
 	}
-	if got := read(t, CacheFile(cache, "a.dwg")); !strings.HasPrefix(got, "drawing\nof DWG in studio-extractor-") {
+	if got := IndexText(read(t, CacheFile(cache, "a.dwg"))); !strings.HasPrefix(got, "drawing\nof DWG in studio-extractor-") {
 		t.Fatalf("%q", got)
 	}
-	if r := x.Update(ctx, filepath.Join(kb, "b.cad"), "b.cad", cache); r.Action != Written || read(t, CacheFile(cache, "b.cad")) != "CAD" {
+	if r := x.Update(ctx, filepath.Join(kb, "b.cad"), "b.cad", cache); r.Action != Written || IndexText(read(t, CacheFile(cache, "b.cad"))) != "CAD" {
 		t.Fatalf("path appended: %+v", r)
 	}
 	if r := x.Update(ctx, filepath.Join(kb, "c.bad"), "c.bad", cache); r.Action != Failed || !strings.Contains(fmt.Sprint(r.Err), "broken") {
@@ -604,9 +607,8 @@ func TestUnchangedAgreesWithRun(t *testing.T) {
 	check("every entry written", ocr, true)
 	check("again", ocr, true)
 
-	past := time.Now().Add(-time.Hour)
-	os.Chtimes(CacheFile(cache, "a.docx"), past, past)
-	check("a document newer than its entry", ocr, false)
+	put(t, filepath.Join(kb, "a.docx"), docx(t, "Hello", "World", "Again"))
+	check("a document changed under its entry", ocr, false)
 	check("its entry written again", ocr, true)
 
 	short := CacheFile(cache, "short.pdf")
@@ -792,14 +794,18 @@ func TestWindowsLineEnds(t *testing.T) {
 		}
 	}
 	got, err := ReadEntry(CacheFile(cache, "a.docx"))
-	if err != nil || got != strings.ReplaceAll(crlf, "\r\n", "\n") {
+	if err != nil || IndexText(got) != "Hello\nWorld\n" {
 		t.Fatalf("ReadEntry %q %v", got, err)
 	}
-	if IndexText(crlf) != "Hello\nWorld\n" || IndexText(got) != "Hello\nWorld\n" {
+	if IndexText(crlf) != "Hello\nWorld\n" {
 		t.Fatalf("IndexText %q", IndexText(crlf))
 	}
-	if read(t, CacheFile(cache, "a.docx")) != crlf {
-		t.Fatal("a reused entry was rewritten")
+	before := read(t, CacheFile(cache, "a.docx"))
+	if r := x.Update(context.Background(), filepath.Join(kb, "a.docx"), "a.docx", cache); r.Action != Reused {
+		t.Fatalf("again: %+v", r)
+	}
+	if read(t, CacheFile(cache, "a.docx")) != before {
+		t.Fatal("a current entry was rewritten")
 	}
 }
 
@@ -844,8 +850,11 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 		t.Skip("no POSIX modes")
 	}
 	dir := t.TempDir()
+	src := filepath.Join(dir, "plan.pdf")
+	put(t, src, []byte("secret"))
+	st, _ := os.Stat(src)
 	f := CacheFile(filepath.Join(dir, "cache"), "private/plan.pdf")
-	if err := writeEntry(f, "secret text"); err != nil {
+	if err := writeEntry(f, "secret text", src, st); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]os.FileMode{f: 0o600, filepath.Dir(f): 0o700} {
@@ -855,7 +864,7 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 		}
 	}
 	os.Chmod(f, 0o644)
-	if ok, _, exists := fresh(f, time.Time{}); !ok || !exists {
+	if ok, _ := fresh(f, src, st); !ok {
 		t.Fatal("entry not fresh")
 	}
 	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
