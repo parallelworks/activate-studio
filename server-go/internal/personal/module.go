@@ -19,6 +19,8 @@ import (
 type Module struct {
 	A       *app.App
 	SignIns *SignIns
+
+	platformSignIns platformSignIns
 }
 
 var (
@@ -45,22 +47,53 @@ func Of(a *app.App) *Module {
 // of the server each person's sign-in as their platform credential.
 func Register(mux *http.ServeMux, a *app.App) {
 	m := Of(a)
-	key := func(owner string) string {
-		if !m.enabled() || owner == "" || owner == "single" {
+	p := platform.Of(a)
+	// The person's sign-in to the Studio through the platform, where it asks
+	// to act for them there: their credential without a pw CLI sign-in.
+	platformSignIn := func(owner string) string {
+		if a.Providers.PlatformSignIn == nil || !sameOrigin(a.Cfg.OIDC.Issuer, p.Origin()) {
 			return ""
 		}
-		return m.SignIns.Key(owner)
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		token, until := a.Providers.PlatformSignIn(ctx, owner)
+		if token != "" {
+			m.platformSignIns.note(token, owner, until)
+		}
+		return token
+	}
+	// A pw CLI sign-in the person made comes first: they chose it, and it
+	// isn't limited to the scopes the Studio's registration asks for.
+	key := func(owner string) string {
+		if !a.Cfg.AuthEnabled() || owner == "" || owner == "single" {
+			return ""
+		}
+		if m.enabled() {
+			if k := m.SignIns.Key(owner); k != "" {
+				return k
+			}
+		}
+		return platformSignIn(owner)
 	}
 	stopped := func(owner string) string {
 		if !m.enabled() || owner == "" || owner == "single" {
 			return ""
 		}
-		return m.SignIns.Stopped(owner)
+		why := m.SignIns.Stopped(owner)
+		if why != "" && platformSignIn(owner) != "" {
+			return ""
+		}
+		return why
+	}
+	ownerOf := func(token string) string {
+		if owner := m.platformSignIns.ownerOf(token); owner != "" {
+			return owner
+		}
+		return m.SignIns.OwnerOfToken(token)
 	}
 	a.Providers.SignInKey = key
-	a.Providers.SignInOwner = m.SignIns.OwnerOfToken
+	a.Providers.SignInOwner = ownerOf
 	a.Providers.SignInStopped = stopped
-	p := platform.Of(a)
 	p.SignInKey = key
 	p.SignInStopped = stopped
 	// A refusal of a token a sign-in issued is checked once more against
@@ -80,7 +113,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	platform.OnRefused(m.SignIns.Refused)
 	pwhome.Set(func(k string) string {
-		owner := m.SignIns.OwnerOfToken(k)
+		owner := ownerOf(k)
 		if owner == "" {
 			return ""
 		}

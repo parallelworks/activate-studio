@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -173,6 +175,22 @@ func (s *SessionStore) remove(key string) {
 		delete(s.sessions, key)
 		s.saveLocked()
 	}
+}
+
+// keysOf is the keys of userID's sessions that have not ended, the one
+// that ends last first.
+func (s *SessionStore) keysOf(userID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UnixMilli()
+	var keys []string
+	for k, v := range s.sessions {
+		if v != nil && v.User != nil && v.User.ID == userID && v.ExpiresAt >= now {
+			keys = append(keys, k)
+		}
+	}
+	slices.SortFunc(keys, func(a, b string) int { return cmp.Compare(s.sessions[b].ExpiresAt, s.sessions[a].ExpiresAt) })
+	return keys
 }
 
 // prune drops sessions past their end.

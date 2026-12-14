@@ -107,6 +107,18 @@ type OIDC struct {
 // Enabled reports whether OIDC sign-in is configured.
 func (o OIDC) Enabled() bool { return o.Issuer != "" && o.ClientID != "" }
 
+// ActsOnPlatform reports a sign-in that asks to act for the person on the
+// provider's platform, as ACTIVATE's <area>:<level> scopes do (other than
+// Tandem's), so its access token doubles as their platform credential.
+func (o OIDC) ActsOnPlatform() bool {
+	for _, scope := range strings.Fields(o.Scopes) {
+		if strings.Contains(scope, ":") && !strings.HasPrefix(scope, "tandem:") {
+			return true
+		}
+	}
+	return false
+}
+
 // Gufi is how the Go server runs GUFI's tools (internal/gufi).
 type Gufi struct {
 	// Concurrency is how many gufi_query runs go at once
