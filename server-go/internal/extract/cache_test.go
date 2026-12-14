@@ -236,3 +236,9 @@ func TestADocumentWithALongNameIsCached(t *testing.T) {
 		}
 	}
 }
+
+// mailOf is a one-part email whose body is body. It is here, not in the
+// unix-only stamp tests, because tests on every system use it.
+func mailOf(body string) []byte {
+	return []byte("From: a@example.com\nSubject: Plan\n\n" + body + "\n")
+}
