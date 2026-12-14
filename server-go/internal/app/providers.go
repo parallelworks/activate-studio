@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
@@ -43,6 +44,12 @@ type Providers struct {
 	// credentials. Pages that need ACTIVATE then show, asking to sign in,
 	// instead of hiding. Owner: chat track. Unset: false.
 	Accounts func(r *http.Request) bool
+	// PlatformSignIn is a current access token of the person userID's
+	// sign-in to the Studio through ACTIVATE, with scopes that act for them
+	// on the platform, and when it is due to be refreshed: the person's
+	// platform credential without a separate pw CLI sign-in. Owner: auth.
+	// Unset: "".
+	PlatformSignIn func(ctx context.Context, userID string) (string, time.Time)
 	// OwnSessions are the pw code sessions the Studio started for the
 	// viewer of r, one source for each part that starts them: chats
 	// (chat), delegations (delegation) and standing agents (fleet). With

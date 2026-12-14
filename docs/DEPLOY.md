@@ -201,6 +201,16 @@ An organization administrator registers the application once; this changes platf
 
 4. Open the Studio **in its own tab**, at `https://<label>.<sessions domain>/`. Sign-in does not complete inside the platform's embedded session view; there the footer's **Sign in** opens a new tab.
 
+### Acting for each person with their sign-in
+
+The sign-in can also be each person's platform credential, so nobody signs in to ACTIVATE a second time under Settings, Accounts. Allow the platform scopes the Studio needs on the registration, and add them to `OIDC_SCOPES` with `offline_access`, for example:
+
+```
+OIDC_SCOPES="openid profile email groups offline_access ai:inference clusters:read clusters:ssh sessions:read sessions:run workflows:read workflows:run"
+```
+
+Each person approves them once. The Studio then acts for them on the platform with their own access token, limited to what they approved: their models, clusters, sessions and workflow runs. `clusters:ssh` reaches their clusters through `pw ssh`, which needs a pw CLI that registers a short-lived SSH key for such a token. A pw CLI sign-in a person makes under Settings, Accounts still comes first, since it isn't limited to those scopes. Leave Tandem's scopes out: one token covers either the platform or Tandem. The platform's documentation lists every scope, under *Acting for users: delegated scopes*.
+
 ## Models
 
 The chat works with any OpenAI-compatible endpoint that serves `/models` and streaming `/chat/completions`, with tool calling for the assistant's tools.

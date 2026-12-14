@@ -32,8 +32,9 @@ import (
 // browser holds an HttpOnly, SameSite=Lax session cookie. With
 // offline_access the refresh token is rotated once for concurrent
 // requests, and a failed refresh ends the session. The tokens establish
-// who the person is and nothing more: they are never sent to the platform
-// API or a model gateway.
+// who the person is; on ACTIVATE, with scopes that act on the platform
+// (config.OIDC.ActsOnPlatform), the access token is also the person's
+// platform credential (AccessToken), limited to the scopes they approved.
 //
 // Differences from the oidc-signin branch, by decision: sessions persist
 // across restarts (encrypted, sessions.go), and sign-out ends the Studio's
@@ -499,15 +500,38 @@ func (o *OIDC) sessionKey(r *http.Request) string {
 }
 
 // SessionUser is the signed-in person for the request's session cookie,
-// refreshing the provider's tokens first when they are due. Concurrent
-// requests share one refresh: a refresh token is single use, and
-// presenting a used one is treated by providers as theft and ends the
-// whole chain.
+// refreshing the provider's tokens first when they are due.
 func (o *OIDC) SessionUser(r *http.Request) *User {
 	key := o.sessionKey(r)
 	if key == "" {
 		return nil
 	}
+	s := o.fresh(r.Context(), key)
+	if s == nil {
+		return nil
+	}
+	return s.User
+}
+
+// AccessToken is a current access token of the newest sign-in of the person
+// userID, refreshed first when due, and when it is due next: "" when they
+// have no sign-in with a current token. On ACTIVATE, with scopes that act on
+// the platform, it is the person's platform credential.
+func (o *OIDC) AccessToken(ctx context.Context, userID string) (string, time.Time) {
+	for _, key := range o.store.keysOf(userID) {
+		s := o.fresh(ctx, key)
+		if s != nil && s.AccessToken != "" && o.now().UnixMilli() < s.AccessExpiresAt {
+			return s.AccessToken, time.UnixMilli(s.AccessExpiresAt)
+		}
+	}
+	return "", time.Time{}
+}
+
+// fresh is the session at key, its tokens refreshed first when they are
+// due; nil once it has ended. Concurrent callers share one refresh: a
+// refresh token is single use, and presenting a used one is treated by
+// providers as theft and ends the whole chain.
+func (o *OIDC) fresh(ctx context.Context, key string) *session {
 	for {
 		s, ok := o.store.get(key)
 		if !ok {
@@ -519,7 +543,7 @@ func (o *OIDC) SessionUser(r *http.Request) *User {
 			return nil
 		}
 		if s.RefreshToken == "" || now < s.AccessExpiresAt {
-			return s.User
+			return s
 		}
 		o.mu.Lock()
 		if ch, busy := o.refreshing[key]; busy {
@@ -527,17 +551,17 @@ func (o *OIDC) SessionUser(r *http.Request) *User {
 			select {
 			case <-ch:
 				continue // read the refreshed session, or find it gone
-			case <-r.Context().Done():
+			case <-ctx.Done():
 				return nil
 			}
 		}
 		ch := make(chan struct{})
 		o.refreshing[key] = ch
 		o.mu.Unlock()
-		// Not the request's context: a client that goes away must not leave
+		// Not the caller's context: a client that goes away must not leave
 		// a rotated refresh token unrecorded.
-		ctx, cancel := context.WithTimeout(context.Background(), 2*fetchTimeout)
-		ok = o.refresh(ctx, s)
+		refreshCtx, cancel := context.WithTimeout(context.Background(), 2*fetchTimeout)
+		ok = o.refresh(refreshCtx, s)
 		cancel()
 		if ok {
 			o.store.put(key, s)
@@ -551,7 +575,7 @@ func (o *OIDC) SessionUser(r *http.Request) *User {
 		if !ok {
 			return nil
 		}
-		return s.User
+		return s
 	}
 }
 

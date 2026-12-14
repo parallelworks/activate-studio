@@ -90,6 +90,9 @@ func run() int {
 	// what a Node it fronts needs (bridge.RegisterNodeEnv) before Node
 	// starts; Node is attached once it is up.
 	a := app.New(cfg, log, nil, nil)
+	if front != nil && front.OIDC != nil && cfg.OIDC.ActsOnPlatform() {
+		a.Providers.PlatformSignIn = front.OIDC.AccessToken
+	}
 	fsrv := server.NewWithApp(cfg, log, a, nil, front)
 
 	var node *url.URL
