@@ -81,19 +81,21 @@ func (p Plan) List() []Stage {
 }
 
 // Args is planArgs: gufi_query's arguments ahead of the index path.
-func (p Plan) Args() []string {
+func (p Plan) Args() []string { return p.args(Delim, p.Stages.K, p.Stages.G) }
+
+func (p Plan) args(delim, k, g string) []string {
 	s := p.Stages
 	if p.Raw {
-		return []string{"-n", "8", "-d", Delim, "-E", s.E}
+		return []string{"-n", "8", "-d", delim, "-E", s.E}
 	}
-	out := []string{"-n", "8", "-d", Delim, "-a", "1", "-I", s.I, "-K", s.K}
+	out := []string{"-n", "8", "-d", delim, "-a", "1", "-I", s.I, "-K", k}
 	for _, x := range s.X {
 		out = append(out, "--external-copy", p.External, x)
 	}
 	for _, c := range s.C {
 		out = append(out, "--internal-copy", c[0], c[1])
 	}
-	return append(out, "-E", s.E, "-J", s.J, "-G", s.G)
+	return append(out, "-E", s.E, "-J", s.J, "-G", g)
 }
 
 // LabelEntry is one path's labels, in the order Node's Map holds them.
@@ -135,6 +137,9 @@ type Planner struct {
 	// Direct: the index has summary.isrolledup (GUFI 0.8.0), so plans read
 	// a folder's files from walk_files, not vrpentries (see walkEntries).
 	Direct bool
+	// Export plans every row a query matches, for ExportArgs: the builder's
+	// limit and a canned query's n become SQLite's LIMIT -1, no limit.
+	Export bool
 }
 
 func (p *Planner) now() int64 {
@@ -660,6 +665,9 @@ func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
 
 func (p *Planner) builder(b BuilderPayload) (Plan, error) {
 	limit := num(clampOr(b.Limit, 50, 1, MaxRows))
+	if p.Export {
+		limit = "-1"
+	}
 	var filters []BuilderFilter
 	if len(b.Filters) > 0 && b.Filters[0] == '[' {
 		if err := json.Unmarshal(b.Filters, &filters); err != nil {
@@ -761,6 +769,9 @@ func (p *Planner) PlanFor(raw []byte) (Plan, error) {
 		return Plan{}, &apierr.Validation{Message: "body must be an object"}
 	}
 	n := clampOr(body["n"], 25, 1, MaxRows)
+	if p.Export {
+		n = -1
+	}
 	days := clampOr(body["days"], 7, 1, 3650)
 	subtree, _ := body["subtree"].(string)
 	if truthy(body["builder"]) {
@@ -786,8 +797,11 @@ var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_/.,:=@+%-]+$`)
 
 // ShellQuote is gufiTrace.ts's shellQuote.
 func ShellQuote(a string) string {
-	if a == Delim {
+	switch a {
+	case Delim:
 		return `$'\x1e'`
+	case "\t":
+		return `$'\t'`
 	}
 	if shellSafe.MatchString(a) {
 		return a

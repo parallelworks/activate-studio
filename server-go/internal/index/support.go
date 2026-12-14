@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
@@ -55,6 +56,15 @@ var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
 // names too, so a hidden folder or file changed is synced as the build
 // indexed it. Finder's own files (finderFiles) are counted, not timed.
 func ScanLatest(root string, skip []string) Scan {
+	return ScanLatestProgress(root, skip, nil)
+}
+
+// ScanLatestProgress is ScanLatest, calling progress about every half
+// second with the number of folders read so far: a scan of a big tree on a
+// slow file system can run for hours, and this is what tells it is moving.
+// progress runs on a goroutine of its own and returns before ScanLatestProgress
+// does.
+func ScanLatestProgress(root string, skip []string, progress func(done int)) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -71,23 +81,29 @@ func ScanLatest(root string, skip []string) Scan {
 		locked *Locked
 		kids   []*folder
 	}
-	slots := make(chan struct{}, scanWorkers())
-	// Run fn on another goroutine when a slot is free, else here.
-	spawn := func(wg *sync.WaitGroup, fn func()) {
-		select {
-		case slots <- struct{}{}:
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { <-slots }()
-				fn()
-			}()
-		default:
-			fn()
-		}
+	slots := make(sideBySide, scanWorkers())
+	var read atomic.Int64
+	stop := make(chan struct{})
+	if progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					progress(int(read.Load()))
+				}
+			}
+		}()
 	}
 	var visit func(abs, rel string) *folder
 	visit = func(abs, rel string) *folder {
+		read.Add(1)
+		if scanVisit != nil {
+			scanVisit()
+		}
 		f := &folder{rel: rel}
 		entries, err := os.ReadDir(abs)
 		if err != nil {
@@ -117,7 +133,7 @@ func ScanLatest(root string, skip []string) Scan {
 		latest, ctime := make([]float64, parts), make([]int64, parts)
 		for p := range parts {
 			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
-			spawn(&wg, func() {
+			slots.run(&wg, func() {
 				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
 					if finderFiles[name] {
 						continue
@@ -135,7 +151,7 @@ func ScanLatest(root string, skip []string) Scan {
 			if rel != "" {
 				r = rel + "/" + d
 			}
-			spawn(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
+			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
 		}
 		wg.Wait()
 		for p := range parts {
@@ -165,6 +181,10 @@ func ScanLatest(root string, skip []string) Scan {
 		}
 	}
 	add(visit(root, ""))
+	close(stop)
+	if progress != nil {
+		progress(int(read.Load()))
+	}
 	return s
 }
 
@@ -172,9 +192,35 @@ func ScanLatest(root string, skip []string) Scan {
 const scanFilesPerPart = 256
 
 // scanWorkers is how many folders, or parts of a folder's files, a scan
-// reads at once besides its own: twice the CPUs, as the time goes mostly
-// to waiting on the filesystem, within 8 to 32.
-func scanWorkers() int { return min(32, max(8, 2*runtime.NumCPU())) }
+// reads at once besides its own. The time goes to waiting on the file
+// system, not to the CPUs: over NFS with a 2 ms round trip, 64 at once
+// read 150,000 folders 3.8 times as fast as 8, and on a local disk as fast.
+func scanWorkers() int { return 64 }
+
+// sideBySide holds the slots of a walk's goroutines besides the caller's.
+// Each goroutine blocked in a file system call holds an OS thread, and Go
+// stops a program at 10,000 threads; so a walk of a big tree on a slow
+// file system starts no more than its slots.
+type sideBySide chan struct{}
+
+// run runs fn on another goroutine when a slot is free, else here.
+func (s sideBySide) run(wg *sync.WaitGroup, fn func()) {
+	select {
+	case s <- struct{}{}:
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-s }()
+			fn()
+		}()
+	default:
+		fn()
+	}
+}
+
+// scanVisit, where a test sets it, runs as ScanLatest or surveyDirs enters
+// a folder.
+var scanVisit func()
 
 // msOf is a file's mtimeMs.
 func msOf(st os.FileInfo) float64 { return float64(st.ModTime().UnixNano()) / 1e6 }

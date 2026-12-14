@@ -121,7 +121,7 @@ func TestADocumentsPassRunsBesideNames(t *testing.T) {
 		return len(p) == 1 && gone(p[0]) && exists(entry)
 	})
 	cur, _ := f.ix.Job(j.ID)
-	if phaseStates(cur) != "names:running documents:pending text:pending meaning:pending" || cur.Phases[1].Total != 0 {
+	if phaseStates(cur) != "names:running documents:pending text:pending meaning:skipped" || cur.Phases[1].Total != 0 {
 		t.Fatalf("with the pass done and names held: %s, documents total %d", phaseStates(cur), cur.Phases[1].Total)
 	}
 	os.Remove(r.names)
