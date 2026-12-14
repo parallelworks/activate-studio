@@ -7,6 +7,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // LocalIndex is how a library on this computer is indexed now: Busy while
@@ -117,7 +119,7 @@ func entryOf(root, rel string, mtime int64) int {
 		}
 		return entryUnknown
 	}
-	conn, err := sql.Open("sqlite", "file:"+db+"?mode=ro&_pragma=busy_timeout(5000)")
+	conn, err := sql.Open("sqlite", sqliteuri.File(db, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return entryUnknown
 	}

@@ -50,6 +50,7 @@ server-go/
   internal/extract/render/       PDF pages drawn for OCR where pdftoppm is missing
   third_party/giraffesyo-pdf/    giraffesyo/pdf v0.6.0 with the reader fixes listed in its README
   internal/extract/pytext/       Python and JavaScript string semantics for the readers
+  internal/fsctime/              a file's ctime, which a write or a metadata change moves
   scripts/compare_semantic_map.py  Python against Go on the same inputs
   scripts/crossvet.sh            go vet ./... for every target platform
 ```
