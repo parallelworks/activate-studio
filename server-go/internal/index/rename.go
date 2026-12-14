@@ -15,8 +15,9 @@ import (
 // A renamed folder looks to a sync like one gone and one new, so its index
 // was removed and every file in it read again. Now a folder gone from one
 // path and at another is taken as renamed when the device and inode in
-// the stamp of its old database match the new folder, unambiguously, and
-// the new path has no index: its index and its extract cache move with it.
+// the stamp of its old database match the new folder, unambiguously, the
+// new path has no index, and the new folder still holds at least one of the
+// entries the old index lists: its index and its extract cache move with it.
 
 // Move is a folder renamed: From its old path, To its new one, below the
 // library's folder.
@@ -24,8 +25,10 @@ type Move struct{ From, To string }
 
 // FindMoves pairs folders gone (each with an index, outermost only) with
 // new folders (none with an index, outermost only) by the device and inode
-// in the stamp of the gone folder's database. A database with no stamp, or
-// a match that is not one to one, is no move.
+// in the stamp of the gone folder's database. A database with no stamp, a
+// match that is not one to one, or a new folder that keeps none of the old
+// one's entries is no move: Linux hands a removed folder's inode to the next
+// one made, so a folder deleted and another created looks the same by inode.
 func FindMoves(src, index string, gone, added []string) []Move {
 	if len(gone) == 0 || len(added) == 0 {
 		return nil
@@ -55,12 +58,51 @@ func FindMoves(src, index string, gone, added []string) []Move {
 	var out []Move
 	for k, from := range was {
 		to := now[k]
-		if len(from) == 1 && len(to) == 1 {
+		if len(from) == 1 && len(to) == 1 && sharesAnEntry(filepath.Join(index, from[0]), filepath.Join(src, to[0])) {
 			out = append(out, Move{From: from[0], To: to[0]})
 		}
 	}
 	slices.SortFunc(out, func(a, b Move) int { return strings.Compare(a.To, b.To) })
 	return out
+}
+
+// sharesAnEntry is whether the folder at srcDir still holds a file or
+// folder named as one the index at indexDir lists: its database's entries
+// and the folders below it. A rename keeps them all; a folder made after
+// another was removed, with its inode, keeps none.
+func sharesAnEntry(indexDir, srcDir string) bool {
+	now, err := os.ReadDir(srcDir)
+	if err != nil || len(now) == 0 {
+		return false
+	}
+	has := make(map[string]bool, len(now))
+	for _, e := range now {
+		has[e.Name()] = true
+	}
+	if subs, err := os.ReadDir(indexDir); err == nil {
+		for _, e := range subs {
+			if e.IsDir() && has[e.Name()] {
+				return true
+			}
+		}
+	}
+	h, err := dbstamp.OpenRead(filepath.Join(indexDir, "db.db"))
+	if err != nil {
+		return false
+	}
+	defer h.Close()
+	rows, err := h.Query("SELECT name FROM entries")
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil && has[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // Outermost are the paths of rels not inside another of them.
