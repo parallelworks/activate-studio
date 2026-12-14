@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // LibraryPaths are where one library the Studio builds of a folder here
@@ -14,6 +17,8 @@ import (
 // and its skip file.
 type LibraryPaths struct {
 	Source, Index, IndexDir, Cache, EmbedCache, SkipFile string
+	// SkipTypesFile is its list of file types left out, beside SkipFile.
+	SkipTypesFile string
 }
 
 // LibraryWork runs the passes of a library build or sync with the tools
@@ -29,6 +34,9 @@ type LibraryWork struct {
 type LibraryWorkOptions struct {
 	// JobID names the job in the index log.
 	JobID int
+	// Library is the library's id, which each of its lines in the index
+	// log carries (LibraryTag).
+	Library string
 	// VisionKey is the key images are described with, for a library built
 	// for one person: ok false describes none, and why says so in the
 	// job's log. Nil is the Studio's own.
@@ -55,8 +63,8 @@ type LibraryWorkOptions struct {
 func (ix *Indexer) LibraryWork(ctx context.Context, p LibraryPaths, o LibraryWorkOptions) *LibraryWork {
 	paths := ix.P
 	paths.KBRoot, paths.GufiIndex, paths.IndexDir = p.Source, p.Index, p.IndexDir
-	paths.ExtractCache, paths.EmbedCache, paths.SkipFile = p.Cache, p.EmbedCache, p.SkipFile
-	sub := &Indexer{App: ix.App, P: paths, Settings: ix.Settings, Log: ix.Log, Hooks: ix.Hooks, recs: map[int]*jobRec{}, holdFile: ix.holdFile}
+	paths.ExtractCache, paths.EmbedCache, paths.SkipFile, paths.SkipTypesFile = p.Cache, p.EmbedCache, p.SkipFile, p.SkipTypesFile
+	sub := &Indexer{App: ix.App, P: paths, Settings: ix.Settings, Log: ix.Log, Hooks: ix.Hooks, recs: map[int]*jobRec{}, holdFile: ix.holdFile, library: o.Library}
 	sub.Hooks.ScheduleMapRebuild = func(d time.Duration) {
 		if o.Embedded != nil {
 			o.Embedded(d)
@@ -74,6 +82,9 @@ func (ix *Indexer) LibraryWork(ctx context.Context, p LibraryPaths, o LibraryWor
 	rec := &jobRec{pub: &IndexJob{ID: o.JobID, Kind: "folder", Phases: []*Phase{}}, ctx: ctx}
 	return &LibraryWork{c: &jobCtx{ix: sub, rec: rec, ctx: ctx, threads: threads, settings: o.Settings, visionKey: o.VisionKey, phaseSeen: o.Phase, download: o.Download, read: &DocumentsRead{}}}
 }
+
+// Library is the id of the library w builds.
+func (w *LibraryWork) Library() string { return w.c.ix.library }
 
 // Vision is the captioning model the documents pass describes images
 // with, "" for none, and the key: "" for the Studio's own.
@@ -110,13 +121,23 @@ func (w *LibraryWork) Meaning(index string, noRecurse, prune bool) error {
 type DocumentsRead struct {
 	Failed, OnlineOnly int
 	Counted            bool
+	// Unread names the first extract.UnreadMax files of Failed, with why;
+	// the text pass adds the text files it could not read.
+	Unread []extract.Unread
+	// NotIndexed counts the documents read whose text the text pass did
+	// not put in the index (WordsResult.Missing).
+	NotIndexed int
 }
 
 // OnPhase sets LibraryWorkOptions.Phase, before the passes run.
 func (w *LibraryWork) OnPhase(fn func(Phase)) { w.c.phaseSeen = fn }
 
 // Read is what the last documents pass of w said.
-func (w *LibraryWork) Read() DocumentsRead { return *w.c.read }
+func (w *LibraryWork) Read() DocumentsRead {
+	var r DocumentsRead
+	w.c.with(func(*IndexJob) { r = *w.c.read; r.Unread = append([]extract.Unread(nil), r.Unread...) })
+	return r
+}
 
 // VerifyTree checks GUFI reads the tree a build wrote.
 func (w *LibraryWork) VerifyTree(tree string) error { return w.c.ix.verifyTree(w.c.ctx, tree) }
@@ -187,16 +208,28 @@ func MissingIndexDirs(built string, scan Scan) []string {
 	return out
 }
 
-// SkipDirs are the folder names gufi_dir2index passes over: the lines of
-// the skip file the main folder's index uses, which a library's own skip
-// file repeats.
+// SkipDirs are the folder names every pass over this index leaves out: the
+// lines of its skip file, written with skipfile.Default only when there is
+// none, so a person's edits to it stay. The main folder's is the list for
+// all libraries, and one an earlier Studio wrote, unchanged, becomes
+// today's default (skipfile.Dirs).
 func (ix *Indexer) SkipDirs() []string {
-	b, _ := os.ReadFile(ix.ensureSkipFile())
-	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, l)
-		}
+	if ix.library != "" {
+		return skipfile.Ensure(ix.P.SkipFile, func() []string { return skipfile.Default })
 	}
-	return out
+	return skipfile.Dirs(ix.P.SkipFile)
 }
+
+// SkipTypes are the file types (".iso") whose files keep their names in
+// this index but are not read: no documents pass, text or meaning.
+func (ix *Indexer) SkipTypes() []string {
+	if ix.P.SkipTypesFile == "" {
+		return nil
+	}
+	return skipfile.Types(ix.P.SkipTypesFile)
+}
+
+// LibraryTag is what the index log's lines about library id carry, in
+// their brackets: "[12 folder library=papers]" for its passes, and
+// "[library=papers]" for the rest of its build.
+func LibraryTag(id string) string { return "library=" + id }

@@ -117,8 +117,8 @@ func firstHost(v string) string {
 	return strings.ToLower(strings.TrimSpace(strings.Split(v, ",")[0]))
 }
 
-// isWebSocket is whether the request asks to become a WebSocket.
-func isWebSocket(r *http.Request) bool {
+// IsWebSocket is whether the request asks to become a WebSocket.
+func IsWebSocket(r *http.Request) bool {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return false
 	}
@@ -171,7 +171,7 @@ func (e *upstreamError) Error() string { return e.msg }
 
 // desktopSocket is GET /api/session-desktop/{user}/{name}/websockify.
 func (s *Routes) desktopSocket(w http.ResponseWriter, r *http.Request) {
-	if !isWebSocket(r) {
+	if !IsWebSocket(r) {
 		apierr.Write(w, s.a.Log, platform.KbError(400, "This address takes a WebSocket from the Studio's desktop viewer."))
 		return
 	}

@@ -34,3 +34,23 @@ func TestMarkStandsInForDataless(t *testing.T) {
 		t.Fatal("a folder is never online only")
 	}
 }
+
+func TestStandInDownloadFails(t *testing.T) {
+	dir := t.TempDir()
+	bad, good := filepath.Join(dir, "bad.pdf"), filepath.Join(dir, "good.pdf")
+	for p, v := range map[string]string{bad: Unavailable, good: "1"} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Setxattr(p, "user.studio.test-dataless", []byte(v), 0); err != nil {
+			t.Skipf("no user extended attributes here: %v", err)
+		}
+	}
+	t.Setenv(MarkEnv, "user.studio.test-dataless")
+	if Fetch(bad) == nil || Fetch(good) != nil {
+		t.Fatal("only the file marked unavailable fails to download")
+	}
+	if Still(bad) {
+		t.Fatal("only macOS can tell a file is still online only")
+	}
+}

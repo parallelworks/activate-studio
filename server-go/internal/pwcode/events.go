@@ -1,10 +1,10 @@
 package pwcode
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strconv"
 	"time"
 
@@ -27,24 +27,44 @@ type Dialer interface {
 	Dial(ctx context.Context) (io.ReadWriteCloser, error)
 }
 
-// Dial is a new connection to this host's daemon socket.
+// Dial is a new connection to this host's daemon socket: the one the
+// session ctx is for (forSession) is in.
 func (l *localClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	var d net.Dialer
-	return d.DialContext(ctx, "unix", l.s.SocketPath())
+	if l.at != routed {
+		return l.s.dialCheckedAt(ctx, l.at)
+	}
+	id, _ := ctx.Value(sessionKey{}).(string)
+	conn, _, err := l.s.dialFor(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // Dial starts a `pw ssh … pw code daemon proxy --ensure` of its own and
 // gives its stdio as the connection.
 func (r *remoteClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	r.s.bridges.mu.Lock()
-	spawn := r.s.bridges.spawn
-	if r.read {
-		spawn = r.s.bridges.spawnRead
+	cmd, err := r.command(ctx)
+	if err != nil {
+		return nil, err
 	}
-	r.s.bridges.mu.Unlock()
 	// A bridge of its own, so its stderr is not the request bridge's.
 	b := &bridge{id: r.id + "|events", resource: r.resource}
-	return b.open(spawn(r.resource, r.key))
+	c, err := b.open(cmd)
+	if err != nil || !r.s.checksPlatform() {
+		return c, err
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	st, err := statusOn(c, bufio.NewReader(c))
+	if err == nil {
+		err = r.s.allowed(ctx, daemonAt{resource: r.resource, key: r.key}, st)
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
 }
 
 // ErrNoStream is a client that cannot open an event stream.
@@ -82,7 +102,7 @@ func OpenEvents(ctx context.Context, c Client, id string, after int64) (*websock
 	if !ok {
 		return nil, ErrNoStream
 	}
-	conn, err := d.Dial(ctx)
+	conn, err := d.Dial(forSession(ctx, id))
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import {
   type BrowseResult, type SavedLocation, type SettingTest, type TransferLocation,
 } from '../transferApi'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
+import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from './LeaveOut'
 import { postJson } from './LibraryFormParts'
 import { LocationDialog } from './SavedLocationDialog'
 
@@ -56,6 +57,7 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
   const [label, setLabel] = useState('')
   const [every, setEvery] = useState(15)
   const [depth, setDepth] = useState<IndexDepth>(DEFAULT_LIBRARY_DEPTH)
+  const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
   const ocr = useOcrHere(true)
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -105,7 +107,7 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
     setBusy(true); setError('')
     try {
       const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/copy', {
-        location: locationId, path, label: label.trim() || undefined, every, depth,
+        location: locationId, path, label: label.trim() || undefined, every, depth, ...leaveOutBody(leave),
       })
       onAdded?.(r.library)
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
@@ -163,6 +165,7 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
         <Field label="Look for changes">
           <Select<number> aria-label="Look for changes" items={COPY_EVERY} value={every} onValueChange={v => setEvery(v ?? 15)} />
         </Field>
+        <LeaveOutFields value={leave} onChange={setLeave} disabled={busy} />
       </div>
       <IndexDepthControl value={depth} onChange={setDepth} disabled={busy} ocr={ocr} note={meaningLastNote} />
       <p className="muted copy-library-note">

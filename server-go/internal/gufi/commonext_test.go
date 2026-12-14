@@ -176,7 +176,7 @@ func TestBuilderTextConditionByFormat(t *testing.T) {
 	if len(mixed.Stages.X) != 1 || len(mixed.Stages.C) != 1 {
 		t.Fatalf("both: %+v", mixed.Stages)
 	}
-	if c := mixed.Stages.C[0]; c[0] != HasWordsSQL || !strings.Contains(c[1], "INSERT INTO xt0 SELECT DISTINCT CAST(tinode AS INT64), NULL FROM tree.words WHERE wordf MATCH '\"river\"'") {
+	if c := mixed.Stages.C[0]; c[0] != HasWordsSQL || !strings.Contains(c[1], "INSERT INTO xt0 SELECT DISTINCT CAST(tinode AS TEXT), NULL FROM tree.words WHERE wordf MATCH '\"river\"'") {
 		t.Errorf("the words where a folder has them: %q", c)
 	}
 	args := mixed.Args()

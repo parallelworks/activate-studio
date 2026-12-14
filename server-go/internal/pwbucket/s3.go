@@ -231,23 +231,64 @@ func escapeKey(s string) string {
 const emptySHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 func (c *s3Client) do(ctx context.Context, cr Cred, u *url.URL, rng string) (*http.Response, error) {
+	h := http.Header{}
+	// The object's bytes as they are kept, not as the transport would
+	// unpack them.
+	h.Set("Accept-Encoding", "identity")
+	if rng != "" {
+		h.Set("Range", rng)
+	}
+	return c.send(ctx, cr, call{method: http.MethodGet, u: u, h: h})
+}
+
+// call is one request of the store. body gives its bytes, again for each
+// try; nil for none.
+type call struct {
+	method string
+	u      *url.URL
+	h      http.Header
+	body   func() io.Reader
+	size   int64
+	// sha is the body's SHA-256 in hex, "" to send it unsigned.
+	sha string
+}
+
+// unsigned is the payload hash of a body the signature does not cover; the
+// connection is TLS, and the length is sent.
+const unsigned = "UNSIGNED-PAYLOAD"
+
+// send signs and makes one request, and gives the store's error as a
+// StoreError.
+func (c *s3Client) send(ctx context.Context, cr Cred, q call) (*http.Response, error) {
 	if cr.KeyID == "" || cr.Secret == "" {
 		return nil, errors.New("pw buckets get-token gave no AWS credential for this bucket")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	var body io.Reader
+	if q.body != nil {
+		body = q.body()
+	}
+	req, err := http.NewRequestWithContext(ctx, q.method, q.u.String(), body)
 	if err != nil {
 		return nil, err
 	}
-	req.URL = u
-	req.Header.Set("X-Amz-Content-Sha256", emptySHA)
-	// The object's bytes as they are kept, not as the transport would
-	// unpack them.
-	req.Header.Set("Accept-Encoding", "identity")
-	if rng != "" {
-		req.Header.Set("Range", rng)
+	req.URL = q.u
+	for k, v := range q.h {
+		req.Header[k] = v
 	}
+	sha := emptySHA
+	if q.body != nil {
+		req.ContentLength = q.size
+		if q.size == 0 {
+			req.Body = http.NoBody
+		}
+		sha = q.sha
+		if sha == "" {
+			sha = unsigned
+		}
+	}
+	req.Header.Set("X-Amz-Content-Sha256", sha)
 	if err := c.signer.SignHTTP(ctx, aws.Credentials{AccessKeyID: cr.KeyID, SecretAccessKey: cr.Secret, SessionToken: cr.Session},
-		req, emptySHA, "s3", c.region(), c.now()); err != nil {
+		req, sha, "s3", c.region(), c.now()); err != nil {
 		return nil, err
 	}
 	res, err := c.hc.Do(req)
@@ -258,6 +299,11 @@ func (c *s3Client) do(ctx context.Context, cr Cred, u *url.URL, rng string) (*ht
 		return res, nil
 	}
 	defer res.Body.Close()
+	return nil, s3Error(res, cr)
+}
+
+// s3Error is the store's answer that a request failed.
+func s3Error(res *http.Response, cr Cred) *StoreError {
 	e := &StoreError{Status: res.StatusCode, region: res.Header.Get("X-Amz-Bucket-Region")}
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	var x struct {
@@ -267,7 +313,7 @@ func (c *s3Client) do(ctx context.Context, cr Cred, u *url.URL, rng string) (*ht
 	if xml.Unmarshal(body, &x) == nil {
 		e.Code, e.Message = x.Code, redact(x.Message, cr.secrets()...)
 	}
-	return nil, e
+	return e
 }
 
 // plainURL is a request's failure without its address, whose query a

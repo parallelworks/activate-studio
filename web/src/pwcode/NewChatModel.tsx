@@ -4,6 +4,7 @@ import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useStartEffort } from '../code/parts'
 import { EffortPicker } from '../components/EffortPicker'
+import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
 import { engineInfo, useEngine } from '../chatEngine'
 import { onPick, pickModel, pickedModel } from './newChatPick'
@@ -79,10 +80,10 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   )
 }
 
-/** Whether pw code answers the open chat: the chat bar's engine menu marks
- *  the canvas with it (PWCodeEngine.tsx). */
-export function useAnsweredByPWCode(): boolean {
-  const read = () => document.querySelector('.chat-canvas')?.getAttribute('data-engine') === 'pwcode'
+/** What answers the open chat: the chat bar's engine menu marks the canvas
+ *  with it (PWCodeEngine.tsx). '' where it shows no menu. */
+function useCanvasEngine(): string {
+  const read = () => document.querySelector('.chat-canvas')?.getAttribute('data-engine') ?? ''
   const [on, setOn] = useState(read)
   useEffect(() => {
     setOn(read())
@@ -95,11 +96,21 @@ export function useAnsweredByPWCode(): boolean {
   return on
 }
 
+/** Whether pw code answers the open chat. */
+export function useAnsweredByPWCode(): boolean {
+  return useCanvasEngine() === 'pwcode'
+}
+
 /** What the composer has beside the model picker: pw code's model and effort
  *  in a pw code chat with no session yet, the Studio assistant's effort in
- *  one it answers. A session's own composer has its own. */
+ *  one it answers, and an outside harness's effort and agent in one that
+ *  answers. A session's own composer has its own. */
 export function ComposerEngineSlot({ conversationId, hasSession }: { conversationId: string | null; hasSession: boolean }) {
-  const pwcode = useAnsweredByPWCode()
-  if (!pwcode) return <EffortPicker conversationId={conversationId} />
+  const engine = useCanvasEngine()
+  const harness = useEngine(conversationId).info?.harnesses?.find(h => h.id === engine)
+  if (engine !== 'pwcode') return <>
+    <EffortPicker conversationId={conversationId} />
+    {harness && <HarnessAgentPicker harness={harness} conversationId={conversationId} />}
+  </>
   return hasSession ? null : <PwCodeWords><NewChatModel conversationId={conversationId} /></PwCodeWords>
 }

@@ -295,9 +295,6 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
       bannerText: eff.bannerText,
       bannerColor: eff.bannerColor,
       bannerWhenEmbedded: eff.bannerWhenEmbedded,
-      // Feature previews a deployment has switched on; the client shows
-      // their controls only when the flag and its configuration are both present.
-      features: { voice: { enabled: !!eff.voiceEnabled && !!eff.voiceUrl, url: eff.voiceUrl || '' } },
       libraries: listLibraries(eff.kbLabel, req.user?.id ?? null).map(publicLibrary),
       sections: eff.sections.length ? eff.sections : undefined,
       // Off hides Chat, Agents and the footer's model line.

@@ -144,6 +144,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	}
 	h("GET /api/kb/tree", m.tree)
 	h("GET /api/kb/file", m.file)
+	h("GET /api/kb/stat", m.stat)
 	h("GET /api/kb/text", m.openText)
 	h("PUT /api/kb/text", m.saveText)
 	h("GET /api/kb/download", m.download)
@@ -941,6 +942,30 @@ func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body
 
 func capPaths(p []string) []string { return p[:min(len(p), 500)] }
 
+// indexAfter is a write's answer, given once the files have changed: what
+// result says with an indexMs of 0, reindexing, and the job that re-indexes
+// roots (and the root's db) after it, which the panel below the tree
+// watches (GET /api/jobs/<id>) and whose result is result's with the time
+// it took. In a large library the re-index can outlast a proxy in front of
+// the Studio, which would answer for it with an error though the change
+// was made. Where nothing needs a re-index, result's alone.
+func (m *Module) indexAfter(r *http.Request, kind string, roots []string, rootDB bool, result func(ms int64) *Obj) *Obj {
+	out := result(0)
+	if len(roots) == 0 && !rootDB {
+		return out
+	}
+	first := func(h *JobHandle) { h.Progress("indexing", 1, "") }
+	job := m.Jobs.Start(context.WithoutCancel(r.Context()), kind, 1, first, func(ctx context.Context, h *JobHandle) (any, error) {
+		ms, err := ReindexRoots(ctx, m.Files.Indexer, roots, rootDB)
+		if err != nil {
+			m.A.Log.Warn("files: re-index after a "+kind+" failed", "err", err.Error())
+			return nil, err
+		}
+		return result(ms), nil
+	})
+	return out.Set("reindexing", true).Set("job", job)
+}
+
 func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 	return m.mutation(w, r, func(b body) error {
 		if err := b.need(); err != nil {
@@ -971,11 +996,9 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		m.changedMoves(r, "move", o.Moved)
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1012,11 +1035,9 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		m.changedMoves(r, "copy", o.Moved)
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1033,15 +1054,13 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		m.changedMoves(r, "rename", o.Moved)
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
 		var renamed any
 		if len(o.Moved) > 0 {
 			renamed = o.Moved[0]
 		}
-		writeJSON(w, 200, O("renamed", renamed, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("renamed", renamed, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1075,11 +1094,9 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 		}
 		d := m.Files.DeletePaths(paths, nil)
 		m.changed(r, "delete", d.Deleted...)
-		ms, err := reindex(r.Context(), d)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "delete", d.Roots, d.RootDB, func(ms int64) *Obj {
+			return O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1167,12 +1184,15 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
 	}
-	ms, err := m.Files.DeleteFile(r.Context(), rel, abs)
-	if err != nil {
+	if err := m.Files.DeleteFile(rel, abs); err != nil {
 		return err
 	}
 	m.changed(r, "delete", rel)
-	writeJSON(w, 200, O("deleted", rel, "indexMs", ms))
+	o := newOutcome()
+	o.touch(rel)
+	writeJSON(w, 200, m.indexAfter(r, "delete", o.Roots, o.RootDB, func(ms int64) *Obj {
+		return O("deleted", rel, "indexMs", ms)
+	}))
 	return nil
 }
 
@@ -1250,11 +1270,10 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		m.changed(r, "upload", saved)
-		ms, err := ReindexForDir(r.Context(), m.Files.Indexer, rel)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("saved", []string{saved}, "indexed", true, "indexMs", ms))
+		roots, rootDB := dirRoots(rel)
+		writeJSON(w, 200, m.indexAfter(r, "upload", roots, rootDB, func(ms int64) *Obj {
+			return O("saved", []string{saved}, "indexed", true, "indexMs", ms)
+		}))
 		return nil
 	})
 }

@@ -354,6 +354,15 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 
 // toolDeleteKBFiles runs only once the user has approved the call.
 func (m *Module) toolDeleteKBFiles(r *http.Request, args map[string]any, _ ToolCtx) (*Outcome, error) {
+	if p, rels, ok, problem := m.bucketDeletePlace(r, pathArgs(args["paths"])); ok {
+		if problem != "" {
+			return &Outcome{Result: problem, Summary: "error", Failed: true}, nil
+		}
+		if err := p.writable(); err != nil {
+			return nil, err
+		}
+		return m.deleteInBucket(r, p, rels)
+	}
 	if err := mainLibraryWritable(r); err != nil {
 		return nil, err
 	}

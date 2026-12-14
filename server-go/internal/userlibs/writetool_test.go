@@ -5,11 +5,13 @@ package userlibs
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -66,11 +68,16 @@ func TestAFolderOthersCanWriteInIsWritten(t *testing.T) {
 	}
 	os.Chmod(open, 0o777)
 	p := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "~/open/mine"})
-	match(t, warned(p, "path"), `/open can be written by every account, so another account could move or replace a folder under it\. If this folder is replaced, the Library stops writing until you add it again\.`, "unsafe path")
-	if os.Getuid() != 0 {
-		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": "/usr/share"})
+	// Under it, another account could put a folder in its place: the helper
+	// writes only in the one added (pin), so nothing is said of it.
+	eq(t, []any{p.Body["ok"], warned(p, "path"), p.Body["othersWrite"], p.Body["readOnly"], p.Body["myLibraryWhy"]}, []any{true, "", nil, nil, nil}, "nothing said of the folder above")
+	if strings.Contains(fmt.Sprint(p.Body["steps"]), "home folder") {
+		t.Errorf("no advice to use home: %v", p.Body["steps"])
+	}
+	if root := rootsFolder(); os.Getuid() != 0 && root != "" {
+		o := h.post("/api/user-libraries/space/test", map[string]any{"sourceRoot": root})
 		eq(t, []any{o.Body["ok"], o.Body["readOnly"], o.Body["canShare"]}, []any{true, nil, false}, "root's folder")
-		match(t, warned(o, "folder"), `^/usr/share belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
+		match(t, warned(o, "folder"), `^`+regexp.QuoteMeta(root)+` belongs to another account \(uid 0\)\. .*Your account cannot write in the folder itself, so the Library writes only in what it holds`, "owned by another")
 	}
 }
 
@@ -130,9 +137,10 @@ func TestEveryWriteInAFolderOthersCanWriteIn(t *testing.T) {
 	}
 }
 
-// The folder itself replaced, under one another account can write in: by a
-// link, by a folder of the person's own moved there, and by the folder above
-// it being a link. Nothing is written, with the helper or without.
+// The folder itself replaced, under one another account can write in, which
+// is not warned of: by a link, by a folder of the person's own moved there,
+// and by the folder above it being a link. Nothing is written, with the
+// helper or without.
 func TestTheLibrarysFolderReplaced(t *testing.T) {
 	for _, why := range []string{"", "none here"} {
 		h, homes := buildHarness(t)
@@ -154,6 +162,11 @@ func TestTheLibrarysFolderReplaced(t *testing.T) {
 		}
 		id := b.Body["id"].(string)
 		h.waitFor(id)
+		// Nobody else can change what is in it, so its card says nothing of
+		// who can; the pin is what keeps writes in it.
+		if g := h.library(id); g["othersWrite"] != nil || g["readOnlyWhy"] != nil {
+			t.Errorf("said of the folder above: %v %v", g["othersWrite"], g["readOnlyWhy"])
+		}
 		s := h.m.SpaceFiles()
 		lib := kb.Library{ID: id, Label: "open", IndexRoot: libraries.RemoteRootOf("single", id), Mine: true, Site: "cluster-a"}
 		req := httptest.NewRequest(http.MethodPost, "/api/kb/upload", nil)
@@ -164,8 +177,10 @@ func TestTheLibrarysFolderReplaced(t *testing.T) {
 		h.m.toolsMu.Lock()
 		h.m.noWriteTool, h.m.tools = why, nil
 		h.m.toolsMu.Unlock()
-		before := func() string { out, _ := exec.Command("ls", "-lanR", private).Output(); return string(out) }
-		was := before()
+		// Every step is checked on its own, to the nanosecond: a folder
+		// outside the library is set to a past time, so anything written
+		// in it, even a file made and removed, shows, and says which step.
+		agedAt(t, private)
 		os.Rename(team, team+".was")
 		os.Mkdir(team, 0o777)
 		os.Chmod(team, 0o777)
@@ -181,26 +196,108 @@ func TestTheLibrarysFolderReplaced(t *testing.T) {
 				os.Chmod(team, 0o777)
 			}
 			swap()
-			for op, err := range map[string]error{
-				"put":   s.Put(req, lib, "z.txt", strings.NewReader("z"), 10),
-				"mkdir": s.Mkdir(req, lib, "z"),
-				"delete": func() error {
+			for _, op := range []struct {
+				name string
+				do   func() error
+			}{
+				{"put", func() error { return s.Put(req, lib, "z.txt", strings.NewReader("z"), 10) }},
+				{"mkdir", func() error { return s.Mkdir(req, lib, "z") }},
+				{"delete", func() error {
 					_, _, err := s.Delete(req, lib, []string{"a.txt"})
 					return err
-				}(),
+				}},
 			} {
-				if err == nil {
-					t.Errorf("%q, %s, %s: taken", why, name, op)
+				if err := op.do(); err == nil {
+					t.Errorf("%q, %s, %s: taken", why, name, op.name)
+				}
+				if c := changedSince(private); c != "" {
+					t.Errorf("%q, %s, %s: outside changed: %s", why, name, op.name, c)
+					agedAt(t, private)
 				}
 			}
 			h.m.recheck(t.Context(), "single", find(h.m.load("single"), id), "cluster-a", "")
-		}
-		if now := before(); now != was {
-			t.Errorf("%q: outside changed:\n%s\nwas\n%s", why, now, was)
+			if c := changedSince(private); c != "" {
+				t.Errorf("%q, %s, the check of the folder again: outside changed: %s", why, name, c)
+				agedAt(t, private)
+			}
 		}
 		if now := find(h.m.load("single"), id).Pin; now != pin {
 			t.Errorf("%q: pinned to %s, was %s", why, now, pin)
 		}
+	}
+}
+
+// aged is the time agedAt gives everything under a folder.
+var aged = time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+
+// agedAt sets everything under root, root too, to aged, so that a change
+// made since, of a file or of what a folder holds, moves its time.
+func agedAt(t *testing.T, root string) {
+	t.Helper()
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink == 0 {
+			if err := os.Chtimes(p, aged, aged); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+}
+
+// changedSince is what under root has another time than aged, "" when
+// nothing has.
+func changedSince(root string) string {
+	var c []string
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && !fi.ModTime().Equal(aged) {
+			c = append(c, p+" at "+fi.ModTime().UTC().Format(time.RFC3339Nano))
+		}
+		return nil
+	})
+	return strings.Join(c, ", ")
+}
+
+// The check of a library's folder again tries ACLs, which makes a file,
+// in the folder the library is pinned to, and in no other its path has
+// come to lead to.
+func TestARecheckTriesACLsInTheLibrarysFolderOnly(t *testing.T) {
+	h, homes := buildHarness(t)
+	t.Setenv("STUDIO_HOME_CLUSTER", "cluster-a")
+	h.m.GufiBin = fakeBundle(t, gufiBinDir())
+	other := filepath.Join(homes["cluster-a"], "other")
+	open := filepath.Join(homes["cluster-a"], "open")
+	write(t, filepath.Join(other, "a.txt"), "other")
+	write(t, filepath.Join(open, "a.txt"), "a")
+	b := h.post("/api/user-libraries/space", map[string]any{"sourceRoot": open, "depth": "names"})
+	if b.Status != 200 {
+		t.Fatalf("%v", b.Body)
+	}
+	id := b.Body["id"].(string)
+	h.waitFor(id)
+	d := find(h.m.load("single"), id)
+	if d.Pin == "" {
+		t.Fatal("no pin")
+	}
+	// Its own folder: tried there.
+	agedAt(t, open)
+	h.m.recheck(t.Context(), "single", d, "cluster-a", "")
+	if c := changedSince(open); !strings.Contains(c, open+" at ") {
+		t.Fatalf("ACLs not tried in the library's folder: changed %q", c)
+	}
+	// Its path now leads to another folder of the same account: not there.
+	if err := os.Rename(open, open+".was"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, open); err != nil {
+		t.Fatal(err)
+	}
+	agedAt(t, other)
+	h.m.recheck(t.Context(), "single", find(h.m.load("single"), id), "cluster-a", "")
+	if c := changedSince(other); c != "" {
+		t.Errorf("the check wrote in a folder the library is not pinned to: %s", c)
 	}
 }
 

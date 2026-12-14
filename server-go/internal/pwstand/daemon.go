@@ -131,6 +131,18 @@ func RunDaemon(getenv func(string) string) error {
 	return http.Serve(l, d)
 }
 
+// ceiling is the remote permission ceiling the daemon says it holds:
+// pw code's own, accept-edits, unless ~/.pw-remote-ceiling names another
+// (a bed scenario sets it).
+func (d *daemon) ceiling() string {
+	if b, err := os.ReadFile(filepath.Join(d.home, ".pw-remote-ceiling")); err == nil {
+		if c := strings.TrimSpace(string(b)); c != "" {
+			return c
+		}
+	}
+	return "accept-edits"
+}
+
 // newDaemon is the daemon's state, its saved sessions loaded.
 func newDaemon(getenv func(string) string) *daemon {
 	scale := 1.0
@@ -262,8 +274,13 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		n := len(d.sessions)
 		d.mu.Unlock()
-		send(w, map[string]any{"protocolVersion": 2, "version": "v0.0.0-stand", "pid": os.Getpid(), "hostname": hostName(), "os": "linux", "sessions": n,
-			"remoteStart": true, "remoteMaxPermissionMode": "accept-edits", "permissionModes": []string{"read-only", "accept-edits", "auto", "plan"},
+		// The platform of the machine's sign-in, as the daemon has it now.
+		host := ""
+		if id := ReadIdentity(d.getenv); id != nil {
+			host = id.Server
+		}
+		send(w, map[string]any{"platformHost": host, "protocolVersion": 2, "version": "v0.0.0-stand", "pid": os.Getpid(), "hostname": hostName(), "os": "linux", "sessions": n,
+			"remoteStart": true, "remoteMaxPermissionMode": d.ceiling(), "permissionModes": []string{"read-only", "accept-edits", "auto", "bypass-permissions", "plan"},
 			"machineId": d.machine, "directories": true})
 		return
 	case p == "/v1/sessions" && r.Method == http.MethodPost:

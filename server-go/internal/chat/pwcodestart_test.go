@@ -230,13 +230,34 @@ func TestAnotherMachinesSessionIsHeldToItsCeiling(t *testing.T) {
 	if sse := start(map[string]any{"pwcodeMode": "accept-edits"}); !strings.Contains(sse, "at most read-only") || made() != 0 {
 		t.Errorf("unknown ceiling: %s", sse)
 	}
-	// None asked for: read-only, the platform's own default.
+	// None asked for: auto, or the widest below it the machine takes. A pw
+	// code that lists no modes is older than auto.
 	canStart(plat, map[string]any{"remoteMaxPermissionMode": "auto"})
-	if start(nil); made() != 1 || last() != "read-only" {
-		t.Errorf("no mode: %v", remote.created)
+	if start(nil); made() != 1 || last() != "accept-edits" {
+		t.Errorf("no mode, no auto: %v", remote.created)
 	}
 	if start(map[string]any{"pwcodeMode": "auto"}); made() != 2 || last() != "auto" {
 		t.Errorf("auto under auto: %v", remote.created)
+	}
+	all := []any{"read-only", "accept-edits", "auto", "bypass-permissions", "plan"}
+	// Never bypass-permissions unasked, even where the machine takes it.
+	canStart(plat, map[string]any{"remoteMaxPermissionMode": "bypass-permissions", "permissionModes": all})
+	if start(nil); made() != 3 || last() != "auto" {
+		t.Errorf("no mode under bypass: %v", remote.created)
+	}
+	if start(map[string]any{"pwcodeMode": "bypass-permissions"}); made() != 4 || last() != "bypass-permissions" {
+		t.Errorf("bypass asked for: %v", remote.created)
+	}
+	canStart(plat, map[string]any{"remoteMaxPermissionMode": "read-only"})
+	if start(nil); made() != 5 || last() != "read-only" {
+		t.Errorf("no mode under read-only: %v", remote.created)
+	}
+	// No ceiling named: pw code's, accept-edits.
+	plat.mu.Lock()
+	delete(plat.others[0], "remoteMaxPermissionMode")
+	plat.mu.Unlock()
+	if start(nil); made() != 6 || last() != "accept-edits" {
+		t.Errorf("no mode, no ceiling: %v", remote.created)
 	}
 	if len(local.created) != 0 {
 		t.Errorf("made here: %v", local.created)

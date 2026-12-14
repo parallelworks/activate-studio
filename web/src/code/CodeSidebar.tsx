@@ -12,6 +12,8 @@ import {
   sessionLabel,
   sessionRailLabel,
   sessionRowState,
+  sessionSearchScore,
+  sessionSearchText,
   showsPinMark,
   useCompactAgo,
   useResumeClock,
@@ -28,6 +30,7 @@ import {
   useRowDialogs,
 } from '@parallelworks/ui/ai'
 import { Button, isPlainClick, LoadingRegion, type MenuEntry, menuDivider, SearchInput, Skeleton, statusTextClass, toast, useContextMenu, usePersistedState } from '@parallelworks/ui'
+import { defaultFilter } from 'cmdk'
 import { useTranslations } from 'use-intl'
 import { describeError } from '../pwcode/PWCodeSession'
 import { type PageSession, pwCodePage } from './api'
@@ -116,10 +119,17 @@ export function CodeSidebar({ open, onOpen, onNewSession, delegated, onlyDelegat
   })
   const query = search.trim()
   const delegatedHere = list.sessions.filter(s => delegated.has(s.id))
+  /** The sessions the search finds, best first, as PW Code on the web's does:
+   *  searchedSessions matches nothing itself, it only adds the archived ones. */
+  const found = (sessions: PageSession[]) => searchedSessions(sessions, query)
+    .map(session => ({ session, score: sessionSearchScore(sessionSearchText(session, machineById.get(session.machineId), t), query, defaultFilter) }))
+    .filter(f => f.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(f => f.session)
   const groups: SidebarGroup[] = onlyDelegated
-    ? [{ key: 'delegated', label: 'Delegated by a chat', items: query ? searchedSessions(delegatedHere, query) : delegatedHere }].filter(g => g.items.length > 0)
+    ? [{ key: 'delegated', label: 'Delegated by a chat', items: query ? found(delegatedHere) : delegatedHere }].filter(g => g.items.length > 0)
     : query
-      ? [{ key: 'search', label: t('sidebar.search'), items: searchedSessions(list.sessions, query) }].filter(g => g.items.length > 0)
+      ? [{ key: 'search', label: t('sidebar.search'), items: found(list.sessions) }].filter(g => g.items.length > 0)
       : list.sections.map(toGroup)
   const groupMenus = new Map(list.sections.filter(s => s.group).map(s => [s.key, toMenu(list.groupMenu(s.group!))]))
 

@@ -104,9 +104,6 @@ export interface StudioSettings {
   /** How delegated agents run: one-shot pw code runs (runner), sessions
    *  in the pw code daemon (sessions), or either, chosen per task (both). */
   agentExecution?: AgentExecution
-  /** Feature preview: voice conversations through an Unmute deployment. */
-  voiceEnabled?: boolean
-  voiceUrl?: string
   /** The first-run setup was finished or skipped (single-user installs). */
   setupDone?: boolean
   /** Chat, agents and every other model call. Off leaves search, the
@@ -274,8 +271,6 @@ export function effectiveSettings(): Required<Omit<StudioSettings, 'chatSharedHi
     maxToolRounds: s.maxToolRounds ?? (Number(process.env.STUDIO_MAX_TOOL_ROUNDS) || 50),
     delegationMaxDepth: s.delegationMaxDepth ?? Number(process.env.DELEGATION_MAX_DEPTH ?? 1),
     agentExecution: s.agentExecution ?? asExecution(process.env.AGENT_EXECUTION) ?? 'runner',
-    voiceEnabled: s.voiceEnabled ?? process.env.VOICE_ENABLED === '1',
-    voiceUrl: s.voiceUrl ?? process.env.VOICE_URL ?? '',
     setupDone: s.setupDone ?? false,
     // Off on a new computer of its own until it is turned on (setup's AI
     // step, or Settings); on elsewhere, and where setup finished before this
@@ -430,12 +425,6 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       const v = asExecution(body.agentExecution)
       if (!v) throw new KbError(400, 'agent execution must be runner, sessions, or both')
       next.agentExecution = v
-    }
-    if (body.voiceEnabled !== undefined) next.voiceEnabled = !!body.voiceEnabled
-    if (body.voiceUrl !== undefined) {
-      const u = String(body.voiceUrl).trim().replace(/\/+$/, '')
-      if (u && !/^https?:\/\//.test(u)) throw new KbError(400, 'voice URL must be http(s)')
-      next.voiceUrl = u || undefined
     }
     if (body.maxToolRounds !== undefined) {
       const n = Number(body.maxToolRounds)

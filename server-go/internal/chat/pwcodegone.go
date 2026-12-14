@@ -18,7 +18,7 @@ import (
 
 // A chat's pw code session can be gone from its machine: pw code keeps its
 // sessions under home (~/.local/state/pw/code-sessions), and on a cloud
-// cluster home is deleted when the cluster is destroyed, with the folders
+// cluster home can be lost (cloudhome.Fate), with the folders
 // there the sessions worked in. The Studio keeps each chat's session and
 // folder (PWCodeLink), so it can tell a session or folder that is gone from
 // one that never was, and says which in one line (docs/MULTI-USER.md,
@@ -126,8 +126,35 @@ func (m *Module) sessionGone(ctx context.Context, r *http.Request, t *pwTarget, 
 		}
 		t.workspace, t.inSpace = ws, false
 	}
+	if leftBehind(t, l) {
+		folder := ""
+		if trim := strings.TrimSuffix(l.Workspace, "/"); trim != "" && trim != strings.TrimSuffix(t.workspace, "/") {
+			folder = t.workspace
+		}
+		t.gone, t.moved = movedLine(folder), true
+		return nil
+	}
 	t.gone = line + " A new session started in " + t.workspace + ", with this chat's earlier messages."
 	return nil
+}
+
+// leftBehind reports whether session l is still in the pw code on this
+// computer that the Studio does not use now, another ACTIVATE platform's or
+// one it cannot tell (a test seam).
+var leftBehind = func(t *pwTarget, l *conversations.PWCodeLink) bool {
+	s := pwSites()
+	return s != nil && t.site == agentsites.Local && s.Daemon.LeftBehind(l.Session)
+}
+
+// movedLine is for a chat that goes on in the Studio's own pw code, its
+// session left behind (leftBehind): nothing was lost, so it is said as a
+// note. folder is where the chat works now, "" where it worked before.
+func movedLine(folder string) string {
+	in := ""
+	if folder != "" {
+		in = ", in " + folder
+	}
+	return "This chat now continues in the Studio's own pw code" + in + ", since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
 }
 
 // goneSaid is the line for a chat whose session pw code no longer has, and
@@ -141,12 +168,16 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 		}
 	}
 	line := "This chat's pw code session is no longer on " + machine
+	if leftBehind(t, l) {
+		// The computer's pw code has it, which the Studio does not use now.
+		line = "This chat's session is in the pw code on " + machine + ", which is not known to run on this Studio's ACTIVATE platform, so the Studio uses its own"
+	}
 	if !there {
 		line += ", and its folder " + l.Workspace + " is gone"
 	}
 	line += "."
 	if w := m.cloudWhere(ctx, r, t.site); w != nil && w.Cloud && !w.HomeShared {
-		line += " " + machine + " is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+		line += " " + cloudhome.StoreFate(machine)
 	}
 	return line, there
 }
@@ -157,7 +188,10 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 func (m *Module) viewGone(ctx context.Context, r *http.Request, c *conversations.Conversation, t *pwTarget) error {
 	l := *c.PWCode
 	line, there := m.goneSaid(ctx, r, t, &l)
+	l.Moved = false
 	switch {
+	case leftBehind(t, &l) && !l.Continued && (there || !l.Picked):
+		line, l.Moved = movedLine(""), true
 	case l.Continued:
 		line += " Start a new chat to go on."
 	case !there && l.Picked:

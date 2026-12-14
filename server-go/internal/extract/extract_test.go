@@ -883,3 +883,47 @@ func TestHandOutOrderBiggestFirst(t *testing.T) {
 		t.Fatalf("1 worker: %s", got)
 	}
 }
+
+// A pass given the index's skip list enters the folders the list leaves
+// in, those the built-in list skips among them, and passes over the rest.
+func TestPlanFollowsTheSkipList(t *testing.T) {
+	kb := t.TempDir()
+	for _, rel := range []string{"build/a.docx", "data/b.pdf", "data/inner/c.pdf", "notes/d.docx"} {
+		put(t, filepath.Join(kb, filepath.FromSlash(rel)), []byte("x"))
+	}
+	x := newX(t, Options{})
+	skip := map[string]bool{"data": true}
+	got, err := x.Plan(PassOptions{KBRoot: kb, Skip: skip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "build/a.docx,notes/d.docx"; strings.Join(got, ",") != want {
+		t.Errorf("plan %v, want %s", got, want)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb, Skip: skip, Subdir: "data/inner"}); len(got) != 0 {
+		t.Errorf("plan of a folder below a listed one %v", got)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb, Skip: map[string]bool{}}); strings.Join(got, ",") != "build/a.docx,data/b.pdf,data/inner/c.pdf,notes/d.docx" {
+		t.Errorf("plan with an empty list %v", got)
+	}
+	if got, _ = x.Plan(PassOptions{KBRoot: kb}); strings.Join(got, ",") != "data/b.pdf,data/inner/c.pdf,notes/d.docx" {
+		t.Errorf("plan with the built-in list %v", got)
+	}
+}
+
+// A file of a type left out is not read: the pass passes it by, case
+// aside.
+func TestPlanPassesByTypesLeftOut(t *testing.T) {
+	kb := t.TempDir()
+	for _, rel := range []string{"a.docx", "b.PDF", "c.pdf", "d.xlsx"} {
+		put(t, filepath.Join(kb, rel), []byte("x"))
+	}
+	x := newX(t, Options{})
+	got, err := x.Plan(PassOptions{KBRoot: kb, SkipTypes: []string{".pdf", ".xlsx"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "a.docx" {
+		t.Errorf("plan %v", got)
+	}
+}

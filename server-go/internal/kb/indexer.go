@@ -61,6 +61,15 @@ func ReindexForDir(ctx context.Context, ix Indexer, rel string) (int64, error) {
 	return ix.IndexDir(ctx, strings.SplitN(c, "/", 2)[0])
 }
 
+// dirRoots is what ReindexForDir re-indexes for rel, as ReindexRoots takes it.
+func dirRoots(rel string) ([]string, bool) {
+	c := trimSlashes(rel)
+	if c == "" {
+		return nil, true
+	}
+	return []string{strings.SplitN(c, "/", 2)[0]}, false
+}
+
 // ReindexRoots is move.ts's reindexRoots: each touched subtree once, then
 // the root's db.
 func ReindexRoots(ctx context.Context, ix Indexer, roots []string, rootDB bool) (int64, error) {

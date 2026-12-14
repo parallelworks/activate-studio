@@ -586,7 +586,8 @@ export default function App() {
     )
   }
   if (embedKind === 'model' && embedParams.get('path')) {
-    return <div className="embed-root"><Suspense fallback={null}><ModelViewer path={embedParams.get('path')!} /></Suspense></div>
+    // The path is in the library the link names with &lib=, else the main one.
+    return <div className="embed-root"><Suspense fallback={null}><ModelViewer path={embedParams.get('path')!} library={embedParams.get('lib') || 'kb'} /></Suspense></div>
   }
   // A run popped out of the chat's side view into a window of its own.
   if (embedKind === 'run' && embedParams.get('slug')) {

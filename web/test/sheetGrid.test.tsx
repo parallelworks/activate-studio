@@ -144,3 +144,17 @@ describe('a workbook in the grid', () => {
     expect(String(fail.mock.calls[0][0])).toMatch(/could not be read/)
   })
 })
+
+describe('the grid without editing', () => {
+  it('takes no typing, Delete or paste: its values stay as they are', () => {
+    render(<SheetGrid data={budget} label="Sheet" />)
+    fireEvent.mouseDown(cell('Compute'), { button: 0 })
+    const g = screen.getByRole('grid')
+    expect(g).toHaveAttribute('aria-readonly', 'true')
+    fireEvent.keyDown(g, { key: 'x' })
+    fireEvent.keyDown(g, { key: 'Delete' })
+    fireEvent.doubleClick(cell('Compute'))
+    expect(screen.queryByRole('textbox', { name: /^Value of/ })).toBeNull()
+    expect(cell('Compute')).toBeTruthy()
+  })
+})

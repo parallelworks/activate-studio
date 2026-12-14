@@ -14,6 +14,7 @@ package ort
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -75,6 +76,17 @@ var (
 	loadMu sync.Mutex
 	loaded = map[string]*Runtime{}
 )
+
+// TelemetryEnv is the variable that keeps ONNX Runtime from sending usage
+// telemetry to Microsoft. The library carries a telemetry client (1.31.0
+// on Linux looks up mobile.events.data.microsoft.com while sessions run),
+// and DisableTelemetryEvents, which Load calls, does not stop it; the
+// variable does. It is set when the program starts, before any
+// library loads, and stays in the environment the program's children get,
+// so the Python embedder (indexer/embed_onnx.py) inherits it too.
+const TelemetryEnv = "ORT_DISABLE_TELEMETRY"
+
+func init() { _ = os.Setenv(TelemetryEnv, "1") }
 
 // Load opens the library at path (once per path; later calls return the
 // same Runtime) and creates its environment.

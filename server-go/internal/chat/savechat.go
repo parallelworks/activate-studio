@@ -72,10 +72,10 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 	rel := conversations.ExportDir + "/" + conversations.TranscriptName(c)
 	signIn := m.A.Cfg.AuthEnabled()
 	var own, others []chatDest
-	if kb.LibraryResolver != nil && kb.SpaceFiles != nil && (user(r) != nil || !signIn) {
+	if kb.LibraryResolver != nil && (kb.SpaceFiles != nil || kb.BucketFiles != nil) && (user(r) != nil || !signIn) {
 		if libs, err := kb.LibraryResolver.All(r); err == nil {
 			for _, l := range libs {
-				if l.Primary || !l.Writable || l.Bucket {
+				if l.Primary || !l.Writable || !l.WrittenThrough() || kb.FilesOf(l) == nil {
 					continue
 				}
 				d := chatDest{Library: l.ID, Label: l.Label, Path: rel, Replaces: true, lib: l, writer: writeSpace}
@@ -85,6 +85,8 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 					d.Readers = "Only you can read it there."
 					own = append(own, d)
 					continue
+				case l.Bucket:
+					d.Readers = "It is written in the bucket as you, and the bucket's permissions say who else can read it."
 				case l.SharedFrom != "":
 					d.Readers = fmt.Sprintf("It is %s's folder: they and the others they share it with can read it.", l.SharedFrom)
 				default:
@@ -183,11 +185,13 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 	}
 	if d.writer == writeSpace {
 		// An error here is a folder already there; Put says if it is not.
-		_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
-		if err := kb.SpaceFiles.Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
+		if !d.lib.Bucket {
+			_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
+		}
+		if err := kb.FilesOf(d.lib).Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
 			return err
 		}
-		kb.SpaceFiles.Changed(r, d.lib, []string{d.Path})
+		kb.FilesOf(d.lib).Changed(r, d.lib, []string{d.Path})
 		return nil
 	}
 	err := m.saveChatHere(r.Context(), c, d.Path, body, d.Replaces)

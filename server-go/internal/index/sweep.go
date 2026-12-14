@@ -32,21 +32,28 @@ const pruneAllEvery = time.Hour
 
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
-func (ix *Indexer) pruneCaches(rel string, deep bool) {
-	ix.pruneCache(ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
-	ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
 }
 
-// pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
+// pruneCache removes cache entries whose source file no longer exists,
+// until ctx ends.
+func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, deep bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
+		if ctx.Err() != nil {
+			return
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
 		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			abs := filepath.Join(dir, e.Name())
 			childRel := e.Name()
 			if rel != "" {
@@ -89,7 +96,13 @@ func (ix *Indexer) pruneCache(cacheRoot, kind, rel string, deep bool) {
 
 // scanKbDirs is each folder's latest change, and the folders denied.
 func (ix *Indexer) scanKbDirs() Scan {
-	s := ScanLatest(ix.P.KBRoot, ExcludeDirs, nil)
+	return ix.scanKbDirsProgress(nil)
+}
+
+// scanKbDirsProgress is scanKbDirs, reporting how many folders the walk has
+// read as it goes.
+func (ix *Indexer) scanKbDirsProgress(progress func(done int)) Scan {
+	s := ScanLatestProgress(ix.P.KBRoot, ix.SkipDirs(), progress)
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -219,16 +232,16 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		return nil
 	}
-	now := DepthRecordOf(s)
+	now := DepthRecordOf(s).With(ix.SkipDirs(), ix.SkipTypes())
 	was := ReadDepthRecord(ix.P.DepthState)
 	var ch *DepthChange
 	if was != nil {
 		ch = DepthChangeOf(*was, now)
 	}
-	if was == nil || (ch != nil && !ch.Text && !ch.Meaning) {
+	if was == nil || (ch != nil && !ch.Work()) {
 		WriteDepthRecord(ix.P.DepthState, now)
 	}
-	if ch != nil && (ch.Text || ch.Meaning) {
+	if ch.Work() {
 		return ch
 	}
 	return nil
@@ -245,8 +258,20 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 	c.with(func(j *IndexJob) {
 		j.Phases = newPhases()
 		j.Label = "Applying the new index depth: " + ch.Label
+		if ch.Lists {
+			j.Label = "Applying " + ch.Label
+		}
 	})
-	c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
+	if ch.Lists {
+		c.log(fmt.Sprintf("left out: applying %s over the whole folder", ch.Label))
+	} else {
+		c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
+	}
+	if len(ch.LeftOut) > 0 {
+		if n, found := PruneLeftOut(ix.P.GufiIndex, ch.LeftOut); n > 0 {
+			c.log("left out: " + PrunedLine(n, found))
+		}
+	}
 	c.phase("names").skip("unchanged")
 	if ch.Text {
 		if err := c.documents(scope{}, nil); err != nil {
@@ -270,7 +295,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		return nil, ErrCancelled
 	}
 	ix.afterChange("")
-	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
+	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 func (ix *Indexer) sweepInterval() float64 {
@@ -344,7 +369,21 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	}()
 	state := ix.loadSweepState()
 	ctimes := LoadCtimes(ix.P.SweepState)
-	scan := ix.scanKbDirs()
+	ix.mu.Lock()
+	ix.status.Scan = &sweepScan{Since: isoNow()}
+	ix.mu.Unlock()
+	defer func() {
+		ix.mu.Lock()
+		ix.status.Scan = nil
+		ix.mu.Unlock()
+	}()
+	scan := ix.scanKbDirsProgress(func(done int) {
+		ix.mu.Lock()
+		if ix.status.Scan != nil {
+			ix.status.Scan.Folders = done
+		}
+		ix.mu.Unlock()
+	})
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -396,6 +435,9 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		label = "Syncing changes"
 	} else if depth != nil {
 		label = "Applying the new index depth: " + depth.Label
+		if depth.Lists {
+			label = "Applying " + depth.Label
+		}
 	}
 	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
@@ -407,14 +449,15 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		// what a prune removes: entries whose file is gone, and temporary
 		// files an hour old. The job ends once they are pruned.
 		if rootChanged {
-			ix.pruneCaches("", false)
+			ix.pruneCaches(c.ctx, "", false)
 		}
 		for _, rel := range append(synced, removed...) {
-			ix.pruneCaches(rel, false)
+			ix.pruneCaches(c.ctx, rel, false)
 		}
 		pruned := make(chan error, 1)
 		ix.mu.Lock()
-		all := time.Since(ix.prunedAll) >= pruneAllEvery
+		prev := ix.prunedAll
+		all := time.Since(prev) >= pruneAllEvery
 		if all {
 			ix.prunedAll = time.Now()
 		}
@@ -422,12 +465,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if !all {
 			pruned <- nil
 		} else {
+			// A stopped job stops its prune, and the next sweep that syncs
+			// a change prunes the whole caches again.
 			go func() {
 				pruned <- safeErr(func() error {
 					if pruneStarted != nil {
 						pruneStarted()
 					}
-					ix.pruneCaches("", true)
+					ix.pruneCaches(c.ctx, "", true)
+					if c.aborted() {
+						ix.mu.Lock()
+						ix.prunedAll = prev
+						ix.mu.Unlock()
+					}
 					return nil
 				})
 			}()
@@ -551,7 +601,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			return err
 		}
 		if ch != nil {
-			depthApplied = string(c.settings.Depth)
+			depthApplied = "index depth: " + string(c.settings.Depth)
+			if ch.Lists {
+				depthApplied = "what is left out"
+			}
 		}
 		if tidy && TextCleanNeeded(ix.P.GufiIndex) {
 			c.with(func(j *IndexJob) { j.Label = "Tidying the indexed text" })
@@ -586,7 +639,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		lc = append(lc, r+" (removed)")
 	}
 	if depthApplied != "" && rec.pub.State == "done" {
-		lc = append(lc, "(index depth: "+depthApplied+")")
+		lc = append(lc, "("+depthApplied+")")
 	}
 	ix.status.LastChanges = lc
 	switch {

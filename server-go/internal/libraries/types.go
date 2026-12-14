@@ -63,9 +63,14 @@ type LocalBuild struct {
 // BuildNotes are what the last pass over a folder here left unread, and
 // how it reads.
 type BuildNotes struct {
-	// Unread counts the documents no reader could read; the index log
-	// names them.
-	Unread int64 `json:"unread,omitempty"`
+	// Unread counts the documents no reader could read; UnreadFiles names
+	// the first 50 of them, and the index log all.
+	Unread      int64        `json:"unread,omitempty"`
+	UnreadFiles []UnreadFile `json:"unreadFiles,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is
+	// not in the index (a folder left out of it, say); the index log names
+	// them.
+	NotIndexed int64 `json:"notIndexed,omitempty"`
 	// OnlineOnly counts the files a cloud storage provider keeps online
 	// only, whose text was not read, since reading downloads them.
 	OnlineOnly int64 `json:"onlineOnly,omitempty"`
@@ -405,7 +410,15 @@ type PublicLibrary struct {
 	Space      bool    `json:"space,omitempty"`
 	Mine       bool    `json:"mine,omitempty"`
 	Own        bool    `json:"own,omitempty"`
-	SharedFrom string  `json:"sharedFrom,omitempty"`
+	// FullExport: the viewer may run a full query export of this library
+	// (every matching row, kept where the query runs or downloaded): a
+	// Studio's administrators, a library's owner, or everyone where the
+	// Studio's setting says so.
+	FullExport bool `json:"fullExport,omitempty"`
+	// FullDownload: a full export may also be sent to the viewer's computer,
+	// only on a Studio nobody signs in to, so the computer is the operator's.
+	FullDownload bool   `json:"fullDownload,omitempty"`
+	SharedFrom   string `json:"sharedFrom,omitempty"`
 	// FromBucket: its files are objects read from a bucket one at a time.
 	FromBucket bool `json:"fromBucket,omitempty"`
 	// Host is the cluster a library in a folder on this server is on, by
@@ -512,6 +525,13 @@ func joinSpace(a []string) string {
 	return s
 }
 
+// UnreadFile is a file a pass could not read: its path below the library's
+// folder, and why in a few plain words (extract.Unread).
+type UnreadFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // PublicBuild is what Settings shows of a build.
 type PublicBuild struct {
 	IndexDir string         `json:"indexDir"`
@@ -523,6 +543,9 @@ type PublicBuild struct {
 	Dirs     *int64         `json:"dirs"`
 	Progress *BuildProgress `json:"progress"`
 	BuildNotes
+	// Cloud: the folder is in a cloud storage provider's folder, whose
+	// files can be online only (dataless.CloudFolder).
+	Cloud bool `json:"cloud,omitempty"`
 }
 
 // SettingsLibrary is a library as Settings shows it (settingsLibrary).

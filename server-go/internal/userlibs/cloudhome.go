@@ -3,6 +3,7 @@ package userlibs
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -13,8 +14,8 @@ import (
 )
 
 // A note for folders under home on a cloud cluster (docs/MULTI-USER.md,
-// Home folders on cloud clusters): home there is on the controller's
-// disks, kept when the cluster stops and deleted when it is destroyed.
+// Home folders on cloud clusters): home there is on the cluster's own
+// disks, which can be lost when its nodes are replaced or it is destroyed.
 // GET /api/user-libraries/cloud-home?cluster=<site> says whether a cluster
 // is a cloud cluster, where home is on it, and the shared storage mounted
 // there (storage attached to the cluster on the platform is mounted so),
@@ -156,7 +157,12 @@ func (m *Module) cloudHomeOf(ctx context.Context, site, key string) *jsonv.Objec
 		cloudMu.Unlock()
 		return o
 	}
-	if !known || !cloudhome.IsCloud(t.typ, t.csp) || key == "" {
+	if !known {
+		// Not kept: the platform may not have answered, and a cluster taken
+		// for one that keeps its home is where files are lost.
+		return o
+	}
+	if !cloudhome.IsCloud(t.typ, t.csp) || key == "" {
 		return keep()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -171,6 +177,8 @@ func (m *Module) cloudHomeOf(ctx context.Context, site, key string) *jsonv.Objec
 	mounts := cloudhome.Parse(res.Stdout)
 	shared := cloudhome.Shared(mounts, home)
 	o.Set("home", nullable(home)).Set("homeShared", cloudhome.HomeShared(mounts, home))
+	// /shared is the one the Studio's own defaults use (indexplace.go).
+	sort.SliceStable(shared, func(i, j int) bool { return shared[i].Path == sharedTop && shared[j].Path != sharedTop })
 	storage := []any{}
 	var suggested any
 	if len(shared) > 0 && user != "" {

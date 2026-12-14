@@ -7,11 +7,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** A workbook in a library on another system whose index holds no text
  *  for it, with what the server says about the index. */
-function serve(index?: unknown, content: string | null = null) {
+function serve(index?: unknown, content: string | null = null, extra: Record<string, unknown> = {}) {
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const url = String(input)
     const p = new URL(url, 'http://x').searchParams.get('path') ?? ''
-    if (url.startsWith('/api/kb/file')) return json({ path: p, kind: 'other', size: 10, mtime: 1_795_429_000, truncated: false, content, source: content == null ? 'none' : 'extracted', format: 'text', ...(index ? { index } : {}) })
+    if (url.startsWith('/api/kb/file')) return json({ path: p, kind: 'other', size: 10, mtime: 1_795_429_000, truncated: false, content, source: content == null ? 'none' : 'extracted', format: 'text', ...(index ? { index } : {}), ...extra })
     if (url.startsWith('/api/kb/tags')) return json({ own: [], inherited: [], stored: 'files' })
     if (url.startsWith('/api/tags')) return json({ tags: [] })
     if (url.startsWith('/api/kb/sheet')) return json({ sheets: [{ name: 'Summary' }], index: 0, name: 'Summary', rows: 1, cols: 1, totalRows: 1, totalCols: 1, colWidths: [80], cells: [{ r: 0, c: [[0, 'from the grid']] }] })
@@ -106,5 +106,20 @@ describe('indexed text older than the file', () => {
     await indexedTab()
     expect(await screen.findByText('current rows')).toBeInTheDocument()
     expect(screen.queryByText(/from before the file changed/)).toBeNull()
+  })
+})
+
+describe('the note above indexed text says where the text is from', () => {
+  it('the text read from the file, which the index may not hold', async () => {
+    serve(undefined, 'staffing plan for the zebrafinch project', { textFrom: 'read' })
+    await indexedTab()
+    expect(await screen.findByText('This is the text read from the file to index it, not the original file. If search does not find it, the index log says why.')).toBeInTheDocument()
+    expect(screen.queryByText(/stored in the search index/)).toBeNull()
+  })
+
+  it('the text the index holds', async () => {
+    serve(undefined, 'staffing plan for the zebrafinch project', { textFrom: 'index' })
+    await indexedTab()
+    expect(await screen.findByText('This is the text representation stored in the search index, not the original file.')).toBeInTheDocument()
   })
 })

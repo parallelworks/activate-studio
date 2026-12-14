@@ -180,7 +180,7 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 		}
 	}
 	if werr := b.s.Reg.WriteCopyState(id, st); werr != nil {
-		b.log(fmt.Sprintf("library %s: recording its look for changes: %s", b.libName(id), werr))
+		b.logLib(id, fmt.Sprintf("library %s: recording its look for changes: %s", b.libName(id), werr))
 	}
 	return res, true, err
 }
@@ -197,11 +197,11 @@ func (b *builds) update(ctx context.Context, id string) {
 	switch {
 	case !ran:
 	case err != nil:
-		b.log(fmt.Sprintf("library %s: looking for changes at its location failed: %s", b.libName(id), err))
+		b.logLib(id, fmt.Sprintf("library %s: looking for changes at its location failed: %s", b.libName(id), err))
 	case res.Transfer != "":
-		b.log(fmt.Sprintf("library %s: brought %d files from its location and removed %d", b.libName(id), res.Files, res.Deleted))
+		b.logLib(id, fmt.Sprintf("library %s: brought %d files from its location and removed %d", b.libName(id), res.Files, res.Deleted))
 		if _, err := b.sync(id); err != nil {
-			b.log(fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
+			b.logLib(id, fmt.Sprintf("library %s: sync failed: %s", b.libName(id), err))
 		}
 	}
 }
@@ -235,7 +235,7 @@ func (b *builds) startCopies(ctx context.Context) {
 			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
 				continue
 			}
-			go b.update(ctx, id)
+			b.goWork(func() { b.update(b.ctx, id) })
 		}
 	}
 }
@@ -277,6 +277,9 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	}
 	if body.Has("depth") && !index.IsDepth(body.Get("depth")) {
 		return apierr.New(400, "depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
+	}
+	if err := checkLeaveOut(body); err != nil {
+		return err
 	}
 	xs := transfers.Of(s.a)
 	v, ok := xs.OwnerViewer()
@@ -336,6 +339,9 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.ix().Settings.Save(id, set); err != nil {
 		return err
 	}
+	if err := s.builds.leaveOut(id, body); err != nil {
+		return err
+	}
 	job, err := s.builds.start(id)
 	if err != nil {
 		return err
@@ -363,10 +369,13 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(409, "%s is being built; it looks for changes when the build has finished", d.Label)
 	}
 	s.builds.copies.look(id, 1)
-	go func() {
+	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
 		copyLook(s.builds, s.builds.ctx, id)
-	}()
+	})
+	if !started {
+		s.builds.copies.look(id, -1)
+	}
 	lib, err := s.settingsLibrary(id)
 	if err != nil {
 		return err
@@ -374,7 +383,7 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	apierr.JSON(w, 200, struct {
 		Library libraries.SettingsLibrary `json:"library"`
 		Started bool                      `json:"started"`
-	}{lib, true})
+	}{lib, started})
 	return nil
 }
 

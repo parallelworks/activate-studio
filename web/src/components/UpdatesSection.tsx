@@ -4,7 +4,7 @@ import {
   Button, Callout, ConfirmModal, CopyCodeBlock, Field, Loader, ProgressBar, Select, type SelectItem, Switch,
   formatBytes, formatDateTime,
 } from '@parallelworks/ui'
-import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type VersionCheck } from '../api'
+import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type UpdatesStatus, type VersionCheck } from '../api'
 import { installTarget, reloadPage, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
@@ -35,9 +35,11 @@ const errText = (e: unknown) => String((e as Error)?.message ?? e)
 /**
  * Settings, General, Updates: the version running, the latest release and
  * what it and the releases before it bring, installing it with progress,
- * the update policy, and a rollback to the version before. Only the macOS
- * app installs; a clone is shown the commands that update it, and a hosted
- * deployment shows nothing. The install itself, and the reload onto the
+ * the update policy, and a rollback to the version before. The app and a
+ * hosted Studio that can replace itself install; a clone is shown the
+ * commands that update it, any other hosted Studio says why it cannot, and
+ * someone who does not administer a Studio people share sees the version
+ * and who does. The install itself, and the reload onto the
  * new version, are the page's update flow (updateFlow.ts), which the
  * footer shares.
  */
@@ -110,6 +112,18 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   if (!status) return flow.readError ? <Callout tone="error">Could not read the update status: {flow.readError}</Callout> : null
 
   const { current, latest, policy } = status
+  if (status.adminsOnly) {
+    return (
+      <section ref={section} id="settings-updates" className="settings-field" aria-labelledby="settings-updates-head">
+        <div className="tool-group" id="settings-updates-head">Updates</div>
+        <div className="query-actions" style={{ marginTop: 0, flexWrap: 'wrap' }}>
+          <RunningVersion current={current} />
+          <Button variant="ghost" size="sm" onClick={openWhatsNew}>What's new</Button>
+        </div>
+        {status.reason && <p className="muted key-note">{status.reason}</p>}
+      </section>
+    )
+  }
   const underWay = isUnderWay(flow)
   const checking = busy === 'check' || status.state === 'checking'
   const error = flow.error || policyError
@@ -121,10 +135,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
     <section ref={section} id="settings-updates" className="settings-field" aria-labelledby="settings-updates-head">
       <div className="tool-group" id="settings-updates-head">Updates</div>
       <div className="query-actions" style={{ marginTop: 0, flexWrap: 'wrap' }}>
-        <span>
-          Version {current.version}
-          {current.builtAt && <span className="muted">, built {formatDateTime(current.builtAt, 'date')}</span>}
-        </span>
+        <RunningVersion current={current} />
         <Button variant="secondary" size="sm" loading={checking} disabled={!!busy || policyBusy || underWay} onClick={() => void check()}>
           {checking ? 'Checking…' : 'Check now'}
         </Button>
@@ -152,7 +163,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
 
       {latest && status.available ? (
         <Callout className="rag-banner" tone="info"
-          title={`Version ${latest.version} is available`}
+          title={`Version ${latest.version} is available${status.mode === 'hosted' ? ` (${policy.channel === 'preview' ? 'Preview' : 'Stable'})` : ''}`}
           action={status.canInstall && !underWay
             ? <Button variant="primary" size="sm" loading={busy === 'install'} disabled={!!busy || policyBusy} onClick={() => void install()}>Update now</Button>
             : undefined}>
@@ -179,7 +190,9 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       {status.state === 'error' && status.error && <Callout className="rag-banner" tone="error">{status.error}</Callout>}
       {error && <Callout className="rag-banner" tone="error" live>{error}</Callout>}
 
-      {!status.canInstall && status.reason && !(status.mode === 'package' && status.command) && <p className="muted key-note">{status.reason}</p>}
+      {status.mode === 'hosted' && status.reason
+        ? <Callout className="rag-banner" tone="info" title="Updates cannot be installed from here">{status.reason}</Callout>
+        : !status.canInstall && status.reason && !(status.mode === 'package' && status.command) && <p className="muted key-note">{status.reason}</p>}
       {status.command && (
         <>
           <p className="muted key-note">{status.mode === 'package'
@@ -190,7 +203,9 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       )}
 
       <Field className="settings-field" controlFirst label="Check for updates automatically"
-        description="A minute after the Studio starts, then every 15 minutes, and when the window opens after a longer gap.">
+        description={status.mode === 'hosted'
+          ? 'Every 15 minutes while one of its administrators has the Studio open.'
+          : 'A minute after the Studio starts, then every 15 minutes, and when the window opens after a longer gap.'}>
         <Switch checked={policy.check} disabled={locked || policyBusy}
           onCheckedChange={v => void savePolicy({ ...policy, check: v })} />
       </Field>
@@ -203,7 +218,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       )}
       <div className="settings-grid">
         <Field label="Channel" description="Preview gets new versions before Stable does; they are tested less and may be withdrawn.">
-          <Select items={CHANNELS} value={policy.channel} disabled={policyBusy}
+          <Select items={CHANNELS} value={policy.channel} disabled={locked || policyBusy}
             onValueChange={v => { if (v && v !== policy.channel) void savePolicy({ ...policy, channel: v }) }} />
         </Field>
       </div>
@@ -246,6 +261,15 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   )
 }
 
+function RunningVersion({ current }: { current: UpdatesStatus['current'] }) {
+  return (
+    <span>
+      Version {current.version}
+      {current.builtAt && <span className="muted">, built {formatDateTime(current.builtAt, 'date')}</span>}
+    </span>
+  )
+}
+
 /** An install or rollback under way: the download's progress, the checks,
  *  the restart, and a restart that did not come back in time. */
 export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow: UpdateFlow; barClassName?: string }) {
@@ -274,7 +298,7 @@ export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow
           title={`${waiting.version ? `Version ${waiting.version}` : 'The new version'} did not start within three minutes`}
           action={<Button variant="secondary" size="sm" onClick={reloadPage}>Reload</Button>}>
           {status.deployment
-            ? 'The Studio may have gone back to the version it had. Reload the page to see which version is running, or launch its workflow again.'
+            ? 'The Studio may have gone back to the version it had. Reload the page to see which version is running, or start it again as it was started (launched by its workflow: launch the workflow again).'
             : 'The app may have gone back to the version it had. Reload the page to see which version is running, or quit and reopen the app.'}
         </Callout>
       )}
