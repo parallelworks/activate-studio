@@ -726,6 +726,67 @@ describe('the Code page', () => {
   })
 })
 
+describe("the Code page's search", () => {
+  const sessions = [
+    session({ id: 's1', name: 'mesh refinement' }),
+    session({ id: 's2', name: 'pump curves', workspace: '/home/alex/turbine-notes' }),
+    session({ id: 's3', name: 'turbine import' }),
+    session({ id: 's4', name: 'old turbine export', archivedAt: now }),
+    session({ id: 's5', name: 'inlet study', pullRequests: ['https://github.com/example/solver/pull/4812'] }),
+    session({ id: 's6', name: 'outlet study', pullRequests: ['https://github.com/example/solver/pull/4813'] }),
+    session({ id: 's7', name: 'late notes', machineId: 'm2' }),
+  ]
+  const names = () => screen.queryAllByTestId('agent-session-row').map(r => sessions.find(s => r.textContent?.includes(String(s.name)))?.name)
+  const type = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search sessions' }), { target: { value: text } })
+  const search = async (text: string, over: Parameters<typeof studio>[0] = {}) => {
+    studio({ machines: [machine, { ...other, name: 'quartz' }], sessions, ...over })
+    render(<CodePage />)
+    await listed('mesh refinement')
+    type(text)
+  }
+
+  it('lists only the sessions it finds, best first, the archived ones among them', async () => {
+    await search('turbine')
+    await waitFor(() => expect(names()).toEqual(['turbine import', 'old turbine export', 'pump curves']))
+    // Cleared, the list is whole again.
+    type('')
+    await waitFor(() => expect(names()).toEqual(expect.arrayContaining(['mesh refinement', 'late notes'])))
+    expect(screen.queryByText('No sessions match')).toBeNull()
+  })
+
+  it('finds a session by its machine', async () => {
+    await search('quartz')
+    await waitFor(() => expect(names()).toEqual(['late notes']))
+  })
+
+  it('finds the session with a pasted pull request link', async () => {
+    await search('https://github.com/example/solver/pull/4812/files#diff-1')
+    await waitFor(() => expect(names()).toEqual(['inlet study']))
+  })
+
+  it('finds a number only where it stands as typed', async () => {
+    await search('4813')
+    await waitFor(() => expect(names()).toEqual(['outlet study']))
+    type('4831')
+    expect(await screen.findByText('No sessions match')).toBeInTheDocument()
+  })
+
+  it('says so when nothing matches', async () => {
+    await search('zzqx')
+    expect(await screen.findByText('No sessions match')).toBeInTheDocument()
+    expect(names()).toEqual([])
+  })
+
+  it('searches the delegated sessions alone in their view', async () => {
+    const delegated = ['s1', 's4', 's7'].map(id => ({ site: 'local', session: id, workspace: '/kb/agents/q3', folder: 'agents/q3', instructions: '', objective: '', started: now, state: 'finished', files: [] }))
+    await search('turbine', { delegated })
+    fireEvent.click(await screen.findByTestId('code-only-delegated'))
+    await waitFor(() => expect(names()).toEqual(['old turbine export']))
+    type('pump')
+    expect(await screen.findByText('No sessions match')).toBeInTheDocument()
+  })
+})
+
 describe('the Code entry in the menu', () => {
   it('counts the sessions waiting on the person, as PW Code on the web does, leaving out archived ones', async () => {
     const { waitsOnYou } = await import('../src/code/waiting')

@@ -158,10 +158,29 @@ describe('What answers a conversation', () => {
     }
   })
 
-  it('stays out of the way where pw code is not offered', async () => {
-    const calls = serve({ setting: 'auto', default: 'studio', pwcode: false, reason: 'pw code needs ACTIVATE' })
+  it('shows pw code greyed out, with the reason, to a person with ACTIVATE where it cannot answer', async () => {
+    const reason = 'pw code did not start here: no pw code daemon answers on this host'
+    for (const conversationId of ['c1', null]) {
+      forgetEngines()
+      const calls = serve({ setting: 'auto', default: 'studio', current: 'studio', pwcode: false, reason })
+      const { unmount } = render(<PWCodeEngine conversationId={conversationId} />)
+      fireEvent.click(await screen.findByTitle('What answers this conversation: pw code or the Studio'))
+      const row = await screen.findByRole('button', { name: /^pw code/ })
+      expect(row).toBeDisabled()
+      expect(row).toHaveTextContent(reason)
+      expect(screen.getByRole('button', { name: /^Studio/, pressed: true })).toBeEnabled()
+      fireEvent.click(row)
+      expect(calls.some(c => c.startsWith('PUT'))).toBe(false)
+      unmount()
+    }
+  })
+
+  it('stays out of the way of a person without ACTIVATE', async () => {
+    config = { platform: false }
+    const calls = serve({ setting: 'auto', default: 'studio', pwcode: false, reason: 'pw code is not set up on this Studio.' })
     const { container } = render(<PWCodeEngine conversationId={null} />)
     await waitFor(() => expect(calls).toContain('GET /api/chat/engine?'))
+    await reconfigure()
     expect(container).toBeEmptyDOMElement()
   })
 })

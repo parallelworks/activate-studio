@@ -35,7 +35,7 @@ const OLD_DIR_INODE = '990001'
 const OLD_FILE_INODE = '990002'
 const GI = path.join(IX, 'gufi', path.basename(KB), 'images')
 fs.mkdirSync(GI, { recursive: true })
-const py = (script, ...args) => execFileSync(process.env.PYTHON_BIN, ['-c', script, ...args], { encoding: 'utf8' })
+const py = (script, ...args) => execFileSync(process.env.PYTHON_BIN, ['-c', script, ...args], { encoding: 'utf8', timeout: 60_000 })
 py(`
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])

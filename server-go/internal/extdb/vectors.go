@@ -160,10 +160,25 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 	return st, nil
 }
 
+// ShardVectors is one shard for VecShards: its file and how many vectors
+// its studio_vectors holds. The count sets ext_vectors' chunk size, so a
+// shard with a few vectors does not reserve space for a thousand.
+type ShardVectors struct {
+	Path    string
+	Vectors int
+}
+
+// vecChunkSize is ext_vectors' chunk_size for n vectors, as the Studio's
+// own gvec sets it (embed.vec0ChunkSize): eight rows at least, a thousand
+// at most, rounded up to a multiple of eight. vec0's default of 1024 rows
+// reserves 4096 floats for each of them, about 16 MiB a shard, which most
+// folders' shards never use.
+func vecChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
+
 // VecShards makes ext_vectors in shards written with their vectors in
 // studio_vectors (FillShardsWith), and drops studio_vectors, leaving each
 // with GUFI's schema alone. bin is gufi_sqlite3.
-func VecShards(ctx context.Context, bin string, shards []string) error {
+func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 	if len(shards) == 0 {
 		return nil
 	}
@@ -172,8 +187,9 @@ func VecShards(ctx context.Context, bin string, shards []string) error {
 		// Each shard is attached as d; the schema's statements name it.
 		schema := strings.Replace(VectorsSchema, "CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors ", "CREATE VIRTUAL TABLE IF NOT EXISTS d.ext_vectors ", 1)
 		schema = strings.Replace(schema, "CREATE VIEW IF NOT EXISTS ext_vectors_v ", "CREATE VIEW IF NOT EXISTS d.ext_vectors_v ", 1)
+		schema = strings.Replace(schema, "distance_metric=cosine", fmt.Sprintf("distance_metric=cosine, chunk_size=%d", vecChunkSize(f.Vectors)), 1)
 		stmts = append(stmts,
-			"ATTACH "+quote(f)+" AS d;",
+			"ATTACH "+quote(f.Path)+" AS d;",
 			"BEGIN; "+schema+
 				" CREATE TEMP TABLE c AS SELECT asset_id, chunk_sequence, page_start, content FROM d.ext_bm25;"+
 				" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);"+

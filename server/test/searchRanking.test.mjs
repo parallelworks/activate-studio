@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 
 const realGufi = process.env.GUFI_BIN || '/opt/gufi/bin'
 const haveGufi = fs.existsSync(path.join(realGufi, 'gufi_query')) && fs.existsSync(path.join(realGufi, 'gufi_dir2index'))
-const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"]).status === 0
+const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"], { timeout: 30_000 }).status === 0
 const skip = (!haveGufi && 'GUFI not installed') || (!haveFts && 'no Python with fts5')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rank-'))
@@ -42,7 +42,7 @@ function library(name, files, text) {
   for (const f of files) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x') }
   const ix = path.join(dir, `${name}-ix`)
   fs.mkdirSync(ix)
-  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore' })
+  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore', timeout: 120_000 })
   const root = path.join(ix, name)
   if (text) {
     execFileSync('python3', ['-c', `
@@ -57,7 +57,7 @@ for d, _, names in os.walk(root):
         key = n if rel == '.' else rel + '/' + n
         if key in text: db.execute('INSERT INTO words (tinode, fname, wordf) VALUES (?, ?, ?)', (str(inode), n, text[key]))
     db.commit()
-`, root, JSON.stringify(text)])
+`, root, JSON.stringify(text)], { timeout: 60_000 })
   }
   return root
 }
@@ -113,7 +113,7 @@ test('the same files as the separate queries found, when nothing is cut off', { 
     const out = execFileSync(path.join(realGufi, 'gufi_query'), ['-n', '4', '-d', D, '-a', '1',
       '-I', `CREATE TABLE t (${cols});`, '-K', `CREATE TABLE agg (${cols});`,
       '-E', `INSERT INTO t SELECT * FROM (${sql}) WHERE (SELECT count(*) FROM t) < 1000;`,
-      '-J', 'INSERT INTO agg SELECT * FROM t;', '-G', 'SELECT * FROM agg LIMIT 1000;', root], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+      '-J', 'INSERT INTO agg SELECT * FROM t;', '-G', 'SELECT * FROM agg LIMIT 1000;', root], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 120_000 }).toString()
     return out.split('\n').filter(Boolean).map(l => path.relative(root, l.split(D)[0])).sort()
   }
   for (const q of ['velocity', 'report', 'velocity OR budgets', '"quarterly report"', 'repo*', 'velocity -budgets', 'heavy']) {

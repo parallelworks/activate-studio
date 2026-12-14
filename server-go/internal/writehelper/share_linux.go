@@ -142,8 +142,11 @@ func nameOf(fd int, otherwise string) string {
 	return otherwise
 }
 
+// ownDir is the Studio's own folder, where an index may be kept.
+const ownDir = ".activate-studio"
+
 // each runs fn on the folder and all in it that this account owns, links
-// left out.
+// and the Studio's own folder left out.
 func (g *grant) each(fd int, fn func(fd int, st unix.Stat_t) error) error {
 	st, err := statOf(fd)
 	if err != nil {
@@ -162,6 +165,11 @@ func (g *grant) each(fd int, fn func(fd int, st unix.Stat_t) error) error {
 		return nil
 	}
 	for _, n := range names {
+		// The Studio's own folder stays the owner's alone: their indexes
+		// hold names and text of files that are not shared.
+		if n == ownDir {
+			continue
+		}
 		beforeUse("share")
 		c, err := unix.Openat(fd, n, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {

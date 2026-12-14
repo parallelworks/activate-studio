@@ -65,6 +65,12 @@ export interface PublicLibrary {
   mine?: boolean
   /** One whose folder the viewer owns, so they can share it. */
   own?: boolean
+  /** The viewer may run a full query export of it (every matching row, kept
+   *  where the query runs or downloaded): a Studio's administrators, the
+   *  library's owner, or everyone where the Studio's setting says so. */
+  fullExport?: boolean
+  /** A full export may also be downloaded: only on a Studio nobody signs in to. */
+  fullDownload?: boolean
   /** Where it is, whose account reads it, whether the viewer may write in
    *  it, and whether its index was built or connected. */
   access?: LibraryAccess
@@ -305,6 +311,12 @@ export interface UserLibrary {
   existing?: boolean
   /** The folder of the index the Studio built there, which Remove can delete. */
   indexFolder?: string
+  /** It is being moved to other storage, and, when done, the folder its
+   *  files were copied from, which still holds them. */
+  moving?: boolean
+  /** While it is moved, the folder its files go in, where they move too. */
+  movingTo?: string
+  oldFolder?: string
   destination?: string | null
   /** Over ssh: user@host as ssh reaches it (options and ~/.ssh/config applied), once known. */
   reached?: string | null
@@ -383,7 +395,7 @@ export interface LibraryAccess {
 /** What GET /api/user-libraries/space says: whether a space can be made,
  *  or why not, on which cluster, and the viewer's spaces. */
 /** A cluster as the note on folders under home reads it: a cloud cluster's
- *  home is kept when it stops and deleted when it is destroyed. */
+ *  home can be lost when its nodes are replaced or it is destroyed. */
 export interface CloudHome {
   cluster: string
   cloud: boolean
@@ -402,6 +414,9 @@ export interface CloudHome {
   error?: string
 }
 
+/** Where a library would move to: its index, and its folder where that moves
+ *  too; or why it cannot now. */
+export interface MovePlan { index: string | null; folder: string | null; why: string | null }
 /** A library of the viewer's whose folder or index is gone from its system. */
 export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
 export interface SpaceStatus {
@@ -419,6 +434,8 @@ export interface SpaceStatus {
 export interface SpaceCheck {
   ok: boolean; steps: { name: string; ok: boolean; detail: string; warn?: boolean; short?: string }[]
   sourceRoot: string; create: string[]; account: string; acl: boolean; fs: string
+  /** The folder the index goes in. */
+  indexDir?: string
   /** The viewer owns the folder, or will once it is made. */
   owned?: boolean
   /** Who else can change what is in it; null where nobody can. */
@@ -756,7 +773,13 @@ export interface LibraryStats { id: string; label: string; site: string | null; 
 
 /** The index's status, one answer for every view that shows indexing
  *  (GET /api/index/status; server/src/indexing.ts). */
+/** The sync's walk of the folder while it runs: folders read so far, and
+ *  when it began. The total is not known until it ends. */
+export interface IndexScan { folders: number; since: string }
+
 export interface IndexStatus {
+  /** The sync's walk of the folder, while it runs. */
+  scan?: IndexScan | null
   /** An index job is running or waiting. */
   running: boolean
   lastSweepAt: string | null
@@ -823,9 +846,10 @@ export interface IndexSettingsInfo {
   readers: ReadersReport
   ai: { enabled: boolean; visionModel: string }
   location: { current: string; default: string; folder: string; canChange: boolean; saved: string
-    /** The index is under home on the cloud cluster the Studio runs on, with
-     *  the shared storage mounted there. */
-    cloudHome?: { path: string; storage: string[] } | null }
+    /** The Studio's own folders under home on the cloud cluster it runs on:
+     *  the workflow's input for each, and where to move it. storage is the
+     *  account's folder under /shared there, '' for none. */
+    cloudHome?: { storage: string; moves: { field: string; from: string; to: string }[] } | null }
 }
 
 /** One sheet of a workbook for the grid, with the workbook's sheets
@@ -1219,6 +1243,12 @@ export const api = {
   },
   addUserLibrary: (body: { site: string; sourceDir: string; label?: string; scheduler?: { partition: string; account?: string } | null }) =>
     postJson<UserLibrary>('/api/user-libraries', body),
+  /** Where a library would move to, off a home that can be lost; index
+   *  null where it stays. */
+  movePlan: (id: string) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`),
+  moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
+  /** The viewer knows the folder a library moved from can be deleted. */
+  forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
@@ -1240,6 +1270,8 @@ export const api = {
    *  or why the list could not be had. */
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
   sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
+  /** The folder My library goes in by default on a cluster. */
+  spaceFolder: (cluster: string) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`),
   spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
@@ -1327,8 +1359,9 @@ export const api = {
 }
 
 // ---- updates ----
-// The desktop apps install updates; a clone is told the version and the
-// command, and a hosted deployment has none (its routes answer 403).
+// The desktop apps, and a hosted Studio that runs where it can replace
+// itself, install updates; a clone is told the version and the command, and
+// any other hosted Studio the version and why not.
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
 export type UpdateChannel = 'stable' | 'preview'
@@ -1361,7 +1394,8 @@ export interface UpdateRelease { version: string; publishedAt: string | null; ur
 export type UpdateState = 'idle' | 'checking' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'relaunch' | 'error'
 export interface UpdatesStatus {
   /** app: this copy replaces itself; clone and package: it is updated
-   *  from outside (git, or a package manager); hosted: by its deployment. */
+   *  from outside (git, or a package manager); hosted: a Studio people
+   *  share or the platform runs that cannot replace itself, as `reason` says. */
   mode: 'app' | 'clone' | 'hosted' | 'package'
   current: { version: string; builtAt: string | null }
   policy: UpdatePolicy
@@ -1395,6 +1429,9 @@ export interface UpdatesStatus {
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
   deployment?: boolean
+  /** The person may not update this Studio: `reason` says who may, and only
+   *  the version running is given. */
+  adminsOnly?: boolean
   /** The signed releases on the channel, newest first (the running one included). */
   versions?: UpdateVersion[]
   /** On Stable while running a newer Preview: the newest Stable to go back to. */
@@ -1411,8 +1448,8 @@ async function sendUpdates(url: string, method: 'POST' | 'PUT', body: unknown = 
 }
 
 export const updatesApi = {
-  /** Null where there are no updates: a hosted deployment answers 403, and a
-   *  server from before updates has no such route. */
+  /** Null where there are no updates: a server from before hosted Studios
+   *  showed them answers 403, and one from before updates has no such route. */
   status: async (): Promise<UpdatesStatus | null> => {
     const res = await fetch('/api/updates')
     if (res.status === 403 || res.status === 404) return null

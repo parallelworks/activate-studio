@@ -16,6 +16,7 @@ import { pageWidth, stepZoom, useSettled, ZOOM_MAX, ZOOM_MIN, ZoomView, type Zoo
 import { CsvTable, DELIMITED_SUFFIXES, detectDelimiter } from './CsvTable'
 import { TableEditor, type OpenTable } from './TableEditor'
 import { TaskMarkdown, type TaskAt } from './TaskMarkdown'
+import { MathMarkdown } from './MathMarkdown'
 import { readCsv, tooLargeForTable } from '../csvDoc'
 import { toggleTask } from '../markdownTasks'
 import { GRID_SUFFIXES, SheetWorkbook } from './SheetWorkbook'
@@ -913,7 +914,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
         {stale && <p className="muted index-stale" role="status">{stale}</p>}
         <Callout tone="warning" size="sm" className="index-note">{indexedTextNote(file)}</Callout>
         {(isMarkdown || extractedMarkdown) && file.content.length <= MARKDOWN_FORMAT_MAX
-          ? <div className="md-body"><Streamdown key={file.content}>{file.content}</Streamdown></div>
+          ? <div className="md-body"><MathMarkdown key={file.content}>{file.content}</MathMarkdown></div>
           : <pre className="text-body">{file.content}</pre>}
         {file.truncated && <p className="muted">Preview truncated; use Download for the full file.</p>}
       </div>
@@ -991,7 +992,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       {isMarkdown
         ? <div className="md-body">{canTick
           ? <TaskMarkdown key={file.content} text={file.content ?? ''} busy={tickBusy} onTick={tickTask} />
-          : <Streamdown key={file.content}>{file.content ?? ''}</Streamdown>}</div>
+          : <MathMarkdown key={file.content}>{file.content ?? ''}</MathMarkdown>}</div>
         : <pre className="text-body">{file.content ?? ''}</pre>}
       {file.truncated && <p className="muted">Preview truncated; use Download for the full file.</p>}
     </div>

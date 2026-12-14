@@ -24,9 +24,10 @@ func script(name string) string {
 
 var (
 	buildCheck = script("build_check")
-	// buildRun and extdbRun start with kit.sh's functions.
+	// buildRun, extdbRun and moveRun start with kit.sh's functions.
 	buildRun      = script("kit") + script("build_run")
 	extdbRun      = script("kit") + script("extdb_run")
+	moveRun       = script("kit") + script("move_run")
 	buildStart    = script("build_start")
 	buildStatusSh = script("build_status")
 	embedProbe    = script("embed_probe")

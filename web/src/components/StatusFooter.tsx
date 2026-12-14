@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, Skeleton, StatusDot, type BadgeVariant,
+  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, ProgressBar, Skeleton, StatusDot, type BadgeVariant,
 } from '@parallelworks/ui'
 import { api, IndexStatus } from '../api'
 import { currentLibrary, onLibraryChange, withLibrary } from '../api'
 import { readNow, useWatch } from '../live'
 import { elapsed, fmtDuration, indexSummary, kickIndexStatus, useIndexStatus } from '../indexActivity'
-import { IndexJobView, IndexLogButton, IndexLogHost, jobOutcome } from './IndexActivity'
+import { IndexJobView, IndexLogButton, IndexLogHost, IndexScanView, jobOutcome } from './IndexActivity'
 import type { LibraryStats } from '../api'
 import { openAbout, openUpdates, openWhatsNew } from '../api'
 import { underWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
@@ -96,7 +96,8 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   const busy = syncing || !!idx?.running
   return (
     <FooterPanel trigger={trigger} title="Index health">
-      {job && <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />}
+      {job ? <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />
+        : idx?.scan ? <IndexScanView scan={idx.scan} /> : null}
       <DescriptionList variant="divided" className="identity-list">
         {rows.map(([k, v, dot, sub, label]) => (
           <DescriptionListItem key={k} label={label ?? k} className={sub ? 'identity-sub' : undefined}>
@@ -210,11 +211,11 @@ const BUILD_SOURCE: Record<Build['source'], string> = {
 
 /** The Build panel's updates: up to date or a newer version, with Check now,
  *  What's new, and Update now (the app) or the commands (a clone); an
- *  install under way shows its progress. Not for a hosted deployment, which
- *  its operator updates. */
+ *  install under way shows its progress. A hosted Studio shows it to those
+ *  who administer it, with why where it cannot install. */
 function BuildUpdates({ flow, onDetails }: { flow: UpdateFlow; onDetails: () => void }) {
   const { status } = flow
-  if (flow.none || !status) return null
+  if (flow.none || !status || status.adminsOnly) return null
   const checking = flow.busy === 'check' || status.state === 'checking'
   const installing = underWay(flow)
   const latest = status.available ? status.latest : null
@@ -265,9 +266,9 @@ function BuildUpdates({ flow, onDetails }: { flow: UpdateFlow; onDetails: () => 
 function BuildPanel({ trigger, build, flow, open, onOpenChange }: {
   trigger: ReactElement; build: Build; flow: UpdateFlow; open?: boolean; onOpenChange?: (open: boolean) => void
 }) {
-  // A hosted deployment has no updates (flow.none); the app and a clone do,
-  // and their build comes with the app or the checkout, not a deployment.
-  const hosted = flow.none
+  // The build of a hosted Studio that does not update itself comes with its
+  // deployment; the app's and a clone's with the app or the checkout.
+  const hosted = flow.none || flow.status?.mode === 'hosted'
   const app = flow.status?.mode === 'app'
   const rows: [string, string][] = [
     ['Version', build.version],
@@ -482,10 +483,10 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // offers a check. An install under way, and one that failed, show in the
   // same place, and the panel has the progress or the error. The page's
   // update flow reads the server's answer every two minutes and when the
-  // window is shown (the server checks every 15 minutes); a hosted
-  // deployment has no updates and shows none of this.
+  // window is shown (the server checks every 15 minutes). Someone who may
+  // not update this Studio sees none of this.
   const flow = useUpdateFlow()
-  const updates = !flow.none && !!flow.status && flow.status.mode !== 'hosted'
+  const updates = !flow.none && !!flow.status && !flow.status.adminsOnly
   const update = updates && flow.status?.available && flow.status.latest ? flow.status.latest.version : null
   const timedOut = !!flow.waiting?.timedOut
   const failed = updates && (timedOut || (flow.failed && !!(flow.error || flow.status?.state === 'error')))
@@ -626,7 +627,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
               Update failed
             </Button>
           ) : update ? (
-            <Button variant="ghost" size="xs" className="footer-sync footer-update footer-update-available" title={`Version ${update} is available. Opens the Build panel, with Update now.`}
+            <Button variant="ghost" size="xs" className="footer-sync footer-update footer-update-available" title={`Version ${update} is available. Opens the Build panel${flow.status?.canInstall ? ', with Update now' : ''}.`}
               aria-label="Update available" onClick={() => setBuildOpen(true)}>
               <span>Update<span className="footer-long"> available</span></span>
             </Button>
@@ -660,6 +661,11 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           }
         />
       </div>
+      {row.running && (
+        <div className="status-line footer-progress">
+          <ProgressBar aria-label={row.text} size="sm" value={row.percent} max={100} showValue="none" />
+        </div>
+      )}
       <div className="status-line muted2">
         {idx?.job
           ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>

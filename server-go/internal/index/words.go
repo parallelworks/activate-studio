@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -36,11 +37,12 @@ import (
 // documents phase filled). The rows, and the table's definition, are
 // those enrich.py writes.
 
-// excludeDirs are enrich.py's EXCLUDE_DIRS: with no WordsOptions.Skip, no
-// words are read from a folder with one of these names in its path.
+// excludeDirs are enrich.py's EXCLUDE_DIRS and the Studio's own folder: with
+// no WordsOptions.Skip, no words are read from a folder with one of these
+// names in its path.
 var excludeDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, "dist": true, "build": true,
-	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true,
+	".cache": true, ".pytest_cache": true, "screenshots": true, ".ipynb_checkpoints": true, ".activate-studio": true,
 }
 
 // WordsOptions are enrich.py's arguments that bear on the words.
@@ -179,6 +181,22 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		skip = excludeDirs
 	}
 	var dirs []wordDir
+	var listed atomic.Int64
+	stopListed := make(chan struct{})
+	if o.Progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stopListed:
+					return
+				case <-t.C:
+					o.Progress(int(listed.Load()), 0)
+				}
+			}
+		}()
+	}
 	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() && p != walkRoot {
@@ -189,6 +207,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		if !d.IsDir() {
 			return nil
 		}
+		listed.Add(1)
 		if o.NoRecurse && p != walkRoot {
 			return fs.SkipDir
 		}
@@ -210,6 +229,7 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		dirs = append(dirs, wd)
 		return nil
 	})
+	close(stopListed)
 	if err != nil {
 		return WordsResult{}, err
 	}

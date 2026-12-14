@@ -13,8 +13,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 
 const realGufi = process.env.GUFI_BIN || '/opt/gufi/bin'
 const haveGufi = fs.existsSync(path.join(realGufi, 'gufi_query')) && fs.existsSync(path.join(realGufi, 'gufi_dir2index'))
-const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"]).status === 0
-const haveVec = haveGufi && spawnSync(path.join(realGufi, 'gufi_sqlite3'), [':memory:', 'SELECT vec_version();']).status === 0
+const haveFts = spawnSync('python3', ['-c', "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"], { timeout: 30_000 }).status === 0
+const haveVec = haveGufi && spawnSync(path.join(realGufi, 'gufi_sqlite3'), [':memory:', 'SELECT vec_version();'], { timeout: 30_000 }).status === 0
 const skip = (!haveGufi && 'GUFI not installed') || (!haveFts && 'no Python with fts5')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onepass-'))
@@ -56,7 +56,7 @@ function library(name, files, { text = {}, vectors = {}, external = {} } = {}) {
   for (const f of files) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x') }
   const ix = path.join(dir, `${name}-ix`)
   fs.mkdirSync(ix)
-  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore' })
+  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore', timeout: 120_000 })
   const root = path.join(ix, name)
   const vec = Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, b.toString('hex')]))
   const ext = Object.fromEntries(Object.entries(external).map(([k, e]) => [k, { text: e.text, model: e.model, vector: e.vector?.toString('hex'), stale: !!e.stale }]))
@@ -98,8 +98,8 @@ for d, _, names in os.walk(root):
             if e.get('vector'): x.execute('INSERT INTO ext_vectors_by_file VALUES (?,?,?,?,?,?,?,?,?)', ('fs', str(inode), str(m), 1, 'their chunk of ' + n, 'semantic', e['model'], 384, bytes.fromhex(e['vector'])))
         x.commit()
 print('\\n'.join(out))
-`, root, JSON.stringify(text), JSON.stringify(vec), JSON.stringify(ext)]).toString()
-  if (script.trim()) execFileSync(path.join(realGufi, 'gufi_sqlite3'), [], { input: script })
+`, root, JSON.stringify(text), JSON.stringify(vec), JSON.stringify(ext)], { timeout: 60_000 }).toString()
+  if (script.trim()) execFileSync(path.join(realGufi, 'gufi_sqlite3'), [], { input: script, timeout: 120_000 })
   return root
 }
 
@@ -216,7 +216,7 @@ db = sqlite3.connect(sys.argv[1])
 db.execute("UPDATE gchunks SET seq = 1, ctext = ? WHERE fname = 'later.md'", ('ying\\n' + sys.argv[2],))
 db.execute("UPDATE gchunks SET ctext = 'unifying a short first passage' WHERE fname = 'first.md'")
 db.commit()
-`, path.join(root, 'p', 'db.db'), long])
+`, path.join(root, 'p', 'db.db'), long], { timeout: 30_000 })
   const rows = (await G.walkSearch('anything', LIMITS, [root], queryVec(7))).filter(r => r.kind === 'vector')
   const later = rows.find(r => r.path === 'p/later.md').snippet
   assert.ok(later.startsWith('information from all the places'), later)
@@ -255,7 +255,7 @@ inode, mtime = db.execute("SELECT inode, mtime FROM entries WHERE name = 'theirs
 db.execute("CREATE VIRTUAL TABLE ext_bm25_by_file USING fts5(bfsid UNINDEXED, binode UNINDEXED, bmtime UNINDEXED, path_segments_json_file UNINDEXED, component_asset_id UNINDEXED, component_type UNINDEXED, path_segments_json_component UNINDEXED, chunk_sequence UNINDEXED, start_position UNINDEXED, end_position UNINDEXED, page_start UNINDEXED, page_end UNINDEXED, content)")
 db.execute('INSERT INTO ext_bm25_by_file VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', ('fs', str(inode), str(mtime), '[]', 'a', 'body', '[]', 0, 0, 1, 1, 1, 'quillwort from db.db'))
 db.commit()
-`, path.join(root, 'd', 'db.db')])
+`, path.join(root, 'd', 'db.db')], { timeout: 30_000 })
   const rows = await G.walkSearch('quillwort', { ...LIMITS, studioText: false, studioVectors: false, external: '\\.db$' }, [root])
   const fts = rows.filter(r => r.kind === 'fts')
   assert.equal(fts.length, 1)

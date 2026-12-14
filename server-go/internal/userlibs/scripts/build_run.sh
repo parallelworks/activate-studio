@@ -16,10 +16,28 @@ src=$(cd "$src" && pwd -P) || fail "$src cannot be read."
 # The index folder is written to either way; the check said it can be made.
 mkdir -p "$idx" || fail "$idx could not be created."
 idx=$(cd "$idx" && pwd -P)
+# The Studio's own folder, under home or on shared storage, is the person's
+# alone.
+case "$idx" in */.activate-studio/indexes/?*)
+  own=${idx%/.activate-studio/indexes/*}/.activate-studio
+  chmod 700 "$own" 2>/dev/null
+  # Home is the person's as it is; storage others reach has to keep the mode.
+  [ "$own" = "$(cd ~ 2>/dev/null && pwd -P)/.activate-studio" ] || { [ -O "$own" ] && case "$(stat -c %a "$own" 2>/dev/null || stat -f %Lp "$own")" in *00) ;; *) false ;; esac; } || fail "$own could not be kept to you alone." ;;
+esac
+# A new index folder is marked as the Studio's until it holds its record.
+[ -n "$(ls -A "$idx")" ] || printf '%s\n' "$src" > "$idx/.studio-index-of"
 base=${src##*/}; tree="$idx/$base"; stage="$idx/.build"
 rmtree "$stage"
 phase index
-dir2index() { "$bin/gufi_dir2index" -n "$threads" -x "$src" "$stage" > "$s/dir2index.log" 2>&1 || fail "gufi_dir2index failed: $(tail -n 3 "$s/dir2index.log" | tr '\n' ' ')"; }
+# The Studio's own folder is left out, where the index may be inside the
+# folder indexed.
+skip=
+if "$bin/gufi_dir2index" --help 2>&1 | grep -q -e --skip-file; then printf '.activate-studio\n' > "$s/skip"; skip=1; fi
+case "$idx/" in "$src/"*)
+  [ "$skip" = 1 ] || fail "$idx is inside the folder being indexed, and the GUFI in $bin cannot leave it out."
+  case "${idx#"$src"}" in */.activate-studio/?*) ;; *) fail "$idx is inside the folder being indexed." ;; esac ;;
+esac
+dir2index() { "$bin/gufi_dir2index" -n "$threads" ${skip:+--skip-file "$s/skip"} -x "$src" "$stage" > "$s/dir2index.log" 2>&1 || fail "gufi_dir2index failed: $(tail -n 3 "$s/dir2index.log" | tr '\n' ' ')"; }
 dir2index
 # gufi_dir2index gives each index folder the mode of its source folder
 # before the folders inside it make theirs, so for a user other than root
@@ -29,7 +47,7 @@ dir2index
 # the source is unchanged.
 if grep -q '^mkdir .*/db\.db failure: ' "$s/dir2index.log"; then
   rmtree "$stage"
-  find "$src" -type d ! -perm -700 -print0 2>/dev/null | while IFS= read -r -d '' d; do
+  find "$src" -name .activate-studio -prune -o -type d ! -perm -700 -print0 2>/dev/null | while IFS= read -r -d '' d; do
     find "$d" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null | while IFS= read -r -d '' c; do
       if [ -r "$c" ] && [ -x "$c" ]; then mkdir -p "$stage/$base${c#"$src"}"; fi
     done
@@ -43,8 +61,8 @@ fi
 new="$stage/$base"
 # The folders of files still arriving, which the Studio names once they are
 # whole. gufi_dir2index passes over whole names, and these end in something
-# random.
-find "$new" -mindepth 1 -type d \( -name '.studio-upload-*' -o -name '.studio-transfer-*' \) -prune -exec rm -rf {} + 2>> "$s/dir2index.log"
+# random. The Studio's own folder goes too, where GUFI did not pass over it.
+find "$new" -mindepth 1 -type d \( -name '.studio-upload-*' -o -name '.studio-transfer-*' -o -name .activate-studio \) -prune -exec rm -rf {} + 2>> "$s/dir2index.log"
 # The Studio's helper, which runs the text pass and the embedder, kept in
 # ~/.activate-studio/go/<version>, and ONNX Runtime with the embedding
 # model, kept in ~/.activate-studio/embed/<version>: each taken into use
@@ -138,6 +156,6 @@ report() { if [ -s "$1" ]; then cat "$1"; elif [ -n "$2" ]; then printf '%s' "$2
   printf '  "directories": %s,\n  "files": %s,\n  "fullText": %s,\n  "vectors": %s,\n' "$dirs" "$files" "$fulltext" "$vectors"
   printf '  "depth": %s,\n  "pdfWords": %s,\n  "pdfVectors": %s,\n  "vectorRows": %s,\n' "$(json "$depth")" "$pdfwords" "$pdfvectors" "$vectorrows"
   printf '  "textWhy": %s,\n  "vectorsWhy": %s,\n  "text": %s,\n  "embed": %s,\n  "extdb": %s\n}\n' "$(json "$textwhy")" "$(json "$vecwhy")" "$(report "$s/text.json")" "$(report "$s/embed.json")" "$(report "$s/extdb.json" "$extdone")"
-} > "$idx/.studio-index.json.tmp" && mv "$idx/.studio-index.json.tmp" "$idx/.studio-index.json"
+} > "$idx/.studio-index.json.tmp" && mv "$idx/.studio-index.json.tmp" "$idx/.studio-index.json" && rm -f "$idx/.studio-index-of"
 phase done
 exit 0

@@ -55,6 +55,9 @@ func (s spaceFiles) Folder(r *http.Request, lib kb.Library, rel string) (kb.Fold
 	case d.ReadOnly != nil:
 		return kb.FolderAt{}, apierr.New(403, "%s", *d.ReadOnly)
 	}
+	if err := moving(d); err != nil {
+		return kb.FolderAt{}, err
+	}
 	site, key, err := m.writeSession(w, o, d)
 	if err != nil {
 		return kb.FolderAt{}, err
