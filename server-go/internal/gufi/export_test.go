@@ -98,6 +98,8 @@ func TestExportPlansAreTheQueryWithoutItsLimit(t *testing.T) {
 		}
 		q.Stages.E = limitN.ReplaceAllString(q.Stages.E, "LIMIT -1")
 		q.Stages.G = limitN.ReplaceAllString(q.Stages.G, "LIMIT -1")
+		// How a canned answer is kept names its limit too.
+		q.Kept, x.Kept = nil, nil
 		if !reflect.DeepEqual(q, x) {
 			t.Fatalf("%s\n query:  %+v\n export: %+v", body, q, x)
 		}
