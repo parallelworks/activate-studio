@@ -551,11 +551,13 @@ describe('My library on a cloud cluster', () => {
   })
 
   it('names no folder until the one it goes in is known, nor where that could not be told', async () => {
+    // "Finding your folder…" can show before the folder is asked for, so the answer is ready whichever comes first.
     let tell = (_: Response) => {}
+    const answer = new Promise<Response>(r => { tell = r })
     stub((m, u) => {
       if (u.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Shared library', signIn: true, libraries: [] })
       if (u === '/api/user-libraries/space' && m === 'GET') return json(STATUS)
-      if (u.startsWith('/api/user-libraries/space/folder')) return new Promise<Response>(r => { tell = r }) as never
+      if (u.startsWith('/api/user-libraries/space/folder')) return answer as never
       if (u === '/api/user-libraries/space/test') return json({ ...PASSED, create: [] })
     })
     render(<AddLibrary options={{ buildHere: false, ssh: false, pw: false, workflow: false, space: true, home: 'cluster-a' }} onAdded={() => {}} />)
