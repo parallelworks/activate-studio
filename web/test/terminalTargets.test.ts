@@ -58,6 +58,14 @@ describe('the shells the terminal offers', () => {
     expect(picks.map(p => p.label)).toEqual(['cluster-a'])
   })
 
+  it('offers the viewer\'s workspace first, instead of this computer, when signed in with pw access', () => {
+    const picks = terminalTargets([], [cluster], true, true)
+    expect(picks.map(p => p.label)).toEqual(['Your workspace', 'cluster-a'])
+    expect(picks[0].target).toEqual({ kind: 'pw', site: 'workspace' })
+    // Without sign-in, this computer stays the first shell.
+    expect(terminalTargets([], [cluster], false, true).map(p => p.label)).toEqual(['This computer', 'cluster-a'])
+  })
+
   it('keeps one pick per site when two libraries share it', () => {
     const libraries = [
       library({ id: 'a', label: 'One', transport: 'ssh', destination: 'ada@host' }),

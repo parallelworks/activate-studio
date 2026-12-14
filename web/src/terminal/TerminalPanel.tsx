@@ -10,7 +10,7 @@ import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
 import { checkTerminal, openTerminal, type TerminalLink, type TerminalState } from './socket'
-import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, type TerminalLibrary, type TerminalPick } from './targets'
+import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -103,9 +103,12 @@ export function TerminalPanel() {
     setOpen(v)
   }, [])
 
-  const targets = useMemo(() => terminalTargets(libraries, systems, signedIn), [libraries, systems, signedIn])
-  const localPick = targets.find(p => p.target.kind === 'local') ?? null
-  const remotePicks = targets.filter(p => p.target.kind !== 'local')
+  const pwUsable = pw?.usable === true
+  const targets = useMemo(() => terminalTargets(libraries, systems, signedIn, pwUsable), [libraries, systems, signedIn, pwUsable])
+  // What `+` opens: this computer, or signed in, the viewer's workspace.
+  const isHome = (p: TerminalPick) => p.target.kind === 'local' || p.key === WORKSPACE_PICK.key
+  const localPick = targets.find(isHome) ?? null
+  const remotePicks = targets.filter(p => !isHome(p))
   const libPicks = useMemo(() => libraryPicks(termLibs), [termLibs])
 
   const watch = useCallback((link: TerminalLink, paneId: number) => {
@@ -162,7 +165,8 @@ export function TerminalPanel() {
 
   const activeTab = tabs.find(t => t.id === active) ?? null
 
-  /** `+`: a shell on this computer, as ACTIVATE's plus is. */
+  /** `+`: a shell on this computer, or signed in, on the viewer's own
+   *  ACTIVATE workspace. */
   const newLocal = useCallback(() => {
     if (localPick) void openPick(localPick)
   }, [localPick, openPick])
@@ -493,11 +497,11 @@ export function TerminalPanel() {
         )}
         <div className="terminal-panel-actions">
           <div className="terminal-btn-group">
-            <Tooltip content={localPick ? 'New shell on this computer' : 'A shell on this computer is not offered while you are signed in'}>
+            <Tooltip content={!localPick ? (pw?.why ?? 'A shell on your workspace needs your ACTIVATE sign-in') : localPick.target.kind === 'local' ? 'New shell on this computer' : 'New shell on your workspace'}>
               <button
                 type="button"
                 className="terminal-head-btn terminal-new"
-                aria-label="New shell on this computer"
+                aria-label={localPick?.target.kind === 'pw' ? 'New shell on your workspace' : 'New shell on this computer'}
                 data-testid="add-terminal"
                 disabled={!localPick}
                 onClick={newLocal}
@@ -681,8 +685,9 @@ export function TerminalPanel() {
               {!loaded && <p className="terminal-note" role="status">Looking for shells…</p>}
               {loaded && targets.length === 0 && (
                 <p className="terminal-note">
-                  Nothing to open yet. Add a library on an ssh host or a cluster under Settings, Libraries
-                  {signedIn ? ', or sign in to ACTIVATE under Settings, Accounts' : ''}.
+                  {signedIn
+                    ? 'Nothing to open yet. Sign in to ACTIVATE under Settings, Accounts for a shell on your workspace and your clusters.'
+                    : 'Nothing to open yet. Add a library on an ssh host or a cluster under Settings, Libraries.'}
                 </p>
               )}
               {pw && !pw.usable && pw.why && <p className="terminal-note">{pw.why}</p>}

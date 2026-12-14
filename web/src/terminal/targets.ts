@@ -34,7 +34,7 @@ export interface TerminalPick {
 
 /**
  * The shells the panel offers: this computer when the Studio does not sign
- * people in, the libraries it already reaches over ssh or pw ssh, and the
+ * people in, or the viewer's own workspace when it does, the libraries it already reaches over ssh or pw ssh, and the
  * clusters its pw CLI says are up.
  *
  * A cluster is offered only while it answers, the rule ACTIVATE's SSH menu
@@ -45,7 +45,7 @@ export interface TerminalPick {
  * site it already uses, so opening it is the same connection the Studio
  * makes elsewhere.
  */
-export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSystem[], signedIn: boolean): TerminalPick[] {
+export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSystem[], signedIn: boolean, pwUsable = false): TerminalPick[] {
   const out: TerminalPick[] = []
   const seen = new Set<string>()
   const add = (pick: TerminalPick) => {
@@ -56,6 +56,10 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
 
   if (!signedIn) {
     add({ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } })
+  } else if (pwUsable) {
+    // Signed in, a person's own shell is their ACTIVATE workspace, opened
+    // with their own key, never one on this computer as the Studio's user.
+    add(WORKSPACE_PICK)
   }
   // A host or cluster by its own name: the libraries on it are offered on
   // their own, each opening in its folder.
@@ -75,6 +79,10 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
   }
   return out
 }
+
+/** The viewer's ACTIVATE workspace, which `pw ssh workspace` starts if it
+ *  is idle. */
+export const WORKSPACE_PICK: TerminalPick = { key: 'workspace', label: 'Your workspace', detail: 'Your ACTIVATE workspace, over pw ssh', target: { kind: 'pw', site: 'workspace' } }
 
 /** Whether a cluster the pw CLI lists answers now. ACTIVATE counts a live
  *  tunnel as active or on; anything else is not up. */

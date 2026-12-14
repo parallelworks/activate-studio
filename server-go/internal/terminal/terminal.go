@@ -18,9 +18,9 @@
 // touching the view.
 //
 // Who runs it: a plain ssh site or this computer runs as the Studio's own
-// POSIX user, with that user's keys and ~/.ssh/config. This computer's
-// shell is offered only when sign-in is off: with sign-in on it would act
-// as the Studio's account, which no person may borrow. A cluster's login
+// POSIX user, with that user's keys and ~/.ssh/config. Both are offered
+// only when sign-in is off: with sign-in on they would act as the Studio's
+// account, which no person may borrow. A cluster's login
 // over pw ssh runs with the viewer's own platform key in PW_API_KEY, never
 // the deployment's, so people sharing a Studio act as themselves there.
 package terminal
@@ -146,6 +146,12 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	if t.local && v.AuthEnabled {
 		return target{}, "", platform.KbError(409, "A shell on this computer runs as the Studio's own account, so with sign-in on it is not offered. Open a cluster instead, where your own ACTIVATE sign-in logs you in as yourself.")
 	}
+	// A plain ssh host logs in with that same account's ssh keys, so it is
+	// the Studio's identity too, whoever asks: offered only with sign-in
+	// off, as libraries over ssh are (libraries.SSHSingleUser).
+	if v.AuthEnabled && !t.local && remote.IsSSH(t.site) {
+		return target{}, "", platform.KbError(409, "A shell on an ssh host logs in with the ssh keys of the account the Studio runs as, so with sign-in on it is not offered. Open your workspace or a cluster instead, where your own ACTIVATE sign-in logs you in as yourself.")
+	}
 	if !t.local && !remote.IsSSH(t.site) && key == "" {
 		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
@@ -182,8 +188,8 @@ func (s *Routes) libraryTarget(r *http.Request, id string) (target, error) {
 }
 
 // libraries is GET /api/terminal/libraries: the libraries a shell can open
-// in, for the menu beside +. A library on this computer is left out where
-// sign-in is on, as this computer's shell is.
+// in, for the menu beside +. A library on this computer or on an ssh host
+// is left out where sign-in is on, as those shells are.
 func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) {
 	v, err := s.viewer(r)
 	if err != nil {
@@ -195,7 +201,7 @@ func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	out := []any{}
 	for _, at := range roots {
-		if at.Site == "" && v.AuthEnabled {
+		if v.AuthEnabled && (at.Site == "" || at.SSH || remote.IsSSH(at.Site)) {
 			continue
 		}
 		where := "This computer"

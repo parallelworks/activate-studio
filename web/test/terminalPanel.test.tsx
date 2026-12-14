@@ -88,6 +88,33 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
   })
 
+  // Signed in, `+` is the viewer's own workspace, opened with their own key,
+  // and the panel opens it first; never a shell on the Studio's computer.
+  it('opens the workspace from + when signed in with pw access', async () => {
+    share({ authEnabled: true })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'pw', site: 'workspace' }))
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(1))
+    const plus = screen.getByLabelText('New shell on your workspace') as HTMLButtonElement
+    expect(plus.disabled).toBe(false)
+    fireEvent.click(plus)
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledTimes(2))
+    expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'pw', site: 'workspace' })
+  })
+
+  it('keeps + off when signed in without pw access', async () => {
+    share({ authEnabled: true })
+    stubTargets(false)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(screen.getByText(/Nothing to open yet/)).toBeTruthy())
+    expect((screen.getByTestId('add-terminal') as HTMLButtonElement).disabled).toBe(true)
+    expect(mocks.checkTerminal).not.toHaveBeenCalled()
+  })
+
   // Each library is offered in the menu and opens in its own folder: the
   // server is asked for the library, not a site, so it finds the folder.
   it('offers each library and opens a shell in it', async () => {

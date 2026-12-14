@@ -172,6 +172,10 @@ func TestReadyGatesTheTerminal(t *testing.T) {
 	if _, err := signedIn.ready(httptest.NewRecorder(), local); err == nil {
 		t.Fatal("with sign-in on, a shell on this computer must be refused")
 	}
+	host := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=ssh&destination=ada@host.example", nil)
+	if _, err := signedIn.ready(httptest.NewRecorder(), host); err == nil {
+		t.Fatal("with sign-in on, a shell on an ssh host must be refused: it logs in with the Studio's own keys")
+	}
 
 	alone := &Routes{
 		a:      &app.App{Log: slog.Default()},
@@ -382,6 +386,12 @@ func TestLibraryShellStartsInItsFolder(t *testing.T) {
 	if _, err := ask(open(true), "notes"); err == nil {
 		t.Fatal("with sign-in on, a library on this computer must be refused, as this computer's shell is")
 	}
+	if _, err := ask(open(true), "proj"); err == nil {
+		t.Fatal("with sign-in on, a library on an ssh host must be refused: it logs in with the Studio's own keys")
+	}
+	if got, err := ask(open(true), "runs"); err != nil || got.site != "cluster-a" {
+		t.Fatalf("with sign-in on, a library on a cluster opens with the viewer's own key: got %+v, %v", got, err)
+	}
 
 	// The menu leaves out what it would refuse.
 	list := func(s *Routes) string {
@@ -395,7 +405,7 @@ func TestLibraryShellStartsInItsFolder(t *testing.T) {
 	if l := list(alone); !strings.Contains(l, `"notes"`) || !strings.Contains(l, `"proj"`) || !strings.Contains(l, `"runs"`) {
 		t.Fatalf("sign-in off lists %s", l)
 	}
-	if l := list(open(true)); strings.Contains(l, `"notes"`) || !strings.Contains(l, `"runs"`) {
+	if l := list(open(true)); strings.Contains(l, `"notes"`) || strings.Contains(l, `"proj"`) || !strings.Contains(l, `"runs"`) {
 		t.Fatalf("sign-in on lists %s", l)
 	}
 }
