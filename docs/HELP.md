@@ -372,7 +372,7 @@ Structured questions about the files themselves (largest, oldest, totals by type
 - **GUFI commands** shows what ran, and **Show SQL** or a saved query's code button shows the SQL it runs.
 - Columns of your own SQL are named as SQLite names them: `SELECT name AS file, size AS bytes` heads the columns **file** and **bytes**, and a column named `bytes` shows sizes in units. With `*` columns are named col1, col2 and so on.
 - Rows with a **path** or **directory** column can be ticked to label or **Transfer…**. A row totalled over libraries can be labeled but not transferred.
-- **Export CSV** and **Copy** take the rows returned, up to 2,000; for more, narrow the query or run the command in a terminal.
+- **Export** saves the rows shown, at most 2,000, as a tab-separated (`.tsv`) file on your computer, the same format as the full exports. The arrow beside it opens the full-query choices: **Full query, kept on the server** writes every row the query matches where the query runs, in the folder `STUDIO_EXPORT_DIR` names on Studio's computer (a mount, for one, that Studio's account owns) or in an `exports` folder beside the index on a library's own computer, and names the file; **Full query, downloaded** sends every row to your computer and keeps nothing on the server. Both can be large, and a download can be slow. **Copy** takes the rows returned, up to 2,000, as tab-separated text. Where people sign in, full exports are its administrators' and each library owner's; **Settings → Indexing → Libraries** can let everyone who signs in. A folder other accounts can write in is used, with a warning naming it.
 
 ## Stats
 

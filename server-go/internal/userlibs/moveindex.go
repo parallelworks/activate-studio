@@ -254,7 +254,7 @@ func (m *Module) afterMove(ctx context.Context, w who, owner string, d *librarie
 		m.lists.changed(site, from)
 		m.lists.changed(site, d.Build.SourceRoot)
 		m.lookAgain(owner, d.ID)
-		found := m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, d.Build.SourceRoot, nil)
+		found := m.foundAt(ctx, probeHost{Site: site, Key: key, Name: remote.SiteName(site)}, d.Build.SourceRoot, nil, "")
 		if found != nil {
 			m.update(owner, d.ID, func(x *libraries.UserDef) {
 				if x.Space != nil && x.Space.UID == found.Info.UID {
