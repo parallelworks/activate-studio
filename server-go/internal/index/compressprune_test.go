@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,11 +32,11 @@ func TestTheFirstWholeTidyCompressesEarlierEntries(t *testing.T) {
 	}
 
 	first := entry("a.pdf")
-	ix.pruneCaches("docs", false)
+	ix.pruneCaches(context.Background(), "docs", false)
 	if compressed(first) {
 		t.Fatal("a tidy of one folder compressed an entry")
 	}
-	ix.pruneCaches("", true)
+	ix.pruneCaches(context.Background(), "", true)
 	if !compressed(first) {
 		t.Fatal("the whole tidy left an earlier entry plain")
 	}
@@ -46,7 +47,7 @@ func TestTheFirstWholeTidyCompressesEarlierEntries(t *testing.T) {
 		t.Fatalf("no marker: %v", err)
 	}
 	second := entry("b.pdf")
-	ix.pruneCaches("", true)
+	ix.pruneCaches(context.Background(), "", true)
 	if compressed(second) {
 		t.Error("a tidy after the marker compressed an entry")
 	}

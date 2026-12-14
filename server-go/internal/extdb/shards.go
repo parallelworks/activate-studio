@@ -321,7 +321,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		}
 		sort.Strings(names)
 		var tmps []pendingShard
-		var withVecs []string
+		var withVecs []ShardVectors
 		for _, name := range names {
 			ps, err := writeShard(filepath.Join(dir, name), s.Prefix, want[name], spread, extraInfo, modeOf(s.Prefix, classes[name], modes[name]), vec)
 			if err != nil {
@@ -332,7 +332,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			}
 			tmps = append(tmps, ps)
 			if ps.vectors {
-				withVecs = append(withVecs, ps.tmp)
+				withVecs = append(withVecs, ShardVectors{Path: ps.tmp, Vectors: ps.vecRows})
 			}
 		}
 		// The folder's shards with vectors get ext_vectors in one
@@ -343,7 +343,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 					st.VectorError = err.Error()
 				}
 				for _, t := range withVecs {
-					dropVecRows(t)
+					dropVecRows(t.Path)
 				}
 			} else {
 				st.Vectors += len(withVecs)
@@ -491,8 +491,10 @@ type pendingShard struct {
 	files     int
 	uid, gid  int64
 	mode      os.FileMode
-	// vectors says its studio_vectors has rows, for VecShards.
+	// vectors says its studio_vectors has rows, for VecShards; vecRows is
+	// how many, which sets ext_vectors' chunk size.
 	vectors bool
+	vecRows int
 }
 
 // writeShard writes one shard whole from the spread tree to a temporary
@@ -533,6 +535,7 @@ func writeShard(file, prefix string, files []indexFile, spread func(int64) *sql.
 		}
 	}
 	ps.vectors = nvec > 0
+	ps.vecRows = nvec
 	if err := tx.Commit(); err != nil {
 		return fail(err)
 	}

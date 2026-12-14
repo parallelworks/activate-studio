@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const chat = { isStreaming: false }
@@ -120,6 +120,24 @@ describe('where a new pw code chat starts', () => {
     const shown = await screen.findByTestId('machine-tools-command')
     expect(shown.textContent).toBe(command)
     expect(within(screen.getByTestId('machine-tools-popover')).getByRole('button', { name: 'Copy command' })).toBeInTheDocument()
+  })
+
+  it('says the tools come over the Studio\'s own connection, and why where there is none', async () => {
+    const lap = { ...base, id: 'm3', name: 'lap', kind: 'local' }
+    studio({ machines: [own, gpu, lap], tools: [
+      { state: 'set', machine: gpu.name, machineId: gpu.id, relay: true, available: true },
+      { state: 'unavailable', machine: 'lap', machineId: 'm3', relay: true, why: 'lap is a computer that connected itself to ACTIVATE.' },
+    ] })
+    render(<Chat />)
+    await chooseMachine(new RegExp(`^${gpu.name}`))
+    fireEvent.click(await screen.findByTestId('machine-tools-button'))
+    expect(await screen.findByTestId('machine-tools-relay')).toHaveTextContent('They come over a connection the Studio opens to it, while the Studio is open.')
+    cleanup()
+    render(<Chat />)
+    await chooseMachine(/^lap/)
+    fireEvent.click(await screen.findByTestId('machine-tools-button'))
+    expect(await screen.findByTestId('machine-tools-popover')).toHaveTextContent('lap is a computer that connected itself to ACTIVATE.')
+    expect(screen.queryByTestId('machine-tools-command')).toBeNull()
   })
 
   it('is there only while pw code answers a chat with no session, right over the composer', async () => {

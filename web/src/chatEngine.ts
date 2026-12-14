@@ -67,6 +67,9 @@ export interface EngineInfo {
 const ENGINE_LAST = 'ade-chat-engine'
 const validEngine = (v: unknown): Engine => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v) ? v : '')
 
+/** Why neither what answers a chat nor the way it works can be changed now. */
+export const REPLY_RUNNING = 'A reply is being written; switch what answers when it ends.'
+
 /** Whether an outside harness answers. */
 export const isHarness = (e: Engine | undefined): boolean => !!e && e !== 'pwcode' && e !== 'studio'
 
@@ -88,6 +91,8 @@ export function harnessAgent(harness: string, conversationId: string | null | un
 /** Chooses the way harness works in a conversation, and in new ones. */
 export function setHarnessAgent(harness: string, agent: string, conversationId: string | null): void {
   agents.set(`${harness} ${conversationId ?? ''}`, agent)
+  // A new chat starts with the last one chosen, wherever that was.
+  if (conversationId) agents.delete(`${harness} `)
   try { localStorage.setItem(HARNESS_AGENT, JSON.stringify({ ...lastAgents(), [harness]: agent })) } catch { /* storage unavailable: the choice lasts until reload */ }
   for (const l of [...listeners]) l()
 }

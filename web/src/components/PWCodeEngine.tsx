@@ -3,7 +3,7 @@ import { needsActivate } from '../accounts'
 import { Button, Callout, ExternalLink, Popover } from '@parallelworks/ui'
 import { CodeIcon } from '@parallelworks/ui/icons'
 import { ApprovalBlock, type ApprovalPart, type ApprovalQuestion, useChat } from '@parallelworks/ui/ai'
-import { type Engine, type EngineInfo, isHarness, readEngine, setHarnessAgent, switchEngine, useEngine, useHarnessAgent } from '../chatEngine'
+import { type Engine, type EngineInfo, readEngine, REPLY_RUNNING, switchEngine, useEngine } from '../chatEngine'
 import { useChatSessionHref } from '../code/chatSession'
 import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
 import { sessionToolsSaid } from './studioTools'
@@ -206,18 +206,14 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
       reread(); close()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setStarting(false) }
   }
-  // An outside harness works in one of several ways, so choosing one
-  // leaves the menu open to choose among them.
   const pick = (v: Exclude<Engine, ''>) => {
-    if (v === current || running) { if (!isHarness(v)) close(); return }
-    switchEngine(v, conversationId).then(() => { reread(); if (!isHarness(v)) close() }, e => setError(String((e as Error).message ?? e)))
+    if (v === current || running) { close(); return }
+    switchEngine(v, conversationId).then(() => { reread(); close() }, e => setError(String((e as Error).message ?? e)))
   }
   const harnesses = info.harnesses ?? []
   const harness = harnesses.find(h => h.id === current)
-  const chosenAgent = useHarnessAgent(current, conversationId)
-  const agent = harness?.agents.find(a => a.id === chosenAgent) ?? harness?.agents[0]
   const label = current === 'pwcode' ? (session.model ? `pw code · ${shortModel(session.model)}` : 'pw code')
-    : harness ? (agent ? `${harness.name} · ${agent.name}` : harness.name) : 'Studio'
+    : harness ? harness.name : 'Studio'
   const named = [...(pwcode ? ['pw code'] : []), ...harnesses.map(h => h.name), 'the Studio']
   const choices = `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
   return (
@@ -245,26 +241,13 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
         )
       })}
       {harnesses.map(h => (
-        <div key={h.id}>
-          <button className={`persona-row ${current === h.id ? 'on' : ''}`} disabled={!!h.reason || (running && current !== h.id)} aria-pressed={current === h.id} onClick={() => pick(h.id)}>
-            <span className="persona-name">{h.name}</span>
-            <span className="muted">{h.reason ?? h.hint}</span>
-          </button>
-          {current === h.id && h.agents.length > 1 && (
-            <div className="harness-agents" role="radiogroup" aria-label={`How ${h.name} works in this chat`}>
-              {h.agents.map(a => (
-                <button key={a.id} type="button" role="radio" className={`harness-agent ${agent?.id === a.id ? 'on' : ''}`} aria-checked={agent?.id === a.id} disabled={running}
-                  onClick={() => { setHarnessAgent(h.id, a.id, conversationId); close() }}>
-                  <span className="persona-name">{a.name}</span>
-                  <span className="muted">{a.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <button key={h.id} className={`persona-row ${current === h.id ? 'on' : ''}`} disabled={!!h.reason || (running && current !== h.id)} aria-pressed={current === h.id} onClick={() => pick(h.id)}>
+          <span className="persona-name">{h.name}</span>
+          <span className="muted">{h.reason ?? h.hint}</span>
+        </button>
       ))}
       {pwcode && info.platform && <p className="engine-tools engine-tools-off"><RestartPWCode platform={info.platform} conversationId={conversationId} /></p>}
-      {running && <p className="engine-tools engine-tools-off">A reply is being written; switch what answers when it ends.</p>}
+      {running && <p className="engine-tools engine-tools-off">{REPLY_RUNNING}</p>}
       {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}
       {(tools || session.continued) && current === 'pwcode' && (() => {
         const said = sessionToolsSaid({ tools, continued: !!session.continued, relay: !!session.relay || !!tools?.relay, machine: session.machineName || session.machine })

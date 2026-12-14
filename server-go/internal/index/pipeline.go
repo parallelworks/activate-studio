@@ -1689,13 +1689,18 @@ const KindExtdb = "extdb"
 
 // RunOtherJob runs work as a job of the folder's index, in turn with its
 // other jobs, so no sync swaps a folder of its tree while work runs, and
-// waits for it: its error, ErrCancelled, or ctx's.
+// waits for it: its error, ErrCancelled, or ctx's. When ctx ends first, the
+// job is stopped and waited for, so nothing of it is left running.
 func (ix *Indexer) RunOtherJob(ctx context.Context, kind, label string, work func(log func(string)) error) error {
 	rec, err := ix.enqueue(kind, "", label, func(c *jobCtx) error { return work(c.log) }, "")
 	if err != nil {
 		return err
 	}
 	_, err = rec.wait(ctx)
+	if ctx.Err() != nil {
+		ix.Cancel(rec.pub.ID)
+		<-rec.done
+	}
 	return err
 }
 

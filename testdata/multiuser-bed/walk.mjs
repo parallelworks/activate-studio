@@ -30,8 +30,8 @@ const themes = list(process.env.THEMES, 'light,dark')
 const widths = list(process.env.WIDTHS, '1440,390').map(Number)
 const who = 'cy'
 const team = `${bed}-team`
-const token = execFileSync(process.env.STAND || 'pw-stand', ['mint', path.join(process.env.RUN || '.', 'jwt.key'), who], { encoding: 'utf8' }).trim()
-const on = cmd => { try { return execFileSync('docker', ['exec', '-u', who, '-e', `HOME=/home/${who}`, team, 'sh', '-c', cmd], { encoding: 'utf8' }) } catch (e) { return String(e.stdout || '') + String(e.stderr || '') } }
+const token = execFileSync(process.env.STAND || 'pw-stand', ['mint', path.join(process.env.RUN || '.', 'jwt.key'), who], { encoding: 'utf8', timeout: 120_000 }).trim()
+const on = cmd => { try { return execFileSync('docker', ['exec', '-u', who, '-e', `HOME=/home/${who}`, team, 'sh', '-c', cmd], { encoding: 'utf8', timeout: 120_000 }) } catch (e) { return String(e.stdout || '') + String(e.stderr || '') } }
 const api = async (method, p, body, timeout = 30000) => {
   const r = await fetch(base + p, {
     method, signal: AbortSignal.timeout(timeout),
