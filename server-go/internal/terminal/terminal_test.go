@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -416,13 +417,22 @@ func TestLibraryShellStartsInItsFolder(t *testing.T) {
 // and says so in the pane, and only then runs pw ssh: pw ssh connects only
 // to a running workspace, and an idle one is scaled down.
 func TestWorkspaceStartsBeforeItsShell(t *testing.T) {
+	// The spawn stand-in marks that the shell started, then echoes its
+	// arguments, so the start can check the shell has not run yet.
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "spawned")
+	script := filepath.Join(dir, "spawn")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n: > '"+marker+"'\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	spawn := func(k string) string {
 		if k == "STUDIO_REMOTE_SPAWN" {
-			return "/bin/echo"
+			return script
 		}
 		return os.Getenv(k)
 	}
 	var woke []string
+	shellBeforeStart := false
 	s := &Routes{
 		a:    &app.App{Log: slog.Default()},
 		pool: remote.New(remote.Options{Getenv: spawn, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }}),
@@ -433,6 +443,9 @@ func TestWorkspaceStartsBeforeItsShell(t *testing.T) {
 		sameOrigin: func(*http.Request) bool { return true },
 		wake: func(_ context.Context, key string) error {
 			woke = append(woke, key)
+			if _, err := os.Stat(marker); err == nil {
+				shellBeforeStart = true
+			}
 			return nil
 		},
 	}
@@ -471,6 +484,54 @@ func TestWorkspaceStartsBeforeItsShell(t *testing.T) {
 	}
 	if len(woke) != 1 || woke[0] != "own-key" {
 		t.Fatalf("workspace starts: %q, want one with the viewer's own key", woke)
+	}
+	if shellBeforeStart {
+		t.Fatal("the shell started before the workspace start returned")
+	}
+}
+
+// TestWorkspaceStartEndsWithItsPage checks that a page closed while its
+// workspace starts ends the start: the hijacked request's context lasts
+// until the handler returns, so nothing else would.
+func TestWorkspaceStartEndsWithItsPage(t *testing.T) {
+	ended := make(chan struct{})
+	s := &Routes{
+		a:    &app.App{Log: slog.Default()},
+		pool: remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }}),
+		viewer: func(*http.Request) (*platform.Viewer, error) {
+			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+		},
+		key:        func(*platform.Viewer) (string, error) { return "own-key", nil },
+		sameOrigin: func(*http.Request) bool { return true },
+		wake: func(ctx context.Context, _ string) error {
+			select {
+			case <-ctx.Done():
+				close(ended)
+				return ctx.Err()
+			case <-time.After(30 * time.Second):
+				return nil
+			}
+		},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?kind=pw&site=workspace", "", srv.URL)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var b []byte
+	if err := websocket.Message.Receive(ws, &b); err != nil || len(b) == 0 || b[0] != frameOutput {
+		t.Fatalf("first frame %q, %v: want the start note", b, err)
+	}
+	_ = ws.Close()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the workspace start went on after its page closed")
 	}
 }
 

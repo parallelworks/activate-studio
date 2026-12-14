@@ -137,8 +137,11 @@ describe('TerminalPanel', () => {
     stubTargets(false)
     render(<TerminalPanel />)
     act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
-    await waitFor(() => expect(screen.getByText(/Nothing to open yet/)).toBeTruthy())
-    expect((screen.getByTestId('add-terminal') as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(() => expect(screen.getByText(/Sign in to ACTIVATE under Settings, Accounts for a shell on your workspace/)).toBeTruthy())
+    const add = screen.getByTestId('add-terminal') as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    // + stands for the workspace here, never this computer.
+    expect(add.getAttribute('aria-label')).toBe('New shell on your workspace')
     expect(mocks.checkTerminal).not.toHaveBeenCalled()
   })
 

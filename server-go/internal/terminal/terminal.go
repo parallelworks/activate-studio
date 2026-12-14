@@ -135,13 +135,21 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	mux.HandleFunc("POST /api/terminal/workspace/start", platform.Handler(a.Log, r.startWorkspace))
 }
 
+// on is whether the terminal is among the Studio's sidebar pages: an empty
+// list is every page.
+func (s *Routes) on() bool {
+	if s.sections == nil {
+		return true
+	}
+	l := s.sections()
+	return len(l) == 0 || slices.Contains(l, "terminal")
+}
+
 // prepare runs the checks a terminal and a readiness look share: who asks,
 // their credential, and the target.
 func (s *Routes) prepare(r *http.Request) (target, string, error) {
-	if s.sections != nil {
-		if l := s.sections(); len(l) > 0 && !slices.Contains(l, "terminal") {
-			return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
-		}
+	if !s.on() {
+		return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
 	}
 	v, err := s.viewer(r)
 	if err != nil {
@@ -231,7 +239,7 @@ func (s *Routes) startWorkspace(w http.ResponseWriter, r *http.Request) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if !v.AuthEnabled {
+	if !v.AuthEnabled || !s.on() {
 		return jsonv.NewObject("started", false), nil
 	}
 	key, err := s.key(v)
@@ -241,6 +249,11 @@ func (s *Routes) startWorkspace(w http.ResponseWriter, r *http.Request) (any, er
 	s.mu.Lock()
 	if s.started == nil {
 		s.started = map[string]time.Time{}
+	}
+	for k, at := range s.started {
+		if time.Since(at) > startAheadEvery {
+			delete(s.started, k)
+		}
 	}
 	due := time.Since(s.started[key]) > startAheadEvery
 	if due {
@@ -491,17 +504,32 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		// pane says what it waits for, instead of hanging on "connecting".
 		handler = func(ws *websocket.Conn) {
 			ws.PayloadType = websocket.BinaryFrame
+			in, gone := readFrames(ws)
 			_, _ = ws.Write(append([]byte{frameOutput}, "Starting your workspace if it is off…\r\n"...))
-			if err := s.wake(r.Context(), key); err != nil {
-				s.a.Log.Warn("terminal: workspace start", "err", err)
-				_, _ = ws.Write(append([]byte{frameOutput}, "The workspace did not report running; trying anyway.\r\n"...))
+			// The request's context ends only after this handler returns
+			// (the connection is hijacked), so a page closed during the
+			// start ends it here, not after its 5-minute limit.
+			ctx, cancel := context.WithCancel(r.Context())
+			done := make(chan error, 1)
+			go func() { done <- s.wake(ctx, key) }()
+			select {
+			case err := <-done:
+				cancel()
+				if err != nil {
+					s.a.Log.Warn("terminal: workspace start", "err", err)
+					_, _ = ws.Write(append([]byte{frameOutput}, "The workspace did not report running; trying anyway.\r\n"...))
+				}
+			case <-gone:
+				cancel()
+				<-done
+				return
 			}
 			ptmx, err := open()
 			if err != nil {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, ptmx, cmd)
+			s.serve(ws, in, ptmx, cmd)
 		}
 	} else {
 		ptmx, err := open()
@@ -509,7 +537,10 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 			apierr.Write(w, s.a.Log, platform.KbError(502, "The terminal could not start: "+err.Error()))
 			return
 		}
-		handler = func(ws *websocket.Conn) { s.serve(ws, ptmx, cmd) }
+		handler = func(ws *websocket.Conn) {
+			in, _ := readFrames(ws)
+			s.serve(ws, in, ptmx, cmd)
+		}
 	}
 	srv := websocket.Server{
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
@@ -544,9 +575,32 @@ func parseUint(s string) (int, error) {
 
 // serve moves bytes between the WebSocket and the PTY until either side
 // ends.
-func (s *Routes) serve(ws *websocket.Conn, ptmx *os.File, cmd *exec.Cmd) {
-	ws.PayloadType = websocket.BinaryFrame
+// readFrames reads the page's frames for the socket's whole life: in
+// carries them, and is closed, with gone, when the page goes away. Frames
+// typed while a workspace starts wait in it for the shell.
+func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 	ws.MaxPayloadBytes = 1 << 20
+	c := make(chan []byte, 64)
+	g := make(chan struct{})
+	go func() {
+		defer close(c)
+		for {
+			var b []byte
+			if err := websocket.Message.Receive(ws, &b); err != nil {
+				close(g)
+				return
+			}
+			select {
+			case c <- b:
+			case <-g:
+			}
+		}
+	}()
+	return c, g
+}
+
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd *exec.Cmd) {
+	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	send := func(kind byte, payload []byte) {
 		wmu.Lock()
@@ -590,13 +644,7 @@ func (s *Routes) serve(ws *websocket.Conn, ptmx *os.File, cmd *exec.Cmd) {
 
 	// The page's input and resizes to the PTY.
 	go func() {
-		for {
-			var b []byte
-			if err := websocket.Message.Receive(ws, &b); err != nil {
-				cancel()
-				_ = ptmx.Close()
-				return
-			}
+		for b := range in {
 			if len(b) == 0 {
 				continue
 			}
@@ -615,6 +663,8 @@ func (s *Routes) serve(ws *websocket.Conn, ptmx *os.File, cmd *exec.Cmd) {
 				}
 			}
 		}
+		cancel()
+		_ = ptmx.Close()
 	}()
 
 	select {
