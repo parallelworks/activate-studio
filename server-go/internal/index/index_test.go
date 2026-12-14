@@ -195,7 +195,7 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	for _, k := range objectKeys([]byte(raw)) {
 		keys = append(keys, k)
 	}
-	want := []string{"lastSweepAt", "lastSweepMs", "lastChanges", "lastError", "sweepIntervalSec", "running", "job", "queued", "last", "lastBuild", "runs", "indexed", "incomplete", "threads", "folder", "indexDir", "changes", "log"}
+	want := []string{"scan", "lastSweepAt", "lastSweepMs", "lastChanges", "lastError", "sweepIntervalSec", "running", "job", "queued", "last", "lastBuild", "runs", "indexed", "incomplete", "threads", "folder", "indexDir", "changes", "log"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("status keys %v", keys)
 	}
@@ -215,8 +215,8 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	}
 	before := f.ix.Changes()
 	st := f.ix.Status()["\x00ordered"].(ordered)
-	if fmt.Sprint(st[2][1]) != "[alpha beta beta/inner (removed)]" {
-		t.Fatalf("lastChanges %v", st[2][1])
+	if fmt.Sprint(st[3][1]) != "[alpha beta beta/inner (removed)]" {
+		t.Fatalf("lastChanges %v", st[3][1])
 	}
 	if len(words(t, filepath.Join(root, "alpha", "db.db"))) != 2 {
 		t.Fatal("alpha's new file not indexed")

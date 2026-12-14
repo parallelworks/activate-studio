@@ -56,7 +56,8 @@ func HomeCluster() string { return libraries.HomeCluster() }
 // how another account could write in it or move it (transfers.LooseSh,
 // with $4 the grants its owner made from the Studio; with $5 1 the way its
 // path is written as well), whether its file system takes ACLs, and where
-// GUFI ($2 the Studio's copy) can run from.
+// GUFI ($2 the Studio's copy) can run from. With $6 a library's pin, ACLs
+// are tried only in that folder: the path may lead elsewhere now.
 const spaceCheckSh = `umask 077
 LOOSE_OK=$4
 ` + transfers.LooseSh + nearFn + `
@@ -100,7 +101,12 @@ done
 # A library's folder is reached by its path again each time.
 if [ -z "$w" ] && [ "$5" = 1 ]; then w=$(looseroute "$p"); d=${w#* }; w=${w%% *}; fi
 if [ -n "$w" ]; then echo "unsafe=$w $d"; fi
-if [ "$(lz_stat %u %u "$r")" = "$lz_uid" ] && [ -w "$r" ]; then
+# Trying ACLs makes a file: never in a folder the library is not pinned to.
+now=$(lz_stat %i %i "$r"):$(lz_stat %u %u "$r")
+case "$6" in 0:*) now=0:${now#*:} ;; esac
+if [ -n "$6" ] && [ "$6" != "$now" ]; then
+  echo acl=unchecked
+elif [ "$(lz_stat %u %u "$r")" = "$lz_uid" ] && [ -w "$r" ]; then
   # A new file, held open, so that the ACL goes to it and to no other.
   t="$r/.studio-acl-$$-$RANDOM$RANDOM"
   set -C
@@ -196,6 +202,9 @@ type spaceFound struct {
 	// whether no other account could have put it there.
 	Pin    string
 	steady bool
+	// aclUnchecked: ACLs were not tried, the folder not being the one the
+	// library is pinned to (spaceAsk.pin); what was recorded stands.
+	aclUnchecked bool
 }
 
 // shareWhy is why the folder cannot be shared from here, "" when it can.
@@ -305,6 +314,9 @@ type spaceAsk struct {
 	grants []string
 	// folderOnly: what the folder is, without GUFI.
 	folderOnly bool
+	// pin: the library's, for a check of a folder it already has; ACLs
+	// are tried only when the folder is still that one.
+	pin string
 }
 
 // grantsLine is the grants as LOOSE_OK takes them.
@@ -335,7 +347,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 	if m.Pool.IsDirect(h.Site, h.Key) {
 		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
 	}
-	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", sudoAsks(h, spaceCheckSh), "_", q.folder, v, flag, grantsLine(q.grants), route}, 90*time.Second)
+	res, err := m.Pool.Run(ctx, h.Site, h.Key, []string{"bash", "-c", sudoAsks(h, spaceCheckSh), "_", q.folder, v, flag, grantsLine(q.grants), route, q.pin}, 90*time.Second)
 	if err != nil && m.Pool.IsDirect(h.Site, h.Key) {
 		return nil, apierr.New(409, "%s", queryOnlyHere(h.Name))
 	}
@@ -351,7 +363,7 @@ func (m *Module) checkSpace(ctx context.Context, h probeHost, q spaceAsk) (*spac
 		return nil, apierr.New(502, "%s did not say which account your session reaches: %s", h.Name, lastOrExit(res.Stderr, res.Code))
 	}
 	user, home := kv["user"], kv["home"]
-	f := &spaceFound{Home: home, Info: libraries.SpaceInfo{Account: user, UID: uid, FS: fsName(kv["fs"]), ACL: kv["acl"] == "1"}}
+	f := &spaceFound{Home: home, Info: libraries.SpaceInfo{Account: user, UID: uid, FS: fsName(kv["fs"]), ACL: kv["acl"] == "1"}, aclUnchecked: kv["acl"] == "unchecked"}
 	add := func(s step) { f.Steps = append(f.Steps, s) }
 	done := func() *spaceFound { f.OK = allOK(f.Steps); return f }
 	add(step{Name: "account", OK: true, Detail: fmt.Sprintf("Your session reaches %s as %s (uid %d). The folder is indexed and read as that account.", h.Name, user, uid)})
@@ -998,8 +1010,8 @@ func (m *Module) addSpace(ctx context.Context, w who, b *jsonv.Object) (*librari
 
 // foundAt is what the check finds of a library's folder now; nil where it
 // could not be read.
-func (m *Module) foundAt(ctx context.Context, h probeHost, folder string, grants []string) *spaceFound {
-	f, err := m.checkSpace(ctx, h, spaceAsk{folder: folder, grants: grants, folderOnly: true})
+func (m *Module) foundAt(ctx context.Context, h probeHost, folder string, grants []string, pin string) *spaceFound {
+	f, err := m.checkSpace(ctx, h, spaceAsk{folder: folder, grants: grants, folderOnly: true, pin: pin})
 	if err != nil || f.Real == "" || f.Missing {
 		return nil
 	}
@@ -1043,9 +1055,13 @@ func (f *spaceFound) keep(d *libraries.UserDef) {
 	if d.Space != nil {
 		return
 	}
+	was := d.Own
 	d.Own = nil
 	if f.Owned {
 		info := f.Info
+		if f.aclUnchecked && was != nil {
+			info.ACL = was.ACL
+		}
 		d.Own = &info
 	}
 }
