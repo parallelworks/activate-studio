@@ -96,7 +96,13 @@ func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, 
 
 // scanKbDirs is each folder's latest change, and the folders denied.
 func (ix *Indexer) scanKbDirs() Scan {
-	s := ScanLatest(ix.P.KBRoot, ix.SkipDirs())
+	return ix.scanKbDirsProgress(nil)
+}
+
+// scanKbDirsProgress is scanKbDirs, reporting how many folders the walk has
+// read as it goes.
+func (ix *Indexer) scanKbDirsProgress(progress func(done int)) Scan {
+	s := ScanLatestProgress(ix.P.KBRoot, ix.SkipDirs(), progress)
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -363,7 +369,21 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	}()
 	state := ix.loadSweepState()
 	ctimes := LoadCtimes(ix.P.SweepState)
-	scan := ix.scanKbDirs()
+	ix.mu.Lock()
+	ix.status.Scan = &sweepScan{Since: isoNow()}
+	ix.mu.Unlock()
+	defer func() {
+		ix.mu.Lock()
+		ix.status.Scan = nil
+		ix.mu.Unlock()
+	}()
+	scan := ix.scanKbDirsProgress(func(done int) {
+		ix.mu.Lock()
+		if ix.status.Scan != nil {
+			ix.status.Scan.Folders = done
+		}
+		ix.mu.Unlock()
+	})
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {

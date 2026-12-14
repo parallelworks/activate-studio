@@ -296,14 +296,43 @@ func (ix *Indexer) gufiEnv(extra map[string]string, noLib bool) []string {
 // surveyDirs counts the folders indexing enters, those skipNames does not
 // name, and lists those whose owner may not write them.
 func surveyDirs(root string, maxLevel0 bool, skipNames []string) (int, []Locked) {
+	return surveyDirsProgress(root, maxLevel0, skipNames, nil)
+}
+
+// surveyDirsProgress is surveyDirs, calling progress about every half second
+// with the number of folders entered so far: the count is not known until the
+// walk is over, and a big tree on a slow file system takes a while to give it.
+func surveyDirsProgress(root string, maxLevel0 bool, skipNames []string, progress func(done int)) (int, []Locked) {
 	skip := skipfile.Set(skipNames)
 	modes := lockingUser()
 	var mu sync.Mutex
 	n := 0
 	var locked []Locked
-	var walk func(dir, rel string, level int, wg *sync.WaitGroup)
-	walk = func(dir, rel string, level int, wg *sync.WaitGroup) {
-		defer wg.Done()
+	slots := make(sideBySide, scanWorkers())
+	stop := make(chan struct{})
+	if progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					mu.Lock()
+					done := n
+					mu.Unlock()
+					progress(done)
+				}
+			}
+		}()
+	}
+	var wg sync.WaitGroup
+	var walk func(dir, rel string, level int)
+	walk = func(dir, rel string, level int) {
+		if scanVisit != nil {
+			scanVisit()
+		}
 		mu.Lock()
 		n++
 		mu.Unlock()
@@ -330,15 +359,19 @@ func surveyDirs(root string, maxLevel0 bool, skipNames []string) (int, []Locked)
 				if rel != "" {
 					r = rel + "/" + e.Name()
 				}
-				wg.Add(1)
-				go walk(filepath.Join(dir, e.Name()), r, level+1, wg)
+				slots.run(&wg, func() { walk(filepath.Join(dir, e.Name()), r, level+1) })
 			}
 		}
 	}
-	var wg sync.WaitGroup
-	wg.Add(1)
-	walk(root, "", 0, &wg)
+	walk(root, "", 0)
 	wg.Wait()
+	close(stop)
+	if progress != nil {
+		mu.Lock()
+		done := n
+		mu.Unlock()
+		progress(done)
+	}
 	return n, locked
 }
 
@@ -396,7 +429,10 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := ph.start(0); err != nil {
 		return "", err
 	}
-	total, locked := surveyDirs(src, maxLevel0, ix.SkipDirs())
+	counting := "counting folders"
+	total, locked := surveyDirsProgress(src, maxLevel0, ix.SkipDirs(), func(done int) {
+		ph.progress(done, 0, &counting)
+	})
 	ph.progress(0, total, nil)
 	if err := rmTree(dest); err != nil {
 		return "", err
@@ -460,7 +496,10 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := pruneStaging(built); err != nil {
 		return "", err
 	}
-	LeaveOutOwn(built, src, c.log)
+	checking := "checking folders that keep their own index"
+	LeaveOutOwnProgress(built, src, c.log, func(done, all int) {
+		ph.progress(done, all, &checking)
+	})
 	if len(unmade) > 0 {
 		c.log(fmt.Sprintf("%d folder(s) could not be indexed and are left out: %s", len(unmade), strings.Join(first(unmade, 5), ", ")))
 		if ix.deniedTo != nil {
@@ -944,19 +983,29 @@ func (c *jobCtx) meaningRuns(o meaningScope) bool {
 
 // meaningTool is the embedder, `studio-server embed`, over o's index tree
 // with the embedding cache, or why the meaning phase is skipped.
-func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
+// meaningSkip is why the meaning phase will not run, known before the job
+// starts, or "": the depth, the model and gufi_sqlite3.
+func (c *jobCtx) meaningSkip() string {
 	ix := c.ix
-	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
-	if level == nil {
-		return t, "the index depth stops before search by meaning", nil
+	if MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed) == nil {
+		return "the index depth stops before search by meaning"
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
-		return t, "no embedding model", nil
+		return "no embedding model"
 	}
+	if !exists(filepath.Join(ix.P.GufiBin, "gufi_sqlite3")) {
+		return "no gufi_sqlite3"
+	}
+	return ""
+}
+
+func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
+	ix := c.ix
+	if why := c.meaningSkip(); why != "" {
+		return t, why, nil
+	}
+	level := MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed)
 	sqlite3 := filepath.Join(ix.P.GufiBin, "gufi_sqlite3")
-	if !exists(sqlite3) {
-		return t, "no gufi_sqlite3", nil
-	}
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
 	if err != nil {
 		return t, "", err
