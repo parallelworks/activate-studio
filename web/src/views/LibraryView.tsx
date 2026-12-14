@@ -3,11 +3,13 @@ import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts, type Publi
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
-  Button, Callout, Checkbox, ConfirmModal, EmptyState, IconButton, Input, Modal, ProgressBar, RefreshButton,
-  toast, useContextMenu, type MenuEntry,
+  Button, Callout, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, ProgressBar, RefreshButton,
+  SegmentedControl, toast, useContextMenu, type MenuEntry,
 } from '@parallelworks/ui'
 import type { Display } from '../App'
 import { api } from '../api'
+import { onLibrariesChanged } from '../libraryWatch'
+import { NoAnswer, statusOf } from '../requestErrors'
 import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
@@ -25,8 +27,9 @@ import { askPlace, CHAT_HERE, chatHere, knownPlace, stalePlace } from '../pwcode
 import { collectChosen, collectDropped, collectListed, type UploadItem } from '../upload'
 import { chooseUpload, onShellDrop, shellListsFolders } from '../nativeShell'
 import { downloadItems, downloadPath } from '../libraryDownload'
-import { indexText, startPathJob, startUpload } from '../transfers'
+import { indexText, startPathJob, startUpload, watchDeleted } from '../transfers'
 import { NO_BASE, TextConflict } from '../textFiles'
+import { columnNames, headerLine } from '../csvDoc'
 import { leaveUnsaved } from '../unsaved'
 import { TransferPanel } from '../components/TransferPanel'
 import { forgetSelectionUnder, renameSelection, selectLibraryEntry } from '../components/LibraryDetails'
@@ -46,10 +49,40 @@ const DIVIDER = 5
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
 
+/** How many objects a delete in bucket libraries removes, said before it
+ *  runs: a folder there is every object whose name starts with it. */
+function BucketObjects({ groups }: { groups: { library: string; paths: string[] }[] }) {
+  const [n, setN] = useState<{ objects: number; more: boolean } | null | 'failed'>(null)
+  const key = JSON.stringify(groups)
+  useEffect(() => {
+    let live = true
+    setN(null)
+    Promise.all(groups.map(g => api.bucketCount(g.library, g.paths)))
+      .then(rs => { if (live) setN({ objects: rs.reduce((a, r) => a + r.objects, 0), more: rs.some(r => r.more) }) })
+      .catch(() => { if (live) setN('failed') })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  if (n === 'failed') return null
+  const text = n === null ? 'Counting the objects in the bucket…'
+    : `This deletes ${n.more ? 'over ' : ''}${n.objects.toLocaleString()} ${n.objects === 1 && !n.more ? 'object' : 'objects'} in the bucket.`
+  return <Callout tone="warning" size="sm" testId="bucket-count">{text}</Callout>
+}
+
 /** Human-sized byte counts for the upload panel. */
 /** A folder a link leads to, as the tree reads its path: shown open, in
  *  view and selected. Each link is one of these, the same folder or not. */
 export interface Reveal { path: string }
+
+/** The New file dialog turned to a table (a CSV file) or back to text:
+ *  the name's kind follows. */
+function newFileKind<D extends { value: string; table?: boolean }>(d: D, table: boolean): D {
+  const dot = d.value.lastIndexOf('.')
+  const stem = dot > 0 ? d.value.slice(0, dot) : d.value
+  const ext = dot > 0 ? d.value.slice(dot).toLowerCase() : ''
+  const value = table ? (ext === '.csv' || ext === '.tsv' ? d.value : `${stem}.csv`) : (ext === '.csv' || ext === '.tsv' ? `${stem}.md` : d.value)
+  return { ...d, table, value }
+}
 
 export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRead }: {
   display: Display | null
@@ -92,6 +125,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     value: string
     busy: boolean
     error: string
+    /** A new file that is a table, and the names of its columns as typed. */
+    table?: boolean
+    columns?: string
   } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ path: string; isDir: boolean; error: string } | null>(null)
   /** A folder of the viewer's space being shared: the space and the folder in it. */
@@ -127,15 +163,25 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     }
     setDeleteTarget({ ...t, error: '' })
     const lib = libraryOf(t.path)
-    try {
-      await api.deleteFile(t.path)
+    const gone = () => {
       if (display?.kind === 'file' && typeof display.target === 'string' && (display.target === t.path || display.target.startsWith(t.path + '/'))) onDisplay(null)
       // The Details card describes the library again, not the file deleted.
       forgetSelectionUnder(t.path)
       setRefreshKey(k => k + 1)
       libraryWritten(lib)
       setDeleteTarget(null)
+    }
+    try {
+      // The answer comes once the file is gone; its index catches up after,
+      // in a row below the tree.
+      const r = await api.deleteFile(t.path)
+      gone()
+      if (r.job && typeof r.job.id === 'number') void watchDeleted(t.path, r.job)
     } catch (e) {
+      // Gone already: an earlier Delete, answered too late for, took it.
+      if (statusOf(e) === 404) { gone(); return }
+      // A proxy gave up waiting; the folder shows whether it went.
+      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setDeleteTarget({ ...t, error: String((e as Error).message ?? e) })
     }
   }
@@ -160,8 +206,11 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         if (r.renamed) renameSelection(r.renamed.from, r.renamed.to)
         libraryWritten(lib)
       } else if (d.mode === 'newfile') {
-        const name = d.value.trim().replace(/^\/+|\/+$/g, '')
-        const r = await api.saveText(d.path ? `${d.path}/${name}` : name, '', NO_BASE)
+        let name = d.value.trim().replace(/^\/+|\/+$/g, '')
+        // A table is a CSV file (or TSV, named so), its header the names typed.
+        if (d.table && !/\.(csv|tsv)$/i.test(name)) name += '.csv'
+        const text = d.table ? headerLine(columnNames(d.columns ?? ''), /\.tsv$/i.test(name) ? '\t' : ',') : ''
+        const r = await api.saveText(d.path ? `${d.path}/${name}` : name, text, NO_BASE)
         void indexText(r.path, { created: true, reindexing: r.reindexing })
         setRefreshKey(k => k + 1)
         setStartEditing({ path: r.path })
@@ -178,6 +227,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const error = e instanceof TextConflict && e.state === 'exists'
         ? `There is already something named ${d.value.trim()} in this folder. Choose another name.`
         : String((e as Error).message ?? e)
+      // A proxy gave up waiting; the folder shows whether it was done.
+      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setNameDialog(cur => cur && { ...cur, busy: false, error })
     }
   }
@@ -213,6 +264,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     seenLibSet.current = libSet
     setRefreshKey(k => k + 1)
   }, [libSet])
+  // A library's folder joins All libraries once its first build has made
+  // its index, which leaves the set of libraries as it was: read the tree
+  // again when a library is added or finishes building, from wherever.
+  useEffect(() => onLibrariesChanged(() => setRefreshKey(k => k + 1)), [])
   const writable = libraryWritable(cfg.libraries, libId)
   // With All libraries selected the tree has a folder per library, and a
   // path is writable when its library is; a library's own folder takes
@@ -232,7 +287,20 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   }
   // Why labels cannot be set at a path: the main library on a shared
   // Studio where Settings leaves it read only for this person.
-  const labelsLockedAt = (p: string): string | null => libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
+  // A bucket library's labels are the Studio's own, whatever the bucket allows.
+  const labelsLockedAt = (p: string): string | null => bucketAt(p) ? null : libraryReadOnlyWhy(cfg.libraries, libraryAt(p))
+  // Whether a path is in a library of an ACTIVATE bucket.
+  const bucketAt = (p: string) => cfg.libraries?.find(l => l.id === libraryAt(p))?.access?.where === 'bucket'
+  // The bucket libraries a delete of paths is in, with each path there.
+  const bucketGroups = (paths: string[]) => {
+    const by = new Map<string, string[]>()
+    for (const p of paths) {
+      if (!bucketAt(p)) continue
+      const it = itemAt(p)
+      by.set(it.library, [...(by.get(it.library) ?? []), it.path])
+    }
+    return [...by].map(([library, ps]) => ({ library, paths: ps }))
+  }
   // Whether new files and folders may go in at a path: where it is
   // writable, and in the main library on a shared Studio where Settings
   // lets this person add to it (addOnly), though not change what is there.
@@ -828,6 +896,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onConfirm={bulkDelete}
                   >
                     {selPaths.some(sharedAt) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+                    {confirmDelete && bucketGroups(selPaths).length > 0 && <BucketObjects groups={bucketGroups(selPaths)} />}
                   </ConfirmModal>
                 </div>
               )}
@@ -985,6 +1054,21 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
             } : undefined}
             onKeyDown={e => { if (e.key === 'Enter') void submitName() }}
           />
+          {nameDialog.mode === 'newfile' && (
+            <div className="name-dialog-kind">
+              <SegmentedControl label="Kind of file" size="sm"
+                options={[{ value: 'text', label: 'Text' }, { value: 'table', label: 'Table (CSV)' }]}
+                value={nameDialog.table ? 'table' : 'text'}
+                onValueChange={v => setNameDialog(d => d && newFileKind(d, v === 'table'))} />
+              {nameDialog.table && (
+                <Field label="Columns" help="Their names, separated by commas: the table's first row.">
+                  <Input value={nameDialog.columns ?? ''} placeholder="Date, Issue, Reported by, Status, Fixed in"
+                    onChange={e => { const columns = e.target.value; setNameDialog(d => d && { ...d, columns }) }}
+                    onKeyDown={e => { if (e.key === 'Enter') void submitName() }} />
+                </Field>
+              )}
+            </div>
+          )}
           {nameDialog.error && <Callout tone="error" size="sm" className="name-dialog-error">{nameDialog.error}</Callout>}
         </Modal>
       )}
@@ -999,6 +1083,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         onConfirm={ctxDelete}
       >
         {deleteTarget && sharedAt(deleteTarget.path) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+        {deleteTarget?.isDir && bucketAt(deleteTarget.path) && <BucketObjects groups={bucketGroups([deleteTarget.path])} />}
         {deleteTarget?.error ? <Callout tone="error" size="sm">{deleteTarget.error}</Callout> : undefined}
       </ConfirmModal>
     </div>

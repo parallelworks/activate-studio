@@ -104,3 +104,31 @@ func (l *Log) Info() map[string]any {
 	}
 	return map[string]any{"path": l.File, "bytes": bytes}
 }
+
+// LibraryLines are the last n lines about library id (those that carry
+// LibraryTag(id) in their brackets), newest last, from the log and the
+// file it last moved aside.
+func (l *Log) LibraryLines(id string, n int) string {
+	tag := LibraryTag(id) + "]"
+	var kept []string
+	for _, f := range []string{l.File + ".1", l.File} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			i := strings.Index(line, tag)
+			if i <= 0 || (line[i-1] != '[' && line[i-1] != ' ') {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if len(kept) > n {
+			kept = kept[len(kept)-n:]
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return strings.Join(kept, "\n") + "\n"
+}

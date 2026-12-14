@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
+	voicepkg "github.com/parallelworks/activate-studio/server-go/internal/voice"
 )
 
 // mimes is preview.ts's MIME.
@@ -571,10 +572,8 @@ func (c *Core) config(w http.ResponseWriter, r *http.Request) error {
 	set("bannerColor", eff.BannerColor)
 	set("bannerWhenEmbedded", eff.BannerWhenEmbedded)
 	voice := jsonobj.New()
-	// Voice runs on the grounded model's agent mode, which is not offered
-	// where people sign in (internal/chat, AgentNeedsPerson).
-	voice.SetValue("enabled", eff.VoiceEnabled && eff.VoiceURL != "" && !c.a.Cfg.AuthEnabled())
-	voice.SetValue("url", eff.VoiceURL)
+	// The voice preview, for those it is offered to (internal/voice).
+	voice.SetValue("enabled", voicepkg.Offered(c.a, r))
 	features := jsonobj.New()
 	features.SetValue("voice", voice)
 	set("features", features)

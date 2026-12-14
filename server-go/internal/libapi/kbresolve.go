@@ -87,7 +87,9 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 		if err != nil {
 			return nil, err
 		}
-		return o.File, nil
+		// Read through another host, a PDF or Office file comes with no
+		// text; its Indexed text is what the library's index holds.
+		return k.s.Engine.WithIndexedText(r.Context(), l.IndexRoot, rel, o.File), nil
 	}
 	if l.Site == "" {
 		return nil, apierr.New(409, "%s has no files on this host; it can be searched and described but not opened", l.Label)

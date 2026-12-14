@@ -152,7 +152,7 @@ async function indexDir(server, rel) {
   return body
 }
 
-test('the server indexes a directory and serves the extracted text', { skip: SKIP }, async (t) => {
+test('the server indexes a directory and serves the extracted text', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const server = await boot()
   t.after(() => server.stop())
 
@@ -190,7 +190,7 @@ test('the server indexes a directory and serves the extracted text', { skip: SKI
   assert.ok(fs.existsSync(cached), `no cache entry at ${cached}`)
 })
 
-test('a PDF indexed by the server keeps its text', { skip: SKIP }, async (t) => {
+test('a PDF indexed by the server keeps its text', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const server = await boot()
   t.after(() => server.stop())
 

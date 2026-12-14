@@ -1,5 +1,7 @@
 import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
+import { canRestart, type PWCodePlatform } from './pwcode/platform'
+import { clearRefused, ofChat, setRefused } from './pwcode/refused'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
 import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
 import { toast } from '@parallelworks/ui'
@@ -13,7 +15,7 @@ import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
-import { askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
@@ -74,6 +76,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
       newChatEngine: getLastEngine() || null,
       // A chat started from the Library is pw code's, or says why not.
       ...askedEngine(req.conversationId),
+      // The way an outside harness works in this chat, where one answers.
+      ...askedAgent(req.conversationId),
       // The model a new pw code chat was set to before its first message;
       // the server uses it only when this message makes the session.
       ...firstMessagePick(req.conversationId),
@@ -98,6 +102,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
   let errorMessage: string | null = null
   // Set once pw code answers: Stop then interrupts its turn as well.
   let pwcodeSession = ''
+  // The outside harness that answers, once it does.
+  let harness = ''
   const interruptPWCode = () => {
     if (pwcodeSession && req.conversationId) {
       void fetch(`/api/chat/pwcode/${encodeURIComponent(req.conversationId)}/interrupt`, { method: 'POST' }).catch(() => {})
@@ -169,8 +175,14 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
       case 'pwcode':
         // pw code answers: its session, and where PW Code on the web shows it.
         pwcodeSession = String(payload.session ?? '')
+        clearRefused(ofChat(req.conversationId))
         if (req.conversationId) pwcodeAnswers(req.conversationId)
         window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: req.conversationId, ...payload } }))
+        break
+      case 'harness':
+        // An outside harness answers: the chat is its from here on.
+        harness = String(payload.id ?? '')
+        if (req.conversationId && harness) knowEngine(req.conversationId, harness)
         break
       case 'pwcode_first':
         // The session is there, and the message is its view's to run.
@@ -201,8 +213,9 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         break
       case 'done':
         finishReason = payload.finishReason ?? 'stop'
-        // A reply pw code did not give is the Studio's.
-        if (req.conversationId && !pwcodeSession && !errorMessage) knowEngine(req.conversationId, 'studio')
+        // A reply pw code or an outside harness did not give is the Studio's.
+        if (req.conversationId && !pwcodeSession && !harness && !errorMessage) knowEngine(req.conversationId, 'studio')
+        if (!errorMessage) clearRefused(ofChat(req.conversationId))
         if (req.conversationId) window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: req.conversationId } }))
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
@@ -219,6 +232,13 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // the composer; the error says it in a line.
           errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
           window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
+        if (payload.platform) {
+          // Not sent: pw code there is not on this Studio's platform. The
+          // restart is over the composer (PWCodePlatformNotice).
+          const platform = payload.platform as PWCodePlatform
+          setRefused(ofChat(req.conversationId), platform)
+          if (canRestart(platform)) errorMessage = `${errorMessage} Restart pw code below, then try again.`
         }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
@@ -254,8 +274,9 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
   // takes the Responses API, and with the model the stream reports
   // otherwise. A reply pw code wrote is labelled with pw code's model, as
   // it is stored ("pw code · claude-code/haiku"), so the request is told
-  // it did not use the Responses API, which it never does here.
-  if (pwcodeSession && model) req.useResponses = false
+  // it did not use the Responses API, which it never does here. An
+  // outside harness's reply is labelled the same way.
+  if ((pwcodeSession || harness) && model) req.useResponses = false
 
   return {
     content,
@@ -448,8 +469,8 @@ export function createStudioAdapter(): ChatAdapter {
         fd.append('file', file, file.name)
         const res = await fetch('/api/chat/attachments', { method: 'POST', body: fd })
         if (!res.ok) {
-          // The Studio's reason when it gives one: on a shared Studio,
-          // attachments go into the main library, read only for most people.
+          // The Studio's reason when it gives one, such as a person with no
+          // My library on a Studio with sign-in, where theirs go.
           const text = await res.text()
           let why = ''
           try { why = (JSON.parse(text) as { error?: unknown }).error as string } catch { /* not JSON */ }

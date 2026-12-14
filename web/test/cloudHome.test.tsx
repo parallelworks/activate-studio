@@ -23,8 +23,8 @@ describe('home on a cloud cluster', () => {
 
   it('says what becomes of a folder on a cloud cluster\'s own disks, and offers one on its storage', () => {
     const c = { cluster: 'c1', cloud: true, home: '/home/ada', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }] }
-    expect(clusterDiskFate(c, '~/studio')).toBe('c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed.')
-    expect(clusterDiskFate(c, '/sharde/ada/studio')).toBe('c1 is a cloud cluster: /sharde/ada/studio is on its own disks, which are deleted when the cluster is destroyed.')
+    expect(clusterDiskFate(c, '~/studio')).toBe('c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed.')
+    expect(clusterDiskFate(c, '/sharde/ada/studio')).toBe('c1 is a cloud cluster: /sharde/ada/studio is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed.')
     expect(clusterDiskFate(c, '/shared/ada/studio')).toBe('')
     expect(clusterDiskFate(c, '/sharedx/a')).not.toBe('')
     expect(clusterDiskFate({ ...c, homeShared: true }, '~/studio')).toBe('')
@@ -47,7 +47,7 @@ describe('home on a cloud cluster', () => {
     }))
     render(<PwCodeHomeNote />)
     expect(await screen.findByText('pw code folders are under home')).toBeInTheDocument()
-    expect(document.body.textContent).toMatch(/c1 is a cloud cluster: home there is kept when the cluster is stopped and started, and deleted when it is destroyed\. Lustre is mounted at \/lustre\./)
+    expect(document.body.textContent).toMatch(/c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\. Lustre is mounted at \/lustre\./)
     expect(asked).toEqual(['/api/user-libraries/cloud-home'])
   })
 
@@ -56,7 +56,7 @@ describe('home on a cloud cluster', () => {
       storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/ada' }], pwcode: { chat: '/shared/ada/studio-chat', agents: '/shared/ada/studio-agents' } })))
     render(<PwCodeHomeNote />)
     expect(await screen.findByText('pw code folders are on attached storage')).toBeInTheDocument()
-    expect(document.body.textContent).toMatch(/pw code works in \/shared\/ada\/studio-chat on c2 where you have no My library there, and agents in \/shared\/ada\/studio-agents\. NFS at \/shared outlives c2, and home there is deleted when the cluster is destroyed\. A folder under home can still be chosen/)
+    expect(document.body.textContent).toMatch(/pw code works in \/shared\/ada\/studio-chat on c2 where you have no My library there, and agents in \/shared\/ada\/studio-agents\. NFS at \/shared outlives c2, and home there can be lost when its nodes are replaced, as for maintenance\. A folder under home can still be chosen/)
   })
 })
 
@@ -79,6 +79,42 @@ describe('a chat whose pw code session is gone', () => {
     expect(screen.getByText(said)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(said)).toBeNull()
+  })
+
+  const movedLine = "This chat now continues in the Studio's own pw code, since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
+  const tones = () => document.querySelector('.pwcode-notice > div')?.className ?? ''
+
+  it('one that is gone is a warning', () => {
+    render(<PWCodeGoneNotice conversationId="c1" said="This chat's pw code session is no longer on c2." />)
+    expect(screen.getByText('pw code session gone')).toBeInTheDocument()
+    expect(document.querySelector('.pwcode-notice svg')).not.toBeNull()
+    expect(tones()).toMatch(/warning/)
+  })
+
+  it('one whose chat only moved to the Studio\'s own pw code is a quiet note, said by its view or by a message', () => {
+    render(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    expect(screen.queryByText(/gone/i)).toBeNull()
+    expect(document.querySelector('.pwcode-notice svg')).toBeNull()
+    expect(tones()).not.toMatch(/warning|error/)
+    cleanup()
+
+    render(<PWCodeGoneNotice conversationId="c1" />)
+    act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', session: 's1', gone: movedLine, moved: true } })) })
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    expect(screen.queryByText(/gone/i)).toBeNull()
+  })
+
+  it('a chat says it once: dismissed, its next message does not say it again, and another chat still does', () => {
+    const { rerender } = render(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', session: 's1', gone: movedLine, moved: true } })) })
+    rerender(<PWCodeGoneNotice conversationId="c1" />)
+    expect(screen.queryByText(movedLine)).toBeNull()
+    rerender(<PWCodeGoneNotice conversationId="c2" said={movedLine} moved />)
+    expect(screen.getByText(movedLine)).toBeInTheDocument()
+    rerender(<PWCodeGoneNotice conversationId="c1" said={movedLine} moved />)
+    expect(screen.queryByText(movedLine)).toBeNull()
   })
 })
 

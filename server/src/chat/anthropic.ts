@@ -27,7 +27,7 @@ import type { EndpointOptions } from '../credentials.js'
 export const ANTHROPIC_VERSION = '2023-06-01'
 /** The output cap when the request names none: the Messages API requires one. */
 const MAX_TOKENS = 32000
-/** The least output cap sent: Claude's thinking counts against it. */
+/** The least output cap sent with thinking, which counts against it. */
 const MIN_TOKENS = 1024
 
 export const isAnthropic = (e?: EndpointOptions | null): boolean => e?.protocol === 'anthropic'
@@ -52,7 +52,11 @@ interface ARequest {
 }
 
 /** What a model at an endpoint refused before. */
-interface Quirks { noThinking?: boolean; noEffort?: boolean; noSampling?: boolean; noCache?: boolean; maxTokens?: number }
+interface Quirks {
+  noThinking?: boolean; noEffort?: boolean; noSampling?: boolean; noCache?: boolean; maxTokens?: number
+  /** Bit i set for EFFORTS[i] refused (xhigh, max). */
+  refusedEffort?: number
+}
 const quirks = new Map<string, Quirks>()
 /** Bounds what is remembered; past it the memory starts again. */
 const MAX_QUIRKS = 512
@@ -100,9 +104,24 @@ function toolInput(args: unknown): unknown {
   return {}
 }
 
+/** output_config.effort's values, lowest first. Models differ in the ones above high they take. */
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+/** One retry for each thing relax can take out of a request (thinking and a
+ *  forced tool choice never go together), and two more for max stepping
+ *  down to xhigh and high before effort goes. */
+const RETRIES = 8
+
 function mapEffort(e: unknown): string {
   if (e === 'none' || e === 'minimal') return 'low'
-  return typeof e === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(e) ? e : ''
+  return typeof e === 'string' && EFFORTS.includes(e) ? e : ''
+}
+
+/** e, or below xhigh or max the highest level the model has not refused. */
+function effortFor(e: string, q: Quirks): string {
+  let i = EFFORTS.indexOf(e)
+  if (i < 0) return e
+  while (i > 2 && ((q.refusedEffort ?? 0) & (1 << i))) i--
+  return EFFORTS[i]
 }
 
 function toolChoiceOf(c: unknown): AToolChoice | undefined {
@@ -112,7 +131,8 @@ function toolChoiceOf(c: unknown): AToolChoice | undefined {
   return name ? { type: 'tool', name } : { type: 'auto' }
 }
 
-interface Call { req: ARequest; clientStream: boolean; cached: boolean }
+/** asked is the caller's output cap, or MAX_TOKENS. */
+interface Call { req: ARequest; clientStream: boolean; cached: boolean; asked: number }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toAnthropic(body: any, q: Quirks = {}): Call {
@@ -179,13 +199,12 @@ export function toAnthropic(body: any, q: Quirks = {}): Call {
     req.tool_choice = { type: 'none' }
   }
 
-  const asked = Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : Number(body?.max_completion_tokens) > 0 ? Number(body.max_completion_tokens) : MAX_TOKENS
-  req.max_tokens = Math.max(Math.trunc(asked), MIN_TOKENS)
-  if (q.maxTokens && req.max_tokens > q.maxTokens) req.max_tokens = q.maxTokens
+  const asked = Math.trunc(Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : Number(body?.max_completion_tokens) > 0 ? Number(body.max_completion_tokens) : MAX_TOKENS)
 
   const forced = req.tool_choice?.type === 'any' || req.tool_choice?.type === 'tool'
   if (!q.noThinking && !forced) req.thinking = { type: 'adaptive', display: 'summarized' }
-  const effort = mapEffort(body?.reasoning_effort)
+  req.max_tokens = tokenCap(asked, !!req.thinking, q)
+  const effort = effortFor(mapEffort(body?.reasoning_effort), q)
   if (effort && !q.noEffort) req.output_config = { effort }
   if (!q.noSampling) {
     if (typeof body?.temperature === 'number') req.temperature = body.temperature
@@ -194,7 +213,14 @@ export function toAnthropic(body: any, q: Quirks = {}): Call {
   const stop = typeof body?.stop === 'string' ? [body.stop] : Array.isArray(body?.stop) ? body.stop : []
   const stops = stop.filter((s: unknown) => typeof s === 'string' && s)
   if (stops.length) req.stop_sequences = stops
-  return { req, clientStream: body?.stream === true, cached: !q.noCache }
+  return { req, clientStream: body?.stream === true, cached: !q.noCache, asked }
+}
+
+/** The output cap sent for asked: at least MIN_TOKENS with thinking, which
+ *  counts against it, and at most the model's own. */
+function tokenCap(asked: number, thinking: boolean, q: Quirks): number {
+  const n = thinking ? Math.max(asked, MIN_TOKENS) : asked
+  return q.maxTokens && n > q.maxTokens ? q.maxTokens : n
 }
 
 const EPHEMERAL = { type: 'ephemeral' } as const
@@ -266,8 +292,17 @@ export function relax(call: Call, errText: string, q: Quirks): boolean {
     delete r.temperature; delete r.top_p; q.noSampling = true
   } else if (r.thinking && /thinking|adaptive|display/i.test(errText)) {
     delete r.thinking; q.noThinking = true
+    r.max_tokens = tokenCap(call.asked, false, q)
   } else if (r.output_config && /effort|output_config/i.test(errText)) {
-    delete r.output_config; q.noEffort = true
+    // A level above high steps down; a model that refuses high or below
+    // takes no effort at all.
+    const i = EFFORTS.indexOf(r.output_config.effort)
+    if (i > 2) {
+      q.refusedEffort = (q.refusedEffort ?? 0) | (1 << i)
+      r.output_config = { effort: effortFor(r.output_config.effort, q) }
+    } else {
+      delete r.output_config; q.noEffort = true
+    }
   } else if ((r.tool_choice?.type === 'any' || r.tool_choice?.type === 'tool') && /tool_choice/i.test(errText)) {
     r.tool_choice = { type: 'auto' }
   } else if (call.cached && /cache_control/i.test(errText)) {
@@ -300,10 +335,26 @@ export async function modelFetch(url: string, init: RequestInit, endpoint?: Endp
   if (method === 'GET' && path.endsWith('/models')) {
     // The listing pages at 20 by default.
     const has = query.split('&').some(kv => kv === 'limit' || kv.startsWith('limit='))
-    return fetch(has ? url : `${url}${query ? '&' : '?'}limit=1000`, init)
+    return fetchOnOrigin(has ? url : `${url}${query ? '&' : '?'}limit=1000`, init)
   }
   if (method === 'POST' && path.endsWith('/chat/completions')) return anthropicChat(url, init)
   return fetch(url, init)
+}
+
+/** fetch following redirects on url's own origin only: the endpoint's key
+ *  and headers go to no other host. */
+async function fetchOnOrigin(url: string, init: RequestInit): Promise<Response> {
+  const origin = new URL(url).origin
+  for (let hops = 0; ; hops++) {
+    const res = await fetch(url, { ...init, redirect: 'manual' })
+    const to = res.headers.get('location')
+    if (res.status < 300 || res.status > 399 || to === null) return res
+    await res.body?.cancel()
+    const next = new URL(to, url)
+    if (next.origin !== origin) throw new TypeError(`fetch failed: not following a redirect from ${origin} to ${next.origin}`)
+    if (hops >= 10) throw new TypeError('fetch failed: stopped after 10 redirects')
+    url = next.href
+  }
 }
 
 async function anthropicChat(url: string, init: RequestInit): Promise<Response> {
@@ -325,7 +376,7 @@ async function anthropicChat(url: string, init: RequestInit): Promise<Response> 
   for (let attempt = 0; ; attempt++) {
     // No redirects: fetch would carry x-api-key to another host.
     const res = await fetch(target, { ...init, method: 'POST', headers, body: anthropicBody(call), redirect: 'error' })
-    if (res.status === 400 && attempt < 6) {
+    if (res.status === 400 && attempt < RETRIES) {
       const text = await res.text()
       if (relax(call, apiErrorText(text), q)) {
         if (!quirks.has(key) && quirks.size >= MAX_QUIRKS) quirks.clear()
@@ -346,9 +397,11 @@ interface Chunk { id: string; object: string; created: number; model: string; ch
 
 function finishReason(stop: string): string {
   switch (stop) {
-    case 'end_turn': case 'stop_sequence': case 'pause_turn': case '': return 'stop'
+    case 'end_turn': case 'stop_sequence': case '': return 'stop'
     case 'tool_use': return 'tool_calls'
-    case 'max_tokens': case 'model_context_window_exceeded': return 'length'
+    // pause_turn: the API stopped mid-turn, to be sent back and continued,
+    // so the answer so far is not all of it.
+    case 'max_tokens': case 'model_context_window_exceeded': case 'pause_turn': return 'length'
     case 'refusal': return 'content_filter'
   }
   return stop

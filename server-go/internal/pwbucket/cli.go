@@ -382,6 +382,9 @@ type Entry struct {
 	Size    int64
 	ModTime time.Time
 	IsDir   bool
+	// Tag is the object's ETag (S3) or generation (Google), as a read of
+	// it from the store gave it; "" from a listing or through the CLI.
+	Tag string
 }
 
 // ls is one `pw buckets ls` of a folder of a bucket (its key without the

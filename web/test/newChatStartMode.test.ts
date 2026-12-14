@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { DEFAULT_START_MODE, firstMessageStart, forgetStarts, modeOf, setDeployedMode, setMachineLimits, setMode, setStart, startModeWithin } from '../src/pwcode/newChatStart'
+
+const ALL = ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan']
+const own = (remoteMaxPermissionMode?: string, permissionModes: string[] | undefined = ALL) => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode, permissionModes }])
+
+afterEach(() => { forgetStarts() })
+
+describe('the mode a new pw code chat starts in', () => {
+  it('is auto where nothing is picked', () => {
+    expect(DEFAULT_START_MODE).toBe('auto')
+  })
+
+  it('shows auto while the machine\'s limits are not known, and leaves the mode to the server', () => {
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart(null)).toEqual({})
+    // A pick waits for them too.
+    setMode(null, 'bypass-permissions')
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart('c1').pwcodeMode).toBeUndefined()
+  })
+
+  it.each([
+    ['auto', 'auto'],
+    ['accept-edits', 'accept-edits'],
+    ['read-only', 'read-only'],
+    // Bypass stays a mode the person picks, even where the machine takes it.
+    ['bypass-permissions', 'auto'],
+    // pw code's own ceiling where the machine names none.
+    [undefined, 'accept-edits'],
+    // A ceiling the Studio does not know allows read-only, as the server holds it.
+    ['plan', 'read-only'],
+    ['something-new', 'read-only'],
+  ])('under a ceiling of %s is %s', (ceiling, want) => {
+    own(ceiling)
+    expect(modeOf(null)).toBe(want)
+    expect(firstMessageStart(null)).toEqual({ pwcodeMode: want })
+  })
+
+  it('is accept-edits on a pw code too old for auto', () => {
+    setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }])
+    expect(modeOf(null)).toBe('accept-edits')
+    own('bypass-permissions', ['read-only', 'accept-edits', 'bypass-permissions'])
+    expect(modeOf(null)).toBe('accept-edits')
+  })
+
+  it('is the one Settings names, held to the ceiling', () => {
+    setDeployedMode('read-only')
+    own('bypass-permissions')
+    expect(modeOf(null)).toBe('read-only')
+    setDeployedMode('auto')
+    own('accept-edits')
+    expect(modeOf(null)).toBe('accept-edits')
+    // Settings' plan holds on the Studio's own machine, where the server
+    // gives it; another machine starts read-only.
+    setDeployedMode('plan')
+    expect(modeOf(null)).toBe('plan')
+    expect(firstMessageStart(null)).toEqual({})
+    setMachineLimits([{ id: 'm2', remoteMaxPermissionMode: 'auto', permissionModes: ALL }])
+    setStart(null, { machine: { id: 'm2' } })
+    expect(modeOf(null)).toBe('read-only')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+  })
+
+  it('is the person\'s pick over Settings, bypass too where the machine takes it, held to the ceiling', () => {
+    setDeployedMode('read-only')
+    own('bypass-permissions')
+    setMode(null, 'bypass-permissions')
+    expect(modeOf(null)).toBe('bypass-permissions')
+    setMode(null, 'accept-edits')
+    expect(modeOf(null)).toBe('accept-edits')
+    setMode(null, 'auto')
+    own('accept-edits')
+    expect(modeOf(null)).toBe('accept-edits')
+    // Kept for the chat it was picked in, which a new chat does not take.
+    expect(firstMessageStart('c7')).toEqual({ pwcodeMode: 'accept-edits' })
+    expect(modeOf(null)).toBe('read-only')
+  })
+
+  it('is never wider than asked', () => {
+    for (const ceiling of ['read-only', 'accept-edits', 'auto', 'bypass-permissions']) {
+      for (const wanted of ['read-only', 'accept-edits', 'auto']) {
+        const got = startModeWithin(wanted, { ceiling, accepted: ALL })
+        expect(['read-only', 'accept-edits', 'auto'].indexOf(got)).toBeLessThanOrEqual(['read-only', 'accept-edits', 'auto'].indexOf(wanted))
+      }
+    }
+  })
+})

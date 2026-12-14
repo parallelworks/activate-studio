@@ -18,3 +18,5 @@ func flagged(st os.FileInfo) bool {
 }
 
 func marked(string) bool { return false }
+
+func xattrValue(string, string) string { return "" }

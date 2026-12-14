@@ -87,7 +87,7 @@ func (m *Module) placeNamed(r *http.Request, name string) (place, bool) {
 			if l.Primary {
 				return main, true
 			}
-			return place{m: m, r: r, lib: l, space: l.AsViewer()}, true
+			return place{m: m, r: r, lib: l, space: l.WrittenThrough()}, true
 		}
 	}
 	return place{}, false

@@ -22,7 +22,7 @@ func bed(args []string) bool {
 		srv := &http.Server{Addr: args[1], Handler: &pwstand.Platform{Config: args[2]}, ReadHeaderTimeout: 10 * time.Second}
 		exitOn(srv.ListenAndServe())
 	case len(args) == 6 && args[0] == "session-proxy":
-		srv := &http.Server{Addr: args[1], Handler: &pwstand.SessionProxy{Upstream: args[2], Config: args[3], Priv: args[4], Prefix: args[5]}, ReadHeaderTimeout: 10 * time.Second}
+		srv := &http.Server{Addr: args[1], Handler: &pwstand.SessionProxy{Upstream: args[2], Config: args[3], Priv: args[4], Prefix: args[5], WaitFile: "/run/bed/proxy-wait"}, ReadHeaderTimeout: 10 * time.Second}
 		exitOn(srv.ListenAndServe())
 	default:
 		return false

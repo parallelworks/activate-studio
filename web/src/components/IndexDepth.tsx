@@ -34,7 +34,7 @@ export const DEPTHS: DepthStop[] = [
     help: 'Search by meaning covers up to twelve passages of every file with text, code and data included. Indexing takes about three times as long as Meaning on documents.' },
   { value: 'meaning-whole', label: 'Meaning on whole files',
     line: 'Search by meaning reaches every passage of long files. The slowest.',
-    help: 'Search by meaning covers every passage of every file with text, not only the first twelve, so a question finds a passage deep in a long paper. Indexing takes longer the longer the files are: for a folder of papers, about five times as long as Meaning on all files.' },
+    help: 'Search by meaning covers every passage of every file with text, not only the first twelve, so a question finds a passage deep in a long paper. Indexing can take much longer. If you have many long files, use Meaning on all files unless you need to search beyond the first twelve passages.' },
 ]
 
 /** The stop a library built on this computer starts at. */

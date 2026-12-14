@@ -99,11 +99,11 @@ describe("the chat's libraries", () => {
     expect(localStorage.getItem('ade-chat-library')).toBeNull()
   })
 
-  it('names the knowledge base alone by sending nothing, as before', () => {
+  it('names the knowledge base alone by its id, so the server holds the chat to it', () => {
     render(<Scope libraries={TWO} />)
     act(() => tick('Desktop'))
     expect(label()).toBe('Notes')
-    expect(getChatLibrary()).toBeNull()
+    expect(getChatLibrary()).toBe('kb')
   })
 })
 

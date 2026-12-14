@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Checkbox, IconButton } from '@parallelworks/ui'
-import { api, currentLibrary, KbEntry } from '../api'
+import { api, currentLibrary, FOLLOW_MS, KbEntry, treePath } from '../api'
+import { useWatch } from '../live'
 import { useAppConfig } from '../config'
 import { libraryLabel, libraryMark } from '../libraryLabel'
 import { useShownPath } from '../libraryPath'
@@ -236,13 +237,27 @@ function DirNode(props: NodeProps) {
 
   // Re-fetch on every open and on tagsTick so a just-applied label shows
   // without collapsing the expanded tree.
+  // The listing as last shown, to tell a new one from the same again.
+  const listed = useRef('')
   useEffect(() => {
     if (open) {
       api.tree(path, showHidden)
-        .then(r => { setEntries(r.entries); setFailed('') })
-        .catch(e => { setEntries([]); setFailed(String((e as Error)?.message ?? e)) })
+        .then(r => { listed.current = JSON.stringify(r.entries); setEntries(r.entries); setFailed('') })
+        .catch(e => { listed.current = ''; setEntries([]); setFailed(String((e as Error)?.message ?? e)) })
     }
   }, [open, path, tagsTick, refreshTick, showHidden])
+
+  // The folder that holds the open file (the top one while none is open)
+  // follows its listing as the viewer follows the file (live.ts): a file
+  // added, rewritten or taken out there shows without a click.
+  const holdsOpen = selected ? selected.slice(0, Math.max(0, selected.lastIndexOf('/'))) === path : depth === 0
+  useWatch<{ entries?: KbEntry[] }>(treePath(path, showHidden), FOLLOW_MS, open && holdsOpen && entries !== null && !failed, r => {
+    if (!r?.entries) return
+    const now = JSON.stringify(r.entries)
+    if (now === listed.current) return
+    listed.current = now
+    setEntries(r.entries)
+  })
 
   // Reveal the selected file: expand every ancestor directory on the way.
   useEffect(() => {

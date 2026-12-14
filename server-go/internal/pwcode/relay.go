@@ -62,6 +62,10 @@ var relayIdle = 3 * relayHeartbeat * time.Second
 // Studio's account.
 type RelayClient struct {
 	origin, key, machine string
+	// Check is asked before each request that takes something of the
+	// person's to the machine, which is not sent where it fails; nil asks
+	// nothing.
+	Check func(ctx context.Context) error
 }
 
 // Relay is a client for the person's sessions on machine (its platform id).
@@ -125,6 +129,12 @@ func (c *RelayClient) relayPath(method, route string) string {
 	return "/api/code/machines/" + platform.EncodeURIComponent(c.machine) + "/sessions/" + id + suffix + query
 }
 
+// relayCarries is whether a request takes something of the person's to the
+// daemon: all but reads, and stopping a turn.
+func relayCarries(method, path string) bool {
+	return method != http.MethodGet && !strings.HasSuffix(path, "/interrupt") && !strings.HasSuffix(path, "/stop")
+}
+
 // relayDoer sends a daemon request to the platform instead.
 type relayDoer struct{ c *RelayClient }
 
@@ -132,6 +142,11 @@ func (d relayDoer) Do(req *http.Request) (*http.Response, error) {
 	path := d.c.relayPath(req.Method, req.URL.RequestURI())
 	if path == "" {
 		return nil, errors.New("not a request the relay client sends")
+	}
+	if d.c.Check != nil && relayCarries(req.Method, req.URL.Path) {
+		if err := d.c.Check(req.Context()); err != nil {
+			return nil, err
+		}
 	}
 	u, err := url.Parse(d.c.origin + path)
 	if err != nil {

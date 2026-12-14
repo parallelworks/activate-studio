@@ -19,7 +19,8 @@ export interface AppConfig {
   bannerColor: string
   /** Draw it even inside the platform frame, which shows its own. */
   bannerWhenEmbedded: boolean
-  features?: { voice?: { enabled: boolean; url: string } }
+  /** The voice preview, where this person is offered it (Settings, Feature previews). */
+  features?: { voice?: { enabled: boolean } }
   /** Every mounted library, primary first. */
   libraries?: PublicLibrary[]
   /** Which sections the app shows; unset means all. */

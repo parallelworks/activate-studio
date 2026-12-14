@@ -128,11 +128,11 @@ test('a swap cut off between its renames is undone: the old tree comes back, and
 
 // ---- with GUFI ----
 
-const sqlite = script => execFileSync(path.join(GUFI, 'gufi_sqlite3'), [], { input: script, encoding: 'utf8', env: { ...process.env, LD_LIBRARY_PATH: [path.join(path.dirname(GUFI), 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') } })
+const sqlite = script => execFileSync(path.join(GUFI, 'gufi_sqlite3'), [], { input: script, encoding: 'utf8', env: { ...process.env, LD_LIBRARY_PATH: [path.join(path.dirname(GUFI), 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') }, timeout: 120_000 })
 const indexOf = (name, files) => {
   const src = tmp(`ifmt-${name}-src-`), idx = tmp(`ifmt-${name}-idx-`)
   for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true }); fs.writeFileSync(path.join(src, rel), text) }
-  execFileSync(path.join(GUFI, 'gufi_dir2index'), ['-x', '-n', '2', src, idx], { env: { ...process.env, LD_LIBRARY_PATH: [path.join(path.dirname(GUFI), 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') }, stdio: 'ignore' })
+  execFileSync(path.join(GUFI, 'gufi_dir2index'), ['-x', '-n', '2', src, idx], { env: { ...process.env, LD_LIBRARY_PATH: [path.join(path.dirname(GUFI), 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') }, stdio: 'ignore', timeout: 120_000 })
   return path.join(idx, path.basename(src))
 }
 /** The summary of every directory made to look like one written by an older
@@ -157,7 +157,7 @@ for d, _, names in sorted(os.walk(tree)):
     if rolled and top: c.execute('UPDATE summary SET rollupscore = 1 WHERE isroot = 1')
     top = False
     c.commit(); c.close()
-`, tree, rolledUp ? '1' : '0'])
+`, tree, rolledUp ? '1' : '0'], { timeout: 60_000 })
 
 test('detection reads the top summary table of a tree GUFI wrote, and of one made to look like an older GUFI\'s', { skip: !REAL && 'GUFI not installed', timeout: 120_000 }, async () => {
   const tree = indexOf('cur', { 'a/one.txt': 'one', 'b/two.txt': 'two', 'top.txt': 'top' })

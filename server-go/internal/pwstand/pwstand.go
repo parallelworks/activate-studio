@@ -85,8 +85,9 @@ type Config struct {
 	// Posix: run each command as the account's own user on this machine
 	// (looked up by name), which needs root. The Docker bed sets it.
 	Posix bool `json:"posix,omitempty"`
-	// Here is the cluster this broker is on (PWSTAND_HERE): pw ssh to it
-	// runs here though it names a broker.
+	// Here is the cluster this broker is on (PWSTAND_HERE): pw ssh to it,
+	// or to another name of its machine, runs here though it names a
+	// broker.
 	Here string `json:"-"`
 }
 
@@ -315,7 +316,7 @@ func (c *Config) Run(args []string, key string, io Stdio) int {
 		}
 		e.As, e.Home = a.Name, k.Home(a.Name)
 		c.log(e)
-		if k.Broker != "" && k.Name != c.Here {
+		if k.Broker != "" && k.Name != c.Here && filepath.Base(k.Broker) != c.Here+".sock" {
 			return forward(k.Broker, args, key, io)
 		}
 		return c.exec(a, k, command, io)

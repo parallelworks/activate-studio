@@ -270,6 +270,7 @@ func (s *Service) land(ctx context.Context, r *rec, p *planRec) error {
 // spacesChanged queues the index build of each space a landing may have
 // changed: the destination, and the source of a move.
 func (s *Service) spacesChanged(p *planRec) {
+	mainlib.Touch()
 	if s.d.SpaceChanged == nil {
 		return
 	}

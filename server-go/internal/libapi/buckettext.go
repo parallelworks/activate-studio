@@ -194,14 +194,14 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 	since := time.Now().Unix()
 	st, err := extdb.EmbedArtifactWith(ctx, artifact, extdb.DefaultModelName, 384, 800, func(texts []string) ([][]byte, error) { return e.Embed(ctx, texts) })
 	if err != nil {
-		b.log(fmt.Sprintf("library %s: vectors of its text: %s", id, err))
+		b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
 	}
 	if st.Chunks > 0 {
 		// The vectors go into the spread tree with their files.
 		_, top := b.s.bucketTextPaths(id)
 		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil && d.Bucket.Fsid != "" {
 			if _, err := extdb.LoadSpreadSince(extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: d.Bucket.Fsid}, artifact, since); err != nil {
-				b.log(fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
+				b.logLib(id, fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
 			}
 		}
 	}
@@ -215,24 +215,24 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 func (b *builds) migrateText(id string, spread extdb.Spread) {
 	moved, err := extdb.MigrateSpread(spread.Top)
 	if err != nil {
-		b.log(fmt.Sprintf("library %s: moving its text to the ext prefix: %s", id, err))
+		b.logLib(id, fmt.Sprintf("library %s: moving its text to the ext prefix: %s", id, err))
 	} else if moved {
-		b.log(fmt.Sprintf("library %s: its text moved to the ext prefix", id))
+		b.logLib(id, fmt.Sprintf("library %s: its text moved to the ext prefix", id))
 	}
 	artifact, _ := b.s.bucketTextPaths(id)
 	n := 0
 	if exists(artifact) {
 		if n, err = extdb.Rekey(artifact, "", spread.Fsid); err != nil {
-			b.log(fmt.Sprintf("library %s: giving its text the fsid: %s", id, err))
+			b.logLib(id, fmt.Sprintf("library %s: giving its text the fsid: %s", id, err))
 		} else if n > 0 {
-			b.log(fmt.Sprintf("library %s: %d objects' text given the fsid %s", id, n, spread.Fsid))
+			b.logLib(id, fmt.Sprintf("library %s: %d objects' text given the fsid %s", id, n, spread.Fsid))
 		}
 	}
 	// The spread tree holds old keys only where the artifact did, or
 	// where it was just moved: every db is looked at only then.
 	if n > 0 || moved {
 		if _, err := extdb.RekeySpread(spread, "", spread.Fsid); err != nil {
-			b.log(fmt.Sprintf("library %s: giving its spread tree the fsid: %s", id, err))
+			b.logLib(id, fmt.Sprintf("library %s: giving its spread tree the fsid: %s", id, err))
 		}
 	}
 }
@@ -409,7 +409,7 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 		b.markExt(id, extra, sh)
 	}
 	if sh.VectorError != "" {
-		b.log(fmt.Sprintf("library %s: its shards keep text without vectors: %s", id, sh.VectorError))
+		b.logLib(id, fmt.Sprintf("library %s: its shards keep text without vectors: %s", id, sh.VectorError))
 	}
 	text.Files = int64(sh.Files)
 	// Search sees the new shards, and the library's capabilities say so.

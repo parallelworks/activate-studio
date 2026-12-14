@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/live"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // nodeOnly are the Node server's routes outside /api/. They are passed to
@@ -96,6 +97,9 @@ func (s *Server) routes() {
 	registerTracks(s.ported, s.App)
 	s.live = live.New(s.read)
 	s.live.Routes(s.ported)
+	// A write to a library reads again at once what the pages show of
+	// its files (the open file, its folder).
+	mainlib.Touched = s.live.Poke
 }
 
 // read answers one read of the live socket (internal/live) as the same

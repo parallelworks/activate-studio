@@ -190,6 +190,8 @@ func (b *builds) bucketBuild(id string, own *index.OwnJob) (int64, error) {
 	b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.State, lb.Error = state, nil })
 	b.buckets.setListing(id, true)
 	defer b.buckets.setListing(id, false)
+	// Changes kept from an earlier listing are in the index already.
+	b.bw.edits.take(id)
 	st := b.s.Reg.BucketState(id)
 	var bk bucketStore
 	err := func() (err error) {
@@ -299,6 +301,8 @@ func (b *builds) bucketBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := os.Rename(built, tree); err != nil {
 			return err
 		}
+		// The Library's changes made while it was listed.
+		b.replayEdits(id, tree)
 		index.RmTree(old)
 		index.RmTree(stage)
 		progress("Counting", 0, nil)
@@ -579,6 +583,8 @@ func (s *Service) rcloneDef(ctx context.Context, body reqbody.Body, every int) (
 
 // bucketStart starts a listing and answers with the library and its job.
 func (s *Service) bucketStart(w http.ResponseWriter, r *http.Request, id string) error {
+	// A listing asked for tries writing in the bucket again.
+	s.builds.bw.refuse(s, id, "")
 	job, err := s.builds.start(id)
 	if err != nil {
 		return err

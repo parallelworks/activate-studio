@@ -1,6 +1,8 @@
 import createClient from 'openapi-fetch'
 import { createPwCodeApi, type PwCodePaths } from '@parallelworks/code'
 import { feedSocket } from '../live'
+import type { PWCodePlatform } from './platform'
+import { clearRefused, ofMachine, setRefused } from './refused'
 
 /**
  * pw code sessions over @parallelworks/code, the client PW Code on the web
@@ -75,6 +77,22 @@ pwClient.use({
     const moved = response.headers.get('X-Studio-Chat-Moved')
     const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
     if (moved && session) window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: moved, session: decodeURIComponent(session) } }))
+    return undefined
+  },
+})
+
+// A session refused for the ACTIVATE platform its machine's pw code runs
+// on: the view offers to restart it there (PWCodeSession).
+pwClient.use({
+  async onResponse({ request, response }) {
+    const machine = /\/machines\/([^/]+)\/sessions\//.exec(new URL(request.url).pathname)?.[1]
+    if (!machine) return undefined
+    const key = ofMachine(decodeURIComponent(machine))
+    if (response.ok) clearRefused(key)
+    else if (response.status === 409) {
+      const p = await response.clone().json().catch(() => null) as { platform?: PWCodePlatform } | null
+      if (p?.platform) setRefused(key, p.platform)
+    }
     return undefined
   },
 })

@@ -1,17 +1,20 @@
 import { AttachmentImageViewer } from '@parallelworks/ui/ai'
 import { useEffect, useState } from 'react'
 
-/** Where the Studio keeps a chat's attachments in the main library. */
+/** Where the Studio keeps a chat's attachments, in the main library or, on
+ *  a Studio with sign-in, in the person's My library. */
 export const ATTACHMENT_DIR = 'uploads/chat/'
 
 /**
- * The library path a Studio chat attachment's id names, or null for any
- * other id. The Studio's id is the base64url of the path under uploads/chat/.
+ * Where a Studio chat attachment's id says it is: its path under
+ * uploads/chat/ and, for one in a person's My library, that library's id;
+ * null for any other id. The Studio's id is the base64url of the path, or
+ * of "@", the library's id and "/" before it for one in My library.
  * A pw code session's image has its own id, the address the session serves
  * it at or a data: URL, which is no path: decoded as one it was garbage, and
  * the Library opened it as a file that is not there.
  */
-export function attachmentPath(id: string): string | null {
+export function attachmentAt(id: string): { path: string; lib?: string } | null {
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return null
   let rel: string
   try {
@@ -20,9 +23,17 @@ export function attachmentPath(id: string): string | null {
   } catch {
     return null
   }
+  let lib: string | undefined
+  const mine = /^@([a-z0-9][a-z0-9_-]*)\/(.*)$/s.exec(rel)
+  if (mine) { lib = mine[1]; rel = mine[2] }
   if (!rel.startsWith(ATTACHMENT_DIR) || rel.length === ATTACHMENT_DIR.length) return null
   if (rel.split('/').some(part => part === '..' || part === '.' || part === '')) return null
-  return rel
+  return lib ? { path: rel, lib } : { path: rel }
+}
+
+/** The library path a Studio chat attachment's id names, or null. */
+export function attachmentPath(id: string): string | null {
+  return attachmentAt(id)?.path ?? null
 }
 
 /** A pw code session's image as the Studio serves it, on this origin. */
@@ -45,9 +56,9 @@ const VIEW_IMAGE = 'ade-view-chat-image'
  *  Library, any other picture in the image viewer, at full size where the
  *  session serves it. */
 export function openAttachment(att: { id: string; filename?: string; contentType?: string; previewUrl?: string }): void {
-  const rel = attachmentPath(att.id)
-  if (rel) {
-    location.hash = `#open=file:${encodeURIComponent(rel).replace(/%2F/gi, '/')}`
+  const at = attachmentAt(att.id)
+  if (at) {
+    location.hash = `#open=file:${encodeURIComponent(at.path).replace(/%2F/gi, '/')}${at.lib ? `&lib=${at.lib}` : ''}`
     return
   }
   const full = sessionImage(att.id) ? att.id : undefined

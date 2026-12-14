@@ -93,12 +93,87 @@ jobs:
           pnpm --filter @activate-studio/server --prod deploy --legacy /tmp/deploy-check
           node testdata/check-packaging.mjs /tmp/deploy-check
 
+  # GUFI 0.8.1 for the go job's tests that need it, which skip without it:
+  # the lean build the Linux app carries (sqlite-vec, no llama.cpp), by
+  # deploy/linux/build_gufi.sh with GUFI_LEMBED=0 as linux-app.yml's native
+  # job builds it. It is built on this runner rather than in that job's
+  # Rocky Linux 8 container, whose package mirrors cannot be listed below;
+  # a tree for this CI's tests needs no glibc older than the runner's own
+  # (MAX_GLIBC). The archive is kept in the Actions cache under the hash of
+  # every file that decides it (this one included, for the tools and the
+  # runner), so a run builds it, in about 4 minutes, only after one of them
+  # changes: a push to main fills the entry every PR reads, and a PR that
+  # changes the build fills its own.
+  gufi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.cache.outputs.cache-primary-key }}
+    steps:
+      # GitHub (GUFI's repository, and PCRE2's release and GCC's license
+      # texts, which build_gufi.sh fetches), the Actions cache, and the
+      # Ubuntu mirrors for the build tools.
+      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            packages.microsoft.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GUFI from an earlier run
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi
+          key: gufi-vec-ubuntu-24.04-${{ hashFiles('deploy/linux/build_gufi.sh', 'deploy/linux/elf_check.py', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch', '.github/workflows/ci.yml') }}
+          lookup-only: true
+      # What build_gufi.sh needs (it installs its tools itself only where
+      # there is dnf).
+      - name: install the build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake git curl ca-certificates \
+            python3 pkg-config patchelf bsdextrautils attr libattr1-dev autoconf automake libtool \
+            zlib1g-dev bzip2 patch gawk file
+      - name: build GUFI
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/gufi" CACHE_DIR="$RUNNER_TEMP/gufi-downloads" GUFI_LEMBED=0 JOBS="$(nproc)" \
+            MAX_GLIBC="$(ldd --version | awk 'NR == 1 {print $NF}')" bash deploy/linux/build_gufi.sh
+          ls -l "$RUNNER_TEMP/gufi"
+      - name: keep it for the go job and later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
   # The Go server (server-go), the server releases ship: vet and tests on
   # Linux, vet for every platform the desktop app targets (the go-crossvet
   # job), and the release binaries built as the build scripts build them.
-  # Tests that need GUFI, Node or the ONNX runtime skip themselves when
-  # those are absent, as here.
+  # The tests run with GUFI (the gufi job); those that need Node or the
+  # ONNX runtime skip themselves when those are absent, as here.
   go:
+    needs: gufi
+    # Also when the gufi job failed, so that the tests that need GUFI fail
+    # here (at its restore) rather than this check being skipped.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -145,10 +220,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tcsh csh zsh
+      # The gufi job's archive, in /opt/gufi, where the tests look for GUFI
+      # (STUDIO_GUFI_BIN, and /opt/gufi/bin where they read no variable).
+      - name: GUFI from the gufi job
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi
+          key: ${{ needs.gufi.outputs.key }}
+          fail-on-cache-miss: true
+      - name: install GUFI
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gufi"
+          sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
+          sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
+          cat /opt/gufi/manifest.json
       - name: go test
         working-directory: server-go
         env:
           STUDIO_TEST_SHELLS: all
+          STUDIO_GUFI_BIN: /opt/gufi/bin
         run: go test -p 4 ./...
       # As deploy/linux/build_app.sh and deploy/mac/build_app.sh build them
       # (static, no cgo); the Linux server must list its routes.
@@ -246,6 +337,19 @@ jobs:
         if: matrix.part == 'server'
         working-directory: server-go
         run: go test -v -run 'TestSystemRsync|TestRsync|TestRemotePathThroughShell' ./internal/transfers
+      # Where the pw CLI's daemon listens on a Mac, which the CLI names after
+      # the hardware (ioreg).
+      - name: go test (the pw code daemon's socket and process)
+        if: matrix.part == 'server'
+        working-directory: server-go
+        run: go test -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess' ./internal/pwcode
+      # The desktop app's tools on another machine: the pw ssh it holds (its
+      # spawn, its platform, its end) and the scripts run there, under the
+      # system's sh and tools.
+      - name: go test (the Studio's tools over pw ssh)
+        if: matrix.part == 'server'
+        working-directory: server-go
+        run: go test -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
       - name: install the document readers
         if: matrix.part == 'server'
         run: python3 indexer/fetch_embed.py --deps indexer/.deps --readers-only

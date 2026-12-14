@@ -80,8 +80,11 @@ func ReadFileContent(rel, root, cacheRoot string) (*Obj, error) {
 		}
 		return out.Set("truncated", size > MaxPreviewBytes).Set("content", DecodeUTF8(b)).Set("source", "raw"), nil
 	case KindExtracted, KindImage:
+		// The text the documents pass read, kept beside the index: the
+		// text pass puts it in the index, which may not hold it yet, or
+		// at all (the index log says why).
 		if content, truncated, format, ok := CachedText(rel, cacheRoot); ok {
-			return out.Set("content", content).Set("truncated", truncated).Set("format", format).Set("source", "extracted"), nil
+			return out.Set("content", content).Set("truncated", truncated).Set("format", format).Set("source", "extracted").Set("textFrom", "read"), nil
 		}
 		return out.Set("truncated", false).Set("content", nil).Set("source", "none"), nil
 	case KindBinary:

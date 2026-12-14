@@ -49,13 +49,16 @@ type Platform interface {
 	PlatformGateway() bool
 	CredentialContextName() string
 	CLI() string
+	EnvironAsDeployment(set map[string]string) []string
 }
 
 // pwCLI runs the pw CLI and returns its standard output.
 func (m *Module) pwCLI(ctx context.Context, args []string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, m.Plat.CLI(), args...).Output()
+	cmd := exec.CommandContext(ctx, m.Plat.CLI(), args...)
+	cmd.Env = m.Plat.EnvironAsDeployment(nil)
+	out, err := cmd.Output()
 	return string(out), err
 }
 
@@ -130,7 +133,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			}
 		}
 		if len(extra.AttachmentIDs) > 0 {
-			if ctx := m.attachmentContext(extra.AttachmentIDs); ctx != "" {
+			if ctx := m.attachmentContext(r, extra.AttachmentIDs); ctx != "" {
 				if content != "" {
 					content = content + "\n\n" + ctx
 				} else {
@@ -303,6 +306,11 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 	username := ""
 	if account != nil {
 		username = account.Username
+	}
+	if name == "delete_kb_files" {
+		if p, ok := m.prepareBucketDelete(r, args); ok {
+			return p, nil
+		}
 	}
 	if isKBAsksFirst(name) {
 		args = m.mainPathsIn(r, args)

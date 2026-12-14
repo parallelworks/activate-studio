@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SECTION_SWITCHES, sectionAllowed, sectionsSetting, shownView } from '../src/config'
+import { LIBRARIES_CHANGED_EVENT } from '../src/libraryWatch'
 import { onThemeChoice } from '../src/theme'
 import { resetTransfersProbe } from '../src/transferApi'
 import { SetupWizard, SidebarSwitches, buildSummary, keyTestProblem } from '../src/views/SetupWizard'
@@ -395,8 +396,14 @@ describe('the setup wizard', () => {
     expect(await screen.findByText('Research')).toBeInTheDocument()
     expect(sent(s, 'POST', '/api/libraries')).toEqual([{ id: '', indexRoot: '/home/u/Research' }])
     fireEvent.click(await screen.findByRole('button', { name: 'On ACTIVATE (pw ssh)' }))
+    // As wherever a library is added, every list of libraries is told,
+    // now and again as its build finishes (libraryWatch).
+    const listsTold = vi.fn()
+    window.addEventListener(LIBRARIES_CHANGED_EVENT, listsTold)
     fireEvent.click(screen.getByRole('button', { name: 'Add test index over pw' }))
     expect(screen.getByText('Cluster index')).toBeInTheDocument()
+    expect(listsTold).toHaveBeenCalled()
+    window.removeEventListener(LIBRARIES_CHANGED_EVENT, listsTold)
     fireEvent.click(screen.getByRole('button', { name: 'Remote computer over ssh' }))
     expect(screen.getByRole('button', { name: 'Add test index over ssh' })).toBeInTheDocument()
     next()

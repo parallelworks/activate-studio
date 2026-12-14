@@ -241,16 +241,27 @@ describe('path jobs', () => {
     api.job
       .mockResolvedValueOnce({ state: 'running', phase: 'indexing', done: 500, total: 500, current: '' })
       .mockResolvedValueOnce({ state: 'done', phase: 'done', done: 500, total: 500, current: '', result: { skipped: [] }, ms: 1 })
-      .mockResolvedValueOnce({ state: 'done', phase: 'done', done: 3, total: 3, current: '', result: { skipped: [{ path: 'x', reason: 'not found' }] }, ms: 1 })
+      .mockResolvedValueOnce({ state: 'done', phase: 'done', done: 3, total: 3, current: '', result: { skipped: [{ path: 'x', reason: 'protected path' }] }, ms: 1 })
     const start = vi.fn(async () => ({ id: 7 }) as never)
     const paths = Array.from({ length: 503 }, (_, i) => `f${i}`)
     const r = await startPathJob('delete', paths, '', start)
     window.removeEventListener('ade-kb-changed', changed)
     expect(start).toHaveBeenCalledTimes(2)
     expect(r.done).toBe(502)
-    expect(r.failed).toEqual([{ name: 'x', error: 'not found' }])
+    expect(r.failed).toEqual([{ name: 'x', error: 'protected path' }])
     expect(changed.mock.calls.length).toBeGreaterThanOrEqual(2)
   }, 8000)
+
+  it('count a delete of what is gone already as done', async () => {
+    const answered = await startPathJob('delete', ['a.zip', 'b.zip'], '', vi.fn(async () => ({ deleted: ['a.zip'], skipped: [{ path: 'b.zip', reason: 'not found' }], indexMs: 0 }) as never))
+    expect(answered.failed).toEqual([])
+    expect(answered.done).toBe(2)
+    const folder = await startPathJob('delete', ['old'], '', vi.fn(async () => { throw Object.assign(new Error('not found'), { status: 404 }) }))
+    expect(folder.indexError).toBeUndefined()
+    expect(folder.done).toBe(1)
+    const moved = await startPathJob('move', ['a.md'], 'd', vi.fn(async () => ({ moved: [], skipped: [{ path: 'a.md', reason: 'not found' }], indexMs: 0 }) as never))
+    expect(moved.failed).toEqual([{ name: 'a.md', error: 'not found' }])
+  })
 
   it('take an answer of what was done (no job) as done, and never poll a job without an id', async () => {
     const start = vi.fn(async () => ({ moved: [{ from: 'a.md', to: 'd/a.md' }], skipped: [{ path: 'b.md', reason: 'already there' }], indexMs: 0 }) as never)

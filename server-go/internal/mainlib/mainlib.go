@@ -44,9 +44,11 @@ const AddsOnly = "On a Studio with sign-in, you can add files and folders to the
 // does not administer the Studio.
 const Settings = "On a Studio with sign-in, the deployment's libraries are indexed as its administrators set them. Set the depth of a library of your own instead."
 
-// Attach is the refusal of a chat attachment: attachments are kept in the
-// main library, where everyone who signs in could read them.
-const Attach = "On a Studio with sign-in, chat attachments would go into the main library, where everyone who signs in can read them. Put the file in My library and ask about it there."
+// Attach is the refusal of a chat attachment from a person with no My
+// library on a Studio with sign-in: theirs go there, as them, and the main
+// library, which everyone who signs in reads, takes only its
+// administrators'.
+const Attach = "Attachments go into your My library, which you have not added yet. To add it, open Library, click the arrow beside + Add, then Add a library."
 
 // Index is the refusal of a change to the main library's index (build,
 // rebuild, delete, cancel, its snapshots) by a signed-in person who does
@@ -101,6 +103,18 @@ func Admin(p Person) bool {
 		}
 	}
 	return false
+}
+
+// RunsAs is the platform user the deployment says this Studio runs as
+// (PW_USER, the person who launched the workflow), "" where it says none.
+func RunsAs() string { return strings.TrimSpace(Getenv("PW_USER")) }
+
+// Owner says whether p is the person this Studio runs as: their user name,
+// or their id less its "user:", is RunsAs, without case. An administrator
+// STUDIO_ADMINS names is not, nor is anyone where RunsAs is "".
+func Owner(p Person) bool {
+	me := RunsAs()
+	return me != "" && (strings.EqualFold(p.Username, me) || strings.EqualFold(strings.TrimPrefix(p.ID, "user:"), me))
 }
 
 // Administers says whether p may change what is the Studio's to set (its
@@ -310,6 +324,20 @@ var Record func(at time.Time, account, action, path, to string)
 func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
+	}
+	Touch()
+}
+
+// Touched, when set, is told that files in a library may have changed:
+// the pages that show them read them again at once (internal/live)
+// rather than at their next look. Each change Changed records tells it,
+// as does a write to a person's own library.
+var Touched func()
+
+// Touch tells Touched.
+func Touch() {
+	if Touched != nil {
+		Touched()
 	}
 }
 

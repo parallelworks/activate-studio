@@ -7,7 +7,7 @@ import https from 'node:https'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-export const haveOpenssl = spawnSync('openssl', ['version'], { stdio: 'ignore' }).status === 0
+export const haveOpenssl = spawnSync('openssl', ['version'], { stdio: 'ignore', timeout: 30_000 }).status === 0
 
 /** CA and server files in `dir`, the server's names given as `names`. */
 export function makeCerts(dir, names = ['localhost', 'studio-test.invalid']) {
@@ -23,7 +23,7 @@ export function makeCerts(dir, names = ['localhost', 'studio-test.invalid']) {
     'basicConstraints = CA:FALSE', 'extendedKeyUsage = serverAuth', '',
   ].join('\n'))
   const run = args => {
-    const r = spawnSync('openssl', args, { cwd: dir, encoding: 'utf8' })
+    const r = spawnSync('openssl', args, { cwd: dir, encoding: 'utf8', timeout: 30_000 })
     if (r.status !== 0) throw new Error(`openssl ${args[0]}: ${r.stderr}`)
   }
   run(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2',

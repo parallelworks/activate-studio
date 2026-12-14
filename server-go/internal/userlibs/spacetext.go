@@ -39,7 +39,7 @@ func (s spaceFiles) CreateText(r *http.Request, lib kb.Library, rel string, data
 	if rel == "" {
 		return apierr.New(400, "a file needs a name")
 	}
-	fs, _, _, d, err := s.target(r, lib)
+	fs, _, _, d, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func (s spaceFiles) SaveText(r *http.Request, lib kb.Library, rel string, data [
 	if rel == "" {
 		return apierr.New(400, "a file needs a name")
 	}
-	fs, _, owner, d, err := s.target(r, lib)
+	fs, _, owner, d, err := s.writing(r, lib)
 	if err != nil {
 		return err
 	}

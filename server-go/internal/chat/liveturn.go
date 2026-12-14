@@ -92,15 +92,15 @@ func (l *liveTurns) get(convID string) *liveTurn {
 	return l.turns[convID]
 }
 
-// answerOnPast writes the Studio assistant's reply in a conversation so
-// that it runs to its end when the page that asked for it goes: the
+// answerOnPast writes the Studio assistant's reply, or an outside
+// harness's (harnesschat.go), in a conversation so that it runs to its end when the page that asked for it goes: the
 // request writes the reply's events while it lasts, and what the reply
 // shows is kept for a page that opens the conversation meanwhile. A
 // reply outside a conversation has nowhere to be stored or followed, and
 // ends with its request.
-func (m *Module) answerOnPast(r *http.Request, res *sseWriter, body *streamBody, convID, model string) error {
+func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID string, answer func(r *http.Request) error) error {
 	if convID == "" {
-		return m.answer(r, res, *body, convID, model)
+		return answer(r)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), replyLimit)
 	t := m.live.begin(convID, userID(r), cancel)
@@ -113,7 +113,7 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, body *streamBody,
 		defer m.A.Stream()()
 		defer m.Conv.BeginAnswer(convID)()
 		defer m.notes.begin(convID)()
-		if err := m.answer(rr, res, *body, convID, model); err != nil {
+		if err := answer(rr); err != nil {
 			ref := shortID()
 			m.A.Log.Error("chat stream failed", "err", err.Error(), "errorId", ref)
 			res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", ref), "kind", "error"))
