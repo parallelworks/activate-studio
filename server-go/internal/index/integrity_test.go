@@ -294,8 +294,10 @@ func TestARenamedFolderKeepsItsIndexAndCache(t *testing.T) {
 	if !strings.Contains(log, "gamma was beta; moving its index and cache") {
 		t.Fatalf("not taken for a move: %v\n%s", got, log)
 	}
-	if !slices.Contains(got, "gamma") || !slices.Contains(got, "gamma/inner") {
-		t.Fatalf("indexed %v", got)
+	// Only the moved folder's own database is rebuilt, since it stores the
+	// folder's name; gamma/inner's is carried as it was (MoveLib.Do).
+	if !slices.Equal(got, []string{"gamma"}) {
+		t.Fatalf("indexed %v, want only gamma", got)
 	}
 	if exists(filepath.Join(f.ix.P.GufiIndex, "beta")) || exists(filepath.Join(f.ix.P.ExtractCache, "beta")) {
 		t.Fatal("the old path's index or cache is left")
