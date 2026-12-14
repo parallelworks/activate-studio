@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -407,5 +408,109 @@ func TestLibraryShellStartsInItsFolder(t *testing.T) {
 	}
 	if l := list(open(true)); strings.Contains(l, `"notes"`) || strings.Contains(l, `"proj"`) || !strings.Contains(l, `"runs"`) {
 		t.Fatalf("sign-in on lists %s", l)
+	}
+}
+
+// TestWorkspaceStartsBeforeItsShell checks that a shell on the viewer's own
+// workspace first asks for the workspace to start, with the viewer's key,
+// and says so in the pane, and only then runs pw ssh: pw ssh connects only
+// to a running workspace, and an idle one is scaled down.
+func TestWorkspaceStartsBeforeItsShell(t *testing.T) {
+	spawn := func(k string) string {
+		if k == "STUDIO_REMOTE_SPAWN" {
+			return "/bin/echo"
+		}
+		return os.Getenv(k)
+	}
+	var woke []string
+	s := &Routes{
+		a:    &app.App{Log: slog.Default()},
+		pool: remote.New(remote.Options{Getenv: spawn, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }}),
+		viewer: func(*http.Request) (*platform.Viewer, error) {
+			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+		},
+		key:        func(*platform.Viewer) (string, error) { return "own-key", nil },
+		sameOrigin: func(*http.Request) bool { return true },
+		wake: func(_ context.Context, key string) error {
+			woke = append(woke, key)
+			return nil
+		},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?kind=pw&site=workspace", "", srv.URL)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	var out bytes.Buffer
+	for {
+		var b []byte
+		if err := websocket.Message.Receive(ws, &b); err != nil {
+			t.Fatalf("read: %v (output so far %q)", err, out.String())
+		}
+		if len(b) == 0 {
+			continue
+		}
+		if b[0] == frameOutput {
+			out.Write(b[1:])
+		}
+		if b[0] == frameExit {
+			break
+		}
+	}
+	// The note comes first; then the spawn stand-in's echo of the site,
+	// which runs only once the start has returned.
+	got := out.String()
+	if !strings.HasPrefix(got, "Starting your workspace") || !strings.HasSuffix(strings.TrimRight(got, "\r\n"), "\nworkspace") {
+		t.Fatalf("pane output: %q", got)
+	}
+	if len(woke) != 1 || woke[0] != "own-key" {
+		t.Fatalf("workspace starts: %q, want one with the viewer's own key", woke)
+	}
+}
+
+// TestWorkspaceStartsAheadOnlyWhereItIsPlus checks that the page's
+// start-ahead asks for a start only where people sign in (there + is the
+// viewer's workspace), at most once every few minutes, and never without
+// the viewer's own key.
+func TestWorkspaceStartsAheadOnlyWhereItIsPlus(t *testing.T) {
+	var asked []string
+	routes := func(signIn bool, key string) *Routes {
+		return &Routes{
+			a: &app.App{Log: slog.Default()},
+			viewer: func(*http.Request) (*platform.Viewer, error) {
+				if signIn {
+					return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+				}
+				return &platform.Viewer{}, nil
+			},
+			key:        func(*platform.Viewer) (string, error) { return key, nil },
+			sameOrigin: func(*http.Request) bool { return true },
+			startAhead: func(k string) { asked = append(asked, k) },
+		}
+	}
+	post := func(s *Routes) {
+		if _, err := s.startWorkspace(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/terminal/workspace/start", nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(routes(false, "cli-key"))
+	if len(asked) != 0 {
+		t.Fatalf("with sign-in off + is this computer, so nothing starts ahead: %q", asked)
+	}
+	post(routes(true, ""))
+	if len(asked) != 0 {
+		t.Fatalf("without the viewer's own key nothing starts: %q", asked)
+	}
+	on := routes(true, "own-key")
+	post(on)
+	post(on)
+	if len(asked) != 1 || asked[0] != "own-key" {
+		t.Fatalf("signed in, one start ahead with the viewer's key: %q", asked)
 	}
 }

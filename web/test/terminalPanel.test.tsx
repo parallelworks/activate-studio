@@ -105,6 +105,33 @@ describe('TerminalPanel', () => {
     expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'pw', site: 'workspace' })
   })
 
+  // Signed out, + stays this computer and the workspace is a menu pick;
+  // nothing asks for it to start until it is picked.
+  it('offers the workspace in the menu when + is this computer', async () => {
+    share({ authEnabled: false })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'local' }))
+    await act(async () => { mocks.answer(null) })
+    expect(screen.getByLabelText('New shell on this computer')).toBeTruthy()
+    fireEvent.click(await screen.findByLabelText('Start SSH session'))
+    fireEvent.click(await screen.findByText('Your workspace'))
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'pw', site: 'workspace' }))
+    const posted = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.some(([u]) => String(u).includes('/api/terminal/workspace/start'))
+    expect(posted).toBe(false)
+  })
+
+  it('asks for the workspace to start as the page loads when signed in', async () => {
+    share({ authEnabled: true })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    await waitFor(() => {
+      const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      expect(calls.some(([u, init]) => String(u).includes('/api/terminal/workspace/start') && (init as RequestInit | undefined)?.method === 'POST')).toBe(true)
+    })
+  })
+
   it('keeps + off when signed in without pw access', async () => {
     share({ authEnabled: true })
     stubTargets(false)

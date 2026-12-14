@@ -94,6 +94,17 @@ type Routes struct {
 	// roots is each library the viewer sees with its folder and the system
 	// it is on (kb.LibraryRoots), for a shell opened in a library.
 	roots func(*http.Request) ([]kb.LibraryRoot, error)
+	// wake starts the viewer's user workspace and returns once it runs:
+	// pw ssh connects only to a running one, and an idle workspace is
+	// scaled down, so it is usually off when a shell is asked for.
+	wake func(ctx context.Context, key string) error
+	// started is when a person's workspace was last asked to start ahead
+	// of time (startWorkspace), by key, so a page reloaded in a loop asks
+	// once every few minutes.
+	mu      sync.Mutex
+	started map[string]time.Time
+	// startAhead requests a start without waiting; nil is the pw CLI's.
+	startAhead func(key string)
 }
 
 // Register registers the terminal's WebSocket route.
@@ -108,9 +119,20 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 			return kb.Default.LibraryRoots(r)
 		}}
 	r.key = r.terminalKey
+	r.startAhead = func(key string) {
+		go func() {
+			_, _ = p.Exec(context.Background(), []string{"workspace", "start"}, platform.ExecOptions{Timeout: 2 * time.Minute, Env: map[string]string{"PW_API_KEY": key}})
+		}()
+	}
+	r.wake = func(ctx context.Context, key string) error {
+		// Left as it is when already running; --wait returns once it is up.
+		_, err := p.Exec(ctx, []string{"workspace", "start", "--wait"}, platform.ExecOptions{Timeout: 5 * time.Minute, Env: map[string]string{"PW_API_KEY": key}})
+		return err
+	}
 	mux.HandleFunc("GET /api/terminal/ready", platform.Handler(a.Log, r.ready))
 	mux.HandleFunc("GET /api/terminal/socket", r.socket)
 	mux.HandleFunc("GET /api/terminal/libraries", platform.Handler(a.Log, r.libraries))
+	mux.HandleFunc("POST /api/terminal/workspace/start", platform.Handler(a.Log, r.startWorkspace))
 }
 
 // prepare runs the checks a terminal and a readiness look share: who asks,
@@ -153,7 +175,11 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 		return target{}, "", platform.KbError(409, "A shell on an ssh host logs in with the ssh keys of the account the Studio runs as, so with sign-in on it is not offered. Open your workspace or a cluster instead, where your own ACTIVATE sign-in logs you in as yourself.")
 	}
 	if !t.local && !remote.IsSSH(t.site) && key == "" {
-		return target{}, "", platform.KbError(409, "A terminal on a cluster opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
+		where := "a cluster"
+		if t.workspace {
+			where = "your workspace"
+		}
+		return target{}, "", platform.KbError(409, "A terminal on "+where+" opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
 	return t, key, nil
 }
@@ -185,6 +211,46 @@ func (s *Routes) libraryTarget(r *http.Request, id string) (target, error) {
 		return t, nil
 	}
 	return target{}, platform.KbError(404, "That library has no folder a terminal can open: a bucket, an index connected on its own, or one read through another host.")
+}
+
+// startAheadEvery is how often a person's workspace is asked to start
+// ahead of time at most.
+const startAheadEvery = 3 * time.Minute
+
+// startWorkspace is POST /api/terminal/workspace/start, sent when the
+// Studio's page loads. Where people sign in, + opens the viewer's own
+// workspace, which the platform scales down when idle; asking for it to
+// start as the page loads, as ACTIVATE does at sign-in, has it up by the
+// time a shell is opened. Elsewhere + is this computer and the workspace
+// starts only when its shell is picked, so nothing is asked.
+func (s *Routes) startWorkspace(w http.ResponseWriter, r *http.Request) (any, error) {
+	if s.sameOrigin != nil && !s.sameOrigin(r) {
+		return nil, platform.KbError(403, "Only the Studio's own pages start a workspace.")
+	}
+	v, err := s.viewer(r)
+	if err != nil {
+		return nil, err
+	}
+	if !v.AuthEnabled {
+		return jsonv.NewObject("started", false), nil
+	}
+	key, err := s.key(v)
+	if err != nil || key == "" {
+		return jsonv.NewObject("started", false), nil
+	}
+	s.mu.Lock()
+	if s.started == nil {
+		s.started = map[string]time.Time{}
+	}
+	due := time.Since(s.started[key]) > startAheadEvery
+	if due {
+		s.started[key] = time.Now()
+	}
+	s.mu.Unlock()
+	if due && s.startAhead != nil {
+		s.startAhead(key)
+	}
+	return jsonv.NewObject("started", due), nil
 }
 
 // libraries is GET /api/terminal/libraries: the libraries a shell can open
@@ -259,6 +325,9 @@ type target struct {
 	// library is the library asked for, before it is resolved to the
 	// system and folder it is on.
 	library string
+	// workspace is the viewer's own user workspace (pw ssh workspace),
+	// which is started before its shell opens.
+	workspace bool
 }
 
 // parseTarget reads the request's connection: kind=local (the default),
@@ -292,7 +361,8 @@ func parseTarget(q url.Values) (target, error) {
 		if !pwSiteRe.MatchString(site) {
 			return target{}, platform.KbError(400, "site: a cluster's name, or pw://owner/name.")
 		}
-		return target{site: site, label: remote.ShortName(site)}, nil
+		// pw ssh reads "workspace" as the viewer's user workspace.
+		return target{site: site, label: remote.ShortName(site), workspace: site == "workspace"}, nil
 	default:
 		return target{}, platform.KbError(400, "kind: local, ssh, pw or library.")
 	}
@@ -395,27 +465,55 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
-	ptmx, err := startPTY(cmd, size)
-	if err != nil {
-		apierr.Write(w, s.a.Log, platform.KbError(502, "The terminal could not start: "+err.Error()))
-		return
-	}
-	// A cluster's shell starts in its home (pw ssh gives a command no
-	// tty), so the cd is typed for it; the login reads it once it is up.
-	if t.dir != "" && !t.local && !remote.IsSSH(t.site) {
-		_, _ = ptmx.Write(remote.TypeCd(t.dir))
-	}
-	// The PTY outlives this handler only while the socket does; a page that
-	// goes away takes the shell with it.
-	context.AfterFunc(r.Context(), func() {
-		_ = ptmx.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+	// open starts the shell, tied to the request: a page that goes away
+	// takes the shell with it.
+	open := func() (*os.File, error) {
+		ptmx, err := startPTY(cmd, size)
+		if err != nil {
+			return nil, err
 		}
-	})
+		// A cluster's shell starts in its home (pw ssh gives a command no
+		// tty), so the cd is typed for it; the login reads it once it is up.
+		if t.dir != "" && !t.local && !remote.IsSSH(t.site) {
+			_, _ = ptmx.Write(remote.TypeCd(t.dir))
+		}
+		context.AfterFunc(r.Context(), func() {
+			_ = ptmx.Close()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		})
+		return ptmx, nil
+	}
+	var handler func(ws *websocket.Conn)
+	if t.workspace && s.wake != nil {
+		// The start can take minutes, so the socket opens first and the
+		// pane says what it waits for, instead of hanging on "connecting".
+		handler = func(ws *websocket.Conn) {
+			ws.PayloadType = websocket.BinaryFrame
+			_, _ = ws.Write(append([]byte{frameOutput}, "Starting your workspace if it is off…\r\n"...))
+			if err := s.wake(r.Context(), key); err != nil {
+				s.a.Log.Warn("terminal: workspace start", "err", err)
+				_, _ = ws.Write(append([]byte{frameOutput}, "The workspace did not report running; trying anyway.\r\n"...))
+			}
+			ptmx, err := open()
+			if err != nil {
+				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
+				return
+			}
+			s.serve(ws, ptmx, cmd)
+		}
+	} else {
+		ptmx, err := open()
+		if err != nil {
+			apierr.Write(w, s.a.Log, platform.KbError(502, "The terminal could not start: "+err.Error()))
+			return
+		}
+		handler = func(ws *websocket.Conn) { s.serve(ws, ptmx, cmd) }
+	}
 	srv := websocket.Server{
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
-		Handler:   func(ws *websocket.Conn) { s.serve(ws, ptmx, cmd) },
+		Handler:   handler,
 	}
 	srv.ServeHTTP(hijacker{w}, r)
 }

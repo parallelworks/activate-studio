@@ -106,7 +106,8 @@ export function TerminalPanel() {
   const pwUsable = pw?.usable === true
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn, pwUsable), [libraries, systems, signedIn, pwUsable])
   // What `+` opens: this computer, or signed in, the viewer's workspace.
-  const isHome = (p: TerminalPick) => p.target.kind === 'local' || p.key === WORKSPACE_PICK.key
+  // Signed out, the workspace is one of the menu's picks.
+  const isHome = (p: TerminalPick) => p.target.kind === 'local' || (signedIn && p.key === WORKSPACE_PICK.key)
   const localPick = targets.find(isHome) ?? null
   const remotePicks = targets.filter(p => !isHome(p))
   const libPicks = useMemo(() => libraryPicks(termLibs), [termLibs])
@@ -307,6 +308,16 @@ export function TerminalPanel() {
     return () => document.removeEventListener('mousedown', onDown, true)
   }, [settingsOpen])
 
+  // Signed in, + is the viewer's workspace, which the platform scales down
+  // when idle: ask for it to start as the page loads, as ACTIVATE does at
+  // sign-in, so a shell opens without the wait. The server asks at most
+  // every few minutes and only for a viewer with their own key. Signed out,
+  // the workspace starts only when its shell is picked.
+  useEffect(() => {
+    if (!signedIn) return
+    void fetch('/api/terminal/workspace/start', { method: 'POST' }).catch(() => {})
+  }, [signedIn])
+
   // The sidebar lights its terminal icon from this.
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open } }))
@@ -501,7 +512,7 @@ export function TerminalPanel() {
               <button
                 type="button"
                 className="terminal-head-btn terminal-new"
-                aria-label={localPick?.target.kind === 'pw' ? 'New shell on your workspace' : 'New shell on this computer'}
+                aria-label={signedIn ? 'New shell on your workspace' : 'New shell on this computer'}
                 data-testid="add-terminal"
                 disabled={!localPick}
                 onClick={newLocal}

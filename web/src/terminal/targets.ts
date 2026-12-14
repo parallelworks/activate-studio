@@ -34,7 +34,7 @@ export interface TerminalPick {
 
 /**
  * The shells the panel offers: this computer when the Studio does not sign
- * people in, or the viewer's own workspace when it does, the libraries it already reaches over ssh or pw ssh, and the
+ * people in, the viewer's own workspace when pw can reach it, the libraries it already reaches over ssh or pw ssh, and the
  * clusters its pw CLI says are up.
  *
  * A cluster is offered only while it answers, the rule ACTIVATE's SSH menu
@@ -56,16 +56,18 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
 
   if (!signedIn) {
     add({ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } })
-  } else if (pwUsable) {
-    // Signed in, a person's own shell is their ACTIVATE workspace, opened
-    // with their own key, never one on this computer as the Studio's user.
-    add(WORKSPACE_PICK)
   }
+  // The viewer's ACTIVATE workspace, with their own key. Signed in it is
+  // what + opens, never a shell on this computer as the Studio's user;
+  // otherwise it is offered beside the clusters.
+  if (pwUsable) add(WORKSPACE_PICK)
   // A host or cluster by its own name: the libraries on it are offered on
   // their own, each opening in its folder.
   for (const l of libraries ?? []) {
     const target = targetOf(l)
-    if (!target) continue
+    // An ssh login is the Studio's own account, which the server refuses
+    // where people sign in.
+    if (!target || (signedIn && target.kind === 'ssh')) continue
     add({
       key: targetKey(target),
       label: target.kind === 'pw' ? target.site : target.destination,
@@ -80,8 +82,8 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
   return out
 }
 
-/** The viewer's ACTIVATE workspace, which `pw ssh workspace` starts if it
- *  is idle. */
+/** The viewer's ACTIVATE workspace. The server starts it before the shell
+ *  opens, since `pw ssh workspace` connects only to a running one. */
 export const WORKSPACE_PICK: TerminalPick = { key: 'workspace', label: 'Your workspace', detail: 'Your ACTIVATE workspace, over pw ssh', target: { kind: 'pw', site: 'workspace' } }
 
 /** Whether a cluster the pw CLI lists answers now. ACTIVATE counts a live

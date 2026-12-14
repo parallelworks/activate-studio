@@ -62,8 +62,16 @@ describe('the shells the terminal offers', () => {
     const picks = terminalTargets([], [cluster], true, true)
     expect(picks.map(p => p.label)).toEqual(['Your workspace', 'cluster-a'])
     expect(picks[0].target).toEqual({ kind: 'pw', site: 'workspace' })
-    // Without sign-in, this computer stays the first shell.
-    expect(terminalTargets([], [cluster], false, true).map(p => p.label)).toEqual(['This computer', 'cluster-a'])
+    // Without sign-in, this computer stays the first shell and the
+    // workspace is offered after it.
+    expect(terminalTargets([], [cluster], false, true).map(p => p.label)).toEqual(['This computer', 'Your workspace', 'cluster-a'])
+    // Without pw, there is no workspace to offer.
+    expect(terminalTargets([], [], false, false).map(p => p.label)).toEqual(['This computer'])
+  })
+
+  it('offers no ssh host where people sign in: that login is the Studio\'s own account', () => {
+    const libraries = [library({ id: 'remote', transport: 'ssh', destination: 'ada@host' })]
+    expect(terminalTargets(libraries, [], true, true).map(p => p.label)).toEqual(['Your workspace'])
   })
 
   it('keeps one pick per site when two libraries share it', () => {
@@ -71,8 +79,8 @@ describe('the shells the terminal offers', () => {
       library({ id: 'a', label: 'One', transport: 'ssh', destination: 'ada@host' }),
       library({ id: 'b', label: 'Two', transport: 'ssh', destination: 'ada@host' }),
     ]
-    const picks = terminalTargets(libraries, [], true)
-    expect(picks.map(p => p.label)).toEqual(['ada@host'])
+    const picks = terminalTargets(libraries, [], false)
+    expect(picks.map(p => p.label)).toEqual(['This computer', 'ada@host'])
   })
 
   it('skips a library that is not on a site a shell can open', () => {
