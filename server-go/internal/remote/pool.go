@@ -435,6 +435,72 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 	return append(args, site), env, nil
 }
 
+// InteractiveCommand is a login shell on a site as one ssh (or pw ssh)
+// call, not started, for the Studio's terminal. Unlike Command it asks for
+// a tty and never runs in batch mode, so the remote shell reads keys as a
+// person types them. A site reached over pw ssh runs with the viewer's own
+// platform key in PW_API_KEY; a plain ssh site runs as the Studio's own
+// user, with the keys and ~/.ssh/config that user has.
+//
+// dir, when set, is the folder the shell starts in on an ssh site: the
+// login runs a cd there, then the person's own login shell. pw ssh gives a
+// command no tty, so a cluster's shell is moved there by TypeCd once it is
+// up.
+func (p *Pool) InteractiveCommand(site, key, dir string) (*exec.Cmd, error) {
+	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
+		args := []string{site}
+		if dir != "" {
+			args = append(args, dir)
+		}
+		cmd := exec.Command(prog, args...)
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+		return cmd, nil
+	}
+	if IsSSH(site) {
+		h, err := ParseSSHSite(site)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			return nil, apierr.New(400, "%s is not an ssh site", site)
+		}
+		argv := append([]string{"-tt"}, h.Options...)
+		argv = append(argv, "-o", "ServerAliveInterval=30")
+		argv = append(argv, p.ControlArgs(*h)...)
+		if h.Port != 0 {
+			argv = append(argv, "-p", strconv.Itoa(h.Port))
+		}
+		argv = append(argv, h.Destination)
+		if dir != "" {
+			// A cd that fails says why, and the shell starts anyway.
+			argv = append(argv, "cd -- "+ShQuote(dir)+`; exec "${SHELL:-/bin/sh}" -l`)
+		}
+		return exec.Command("ssh", argv...), nil
+	}
+	args := []string{"ssh"}
+	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
+		args = append(args, "--platform-host", u.Hostname())
+	}
+	cmd := exec.Command(p.o.PwCLI(), append(args, site)...)
+	// Without a key of its own the CLI uses its own sign-in.
+	if key != "" {
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+	}
+	return cmd, nil
+}
+
+// TypeCd is what a terminal types into a cluster's shell to move it to
+// dir: a leading space keeps it out of a shell's history where HISTCONTROL
+// asks for that.
+func TypeCd(dir string) []byte {
+	return []byte(" cd -- " + ShQuote(dir) + "\r")
+}
+
+// ShQuote is s as one word of a POSIX shell.
+func ShQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // ---- hosts that run only gufi_query ----
 
 // SetDirect marks or clears a site whose login, for the key's account,

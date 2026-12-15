@@ -448,6 +448,16 @@ How the tools are added depends on the machine:
 - The tools that only read run without asking on that machine in turns you type; a turn sent from a chat or PW Code on the web asks, and in read-only or plan mode does not run them. **Remove** takes out the entry and these rules and leaves the rest. A project with its own `.mcp.json` needs the Studio added there too.
 - **An account several people share:** where several people log in to a machine as the same Linux account, they share that account's pw code, its entry and the Studio's connection to it, so a session of anyone's there can use the tools of whoever set them up last. Set them up only on an account that is yours.
 
+## Terminal
+
+The terminal is a panel pulled up from the bottom of whatever page you are on, not a page of its own. Open it with the terminal icon at the top of the navigation, beside the Studio's mark, or press Ctrl and the backquote key from anywhere, and it stays open as you move between pages. Drag its top edge to make it taller or shorter.
+
+The toolbar works as ACTIVATE's does: **+** opens a shell, the chevron beside it picks where one runs, **split** puts a second shell beside the first, **…** holds the terminal actions (split, unsplit, clear, close), **maximize** fills the window with the terminal, and **close** ends its shells after asking if one is still running. A double-click on the toolbar also maximizes it. Each tab holds its shells and a tab's **×** ends them.
+
+Pick a target: **This computer**, **Your workspace** (your ACTIVATE workspace, reached with your ACTIVATE sign-in), a library, a host the Studio already reaches over ssh, or a cluster over `pw ssh`. A workspace that is off is started first, and the shell says so while it waits. A library opens a shell in its folder, on the machine that holds it; a library on this computer is offered only where **This computer** is. Only clusters that are up are offered; one that is stopped or still being made waits until it answers. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so it is offered only with sign-in off. Only sites the Studio already has are offered; if a connection still fails, the shell shows ssh's own message.
+
+With sign-in on, **+** opens a shell on your own ACTIVATE workspace, with your own credential; it needs your ACTIVATE sign-in under **Settings**, **Accounts**. The Studio asks for your workspace to start as its page loads, as ACTIVATE does when you sign in, so it is usually up by the time you open a shell. **This computer**, ssh hosts and libraries on either are not offered then: those shells would run as the Studio's own account, which no person may borrow. Clusters and libraries on them are. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
+
 # More
 
 ## Getting around

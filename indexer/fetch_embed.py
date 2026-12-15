@@ -27,7 +27,9 @@ pinned in embed_deps.json.
                 archives on GitHub carried the same library until the
                 repository was taken down in November 2026; the wheel's
                 gives the same vectors. --ort-version, when given, must be
-                the pinned onnxruntime version.
+                the onnxruntime version pinned for --platform: a wheel's
+                own "version" (Intel Macs, whose last onnxruntime is
+                1.23.2), else the one under "packages".
 
 Every download is checked against its SHA-256, and kept in --cache so a
 second run needs no network. --platform names the wheels to take (for
@@ -120,7 +122,7 @@ def install_deps(target: Path, plat: str, cache: Path) -> None:
                 mode = (info.external_attr >> 16) & 0o777
                 if mode:
                     (target / info.filename).chmod(mode)
-        print(f'{pkg} {PINS["packages"][pkg]} into {target}')
+        print(f'{pkg} {w.get("version", PINS["packages"][pkg])} into {target}')
     for pattern in TRIM:
         for p in target.glob(pattern):
             shutil.rmtree(p, ignore_errors=True)
@@ -167,13 +169,13 @@ ORT_LICENSES = (('onnxruntime/LICENSE', 'onnxruntime-LICENSE.txt'),
 
 def install_ort_library(dest: Path, licenses, plat: str, cache: Path, version: str) -> None:
     """The ONNX Runtime library out of the pinned onnxruntime wheel."""
-    pinned = PINS['packages']['onnxruntime']
-    if version and version != pinned:
-        raise SystemExit(f'the build wants ONNX Runtime {version}, but embed_deps.json pins onnxruntime {pinned}')
     w = PINS['wheels'].get(plat, {}).get('onnxruntime')
     if not w:
         known = ', '.join(sorted(PINS['wheels']))
         raise SystemExit(f'no pinned onnxruntime wheel for {plat} (there are: {known})')
+    pinned = w.get('version', PINS['packages']['onnxruntime'])
+    if version and version != pinned:
+        raise SystemExit(f'the build wants ONNX Runtime {version}, but embed_deps.json pins onnxruntime {pinned} for {plat}')
     whl = fetch(w['url'], w['sha256'], cache)
     with zipfile.ZipFile(whl) as z:
         libs = [n for n in z.namelist() if ORT_MEMBER.fullmatch(n)]
