@@ -7,6 +7,8 @@ import { api, type ShareNames } from '../api'
  *  briefly too. */
 const known = new Map<string, Promise<ShareNames>>()
 
+const people = (n: number) => n > 0 ? `${n} ${n === 1 ? 'member' : 'members'}` : ''
+
 /** Forgets the names the page has, for a test. */
 export function forgetShareNames(): void { known.clear() }
 
@@ -24,8 +26,10 @@ function namesFor(by: { library: string } | { cluster: string }): Promise<ShareN
 /**
  * The account or group a share names: a field that suggests the people and
  * groups of the cluster the share is on, listed there as the viewer (the
- * viewer's own groups only, the groups a folder can be shared with), and that takes any typed name too. Where the
- * cluster does not list its directory, or could not be asked, the field is
+ * viewer's own groups only, the groups a folder can be shared with), and that
+ * takes any typed name too. Groups that are the viewer's ACTIVATE groups say
+ * so; their ACTIVATE groups the cluster does not have are listed after them,
+ * not to be chosen, each with why. Where the cluster does not list its directory, or could not be asked, the field is
  * for typing, and says so.
  */
 export function ShareNameField({ by, kind, value, onChange, label, size, description, bare }: {
@@ -57,7 +61,16 @@ export function ShareNameField({ by, kind, value, onChange, label, size, descrip
     if (!names) return []
     if (kind === 'user') return names.users.map(u => ({ value: u.name, label: u.name, ...(u.full && u.full !== u.name ? { description: u.full } : {}) }))
     // A folder is shared only with a group its owner is in.
-    return names.groups.filter(g => g.mine).map(g => ({ value: g.name, label: g.name }))
+    const mine = names.groups.filter(g => g.mine).map(g => {
+      const a = g.activate
+      if (!a) return { value: g.name, label: g.name }
+      const of = [a.description, people(a.members)].filter(Boolean).join(' · ')
+      return { value: g.name, label: g.name, badge: 'ACTIVATE', description: of, accessibleDescription: `ACTIVATE group. ${of}` }
+    })
+    if (!names.absent?.length) return mine
+    // A value no group can have, so a typed name never picks one of these.
+    const absent = names.absent.map(g => ({ value: ` ${g.name}`, label: g.name, description: g.why, accessibleDescription: g.why, disabled: true }))
+    return [{ label: `On ${names.cluster}`, items: mine }, { label: 'Your ACTIVATE groups not available here', items: absent }]
   }, [names, kind])
 
   const listed = kind === 'user' ? names?.users.length ?? 0 : names?.groups.filter(g => g.mine).length ?? 0

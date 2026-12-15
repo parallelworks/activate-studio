@@ -180,8 +180,9 @@ fi
 [ "$(stat -c %u -- "$F")" = "$uid" ] || fail 7 "$F belongs to another account, so it cannot be shared from here."
 case "$kind" in
 user) id -u -- "$name" >/dev/null 2>&1 || fail 8 "There is no account $name there."; who=u:$name; long=user:$name ;;
-group) getent group -- "$name" >/dev/null 2>&1 || fail 8 "There is no group $name there."
-  id -Gn | tr ' ' '\n' | grep -qxF -- "$name" || fail 9 "You are not in the group $name, so you cannot share with it."
+group) gid=$(getent group -- "$name" 2>/dev/null | cut -d: -f3); [ -n "$gid" ] || fail 8 "There is no group $name there."
+  # By number: the name of a group of theirs may be another group's too.
+  [ "$op" = revoke ] || id -G | tr ' ' '\n' | grep -qxF -- "$gid" || fail 9 "You are not in the group $name, so you cannot share with it."
   who=g:$name; long=group:$name ;;
 everyone) who=o ;;
 *) fail 2 "unknown kind" ;;
@@ -419,7 +420,7 @@ id=; groups=
 case "$kind" in
 user) id=$(id -u -- "$name" 2>/dev/null) || fail 8 "There is no account $name there."; groups=$(id -G -- "$name" 2>/dev/null) ;;
 group) id=$(getent group -- "$name" 2>/dev/null | cut -d: -f3); [ -n "$id" ] || fail 8 "There is no group $name there."
-  id -Gn | tr ' ' '\n' | grep -qxF -- "$name" || fail 9 "You are not in the group $name, so you cannot share with it." ;;
+  [ "$op" = unshare ] || id -G | tr ' ' '\n' | grep -qxF -- "$id" || fail 9 "You are not in the group $name, so you cannot share with it." ;;
 esac
 IFS='
 '
@@ -538,6 +539,9 @@ func shareRequest(b *jsonv.Object, info libraries.SpaceInfo) (*shareAsk, error) 
 		return nil, apierr.New(400, "Every account can be given read only. Share with a person or a group to let them write.")
 	case kind != "everyone" && !accountRe.MatchString(name):
 		return nil, apierr.New(400, "name: an account or group on the cluster")
+	case kind != "everyone" && allDigits(name):
+		// setfacl and getent read it as a number, whoever has that number.
+		return nil, apierr.New(400, "name: an account or group by its name, which cannot be a number")
 	case kind == "user" && name == info.Account:
 		return nil, apierr.New(400, "That is your own account.")
 	case kind != "everyone" && !info.ACL:

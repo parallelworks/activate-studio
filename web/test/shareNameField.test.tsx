@@ -73,6 +73,26 @@ describe('the name a share is for', () => {
     expect(options.map(o => o.textContent)).toEqual(['team'])
   })
 
+  it('says which are ACTIVATE groups, and why the others of theirs cannot be chosen', async () => {
+    answers['cluster=cluster-a'] = json({
+      ...A, groups: [{ name: 'research', mine: true, activate: { description: 'Shared research', members: 4 } }, { name: 'team', mine: true }],
+      absent: [{ name: 'away', description: 'Elsewhere', members: 2, why: 'away is not a group on cluster-a.' }],
+    })
+    const set = vi.fn()
+    render(<ShareNameField by={{ cluster: 'cluster-a' }} kind="group" value="" onChange={set} label="Group" />)
+    await settle()
+    await open('Group')
+    const research = await screen.findByRole('option', { name: /^research/ })
+    expect(research).toHaveTextContent('ACTIVATE')
+    expect(research).toHaveTextContent('Shared research · 4 members')
+    expect(screen.getByRole('option', { name: /^team/ })).not.toHaveTextContent('ACTIVATE')
+    const away = screen.getByRole('option', { name: /^away/ })
+    expect(away).toHaveAttribute('aria-disabled', 'true')
+    expect(away).toHaveTextContent('away is not a group on cluster-a.')
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(away)
+    expect(set).not.toHaveBeenCalled()
+  })
+
   it('offers only the names of the cluster the share is on', async () => {
     answers['cluster=cluster-a'] = json(A)
     answers['cluster=cluster-b'] = json(B)
