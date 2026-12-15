@@ -20,7 +20,9 @@ func TestScansReadTheSkipFile(t *testing.T) {
 	}
 	ix := &Indexer{P: Paths{KBRoot: kb, IndexBase: base, SkipFile: filepath.Join(base, "skip-dirs.txt")}}
 
-	if got := ix.scanKbDirs().Order; !slices.Equal(got, []string{"", "data", "notes"}) {
+	// The scan takes dot names it is not told to skip, so it sees a change
+	// in .hidden/ as the build does.
+	if got := ix.scanKbDirs().Order; !slices.Equal(got, []string{"", ".hidden", "data", "notes"}) {
 		t.Errorf("scan with the defaults: %v", got)
 	}
 	if b, _ := os.ReadFile(ix.P.SkipFile); !strings.HasPrefix(string(b), ".git\nnode_modules\n") || !strings.Contains(string(b), "\nbuild\n") {
@@ -29,7 +31,7 @@ func TestScansReadTheSkipFile(t *testing.T) {
 
 	// Edited: build/ and node_modules/ are indexed, data/ is not.
 	write(t, ix.P.SkipFile, "data\n")
-	if got := ix.scanKbDirs().Order; !slices.Equal(got, []string{"", "build", "build/out", "node_modules", "node_modules/pkg", "notes"}) {
+	if got := ix.scanKbDirs().Order; !slices.Equal(got, []string{"", ".hidden", "build", "build/out", "node_modules", "node_modules/pkg", "notes"}) {
 		t.Errorf("scan with data listed: %v", got)
 	}
 	// gufi_dir2index enters a folder starting with a dot that is not

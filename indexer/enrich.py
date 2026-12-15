@@ -827,6 +827,7 @@ def main() -> int:
     ap.add_argument('--soffice', default='', help='LibreOffice soffice, for .ppt, .xls, .doc and OpenDocument files')
     ap.add_argument('--no-documents', action='store_true', help='index PDFs and Office documents by name only')
     ap.add_argument('--report', default='', help='write what was read to this JSON file: per document type, the files and those with no text')
+    ap.add_argument('--skip-file', default='', help='folders left out of the index, one name a line (the indexer reads it too)')
     args = ap.parse_args()
 
     jobs = args.jobs if args.jobs > 0 else default_jobs()
@@ -843,6 +844,15 @@ def main() -> int:
     native = set() if args.no_documents else {s for s in NATIVE_SUFFIXES if native_reader_available(s)}
     documents = set() if args.no_documents else EXTRACT_SUFFIXES
 
+    # The folders left out: the person's list where the server passes it,
+    # as gufi_dir2index reads it; the old browse list for callers that do not.
+    skip = EXCLUDE_DIRS
+    if args.skip_file:
+        try:
+            with open(args.skip_file, encoding='utf-8') as f:
+                skip = {line.strip() for line in f if line.strip()}
+        except OSError as exc:
+            print(f'  cannot read {args.skip_file}: {exc}', file=sys.stderr)
     kb_root = Path(args.kb_root)
     index_root = Path(args.index)
     cache_root = Path(args.extract_cache)
@@ -870,7 +880,7 @@ def main() -> int:
         rel_dir = Path(dirpath).relative_to(index_root)
         src_dir = kb_root / rel_dir
         files = []
-        if src_dir.is_dir() and not any(part in EXCLUDE_DIRS for part in rel_dir.parts):
+        if src_dir.is_dir() and not any(part in skip for part in rel_dir.parts):
             try:
                 entries = sorted(os.scandir(src_dir), key=lambda e: e.name)
             except PermissionError as exc:

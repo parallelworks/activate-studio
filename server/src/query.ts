@@ -12,6 +12,7 @@ import { scopeLibraries, scopeWithOmitted } from './libraryScope.js'
 import { addOmission, failureReason, libraryGap, type Omission } from './omissions.js'
 import { formatFailure } from './indexFormat.js'
 import { lacks, type Library } from './libraries.js'
+import { likeOver } from './gufi.js'
 import { gufiTool, REMOTE_PREFIX, remoteIndexRoot, remoteQuery, remoteTarget } from './userLibraries.js'
 import { effectiveSettings } from './settings.js'
 import { type GufiCommand, commandsOf, execRun, noteGufi, shellQuote, traced } from './gufiTrace.js'
@@ -367,7 +368,7 @@ function filterSql(f: BuilderFilter, labels: LabelMaps = {}, fields = FILE_FIELD
     if (f.op === 'lt') return `${field} < ${start}`
     return end > start ? `(${field} >= ${start} AND ${field} < ${end})` : `${field} = ${start}`
   }
-  const like = (expr: string) => `${expr} LIKE '%${esc(v.replace(/[%_]/g, ''))}%'`
+  const like = (expr: string) => likeOver(expr, `%${v.replace(/[%_]/g, '')}%`)
   if (f.field === 'path') {
     // rpath() is absolute where a directory runs the WHERE clause: compare
     // equality to the whole path, and match within the part below the index.

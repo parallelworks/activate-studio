@@ -53,6 +53,9 @@ type FileResult struct {
 	// Reason is why a file that was not read was not, in plain words
 	// (ReasonFor), when Action is Failed and there is no Text.
 	Reason string
+	// keep is set where the failure was this computer's (a copy or a
+	// write), not the file's: its entry is not dropped.
+	keep bool
 }
 
 // Update brings the cache entry for one file up to date, as today's two
@@ -66,10 +69,21 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
+	cache := CacheFile(cacheRoot, rel)
 	orig := src
+	var st os.FileInfo
 	defer func() {
-		if r.Action == Failed && r.Text == "" {
-			r.Reason = ReasonFor(orig, r.Err)
+		if r.Action == Failed {
+			if r.Text == "" {
+				r.Reason = ReasonFor(orig, r.Err)
+			}
+			// Only the text of an earlier version goes: a reader missing
+			// or failing today says nothing against an entry that still
+			// matches the file, and nothing new replaces it until the
+			// folder changes again.
+			if st != nil && !r.keep && stale(cache, st) {
+				x.dropEntry(cache, rel)
+			}
 		}
 	}()
 	st, err := os.Stat(src)
@@ -77,7 +91,6 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		r.Action, r.Err = Failed, err
 		return r
 	}
-	cache := CacheFile(cacheRoot, rel)
 	switch r.Kind {
 	case KindNone, KindText:
 		r.Action = Skipped
@@ -100,7 +113,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 			src, done, err = x.local(src, st)
 			defer done()
 			if err != nil {
-				r.Action, r.Err = Failed, err
+				r.Action, r.Err, r.keep = Failed, err, true
 				return r
 			}
 		}
@@ -123,7 +136,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		src, done, err = x.local(src, st)
 		defer done()
 		if err != nil {
-			r.Action, r.Err = Failed, err
+			r.Action, r.Err, r.keep = Failed, err, true
 			return r
 		}
 	}
@@ -162,11 +175,20 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 			return r
 		}
 		x.log("cache write failed %s: %v", cache, err)
-		r.Action, r.Text, r.Err = Failed, text, err
+		r.Action, r.Text, r.Err, r.keep = Failed, text, err, true
 		return r
 	}
 	r.Action = Written
 	return r
+}
+
+// dropEntry removes the entry of a file that could not be read: it holds
+// the text of an earlier version, which search and the viewer would
+// otherwise go on showing.
+func (x *Extractor) dropEntry(cache, rel string) {
+	if os.Remove(cache) == nil {
+		x.log("%s: could not be read; the text of its earlier version is dropped", rel)
+	}
 }
 
 // updateDownmark is preextract.ts's step for one document.
@@ -199,7 +221,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache, orig string,
 			return
 		}
 		x.log("preextract: %s: %.200s", r.Rel, err)
-		r.Err = err
+		r.Err, r.keep = err, true
 		return
 	}
 	r.Action, r.Converted, r.Err = Written, true, nil
@@ -341,7 +363,7 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 			return r
 		}
 		x.log("cache write failed %s: %v", cache, err)
-		r.Action, r.Text, r.Err = Failed, text, err
+		r.Action, r.Text, r.Err, r.keep = Failed, text, err, true
 		return r
 	}
 	r.Action = Written
@@ -604,8 +626,9 @@ func handOutOrder(root string, files []string, jobs int) []int {
 
 // Plan lists the files in scope that the cache holds text for, as
 // KB-relative slash-separated paths in sorted order. Folders named in
-// PassOptions.Skip are not entered, a symbolic link to a file is read as the
-// file, and one to a folder is not followed.
+// PassOptions.Skip are not entered, a symbolic link to a file in the
+// knowledge base is read as the file (LinkInside), and one to a folder is
+// not followed.
 func (x *Extractor) Plan(p PassOptions) ([]string, error) {
 	var files []string
 	if err := x.walk(p, func(rel string) bool { files = append(files, rel); return true }); err != nil {
@@ -706,6 +729,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		}
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
+	root := RealRoot(p.KBRoot)
 	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
@@ -741,7 +765,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 				return nil
 			}
 			st, err := os.Stat(abs)
-			if err != nil || !st.Mode().IsRegular() {
+			if err != nil || !st.Mode().IsRegular() || !LinkInside(abs, root) {
 				return nil
 			}
 		}
@@ -758,4 +782,23 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		return fmt.Errorf("extract: %w", err)
 	}
 	return nil
+}
+
+// RealRoot is a library's folder with the symbolic links in its path
+// resolved, for LinkInside.
+func RealRoot(root string) string {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		return real
+	}
+	return filepath.Clean(root)
+}
+
+// LinkInside reports whether the symbolic link abs resolves to a path inside
+// the library whose folder RealRoot gave as root. It does not check that the
+// path is a file: the callers stat it and require a regular file. The text of
+// a link's target outside the library (a link to ~/.ssh/id_rsa) is never read,
+// and a link that loops resolves to nothing.
+func LinkInside(abs, root string) bool {
+	target, err := filepath.EvalSymlinks(abs)
+	return err == nil && strings.HasPrefix(target, root+string(filepath.Separator))
 }

@@ -32,9 +32,11 @@ mkdir -p "$STAGING"
 
 # gufi_dir2index creates $STAGING/<basename of KB_ROOT>.
 # -x records extended attributes; thread count sized to the host.
-# The folder names left out, one a line: written only when missing, so edits stay.
+# The folder names left out, one a line: written only when missing, so edits
+# stay. skipfile.Default's list; quoted where a shell reads a name otherwise.
 SKIP_FILE="$INDEX_BASE/skip-dirs.txt"
-[ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github > "$SKIP_FILE"
+[ -e "$SKIP_FILE" ] || printf '%s\n' .git node_modules .venv venv __pycache__ dist build .cache .pytest_cache screenshots .ipynb_checkpoints .claude .github \
+  .snapshot '~snapshot' .zfs .snapshots '#snapshot' .activate-studio > "$SKIP_FILE"
 # nproc is GNU; macOS answers through sysctl.
 THREADS="${INDEX_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 t0=$(date +%s)
@@ -93,6 +95,7 @@ else
   NODE_BIN="${NODE_BIN:-node}"
   if [ -f "$PREEXTRACT" ] && command -v "$NODE_BIN" >/dev/null 2>&1; then
     "$NODE_BIN" "$PREEXTRACT" --kb-root "$KB_ROOT" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS" \
+      --skip-file "$SKIP_FILE" \
       || echo "WARNING: office pre-extraction failed; enrich.py uses its own readers"
   else
     echo "WARNING: no node or server/dist/preextract.js at $PREEXTRACT."
@@ -102,7 +105,8 @@ else
   fi
 
   "$PYTHON_BIN" "$PROJECT_ROOT/indexer/enrich.py" --kb-root "$KB_ROOT" \
-    --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS"
+    --index "$INDEX_TOP" --extract-cache "$INDEX_DIR/extract" --jobs "$THREADS" \
+    --skip-file "$SKIP_FILE"
 
   # Vector embeddings (skippable: SKIP_EMBED=1). Model fetched by setup_gufi.sh.
   if [ -z "${SKIP_EMBED:-}" ] && [ -f "$MODEL" ]; then
