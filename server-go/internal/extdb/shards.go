@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Shards are named and classed as GUFI main's spread_to_external names
@@ -372,7 +374,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 // shardHolds is how many files a shard holds, and whether it has
 // ext_vectors.
 func shardHolds(file string) (files int, vectors bool) {
-	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro&_pragma=busy_timeout(30000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return 0, false
 	}
@@ -398,7 +400,7 @@ func ShardInodes(dir string) []uint64 {
 		if !pat.MatchString(e.Name()) {
 			continue
 		}
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, e.Name())+"?mode=ro&_pragma=busy_timeout(30000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, e.Name()), "mode=ro&_pragma=busy_timeout(30000)"))
 		if err != nil {
 			continue
 		}
@@ -435,7 +437,7 @@ func readDir(dbFile string) ([]indexFile, int64, int64, error) {
 // GUFI keeps an inode as unsigned text; an index from an earlier GUFI with
 // an INT64 column holds integers, read as the inode's signed pattern.
 func readEntries(dbFile string) ([]IndexEntry, int64, int64, error) {
-	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(60000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return nil, 0, 0, err
 	}
