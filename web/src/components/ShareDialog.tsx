@@ -94,7 +94,7 @@ export function ShareDialog({ open, onClose, library, path }: {
         </Field>
         {kind !== 'everyone' && (
           <ShareNameField by={{ library }} kind={kind} value={name} onChange={setName} label={kind === 'user' ? 'Account' : 'Group'}
-            description={kind === 'user' ? 'An account on the cluster: pick one from the list, or type its name.' : 'A group on the cluster, yours listed first: pick one, or type its name.'} />
+            description={kind === 'user' ? 'An account on the cluster: pick one from the list, or type its name.' : 'A group on the cluster that you are in: pick one from the list, or type its name.'} />
         )}
         <Field label="Access">
           <SegmentedControl label="Access" value={shownAccess} onValueChange={setAccess}

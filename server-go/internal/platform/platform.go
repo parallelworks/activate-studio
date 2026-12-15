@@ -90,6 +90,8 @@ type Platform struct {
 	tokens *tokenState
 	reach  *reachState
 	login  *loginSlot
+	// groupsOf is people's ACTIVATE groups as last asked (groups.go).
+	groupsOf groupCache
 }
 
 // New makes the platform state for a process: it reads the choice and the

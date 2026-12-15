@@ -471,7 +471,7 @@ permissions:
             type: string
             default: ''
             optional: true
-            tooltip: Who changes the main library and the Studio's settings where people sign in, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. Everyone else reads the main library only. Sets STUDIO_ADMINS.
+            tooltip: Who changes the main library and the Studio's settings where people sign in, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. A group is an ACTIVATE group of your organization, and counts for a person once they add their own ACTIVATE sign-in in the Studio. Everyone else reads the main library only. Sets STUDIO_ADMINS.
           bucket_endpoints:
             label: Bucket Endpoints
             type: string

@@ -31,7 +31,7 @@ SET = os.environ.get("SET", "all")
 # olivia's login shell on teamcluster in extdb-remote: tcsh or bash.
 ADMIN_SHELL = os.environ.get("ADMIN_SHELL", "tcsh")
 HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "bob-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
-KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006"}
+KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006", "fay": "key-fay-2007", "gus": "key-gus-2008"}
 MODEL = "stand/model-a"
 SITE = "pw://olivia/teamcluster"
 URL = "https://studio.bed:8443/me/session/olivia/studio"
@@ -852,6 +852,85 @@ def libraries():
             check("ada: takes the share back", st2 in (200, 204), b2[:200])
     ok, st, b = found("bob", "proj-shared-7302")
     check("bob: no longer finds the shared file", not ok, b[:300])
+
+
+# ---- ACTIVATE groups ----
+
+def admin(u):
+    """What u is answered when they change a setting of the Studio's."""
+    return call(u, "PUT", "/api/settings", {"bannerText": uuid.uuid4().hex})[0]
+
+
+@scenario("activate-groups", "the groups a share can name, and an administrator by ACTIVATE group through the session proxy", fast=True)
+def activate_groups():
+    check("fay, in the Studio's organization's studio-admins, administers it", admin("fay") == 200)
+    check("gus, in another organization's group of that name, does not", admin("gus") == 403)
+    check("ada, in neither, does not", admin("ada") == 403)
+    for who in ("gus", "ada"):
+        studio_key(who, KEYS["fay"])
+        check(f"{who}, keeping fay's key as their own, still does not", admin(who) == 403)
+        studio_key(who)
+    st, j, b = call("ada", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    if not check("ada: teamcluster's names are listed", st == 200 and isinstance(j, dict), b[:300]):
+        return
+    g = {x["name"]: x for x in j.get("groups", []) if x.get("mine")}
+    check("ada: research is her ACTIVATE group, with what it is for and its members",
+          (g.get("research") or {}).get("activate") == {"description": "Shared research", "members": 2}, g)
+    check("ada: teamcluster's own field, another group of that name, is offered as a plain one", "field" in g and not g["field"].get("activate"), g)
+    absent = {x["name"]: x.get("why", "") for x in j.get("absent") or []}
+    check("ada: her ACTIVATE groups not there are listed, each with why",
+          sorted(absent) == ["field", "survey"] and "not a group on teamcluster" in absent["survey"], absent)
+    st, j, b = call("bob", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    g = {x["name"]: x for x in (j or {}).get("groups", []) if x.get("mine")} if isinstance(j, dict) else {}
+    check("bob (tcsh): the same for his", bool((g.get("research") or {}).get("activate")) and "field" not in g and not (j or {}).get("absent"), b[:400])
+    st, j, b = call("eve", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    check("eve, in no ACTIVATE group: the cluster's names alone", st == 200 and not j.get("absent") and not any(x.get("activate") for x in j.get("groups", [])), b[:300])
+
+    lib = space("ada", depth="names")
+    if not check("ada: My library is made on teamcluster", lib):
+        return
+    call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "grp"})
+    upload("ada", lib, "grp", "grp-7401.txt", "for research")
+    def share(name):
+        return call("ada", "POST", f"/api/user-libraries/{lib}/shares", {"path": "grp", "kind": "group", "name": name, "access": "read"})
+    for name in ("survey", "10001", "-R", "research\nfield", "studio-admins"):
+        st, _, b = share(name)
+        check(f"ada: a share with {name!r} is refused", st >= 400, f"{st} {b[:200]}")
+    for u in ("bob", "eve"):
+        check(f"{u}: cannot read the folder yet", on("teamcluster", u, "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = share("research")
+    check("ada: shares it with research", st == 200, b[:300])
+    check("bob, in research, reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[1] == "for research")
+    check("eve, not in it, does not", on("teamcluster", "eve", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = call("ada", "GET", f"/api/user-libraries/{lib}/shares")
+    for s in (j or {}).get("shares", []) if isinstance(j, dict) else []:
+        if s.get("path") == "grp":
+            # She can take it back though she has left the group.
+            root("teamcluster", "gpasswd -d ada research")
+            st, _, b = call("ada", "DELETE", f"/api/user-libraries/{lib}/shares/{s['id']}")
+            check("ada: out of research, still takes the share back", st in (200, 204), b[:200])
+            root("teamcluster", "usermod -aG research ada")
+    check("bob: no longer reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+
+
+@scenario("activate-group-left", "someone taken out of the administrators' ACTIVATE group, once the two minutes an answer is kept have passed")
+def activate_group_left():
+    check("fay administers the Studio", admin("fay") == 200)
+    f = os.path.join(os.path.dirname(STAND), "platform.json")
+    before = open(f).read()
+    try:
+        c = json.loads(before)
+        for g in c["groups"]:
+            g["members"] = [m for m in g["members"] if m != "fay"]
+        with open(f, "w") as o:
+            o.write(json.dumps(c))
+        end = time.time() + 150
+        while time.time() < end and admin("fay") == 200:
+            time.sleep(5)
+        check("fay, taken out of the group, no longer does within two and a half minutes", admin("fay") == 403)
+    finally:
+        with open(f, "w") as o:
+            o.write(before)
 
 
 # ---- GUFI's common external database format, on the shared machine ----
