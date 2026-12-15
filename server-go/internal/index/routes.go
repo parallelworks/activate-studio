@@ -342,6 +342,10 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/index/status", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		st := ix.Status()
 		o := st["\x00ordered"].(ordered)
+		// Where the log is, for those who may read it.
+		if !administers(r) {
+			return writeOK(w, o.Map())
+		}
 		info := ix.Log.Info()
 		logObj := ordered{}
 		for _, k := range []string{"path", "bytes", "updatedAt"} {
@@ -502,6 +506,9 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	}))
 
 	mux.HandleFunc("GET /api/index/log", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if !administers(r) {
+			return apierr.New(403, "%s", mainlib.IndexLog)
+		}
 		q := r.URL.Query()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -756,13 +763,18 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 // requireAdmin refuses a person who does not administer the Studio
 // (kb.MainAdmin) what is the administrators' to do to the main index.
 func (ix *Indexer) requireAdmin(r *http.Request) error {
-	if kb.MainAdmin == nil {
-		return nil
-	}
-	if ok, _ := kb.MainAdmin(r); !ok {
+	if !administers(r) {
 		return apierr.New(403, "%s", mainlib.Index)
 	}
 	return nil
+}
+
+func administers(r *http.Request) bool {
+	if kb.MainAdmin == nil {
+		return true
+	}
+	ok, _ := kb.MainAdmin(r)
+	return ok
 }
 
 func writableDir(p string) bool {
