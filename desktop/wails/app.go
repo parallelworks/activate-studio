@@ -127,6 +127,8 @@ func NewApp(cfg Config) *App {
 // startup runs once the window exists (Wails OnStartup).
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	// Windows: the place it was closed in, before fitWindow looks at it.
+	a.nativeWindow()
 	a.fitWindow()
 	wruntime.OnFileDrop(ctx, a.onFileDrop)
 	// TERM, INT or HUP (a logout, kill, Ctrl-C) stop the server first.

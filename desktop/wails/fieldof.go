@@ -24,3 +24,25 @@ func fieldOf(v any, name string) (any, bool) {
 	}
 	return f.Interface(), true
 }
+
+// setFieldNil sets the pointer, map or interface field name of the struct v
+// points to to nil, unexported or not. False when there is no such field of
+// such a kind (window_windows.go clears a setting Wails made this way).
+func setFieldNil(v any, name string) bool {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	f := rv.Elem().FieldByName(name)
+	if !f.IsValid() {
+		return false
+	}
+	switch f.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Interface:
+	default:
+		return false
+	}
+	f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
+	f.Set(reflect.Zero(f.Type()))
+	return true
+}

@@ -45,12 +45,15 @@ Run `ACTIVATE Studio.exe` (or the Start menu entry `install.ps1` makes). The dat
 | Downloads | Downloads, shown in the Finder | the Downloads known folder, shown selected in Explorer |
 | One window per data folder | yes | yes: a second launch brings the first forward (a lock and a Unix-domain socket, which Windows 10 1803 and later have); a lock left by a window that just ended is waited out. Without the socket (Windows Server 2016) the lock still keeps one window, and a second launch says the first did not answer |
 | A startup failure | in the launcher's output | in a message box, since the window has no console |
-| Title bar | in the page's color | Windows' own (light or dark as Windows is set) |
-| Window size and place remembered | yes | no, it opens at 1400 by 900 |
-| Microphone for dictation | asked once, the Studio's page only | allowed (Wails grants WebView2's permissions) |
+| Title bar | in the page's color | in the page's color on Windows 11 (DWM's caption color, `titlebar_windows.go`), the caption text light or dark to suit it and dimmed when the window is not active. Windows 10 has no caption color, so there the caption is dark on a dark page and Windows' own on a light one; with a high contrast theme it is Windows' own. The menu bar keeps Windows' colors |
+| Window size and place remembered | yes | yes: the size, place and maximized state the window closed with, in `run\window-place`, restored on the next launch where it still fits the screen (`window_windows.go`); a window closed in full screen keeps the place it had before |
+| Microphone for dictation | asked once, the Studio's page only | allowed, as Windows' own privacy settings allow it; the camera, location, notifications and sensors are refused (Wails grants every permission to every page, so the shell sets its own) |
 | Pop-up windows for Studio pages | a window of their own | WebView2's own pop-up window |
-| System proxy | read from System Settings | not read: set `HTTPS_PROXY` in `studio.env` |
+| System proxy | read from System Settings | read from Internet Options (the user's, or the machine's where policy says so) and passed to the server as `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` with its exceptions, unless `studio.env` sets a proxy. An automatic configuration (PAC) file is not followed and is named in `logs\studio.log`, as on a Mac |
 | Updates, reopen after an update, rollback | yes | not yet (no Windows updater) |
+| Terminal, This computer | the login shell on a PTY | PowerShell (PowerShell 7 where it is installed, else Windows PowerShell; `SHELL` naming a program wins) on a pseudo console (ConPTY, Windows 10 1809 and later) |
+| Index log, Show in Finder | the Finder | Show in Explorer: the logs folder, the log selected |
+| File previews of Office documents | LibreOffice in Applications | LibreOffice where its installer puts it (Program Files, or the user's own programs) or on the PATH; Settings, Indexing offers `winget` to install it |
 
 Starting the server has a budget rather than a deadline to beat. On a virtual machine under TCG (the one this is tested in), a launch that answered `/api/version` in 21 s passed; launches that had bound the port at 73 s and 95 s were killed by the old 90 s deadline before they answered, where a desktop takes about a second. Each launch now gets five minutes, and if it does not answer it is started once more the same way, in its own Job Object, with a line for each attempt in `logs\studio.log`. A single health request waits 10 s instead of 2, so a first answer that a slow machine delays is not abandoned. The server stays on loopback: the window sets `HOST=127.0.0.1` for it after `studio.env` is applied and deliberately does not take `HOST` from the file, as on Linux and macOS, so no setting opens it to the network.
 
@@ -90,6 +93,7 @@ The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requ
 - the zip, marked as downloaded, unpacked into a folder with a space, and `install.ps1` run as above: the install's folder, shortcut, Settings entry and version, the mark of the web cleared, nothing outside the user;
 - the launch `install.ps1` makes runs the window's self test (`desktop/wails/selftest.go`, which the Linux test drives too): the Studio draws in WebView2, the folder chooser's bridge answers, an index build and a search, a relaunch, a port changed in Settings and followed;
 - opened from the Start menu and held open: the server a child of the window, in its Job Object, listening on 127.0.0.1 only; through the page, search by meaning, OCR, a library added and searched, a Query across both; the menu bar's items, View's zoom (the page lays out at 125%) and the zoom kept for the next launch; a second launch bringing the minimized window back; `install.ps1` and `uninstall.ps1` refusing while it runs, and while a program started by hand from the folder runs (a copy of `ping.exe` stands in); closing the window and killing it each ending the server and freeing its port;
+- what the Mac app does too: the caption in the light and dark page's colors (read from the screen), a command typed into Terminal, This computer from the page and its output back, the index log shown in Explorer, notifications and location refused and the microphone not, the size and place the window closed with and a maximized window kept across launches, and the system proxy set in Internet Options reaching the server (its log line, its exceptions, the PAC file named, an update check arriving at the proxy);
 - the Visual C++ check: what it finds on the runner (which has the runtime), and its offer, declined and remembered, when told to look for a DLL no Windows has (`STUDIO_SHELL_TEST_VCRUNTIME`, read only in the self test);
 - uninstall as Settings runs it: the app, shortcut and entry gone, the index, settings, logs and documents kept.
 
@@ -120,5 +124,4 @@ These hold for every change to the server:
 - The multi-user case by hand, which the test cannot stage: with another user's `ACTIVATE Studio.exe` running, `install.ps1` and `uninstall.ps1` must pass over it as not this copy's process and carry on, not stop with "Access is denied".
 - An installer program (MSI or similar) and the updater, with a release job in windows-app that signs the programs and publishes the zip. Until the updater, the server's update status should name the Windows app as such rather than as a clone (`internal/updates`, `refusal`).
 - Tesseract built from the pinned sources as on the other platforms, and the Cygwin DLLs' license texts in full.
-- The window's size and place, the title bar in the page's color, and the system proxy, as the Mac app has them.
 - The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.

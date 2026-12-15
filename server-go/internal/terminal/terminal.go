@@ -30,12 +30,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,6 +78,20 @@ var pwSiteRe = regexp.MustCompile(pwSite)
 
 // winsize is a PTY's columns and rows.
 type winsize struct{ Cols, Rows uint16 }
+
+// ptyProc is a program started on a pseudo-terminal: the terminal's bytes,
+// its size, and the program's end. A PTY on Linux and macOS (pty_unix.go),
+// a pseudo console on Windows (pty_windows.go).
+type ptyProc interface {
+	io.ReadWriteCloser
+	// Resize tells the program its viewport changed.
+	Resize(winsize) error
+	// Wait waits for the program to end and is its exit status, -1 when
+	// that is not known.
+	Wait() int
+	// Kill ends the program.
+	Kill()
+}
 
 // Routes serves the terminal's routes.
 type Routes struct {
@@ -398,15 +412,11 @@ func (s *Routes) terminalKey(v *platform.Viewer) (string, error) {
 	return key, nil
 }
 
-// command is the process the PTY runs: the user's login shell here, or the
-// ssh / pw ssh login on a site.
+// command is the process the PTY runs: the user's login shell here
+// (localShell), or the ssh / pw ssh login on a site.
 func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	if t.local {
-		shell := os.Getenv("SHELL")
-		if !filepath.IsAbs(shell) {
-			shell = "/bin/sh"
-		}
-		cmd := exec.Command(shell, "-l")
+		cmd := localShell()
 		// Not the deployment's secrets: this shell is for a person, and
 		// PW_API_KEY, model keys and cloud tokens are not theirs to read.
 		cmd.Env = platform.WithoutSecrets(os.Environ())
@@ -480,7 +490,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
 	// open starts the shell, tied to the request: a page that goes away
 	// takes the shell with it.
-	open := func() (*os.File, error) {
+	open := func() (ptyProc, error) {
 		ptmx, err := startPTY(cmd, size)
 		if err != nil {
 			return nil, err
@@ -492,9 +502,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		context.AfterFunc(r.Context(), func() {
 			_ = ptmx.Close()
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
+			ptmx.Kill()
 		})
 		return ptmx, nil
 	}
@@ -529,7 +537,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, in, ptmx, cmd)
+			s.serve(ws, in, ptmx)
 		}
 	} else {
 		ptmx, err := open()
@@ -539,7 +547,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		handler = func(ws *websocket.Conn) {
 			in, _ := readFrames(ws)
-			s.serve(ws, in, ptmx, cmd)
+			s.serve(ws, in, ptmx)
 		}
 	}
 	srv := websocket.Server{
@@ -599,7 +607,7 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 	return c, g
 }
 
-func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd *exec.Cmd) {
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	send := func(kind byte, payload []byte) {
@@ -616,17 +624,7 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd 
 	defer cancel()
 
 	exited := make(chan int, 1)
-	go func() {
-		code := 0
-		var ee *exec.ExitError
-		switch err := cmd.Wait(); {
-		case errors.As(err, &ee):
-			code = ee.ExitCode()
-		case err != nil:
-			code = -1
-		}
-		exited <- code
-	}()
+	go func() { exited <- ptmx.Wait() }()
 
 	// PTY output to the page.
 	go func() {
@@ -659,7 +657,7 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd 
 					Rows int `json:"rows"`
 				}
 				if json.Unmarshal(b[1:], &sz) == nil && sz.Cols > 0 && sz.Rows > 0 && sz.Cols <= maxCols && sz.Rows <= maxRows {
-					_ = resizePTY(ptmx, winsize{Cols: uint16(sz.Cols), Rows: uint16(sz.Rows)})
+					_ = ptmx.Resize(winsize{Cols: uint16(sz.Cols), Rows: uint16(sz.Rows)})
 				}
 			}
 		}
@@ -674,9 +672,7 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd 
 	case <-ctx.Done():
 	}
 	_ = ptmx.Close()
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
+	ptmx.Kill()
 }
 
 // isWebSocket is whether the request asks to become a WebSocket.

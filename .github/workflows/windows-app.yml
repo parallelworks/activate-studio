@@ -8,8 +8,11 @@
 # drawing the Studio in WebView2, an index build and searches through the
 # window (by word, by meaning, by text OCR read), a library added, a Query,
 # the View menu's zoom, a second launch bringing the first window forward,
-# closing the window and killing it ending the server, the Visual C++
-# runtime offer, and uninstall.ps1 keeping the data. Screenshots of the
+# closing the window and killing it ending the server, what the macOS app
+# does too (the title bar in the page's colour, the terminal on this
+# computer, the index log shown in Explorer, the page's permissions, the
+# window's size and place kept, the system proxy passed to the server), the
+# Visual C++ runtime offer, and uninstall.ps1 keeping the data. Screenshots of the
 # window are in the windows-window-shots artifact.
 #
 # GUFI and tesseract are built here in Cygwin (deploy/windows/build_gufi.sh,
@@ -116,6 +119,12 @@ jobs:
       - name: the Wails window's tests
         working-directory: desktop/wails
         run: go test -tags desktop,production -p 4 ./...
+      # The server's own Windows code, which the install job then uses through
+      # the window: the terminal's pseudo console, Explorer for Show in
+      # Explorer, LibreOffice where its installer puts it.
+      - name: the server's Windows parts
+        working-directory: server-go
+        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows' ./internal/terminal ./internal/index ./internal/kb
 
   # The app: the Go server, the web app and the window built here, with the
   # two archives above, put together and checked (check_app.sh).

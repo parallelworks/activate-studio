@@ -295,7 +295,7 @@ func ProxyMessage(host string, f *ProxyFailure) string {
 		}
 		return fmt.Sprintf("The proxy at %s would not open a connection to %s (it answered %s).", f.Proxy, to, ans)
 	}
-	return fmt.Sprintf("The proxy at %s could not be reached (%s), so %s could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS app).", f.Proxy, f.Code, to)
+	return fmt.Sprintf("The proxy at %s could not be reached (%s), so %s could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS and Windows apps).", f.Proxy, f.Code, to)
 }
 
 // ConnectionProblem is connectionProblem: a sentence about a certificate

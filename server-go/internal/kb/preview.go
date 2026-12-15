@@ -53,8 +53,8 @@ func (p *Previews) env(k string) string {
 	return os.Getenv(k)
 }
 
-// Soffice is extractors.ts's findSoffice: SOFFICE_BIN, the PATH, then the
-// app on macOS. "" when there is none.
+// Soffice is extractors.ts's findSoffice: SOFFICE_BIN, the PATH, then where
+// LibreOffice's installer puts it. "" when there is none.
 func (p *Previews) Soffice() string {
 	if b := p.env("SOFFICE_BIN"); b != "" {
 		return b
@@ -62,9 +62,33 @@ func (p *Previews) Soffice() string {
 	if b, err := exec.LookPath("soffice"); err == nil {
 		return b
 	}
-	home, _ := os.UserHomeDir()
-	for _, app := range []string{"/Applications/LibreOffice.app", filepath.Join(home, "Applications", "LibreOffice.app")} {
-		if b := filepath.Join(app, "Contents", "MacOS", "soffice"); exists(b) {
+	return InstalledSoffice(runtime.GOOS, os.Getenv)
+}
+
+// InstalledSoffice is LibreOffice's soffice where its installer puts it,
+// which is not on the PATH: the app in Applications on macOS, and its
+// folder in Program Files on Windows (or in the user's own programs, for
+// an install without administrator rights). "" when it is not there.
+func InstalledSoffice(goos string, getenv func(string) string) string {
+	var cands []string
+	switch goos {
+	case "darwin":
+		home, _ := os.UserHomeDir()
+		for _, app := range []string{"/Applications/LibreOffice.app", filepath.Join(home, "Applications", "LibreOffice.app")} {
+			cands = append(cands, filepath.Join(app, "Contents", "MacOS", "soffice"))
+		}
+	case "windows":
+		for _, k := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
+			if d := getenv(k); d != "" {
+				cands = append(cands, filepath.Join(d, "LibreOffice", "program", "soffice.exe"))
+			}
+		}
+		if d := getenv("LOCALAPPDATA"); d != "" {
+			cands = append(cands, filepath.Join(d, "Programs", "LibreOffice", "program", "soffice.exe"))
+		}
+	}
+	for _, b := range cands {
+		if exists(b) {
 			return b
 		}
 	}
@@ -126,8 +150,11 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, rel string) (string, er
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			msg := fmt.Sprintf("LibreOffice is not available on this deployment (%s not found), so Word, PowerPoint and Excel files cannot be rendered here.", shown)
-			if runtime.GOOS == "darwin" {
+			switch runtime.GOOS {
+			case "darwin":
 				msg += " Install LibreOffice in Applications to preview them; their text is still shown."
+			case "windows":
+				msg += " Install LibreOffice to preview them; their text is still shown."
 			}
 			return "", Error(415, "%s", msg)
 		}

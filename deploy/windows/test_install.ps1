@@ -120,6 +120,10 @@ public static class StudioWin {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  // DWMWA_EXTENDED_FRAME_BOUNDS (9): the frame as drawn, without the invisible resize border.
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
   public static string Text(IntPtr h) { var s = new StringBuilder(2048); GetWindowText(h, s, s.Capacity); return s.ToString(); }
   public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, s.Capacity); return s.ToString(); }
@@ -129,6 +133,15 @@ public static class StudioWin {
     EnumWindows(delegate (IntPtr h, IntPtr l) {
       uint p; GetWindowThreadProcessId(h, out p);
       if (p == pid && IsWindowVisible(h)) list.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return list.ToArray();
+  }
+  // The shown top-level windows of a class, any process's (Explorer's CabinetWClass).
+  public static IntPtr[] OfClass(string cls) {
+    var list = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr h, IntPtr l) {
+      if (IsWindowVisible(h) && Class(h) == cls) list.Add(h);
       return true;
     }, IntPtr.Zero);
     return list.ToArray();
@@ -781,6 +794,259 @@ if (Wait-Ready $h2) {
   if ($h2.Process -and -not $h2.Process.HasExited) { Stop-Process -Id $h2.Process.Id -Force }
 }
 Save-Evidence $h2
+
+# --- what the Mac app does too ------------------------------------------------------
+# The caption's colour where nothing is drawn on it: halfway across, a few
+# pixels below the frame's top (DWM's frame, not the invisible resize border),
+# read from the screen.
+function CaptionRect([IntPtr]$Window) {
+  $r = New-Object StudioWin+RECT
+  if ([StudioWin]::DwmGetWindowAttribute($Window, 9, [ref]$r, 16) -ne 0) { [void][StudioWin]::GetWindowRect($Window, [ref]$r) }
+  return $r
+}
+function CaptionColor([IntPtr]$Window) {
+  $r = CaptionRect $Window
+  $bmp = New-Object Drawing.Bitmap 1, 1
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen([int](($r.Left + $r.Right) / 2), $r.Top + 8, 0, 0, (New-Object Drawing.Size 1, 1))
+  $c = $bmp.GetPixel(0, 0)
+  $g.Dispose(); $bmp.Dispose()
+  return $c
+}
+# The top of the window as the screen shows it, OUT\NAME.png: the caption and the page under it.
+function CaptionShot([IntPtr]$Window, [string]$ShotName) {
+  $r = CaptionRect $Window
+  $w = $r.Right - $r.Left
+  if ($w -le 0) { return }
+  $bmp = New-Object Drawing.Bitmap $w, 120
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object Drawing.Size $w, 120))
+  $g.Dispose()
+  $bmp.Save((Join-Path $Out "$ShotName.png"), [Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+}
+function HexColor([string]$Hex) {
+  $Hex = $Hex.Trim().TrimStart('#')
+  return [Drawing.Color]::FromArgb([Convert]::ToInt32($Hex.Substring(0, 2), 16), [Convert]::ToInt32($Hex.Substring(2, 2), 16), [Convert]::ToInt32($Hex.Substring(4, 2), 16))
+}
+function Near($A, $B) { (Same $A.R $B.R 3) -and (Same $A.G $B.G 3) -and (Same $A.B $B.B 3) }
+function Rgb($C) { '#{0:x2}{1:x2}{2:x2}' -f $C.R, $C.G, $C.B }
+function WindowRect([IntPtr]$Window) {
+  $r = New-Object StudioWin+RECT
+  [void][StudioWin]::GetWindowRect($Window, [ref]$r)
+  return $r
+}
+function RectText($R) { "$($R.Left),$($R.Top) $($R.Right - $R.Left)x$($R.Bottom - $R.Top)" }
+function SameRect($A, $B) { (Same $A.Left $B.Left 2) -and (Same $A.Top $B.Top 2) -and (Same $A.Right $B.Right 2) -and (Same $A.Bottom $B.Bottom 2) }
+
+Section 'As on a Mac: the title bar in the page''s colour, the terminal, the index log in Explorer, the browser permissions'
+$h3 = Open-Studio 'hold3'
+if (Wait-Ready $h3) {
+  $hw = MainWindow $h3.Process
+  # Off a maximized window from the launch before, at a size every runner's screen holds.
+  [void][StudioWin]::ShowWindow($hw, 9)
+  Start-Sleep -Milliseconds 500
+  [void][StudioWin]::SetWindowPos($hw, [IntPtr]::Zero, 60, 40, 820, 600, 0x0014)
+  Start-Sleep -Seconds 1
+
+  # The caption takes the page's colour (Windows 11), as the Mac's title bar does.
+  $build = [int]$cv.CurrentBuild
+  foreach ($theme in @('light', 'dark')) {
+    Show-View $h3 $theme 'library'
+    $front = Front $hw
+    Start-Sleep -Seconds 1
+    $want = (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\bar-color') -ErrorAction SilentlyContinue)
+    $seen = CaptionColor $hw
+    CaptionShot $hw "caption-$theme"
+    if (-not $want -or -not $front) {
+      Bad "the $theme page reported no bar colour, or the window could not be brought to the front (bar-color '$want', front $front)"
+    } elseif ($build -ge 22000) {
+      $wc = HexColor $want
+      Check "the caption is the $theme page's colour $((Rgb $wc)) (the screen shows $(Rgb $seen))" { Near $seen $wc }
+    } elseif ($theme -eq 'dark') {
+      # Windows 10 has no caption colour, only its dark caption.
+      Check "Windows 10: the dark page has the dark caption (the screen shows $(Rgb $seen))" { ($seen.R + $seen.G + $seen.B) / 3 -lt 100 }
+    } else {
+      Note "Windows 10: the light page's caption is the system's own ($(Rgb $seen))"
+    }
+  }
+  Show-View $h3 'light' 'library'
+
+  # The terminal on this computer: a shell on a pseudo console, typed into
+  # from the page as its terminal types. The command's echo holds STUDIO_"+"
+  # so only the shell's answer holds the marker whole.
+  $ready = Ask $h3 "fetch('/api/terminal/ready?kind=local').then(r=>r.text().then(t=>r.status+' '+t.slice(0,200)))"
+  Check "Terminal, This computer: the server offers it ($ready)" { $ready -match '^200 .*"local":\s*true' }
+  $js = @'
+new Promise(res => {
+  const ws = new WebSocket('ws://' + location.host + '/api/terminal/socket?kind=local&cols=100&rows=30')
+  ws.binaryType = 'arraybuffer'
+  let out = ''
+  const tail = () => JSON.stringify(out.slice(-300))
+  const t = setTimeout(() => { ws.close(); res('timeout ' + tail()) }, 45000)
+  ws.onopen = () => {
+    ws.send(new Uint8Array([1, ...new TextEncoder().encode('{"cols":120,"rows":40}')]))
+    ws.send(new Uint8Array([2, ...new TextEncoder().encode('echo ("STUDIO_"+"TERMINAL_OK")\r')]))
+  }
+  ws.onmessage = m => {
+    const b = new Uint8Array(m.data)
+    if (b[0] === 3) {
+      out += new TextDecoder().decode(b.slice(1))
+      if (out.includes('STUDIO_TERMINAL_OK')) { clearTimeout(t); ws.close(); res('ok') }
+    } else if (b[0] === 4) { clearTimeout(t); res('exit ' + new TextDecoder().decode(b.slice(1)) + ' ' + tail()) }
+  }
+  ws.onerror = () => { clearTimeout(t); res('error ' + tail()) }
+})
+'@
+  $term = Ask $h3 $js 60
+  Check "Terminal, This computer: a command typed in the page runs and its output comes back ($term)" { $term -eq 'ok' }
+
+  # The same from the Terminal panel, as a person opens it: Ctrl+` and +
+  # (New shell on this computer), then a line typed into the shell. The line
+  # writes a file, since the terminal draws on a canvas the page cannot read.
+  $paneFile = Join-Path $h3.Dir 'pane.txt'
+  if (Front $hw) {
+    Keys @(0x11, 0xC0)
+    $plus = Ask $h3 'new Promise(r=>setTimeout(r,1500)).then(()=>{const b=document.querySelector(''[aria-label="New shell on this computer"]'');if(!b)return ''no + button'';b.click();return ''opened''})'
+    Start-Sleep -Seconds 6
+    [void](Front $hw)
+    $line = "Set-Content -LiteralPath '$paneFile' -Value `$PSVersionTable.PSEdition"
+    # SendKeys reads + ^ % ~ ( ) { } [ ] as keys of its own; a temporary
+    # folder's short name (RUNNER~1) has a ~.
+    [Windows.Forms.SendKeys]::SendWait([regex]::Replace($line, '[+^%~(){}\[\]]', '{$0}') + '{ENTER}')
+    $typed = Wait-Until 30 { Test-Path -LiteralPath $paneFile }
+    $edition = ''
+    if ($typed) { $edition = (Get-Content -Raw -LiteralPath $paneFile).Trim() }
+    Shot $hw 'terminal-pane'
+    Check "Terminal panel, + (This computer): a line typed into the shell runs in PowerShell ($plus; it wrote '$edition')" { $typed -and @('Desktop', 'Core') -contains $edition }
+  } else {
+    Note 'the window could not be brought to the front, so nothing was typed into the Terminal panel'
+  }
+
+  # Index log, Show in Explorer: the logs folder, the log selected, as the Finder shows it on a Mac.
+  $offer = Ask $h3 "fetch('/api/index/status').then(r=>r.json()).then(d=>String(!!(d.log&&d.log.reveal)))"
+  Check 'the index log offers Show in Explorer' { $offer -eq 'true' }
+  $rv = Ask $h3 "fetch('/api/index/log/reveal',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.text().then(t=>r.status+' '+t.slice(0,200)))"
+  $script:ex = $null
+  $shown = Wait-Until 20 {
+    $script:ex = @([StudioWin]::OfClass('CabinetWClass') | Where-Object { [StudioWin]::Text($_) -like 'logs*' }) | Select-Object -First 1
+    $null -ne $script:ex
+  }
+  Check "Explorer opens the logs folder ($rv)" { $rv -match '^200' -and $shown }
+  if ($shown) {
+    Start-Sleep -Seconds 1
+    Shot $script:ex 'index-log-in-explorer'
+    [void][StudioWin]::PostMessage($script:ex, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+  }
+
+  # The page gets the microphone (dictation), as on a Mac, and nothing else
+  # a site would ask for: no notifications, no location.
+  $n = Ask $h3 "Notification.requestPermission()"
+  Check "notifications are refused ($n)" { $n -eq 'denied' }
+  $geo = Ask $h3 "new Promise(r=>navigator.geolocation.getCurrentPosition(()=>r('allowed'),e=>r('error '+e.code),{timeout:15000}))" 30
+  Check "location is refused ($geo; error 1 is PERMISSION_DENIED)" { $geo -eq 'error 1' }
+  $mic = Ask $h3 "navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'allowed'},e=>e.name)" 30
+  Check "the microphone is not refused ($mic; a runner without one says NotFoundError)" { @('allowed', 'NotFoundError', 'NotReadableError') -contains $mic }
+  # A runner has no camera, so its answer cannot tell a refusal from no
+  # device; notifications and location above show the per-kind answers apply.
+  $cam = Ask $h3 "navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'allowed'},e=>e.name)" 30
+  Note "the camera: $cam (NotAllowedError is the refusal; NotFoundError means no camera to ask about)"
+
+  # Closed at a size and place of its own, for the next launch.
+  [void][StudioWin]::SetWindowPos($hw, [IntPtr]::Zero, 60, 40, 820, 600, 0x0014)
+  Start-Sleep -Milliseconds 500
+  $placed = WindowRect $hw
+  $closed = Close-Studio $h3
+  Check "closed at $(RectText $placed): its size and place are kept (run\window-place)" { $closed -and (Test-Path -LiteralPath (Join-Path $Data 'run\window-place')) }
+} else {
+  Bad 'the window did not come up'
+  if ($h3.Process -and -not $h3.Process.HasExited) { Stop-Process -Id $h3.Process.Id -Force }
+}
+Save-Evidence $h3
+
+Section 'The next launches: the size and place it closed with, maximized too'
+$h4 = Open-Studio 'hold4'
+if (Wait-Ready $h4) {
+  $hw = MainWindow $h4.Process
+  $got = WindowRect $hw
+  Check "the window opened where it was closed ($(RectText $got), was $(RectText $placed))" { $placed -and (SameRect $got $placed) -and -not [StudioWin]::IsZoomed($hw) }
+  Shot $hw 'place-kept'
+  [void][StudioWin]::ShowWindow($hw, 3)
+  Start-Sleep -Seconds 1
+  $closed = Close-Studio $h4
+  Check 'closed maximized' { $closed -and (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-place')) -match ' 1\s*$' }
+} else {
+  Bad 'the window did not come up'
+  if ($h4.Process -and -not $h4.Process.HasExited) { Stop-Process -Id $h4.Process.Id -Force }
+}
+Save-Evidence $h4
+$h5 = Open-Studio 'hold5'
+if (Wait-Ready $h5) {
+  $hw = MainWindow $h5.Process
+  Check 'the window opened maximized, as it was closed' { [StudioWin]::IsZoomed($hw) }
+  [void][StudioWin]::ShowWindow($hw, 9)
+  Start-Sleep -Seconds 1
+  $got = WindowRect $hw
+  Check "Restore brings back the size and place before it was maximized ($(RectText $got))" { $placed -and (SameRect $got $placed) }
+  [void](Close-Studio $h5)
+} else {
+  Bad 'the window did not come up'
+  if ($h5.Process -and -not $h5.Process.HasExited) { Stop-Process -Id $h5.Process.Id -Force }
+}
+Save-Evidence $h5
+
+Section 'The system proxy (Internet Options): passed to the server, as the Mac app passes its own'
+$ie = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+$proxyNames = @('ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL')
+$savedProxy = @{}
+foreach ($k in $proxyNames) {
+  $v = Get-ItemProperty -Path $ie -Name $k -ErrorAction SilentlyContinue
+  if ($v) { $savedProxy[$k] = $v.$k }
+}
+# A proxy that only listens: what reaches it shows the server went through it.
+$listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+$listener.Start()
+$pp = $listener.LocalEndpoint.Port
+$pac = 'http://wpad.studio-test.invalid/proxy.pac'
+try {
+  Set-ItemProperty -Path $ie -Name ProxyEnable -Value 1 -Type DWord
+  Set-ItemProperty -Path $ie -Name ProxyServer -Value "127.0.0.1:$pp" -Type String
+  Set-ItemProperty -Path $ie -Name ProxyOverride -Value '<local>;*.studio-test.invalid;10.*' -Type String
+  Set-ItemProperty -Path $ie -Name AutoConfigURL -Value $pac -Type String
+  $px = Open-Studio 'proxy'
+  if (Wait-Ready $px) {
+    $log = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
+    $line = ([regex]::Matches($log, 'through the proxy [^\r\n]*') | Select-Object -Last 1).Value
+    Check "the server goes through the system's proxy, not for its exceptions ($line)" {
+      $line -match "^through the proxy http://127\.0\.0\.1:$pp \(not for [^)]*localhost[^)]*\.studio-test\.invalid[^)]*10\.0\.0\.0/8"
+    }
+    Check 'the automatic configuration file is named in the log, as on a Mac' { $log -match [regex]::Escape("automatic configuration file ($pac)") }
+    # An update check reaches out: through the proxy, as a CONNECT.
+    [void](Page $px "fetch('/api/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})")
+    if (Wait-Until 20 { $listener.Pending() }) {
+      $c = $listener.AcceptTcpClient()
+      $c.ReceiveTimeout = 5000
+      $first = ''
+      try { $first = (New-Object IO.StreamReader($c.GetStream())).ReadLine() } catch { $first = "(nothing read: $($_.Exception.Message))" }
+      $c.Close()
+      Check "the update check went to the proxy ($first)" { $first -match '^CONNECT ' }
+    } else {
+      Note "the update check made no request in 20 s, so only the log line shows the proxy ($(Ask $px "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason}))"))"
+    }
+    [void](Close-Studio $px)
+  } else {
+    Bad 'the window did not come up with a system proxy set'
+    if ($px.Process -and -not $px.Process.HasExited) { Stop-Process -Id $px.Process.Id -Force }
+  }
+  Save-Evidence $px
+} finally {
+  $listener.Stop()
+  foreach ($k in $proxyNames) {
+    if ($savedProxy.ContainsKey($k)) { Set-ItemProperty -Path $ie -Name $k -Value $savedProxy[$k] }
+    else { Remove-ItemProperty -Path $ie -Name $k -ErrorAction SilentlyContinue }
+  }
+}
+[void](Wait-Gone)
 
 # --- the Visual C++ runtime -------------------------------------------------------
 Section 'The Visual C++ runtime check (search by meaning loads ONNX Runtime, which needs it)'

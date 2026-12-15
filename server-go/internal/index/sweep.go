@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
 
@@ -946,15 +947,7 @@ func lookSoffice() string {
 	if p, err := exec.LookPath("soffice"); err == nil {
 		return p
 	}
-	if runtime.GOOS == "darwin" {
-		home, _ := os.UserHomeDir()
-		for _, app := range []string{"/Applications/LibreOffice.app", filepath.Join(home, "Applications", "LibreOffice.app")} {
-			if bin := filepath.Join(app, "Contents", "MacOS", "soffice"); exists(bin) {
-				return bin
-			}
-		}
-	}
-	return ""
+	return kb.InstalledSoffice(runtime.GOOS, os.Getenv)
 }
 
 // logInfo is the server's own log (Node's console), not the index log.
