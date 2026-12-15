@@ -24,6 +24,23 @@ func TestPatternsThatShareAVectorSendItOnce(t *testing.T) {
 		t.Fatalf("the shared vector is sent %d times, want once", n)
 	}
 
+	rows := readQueryVectorRows(t, init)
+	if len(rows) != len(vecs) {
+		t.Fatalf("qv rows %q, want one per pattern", rows)
+	}
+	got := make(map[string]string, len(rows))
+	for _, row := range rows {
+		got[row[0]] = row[1]
+	}
+	for _, v := range vecs {
+		if got[v.Pattern] != v.Hex {
+			t.Errorf("pattern %q has the wrong vector", v.Pattern)
+		}
+	}
+}
+
+func readQueryVectorRows(t *testing.T, init string) [][2]string {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -38,22 +55,16 @@ func TestPatternsThatShareAVectorSendItOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	got := map[string]string{}
-	var order []string
+	var got [][2]string
 	for rows.Next() {
 		var p, x string
 		if err := rows.Scan(&p, &x); err != nil {
 			t.Fatal(err)
 		}
-		got[p] = strings.ToLower(x)
-		order = append(order, p)
+		got = append(got, [2]string{p, strings.ToLower(x)})
 	}
-	if len(order) != len(vecs) {
-		t.Fatalf("qv rows %q, want one per pattern", order)
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
-	for _, v := range vecs {
-		if got[v.Pattern] != v.Hex {
-			t.Errorf("pattern %q has the wrong vector", v.Pattern)
-		}
-	}
+	return got
 }
