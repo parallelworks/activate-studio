@@ -114,7 +114,7 @@ func ScanLatestProgress(root string, skip []string, progress func(done int)) Sca
 		}
 		f.listed = true
 		if st, err := os.Stat(abs); err == nil {
-			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(st)
+			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(abs, st)
 			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
 		}
 		var dirs, files []string

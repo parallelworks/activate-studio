@@ -730,6 +730,20 @@ type QueryVector struct {
 // RRFK is reciprocal rank fusion's constant.
 const RRFK = 60
 
+// filesGate is the -S that skips -E in a folder with no files of its own.
+const filesGate = "SELECT '' WHERE EXISTS (SELECT 1 FROM " + walkFiles + ");"
+
+// Ungated is stages without the files gate, for a walk over folders known
+// to hold files, where it would pass everywhere.
+func Ungated(stages []string) []string {
+	for i := 0; i+3 < len(stages); i++ {
+		if stages[i] == "-a" && stages[i+1] == "0" && stages[i+2] == "-S" && stages[i+3] == filesGate {
+			return append(append(append([]string{}, stages[:i]...), "-a", "1"), stages[i+4:]...)
+		}
+	}
+	return stages
+}
+
 // OnePassStages is onePassStages: the stages of one gufi_query walk that
 // finds names, folder paths, words and meaning in each directory, trims
 // each kind as it goes, and fuses them at the end. nil when the query
@@ -930,16 +944,20 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
-	// qv holds the vectors that share the walk's limit: the offline model's
-	// patterns (one vector, several names). A model's own vector (K > 0) is
-	// written into its statement directly, so a model name never becomes a
-	// qv pattern.
 	if len(combined) > 0 {
-		vals := make([]string, len(combined))
-		for i, v := range combined {
-			vals[i] = fmt.Sprintf("(%s, X'%s')", q(v.Pattern), v.Hex)
+		// Deduplicate the shared offline vector to stay under Cygwin's per-argument limit.
+		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);")
+		var order []string
+		pats := map[string][]string{}
+		for _, v := range combined {
+			if _, ok := pats[v.Hex]; !ok {
+				order = append(order, v.Hex)
+			}
+			pats[v.Hex] = append(pats[v.Hex], "("+q(v.Pattern)+")")
 		}
-		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);", "INSERT INTO qv VALUES "+strings.Join(vals, ", ")+";")
+		for _, h := range order {
+			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
+		}
 	}
 	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
 	if len(ext) > 0 {
@@ -953,7 +971,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// with no files of its own or rolled up skips -E (-a 0 runs -E only
 	// when -S returns a row; the row prints as an empty line).
 	if lim.DirectEntries {
-		out = append(out, "-a", "0", "-S", "SELECT '' WHERE EXISTS (SELECT 1 FROM "+walkFiles+");")
+		out = append(out, "-a", "0", "-S", filesGate)
 	} else {
 		out = append(out, "-a", "1")
 	}

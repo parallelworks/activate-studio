@@ -252,7 +252,7 @@ test('build_gufi.sh refuses a malformed deployment target or GUFI ref before doi
   if (process.platform !== 'darwin') {
     r = run({ MACOSX_DEPLOYMENT_TARGET: '14.0' })
     assert.equal(r.status, 1)
-    assert.match(r.stderr, /runs on a Mac with Apple silicon/)
+    assert.match(r.stderr, /runs on a Mac/)
   }
 })
 

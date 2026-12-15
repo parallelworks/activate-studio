@@ -279,11 +279,8 @@ func appMenu(a *App) *menu.Menu {
 	app := m.AddSubmenu(windowTitle)
 	app.AddText("About "+windowTitle, nil, func(*menu.CallbackData) { a.about() })
 	app.AddSeparator()
-	// The page's own Check for Updates (web/src: the ade:check-updates event).
-	app.AddText("Check for Updates…", nil, func(*menu.CallbackData) {
-		a.execJS(`window.dispatchEvent(new CustomEvent('ade:check-updates'))`)
-	})
-	app.AddText("Run Setup…", nil, func(*menu.CallbackData) { a.execJS(`location.hash = '#view=settings:setup'`) })
+	app.AddText("Check for Updates…", nil, func(*menu.CallbackData) { a.checkForUpdates() })
+	app.AddText("Run Setup…", nil, func(*menu.CallbackData) { a.runSetup() })
 	app.AddSeparator()
 	app.AddText("Stop Background Server", nil, func(*menu.CallbackData) { a.stopBackground() })
 	app.AddText("Uninstall "+windowTitle+"…", nil, func(*menu.CallbackData) { a.uninstall() })
@@ -301,42 +298,9 @@ func appMenu(a *App) *menu.Menu {
 	view.AddText("Zoom In", keys.CmdOrCtrl("="), func(*menu.CallbackData) { a.setZoom("in") })
 	view.AddText("Zoom Out", keys.CmdOrCtrl("-"), func(*menu.CallbackData) { a.setZoom("out") })
 	view.AddSeparator()
-	view.AddText("Enter Full Screen", keys.Combo("f", keys.CmdOrCtrlKey, keys.ControlKey), func(*menu.CallbackData) {
-		if wruntime.WindowIsFullscreen(a.ctx) {
-			wruntime.WindowUnfullscreen(a.ctx)
-		} else {
-			wruntime.WindowFullscreen(a.ctx)
-		}
-	})
+	view.AddText("Enter Full Screen", keys.Combo("f", keys.CmdOrCtrlKey, keys.ControlKey), func(*menu.CallbackData) { a.toggleFullscreen() })
 	m.Append(menu.WindowMenu())
 	return m
-}
-
-var buildVersion = regexp.MustCompile(`"version":\s*"([^"]*)"`)
-
-// appVersion is the version in an app's build-info.json (appDir is its
-// Contents/Resources/app), or "".
-func appVersion(appDir string) string {
-	b, err := os.ReadFile(filepath.Join(appDir, "build-info.json"))
-	if err != nil {
-		return ""
-	}
-	if m := buildVersion.FindSubmatch(b); m != nil {
-		return string(m[1])
-	}
-	return ""
-}
-
-func (a *App) about() {
-	v := version
-	if s := appVersion(a.cfg.AppDir); s != "" {
-		v = s
-	}
-	_, _ = wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{
-		Type:    wruntime.InfoDialog,
-		Title:   windowTitle,
-		Message: "Version " + v + "\n\nBuilt and maintained by Parallel Works.\nhttps://parallelworks.com",
-	})
 }
 
 // stopBackground stops the server and quits, as the Swift menu item did.

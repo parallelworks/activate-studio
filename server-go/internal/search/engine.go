@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -70,6 +71,9 @@ type Engine struct {
 	// VtURL is where gufi_vt's remote command reaches this server
 	// (/internal/gufi-vt).
 	VtURL func() string
+
+	keptState keptState
+	walkLists walkLists
 }
 
 func (e *Engine) env(k string) string {
@@ -101,8 +105,13 @@ func lastLine(s string) string {
 // trace. A nonzero exit with rows is rows, unless its error says an
 // option is unknown.
 func (e *Engine) runLocal(ctx context.Context, args []string, timeout time.Duration) (string, error) {
+	return e.runLocalIn(ctx, args, nil, timeout)
+}
+
+// runLocalIn is runLocal with stdin.
+func (e *Engine) runLocalIn(ctx context.Context, args []string, stdin []byte, timeout time.Duration) (string, error) {
 	t0 := time.Now()
-	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: budget(ctx, timeout)})
+	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Stdin: stdin, Timeout: budget(ctx, timeout)})
 	argv := append([]string{filepath.Join(e.GufiBin, "gufi_query")}, args...)
 	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
 	if res.Signal != "" {
@@ -394,8 +403,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, stages []string, indexRoot,
 
 // gufiInstalled is gufiInstalled.
 func (e *Engine) gufiInstalled() bool {
-	_, err := os.Stat(filepath.Join(e.GufiBin, "gufi_query"))
-	return err == nil
+	return config.HasTool(e.GufiBin, "gufi_query")
 }
 
 // toKbRel is toKbRel: a printed path relative to the index root.

@@ -459,7 +459,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if !isText && !cacheable[suffix] {
 			continue
 		}
-		ino := inodeOf(st)
+		inoStat := st
 		if e.Type()&fs.ModeSymlink != 0 {
 			// GUFI lists a link under its own inode, which its row must
 			// carry for a search to join them.
@@ -467,7 +467,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			if err != nil || !extract.LinkInside(abs, o.realRoot) {
 				continue
 			}
-			ino = inodeOf(lst)
+			inoStat = lst
 		}
 		if !isText && extract.ImageSuffixes[suffix] && !o.ImagesUseful {
 			// Passed by unless its entry is current: nothing here reads it.
@@ -487,7 +487,7 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: ino, text: isText})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(abs, inoStat), text: isText})
 	}
 	return out, nameOnly, true
 }
