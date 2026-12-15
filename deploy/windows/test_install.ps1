@@ -406,6 +406,8 @@ function Show-Remaining { Indent (@(Leftovers) | ForEach-Object { "$($_.ProcessI
 # (ACTIVATE Studio.exe --background), which runs the Studio's server as the
 # Mac's LaunchAgent does and outlives the window.
 function AppProcesses { @(Get-CimInstance Win32_Process -Filter "Name='$Name.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $Exe }) }
+# Count these as @(HostProcesses).Count: a function's one result reaches the
+# caller as the bare process, and Windows PowerShell 5.1 gives no Count for it.
 function HostProcesses { @(AppProcesses | Where-Object { $_.CommandLine -match '\s--background(\s|$)' }) }
 function WindowProcesses { @(AppProcesses | Where-Object { $_.CommandLine -notmatch '\s--background(\s|$)' }) }
 function Answers([int]$Port) {
@@ -423,7 +425,7 @@ function Close-Background([string]$DataFolder = $Data) {
     $p = Start-Process -FilePath $Exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden
     if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   } finally { $env:STUDIO_DATA_DIR = $was }
-  if (-not (Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 })) {
+  if (-not (Wait-Until 20 { @(HostProcesses).Count -eq 0 -and @(ServerProcesses).Count -eq 0 })) {
     Bad "the background server of $DataFolder did not stop (ACTIVATE Studio.exe --stop):"
     Show-Remaining
   }
@@ -810,7 +812,7 @@ Check 'the check did not run out of time' { $Sum.timeout -eq $false }
 $bg = @(HostProcesses)
 $bgSrv = @(ServerProcesses)
 Check 'the window closed and its background server keeps running, as on a Mac: one ACTIVATE Studio.exe --background, and the server under it' {
-  (Wait-Until 10 { (WindowProcesses).Count -eq 0 }) -and $bg.Count -eq 1 -and $bgSrv.Count -eq 1 -and $bgSrv[0].ParentProcessId -eq $bg[0].ProcessId
+  (Wait-Until 10 { @(WindowProcesses).Count -eq 0 }) -and $bg.Count -eq 1 -and $bgSrv.Count -eq 1 -and $bgSrv[0].ParentProcessId -eq $bg[0].ProcessId
 }
 Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
 if ($Zip) {
@@ -823,7 +825,7 @@ if ($Zip) {
   Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
 }
 Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
-Check 'installing stopped the background server first' { Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 } }
+Check 'installing stopped the background server first' { Wait-Until 20 { @(HostProcesses).Count -eq 0 -and @(ServerProcesses).Count -eq 0 } }
 if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after installing again:'; Show-Remaining }
 Check "it starts the background server when this user signs in (HKCU Run: $(RunValue))" { (RunValue) -eq "`"$Exe`" --background" }
 
@@ -1042,7 +1044,7 @@ if (Wait-Ready $h1) {
   # studio-server.exe too, whose command line CIM can report as empty while
   # it starts or ends, so the no-arguments rule alone counts it.
   $one = Wait-Until 10 {
-    -not $h1.Process.HasExited -and (WindowProcesses).Count -eq 1 -and (HostProcesses).Count -eq 1 -and
+    -not $h1.Process.HasExited -and @(WindowProcesses).Count -eq 1 -and @(HostProcesses).Count -eq 1 -and
       @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $HostPid }).Count -eq 1
   }
   $winNames = @(WindowProcesses)
@@ -1103,7 +1105,7 @@ if (Wait-Ready $h2) {
   # in is closed with it, and Windows ends the server.
   $hst = @(HostProcesses)
   foreach ($x in $hst) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
-  Check 'the background server killed outright: Windows ended the server with it' { $hst.Count -eq 1 -and (Wait-Until 10 { (ServerProcesses).Count -eq 0 }) }
+  Check 'the background server killed outright: Windows ended the server with it' { $hst.Count -eq 1 -and (Wait-Until 10 { @(ServerProcesses).Count -eq 0 }) }
   Check "and port $port2 is free" { Wait-Until 10 { -not (Listening $port2) } }
   if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after the background server was killed:'; Show-Remaining }
 } else {
@@ -1119,7 +1121,7 @@ if (Wait-Ready $hStop) {
   $r = Results $hStop
   $portS = [int]$r.results.checks.serverPort
   # CIM can list a process a moment before it has its command line.
-  Check 'the window started the background server again' { Wait-Until 10 { (HostProcesses).Count -eq 1 -and (Answers $portS) } }
+  Check 'the window started the background server again' { Wait-Until 10 { @(HostProcesses).Count -eq 1 -and (Answers $portS) } }
   # Not $asked: that is Ask's counter in the script's scope, and a Boolean
   # there broke every later Ask with "'++' works only on numbers".
   $stopAsked = Invoke-MenuItem $hw 'File|Stop Background Server'
@@ -1133,7 +1135,7 @@ if (Wait-Ready $hStop) {
     [void][StudioWin]::PostMessage($dlg, 0x0111, [IntPtr]6, [IntPtr]::Zero)
   }
   Check 'Yes: the window quits' { $hStop.Process.WaitForExit(30000) }
-  Check 'the background server and its server have stopped' { Wait-Until 30 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 } }
+  Check 'the background server and its server have stopped' { Wait-Until 30 { @(HostProcesses).Count -eq 0 -and @(ServerProcesses).Count -eq 0 } }
   Check "port $portS is free" { Wait-Until 10 { -not (Listening $portS) } }
   if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after Stop Background Server:'; Show-Remaining }
 } else {
@@ -1624,7 +1626,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     [void](Ask $u1 "fetch('/api/updates/install',{method:'POST'}).then(r=>r.text()).catch(e=>'the server stopped')" 20)
     $quit = $u1.Process.WaitForExit(180000)
     Check 'the window and its server quit to install it' { $quit }
-    Check 'and the background server with them' { Wait-Until 60 { (HostProcesses).Count -eq 0 } }
+    Check 'and the background server with them' { Wait-Until 60 { @(HostProcesses).Count -eq 0 } }
     $script:newApp = $null
     $uClock = [Diagnostics.Stopwatch]::StartNew()
     $uFrame = 1
@@ -1715,7 +1717,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       Check 'the new window is open' { $hw -ne [IntPtr]::Zero }
       if ($hw -ne [IntPtr]::Zero) { Shot $hw 'updated-window' }
       [void](Close-Studio ([pscustomobject]@{ Name = 'updated'; Dir = (Join-Path $T 'updated'); Process = $script:newApp }))
-      Check 'closing it leaves its background server running' { (HostProcesses).Count -eq 1 -and (ServerProcesses).Count -eq 1 }
+      Check 'closing it leaves its background server running' { @(HostProcesses).Count -eq 1 -and @(ServerProcesses).Count -eq 1 }
       Close-Background
       if (Wait-Gone) { Ok 'nothing of the Studio''s is left running once that is stopped' } else { Bad 'left running after the update:'; Show-Remaining }
     } else {
@@ -1892,7 +1894,7 @@ if ($atLogin -match '^"([^"]+)"\s+(.*)$') {
   $bgStart = Start-Process -FilePath $Matches[1] -ArgumentList $Matches[2] -WorkingDirectory $env:USERPROFILE -PassThru
 }
 $loginPort = 0
-Check "it starts ($atLogin)" { $null -ne $bgStart -and (Wait-Until 30 { (HostProcesses).Count -eq 1 }) }
+Check "it starts ($atLogin)" { $null -ne $bgStart -and (Wait-Until 30 { @(HostProcesses).Count -eq 1 }) }
 [void](Wait-Until 120 {
     $script:lp = 0
     foreach ($c in @(ServerProcesses)) {
@@ -1901,7 +1903,7 @@ Check "it starts ($atLogin)" { $null -ne $bgStart -and (Wait-Until 30 { (HostPro
     $script:lp -gt 0 -and (Answers $script:lp)
   })
 $loginPort = $script:lp
-Check "the server answers /api/version (port $loginPort) and no window opened" { $loginPort -gt 0 -and (WindowProcesses).Count -eq 0 }
+Check "the server answers /api/version (port $loginPort) and no window opened" { $loginPort -gt 0 -and @(WindowProcesses).Count -eq 0 }
 
 # --- uninstall --------------------------------------------------------------------
 Section 'Uninstall, as Settings, Apps runs it, with the background server running'
@@ -1929,7 +1931,7 @@ if (Test-Path -LiteralPath $Dest) {
 Check 'the app''s folder is gone' { -not (Test-Path -LiteralPath $Dest) }
 Check 'the Start menu shortcut is gone' { -not (Test-Path -LiteralPath $Lnk) }
 Check 'the Settings, Apps entry is gone' { -not (Test-Path -Path $UninstallKey) }
-Check 'it stopped the background server and its server first' { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 -and -not (Listening $loginPort) }
+Check 'it stopped the background server and its server first' { @(HostProcesses).Count -eq 0 -and @(ServerProcesses).Count -eq 0 -and -not (Listening $loginPort) }
 Check 'nothing starts it at sign-in any more (HKCU Run)' { $null -eq (RunValue) }
 Check 'the index, settings and logs are kept' {
   (Test-Path -LiteralPath (Join-Path $Data 'index')) -and (Test-Path -LiteralPath (Join-Path $Data 'studio.env')) -and (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log'))
