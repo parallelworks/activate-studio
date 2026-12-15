@@ -23,7 +23,7 @@ func TestIndexChangeDropsTheListOfIndexFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	Of(a)
 	root := filepath.Join(t.TempDir(), "kb")
 	folder := func(rel string) {
