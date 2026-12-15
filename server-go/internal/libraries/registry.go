@@ -1580,6 +1580,7 @@ func (r *Registry) Remove(id string) error {
 	os.Remove(filepath.Join(dir, "labels.json.bak"))
 	// The copies previews were made from: whole files of a place elsewhere.
 	os.RemoveAll(filepath.Join(r.o.IndexBase, "remote-previews", id))
+	kb.ForgetRenderings(r.o.IndexBase, id)
 	r.forgetName(r.deploymentNamesFile(), id, false)
 	for _, fn := range r.removedHooks {
 		fn(id)

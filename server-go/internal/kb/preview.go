@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,42 +72,45 @@ func (p *Previews) Soffice() string {
 	return ""
 }
 
-// pdfOut is where the PDF of an office document at rel is cached.
-func (p *Previews) pdfOut(rel string) string {
-	return filepath.Join(p.Roots.PDFCache(), filepath.Dir(rel), strings.TrimSuffix(filepath.Base(rel), ExtName(rel))+".pdf")
+// pdfOut is where the PDF of an office document at rel in lib (a StateKey,
+// "" for the main library) is cached.
+func (p *Previews) pdfOut(lib, rel string) string {
+	return p.Roots.rendering(lib, "pdf", strings.TrimSuffix(rel, ExtName(rel))+".pdf")
 }
 
-func (p *Previews) pageDir(rel string) string { return filepath.Join(p.Roots.PDFPages(), rel) }
+func (p *Previews) pageDir(lib, rel string) string {
+	return p.Roots.rendering(lib, "pages", rel)
+}
 
-// PreviewPaths are the cached renderings of a file, so a move can carry
-// them: its PDF and its page images.
+// PreviewPaths are the cached renderings of a file in the main library, so
+// a move can carry them: its PDF and its page images.
 func (p *Previews) PreviewPaths(rel string) (file, pages string) {
-	return p.pdfOut(rel), p.pageDir(rel)
+	return p.pdfOut("", rel), p.pageDir("", rel)
 }
 
-// RemovePreview drops a file's cached renderings.
+// RemovePreview drops the cached renderings of a file in the main library.
 func (p *Previews) RemovePreview(rel string) {
-	os.Remove(p.pdfOut(rel))
-	os.RemoveAll(p.pageDir(rel))
+	os.Remove(p.pdfOut("", rel))
+	os.RemoveAll(p.pageDir("", rel))
 }
 
 // OfficeToPDF is preview.ts's officeToPdf: the document rendered by
 // LibreOffice, cached by the source's modification time. A host without
 // LibreOffice gets a 415 that says so.
-func (p *Previews) OfficeToPDF(ctx context.Context, abs, rel string) (string, error) {
+func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (string, error) {
 	p.convert.Lock()
 	defer p.convert.Unlock()
 	src, err := os.Stat(abs)
 	if err != nil {
 		return "", err
 	}
-	outFile := p.pdfOut(rel)
+	outFile := p.pdfOut(lib, rel)
 	if c, err := os.Stat(outFile); err == nil && mtimeMs(c) >= mtimeMs(src) {
 		return outFile, nil
 	}
 	outDir := filepath.Dir(outFile)
 	home := filepath.Join(p.Roots.IndexBase, ".soffice")
-	if err := os.MkdirAll(outDir, 0o777); err != nil {
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(home, 0o777); err != nil {
@@ -145,9 +149,9 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, rel string) (string, er
 
 // PreviewPDF is the PDF behind a preview: the file itself, or its
 // LibreOffice rendering for an office document.
-func (p *Previews) PreviewPDF(ctx context.Context, abs, rel string) (string, error) {
+func (p *Previews) PreviewPDF(ctx context.Context, abs, lib, rel string) (string, error) {
 	if Convertible[strings.ToLower(ExtName(rel))] {
-		return p.OfficeToPDF(ctx, abs, rel)
+		return p.OfficeToPDF(ctx, abs, lib, rel)
 	}
 	return abs, nil
 }
@@ -196,9 +200,9 @@ func PageDPI(want float64) int {
 // PagePNG renders one page (1-based) at dpi, one of PageDPIs, cached by
 // the PDF's modification time, and returns the image's path. Each
 // resolution but the first is kept in a folder of its own.
-func (p *Previews) PagePNG(ctx context.Context, abs, rel string, page, dpi int) (string, error) {
+func (p *Previews) PagePNG(ctx context.Context, abs, lib, rel string, page, dpi int) (string, error) {
 	dpi = PageDPI(float64(dpi))
-	pdf, err := p.PreviewPDF(ctx, abs, rel)
+	pdf, err := p.PreviewPDF(ctx, abs, lib, rel)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +210,7 @@ func (p *Previews) PagePNG(ctx context.Context, abs, rel string, page, dpi int) 
 	if err != nil {
 		return "", err
 	}
-	dir := p.pageDir(rel)
+	dir := p.pageDir(lib, rel)
 	if dpi != PageDPIs[0] {
 		dir = filepath.Join(dir, "r"+strconv.Itoa(dpi))
 	}
@@ -214,7 +218,7 @@ func (p *Previews) PagePNG(ctx context.Context, abs, rel string, page, dpi int) 
 	if c, err := os.Stat(outFile); err == nil && mtimeMs(c) >= mtimeMs(src) {
 		return outFile, nil
 	}
-	if err := os.MkdirAll(dir, 0o777); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	// A stale image goes first: pdftoppm writes p-N.png, which is renamed
@@ -287,4 +291,34 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// renderingsDir holds the renderings under INDEX_BASE (Roots.Renderings).
+const renderingsDir = "renderings"
+
+// CloseRenderings is run when the Studio starts. The folder of renderings
+// is closed to other accounts on this host. The folders earlier versions
+// kept theirs in are removed, also when one ran here in between (Roll
+// back); a rendering is made again when it is asked for.
+func CloseRenderings(indexBase string) {
+	top := filepath.Join(indexBase, renderingsDir)
+	os.MkdirAll(top, 0o700)
+	os.Chmod(top, 0o700)
+	for _, d := range []string{"pdf-preview", "pdf-pages", "model-cache"} {
+		if p := filepath.Join(indexBase, d); exists(p) {
+			go func() {
+				if err := os.RemoveAll(p); err != nil {
+					slog.Warn("earlier previews could not be removed", "folder", p, "error", err)
+				}
+			}()
+		}
+	}
+}
+
+// ForgetRenderings removes what is kept of a library's renderings, by its
+// StateKey.
+func ForgetRenderings(indexBase, key string) {
+	if key != "" {
+		os.RemoveAll(Roots{IndexBase: indexBase}.Renderings(key))
+	}
 }

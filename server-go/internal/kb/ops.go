@@ -110,8 +110,9 @@ func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 		os.Rename(a, b)
 	}
 	if st.IsDir() {
-		for _, root := range []string{f.Roots.ExtractCache(), f.Roots.PDFCache(), f.Roots.PDFPages(), f.Roots.ModelCache()} {
-			mv(filepath.Join(root, from), filepath.Join(root, to))
+		mv(filepath.Join(f.Roots.ExtractCache(), from), filepath.Join(f.Roots.ExtractCache(), to))
+		for _, kind := range renderingKinds {
+			mv(f.Roots.rendering("", kind, from), f.Roots.rendering("", kind, to))
 		}
 		return
 	}
@@ -123,7 +124,7 @@ func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)
 	mv(fp, tp)
-	mv(f.Roots.ModelCachePath(from), f.Roots.ModelCachePath(to))
+	mv(f.Roots.ModelCachePath("", from), f.Roots.ModelCachePath("", to))
 }
 
 func skipReason(err error) string { return errMessage(err) }
@@ -515,7 +516,7 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 func (f *Files) dropCaches(rel string) {
 	f.Roots.DropExtract(rel)
 	f.Previews.RemovePreview(rel)
-	os.Remove(f.Roots.ModelCachePath(rel))
+	os.Remove(f.Roots.ModelCachePath("", rel))
 }
 
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
@@ -525,9 +526,8 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 		return err
 	}
 	f.Links.Deleted("", PrimaryID, trimSlashes(cleaned))
-	for _, c := range []string{"extract", "pdf-preview", "pdf-pages", "model-cache"} {
-		os.RemoveAll(filepath.Join(f.Roots.IndexBase, c, cleaned))
-	}
+	os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
+	f.Roots.RemoveFolderRenderings(cleaned)
 	os.RemoveAll(filepath.Join(f.Roots.GufiIndex, cleaned))
 	f.Indexer.Changed(ctx, "dbList", "context")
 	return nil

@@ -529,7 +529,7 @@ func TestModelSTL(t *testing.T) {
 	if head != `{"format":"stl","triangles":1,"meshes":[{"positions":{"o":0,"n":9}}]}` || n%4 != 0 || len(r.raw) != int(4+n+36) {
 		t.Fatalf("%q", head)
 	}
-	if _, err := os.Stat(filepath.Join(e.ix, "model-cache", "part.stl.mdl")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.ix, "renderings", "main", "models", "part.stl.mdl")); err != nil {
 		t.Fatal("not cached")
 	}
 	if e.do("GET", "/api/kb/model?path=../x.stl", nil).status != 400 || e.do("GET", "/api/kb/model?path=a.txt", nil).status != 415 {
@@ -568,7 +568,7 @@ func TestModelInAnotherLibrary(t *testing.T) {
 	if r := e.do("GET", "/api/kb/model?library=parts&path=models/part.stl", nil); r.status != 200 {
 		t.Fatalf("model in another library: %d %s", r.status, r.raw)
 	}
-	if _, err := os.Stat(filepath.Join(e.ix, "model-cache", "libraries", "parts", "models", "part.stl.mdl")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.ix, "renderings", "libraries", "parts", "models", "models", "part.stl.mdl")); err != nil {
 		t.Fatal("not cached under the library")
 	}
 	// The same path in the main folder is another file, here a missing one.
@@ -651,7 +651,7 @@ func TestModelSTEPTooComplex(t *testing.T) {
 	if !regexp.MustCompile(`STEP meshing stopped at the bound.*path=big.step bytes=13 ms=\d+`).MatchString(logs.String()) {
 		t.Fatal(logs.String())
 	}
-	if _, err := os.Stat(filepath.Join(e.ix, "model-cache", "big.step.mdl")); err == nil {
+	if _, err := os.Stat(filepath.Join(e.ix, "renderings", "main", "models", "big.step.mdl")); err == nil {
 		t.Fatal("a failed mesh was cached")
 	}
 	c.step.fake = fakeStep{}
