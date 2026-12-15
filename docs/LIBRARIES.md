@@ -15,8 +15,8 @@ and their own ACTIVATE buckets ([Writing in a bucket](#writing-in-a-bucket)).
 
 The names follow whether people sign in, so each mode has one My library.
 
-- Sign-in off (the Mac and Linux apps, a Studio one person uses): the main
-  library is the person's own folder, read and written as them, and its
+- Sign-in off (the macOS, Linux and Windows apps, a Studio one person uses):
+  the main library is the person's own folder, read and written as them, and its
   default name is **My library** (`settings.MainLabelPersonal`). A folder of
   their own on a remote computer (Add a library, the computer, the
   folder) is another library, named by its folder and shown with "(on <system>)". A

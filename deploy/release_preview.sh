@@ -16,11 +16,12 @@
 # required CI checks passed, the version is free and in that range, the
 # signing and notary secrets are set); an annotated tag pushed to origin; the GitHub release created as a
 # prerelease with --latest=false (and "latest" checked to be unchanged
-# after); linux-app and mac-app dispatched with release=VERSION and
-# channel=preview, which sign the manifests with
+# after); linux-app, mac-app and windows-app dispatched with
+# release=VERSION and channel=preview, which sign the manifests with
 # STUDIO_RELEASE_CHANNEL=preview, sign and notarize the macOS app, and leave
-# the fixed linux and macos releases alone. With WAIT=1 it waits for both
-# runs and then checks the release with deploy/mark_preview.sh --check.
+# the fixed linux, macos and windows releases alone. With WAIT=1 it waits
+# for all three runs and then checks the release with
+# deploy/mark_preview.sh --check.
 #
 # Usage: deploy/release_preview.sh [COMMIT] [VERSION]
 #   COMMIT   default the tip of the branch (origin/main)
@@ -97,15 +98,15 @@ if [ "${DRY_RUN:-0}" != 1 ]; then
 fi
 
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-for w in linux-app mac-app; do
+for w in linux-app mac-app windows-app; do
   run gh workflow run "$w.yml" -R "$REPO" --ref "$WORKFLOW_REF" -f release="$VERSION" -f channel=preview
 done
-say "dispatched linux-app and mac-app for $VERSION (channel preview)"
+say "dispatched linux-app, mac-app and windows-app for $VERSION (channel preview)"
 [ "${DRY_RUN:-0}" = 1 ] && exit 0
 
 if [ "${WAIT:-0}" = 1 ]; then
   sleep 15
-  for w in linux-app mac-app; do
+  for w in linux-app mac-app windows-app; do
     id="$(gh run list -R "$REPO" --workflow "$w.yml" --event workflow_dispatch -L 10 --json databaseId,createdAt \
       -q "[.[] | select(.createdAt >= \"$since\")] | last | .databaseId")"
     [ -n "$id" ] && [ "$id" != null ] || fail "could not find the $w run"
@@ -117,5 +118,5 @@ if [ "${WAIT:-0}" = 1 ]; then
   [ "$now" = "$LATEST" ] || fail "\"latest\" moved from $LATEST to $now"
   say "$VERSION is published for Preview; latest is still $LATEST"
 else
-  echo "When both runs pass: deploy/mark_preview.sh $VERSION --check"
+  echo "When all three runs pass: deploy/mark_preview.sh $VERSION --check"
 fi
