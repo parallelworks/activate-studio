@@ -117,3 +117,19 @@ func TestCentredIn(t *testing.T) {
 		t.Errorf("shift: got %v, want %v", got, want)
 	}
 }
+
+// A place partly off its monitor comes back wholly onto it, shrunk where it
+// is the larger, and stays on that monitor.
+func TestPulledInto(t *testing.T) {
+	work := winRect{1920, 0, 3840, 1040}
+	for _, c := range []struct{ in, want winRect }{
+		{winRect{2000, 100, 2800, 700}, winRect{2000, 100, 2800, 700}},
+		{winRect{3500, 900, 4300, 1500}, winRect{3040, 440, 3840, 1040}},
+		{winRect{1800, -20, 2600, 580}, winRect{1920, 0, 2720, 600}},
+		{winRect{1900, 0, 4000, 1200}, winRect{1920, 0, 3840, 1040}},
+	} {
+		if got := pulledInto(c.in, work); got != c.want {
+			t.Errorf("pulledInto(%v): got %v, want %v", c.in, got, c.want)
+		}
+	}
+}

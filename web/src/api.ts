@@ -1403,9 +1403,9 @@ export const api = {
 }
 
 // ---- updates ----
-// The app and a hosted Studio that runs where it can replace itself install
-// updates; a clone is told the version and the command, and any other hosted
-// Studio the version and why not.
+// The desktop apps, and a hosted Studio that runs where it can replace
+// itself, install updates; a clone is told the version and the command, and
+// any other hosted Studio the version and why not.
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
 export type UpdateChannel = 'stable' | 'preview'

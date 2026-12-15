@@ -7,8 +7,8 @@ package main
 //     normal position and whether it was maximized, so a maximized window
 //     that is restored goes back to the size it had before. A place whose
 //     title bar is on no monitor now (one unplugged, a laptop undocked) is
-//     centred on the nearest monitor instead, and fitWindow shrinks a window
-//     larger than the screen it opens on;
+//     centred on the nearest monitor instead, and one partly off its monitor
+//     is pulled onto it, shrunk if it is larger; fitWindow then leaves it;
 //   - the microphone is the one device the page may use, for voice input, as
 //     on the Mac: Wails allows every permission WebView2 asks about, and the
 //     camera, the location, notifications and other sensors are refused here.
@@ -19,6 +19,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -84,8 +85,10 @@ func monitorWork(r winRect, flag uintptr) (monitorInfo, bool) {
 	return mi, true
 }
 
-// onScreen is the saved normal position, kept where its title bar is on a
-// monitor and otherwise centred on the monitor nearest to it. The position
+// onScreen is the saved normal position, pulled wholly onto the monitor its
+// title bar is on, or centred on the nearest monitor when the title bar is on
+// none. It stays on that monitor: fitWindow, which fits a new window to the
+// primary one, leaves a restored window alone (placeRestored). The position
 // is in workspace coordinates (relative to the primary monitor's work area,
 // as GetWindowPlacement gives it); monitors are found in screen
 // coordinates, which differ by that work area's offset when the taskbar is
@@ -98,14 +101,14 @@ func onScreen(normal winRect) winRect {
 	dx, dy := primary.Work.Left-primary.Monitor.Left, primary.Work.Top-primary.Monitor.Top
 	screen := normal.shift(dx, dy)
 	caption := winRect{screen.Left, screen.Top, screen.Right, screen.Top + captionHeight}
-	if _, ok := monitorWork(caption, monitorDefaultToNull); ok {
-		return normal
+	if on, ok := monitorWork(caption, monitorDefaultToNull); ok {
+		return pulledInto(screen, on.Work).shift(-dx, -dy)
 	}
 	near, ok := monitorWork(screen, monitorDefaultToNearest)
 	if !ok {
 		return normal
 	}
-	return centredIn(screen, near.Work).shift(-dx, -dy)
+	return pulledInto(centredIn(screen, near.Work), near.Work).shift(-dx, -dy)
 }
 
 // startWindows sets the options the window is made with: the caption's
@@ -154,6 +157,8 @@ func (a *App) restorePlace() {
 	if !ok {
 		return
 	}
+	var restored atomic.Bool
+	defer func() { a.placeRestored = restored.Load() }()
 	onWindowThreadWait(a.ctx, func() {
 		wp, ok := getPlacement(hwnd)
 		if !ok {
@@ -171,7 +176,9 @@ func (a *App) restorePlace() {
 			wp.ShowCmd = swShowNormal
 		}
 		dpi := windowDPI(hwnd)
-		procSetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&wp)))
+		if r, _, _ := procSetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&wp))); r != 0 {
+			restored.Store(true)
+		}
 		// Onto a monitor of another scale: Windows resized the window for
 		// that scale on the way, so the place is set once more, now that it
 		// is there.

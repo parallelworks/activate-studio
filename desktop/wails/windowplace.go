@@ -57,10 +57,20 @@ func (r winRect) shift(dx, dy int32) winRect {
 	return winRect{r.Left + dx, r.Top + dy, r.Right + dx, r.Bottom + dy}
 }
 
+// pulledInto is r moved, and shrunk where it is larger, so all of it is in
+// work: a saved place partly off the monitor it is on (a monitor that got
+// smaller or changed its scale) comes back onto it, not onto another one.
+func pulledInto(r, work winRect) winRect {
+	w, h := min(r.Right-r.Left, work.Right-work.Left), min(r.Bottom-r.Top, work.Bottom-work.Top)
+	left := min(max(r.Left, work.Left), work.Right-w)
+	top := min(max(r.Top, work.Top), work.Bottom-h)
+	return winRect{left, top, left + w, top + h}
+}
+
 // centredIn is r, its size kept, centred in work, or at work's top left
 // where it is the larger: a saved place whose title bar is on no monitor any
 // more (a monitor unplugged, a laptop undocked) opens there instead, on the
-// monitor nearest to it. fitWindow then shrinks it if it is too large.
+// monitor nearest to it (then pulledInto it, if it is the larger).
 func centredIn(r, work winRect) winRect {
 	w, h := r.Right-r.Left, r.Bottom-r.Top
 	left := work.Left + max(0, (work.Right-work.Left-w)/2)

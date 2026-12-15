@@ -133,6 +133,9 @@ func main() {
 	watchMacWindow()
 
 	winOpts := &windows.Options{
+		// The installed WebView2 runtime, or Microsoft Edge's own copy
+		// on a machine without one (webview_windows.go).
+		WebviewBrowserPath: webviewBrowserPath(),
 		// The web view's own data (local storage, cache) with the
 		// Studio's, not beside the executable.
 		WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),
