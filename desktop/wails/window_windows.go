@@ -128,6 +128,7 @@ func (a *App) startWindows(o *windows.Options) options.WindowStartState {
 func (a *App) nativeWindow() {
 	barAttach(a.ctx)
 	a.limitPermissions()
+	a.allowPopups()
 	a.restorePlace()
 }
 
@@ -194,6 +195,8 @@ func (a *App) closeHook() func(context.Context) bool { return a.beforeClose }
 // OnBeforeClose, which every way of closing it passes through). A window in
 // full screen keeps the place saved before.
 func (a *App) beforeClose(ctx context.Context) bool {
+	// The pop-ups close with it (popup_windows.go).
+	closePopups()
 	if a.ctx == nil || wruntime.WindowIsFullscreen(a.ctx) {
 		return false
 	}
@@ -225,16 +228,5 @@ func (a *App) limitPermissions() {
 	if !ok || chromium == nil {
 		return
 	}
-	onWindowThreadWait(a.ctx, func() {
-		for k := edge.CoreWebView2PermissionKind(0); k <= 12; k++ {
-			chromium.SetPermission(k, edge.CoreWebView2PermissionStateAllow)
-		}
-		for _, k := range []edge.CoreWebView2PermissionKind{
-			edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionKindGeolocation,
-			edge.CoreWebView2PermissionKindNotifications, edge.CoreWebView2PermissionKindOtherSensors,
-		} {
-			chromium.SetPermission(k, edge.CoreWebView2PermissionStateDeny)
-		}
-		setFieldNil(chromium, "globalPermission")
-	})
+	onWindowThreadWait(a.ctx, func() { limitChromium(chromium) })
 }

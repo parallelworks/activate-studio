@@ -57,17 +57,19 @@ func onMachine(t *testing.T, key, host string) {
 }
 
 func TestSocketPaths(t *testing.T) {
-	s := New(newPlatform(t, map[string]string{"XDG_STATE_HOME": "/st"}))
-	byHost := "/st/pw/code-Mac.local.sock"
+	// An absolute folder of this system's (on Windows "/st" is not one).
+	st := t.TempDir()
+	s := New(newPlatform(t, map[string]string{"XDG_STATE_HOME": st}))
+	byHost := filepath.Join(st, "pw", "code-Mac.local.sock")
 	onMachine(t, ioregKey, "Mac.local")
-	if got := s.SocketPaths(); !slices.Equal(got, []string{"/st/pw/code-" + ioregKey + ".sock", byHost}) {
+	if got := s.SocketPaths(); !slices.Equal(got, []string{filepath.Join(st, "pw", "code-"+ioregKey+".sock"), byHost}) {
 		t.Fatal(got)
 	}
 	onMachine(t, "Mac.local", "Mac.local")
 	if got := s.SocketPaths(); !slices.Equal(got, []string{byHost}) {
 		t.Fatal(got)
 	}
-	s = New(newPlatform(t, map[string]string{"XDG_STATE_HOME": "/st", "PW_CODE_SOCKET": "/my.sock"}))
+	s = New(newPlatform(t, map[string]string{"XDG_STATE_HOME": st, "PW_CODE_SOCKET": "/my.sock"}))
 	if got := s.SocketPaths(); !slices.Equal(got, []string{"/my.sock"}) {
 		t.Fatal(got)
 	}

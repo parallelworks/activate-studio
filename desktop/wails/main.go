@@ -18,6 +18,12 @@
 // One shell runs per data folder. A second launch asks the first to bring
 // its window forward and exits.
 //
+// On Windows an installed app's server is not the window's child: the same
+// program started with --background runs it, at login and whenever the
+// window opens with none running, and keeps it running when the window
+// closes, as the Mac's LaunchAgent does; the window attaches to it
+// (bghost.go). --stop ends it, which the installers and uninstallers run.
+//
 // Environment:
 //
 //	STUDIO_TREE            the payload tree (studio-run.sh, node/, app/); default: the
@@ -93,6 +99,10 @@ func main() {
 	}
 	// macOS: the launcher's flags (--install, --stop, --uninstall, --help).
 	if code, ok := maybePassThrough(); ok {
+		os.Exit(code)
+	}
+	// Windows: the background server, and --stop, which ends it (bghost.go).
+	if code, ok := maybeBackground(); ok {
 		os.Exit(code)
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version") {

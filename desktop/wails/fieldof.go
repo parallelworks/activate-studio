@@ -46,3 +46,18 @@ func setFieldNil(v any, name string) bool {
 	f.Set(reflect.Zero(f.Type()))
 	return true
 }
+
+// setFieldUintptr sets the uintptr field name of the struct v points to,
+// unexported or not (popup_windows.go gives a web view its window this way).
+func setFieldUintptr(v any, name string, x uintptr) bool {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	f := rv.Elem().FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Uintptr {
+		return false
+	}
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetUint(uint64(x))
+	return true
+}

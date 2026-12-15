@@ -49,6 +49,10 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#PayloadDir}\ACTIVATE Studio\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; This version's program, only to stop the background server before the files
+; are replaced (PrepareToInstall): an earlier version's would take --stop for
+; a launch.
+Source: "{#PayloadDir}\ACTIVATE Studio\ACTIVATE Studio.exe"; DestName: "studio-stop.exe"; Flags: dontcopy
 ; The Visual C++ runtime the build ships, beside the programs that load it
 ; (the window in the app's folder, the server in app\bin): Windows looks in
 ; the program's folder first, so the app does not depend on the
@@ -62,6 +66,12 @@ Source: "{#VcDllsDir}\*.dll"; DestDir: "{app}\app\bin"; Flags: skipifsourcedoesn
 Name: "{userprograms}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\ACTIVATE Studio"; Filename: "{app}\ACTIVATE Studio.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
+[Registry]
+; The background server at login, with no window, as the Mac app's LaunchAgent
+; starts its server (desktop/wails/bghost.go); listed in Task Manager's
+; Startup apps, where it can be turned off. Uninstalling removes it.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ACTIVATE Studio"; ValueData: """{app}\ACTIVATE Studio.exe"" --background"; Flags: uninsdeletevalue
+
 [Run]
 Filename: "{app}\ACTIVATE Studio.exe"; Description: "Launch ACTIVATE Studio"; Flags: nowait postinstall skipifsilent
 
@@ -69,3 +79,34 @@ Filename: "{app}\ACTIVATE Studio.exe"; Description: "Launch ACTIVATE Studio"; Fl
 ; The folder whole: the app updates itself by replacing it, so files the
 ; installer never wrote (the updated version's) are there by uninstall time.
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+// The background server runs from the app's folder and holds its files, and
+// keeps running when the window closes: it is stopped (--stop, which waits
+// for it and its server to end) before the files are replaced, and before
+// they are removed. An open window is closed by Setup's own check for files
+// in use, which follows this.
+procedure StopBackgroundServer(Exe: String);
+var
+  Code: Integer;
+begin
+  if not Exec(Exe, '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Could not stop the background server: ' + SysErrorMessage(Code));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if FileExists(ExpandConstant('{app}\ACTIVATE Studio.exe')) then
+  begin
+    ExtractTemporaryFile('studio-stop.exe');
+    StopBackgroundServer(ExpandConstant('{tmp}\studio-stop.exe'));
+  end;
+  Result := '';
+end;
+
+// Once the uninstall is confirmed, before anything is removed.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\ACTIVATE Studio.exe')) then
+    StopBackgroundServer(ExpandConstant('{app}\ACTIVATE Studio.exe'));
+end;

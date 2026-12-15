@@ -6,8 +6,10 @@ package updates
 // and Windows keeps a running program's file locked, so neither the folder
 // nor the program in it can be replaced while the app runs. The update is
 // unpacked and checked beside the folder (.ACTIVATE Studio.new); a
-// PowerShell helper outside it waits for the window and this server to end,
-// moves the old folder aside, moves the new one in, and starts it.
+// PowerShell helper outside it waits for the window, the background server
+// that runs this server and this server to end, moves the old folder aside,
+// moves the new one in, and starts it: the window again if one was open,
+// else the background server alone.
 
 import (
 	"fmt"
@@ -50,7 +52,7 @@ func (u *Updater) swapWindows(p *prepared) error {
 	}
 	cmd.Stdout, cmd.Stderr = errLog, errLog
 	// detachHelper puts it outside this server's job object, which ends with
-	// the window; it must outlive both.
+	// the background server; it must outlive both.
 	detachHelper(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = errLog.Close()
@@ -73,8 +75,9 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 
 func swapScript(p swapPaths) string {
 	return fmt.Sprintf(`# Written by ACTIVATE Studio's updater: replace the app once it has quit.
-# The window's program and this server are locked while they run, so the
-# folder can only be renamed after both have ended.
+# The window's program, the background server's (the same program) and this
+# server are locked while they run, so the folder can only be renamed after
+# all of them have ended.
 $ErrorActionPreference = 'Continue'
 $app = %s
 $new = %s
@@ -87,14 +90,35 @@ $shellPid = %d
 # open: it runs with no window and no console.
 $log = Join-Path $updates 'swap.log'
 function Say($m) { Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $m) -ErrorAction SilentlyContinue }
-Say "start: $app, waiting for the window ($shellPid)"
+Say "start: $app, waiting for $shellPid"
 
-# The window, which is this server's parent; it quits once the server exits.
+# Programs running from the app's folder, the window and the background
+# server among them. Another user's show no path to this one.
+function FromApp {
+  @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.ExecutablePath -and $_.ExecutablePath.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)
+    })
+}
+
+# This server's parent: the background server (or, without one, the window),
+# which ends once the server exits; the window quits on the update's word.
 for ($i = 0; $i -lt 600; $i++) {
   if (-not (Get-Process -Id $shellPid -ErrorAction SilentlyContinue)) { break }
   Start-Sleep -Milliseconds 200
 }
-Say "the window ($shellPid) has ended"
+Say "$shellPid has ended"
+for ($i = 0; $i -lt 240; $i++) {
+  $left = @(FromApp)
+  if ($left.Count -eq 0) { break }
+  if ($i -eq 0 -or $i -eq 120) { Say ("still running from the app: " + (($left | ForEach-Object { "$($_.ProcessId) $($_.Name)" }) -join ', ')) }
+  Start-Sleep -Milliseconds 500
+}
+# A window that was open left this note as it quit: it is opened again after
+# the swap. With none, only the background server starts again.
+$note = Join-Path $updates 'open-window'
+$hadWindow = Test-Path -LiteralPath $note
+Remove-Item -LiteralPath $note -Force -ErrorAction SilentlyContinue
+Say "a window was open: $hadWindow"
 
 # Windows can take a moment after a process ends to let go of its program.
 $swapped = $false
@@ -145,8 +169,13 @@ Remove-Item -LiteralPath (Join-Path $updates 'swap.json') -Force -ErrorAction Si
 # The copy just moved aside stays until the new server has run a minute and
 # removes it (retire.go), as on the other platforms.
 try {
-  Start-Process -FilePath $exe -WorkingDirectory $app -ErrorAction Stop
-  Say "opened $exe"
+  if ($hadWindow) {
+    Start-Process -FilePath $exe -WorkingDirectory $app -ErrorAction Stop
+    Say "opened $exe"
+  } else {
+    Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $updates -ErrorAction Stop
+    Say "started $exe --background"
+  }
 } catch {
   Say "the new app could not be opened: $($_.Exception.Message)"
 }

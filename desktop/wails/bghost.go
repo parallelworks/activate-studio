@@ -1,0 +1,626 @@
+package main
+
+// The background server of the Windows app, as the Mac app's LaunchAgent is:
+// the Studio's server keeps running when the window closes, and the window
+// opened again attaches to it. It is the app's own program started with
+// --background (at login from the Run key the installers write, or by the
+// window when none is running): no window, a Supervisor that starts the
+// server, starts it again on exit 75 and 76 and, after a crash, after a
+// pause that doubles to a minute (studio-run.sh's loop), and a control socket
+// in the data folder's name the window and --stop talk to.
+//
+// One background server per data folder: it holds run\server.lock, and a
+// second one started while it runs finds the lock taken and exits. The
+// socket speaks lines: the server writes a hello (its pid and program) on
+// every connection; then "watch" streams the Supervisor's events, the last
+// one first, "retry" and "restart <reason>" pass to the Supervisor, and
+// "stop" ends the server and the background server with it, answering once
+// the server has ended.
+//
+// The window (hostServer) is a serverRunner like the Mac's launcherServer:
+// it starts the background server when none answers, follows its events,
+// and leaves it running when it closes. A background server running another
+// copy's program (an install moved with install.ps1 -Dest) is stopped and
+// this copy's started in its place, as the Mac launcher hands over from an
+// older copy.
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// hostSocketPath is the background server's control socket for a data
+// folder, beside the window's (instance.go), in the temporary folder: a
+// socket path is limited to about a hundred characters.
+func hostSocketPath(dataDir string) string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	sum := sha256.Sum256([]byte(dataDir))
+	return filepath.Join(dir, fmt.Sprintf("activate-studio-server-%x.sock", sum[:6]))
+}
+
+// hostMsg is one line on the control socket.
+type hostMsg struct {
+	Kind    string `json:"kind"` // hello, starting, ready, failed, relaunch, stopped, ok, error
+	Port    int    `json:"port,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	RetryOf string `json:"retryOf,omitempty"`
+	Message string `json:"message,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Exe     string `json:"exe,omitempty"`
+}
+
+func msgOf(e ServerEvent) hostMsg {
+	return hostMsg{Kind: e.Kind, Port: e.Port, Reason: e.Reason, RetryOf: e.RetryOf, Message: e.Message}
+}
+
+func (m hostMsg) event() ServerEvent {
+	return ServerEvent{Kind: m.Kind, Port: m.Port, Reason: m.Reason, RetryOf: m.RetryOf, Message: m.Message}
+}
+
+// --- the background server ----------------------------------------------
+
+// serverHost serves the control socket for a Supervisor.
+type serverHost struct {
+	sup serverRunner
+	exe string
+	l   net.Listener
+
+	mu       sync.Mutex
+	last     *ServerEvent
+	watchers map[chan ServerEvent]bool
+	conns    map[net.Conn]bool
+	closed   bool
+}
+
+func newServerHost(l net.Listener, exe string) *serverHost {
+	return &serverHost{l: l, exe: exe, watchers: map[chan ServerEvent]bool{}, conns: map[net.Conn]bool{}}
+}
+
+// event is the Supervisor's Events: kept for a window that attaches later,
+// and passed to every window watching. A watcher that does not keep up (its
+// window hung) is dropped; it attaches again when it can.
+func (h *serverHost) event(e ServerEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.last = &e
+	for ch := range h.watchers {
+		select {
+		case ch <- e:
+		default:
+			delete(h.watchers, ch)
+			close(ch)
+		}
+	}
+}
+
+// serve answers the socket until close.
+func (h *serverHost) serve() {
+	for {
+		c, err := h.l.Accept()
+		if err != nil {
+			return
+		}
+		h.mu.Lock()
+		if h.closed {
+			h.mu.Unlock()
+			c.Close()
+			return
+		}
+		h.conns[c] = true
+		h.mu.Unlock()
+		go h.answer(c)
+	}
+}
+
+func writeMsg(c net.Conn, m hostMsg) error {
+	b, _ := json.Marshal(m)
+	_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := c.Write(append(b, '\n'))
+	return err
+}
+
+func (h *serverHost) answer(c net.Conn) {
+	defer func() {
+		h.mu.Lock()
+		delete(h.conns, c)
+		h.mu.Unlock()
+		c.Close()
+	}()
+	if writeMsg(c, hostMsg{Kind: "hello", PID: os.Getpid(), Exe: h.exe}) != nil {
+		return
+	}
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	cmd, arg, _ := strings.Cut(strings.TrimSpace(line), " ")
+	switch cmd {
+	case "watch":
+		h.watch(c)
+	case "retry":
+		h.sup.Retry()
+		_ = writeMsg(c, hostMsg{Kind: "ok"})
+	case "restart":
+		if arg == "" {
+			arg = "relaunch"
+		}
+		h.sup.Restart(arg)
+		_ = writeMsg(c, hostMsg{Kind: "ok"})
+	case "stop":
+		// The server and everything it started end before the answer; the
+		// background server exits once Run has returned (runServerHost),
+		// which closes this connection.
+		h.sup.Stop()
+		_ = writeMsg(c, hostMsg{Kind: "stopped"})
+		h.waitClosed(c)
+	default:
+		_ = writeMsg(c, hostMsg{Kind: "error", Message: "unknown request " + cmd})
+	}
+}
+
+// watch streams events to one window, the last one first, until it goes or
+// the background server ends.
+func (h *serverHost) watch(c net.Conn) {
+	ch := make(chan ServerEvent, 64)
+	h.mu.Lock()
+	if h.last != nil {
+		ch <- *h.last
+	}
+	if h.closed {
+		close(ch)
+	} else {
+		h.watchers[ch] = true
+	}
+	h.mu.Unlock()
+	// The window closing its end shows as a read that returns.
+	gone := make(chan struct{})
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			if _, err := c.Read(buf); err != nil {
+				close(gone)
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if writeMsg(c, msgOf(e)) != nil {
+				return
+			}
+		case <-gone:
+			h.mu.Lock()
+			if h.watchers[ch] {
+				delete(h.watchers, ch)
+				close(ch)
+			}
+			h.mu.Unlock()
+			return
+		}
+	}
+}
+
+// waitClosed holds a stop's connection until the background server ends, so
+// the end of it tells --stop the program has let go of its files.
+func (h *serverHost) waitClosed(c net.Conn) {
+	buf := make([]byte, 64)
+	for {
+		if _, err := c.Read(buf); err != nil {
+			return
+		}
+	}
+}
+
+// close ends the socket: watchers get what is left and then the end of the
+// connection, which tells a window the background server has gone.
+func (h *serverHost) close(final hostMsg) {
+	h.mu.Lock()
+	h.closed = true
+	for ch := range h.watchers {
+		if final.Kind != "" {
+			select {
+			case ch <- final.event():
+			default:
+			}
+		}
+		delete(h.watchers, ch)
+		close(ch)
+	}
+	h.mu.Unlock()
+	_ = h.l.Close()
+	// What the watchers had queued is written before their connections go.
+	time.Sleep(200 * time.Millisecond)
+	h.mu.Lock()
+	for c := range h.conns {
+		c.Close()
+	}
+	h.mu.Unlock()
+}
+
+// runServerHost is the program started with --background: the server for
+// cfg's data folder until it is stopped or an update replaces the app. The
+// exit status is 0 also when another background server already runs.
+func runServerHost(cfg Config, exe string) int {
+	runDir := filepath.Join(cfg.DataDir, "run")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return 1
+	}
+	lock, err := os.OpenFile(filepath.Join(runDir, "server.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return 1
+	}
+	defer lock.Close()
+	if !lockFile(lock) {
+		return 0
+	}
+	sock := hostSocketPath(cfg.DataDir)
+	_ = os.Remove(sock)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		hostLog(cfg.DataDir, "the background server could not listen on %s: %v", sock, err)
+		return 1
+	}
+	defer os.Remove(sock)
+	pidFile := filepath.Join(runDir, "server.pid")
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	defer os.Remove(pidFile)
+
+	h := newServerHost(l, exe)
+	var relaunch bool
+	h.sup = &Supervisor{
+		Tree:        cfg.Tree,
+		RunScript:   cfg.RunScript,
+		Node:        cfg.Node,
+		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
+		GoServer:    cfg.GoServer,
+		SemanticMap: cfg.SemanticMap,
+		AppDir:      cfg.AppDir,
+		DataDir:     cfg.DataDir,
+		KBRoot:      cfg.KBRoot,
+		KeepAlive:   true,
+		Events: func(e ServerEvent) {
+			if e.Kind == "relaunch" {
+				relaunch = true
+			}
+			h.event(e)
+		},
+	}
+	hostLog(cfg.DataDir, "the background server started (pid %d)", os.Getpid())
+	go h.serve()
+	h.sup.Run()
+	final := hostMsg{Kind: "stopped"}
+	if relaunch {
+		// The window quits on the relaunch event itself; the update's
+		// helper waits for both to end.
+		final = hostMsg{}
+		hostLog(cfg.DataDir, "the background server ends for the update")
+	} else {
+		hostLog(cfg.DataDir, "the background server stopped")
+	}
+	h.close(final)
+	return 0
+}
+
+// hostLog adds a line to the server's log, where the window's own lines go.
+func hostLog(dataDir, format string, args ...any) {
+	dir := filepath.Join(dataDir, "logs")
+	_ = os.MkdirAll(dir, 0o755)
+	f, err := os.OpenFile(filepath.Join(dir, "studio.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s shell: %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+}
+
+// --- the window's side ----------------------------------------------------
+
+// hostServer follows the background server for the window.
+type hostServer struct {
+	sock string
+	exe  string
+	// start starts the background server (startServerHost); wait waits for
+	// a process to end, or for the timeout (waitPID).
+	start  func() error
+	wait   func(pid int, timeout time.Duration) bool
+	events func(ServerEvent)
+	// attachFor is how long a background server just started has to answer.
+	attachFor time.Duration
+
+	mu      sync.Mutex
+	port    int
+	stopped bool
+	conn    net.Conn
+	wake    chan string
+	done    chan struct{}
+}
+
+func newHostServer(dataDir, exe string, start func() error, wait func(int, time.Duration) bool, events func(ServerEvent)) *hostServer {
+	return &hostServer{sock: hostSocketPath(dataDir), exe: exe, start: start, wait: wait, events: events,
+		attachFor: 30 * time.Second, wake: make(chan string, 1), done: make(chan struct{})}
+}
+
+func (h *hostServer) Port() int { h.mu.Lock(); defer h.mu.Unlock(); return h.port }
+
+func (h *hostServer) isStopped() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.stopped }
+
+// dial connects to the background server and reads its hello.
+func (h *hostServer) dial() (net.Conn, *bufio.Reader, hostMsg, error) {
+	c, err := net.DialTimeout("unix", h.sock, 2*time.Second)
+	if err != nil {
+		return nil, nil, hostMsg{}, err
+	}
+	r := bufio.NewReader(c)
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	m, err := readMsg(r)
+	_ = c.SetReadDeadline(time.Time{})
+	if err != nil || m.Kind != "hello" {
+		c.Close()
+		if err == nil {
+			err = errors.New("the background server did not say hello")
+		}
+		return nil, nil, hostMsg{}, err
+	}
+	return c, r, m, nil
+}
+
+func readMsg(r *bufio.Reader) (hostMsg, error) {
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return hostMsg{}, err
+	}
+	var m hostMsg
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		return hostMsg{}, err
+	}
+	return m, nil
+}
+
+// sameProgram: two paths name the same program (Windows paths match whatever
+// their case).
+func sameProgram(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// attach connects to the background server of this copy, starting it when
+// none answers, and stopping one of another copy's first.
+func (h *hostServer) attach() (net.Conn, *bufio.Reader, error) {
+	started := false
+	deadline := time.Time{}
+	for {
+		if h.isStopped() {
+			return nil, nil, errors.New("stopped")
+		}
+		c, r, hello, err := h.dial()
+		if err == nil && !sameProgram(hello.Exe, h.exe) {
+			// Another copy's: stopped, and this one's started below.
+			_ = writeLine(c, "stop")
+			drain(c, 15*time.Second)
+			c.Close()
+			if hello.PID > 0 && h.wait != nil {
+				h.wait(hello.PID, 15*time.Second)
+			}
+			continue
+		}
+		if err == nil {
+			return c, r, nil
+		}
+		if !started {
+			if serr := h.start(); serr != nil {
+				return nil, nil, fmt.Errorf("the background server did not start: %w", serr)
+			}
+			started = true
+			deadline = time.Now().Add(h.attachFor)
+		}
+		if time.Now().After(deadline) {
+			return nil, nil, fmt.Errorf("the background server did not answer: %w", err)
+		}
+		select {
+		case <-h.done:
+			return nil, nil, errors.New("stopped")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func writeLine(c net.Conn, s string) error {
+	_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := c.Write([]byte(s + "\n"))
+	return err
+}
+
+// drain reads c until it ends or the timeout passes.
+func drain(c net.Conn, timeout time.Duration) {
+	_ = c.SetReadDeadline(time.Now().Add(timeout))
+	buf := make([]byte, 256)
+	for {
+		if _, err := c.Read(buf); err != nil {
+			return
+		}
+	}
+}
+
+// Run follows the background server until Stop. Its events reach the window
+// as the Supervisor's would; the first launch's are all "launch" until the
+// Studio answers, since the start page is showing whatever the server was
+// doing when the window attached.
+func (h *hostServer) Run() {
+	launching := true
+	reason := ""
+	for {
+		c, r, err := h.attach()
+		if h.isStopped() {
+			if c != nil {
+				c.Close()
+			}
+			return
+		}
+		if err != nil {
+			h.events(ServerEvent{Kind: "failed", Port: h.Port(), Message: "The Studio's server did not start: " + err.Error()})
+			select {
+			case reason = <-h.wake:
+				continue
+			case <-h.done:
+				return
+			}
+		}
+		if writeLine(c, "watch") != nil {
+			c.Close()
+			continue
+		}
+		h.mu.Lock()
+		h.conn = c
+		h.mu.Unlock()
+		ended := ""
+		for {
+			m, err := readMsg(r)
+			if err != nil {
+				break
+			}
+			e := m.event()
+			if launching {
+				e.Reason, e.RetryOf = "launch", ""
+			} else if reason != "" && e.Kind == "ready" {
+				// A window attached again after the background server went:
+				// the page loads again from the one now answering.
+				e.Reason = reason
+			}
+			if e.Kind == "ready" {
+				launching, reason = false, ""
+				h.mu.Lock()
+				h.port = e.Port
+				h.mu.Unlock()
+			}
+			if e.Kind == "stopped" || e.Kind == "relaunch" {
+				ended = e.Kind
+			}
+			if e.Kind == "stopped" {
+				// Stopped from elsewhere (--stop, an installer): the window
+				// says so and starts it again only on Try Again.
+				e = ServerEvent{Kind: "failed", Port: e.Port, Message: "The Studio's background server was stopped."}
+			}
+			h.events(e)
+		}
+		c.Close()
+		h.mu.Lock()
+		h.conn = nil
+		h.mu.Unlock()
+		if h.isStopped() || ended == "relaunch" {
+			return
+		}
+		if ended == "stopped" {
+			select {
+			case reason = <-h.wake:
+				continue
+			case <-h.done:
+				return
+			}
+		}
+		// Gone without a word (ended by Task Manager, a crash): started
+		// again, and the page reloads once it answers.
+		h.events(ServerEvent{Kind: "starting", Port: h.Port(), Reason: "away"})
+		reason = "back"
+	}
+}
+
+// ask sends a request to the background server and waits for the answer.
+func (h *hostServer) ask(req string) error {
+	c, r, _, err := h.dial()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := writeLine(c, req); err != nil {
+		return err
+	}
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	m, err := readMsg(r)
+	if err != nil {
+		return err
+	}
+	if m.Kind == "error" {
+		return errors.New(m.Message)
+	}
+	return nil
+}
+
+func (h *hostServer) poke(reason string) {
+	select {
+	case h.wake <- reason:
+	default:
+	}
+}
+
+// Retry: the background server tries again, or, gone or stopped, is started
+// again.
+func (h *hostServer) Retry() {
+	if h.ask("retry") != nil {
+		h.poke("retry")
+	}
+}
+
+func (h *hostServer) Restart(reason string) {
+	if h.ask("restart "+reason) != nil {
+		h.poke(reason)
+	}
+}
+
+// Stop stops following; the background server keeps running, as the Mac's
+// does when its window closes.
+func (h *hostServer) Stop() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.stopped {
+		h.stopped = true
+		close(h.done)
+		if h.conn != nil {
+			h.conn.Close()
+		}
+	}
+}
+
+// stopHost ends the background server at sock and waits until its program
+// has ended: File, Stop Background Server, and --stop, which the installers
+// and the uninstallers run. False when none answered.
+func stopHost(sock string, wait func(int, time.Duration) bool) bool {
+	h := &hostServer{sock: sock}
+	c, _, hello, err := h.dial()
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	if writeLine(c, "stop") != nil {
+		return false
+	}
+	// The answer comes once the server has ended, and the connection ends
+	// with the background server.
+	drain(c, 30*time.Second)
+	if hello.PID > 0 && wait != nil {
+		wait(hello.PID, 15*time.Second)
+	}
+	return true
+}

@@ -402,6 +402,31 @@ function Leftovers {
 }
 function Wait-Gone { Wait-Until 20 { @(Leftovers).Count -eq 0 } }
 function Show-Remaining { Indent (@(Leftovers) | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }) }
+# The app's own processes: its windows, and its background server
+# (ACTIVATE Studio.exe --background), which runs the Studio's server as the
+# Mac's LaunchAgent does and outlives the window.
+function AppProcesses { @(Get-CimInstance Win32_Process -Filter "Name='$Name.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $Exe }) }
+function HostProcesses { @(AppProcesses | Where-Object { $_.CommandLine -match '\s--background(\s|$)' }) }
+function WindowProcesses { @(AppProcesses | Where-Object { $_.CommandLine -notmatch '\s--background(\s|$)' }) }
+function Answers([int]$Port) {
+  if ($Port -le 0) { return $false }
+  try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:$Port/api/version").StatusCode -eq 200 } catch { $false }
+}
+# Close-Background: the background server of a data folder stopped as the
+# uninstaller stops it (ACTIVATE Studio.exe --stop), for a section that needs
+# the server started afresh, as a setting it reads when it starts.
+function Close-Background([string]$DataFolder = $Data) {
+  if (-not (Test-Path -LiteralPath $Exe)) { return }
+  $was = $env:STUDIO_DATA_DIR
+  $env:STUDIO_DATA_DIR = $DataFolder
+  try {
+    $p = Start-Process -FilePath $Exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+  } finally { $env:STUDIO_DATA_DIR = $was }
+  [void](Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 })
+}
+$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+function RunValue { (Get-ItemProperty -Path $RunKey -Name $Name -ErrorAction SilentlyContinue).$Name }
 
 # --- the window's page, through the self test's hold plan ---------------------------
 # Hands a script to the page (eval.js in the test folder) and waits until the
@@ -779,7 +804,11 @@ Check 'an index build ran and a search for a word found the document' { $Sum.sea
 Check 'relaunch: the server restarted and the page drew again' { $Sum.relaunch -eq $true }
 Check 'the server moved to another port and the window followed it' { $Sum.moved -eq $true }
 Check 'the check did not run out of time' { $Sum.timeout -eq $false }
-if (Wait-Gone) { Ok 'after the window closed nothing of the Studio''s was left running' } else { Bad 'left running after the window closed:'; Show-Remaining }
+$bg = @(HostProcesses)
+$bgSrv = @(ServerProcesses)
+Check 'the window closed and its background server keeps running, as on a Mac: one ACTIVATE Studio.exe --background, and the server under it' {
+  (Wait-Until 10 { (WindowProcesses).Count -eq 0 }) -and $bg.Count -eq 1 -and $bgSrv.Count -eq 1 -and $bgSrv[0].ParentProcessId -eq $bg[0].ProcessId
+}
 Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
 if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
@@ -791,6 +820,9 @@ if ($Zip) {
   Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
 }
 Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
+Check 'installing stopped the background server first' { Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 } }
+if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after installing again:'; Show-Remaining }
+Check "it starts the background server when this user signs in (HKCU Run: $(RunValue))" { (RunValue) -eq "`"$Exe`" --background" }
 
 # --- a program started by hand ----------------------------------------------
 if ($Zip) {
@@ -824,12 +856,20 @@ if (Wait-Ready $h1) {
   $r = Results $h1
   $Port = [int]$r.results.checks.serverPort
   $srv = @(ServerProcesses)
-  Check 'one studio-server.exe runs, from the app''s folder, started by the window' { $srv.Count -eq 1 -and $srv[0].ParentProcessId -eq $shellPid }
+  $hst = @(HostProcesses)
+  Check 'one studio-server.exe runs, from the app''s folder, under the background server the window started (ACTIVATE Studio.exe --background)' {
+    $srv.Count -eq 1 -and $hst.Count -eq 1 -and $srv[0].ParentProcessId -eq $hst[0].ProcessId -and $hst[0].ParentProcessId -eq $shellPid
+  }
+  $SrvPid = 0
+  $HostPid = 0
+  if ($srv.Count -ge 1) { $SrvPid = $srv[0].ProcessId }
+  if ($hst.Count -ge 1) { $HostPid = $hst[0].ProcessId }
   if ($srv.Count -ge 1) {
     $sp = Get-Process -Id $srv[0].ProcessId
     # A zero job handle asks whether the process is in any job at all, not
-    # whether it is in this window's: it shows only that much. The kill
-    # below, which leaves Windows to end the server, is the proof.
+    # whether it is in the background server's: it shows only that much.
+    # Killing the background server below, which leaves Windows to end the
+    # server, is the proof.
     Check 'the server is in a job object (with a zero handle, only that it is in some job; the kill below is the proof)' { $inJob = $false; [void][StudioWin]::IsProcessInJob($sp.Handle, [IntPtr]::Zero, [ref]$inJob); $inJob }
     $listen = @(Get-NetTCPConnection -State Listen -OwningProcess $srv[0].ProcessId -ErrorAction SilentlyContinue)
     Check "the server listens on 127.0.0.1:$Port and nowhere else, which Windows Firewall does not ask about" {
@@ -845,8 +885,8 @@ if (Wait-Ready $h1) {
   Indent ('menus: ' + (($items | ForEach-Object { $f = $_.Split('|'); "$($f[0]) > $($f[1])" }) -join '; '))
   $tops = @($items | ForEach-Object { $_.Split('|')[0] } | Select-Object -Unique)
   Check 'it has the menu bar File, View, Help' { ($tops -join ',') -eq 'File,View,Help' }
-  Check 'with Run Setup and Exit; Reload, Actual Size, Zoom In, Zoom Out and Full Screen; Check for Updates and About' {
-    $want = @('File|Run Setup*', 'File|Exit', 'View|Reload', 'View|Actual Size', 'View|Zoom In', 'View|Zoom Out', 'View|Full Screen', 'Help|Check for Updates*', 'Help|About*')
+  Check 'with Run Setup, Stop Background Server and Exit; Reload, Actual Size, Zoom In, Zoom Out and Full Screen; Check for Updates and About' {
+    $want = @('File|Run Setup*', 'File|Stop Background Server', 'File|Exit', 'View|Reload', 'View|Actual Size', 'View|Zoom In', 'View|Zoom Out', 'View|Full Screen', 'Help|Check for Updates*', 'Help|About*')
     @($want | Where-Object { $w = $_; -not ($items | Where-Object { ($_.Split('|')[0..1] -join '|') -like $w }) }).Count -eq 0
   }
   Resize-Window $hw
@@ -991,44 +1031,44 @@ if (Wait-Ready $h1) {
   Check 'a second launch exits at once and says the first was brought forward' { $exited2 -and $again.Process.ExitCode -eq 0 -and $err -match 'already running' }
   Check 'the first window, minimized, is shown again' { $wasMin -and (Wait-Until 10 { -not [StudioWin]::IsIconic($hw) }) }
   # The second copy has just exited; its window object and the processes
-  # around it take a moment to leave the process table, and the first
-  # server may be mid-restart behind the scenes. Sample until the state
-  # settles rather than at one instant, and on failure say which part
-  # drifted, so a real second window or server names itself. The server
-  # is the one the window started: a pass the server runs (extract, embed)
-  # is a studio-server.exe too, whose command line CIM can report as empty
-  # while it starts or ends, so the no-arguments rule alone counts it.
+  # around it take a moment to leave the process table, and the server may
+  # be mid-restart behind the scenes. Sample until the state settles rather
+  # than at one instant, and on failure say which part drifted, so a real
+  # second window or server names itself. The server is the one the
+  # background server runs: a pass the server runs (extract, embed) is a
+  # studio-server.exe too, whose command line CIM can report as empty while
+  # it starts or ends, so the no-arguments rule alone counts it.
   $one = Wait-Until 10 {
-    -not $h1.Process.HasExited -and @(Get-Process -Name $Name -ErrorAction SilentlyContinue).Count -eq 1 -and
-      @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $h1.Process.Id }).Count -eq 1
+    -not $h1.Process.HasExited -and (WindowProcesses).Count -eq 1 -and (HostProcesses).Count -eq 1 -and
+      @(ServerProcesses | Where-Object { $_.ParentProcessId -eq $HostPid }).Count -eq 1
   }
-  $winNames = @(Get-Process -Name $Name -ErrorAction SilentlyContinue)
+  $winNames = @(WindowProcesses)
+  $hostNames = @(HostProcesses)
   $srvNames = @(ServerProcesses)
-  $ownSrv = @($srvNames | Where-Object { $_.ParentProcessId -eq $h1.Process.Id })
   Note ("after the second launch: first window exited=" + $h1.Process.HasExited +
-    ", windows=" + $winNames.Count + " (" + (($winNames | ForEach-Object { $_.Id }) -join ',') + ")" +
+    ", windows=" + $winNames.Count + " (" + (($winNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
+    ", background servers=" + $hostNames.Count + " (" + (($hostNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
     ", servers=" + $srvNames.Count + " (" + (($srvNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
-    ", the window's own=" + $ownSrv.Count + " (" + (($ownSrv | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
     ", their parents=" + (($srvNames | ForEach-Object { $_.ParentProcessId }) -join ',') + ")")
-  Check 'the first is still running, the one window and the one server' { $one }
-  # Both scripts enumerate every process and read its path inside a try, so
-  # another user's process (the case that used to stop them with "Access is
-  # denied") is passed over. The test runs as one user and cannot start a
+  Check 'the first is still running: the one window, the one background server and its one server' { $one }
+  # Both scripts read each process's path through CIM, which gives another
+  # user's none (the case that used to stop them with "Access is denied"), so
+  # it is passed over. The test runs as one user and cannot start a
   # process as another, so the multi-user case (another user's window of the
   # same name running) is not staged here; it is checked by hand
   # (docs/WINDOWS-NATIVE.md, Testing it on Windows).
   if ($Zip) {
     $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-running'
-    Check 'install.ps1 refuses to replace the app while it runs' { $code -ne 0 -and (LogOf 'install-running') -match 'is running' }
+    Check 'install.ps1 refuses to replace the app while its window is open' { $code -ne 0 -and (LogOf 'install-running') -match 'is open' }
     $code = Invoke-Script (Join-Path $Dest 'uninstall.ps1') '-Quiet' 'uninstall-running'
-    Check 'uninstall.ps1 refuses while it runs' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is running' -and (Test-Path -LiteralPath $Exe) }
+    Check 'uninstall.ps1 refuses while its window is open' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is open' -and (Test-Path -LiteralPath $Exe) }
   }
 
   $closed = Close-Studio $h1
   Check 'closing the window (WM_CLOSE, as its X button sends) ends it with exit status 0' { $closed -and $h1.Process.ExitCode -eq 0 }
-  Check 'the server ended with it' { Wait-Until 15 { (ServerProcesses).Count -eq 0 } }
-  Check "port $Port is free" { Wait-Until 10 { -not (Listening $Port) } }
-  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running, WebView2''s processes included' } else { Bad 'left running after the window closed:'; Show-Remaining }
+  Check "the server keeps running, as on a Mac: it still answers /api/version on port $Port" {
+    (Answers $Port) -and @(ServerProcesses | Where-Object { $_.ProcessId -eq $SrvPid }).Count -eq 1
+  }
   Check 'the window removed its run\shell.pid' { -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
 } else {
   Bad 'the window opened from the Start menu did not come up, or the Studio did not draw'
@@ -1037,27 +1077,64 @@ if (Wait-Ready $h1) {
 }
 Save-Evidence $h1
 
-Section 'The next launch: the zoom it closed with; then killed outright'
+Section 'The next launch: the server it left running, the zoom it closed with; then killed outright'
 $h2 = Open-Studio 'hold2'
 if (Wait-Ready $h2) {
   $hw = MainWindow $h2.Process
   Resize-Window $hw
+  $r = Results $h2
+  $port2 = [int]$r.results.checks.serverPort
+  Check "the window attached to the server already running (pid $SrvPid, port $Port) rather than starting another" {
+    $port2 -eq $Port -and @(ServerProcesses).Count -eq 1 -and @(ServerProcesses)[0].ProcessId -eq $SrvPid -and @(HostProcesses).Count -eq 1
+  }
   $z = Zoom $h2
   Check "the window opened at 125%, as it was closed ($($z.width) px wide)" { $z -and (Same $z.zoom 1.25 0.001) -and $W0 -gt 0 -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
   [void](Invoke-MenuItem $hw 'View|Actual Size')
   $z = Zoom $h2
   Check 'View, Actual Size: back to 100%' { $z -and (Same $z.zoom 1 0.001) -and (Same $z.width $W0 ($W0 * 0.03)) }
-  $r = Results $h2
-  $port2 = [int]$r.results.checks.serverPort
   Stop-Process -Id $h2.Process.Id -Force
-  Check 'the window killed outright (no chance to clean up): Windows ended the server with it' { Wait-Until 10 { (ServerProcesses).Count -eq 0 } }
+  Check 'the window killed outright (no chance to clean up): the server keeps running' {
+    (Wait-Until 10 { $h2.Process.HasExited }) -and (Answers $port2) -and @(ServerProcesses | Where-Object { $_.ProcessId -eq $SrvPid }).Count -eq 1
+  }
+  # The background server killed outright: the job object it put the server
+  # in is closed with it, and Windows ends the server.
+  $hst = @(HostProcesses)
+  foreach ($x in $hst) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
+  Check 'the background server killed outright: Windows ended the server with it' { $hst.Count -eq 1 -and (Wait-Until 10 { (ServerProcesses).Count -eq 0 }) }
   Check "and port $port2 is free" { Wait-Until 10 { -not (Listening $port2) } }
-  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after the window was killed:'; Show-Remaining }
+  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after the background server was killed:'; Show-Remaining }
 } else {
   Bad 'the window did not come up again'
   if ($h2.Process -and -not $h2.Process.HasExited) { Stop-Process -Id $h2.Process.Id -Force }
 }
 Save-Evidence $h2
+
+Section 'File, Stop Background Server: the server stops with the window, as the Mac''s menu item stops it'
+$hStop = Open-Studio 'hold-stop'
+if (Wait-Ready $hStop) {
+  $hw = MainWindow $hStop.Process
+  $r = Results $hStop
+  $portS = [int]$r.results.checks.serverPort
+  Check 'the window started the background server again' { (HostProcesses).Count -eq 1 -and (Answers $portS) }
+  $asked = Invoke-MenuItem $hw 'File|Stop Background Server'
+  $dlg = [IntPtr]::Zero
+  if ($asked) { $dlg = Wait-Dialog $hStop.Process 10 }
+  Check 'it asks first' { $asked -and $dlg -ne [IntPtr]::Zero }
+  if ($dlg -ne [IntPtr]::Zero) {
+    Indent ("asked: " + ((@([StudioWin]::Children($dlg)) | Where-Object { $_ }) -join ' | '))
+    Shot $dlg 'stop-background-ask'
+    # Yes (IDYES).
+    [void][StudioWin]::PostMessage($dlg, 0x0111, [IntPtr]6, [IntPtr]::Zero)
+  }
+  Check 'Yes: the window quits' { $hStop.Process.WaitForExit(30000) }
+  Check 'the background server and its server have stopped' { Wait-Until 30 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 } }
+  Check "port $portS is free" { Wait-Until 10 { -not (Listening $portS) } }
+  if (Wait-Gone) { Ok 'nothing of the Studio''s was left running' } else { Bad 'left running after Stop Background Server:'; Show-Remaining }
+} else {
+  Bad 'the window did not come up'
+  if ($hStop.Process -and -not $hStop.Process.HasExited) { Stop-Process -Id $hStop.Process.Id -Force }
+}
+Save-Evidence $hStop
 
 # --- what the Mac app does too ------------------------------------------------------
 # The caption's colour where nothing is drawn on it: halfway across, a few
@@ -1216,6 +1293,54 @@ new Promise(res => {
   $cam = Ask $h3 "navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'allowed'},e=>e.name)" 30
   Note "the camera: $cam (NotAllowedError is the refusal; NotFoundError means no camera to ask about)"
 
+  # A session popped out, as the Studio's Open beside does it
+  # (web/src/sideBySide.ts): window.open('') then the page's address. As on a
+  # Mac it opens in a Studio window of its own, at the window's zoom.
+  [void](Invoke-MenuItem $hw 'View|Zoom In')
+  $zm = Zoom $h3
+  $before = @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' })
+  $opened = Ask $h3 "(()=>{const w=window.open('','_blank','popup,width=600,height=400');if(!w)return 'refused';window.__pop=w;w.location.href=location.origin+'/#view=library';return 'opened'})()"
+  $script:pop = [IntPtr]::Zero
+  [void](Wait-Until 30 {
+      $script:pop = @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' -and $before -notcontains $_ }) | Select-Object -First 1
+      $null -ne $script:pop -and $script:pop -ne [IntPtr]::Zero
+    })
+  $pop = $script:pop
+  Check "window.open from the page ($opened) opens a window of the app's own (ACTIVATEStudioPopup), not a browser" { $opened -eq 'opened' -and $pop -and $pop -ne [IntPtr]::Zero }
+  if ($pop -and $pop -ne [IntPtr]::Zero) {
+    $script:pp = $null
+    [void](Wait-Until 30 {
+        $v = Ask $h3 "new Promise(r=>setTimeout(r,500)).then(()=>{const w=window.__pop;return JSON.stringify({popup:w.__studioPopup===true,shell:!!w.__studioShell,dpr:w.devicePixelRatio,drawn:!!w.document.querySelector('#root > *'),title:w.document.title})})" 10
+        try { $script:pp = $v | ConvertFrom-Json } catch { $script:pp = $null }
+        $script:pp -and $script:pp.drawn
+      })
+    $pp = $script:pp
+    $pr = WindowRect $pop
+    $mr = WindowRect $hw
+    $wa = [Windows.Forms.Screen]::FromHandle($hw).WorkingArea
+    $scale = 1
+    if ($zm -and $zm.zoom -gt 0) { $scale = $zm.dpr / $zm.zoom }
+    $wantW = [math]::Min([int](1100 * $scale), $wa.Width)
+    $wantH = [math]::Min([int](760 * $scale), $wa.Height)
+    Note ("the pop-up: $(RectText $pr), the window $(RectText $mr), the screen's work area $($wa.Width)x$($wa.Height), scale $scale; its page " + ($pp | ConvertTo-Json -Compress))
+    Check 'the pop-up is the Studio drawn in a window of the app: the shell is there, and its self test is not' { $pp -and $pp.popup -and $pp.shell -and $pp.drawn }
+    Check "it is 1100x760 at this screen's scale, as on a Mac, or the screen's work area where that is smaller ($($wantW)x$($wantH))" {
+      (Same ($pr.Right - $pr.Left) $wantW 4) -and (Same ($pr.Bottom - $pr.Top) $wantH 4)
+    }
+    Check 'it opens a step down and right of the window, inside the screen' {
+      ($pr.Left -ge $wa.Left - 1) -and ($pr.Top -ge $wa.Top - 1) -and ($pr.Right -le $wa.Right + 1) -and ($pr.Bottom -le $wa.Bottom + 1) -and
+      ($pr.Left -ne $mr.Left -or $pr.Top -ne $mr.Top -or $wantW -ge $wa.Width)
+    }
+    Check "the window's zoom ($($zm.zoom)) applies in it: its page sees the same pixel ratio ($($pp.dpr), the window's $($zm.dpr))" { $pp -and $zm -and (Same $pp.dpr $zm.dpr 0.01) }
+    Shot $pop 'popup'
+    # The page closes it (window.close()), as a session's own Close does.
+    [void](Page $h3 'window.__pop.close()')
+    Check 'window.close() in the pop-up closes it, and the window stays' { (Wait-Until 10 { -not [StudioWin]::IsWindow($pop) }) -and -not $h3.Process.HasExited }
+    # One left open closes with the window below.
+    [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href=location.origin+'/#view=library';return 'opened'})()")
+  }
+  [void](Invoke-MenuItem $hw 'View|Actual Size')
+
   # Closed at a size and place of its own, for the next launch.
   [void][StudioWin]::SetWindowPos($hw, [IntPtr]::Zero, 60, 40, 820, 600, 0x0014)
   Start-Sleep -Milliseconds 500
@@ -1260,6 +1385,9 @@ if (Wait-Ready $h5) {
 Save-Evidence $h5
 
 Section 'The system proxy (Internet Options): passed to the server, as the Mac app passes its own'
+# The server reads the proxy when it starts, so the one left running is
+# stopped first.
+Close-Background
 $ie = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
 $proxyNames = @('ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL')
 $savedProxy = @{}
@@ -1310,6 +1438,7 @@ try {
     else { Remove-ItemProperty -Path $ie -Name $k -ErrorAction SilentlyContinue }
   }
 }
+Close-Background
 [void](Wait-Gone)
 
 # --- the Visual C++ runtime -------------------------------------------------------
@@ -1391,6 +1520,7 @@ if (Wait-Ready $v3) {
 }
 Save-Evidence $v3
 Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
+Close-Background
 [void](Wait-Gone)
 
 # --- the update check -------------------------------------------------------------
@@ -1452,6 +1582,8 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
   Check 'the stand-in release server answers' { $feedUp }
   # The app's own update address, as a release build has GitHub's.
   [IO.File]::AppendAllText((Join-Path $Data 'studio.env'), "STUDIO_UPDATE_URL='http://127.0.0.1:$FeedPort'`n", $Utf8)
+  # The server reads studio.env when it starts.
+  Close-Background
 
   $u1 = Open-Studio 'update1'
   if (Wait-Ready $u1) {
@@ -1473,12 +1605,14 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     [void](Ask $u1 "fetch('/api/updates/install',{method:'POST'}).then(r=>r.text()).catch(e=>'the server stopped')" 20)
     $quit = $u1.Process.WaitForExit(180000)
     Check 'the window and its server quit to install it' { $quit }
+    Check 'and the background server with them' { Wait-Until 60 { (HostProcesses).Count -eq 0 } }
     $script:newApp = $null
     $uClock = [Diagnostics.Stopwatch]::StartNew()
     $uFrame = 1
     while ($uClock.Elapsed.TotalSeconds -lt 120) {
-      $script:newApp = Get-Process -Name $Name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $Exe -and $_.Id -ne $u1.Process.Id } | Select-Object -First 1
+      # The new window, not the background server it starts.
+      $script:newApp = @(WindowProcesses | Where-Object { $_.ProcessId -ne $u1.Process.Id }) | Select-Object -First 1 |
+        ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
       if ($script:newApp) { break }
       if ($uFrame -le 20 -and $uClock.Elapsed.TotalSeconds -ge ($uFrame * 0.5)) {
         ScreenFrame ("update-frame-{0:d2}" -f $uFrame)
@@ -1562,8 +1696,9 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
       Check 'the new window is open' { $hw -ne [IntPtr]::Zero }
       if ($hw -ne [IntPtr]::Zero) { Shot $hw 'updated-window' }
       [void](Close-Studio ([pscustomobject]@{ Name = 'updated'; Dir = (Join-Path $T 'updated'); Process = $script:newApp }))
-      Check 'closing it ends its server' { Wait-Until 30 { (ServerProcesses).Count -eq 0 } }
-      if (Wait-Gone) { Ok 'nothing of the Studio''s is left running after the update' } else { Bad 'left running after the update:'; Show-Remaining }
+      Check 'closing it leaves its background server running' { (HostProcesses).Count -eq 1 -and (ServerProcesses).Count -eq 1 }
+      Close-Background
+      if (Wait-Gone) { Ok 'nothing of the Studio''s is left running once that is stopped' } else { Bad 'left running after the update:'; Show-Remaining }
     } else {
       Indent (Get-Content -LiteralPath (Join-Path $Data 'logs\studio.log') -Tail 15 -ErrorAction SilentlyContinue)
       Indent (Get-Content -LiteralPath (Join-Path $Data 'updates\swap.log') -Tail 20 -ErrorAction SilentlyContinue)
@@ -1592,6 +1727,7 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
     if ($u1.Process -and -not $u1.Process.HasExited) { Stop-Process -Id $u1.Process.Id -Force }
   }
   if ($feedProc -and -not $feedProc.HasExited) { Stop-Process -Id $feedProc.Id -Force -ErrorAction SilentlyContinue }
+  Close-Background
   [void](Wait-Gone)
 }
 
@@ -1670,6 +1806,8 @@ if ($redirected) {
       [void](Wait-Gone)
     }
   }
+  # Its own data folder has its own background server.
+  Close-Background $odData
   if (Test-Path -LiteralPath $odData) { Remove-Item -LiteralPath $odData -Recurse -Force -ErrorAction SilentlyContinue }
 }
 try {
@@ -1727,8 +1865,27 @@ try {
   Note "another user's copy not set up: $($_.Exception.Message)"
 }
 
+# --- signed in ---------------------------------------------------------------------
+Section 'As at sign-in: the Run key''s command starts the background server, with no window'
+$atLogin = RunValue
+$bgStart = $null
+if ($atLogin -match '^"([^"]+)"\s+(.*)$') {
+  $bgStart = Start-Process -FilePath $Matches[1] -ArgumentList $Matches[2] -WorkingDirectory $env:USERPROFILE -PassThru
+}
+$loginPort = 0
+Check "it starts ($atLogin)" { $null -ne $bgStart -and (Wait-Until 30 { (HostProcesses).Count -eq 1 }) }
+[void](Wait-Until 120 {
+    $script:lp = 0
+    foreach ($c in @(ServerProcesses)) {
+      foreach ($l in @(Get-NetTCPConnection -State Listen -OwningProcess $c.ProcessId -ErrorAction SilentlyContinue)) { if ($l.LocalAddress -eq '127.0.0.1') { $script:lp = $l.LocalPort } }
+    }
+    $script:lp -gt 0 -and (Answers $script:lp)
+  })
+$loginPort = $script:lp
+Check "the server answers /api/version (port $loginPort) and no window opened" { $loginPort -gt 0 -and (WindowProcesses).Count -eq 0 }
+
 # --- uninstall --------------------------------------------------------------------
-Section 'Uninstall, as Settings, Apps runs it'
+Section 'Uninstall, as Settings, Apps runs it, with the background server running'
 $entry = Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue
 if ($entry) {
   Note "Settings runs: $($entry.UninstallString)"
@@ -1753,6 +1910,8 @@ if (Test-Path -LiteralPath $Dest) {
 Check 'the app''s folder is gone' { -not (Test-Path -LiteralPath $Dest) }
 Check 'the Start menu shortcut is gone' { -not (Test-Path -LiteralPath $Lnk) }
 Check 'the Settings, Apps entry is gone' { -not (Test-Path -Path $UninstallKey) }
+Check 'it stopped the background server and its server first' { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 -and -not (Listening $loginPort) }
+Check 'nothing starts it at sign-in any more (HKCU Run)' { $null -eq (RunValue) }
 Check 'the index, settings and logs are kept' {
   (Test-Path -LiteralPath (Join-Path $Data 'index')) -and (Test-Path -LiteralPath (Join-Path $Data 'studio.env')) -and (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log'))
 }

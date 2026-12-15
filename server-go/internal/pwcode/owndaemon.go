@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -155,7 +154,7 @@ func forSession(ctx context.Context, id string) context.Context {
 
 // notRunning is a dial that found no daemon.
 func notRunning(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, fs.ErrNotExist) || isRefused(err)
 }
 
 // dialAt connects to the account's daemon or the Studio's own.

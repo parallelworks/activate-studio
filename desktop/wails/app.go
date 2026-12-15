@@ -122,6 +122,11 @@ func NewApp(cfg Config) *App {
 		KBRoot:      cfg.KBRoot,
 		Events:      a.onServerEvent,
 	}
+	// Windows: the server runs on in the background when the window closes,
+	// as on the Mac, and the window attaches to it (bghost.go).
+	if r := backgroundRunner(cfg, a.onServerEvent); r != nil {
+		a.sup = r
+	}
 	if cfg.Test {
 		a.test = NewSelfTest(a)
 	}
@@ -325,7 +330,12 @@ func (a *App) onServerEvent(e ServerEvent) {
 	case "relaunch":
 		// The Windows updater put the new version beside the app and left a
 		// helper waiting for this window to end; it swaps the folders and
-		// opens the new copy. Quit so it can.
+		// opens the new copy. Quit so it can. The note tells it a window was
+		// open, so it opens the window again rather than the background
+		// server alone; it reads the note once every program of the app has
+		// ended, so the window's quitting cannot race it.
+		_ = os.MkdirAll(filepath.Join(a.cfg.DataDir, "updates"), 0o755)
+		_ = os.WriteFile(filepath.Join(a.cfg.DataDir, "updates", "open-window"), nil, 0o644)
 		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
 		go func() {
 			time.Sleep(300 * time.Millisecond)

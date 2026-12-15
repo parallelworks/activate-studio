@@ -88,6 +88,13 @@ type Supervisor struct {
 	// had bound the port at 73 s and 95 s were killed by the old 90 s
 	// deadline before they answered; a desktop takes about a second.
 	StartupDeadline time.Duration
+	// KeepAlive: a server that stops for any other reason is started again
+	// after a pause, 2 s doubling to a minute and back to 2 s once one has
+	// run a minute, as studio-run.sh's loop does under the Mac's
+	// LaunchAgent; the window still shows the failure, with Try Again,
+	// meanwhile. The Windows app's background server (bghost.go) sets it;
+	// a window's own server waits for Try Again.
+	KeepAlive bool
 
 	mu       sync.Mutex
 	child    *serverProcess
@@ -111,6 +118,7 @@ func (s *Supervisor) Run() {
 	reason := "launch"
 	retryOf := "" // the reason a startup-retry makes good on
 	attempts := 0 // launches since the server last answered
+	backoff := keepAliveFirst
 	for {
 		s.recoverTree()
 		startedAt := time.Now()
@@ -181,11 +189,24 @@ func (s *Supervisor) Run() {
 			// Wait for Retry (or Stop, which closes the channel). Try Again
 			// gets the automatic retry too, rather than one attempt and a
 			// failure because the failed launches used the budget.
-			r, ok := <-s.retry
-			if !ok {
-				return
+			var after <-chan time.Time
+			if s.KeepAlive {
+				if time.Since(startedAt) > time.Minute {
+					backoff = keepAliveFirst
+				}
+				s.logLine(fmt.Sprintf("the server stopped; starting it again in %s", backoff))
+				after = time.After(backoff)
+				backoff = min(backoff*2, keepAliveMost)
 			}
-			reason = r
+			select {
+			case r, ok := <-s.retry:
+				if !ok {
+					return
+				}
+				reason = r
+			case <-after:
+				reason = "keep-alive"
+			}
 			retryOf = ""
 			attempts = 0
 		}
@@ -315,6 +336,19 @@ func (s *Supervisor) emit(e ServerEvent) {
 }
 
 func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", "studio.log") }
+
+// The pauses before a stopped server is started again under KeepAlive.
+var keepAliveFirst, keepAliveMost = 2 * time.Second, time.Minute
+
+// logLine adds one of the shell's lines to the server's log.
+func (s *Supervisor) logLine(msg string) {
+	f, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s shell: %s\n", time.Now().Format(time.RFC3339), msg)
+}
 
 // startupDeadline: five minutes, since launches on a slow virtual machine have
 // needed more than the old 90 s where a desktop takes about a second, unless a

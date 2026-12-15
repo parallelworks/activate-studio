@@ -74,6 +74,8 @@ func paintBar(color string) {
 	} else {
 		wruntime.WindowSetLightTheme(ctx)
 	}
+	// The pop-ups' captions too (popup_windows.go).
+	paintPopupBars(caption, text, dark)
 }
 
 // barOptions is the theme and caption colors the window opens with: the

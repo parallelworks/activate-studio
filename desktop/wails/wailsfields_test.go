@@ -1,7 +1,7 @@
 package main
 
-// zoom_windows.go, wailswindow.go, window_windows.go and titlebar_windows.go
-// reach into Wails' Windows frontend by name: the context
+// zoom_windows.go, wailswindow.go, window_windows.go, titlebar_windows.go and
+// popup_windows.go reach into Wails' Windows frontend (and go-webview2) by name: the context
 // value "frontend", its fields chromium (*edge.Chromium) and mainWindow
 // (*Window), and the Invoke that Window gets from winc's ControlBase. Only
 // Windows runs that code, so this reads Wails' source, from the module go.mod
@@ -122,8 +122,31 @@ func TestWailsKeepsWhatZoomReaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := fields(f, "Chromium"); c["globalPermission"] != "*CoreWebView2PermissionState" {
+	c := fields(f, "Chromium")
+	if c["globalPermission"] != "*CoreWebView2PermissionState" {
 		t.Errorf("go-webview2's Chromium.globalPermission is %q; window_windows.go clears a *CoreWebView2PermissionState", c["globalPermission"])
+	}
+	// popup_windows.go gives a pop-up's Chromium its window (hwnd), waits for
+	// its web view (inited) and hands that web view (webview) to the
+	// request; it finds the events by their methods in the web view's and
+	// the controller's tables.
+	if c["hwnd"] != "uintptr" || c["inited"] != "uintptr" || c["webview"] != "*ICoreWebView2" {
+		t.Errorf("go-webview2's Chromium: hwnd %q, inited %q, webview %q; popup_windows.go needs uintptr, uintptr, *ICoreWebView2", c["hwnd"], c["inited"], c["webview"])
+	}
+	cw, err := parser.ParseFile(token.NewFileSet(), filepath.Join(mod.Dir, "pkg", "edge", "corewebview2.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vt := fields(cw, "iCoreWebView2Vtbl")
+	if wv := fields(cw, "ICoreWebView2"); wv["vtbl"] != "*iCoreWebView2Vtbl" || vt["AddNewWindowRequested"] != "ComProc" || vt["AddWindowCloseRequested"] != "ComProc" {
+		t.Errorf("go-webview2's ICoreWebView2 table: AddNewWindowRequested %q, AddWindowCloseRequested %q", vt["AddNewWindowRequested"], vt["AddWindowCloseRequested"])
+	}
+	ctl, err := parser.ParseFile(token.NewFileSet(), filepath.Join(mod.Dir, "pkg", "edge", "ICoreWebView2Controller.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := fields(ctl, "_ICoreWebView2ControllerVtbl"); v["Close"] != "ComProc" {
+		t.Errorf("go-webview2's controller table has no Close: %v", v)
 	}
 }
 
