@@ -10,8 +10,12 @@ import { fmtDuration, indexSummary, jobPercent, phaseLine } from '../src/indexAc
 const phase = (id: string, state: string, done: number, total: number, ms: number | null = null) => ({
   id, label: id, state, done, total, unit: 'items', step: null, ms, note: null,
 })
+// One start time for every job made here: jobPercent remembers a job's
+// percent by id and start, so two calls a millisecond apart would read as
+// two jobs and the never-goes-back checks would pass or fail by timing.
+const STARTED = new Date(Date.now() - 65_000).toISOString()
 const job = (over: Partial<IndexJob> = {}): IndexJob => ({
-  id: 4, kind: 'build', dir: '', label: 'Building the index', state: 'running', startedAt: new Date(Date.now() - 65_000).toISOString(),
+  id: 4, kind: 'build', dir: '', label: 'Building the index', state: 'running', startedAt: STARTED,
   runningAt: new Date(Date.now() - 65_000).toISOString(), finishedAt: null, ms: null, error: null, threads: 8, searchableAt: new Date().toISOString(),
   warnings: [], warningCount: 0,
   phases: [phase('names', 'done', 40, 40, 300), phase('documents', 'done', 12, 12, 9000), phase('text', 'running', 450, 1000), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'],
