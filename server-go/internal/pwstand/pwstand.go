@@ -41,6 +41,8 @@ import (
 // Account is a person on the platform and on the clusters.
 type Account struct {
 	Name string `json:"name"`
+	// Organization is the one the account is in.
+	Organization string `json:"organization,omitempty"`
 	// Key is the API key the platform knows as this account's.
 	Key string `json:"key"`
 	// Refused: the platform turns the key away (expired or revoked).
@@ -76,9 +78,20 @@ type Cluster struct {
 	ID   string `json:"id,omitempty"`
 }
 
+// Group is an ACTIVATE group: its name is one of its organization's, its
+// gid the platform's.
+type Group struct {
+	Name         string   `json:"name"`
+	GID          int      `json:"gid"`
+	Organization string   `json:"organization"`
+	Description  string   `json:"description"`
+	Members      []string `json:"members"`
+}
+
 // Config is the platform: its accounts and clusters.
 type Config struct {
 	Accounts []Account `json:"accounts"`
+	Groups   []Group   `json:"groups,omitempty"`
 	Clusters []Cluster `json:"clusters"`
 	// Log is a file each call appends a line to; "" for none.
 	Log string `json:"log,omitempty"`

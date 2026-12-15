@@ -19,6 +19,7 @@
 package mainlib
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -61,7 +62,12 @@ type Person struct {
 	ID          string
 	Username    string
 	Email       string
-	Groups      []string
+	// Groups is the groups the person's sign-in token names.
+	Groups []string
+	// InGroup says whether they are in the ACTIVATE group named (NAME, or
+	// ORGANIZATION/NAME), as the platform answers now; nil where the token
+	// says it, or nobody can be asked (activateGroups).
+	InGroup func(name string) bool
 }
 
 // Getenv reads the settings; tests replace it.
@@ -69,24 +75,13 @@ var Getenv = os.Getenv
 
 // Admin says whether p administers this Studio: its owner (PW_USER) or an
 // account STUDIO_ADMINS names, by user name, id or e-mail, or a group as
-// group:NAME. Names are matched without case.
+// group:NAME. Names are matched without case. Who is named is looked at
+// before which groups they are in, which may have to be asked.
 func Admin(p Person) bool {
 	if p.ID == "" && p.Username == "" && p.Email == "" {
 		return false
 	}
 	is := func(name string) bool {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return false
-		}
-		if g, ok := strings.CutPrefix(name, "group:"); ok {
-			for _, have := range p.Groups {
-				if have != "" && strings.EqualFold(have, g) {
-					return true
-				}
-			}
-			return false
-		}
 		for _, have := range []string{p.Username, p.ID, p.Email} {
 			if have != "" && strings.EqualFold(have, name) {
 				return true
@@ -94,15 +89,70 @@ func Admin(p Person) bool {
 		}
 		return false
 	}
-	if is(Getenv("PW_USER")) {
+	if o := RunsAs(); o != "" && is(o) {
 		return true
 	}
+	var groups []string
 	for _, n := range strings.FieldsFunc(Getenv("STUDIO_ADMINS"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
-		if is(n) {
+		if g, ok := strings.CutPrefix(n, "group:"); ok {
+			if g != "" {
+				groups = append(groups, g)
+			}
+		} else if is(n) {
 			return true
 		}
 	}
+	for _, g := range groups {
+		for _, have := range p.Groups {
+			if have != "" && strings.EqualFold(have, g) {
+				return true
+			}
+		}
+	}
+	if p.InGroup != nil {
+		for _, g := range groups {
+			if p.InGroup(g) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// activateGroups answers InGroup for the person u, whom the ACTIVATE
+// session proxy signed in: its token carries no groups, so the platform is
+// asked for theirs with key, their own ACTIVATE sign-in or key. Only an
+// answer the platform gives for a credential of the very account the token
+// names counts, kept two minutes (platform.PersonGroups); with none, or no
+// key, they are in no group. A group's name is unique only within its
+// organization, and another organization's administrators may make one of
+// the same name, so NAME is a group of the organization this Studio's own
+// credential is in, and ORGANIZATION/NAME names one outright. With another
+// sign-in than the proxy's, the token's groups are all there is.
+func activateGroups(ctx context.Context, pf *platform.Platform, u *auth.User, key string) func(string) bool {
+	account, ok := strings.CutPrefix(u.ID, "user:")
+	if u.Source != "proxy" || !ok || account == "" || key == "" || len(u.Groups) > 0 {
+		return nil
+	}
+	return func(name string) bool {
+		groups, err := pf.PersonGroups(ctx, account, key)
+		if err != nil || len(groups) == 0 {
+			return false
+		}
+		org, group, named := strings.Cut(name, "/")
+		if !named {
+			org, group = pf.Organization(ctx), name
+		}
+		if org == "" || group == "" {
+			return false
+		}
+		for _, g := range groups {
+			if g.Organization == org && strings.EqualFold(g.Name, group) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // RunsAs is the platform user the deployment says this Studio runs as
@@ -211,6 +261,9 @@ func Of(a *app.App, r *http.Request) Person {
 	if u := auth.UserOf(r); u != nil && (p.ID == "" || u.ID == p.ID) {
 		p.ID, p.Username = u.ID, u.Username
 		p.Groups = u.Groups
+		if v.AuthEnabled {
+			p.InGroup = activateGroups(r.Context(), platform.Of(a), u, v.PlatformKey())
+		}
 		if e, ok := u.Claims["email"].(string); ok {
 			p.Email = e
 		}

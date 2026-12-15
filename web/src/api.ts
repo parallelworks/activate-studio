@@ -471,7 +471,9 @@ export interface SpaceAsk { sourceRoot: string; cluster?: string; destination?: 
 export interface ShareNames {
   cluster: string
   users: { name: string; full?: string }[]
-  groups: { name: string; mine?: boolean }[]
+  groups: { name: string; mine?: boolean; activate?: { description?: string; members: number } }[]
+  /** The viewer's ACTIVATE groups a share there cannot name, and why. */
+  absent?: { name: string; description?: string; members: number; why: string }[]
   partial: boolean
   why?: string
 }

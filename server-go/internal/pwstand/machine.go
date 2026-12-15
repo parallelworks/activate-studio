@@ -159,7 +159,7 @@ func askWhoami(id *Identity) (string, error) {
 	if json.Unmarshal(b, &s) != nil {
 		s = strings.TrimSpace(string(b))
 	}
-	return s, nil
+	return strings.TrimPrefix(s, "user:"), nil
 }
 
 // withKey is pw auth --with-api-key: the key on stdin, the platform from

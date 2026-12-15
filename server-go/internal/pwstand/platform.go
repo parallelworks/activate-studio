@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,19 @@ func (p *Platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/api/auth/whoami":
-		send(w, a.Name)
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, "user:"+a.Name)
+	case path == "/api/auth/whoami/organization":
+		send(w, a.Organization)
+	case path == "/api/groups":
+		// The groups the account is in; null where it is in none.
+		var out []any
+		for _, g := range cfg.Groups {
+			if slices.Contains(g.Members, a.Name) {
+				out = append(out, map[string]any{"name": g.Name, "gid": g.GID, "description": g.Description, "organization": g.Organization, "members": len(g.Members)})
+			}
+		}
+		send(w, out)
 	case strings.HasSuffix(path, "/openai/v1/models"):
 		send(w, map[string]any{"object": "list", "data": []any{map[string]any{"id": "stand/model-a", "object": "model", "owned_by": "stand"}}})
 	case strings.HasSuffix(path, "/openai/v1/chat/completions"):
