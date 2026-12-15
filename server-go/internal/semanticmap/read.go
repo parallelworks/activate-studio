@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
 	_ "modernc.org/sqlite" // pure Go: sqlite-vec's tables are read as plain tables, no extension
@@ -168,12 +169,14 @@ func readFolder(c *sql.DB) ([]File, error) {
 		return nil, err
 	}
 	// Whole passages, about TextChars characters of them, so the words at
-	// their cuts can be told apart (wholeWords).
+	// their cuts can be told apart (wholeWords). Each file's cut is the one
+	// its passages' hashes carry: the window the pass cut them with.
 	texts := map[string][]string{}
 	sizes := map[string]int{}
-	if err := scanAll(c, "SELECT fname, ctext FROM gchunks ORDER BY fname, seq", func(r *sql.Rows) error {
-		var f, t sql.NullString
-		if err := r.Scan(&f, &t); err != nil {
+	wins := map[string]embed.Window{}
+	if err := scanAll(c, "SELECT fname, ctext, h FROM gchunks ORDER BY fname, seq", func(r *sql.Rows) error {
+		var f, t, h sql.NullString
+		if err := r.Scan(&f, &t, &h); err != nil {
 			return err
 		}
 		if _, ok := sums[f.String]; !ok || !f.Valid || !t.Valid || t.String == "" || sizes[f.String] >= TextChars {
@@ -181,6 +184,11 @@ func readFolder(c *sql.DB) ([]File, error) {
 		}
 		texts[f.String] = append(texts[f.String], t.String)
 		sizes[f.String] += len([]rune(t.String))
+		if _, ok := wins[f.String]; !ok && h.Valid {
+			if w, ok := embed.CutFromHash(h.String); ok {
+				wins[f.String] = w
+			}
+		}
 		return nil
 	}); err != nil {
 		texts = map[string][]string{}
@@ -192,7 +200,7 @@ func readFolder(c *sql.DB) ([]File, error) {
 		for d, x := range sums[f] {
 			v[d] = float32(x / n)
 		}
-		out = append(out, File{Path: f, Vec: v, Model: model, Terms: fileTerms(wholeWords(texts[f]))})
+		out = append(out, File{Path: f, Vec: v, Model: model, Terms: fileTerms(wholeWords(texts[f], wins[f]))})
 	}
 	return out, nil
 }
@@ -436,7 +444,7 @@ func vectorLine(line []byte, model string) (File, bool) {
 	}
 	var terms []TermCount
 	if row.T != "" {
-		terms = fileTerms(wholeWords([]string{row.T}))
+		terms = fileTerms(wholeWords([]string{row.T}, embed.Window{}))
 	}
 	return File{Path: *row.P, Vec: vec, Model: model, Terms: terms}, true
 }

@@ -31,7 +31,7 @@ for d in sys.argv[3:]:
             i = 0
             while i < len(t) and i < 30000:
                 texts.append(t[i:i + 1000])
-                i += 880
+                i += 680
 rnd = random.Random(7)
 pools = [range(0x20, 0x7F), range(0xA0, 0x250), range(0x300, 0x370), range(0x370, 0x400), range(0x400, 0x530),
          range(0x590, 0x700), range(0x900, 0xE00), range(0x1100, 0x1200), range(0x2000, 0x2BFF), range(0x3000, 0x3100),

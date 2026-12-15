@@ -417,7 +417,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 					if vec {
 						has := false
 						for _, r := range rows {
-							if r.Kind == "vector" && strings.HasPrefix(r.Path, l.ID+sep) {
+							if gufi.IsVectorKind(r.Kind) && strings.HasPrefix(r.Path, l.ID+sep) {
 								has = true
 								break
 							}
@@ -464,7 +464,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	found := func(kind, id string) bool {
 		for _, r := range rows {
-			if r.Kind == kind && strings.HasPrefix(r.Path, id+sep) {
+			if (r.Kind == kind || (kind == "vector" && gufi.IsVectorKind(r.Kind))) && strings.HasPrefix(r.Path, id+sep) {
 				return true
 			}
 		}

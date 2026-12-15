@@ -22,7 +22,7 @@ func TestOpenCacheMovesWithoutRowidCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 200 {
-		if _, err := old.Exec("INSERT INTO emb VALUES (?, ?)", ChunkHash("m", strings.Repeat("x", i+1)), vec(i)); err != nil {
+		if _, err := old.Exec("INSERT INTO emb VALUES (?, ?)", ChunkHash("m", OfflineWindow(), strings.Repeat("x", i+1)), vec(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -43,7 +43,7 @@ func TestOpenCacheMovesWithoutRowidCache(t *testing.T) {
 		t.Fatalf("after open: %q, page size %d, %d rows", ddl, pageSize, n)
 	}
 	var v []byte
-	if err := db.QueryRow("SELECT v FROM emb WHERE h = ?", ChunkHash("m", strings.Repeat("x", 8))).Scan(&v); err != nil || !bytes.Equal(v, vec(7)) {
+	if err := db.QueryRow("SELECT v FROM emb WHERE h = ?", ChunkHash("m", OfflineWindow(), strings.Repeat("x", 8))).Scan(&v); err != nil || !bytes.Equal(v, vec(7)) {
 		t.Fatalf("vector 7 not kept: %v", err)
 	}
 	after, _ := os.Stat(file)
@@ -69,18 +69,18 @@ func TestCachedHashes(t *testing.T) {
 	defer db.Close()
 	var rows [][2]any
 	for i := range 3000 {
-		rows = append(rows, [2]any{ChunkHash("m", strings.Repeat("y", i+1)), bytes.Repeat([]byte{1}, 16)})
+		rows = append(rows, [2]any{ChunkHash("m", OfflineWindow(), strings.Repeat("y", i+1)), bytes.Repeat([]byte{1}, 16)})
 	}
 	if err := insertRows(db, rows); err != nil {
 		t.Fatal(err)
 	}
 	need, want := map[string]bool{}, map[string]bool{}
 	for i := 0; i < 3000; i += 2 {
-		h := ChunkHash("m", strings.Repeat("y", i+1))
+		h := ChunkHash("m", OfflineWindow(), strings.Repeat("y", i+1))
 		need[h], want[h] = true, true
 	}
 	for i := range 300 {
-		need[ChunkHash("other", strings.Repeat("y", i+1))] = true
+		need[ChunkHash("other", OfflineWindow(), strings.Repeat("y", i+1))] = true
 	}
 	for _, size := range []int64{0, 1 << 40} {
 		got, err := cachedHashes(db, need, size)
