@@ -43,8 +43,8 @@ func TestOnePassStagesPerModelK(t *testing.T) {
 	}
 	// The qv table holds only the shared vector: a model's own name never
 	// becomes a LIKE pattern (the gvec query vector comes from qv too).
-	if !strings.Contains(all, "INSERT INTO qv VALUES ('minilm-l6-mean-int8', X'00000000')") {
-		t.Errorf("qv does not hold just the shared vector:\n%s", all)
+	if got := readQueryVectorRows(t, stages[1]); len(got) != 1 || got[0] != [2]string{vecs[0].Pattern, vecs[0].Hex} {
+		t.Errorf("qv = %v, want only the shared vector", got)
 	}
 	// The shared 'v' cap is still there.
 	if !strings.Contains(all, "WHEN 'v' THEN 10") {
