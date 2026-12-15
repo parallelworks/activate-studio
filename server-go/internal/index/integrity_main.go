@@ -65,7 +65,7 @@ func (ix *Indexer) setBuildState(st string) error {
 
 // digest is the settings digest a database built now at s is stamped with.
 func (ix *Indexer) digest(s Settings) string {
-	return SettingsDigest(DepthRecordOf(s).With(ix.SkipDirs(), ix.SkipTypes()))
+	return SettingsDigest(DepthRecordOf(s, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 // recordedDigest is the digest of the record the main index was last built

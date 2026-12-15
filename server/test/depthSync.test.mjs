@@ -194,6 +194,59 @@ test('Text to search by meaning runs the meaning phase alone', { timeout: 120_00
   assert.equal(record().depth, 'meaning-documents')
 })
 
+test('a change of the endpoint model runs the meaning phase over the whole folder', { timeout: 120_000 }, async () => {
+  // The model the passages were embedded with is part of what the index
+  // was built with (depthState.ts), as the depth and its speed are: a save
+  // asks for a sync soon, and that sync re-embeds over the whole folder,
+  // which writes the model's vectors.
+  process.env.EMBED_ENDPOINT_PREVIEW = '1'
+  process.env.STUDIO_EMBED_MODELS = 'test-endpoint-model'
+  process.env.STUDIO_EMBED_ENDPOINT = 'http://127.0.0.1:1/v1'
+  try {
+    assert.equal((await j('PUT', '/api/index/settings', { embedModel: 'test-endpoint-model' })).status, 200)
+    fs.writeFileSync(CALLS, '')
+    await syncNow()
+    const job = (await status()).last
+    assert.equal(job.state, 'done', job.error ?? '')
+    assert.equal(job.label, 'Applying the new index depth: search by meaning')
+    const p = phases(job)
+    assert.deepEqual([p.names, p.documents, p.text], [['skipped', 'unchanged'], ['skipped', 'unchanged'], ['skipped', 'unchanged']])
+    assert.notEqual(p.meaning[1], 'unchanged', 'the meaning phase ran')
+    assert.ok(!calls().includes('text'))
+    assert.equal(record().embedModel, 'test-endpoint-model')
+  } finally {
+    delete process.env.EMBED_ENDPOINT_PREVIEW
+    delete process.env.STUDIO_EMBED_MODELS
+    delete process.env.STUDIO_EMBED_ENDPOINT
+  }
+})
+
+test('a change of the endpoint runs the meaning phase even when the model name is the same', { timeout: 120_000 }, async () => {
+  // The endpoint, not only the model name, is what the passages were
+  // embedded with: the same name served by another URL answers different
+  // distances, so a sync must re-embed. The record keeps the URL.
+  process.env.EMBED_ENDPOINT_PREVIEW = '1'
+  process.env.STUDIO_EMBED_MODELS = 'test-endpoint-model'
+  process.env.STUDIO_EMBED_ENDPOINT = 'http://127.0.0.1:2/v1'
+  try {
+    assert.equal((await j('PUT', '/api/index/settings', { embedModel: 'test-endpoint-model' })).status, 200)
+    fs.writeFileSync(CALLS, '')
+    await syncNow()
+    const job = (await status()).last
+    assert.equal(job.state, 'done', job.error ?? '')
+    assert.equal(job.label, 'Applying the new index depth: search by meaning')
+    const p = phases(job)
+    assert.deepEqual([p.names, p.documents, p.text], [['skipped', 'unchanged'], ['skipped', 'unchanged'], ['skipped', 'unchanged']])
+    assert.notEqual(p.meaning[1], 'unchanged', 'the meaning phase ran')
+    assert.equal(record().embedModel, 'test-endpoint-model')
+    assert.equal(record().embedEndpoint, 'http://127.0.0.1:2/v1')
+  } finally {
+    delete process.env.EMBED_ENDPOINT_PREVIEW
+    delete process.env.STUDIO_EMBED_MODELS
+    delete process.env.STUDIO_EMBED_ENDPOINT
+  }
+})
+
 test('a PDF converted without OCR is converted again by a pass with OCR, and only then', { skip: !(TESSERACT && P.downmarkNative()) && 'needs tesseract and the native downmark', timeout: 120_000 }, async () => {
   const kb = tmp('dsync-pdf-kb-')
   const cache = tmp('dsync-pdf-cache-')

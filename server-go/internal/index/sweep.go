@@ -274,7 +274,7 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		return nil
 	}
-	now := DepthRecordOf(s).With(ix.SkipDirs(), ix.SkipTypes())
+	now := DepthRecordOf(s, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())
 	was := ReadDepthRecord(ix.P.DepthState)
 	var ch *DepthChange
 	if was != nil {
@@ -337,7 +337,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		return nil, ErrCancelled
 	}
 	ix.afterChange("")
-	now := DepthRecordOf(c.settings).With(ix.SkipDirs(), ix.SkipTypes())
+	now := DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())
 	if err := RestampSettings(ix.P.GufiIndex, SettingsDigest(now)); err != nil {
 		return nil, err
 	}

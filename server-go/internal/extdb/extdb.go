@@ -90,8 +90,8 @@ func schemaOf(prefix string) string {
 // that is not the ext_bm25 chunk of the same number (a folder library's
 // vectors are of the passages its search by meaning cut).
 const vecRowsTable = `CREATE TABLE IF NOT EXISTS studio_vectors (asset_id TEXT NOT NULL, outer_file_uuid TEXT NOT NULL, chunk_id INTEGER NOT NULL,
- vector_mechanism TEXT NOT NULL, vector_model_name TEXT NOT NULL, vector_native_dimensions INTEGER NOT NULL, embedding BLOB NOT NULL, chunk_content TEXT,
- PRIMARY KEY (asset_id, chunk_id, vector_mechanism, vector_model_name)) WITHOUT ROWID;`
+ passage INTEGER NOT NULL DEFAULT 0, vector_mechanism TEXT NOT NULL, vector_model_name TEXT NOT NULL, vector_native_dimensions INTEGER NOT NULL, embedding BLOB NOT NULL, chunk_content TEXT,
+ PRIMARY KEY (asset_id, chunk_id, passage, vector_mechanism, vector_model_name)) WITHOUT ROWID;`
 
 // oldViews are the views of the schema the Studio wrote before GUFI main's;
 // a db that has ext_assets_by_file_flat_v has them, and they are dropped
@@ -178,7 +178,11 @@ type File struct {
 // float32 at unit length, the model that made it, and the text it was made
 // from where that is not the ext_bm25 chunk numbered ChunkID.
 type Vector struct {
-	ChunkID   int
+	ChunkID int
+	// Passage is the passage of the chunk this vector was made from: 0 up
+	// when ChunkID names an ext_bm25 chunk. -1 when ChunkID is a folder
+	// passage's own sequence, as a folder library's vectors are.
+	Passage   int
 	ModelName string
 	Dims      int
 	Embedding []byte
@@ -217,7 +221,7 @@ func CreateAs(path, prefix string) (*Artifact, error) {
 	legacy := Legacy(prefix)
 	schema := schemaFor(prefix, db) + "\n" + filesTable
 	if !legacy {
-		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(db)
+		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(db) + "\n" + vecPassageColumn(db)
 	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
@@ -238,6 +242,26 @@ func vecContentColumn(q interface {
 		return "ALTER TABLE studio_vectors ADD COLUMN chunk_content TEXT;"
 	}
 	return ""
+}
+
+// vecPassageColumn brings studio_vectors' key to the passage it holds, for
+// a db made before a chunk was embedded as several passages: the rows it
+// has become the first passage, and the next pass embeds the rest. A key
+// cannot be altered, so the table is made again. "" where it has the
+// column or no studio_vectors yet.
+func vecPassageColumn(q interface {
+	QueryRow(string, ...any) *sql.Row
+}) string {
+	var has, col int
+	q.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&has)
+	q.QueryRow("SELECT count(*) FROM pragma_table_info('studio_vectors') WHERE name = 'passage'").Scan(&col)
+	if has == 0 || col > 0 {
+		return ""
+	}
+	return "ALTER TABLE studio_vectors RENAME TO studio_vectors_old;\n" + vecRowsTable + "\n" +
+		"INSERT INTO studio_vectors (asset_id, outer_file_uuid, chunk_id, passage, vector_mechanism, vector_model_name, vector_native_dimensions, embedding, chunk_content) " +
+		"SELECT asset_id, outer_file_uuid, chunk_id, 0, vector_mechanism, vector_model_name, vector_native_dimensions, embedding, chunk_content FROM studio_vectors_old;\n" +
+		"DROP TABLE studio_vectors_old;"
 }
 
 // States are the files recorded so far, with their states.
@@ -359,8 +383,8 @@ func (a *Artifact) Put(f File) error {
 				if v.Content != "" {
 					content = v.Content
 				}
-				if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-					id, id, v.ChunkID, Mechanism, v.ModelName, v.Dims, v.Embedding, content); err != nil {
+				if _, err := tx.Exec("INSERT OR REPLACE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+					id, id, v.ChunkID, v.Passage, Mechanism, v.ModelName, v.Dims, v.Embedding, content); err != nil {
 					return err
 				}
 			}

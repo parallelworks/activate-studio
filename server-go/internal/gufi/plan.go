@@ -81,14 +81,14 @@ func (p Plan) List() []Stage {
 }
 
 // Args is planArgs: gufi_query's arguments ahead of the index path.
-func (p Plan) Args() []string { return p.args(Delim, p.Stages.K, p.Stages.G) }
+func (p Plan) Args() []string { return p.args(p.Stages.K, p.Stages.G) }
 
-func (p Plan) args(delim, k, g string) []string {
+func (p Plan) args(k, g string) []string {
 	s := p.Stages
 	if p.Raw {
-		return []string{"-n", "8", "-d", delim, "-E", s.E}
+		return []string{"-n", "8", "-d", Delim, "-E", s.E}
 	}
-	out := []string{"-n", "8", "-d", delim, "-a", "1", "-I", s.I, "-K", k}
+	out := []string{"-n", "8", "-d", Delim, "-a", "1", "-I", s.I, "-K", k}
 	for _, x := range s.X {
 		out = append(out, "--external-copy", p.External, x)
 	}

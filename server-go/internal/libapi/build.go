@@ -891,8 +891,8 @@ func phaseProgress(p index.Phase, share string, progress progressFn) {
 	case "text":
 		phase, unit = "Adding the text to the index", "folders"
 	case "meaning":
-		// Its steps (chunk, embed, write) each count files.
-		phase, unit = "Computing search by meaning", "files"
+		// Its passages, then the folders their vectors are written in.
+		phase, unit = "Computing search by meaning", p.Unit
 	default:
 		return
 	}
@@ -1241,7 +1241,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if err := index.LoadCtimes(b.stateFile(id)).Save(sc, nil); err != nil {
 			return err
 		}
-		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
+		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(id), b.skipTypes(id))); err != nil {
 			return err
 		}
 		if err := index.LoadIDs(b.stateFile(id)).KeepTree(tree); err != nil {
@@ -1359,7 +1359,7 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 // digest is the settings digest a database of library id built now at s
 // is stamped with.
 func (b *builds) digest(id string, s index.Settings) string {
-	return index.SettingsDigest(index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id)))
+	return index.SettingsDigest(index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(id), b.skipTypes(id)))
 }
 
 // recordedDigest is the digest of the record library id was last built or
@@ -1375,7 +1375,7 @@ func (b *builds) recordedDigest(id string, s index.Settings) string {
 // nil when there is nothing to run; a depth that only went down, or a
 // library with no record yet, is recorded here.
 func (b *builds) pendingDepthChange(id string, s index.Settings) *index.DepthChange {
-	now := index.DepthRecordOf(s).With(b.skipDirs(id), b.skipTypes(id))
+	now := index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(id), b.skipTypes(id))
 	was := index.ReadDepthRecord(b.depthFile(id))
 	var ch *index.DepthChange
 	if was != nil {
@@ -1411,7 +1411,7 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 			return err
 		}
 	}
-	now := index.DepthRecordOf(s).With(b.skipDirs(d.ID), b.skipTypes(d.ID))
+	now := index.DepthRecordOf(s, b.s.a.Cfg.IndexBase).With(b.skipDirs(d.ID), b.skipTypes(d.ID))
 	if err := index.RestampSettings(d.IndexRoot, index.SettingsDigest(now)); err != nil {
 		return err
 	}

@@ -337,6 +337,15 @@ var phaseDefs = []struct{ id, label, unit string }{
 	{"meaning", "Search by meaning", "passages"},
 }
 
+// meaningUnit is what a step of the meaning phase counts: the passages it
+// embeds, then the folders whose vectors it writes.
+func meaningUnit(step string) string {
+	if step == "write" {
+		return "folders"
+	}
+	return "passages"
+}
+
 func newPhases() []*Phase {
 	out := make([]*Phase, len(phaseDefs))
 	for i, d := range phaseDefs {
@@ -665,6 +674,9 @@ func (h *phaseH) start(total int) error {
 	h.c.with(func(*IndexJob) {
 		h.t0 = time.Now()
 		h.p.State, h.p.Done, h.p.Total, h.p.Step, h.p.MS, h.p.Note = "running", 0, total, nil, nil, nil
+		if h.p.ID == "meaning" {
+			h.p.Unit = meaningUnit("")
+		}
 		h.sync()
 	})
 	h.seen()
@@ -680,6 +692,9 @@ func (h *phaseH) progress(done, total int, step *string) {
 			} else {
 				s := *step
 				h.p.Step = &s
+			}
+			if h.p.ID == "meaning" {
+				h.p.Unit = meaningUnit(*step)
 			}
 		}
 		h.sync()

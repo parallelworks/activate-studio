@@ -1164,6 +1164,10 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
 .chat-composer .composer-effort:has(+ .harness-agent-slot) { flex: none; }
 .harness-agent-slot > .code-setting-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .harness-agent-slot > .code-setting-chip:focus-visible { outline-offset: -2px; }
+/* As tall as the composer's other controls where it is pressed with a finger. */
+@media (pointer: coarse), (max-width: 760px) {
+  .harness-agent-slot > .code-setting-chip { min-width: 32px; height: 32px; padding: 0 8px; line-height: 32px; text-align: center; }
+}
 @container (max-width: 28rem) {
   .chat-composer .composer-effort:has(+ .harness-agent-slot) { display: none; }
 }

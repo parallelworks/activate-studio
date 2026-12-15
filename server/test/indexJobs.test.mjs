@@ -141,8 +141,8 @@ test('stopping a build stops its programs, and a job waiting behind it is droppe
   fs.writeFileSync(SLOW, '')
   fs.rmSync(PIDS, { force: true })
   const build = (await j('POST', '/api/index/build')).body
-  await until(() => fs.existsSync(PIDS))
-  const pid = Number(fs.readFileSync(PIDS, 'utf8').trim().split('\n')[0])
+  // The shell makes the file before it writes its pid, and pid 0 would be this test's own process group.
+  const pid = await until(() => fs.existsSync(PIDS) && Number(fs.readFileSync(PIDS, 'utf8').trim().split('\n')[0]))
   assert.ok(alive(pid))
   // An upload's pass queues behind the build; stopping it drops it at once.
   const queued = (await j('POST', '/api/index/job', { path: 'gamma' })).body

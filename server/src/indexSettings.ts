@@ -5,6 +5,17 @@ import path from 'node:path'
 import { INDEX_BASE } from './config.js'
 import { KbError } from './kb.js'
 
+/** Whether the embedding endpoint preview is on: settings.json's
+ *  embedEndpointPreview, else EMBED_ENDPOINT_PREVIEW=1 (Effective in the Go
+ *  server). Off, there is no endpoint. */
+export function embedPreviewOn(): boolean {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(INDEX_BASE, 'settings.json'), 'utf8')) as { embedEndpointPreview?: unknown }
+    if (typeof v.embedEndpointPreview === 'boolean') return v.embedEndpointPreview
+  } catch { /* no saved settings */ }
+  return process.env.EMBED_ENDPOINT_PREVIEW === '1'
+}
+
 /**
  * How a library's index is built: how many threads, which readers run, and
  * how deep it goes. Kept per library in INDEX_BASE/indexing.json and
@@ -39,6 +50,11 @@ export interface IndexSettings {
    *  (the two are different models to the index; depthState.ts). Set for the main
    *  folder and followed by the libraries built of folders here. */
   meaningSpeed: MeaningSpeed
+  /** The embedding model for search by meaning: '' is the Studio's offline
+   *  MiniLM (the default), and any other name is a model served by the
+   *  OpenAI-compatible embeddings endpoint the deployment configures. A
+   *  library's vectors are named by the model that made them. */
+  embedModel: string
 }
 
 export type MeaningSpeed = 'standard' | 'faster'
@@ -122,7 +138,7 @@ export const NEW_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 export const NEW_REMOTE_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 
 export const INDEX_SETTINGS_DEFAULTS: IndexSettings = {
-  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard',
+  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard', embedModel: '',
 }
 
 /** As saved. An earlier version kept no depth: a level of search by meaning
@@ -260,6 +276,23 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
   if (body.meaningSpeed !== undefined) {
     if (body.meaningSpeed !== 'standard' && body.meaningSpeed !== 'faster') throw new KbError(400, 'meaningSpeed: standard or faster')
     next.meaningSpeed = body.meaningSpeed
+  }
+  if (body.embedModel !== undefined) {
+    if (body.embedModel === null) delete next.embedModel
+    else {
+      const name = String(body.embedModel).trim()
+      if (name === '' || name.toLowerCase() === 'minilm') delete next.embedModel
+      else {
+        if (name.length > 200 || /[\x00-\x1f\x7f]/.test(name)) throw new KbError(400, 'embedModel: a model name, without control characters')
+        // The search embeds its queries with the deployment's endpoint
+        // models (STUDIO_EMBED_MODELS); a model not among them would be
+        // embedded at index time and never matched, so it is refused.
+        if (!embedPreviewOn()) throw new KbError(400, 'embedModel: the embedding endpoint is a feature preview that is off')
+        const models = String(process.env.STUDIO_EMBED_MODELS ?? '').split(',').map((m) => m.trim()).filter(Boolean)
+        if (!models.includes(name)) throw new KbError(400, `embedModel: "${name}" is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)`)
+        next.embedModel = name
+      }
+    }
   }
   const all = { libraries: { ...load().libraries, [library]: next } }
   await fsp.mkdir(path.dirname(FILE), { recursive: true })
