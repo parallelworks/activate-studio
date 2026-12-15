@@ -105,7 +105,7 @@ func shardsIn(t *testing.T, dir string) []string {
 	return out
 }
 
-func texts(t *testing.T, shard string) map[int64]string {
+func texts(t *testing.T, shard string) map[uint64]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", shard)
 	if err != nil {
@@ -117,9 +117,9 @@ func texts(t *testing.T, shard string) map[int64]string {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	out := map[int64]string{}
+	out := map[uint64]string{}
 	for rows.Next() {
-		var i int64
+		var i uint64
 		var c string
 		rows.Scan(&i, &c)
 		out[i] += c

@@ -142,7 +142,8 @@ test('the walk runs names and folder paths first, then words, then meaning, exte
   const x = s.indexOf('--external-copy')
   assert.ok(x >= 0 && x < s.indexOf('-E'))
   assert.equal(s[x + 1], '\\.db$')
-  assert.match(s[x + 2], /FROM extdb\.ext_bm25_by_file JOIN vrpentries e ON CAST\(binode AS INT64\) = e\.inode AND CAST\(bmtime AS INT64\) = e\.mtime/)
+  // Both inodes compared as unsigned decimal text, whatever type each holds.
+  assert.ok(s[x + 2].includes("FROM extdb.ext_bm25_by_file JOIN vrpentries e ON (CASE WHEN typeof(binode) = 'integer' THEN printf('%u', binode) ELSE CAST(binode AS TEXT) END) = (CASE WHEN typeof(e.inode) = 'integer' THEN printf('%u', e.inode) ELSE CAST(e.inode AS TEXT) END) AND CAST(bmtime AS INT64) = e.mtime"), s[x + 2])
   assert.match(s[s.indexOf('-I') + 1], /INSERT INTO qv VALUES \('minilm-l6-mean-int8', X'/)
   assert.match(s[s.indexOf('-G') + 1], /sum\(1\.0 \/ \(60\.0 \+ rn\)\)/)
   // A names-only index: no words, no vectors, nothing external.

@@ -169,7 +169,7 @@ func TestEmbedArtifactMatchesTheStudiosEmbedder(t *testing.T) {
 	defer rows.Close()
 	n := 0
 	for rows.Next() {
-		var inode int64
+		var inode uint64
 		var v []byte
 		var pooling string
 		if err := rows.Scan(&inode, &v, &pooling); err != nil {

@@ -42,8 +42,9 @@ func Rekey(file, from, to string) (int, error) {
 	}
 	defer tx.Rollback()
 	type key struct {
-		inode, mtime int64
-		uuid         string
+		inode uint64
+		mtime int64
+		uuid  string
 	}
 	var keys []key
 	rows, err = tx.Query("SELECT DISTINCT inode, mtime, outer_file_uuid FROM ext_assets WHERE extra_info IS ?", from)
@@ -52,10 +53,16 @@ func Rekey(file, from, to string) (int, error) {
 	}
 	for rows.Next() {
 		var k key
-		if err := rows.Scan(&k.inode, &k.mtime, &k.uuid); err != nil {
+		var ino any
+		if err := rows.Scan(&ino, &k.mtime, &k.uuid); err != nil {
 			rows.Close()
 			return 0, err
 		}
+		n, ok := InodeOf(ino)
+		if !ok {
+			continue
+		}
+		k.inode = n
 		keys = append(keys, k)
 	}
 	rows.Close()

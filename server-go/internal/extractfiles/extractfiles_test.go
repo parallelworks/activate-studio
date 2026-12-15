@@ -27,9 +27,22 @@ func TestParseLine(t *testing.T) {
 	if e, err := ParseLine("12\t5\t\tx", '\t'); err != nil || e.Size != -1 {
 		t.Fatalf("an empty size: %+v %v", e, err)
 	}
-	for _, bad := range []string{"12\t5\tx", "a\t5\t1\tx", "-1\t5\t1\tx", "1\tb\t1\tx", "1\t5\t-2\tx", "1\t5\t1\t"} {
+	for _, bad := range []string{"12\t5\tx", "a\t5\t1\tx", "1.8446744073709552e+19\t5\t1\tx", "18446744073709551616\t5\t1\tx", "1\tb\t1\tx", "1\t5\t-2\tx", "1\t5\t1\t"} {
 		if _, err := ParseLine(bad, '\t'); err == nil {
 			t.Errorf("%q parsed", bad)
+		}
+	}
+	// An inode above 2^63-1, as GUFI prints it (unsigned) and as an index
+	// whose entries keep it in an INT64 column prints it (its signed
+	// pattern): the same file, which a shard of the list takes by the
+	// unsigned number.
+	for _, line := range []string{"18446744073709551615\t5\t1\tx", "-1\t5\t1\tx"} {
+		e, err := ParseLine(line, '\t')
+		if err != nil || e.Inode != 18446744073709551615 {
+			t.Errorf("%q: %+v %v", line, e, err)
+		}
+		if !(Shard{0, 5}).Has(e.Inode) || (Shard{1, 5}).Has(e.Inode) {
+			t.Errorf("%q: 2^64-1 is 0 modulo 5", line)
 		}
 	}
 }
@@ -139,7 +152,7 @@ func run(t *testing.T, x *extract.Extractor, root, out string, lines []string, m
 	return s
 }
 
-func states(t *testing.T, art string) map[int64]string {
+func states(t *testing.T, art string) map[uint64]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", art)
 	if err != nil {
@@ -151,9 +164,9 @@ func states(t *testing.T, art string) map[int64]string {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	out := map[int64]string{}
+	out := map[uint64]string{}
 	for rows.Next() {
-		var i int64
+		var i uint64
 		var s string
 		rows.Scan(&i, &s)
 		out[i] = s
@@ -161,7 +174,7 @@ func states(t *testing.T, art string) map[int64]string {
 	return out
 }
 
-func inode(line string) int64 {
+func inode(line string) uint64 {
 	e, _ := ParseLine(line, DefaultDelim)
 	return e.Inode
 }
@@ -251,7 +264,7 @@ func TestShardsCoverTheList(t *testing.T) {
 	}
 	lines := tree(t, root, files)
 	x := newX(t)
-	seen := map[int64]int{}
+	seen := map[uint64]int{}
 	for k := 0; k < 4; k++ {
 		art := filepath.Join(t.TempDir(), "art.db")
 		s := run(t, x, root, art, lines, func(o *Options) { o.Shard = Shard{k, 4} })

@@ -118,8 +118,8 @@ type ConvertReport struct {
 	// since Vectors was not asked for.
 	VectorsKept bool `json:"vectorsKept,omitempty"`
 	// Left counts the files whose text stays in their folders' own
-	// tables, since no record in GUFI's format can key them; Kept names
-	// the first of them, with why (ExportStats).
+	// tables (a file replaced while it was indexed); Kept names the first
+	// of them, with why (ExportStats).
 	Left      int        `json:"left,omitempty"`
 	Kept      []LeftFile `json:"kept,omitempty"`
 	WrittenAt string     `json:"writtenAt,omitempty"`
@@ -146,7 +146,7 @@ func LeftNote(n int) string {
 	if n != 1 {
 		what = fmt.Sprintf("%d files keep their", n)
 	}
-	return what + " text in the index's own tables: GUFI's external databases cannot key them (the index log says why)"
+	return what + " text in the index's own tables: the index lists another inode for them now (the index log says why)"
 }
 
 // studioTables are the Studio's own text and vector tables in a db.db.
