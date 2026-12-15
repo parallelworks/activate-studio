@@ -13,6 +13,7 @@ const phase = (id: string, state: string, done: number, total: number, ms: numbe
 // One start time for every job made here: jobPercent remembers a job's
 // percent by id and start, so two calls a millisecond apart would read as
 // two jobs and the never-goes-back checks would pass or fail by timing.
+// A test meaning another job gives it its own id.
 const STARTED = new Date(Date.now() - 65_000).toISOString()
 const job = (over: Partial<IndexJob> = {}): IndexJob => ({
   id: 4, kind: 'build', dir: '', label: 'Building the index', state: 'running', startedAt: STARTED,
@@ -61,7 +62,7 @@ describe('what is said about the index', () => {
   })
 
   it('a phase that counts before it knows the total still shows the whole job\'s percent', () => {
-    const s = status({ running: true, job: job({ phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
+    const s = status({ running: true, job: job({ id: 8, phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
     expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: 'Indexing 0%: file names' })
   })
 
