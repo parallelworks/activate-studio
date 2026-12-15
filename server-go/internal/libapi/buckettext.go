@@ -181,28 +181,69 @@ func (b *builds) shardOptions() extdb.ShardOptions {
 }
 
 // embedArtifact gives each chunk of a bucket library's text with no
-// vector one, with the Studio's own embedder (ONNX all-MiniLM-L6-v2, the
-// model its searches embed queries with), the first 800 characters of
-// the chunk; where the embedder is not here, the text stays without.
-// What it embedded is marked as recorded now, for LoadSpreadSince.
+// vector one: with the library's endpoint model where one is chosen, else
+// with the Studio's own embedder (ONNX all-MiniLM-L6-v2, the model its
+// searches embed queries with), the chunk cut into passages of the model's
+// window, so every character gets a vector; where the embedder is not here,
+// the text stays without. A model the library no longer uses has its
+// vectors dropped, so no query of another model is compared with them. What
+// it embedded is marked as recorded now, for LoadSpreadSince.
 func (b *builds) embedArtifact(ctx context.Context, id string) {
-	artifact, _ := b.s.bucketTextPaths(id)
-	e := b.s.Engine.Embed
-	if !extVectors() || !exists(artifact) || e == nil || !e.Present() || ctx.Err() != nil {
+	artifact, top := b.s.bucketTextPaths(id)
+	if !extVectors() || !exists(artifact) || ctx.Err() != nil {
 		return
 	}
-	since := time.Now().Unix()
-	st, err := extdb.EmbedArtifactWith(ctx, artifact, extdb.DefaultModelName, 384, 800, func(texts []string) ([][]byte, error) { return e.Embed(ctx, texts) })
-	if err != nil {
-		b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
+	model, client := b.endpointEmbedder(id)
+	base := endpointBase(client)
+	rec := b.extRecordOf(id)
+	spread := extdb.Spread{Top: top, Prefix: extdb.Prefix}
+	if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
+		spread.Fsid = d.Bucket.Fsid
 	}
-	if st.Chunks > 0 {
-		// The vectors go into the spread tree with their files.
-		_, top := b.s.bucketTextPaths(id)
-		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil && d.Bucket.Fsid != "" {
-			if _, err := extdb.LoadSpreadSince(extdb.Spread{Top: top, Prefix: extdb.Prefix, Fsid: d.Bucket.Fsid}, artifact, since); err != nil {
-				b.logLib(id, fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
-			}
+	changed := rec.EmbedModel != model || rec.EmbedEndpoint != base
+	prev := rec.EmbedModel
+	sameName := client != nil && model != "" && prev == model && rec.EmbedEndpoint != base
+	since := time.Now().Unix()
+	made := true
+	if client != nil {
+		e := extdb.Embedder{Endpoint: client, ModelName: model, Force: sameName}
+		if st, err := e.EmbedArtifact(ctx, artifact); err != nil {
+			b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
+			made = false
+		} else if st.Failed > 0 {
+			b.logLib(id, fmt.Sprintf("library %s: %d passages left without a vector: %s", id, st.Failed, st.FirstError))
+		}
+	} else if e := b.s.Engine.Embed; e == nil || !e.Present() {
+		// No embedder here: the text stays without vectors.
+		made = false
+	} else if st, err := extdb.EmbedArtifactWith(ctx, artifact, extdb.DefaultModelName, 384, 0, func(texts []string) ([][]byte, error) { return e.Embed(ctx, texts) }); err != nil {
+		b.logLib(id, fmt.Sprintf("library %s: vectors of its text: %s", id, err))
+		made = false
+	} else if st.Failed > 0 {
+		b.logLib(id, fmt.Sprintf("library %s: %d passages left without a vector: %s", id, st.Failed, st.FirstError))
+	}
+	// The old model's vectors go only after the new ones are in: a failed
+	// switch keeps them, and the record naming them, so the search still
+	// finds the text with the old model. A same-name endpoint change keeps
+	// its rows too: they were re-embedded in place.
+	if made && changed && prev != "" && prev != model {
+		if _, err := extdb.DropModelVectors(ctx, artifact, spread, prev); err != nil {
+			b.logLib(id, fmt.Sprintf("library %s: removing the vectors of %s: %s", id, prev, err))
+		}
+	}
+	// The vectors go into the spread tree with their files.
+	if spread.Fsid != "" {
+		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
+			b.logLib(id, fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
+		}
+	}
+	if !made {
+		return
+	}
+	if rec = b.extRecordOf(id); rec.EmbedModel != model || rec.EmbedEndpoint != base {
+		rec.EmbedModel, rec.EmbedEndpoint = model, base
+		if err := b.saveExtRecord(id, rec); err != nil {
+			b.logLib(id, fmt.Sprintf("library %s: recording its embedding model: %s", id, err))
 		}
 	}
 }
