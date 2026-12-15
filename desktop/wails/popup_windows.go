@@ -256,6 +256,9 @@ func (a *App) openPopup(args, deferral *comObj) {
 	}
 	p := &popup{hwnd: hwnd, args: args, deferral: deferral, started: time.Now()}
 	p.chrome = edge.NewChromium()
+	// go-webview2 ends the program after any error of a web view's
+	// (Chromium.errorCallback), as it does for the main window's: this only
+	// puts the cause in the log first.
 	p.chrome.SetErrorCallback(func(err error) { log.Printf("pop-up window's web view: %v", err) })
 	setFieldUintptr(p.chrome, "hwnd", hwnd)
 	popups.open[hwnd] = p
@@ -382,6 +385,13 @@ func (a *App) popupTick(p *popup) {
 func (a *App) finishPopup(p *popup) {
 	w, _ := fieldOf(p.chrome, "webview")
 	wv, _ := w.(*edge.ICoreWebView2)
+	if wv == nil {
+		// No web view to hand over: WebView2's own pop-up opens instead.
+		log.Printf("pop-up window: its web view is missing; WebView2's own opens")
+		p.ready = false // WM_DESTROY completes the request
+		procDestroyWindow.Call(p.hwnd)
+		return
+	}
 	if settings, err := p.chrome.GetSettings(); err == nil {
 		_ = settings.PutIsZoomControlEnabled(false)
 		_ = settings.PutAreBrowserAcceleratorKeysEnabled(false)
@@ -403,10 +413,8 @@ func (a *App) finishPopup(p *popup) {
 		a.popupMessage(p, msg)
 	}
 	p.chrome.AcceleratorKeyCallback = func(vkey uint) bool { return popupKey(p, vkey) }
-	if wv != nil {
-		addHandler(wv, "AddNewWindowRequested", popups.newWin)
-		addHandler(wv, "AddWindowCloseRequested", popups.closeReq)
-	}
+	addHandler(wv, "AddNewWindowRequested", popups.newWin)
+	addHandler(wv, "AddWindowCloseRequested", popups.closeReq)
 	p.args.call(argsPutNewWindow, uintptr(unsafe.Pointer(wv)))
 	p.args.call(argsPutHandled, 1)
 	p.deferral.call(deferralComplete)

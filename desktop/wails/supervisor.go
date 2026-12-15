@@ -207,6 +207,14 @@ func (s *Supervisor) Run() {
 			case <-after:
 				reason = "keep-alive"
 			}
+			// A Stop that came as the pause ended may have lost the select
+			// to the timer: not started again after it.
+			s.mu.Lock()
+			stopping := s.stopping
+			s.mu.Unlock()
+			if stopping {
+				return
+			}
 			retryOf = ""
 			attempts = 0
 		}

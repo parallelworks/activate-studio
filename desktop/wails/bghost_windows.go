@@ -114,12 +114,18 @@ func maybeBackground() (int, bool) {
 }
 
 // stopBackground ends the background server of dataDir, if one runs. One
-// that does not answer is ended by its pid, when that is this program.
+// that does not answer is ended by its pid, when that is this program and
+// it started before it wrote that pid.
 func stopBackground(dataDir string) {
 	if stopHost(hostSocketPath(dataDir), waitPID) {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(dataDir, "run", "server.pid"))
+	pidFile := filepath.Join(dataDir, "run", "server.pid")
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		return
+	}
+	written, err := os.Stat(pidFile)
 	if err != nil {
 		return
 	}
@@ -136,6 +142,13 @@ func stopBackground(dataDir string) {
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
 	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil || !sameProgram(windows.UTF16ToString(buf[:n]), exe) {
+		return
+	}
+	// The background server writes the file once it has started: a process
+	// started after that has the pid of one that ended (a window, say).
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil ||
+		time.Unix(0, created.Nanoseconds()).After(written.ModTime()) {
 		return
 	}
 	// Its job ends the server with it.

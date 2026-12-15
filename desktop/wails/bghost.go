@@ -411,13 +411,19 @@ func sameProgram(a, b string) bool {
 func (h *hostServer) attach() (net.Conn, *bufio.Reader, error) {
 	started := false
 	deadline := time.Time{}
+	replaced := 0
 	for {
 		if h.isStopped() {
 			return nil, nil, errors.New("stopped")
 		}
 		c, r, hello, err := h.dial()
 		if err == nil && !sameProgram(hello.Exe, h.exe) {
-			// Another copy's: stopped, and this one's started below.
+			// Another copy's: stopped, and this one's started below. One
+			// that will not stop is said, rather than asked forever.
+			if replaced++; replaced > 2 {
+				c.Close()
+				return nil, nil, fmt.Errorf("the background server of %s (pid %d) did not stop", hello.Exe, hello.PID)
+			}
 			_ = writeLine(c, "stop")
 			drain(c, 15*time.Second)
 			c.Close()

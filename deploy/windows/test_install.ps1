@@ -423,7 +423,10 @@ function Close-Background([string]$DataFolder = $Data) {
     $p = Start-Process -FilePath $Exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden
     if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   } finally { $env:STUDIO_DATA_DIR = $was }
-  [void](Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 })
+  if (-not (Wait-Until 20 { (HostProcesses).Count -eq 0 -and (ServerProcesses).Count -eq 0 })) {
+    Bad "the background server of $DataFolder did not stop (ACTIVATE Studio.exe --stop):"
+    Show-Remaining
+  }
 }
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function RunValue { (Get-ItemProperty -Path $RunKey -Name $Name -ErrorAction SilentlyContinue).$Name }
@@ -1182,6 +1185,7 @@ function SameRect($A, $B) { (Same $A.Left $B.Left 2) -and (Same $A.Top $B.Top 2)
 
 Section 'As on a Mac: the title bar in the page''s colour, the terminal, the index log in Explorer, the browser permissions'
 $h3 = Open-Studio 'hold3'
+$LeftPopups = @()
 if (Wait-Ready $h3) {
   $hw = MainWindow $h3.Process
   # Off a maximized window from the launch before, at a size every runner's screen holds.
@@ -1295,7 +1299,10 @@ new Promise(res => {
 
   # A session popped out, as the Studio's Open beside does it
   # (web/src/sideBySide.ts): window.open('') then the page's address. As on a
-  # Mac it opens in a Studio window of its own, at the window's zoom.
+  # Mac it opens in a Studio window of its own, at the window's zoom. The
+  # page's click is the test's script here: WebView2 blocks no pop-up itself,
+  # it hands every window.open to the app (NewWindowRequested, which says
+  # whether a click asked for it) and this app opens them all.
   [void](Invoke-MenuItem $hw 'View|Zoom In')
   $zm = Zoom $h3
   $before = @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' })
@@ -1333,11 +1340,15 @@ new Promise(res => {
     }
     Check "the window's zoom ($($zm.zoom)) applies in it: its page sees the same pixel ratio ($($pp.dpr), the window's $($zm.dpr))" { $pp -and $zm -and (Same $pp.dpr $zm.dpr 0.01) }
     Shot $pop 'popup'
-    # The page closes it (window.close()), as a session's own Close does.
-    [void](Page $h3 'window.__pop.close()')
-    Check 'window.close() in the pop-up closes it, and the window stays' { (Wait-Until 10 { -not [StudioWin]::IsWindow($pop) }) -and -not $h3.Process.HasExited }
+    # Its own page closes it (window.close() run in the pop-up), as a
+    # session's own Close does.
+    [void](Page $h3 "window.__pop.eval('window.close()')")
+    Check 'window.close() in the pop-up''s page closes it, and the window stays' { (Wait-Until 10 { -not [StudioWin]::IsWindow($pop) }) -and -not $h3.Process.HasExited }
     # One left open closes with the window below.
     [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href=location.origin+'/#view=library';return 'opened'})()")
+    $script:left = @()
+    [void](Wait-Until 30 { $script:left = @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' }); $script:left.Count -ge 1 })
+    $LeftPopups = $script:left
   }
   [void](Invoke-MenuItem $hw 'View|Actual Size')
 
@@ -1347,6 +1358,11 @@ new Promise(res => {
   $placed = WindowRect $hw
   $closed = Close-Studio $h3
   Check "closed at $(RectText $placed): its size and place are kept (run\window-place)" { $closed -and (Test-Path -LiteralPath (Join-Path $Data 'run\window-place')) }
+  if ($LeftPopups) {
+    Check "with a pop-up open it closed as before (exit status $($h3.Process.ExitCode)), the pop-up with it" {
+      $closed -and $h3.Process.ExitCode -eq 0 -and @($LeftPopups | Where-Object { [StudioWin]::IsWindow($_) }).Count -eq 0
+    }
+  }
 } else {
   Bad 'the window did not come up'
   if ($h3.Process -and -not $h3.Process.HasExited) { Stop-Process -Id $h3.Process.Id -Force }

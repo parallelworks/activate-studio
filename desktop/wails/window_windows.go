@@ -195,8 +195,11 @@ func (a *App) closeHook() func(context.Context) bool { return a.beforeClose }
 // OnBeforeClose, which every way of closing it passes through). A window in
 // full screen keeps the place saved before.
 func (a *App) beforeClose(ctx context.Context) bool {
-	// The pop-ups close with it (popup_windows.go).
-	closePopups()
+	// The pop-ups close with it (popup_windows.go), on the window's thread:
+	// a quit from the menu or an update reaches here on another goroutine.
+	if a.ctx != nil {
+		onWindowThreadWait(a.ctx, closePopups)
+	}
 	if a.ctx == nil || wruntime.WindowIsFullscreen(a.ctx) {
 		return false
 	}
