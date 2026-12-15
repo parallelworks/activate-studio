@@ -352,7 +352,13 @@ func popupProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 				p.deferral.release()
 				p.args.release()
 			} else if ctl := p.chrome.GetController(); ctl != nil {
+				if popups.app != nil && popups.app.test != nil {
+					log.Printf("pop-up window: closing its web view")
+				}
 				closeController(ctl)
+				if popups.app != nil && popups.app.test != nil {
+					log.Printf("pop-up window: its web view closed")
+				}
 			}
 		}
 	}

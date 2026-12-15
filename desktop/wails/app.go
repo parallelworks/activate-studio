@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -264,6 +265,9 @@ func (a *App) show() {
 // shutdown runs after the window closed (Wails OnShutdown): the server and
 // everything it started stop before the shell exits.
 func (a *App) shutdown(ctx context.Context) {
+	if a.test != nil {
+		log.Printf("close: the window's loop ended; stopping")
+	}
 	a.sup.Stop()
 	if a.local != nil {
 		_ = a.local.Close()

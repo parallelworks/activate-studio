@@ -17,9 +17,12 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -195,10 +198,23 @@ func (a *App) closeHook() func(context.Context) bool { return a.beforeClose }
 // OnBeforeClose, which every way of closing it passes through). A window in
 // full screen keeps the place saved before.
 func (a *App) beforeClose(ctx context.Context) bool {
+	if a.test != nil {
+		// In the install test, a close that has not ended the program in
+		// 15 s logs every goroutine's stack: where it is stuck.
+		log.Printf("close: begins, %d pop-ups open", len(popups.open))
+		go func() {
+			time.Sleep(15 * time.Second)
+			buf := make([]byte, 1<<20)
+			log.Printf("close: still running after 15 s; goroutines:\n%s", buf[:runtime.Stack(buf, true)])
+		}()
+	}
 	// The pop-ups close with it (popup_windows.go), on the window's thread:
 	// a quit from the menu or an update reaches here on another goroutine.
 	if a.ctx != nil {
 		onWindowThreadWait(a.ctx, closePopups)
+		if a.test != nil {
+			log.Printf("close: pop-ups closed")
+		}
 	}
 	if a.ctx == nil || wruntime.WindowIsFullscreen(a.ctx) {
 		return false

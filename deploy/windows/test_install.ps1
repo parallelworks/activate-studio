@@ -1380,6 +1380,14 @@ new Promise(res => {
       $closed -and $h3.Process.ExitCode -eq 0 -and @($LeftPopups | Where-Object { [StudioWin]::IsWindow($_) }).Count -eq 0
     }
   }
+  if (-not $closed) {
+    # Its log (hold3-stderr.log) has the close's steps and, after 15 s, every
+    # goroutine's stack. Ended here so the sections after this one start from
+    # no window rather than all fail on this one.
+    Indent (Get-Content -LiteralPath (Join-Path $Out 'hold3-stderr.log') -ErrorAction SilentlyContinue | Where-Object { $_ -match 'close:|pop-up window:' } | Select-Object -Last 12)
+    Stop-Process -Id $h3.Process.Id -Force -ErrorAction SilentlyContinue
+    [void]$h3.Process.WaitForExit(10000)
+  }
 } else {
   Bad 'the window did not come up'
   if ($h3.Process -and -not $h3.Process.HasExited) { Stop-Process -Id $h3.Process.Id -Force }
