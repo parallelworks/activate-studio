@@ -327,6 +327,15 @@ func (a *App) onServerEvent(e ServerEvent) {
 			// loads again from the server now answering.
 			a.reloadStudio()
 		}
+	case "closing":
+		// Setup stopped the background server to replace the app (--stop
+		// install): quit, so its files are free.
+		hostLog(a.cfg.DataDir, "the window closes: Setup is installing the app")
+		a.setState(ShellState{Phase: "starting", Message: e.Message})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			wruntime.Quit(a.ctx)
+		}()
 	case "relaunch":
 		// The Windows updater put the new version beside the app and left a
 		// helper waiting for this window to end; it swaps the folders and

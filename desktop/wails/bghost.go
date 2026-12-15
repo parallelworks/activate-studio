@@ -15,7 +15,8 @@ package main
 // every connection; then "watch" streams the Supervisor's events, the last
 // one first, "retry" and "restart <reason>" pass to the Supervisor, and
 // "stop" ends the server and the background server with it, answering once
-// the server has ended.
+// the server has ended; "stop install" (Setup) also closes the windows
+// watching it, since Setup replaces the program they run.
 //
 // The window (hostServer) is a serverRunner like the Mac's launcherServer:
 // it starts the background server when none answers, follows its events,
@@ -84,6 +85,7 @@ type serverHost struct {
 	watchers map[chan ServerEvent]bool
 	conns    map[net.Conn]bool
 	closed   bool
+	stopWhy  string // "install" when Setup stopped it
 }
 
 func newServerHost(l net.Listener, exe string) *serverHost {
@@ -166,6 +168,9 @@ func (h *serverHost) answer(c net.Conn) {
 		// The server and everything it started end before the answer; the
 		// background server exits once Run has returned (runServerHost),
 		// which closes this connection.
+		h.mu.Lock()
+		h.stopWhy = arg
+		h.mu.Unlock()
 		h.sup.Stop()
 		_ = writeMsg(c, hostMsg{Kind: "stopped"})
 		h.waitClosed(c)
@@ -257,6 +262,14 @@ func (h *serverHost) close(final hostMsg) {
 	h.mu.Unlock()
 }
 
+// stoppedMsg is the last word to the windows once the server is stopped,
+// carrying why ("install" closes them).
+func (h *serverHost) stoppedMsg() hostMsg {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return hostMsg{Kind: "stopped", Reason: h.stopWhy}
+}
+
 // runServerHost is the program started with --background: the server for
 // cfg's data folder until it is stopped or an update replaces the app. The
 // exit status is 0 also when another background server already runs.
@@ -308,7 +321,7 @@ func runServerHost(cfg Config, exe string) int {
 	hostLog(cfg.DataDir, "the background server started (pid %d)", os.Getpid())
 	go h.serve()
 	h.sup.Run()
-	final := hostMsg{Kind: "stopped"}
+	final := h.stoppedMsg()
 	if relaunch {
 		// The window quits on the relaunch event itself; the update's
 		// helper waits for both to end.
@@ -524,9 +537,14 @@ func (h *hostServer) Run() {
 			if e.Kind == "stopped" || e.Kind == "relaunch" {
 				ended = e.Kind
 			}
-			if e.Kind == "stopped" {
-				// Stopped from elsewhere (--stop, an installer): the window
-				// says so and starts it again only on Try Again.
+			if e.Kind == "stopped" && e.Reason == "install" {
+				// Setup is replacing the app: the window closes, as it does
+				// for an update, rather than say the server was stopped.
+				ended = "relaunch"
+				e = ServerEvent{Kind: "closing", Message: "Installing ACTIVATE Studio…"}
+			} else if e.Kind == "stopped" {
+				// Stopped from elsewhere (--stop): the window says so and
+				// starts it again only on Try Again.
 				e = ServerEvent{Kind: "failed", Port: e.Port, Message: "The Studio's background server was stopped."}
 			}
 			h.events(e)
@@ -611,15 +629,16 @@ func (h *hostServer) Stop() {
 
 // stopHost ends the background server at sock and waits until its program
 // has ended: File, Stop Background Server, and --stop, which the installers
-// and the uninstallers run. False when none answered.
-func stopHost(sock string, wait func(int, time.Duration) bool) bool {
+// and the uninstallers run. why "install" also closes its windows. False
+// when none answered.
+func stopHost(sock, why string, wait func(int, time.Duration) bool) bool {
 	h := &hostServer{sock: sock}
 	c, _, hello, err := h.dial()
 	if err != nil {
 		return false
 	}
 	defer c.Close()
-	if writeLine(c, "stop") != nil {
+	if writeLine(c, strings.TrimSpace("stop "+why)) != nil {
 		return false
 	}
 	// The answer comes once the server has ended, and the connection ends

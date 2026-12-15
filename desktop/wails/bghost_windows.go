@@ -107,7 +107,13 @@ func maybeBackground() (int, bool) {
 		exe, _ := os.Executable()
 		return runServerHost(cfg, exe), true
 	case "--stop":
-		stopBackground(envOr("STUDIO_DATA_DIR", defaultDataDir()))
+		// --stop install: Setup and the uninstaller, which also close the
+		// open window rather than leave it saying the server was stopped.
+		why := ""
+		if len(os.Args) > 2 && os.Args[2] == "install" {
+			why = "install"
+		}
+		stopBackground(envOr("STUDIO_DATA_DIR", defaultDataDir()), why)
 		return 0, true
 	}
 	return 0, false
@@ -116,8 +122,11 @@ func maybeBackground() (int, bool) {
 // stopBackground ends the background server of dataDir, if one runs. One
 // that does not answer is ended by its pid, when that is this program and
 // it started before it wrote that pid.
-func stopBackground(dataDir string) {
-	if stopHost(hostSocketPath(dataDir), waitPID) {
+func stopBackground(dataDir, why string) {
+	if stopHost(hostSocketPath(dataDir), why, waitPID) {
+		if why == "install" {
+			waitWindow(dataDir)
+		}
 		return
 	}
 	pidFile := filepath.Join(dataDir, "run", "server.pid")
@@ -156,6 +165,33 @@ func stopBackground(dataDir string) {
 	_, _ = windows.WaitForSingleObject(h, 15000)
 }
 
+// waitWindow waits for the window of dataDir to end, once it was told to
+// close (--stop install): Setup then finds its files free rather than ask
+// to close it. run\shell.pid names the window while it runs; a pid whose
+// program is not this one is another process's now.
+func waitWindow(dataDir string) {
+	b, err := os.ReadFile(filepath.Join(dataDir, "run", "shell.pid"))
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	exe, _ := os.Executable()
+	same := windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && sameProgram(windows.UTF16ToString(buf[:n]), exe)
+	windows.CloseHandle(h)
+	if same {
+		waitPID(pid, 15*time.Second)
+	}
+}
+
 // stopBackgroundServer is File, Stop Background Server: asked first, as on
 // the Mac, then the server stops and the window quits.
 func (a *App) stopBackgroundServer() {
@@ -175,7 +211,7 @@ func (a *App) stopBackgroundServer() {
 		return
 	}
 	a.sup.Stop()
-	stopBackground(a.cfg.DataDir)
+	stopBackground(a.cfg.DataDir, "")
 	wruntime.Quit(a.ctx)
 }
 

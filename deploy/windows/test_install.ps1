@@ -819,10 +819,22 @@ if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
   Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
 } else {
+  # With the window open, as someone running the new Setup would have it:
+  # Setup stops the background server with --stop install, and the window
+  # closes on that (exit status 0) rather than say the server was stopped.
+  $hSetup = Open-Studio 'setup-open'
+  $openForSetup = Wait-Ready $hSetup
+  Check 'the window is open for the second Setup' { $openForSetup }
   $again = Invoke-Program $SetupCopy '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
   $done = $again.WaitForExit(600000)
   if (-not $done) { Stop-Process -Id $again.Id -Force -ErrorAction SilentlyContinue }
   Check 'installing again over it works' { $done -and $again.ExitCode -eq 0 -and (Test-Path -LiteralPath $Exe) }
+  if ($openForSetup) {
+    Check 'Setup closed the open window itself (exit status 0, and the log says why)' {
+      $hSetup.Process.HasExited -and $hSetup.Process.ExitCode -eq 0 -and
+        (Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue) -match 'the window closes: Setup is installing the app'
+    }
+  }
 }
 Check 'and leaves nothing beside it' { @(Get-ChildItem -LiteralPath (Split-Path $Dest) -Directory | Where-Object { $_.Name -like "$Name*" }).Count -eq 1 }
 Check 'installing stopped the background server first' { Wait-Until 20 { @(HostProcesses).Count -eq 0 -and @(ServerProcesses).Count -eq 0 } }

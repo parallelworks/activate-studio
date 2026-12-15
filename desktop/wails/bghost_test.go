@@ -57,7 +57,7 @@ func startFakeHost(t *testing.T, sock, exe string) *fakeHost {
 	go f.h.serve()
 	go func() {
 		<-f.run.stopped
-		f.h.close(hostMsg{Kind: "stopped"})
+		f.h.close(f.h.stoppedMsg())
 		close(f.ended)
 	}()
 	t.Cleanup(f.run.Stop)
@@ -170,15 +170,44 @@ func TestTheWindowStartsTheBackgroundServerAndLeavesItRunning(t *testing.T) {
 		t.Fatal("started one")
 	}
 	// Stop Background Server: it ends, and the window says so.
-	if !stopHost(sock, nil) {
+	if !stopHost(sock, "", nil) {
 		t.Fatal("stopHost found none")
 	}
 	<-h.ended
 	if f := again.next("failed"); !strings.Contains(f.Message, "stopped") {
 		t.Fatalf("failed %+v", f)
 	}
-	if stopHost(sock, nil) {
+	if stopHost(sock, "", nil) {
 		t.Fatal("a stopped background server answered")
+	}
+}
+
+// Setup stops it to replace the app (--stop install): the window closes
+// rather than say it was stopped, and starts nothing.
+func TestSetupClosesTheWindow(t *testing.T) {
+	shortRuntimeDir(t)
+	data := t.TempDir()
+	sock := hostSocketPath(data)
+	h := startFakeHost(t, sock, "/app/ACTIVATE Studio.exe")
+	h.h.event(ServerEvent{Kind: "ready", Port: 4182, Reason: "launch"})
+	w := newWindow(t, data, "/app/ACTIVATE Studio.exe", func() { t.Error("a background server was started") })
+	w.next("ready")
+	if !stopHost(sock, "install", nil) {
+		t.Fatal("stopHost found none")
+	}
+	<-h.ended
+	e := w.next("closing")
+	if !strings.Contains(e.Message, "Installing") {
+		t.Fatalf("closing %+v", e)
+	}
+	time.Sleep(200 * time.Millisecond)
+	for len(w.events) > 0 {
+		if e := <-w.events; e.Kind == "failed" {
+			t.Fatalf("the window said %+v", e)
+		}
+	}
+	if len(w.starts) != 0 {
+		t.Fatal("it started the background server again")
 	}
 }
 

@@ -84,13 +84,13 @@ Type: filesandordirs; Name: "{app}"
 // The background server runs from the app's folder and holds its files, and
 // keeps running when the window closes: it is stopped (--stop, which waits
 // for it and its server to end) before the files are replaced, and before
-// they are removed. An open window is closed by Setup's own check for files
-// in use, which follows this.
+// they are removed. "install" closes an open window first, as an update
+// does, rather than leave it saying the server was stopped.
 procedure StopBackgroundServer(Exe: String);
 var
   Code: Integer;
 begin
-  if not Exec(Exe, '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if not Exec(Exe, '--stop install', '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Log('Could not stop the background server: ' + SysErrorMessage(Code));
 end;
 
