@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,11 +66,10 @@ var localThreads = strconv.Itoa(min(max(runtime.NumCPU(), 1), 16))
 // corpusStages is countCorpus's aggregate: totals and the file types in
 // one walk, summary rows keyed with a leading \x01.
 func corpusStages() []string {
-	ext := `lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '' END)`
 	return []string{
 		"-I", "CREATE TABLE t (k TEXT, n INT64, b INT64);",
 		"-K", "CREATE TABLE agg (k TEXT, n INT64, b INT64);",
-		"-E", "INSERT INTO t SELECT " + ext + ", count(*), sum(size) FROM vrpentries GROUP BY 1; " +
+		"-E", "INSERT INTO t SELECT " + ExtSQL + ", count(*), sum(size) FROM vrpentries GROUP BY 1; " +
 			"INSERT INTO t SELECT char(1)||'summary', sum(totfiles), sum(totsize) FROM vrsummary; " +
 			"INSERT INTO t SELECT char(1)||'dirs', count(*), 0 FROM vrsummary;",
 		"-J", "INSERT INTO agg SELECT * FROM t;",
@@ -79,6 +79,17 @@ func corpusStages() []string {
 
 // parseCorpus reads the aggregate's rows.
 func parseCorpus(stdout string) corpus {
+	var rows [][]string
+	for _, l := range strings.Split(stdout, "\n") {
+		if l != "" {
+			rows = append(rows, strings.Split(l, tagDelim))
+		}
+	}
+	return corpusOf(rows)
+}
+
+// corpusOf is the counts from the aggregate's rows.
+func corpusOf(rows [][]string) corpus {
 	c := corpus{Available: true, ByExt: []extCount{}}
 	num := func(s string) int64 {
 		f := settings.JSNumber(s)
@@ -87,11 +98,7 @@ func parseCorpus(stdout string) corpus {
 		}
 		return int64(f)
 	}
-	for _, l := range strings.Split(stdout, "\n") {
-		if l == "" {
-			continue
-		}
-		r := strings.Split(l, tagDelim)
+	for _, r := range rows {
 		for len(r) < 3 {
 			r = append(r, "")
 		}
@@ -128,15 +135,15 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 		return hit.c, nil
 	}
 	m.stats.mu.Unlock()
-	args := append(append([]string{"-n", localThreads, "-d", tagDelim, "-a", "1"}, corpusStages()...), indexRoot)
-	res, err := m.Tags.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Timeout: 60 * time.Second, Args: args})
-	if err != nil {
-		return corpus{}, err
+	var c corpus
+	if rows, _, ok := m.Tags.CountRows(ctx, indexRoot, "", false); ok {
+		c = corpusOf(slices.DeleteFunc(rows, func(r []string) bool { return r[0] == "\x01mtime" }))
+	} else {
+		var err error
+		if c, err = m.corpusWalk(ctx, indexRoot); err != nil {
+			return corpus{}, err
+		}
 	}
-	if res.ExitCode != 0 && len(res.Stdout) == 0 {
-		return corpus{}, errors.New("gufi_query failed: " + firstNonEmpty(res.Stderr, "exit "+strconv.Itoa(res.ExitCode)))
-	}
-	c := parseCorpus(string(res.Stdout))
 	m.stats.mu.Lock()
 	if m.stats.m == nil {
 		m.stats.m = map[string]struct {
@@ -150,6 +157,19 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 	}{time.Now(), c}
 	m.stats.mu.Unlock()
 	return c, nil
+}
+
+// corpusWalk counts an index here in one gufi_query walk.
+func (m *Module) corpusWalk(ctx context.Context, indexRoot string) (corpus, error) {
+	args := append(append([]string{"-n", localThreads, "-d", tagDelim, "-a", "1"}, corpusStages()...), indexRoot)
+	res, err := m.Tags.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Timeout: 60 * time.Second, Args: args})
+	if err != nil {
+		return corpus{}, err
+	}
+	if res.ExitCode != 0 && len(res.Stdout) == 0 {
+		return corpus{}, errors.New("gufi_query failed: " + firstNonEmpty(res.Stderr, "exit "+strconv.Itoa(res.ExitCode)))
+	}
+	return parseCorpus(string(res.Stdout)), nil
 }
 
 // statsRoute is GET /api/kb/stats: one library's counts, or with
