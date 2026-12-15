@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
@@ -194,7 +195,7 @@ func StudioTables(dbFile string) (map[string]bool, error) { return ownTables(dbF
 
 // ownTables is a db.db's Studio tables.
 func ownTables(dbFile string) (map[string]bool, error) {
-	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(30000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +552,7 @@ func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string) (int,
 		return done, nil
 	}
 	for _, f := range dbs {
-		db, err := sql.Open("sqlite", "file:"+f+"?_pragma=busy_timeout(60000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(60000)"))
 		if err != nil {
 			return done, err
 		}

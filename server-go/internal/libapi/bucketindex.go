@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	"github.com/parallelworks/activate-studio/server-go/internal/tracefile"
 )
 
@@ -104,7 +105,7 @@ func editIndex(tree string, edits []indexEdit) error {
 }
 
 func openIndexDB(file string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(60000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +178,7 @@ func indexDir(tree, rel string) error {
 	err = func() error {
 		defer db.Close()
 		// Attached before the transaction, which an attach cannot be made in.
-		if _, err := db.Exec("ATTACH DATABASE ? AS p", "file:"+pdb+"?mode=ro"); err != nil {
+		if _, err := db.Exec("ATTACH DATABASE ? AS p", sqliteuri.File(pdb, "mode=ro")); err != nil {
 			return err
 		}
 		tx, err := db.Begin()

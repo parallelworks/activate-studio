@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	_ "modernc.org/sqlite"
 )
 
@@ -215,7 +216,7 @@ func Create(path string) (*Artifact, error) { return CreateAs(path, Prefix) }
 // CreateAs opens the artifact at path for a prefix: LegacyPrefix opens it
 // as the Studio did before the preview, and changes nothing else in it.
 func CreateAs(path, prefix string) (*Artifact, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(60000)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", sqliteuri.File(path, "_pragma=busy_timeout(60000)&_pragma=synchronous(NORMAL)"))
 	if err != nil {
 		return nil, err
 	}

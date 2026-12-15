@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Spread is a spread tree: the pristine copy of the records of one prefix
@@ -82,7 +84,7 @@ func (s Spread) configure() error {
 		}
 	}
 	exec := func(file string, stmts ...string) error {
-		db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(60000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
 		if err != nil {
 			return err
 		}
@@ -128,9 +130,9 @@ func openShard(file string, create, temp bool) (*sql.DB, error) {
 	} else if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + file + "?_pragma=busy_timeout(60000)&_txlock=immediate&_pragma=synchronous(NORMAL)"
+	dsn := sqliteuri.File(file, "_pragma=busy_timeout(60000)&_txlock=immediate&_pragma=synchronous(NORMAL)")
 	if temp {
-		dsn = "file:" + file + "?_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_txlock=immediate"
+		dsn = sqliteuri.File(file, "_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -195,7 +197,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	if err := s.configure(); err != nil {
 		return st, err
 	}
-	art, err := sql.Open("sqlite", "file:"+artifact+"?mode=ro&_pragma=busy_timeout(60000)")
+	art, err := sql.Open("sqlite", sqliteuri.File(artifact, "mode=ro&_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return st, err
 	}

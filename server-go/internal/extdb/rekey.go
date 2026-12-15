@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Rekey moves the records of a db (an artifact or a spread tree db) from
@@ -16,7 +18,7 @@ func Rekey(file, from, to string) (int, error) {
 	if from == to {
 		return 0, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(60000)&_txlock=immediate")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)&_txlock=immediate"))
 	if err != nil {
 		return 0, err
 	}

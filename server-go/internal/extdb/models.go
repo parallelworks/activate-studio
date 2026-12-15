@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // A library's vectors carry the name of the model that made them, and the
@@ -48,7 +49,7 @@ func DropModelVectors(ctx context.Context, artifact string, s Spread, model stri
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".db") {
 			return nil
 		}
-		db, err := sql.Open("sqlite", "file:"+p+"?_pragma=busy_timeout(60000)&_txlock=immediate")
+		db, err := sql.Open("sqlite", sqliteuri.File(p, "_pragma=busy_timeout(60000)&_txlock=immediate"))
 		if err != nil {
 			return err
 		}
