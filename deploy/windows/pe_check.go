@@ -39,10 +39,22 @@ func (n *names) String() string     { return strings.Join(*n, ",") }
 func (n *names) Set(v string) error { *n = append(*n, v); return nil }
 
 func main() {
-	var gui, search names
+	var gui, search, x64 names
+	var machineName string
+	flag.StringVar(&machineName, "machine", "amd64", "the machine every program must be for: amd64 or arm64")
+	flag.Var(&x64, "x64", "DIR: programs in DIR may be x64, which ARM64 Windows runs emulated (repeatable)")
 	flag.Var(&gui, "gui", "a program that must use the GUI subsystem (repeatable)")
 	flag.Var(&search, "search", "DIR=ALSO: programs in DIR also find DLLs in ALSO (repeatable)")
 	flag.Parse()
+	wantMachine := uint16(pe.IMAGE_FILE_MACHINE_AMD64)
+	switch machineName {
+	case "amd64":
+	case "arm64":
+		wantMachine = pe.IMAGE_FILE_MACHINE_ARM64
+	default:
+		fmt.Fprintf(os.Stderr, "pe_check: -machine is amd64 or arm64, not %q\n", machineName)
+		os.Exit(2)
+	}
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: go run pe_check.go [-gui NAME]... [-search DIR=ALSO]... APP")
 		os.Exit(2)
@@ -112,8 +124,11 @@ func main() {
 			failed = true
 			continue
 		}
-		if machine != pe.IMAGE_FILE_MACHINE_AMD64 {
-			fmt.Printf("FAIL %s: machine %#x, not x64\n", rel, machine)
+		mayX64 := slices.ContainsFunc(x64, func(d string) bool {
+			return strings.HasPrefix(rel, strings.TrimSuffix(d, "/")+"/")
+		})
+		if machine != wantMachine && !(mayX64 && machine == pe.IMAGE_FILE_MACHINE_AMD64) {
+			fmt.Printf("FAIL %s: machine %#x, not %s\n", rel, machine, machineName)
 			failed = true
 		}
 		if strings.EqualFold(filepath.Ext(f), ".exe") {
