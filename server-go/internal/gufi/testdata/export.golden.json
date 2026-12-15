@@ -7,7 +7,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -39,7 +39,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -72,7 +72,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime ASC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime ASC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -106,7 +106,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -172,7 +172,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb/a/b",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT -1; UPDATE results SET \"directory\" = substr(\"directory\", 20) WHERE substr(\"directory\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb/a/b",
      "stages": [
       {
        "flag": "-I",
@@ -280,7 +280,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -441,7 +441,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT -1; UPDATE results SET \"directory\" = substr(\"directory\", 20) WHERE substr(\"directory\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -485,7 +485,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -545,7 +545,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = '\\''user.studio.tags'\\'' AND ('\\'','\\''||lower(CAST(xt.value AS TEXT))||'\\'','\\'') LIKE '\\''%,finance,%'\\''))) ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = '\\''user.studio.tags'\\'' AND ('\\'','\\''||lower(CAST(xt.value AS TEXT))||'\\'','\\'') LIKE '\\''%,finance,%'\\''))) ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -648,7 +648,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < '\\''m'\\'');' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb/proj",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < '\\''m'\\'');' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"directory\", \"files\", \"bytes\"); INSERT INTO results SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT -1; UPDATE results SET \"directory\" = substr(\"directory\", 20) WHERE substr(\"directory\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb/proj",
      "stages": [
       {
        "flag": "-I",
@@ -715,7 +715,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -761,7 +761,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '\\''42'\\'') AND (vrpentries.name > '\\'''\\'') ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TEMP TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '\\''42'\\'') AND (vrpentries.name > '\\'''\\'') ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'CREATE TABLE results (\"path\", \"bytes\", \"modified\"); INSERT INTO results SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1; UPDATE results SET \"path\" = substr(\"path\", 20) WHERE substr(\"path\", 1, 19) = '\\''/golden/ix/gufi/kb/'\\'';' -O /golden/exports/q.sqlite /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -796,7 +796,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -828,7 +828,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -861,7 +861,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -895,7 +895,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -928,7 +928,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (ext TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (ext TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (ext TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (ext TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -961,7 +961,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb/a/b",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb/a/b",
      "stages": [
       {
        "flag": "-I",
@@ -1012,7 +1012,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -E 'SELECT name, size FROM vrpentries;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -E 'SELECT name, size FROM vrpentries;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-E",
@@ -1076,7 +1076,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1126,7 +1126,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries WHERE (lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END) = '\\''pdf'\\'') OR (vrpentries.name LIKE '\\''%it'\\'''\\''s 100%'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(cnt) ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries WHERE (lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END) = '\\''pdf'\\'') OR (vrpentries.name LIKE '\\''%it'\\'''\\''s 100%'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(cnt) ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1179,7 +1179,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT uidtouser(uid), count(*), sum(size) FROM vrpentries WHERE (rpath(sname, sroll)||'\\''/'\\''||vrpentries.name = '\\''/golden/ix/gufi/kb/a/b.txt'\\'') AND (NOT substr(rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, 20) LIKE '\\''%tmp%'\\'') AND (uidtouser(uid) = '\\''root'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(bytes) DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT uidtouser(uid), count(*), sum(size) FROM vrpentries WHERE (rpath(sname, sroll)||'\\''/'\\''||vrpentries.name = '\\''/golden/ix/gufi/kb/a/b.txt'\\'') AND (NOT substr(rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, 20) LIKE '\\''%tmp%'\\'') AND (uidtouser(uid) = '\\''root'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(bytes) DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1237,7 +1237,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1281,7 +1281,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1341,7 +1341,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = '\\''user.studio.tags'\\'' AND ('\\'','\\''||lower(CAST(xt.value AS TEXT))||'\\'','\\'') LIKE '\\''%,finance,%'\\''))) ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = '\\''user.studio.tags'\\'' AND ('\\'','\\''||lower(CAST(xt.value AS TEXT))||'\\'','\\'') LIKE '\\''%,finance,%'\\''))) ORDER BY mtime DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1444,7 +1444,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < '\\''m'\\'');' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb/proj",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < '\\''m'\\'');' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb/proj",
      "stages": [
       {
        "flag": "-I",
@@ -1511,7 +1511,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",
@@ -1557,7 +1557,7 @@
    },
    "outcome": {
     "value": {
-     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\t' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '\\''42'\\'') AND (vrpentries.name > '\\'''\\'') ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
+     "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '\\''42'\\'') AND (vrpentries.name > '\\'''\\'') ORDER BY size DESC LIMIT -1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT -1;' -o /golden/exports/q.tsv /golden/ix/gufi/kb",
      "stages": [
       {
        "flag": "-I",

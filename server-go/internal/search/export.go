@@ -2,13 +2,11 @@ package search
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -37,14 +36,14 @@ type ExportResult struct {
 	Library string `json:"library"`
 	Format  string `json:"format"`
 	// Path is the export's file. A text export of SQL of your own is one file
-	// too: gufi_query writes a file a thread, and the Studio joins them into
-	// Path.
+	// too: gufi_query writes a file a thread, and Path is made of them all.
 	Path  string   `json:"path"`
 	Files []string `json:"files"`
 	// Table holds the rows of an SQLite export.
 	Table   string   `json:"table,omitempty"`
 	Columns []string `json:"columns,omitempty"`
-	// Rows is the rows written: the table's count, or a text export's lines.
+	// Rows is the rows written: the table's count, or a text export's lines
+	// after its header.
 	Rows      int64 `json:"rows"`
 	Bytes     int64 `json:"bytes"`
 	ElapsedMS int64 `json:"elapsedMs"`
@@ -292,9 +291,8 @@ var freeBytes = kb.FreeBytes
 // is no space left after it, or a text file whose last line lacks its
 // newline. SQLite's own errors come back as the export's warning.
 func cutShort(dir string, files []string, format string) error {
-	full := apierr.New(507, "the volume the export folder is on ran out of space as gufi_query wrote, so the export was cut short: free some space there, or narrow the query, and export again")
 	if free, ok := freeBytes(dir); ok && free <= 0 {
-		return full
+		return exportFull()
 	}
 	if format != gufi.ExportText {
 		return nil
@@ -305,10 +303,14 @@ func cutShort(dir string, files []string, format string) error {
 			return err
 		}
 		if end != 0 && end != '\n' {
-			return full
+			return exportFull()
 		}
 	}
 	return nil
+}
+
+func exportFull() error {
+	return apierr.New(507, "the volume the export folder is on ran out of space as the export was written, so it was cut short: free some space there, or narrow the query, and export again")
 }
 
 // lastByte is f's last byte, 0 for an empty file.
@@ -413,23 +415,23 @@ func (e *Engine) ExportPermit(body []byte, viewer libraries.Viewer, label string
 // plan it exports, with the result it starts. want is the destination the
 // caller writes for: a body that names the other one is refused here, before
 // the library is read, so a download and a kept export each say their own.
-func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.Viewer, label, want string) (*exportOptions, libraries.Library, gufi.Plan, *ExportResult, error) {
+func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.Viewer, label, want string) (*exportOptions, libraries.Library, *gufi.Planner, gufi.Plan, *ExportResult, error) {
 	var o exportOptions
 	if err := json.Unmarshal(body, &o); err != nil {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, &apierr.Validation{Message: "name, format and destination are strings, and overwrite is true or false"}
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, &apierr.Validation{Message: "name, format and destination are strings, and overwrite is true or false"}
 	}
 	switch o.Destination {
 	case "", ExportServer:
 		if want == ExportDownload {
-			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "download" here`)
+			return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `destination is "download" here`)
 		}
 		o.Destination = ExportServer
 	case ExportDownload:
 		if want == ExportServer {
-			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "server" here: a download is its own request`)
+			return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `destination is "server" here: a download is its own request`)
 		}
 	default:
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `destination is "%s" or "%s", not "%s"`, ExportServer, ExportDownload, o.Destination)
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `destination is "%s" or "%s", not "%s"`, ExportServer, ExportDownload, o.Destination)
 	}
 	if o.Format == "" {
 		o.Format = gufi.ExportText
@@ -437,7 +439,7 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	switch o.Format {
 	case gufi.ExportText, gufi.ExportSQLite:
 	default:
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `format is "%s" or "%s", not "%s"`, gufi.ExportText, gufi.ExportSQLite, o.Format)
 	}
 	if o.Name == "" {
 		ext := ".tsv"
@@ -449,30 +451,30 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	// Raw SQL's files a thread are name.0, name.1 and on: a name shaped so
 	// would be taken for one of another export's.
 	if threadSuffix.MatchString(o.Name) {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `name ends in "." and a number, as the files a thread of an export of SQL of your own do: "%s"`, o.Name)
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `name ends in "." and a number, as the files a thread of an export of SQL of your own do: "%s"`, o.Name)
 	}
 	if !exportName.MatchString(o.Name) {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, `name is a file name of up to 128 letters, digits, ".", "-" and "_", starting with a letter or digit, not "%s"`, o.Name)
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `name is a file name of up to 128 letters, digits, ".", "-" and "_", starting with a letter or digit, not "%s"`, o.Name)
 	}
 	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
 	if err != nil {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, err
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err
 	}
 	if len(libs) != 1 {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(400, "an export reads one library: name it with library")
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, "an export reads one library: name it with library")
 	}
 	l := libs[0]
 	if !l.Remote() && !e.GufiInstalled() {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(503, "GUFI is not installed here")
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(503, "GUFI is not installed here")
 	}
 	p, err := e.planner(ctx, l, labelFilter(body))
 	if err != nil {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, err
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err
 	}
 	p.Export = true
 	plan, err := p.PlanFor(body)
 	if err != nil {
-		return nil, libraries.Library{}, gufi.Plan{}, nil, err
+		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err
 	}
 	res := &ExportResult{Library: l.ID, Format: o.Format, Columns: plan.Columns}
 	if plan.Raw {
@@ -480,11 +482,11 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	}
 	if gap := e.queryGap(l, plan); gap != nil {
 		if !gap.Partial {
-			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
+			return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
 		}
 		res.Omitted = []libraries.Omission{*gap}
 	}
-	return &o, l, plan, res, nil
+	return &o, l, p, plan, res, nil
 }
 
 // Export is POST /api/query/export with destination server: the query of
@@ -498,7 +500,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err := e.ExportPermit(body, viewer, label, access); err != nil {
 		return nil, err
 	}
-	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportServer)
+	o, l, p, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportServer)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +508,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		if err := e.noFullExport(l); err != nil {
 			return nil, err
 		}
-		return e.exportRemoteHost(ctx, o, l, plan, res)
+		return e.exportRemoteHost(ctx, o, l, p, plan, res)
 	}
 	dir := e.ExportDir()
 	file, err := ExportPath(dir, o.Name)
@@ -517,7 +519,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if err != nil {
 		return nil, err
 	}
-	if _, err := plan.ExportArgs(o.Format, file); err != nil {
+	if _, err := p.ExportArgs(plan, o.Format, file); err != nil {
 		return nil, err
 	}
 	// Case apart, so two spellings of a name on a volume that ignores case
@@ -553,7 +555,7 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		}
 	}()
 	t0 := time.Now()
-	run, err := e.exportRun(ctx, plan, o.Format, filepath.Join(staging, o.Name), scope)
+	run, err := e.exportRun(ctx, p, plan, o.Format, filepath.Join(staging, o.Name), scope)
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
@@ -563,23 +565,14 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 		// the newline heuristic is for gufi_query's own unchecked writes.
 		err = cutShort(staging, written, o.Format)
 	}
-	if err == nil && pieces {
-		// One Export is one file: SQL of your own wrote a file a thread, and
-		// they are joined here in thread order, as gufi_query would print them
-		// one stream.
-		written, err = mergeText(staging, o.Name, written)
-		if err == nil {
-			pieces = false
-		}
-	}
 	if err == nil {
-		err = res.count(written, o.Format)
+		written, err = res.finish(p, plan, staging, o.Name, written)
 	}
 	if err == nil && plan.Raw && res.Rows == 0 {
 		err = gufi.RawError(string(run.Stdout), run.Stderr)
 	}
 	if err == nil {
-		res.Files, keep, err = publish(written, staging, file, pieces, o.Overwrite)
+		res.Files, keep, err = publish(written, staging, file, false, o.Overwrite)
 	}
 	if err != nil {
 		if errors.Is(err, gufi.ErrTimeout) {
@@ -602,9 +595,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 
 // exportRun runs plan's export, again without its --internal-copy stages on
 // a GUFI that lacks the option, as RunPlan does.
-func (e *Engine) exportRun(ctx context.Context, plan gufi.Plan, format, file, scope string) (gufi.Result, error) {
+func (e *Engine) exportRun(ctx context.Context, p *gufi.Planner, plan gufi.Plan, format, file, scope string) (gufi.Result, error) {
 	for {
-		args, err := plan.ExportArgs(format, file)
+		args, err := p.ExportArgs(plan, format, file)
 		if err != nil {
 			return gufi.Result{}, err
 		}
@@ -630,47 +623,49 @@ func orExit(r gufi.Result) string {
 	return why
 }
 
-// mergeText joins the text files srcs (gufi_query's rows: one file a thread
-// for SQL of your own) into one file named name in dir, in order, and
-// removes the files it read. The rows are gufi_query's own tab-separated
-// lines, so nothing is rewritten but the file they sit in.
-func mergeText(dir, name string, srcs []string) ([]string, error) {
-	dst := filepath.Join(dir, name)
-	tmp, err := os.CreateTemp(dir, ".merge-")
+// finish makes the export named name in dir of srcs, what gufi_query wrote
+// for plan there, and sets its size, rows and columns: an SQLite database as
+// it is, text as the one tab-separated file gufi.TextExport makes of it, in
+// place of the files it read.
+func (r *ExportResult) finish(p *gufi.Planner, plan gufi.Plan, dir, name string, srcs []string) ([]string, error) {
+	if r.Format == gufi.ExportSQLite {
+		return srcs, r.countTable(srcs[0])
+	}
+	tmp, err := os.CreateTemp(dir, ".text-")
 	if err != nil {
 		return nil, err
 	}
-	tmpName := tmp.Name()
 	done := false
 	defer func() {
 		if !done {
 			tmp.Close()
-			os.Remove(tmpName)
+			os.Remove(tmp.Name())
 		}
 	}()
-	// The text files gufi_query writes are 0644; the one it becomes is too.
+	// The text files gufi_query writes are 0644; the one made of them is too.
 	if err := tmp.Chmod(0o644); err != nil {
 		return nil, err
 	}
 	w := bufio.NewWriterSize(tmp, 1<<20)
-	for _, src := range srcs {
-		f, err := os.Open(src)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := io.Copy(w, bufio.NewReaderSize(f, 1<<20)); err != nil {
-			f.Close()
-			return nil, err
-		}
-		f.Close()
+	cols, rows, err := p.TextExport(plan, srcs, w)
+	if err == nil {
+		err = w.Flush()
 	}
-	if err := w.Flush(); err != nil {
+	if err != nil {
+		if errors.Is(err, syscall.ENOSPC) {
+			return nil, exportFull()
+		}
+		return nil, err
+	}
+	st, err := tmp.Stat()
+	if err != nil {
 		return nil, err
 	}
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
+	dst := filepath.Join(dir, name)
+	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return nil, err
 	}
 	done = true
@@ -679,56 +674,24 @@ func mergeText(dir, name string, srcs []string) ([]string, error) {
 			os.Remove(src)
 		}
 	}
+	r.Columns, r.Rows, r.Bytes = cols, rows, st.Size()
 	return []string{dst}, nil
 }
 
-// count sets the export's size and its rows: the table's count, or a text
-// export's lines.
-func (r *ExportResult) count(files []string, format string) error {
-	for _, f := range files {
-		st, err := os.Stat(f)
-		if err != nil {
-			return err
-		}
-		r.Bytes += st.Size()
+// countTable sets an SQLite export's size and its table's count of rows.
+func (r *ExportResult) countTable(file string) error {
+	st, err := os.Stat(file)
+	if err != nil {
+		return err
 	}
-	if format == gufi.ExportSQLite {
-		db, err := sql.Open("sqlite", sqliteuri.File(files[0], "mode=ro"))
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		if err := db.QueryRow("SELECT count(*) FROM " + gufi.ExportTable).Scan(&r.Rows); err != nil {
-			return apierr.New(500, "the export has no %s table: %v", gufi.ExportTable, err)
-		}
-		return nil
+	r.Bytes = st.Size()
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro"))
+	if err != nil {
+		return err
 	}
-	for _, f := range files {
-		n, err := lines(f)
-		if err != nil {
-			return err
-		}
-		r.Rows += n
+	defer db.Close()
+	if err := db.QueryRow("SELECT count(*) FROM " + gufi.ExportTable).Scan(&r.Rows); err != nil {
+		return apierr.New(500, "the export has no %s table: %v", gufi.ExportTable, err)
 	}
 	return nil
-}
-
-func lines(file string) (int64, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	var n int64
-	buf := make([]byte, 1<<20)
-	for {
-		k, err := f.Read(buf)
-		n += int64(bytes.Count(buf[:k], []byte{'\n'}))
-		if err == io.EOF {
-			return n, nil
-		}
-		if err != nil {
-			return n, err
-		}
-	}
 }

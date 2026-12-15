@@ -554,3 +554,50 @@ func TestASyncDropsTheVectorsItKeptFirst(t *testing.T) {
 		t.Fatalf("a build's script:\n%s", s)
 	}
 }
+
+// The pass counts the passages it embeds, then the folders it writes, each
+// against its own total: one total of both named twice the files of a library
+// with a passage a file. It ends on the passages.
+func TestAPassCountsPassagesThenFolders(t *testing.T) {
+	root := t.TempDir()
+	var docs []doc
+	for i := range 3 {
+		dir := filepath.Join(root, fmt.Sprintf("d%d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d := []doc{{fmt.Sprint(10 + i), "a.txt", paper(fmt.Sprintf("animal %d", i))}}
+		docs = append(docs, d...)
+		execAll(t, filepath.Join(dir, "db.db"), "CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT)")
+		setWords(t, dir, d)
+	}
+	passages := len(hashes(docs))
+	pass := func(cache string) (said []string) {
+		last := ""
+		var out strings.Builder
+		if _, err := Pass(t.Context(), PassOptions{Index: root, Backend: "lembed", Model: "/nonexistent.gguf", GufiSqlite3: "/bin/true",
+			Cache: cache, Scratch: t.TempDir(), Out: &out, Err: &out, Jobs: 2, MaxChunks: 4,
+			Progress: func(step string, done, total int) {
+				if at := fmt.Sprintf("%s of %d", step, total); at != last {
+					last = at
+					said = append(said, at)
+				}
+				if done > total && total > 0 {
+					t.Errorf("%s: %d of %d", step, done, total)
+				}
+			}}); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		return said
+	}
+	want := []string{"chunk of 0", fmt.Sprintf("embed of %d", passages), "write of 3", fmt.Sprintf("embed of %d", passages)}
+	if got := pass(filepath.Join(t.TempDir(), "cache.db")); passages == 3 || !slices.Equal(got, want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// Every passage in the cache: the folders alone are counted.
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	fill(t, cache, docs)
+	if got := pass(cache); !slices.Equal(got, []string{"chunk of 0", "write of 3"}) {
+		t.Fatalf("with every passage cached: %q", got)
+	}
+}

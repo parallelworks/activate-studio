@@ -813,7 +813,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 
 	switch {
 	case nPending > 0 && bc.backend == "onnx":
-		prog.start("embed", nPending+len(withChunks))
+		prog.start("embed", nPending)
 		sessions, threads := OnnxLayout(o.Jobs)
 		// A session past the number of tasks would only be loaded. Each
 		// task runs on one session with the layout's threads, so its
@@ -913,7 +913,7 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			return PassResult{}, err
 		}
 	case nPending > 0:
-		prog.start("embed", nPending+len(withChunks))
+		prog.start("embed", nPending)
 		// The pending passages in a table gufi_sqlite3 reads, rowid from 1.
 		pdb := filepath.Join(scratch, "pending.db")
 		p, err := sql.Open("sqlite", sqliteuri.File(pdb, "_pragma=synchronous(OFF)&_pragma=journal_mode(OFF)"))
@@ -1009,12 +1009,12 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 			cache.Exec("DETACH o")
 		}
 		cache.Close()
-	default:
-		prog.start("write", len(withChunks))
 	}
 
 	// Each directory's vector table from the cache, 25 directories per
-	// gufi_sqlite3 process.
+	// gufi_sqlite3 process. Its step counts folders, the one before it
+	// passages: one total of both named more files than the library has.
+	prog.start("write", len(withChunks))
 	cacheDB := sqlStr(cachePath)
 	wrap := func(dbfile string, body ...string) []string {
 		return append(append([]string{fmt.Sprintf("ATTACH %s AS d;", sqlStr(dbfile)), "PRAGMA d.synchronous=OFF;", "BEGIN;"}, body...), "COMMIT;", "DETACH d;")
@@ -1099,6 +1099,10 @@ func run(ctx context.Context, o PassOptions, backend func() (backendChoice, erro
 		}
 	}
 	prog.mu.Lock()
+	if nPending > 0 {
+		// The phase is remembered by the passages it embedded.
+		prog.step, prog.done, prog.total = "embed", nPending, nPending
+	}
 	prog.emit(true)
 	prog.mu.Unlock()
 	for i, e := range errs {
