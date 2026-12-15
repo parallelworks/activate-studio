@@ -189,4 +189,22 @@ describe('the footer\'s index panel', () => {
     expect(await within(log).findByText(/Building the index: started on 8 threads/, {}, { timeout: 5000 })).toBeInTheDocument()
     expect(within(log).getByText('/data/logs/indexing.log')).toBeInTheDocument()
   })
+
+  it('offers no log to someone who may not read it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = String(input).split('?')[0]
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === '/api/index/status') return json(status({ running: true, job: job() }))
+      if (path === '/api/kb/stats') return json({ available: true, files: 500, dirs: 40, totalBytes: 1e9 })
+      return new Response('{}', { status: 404 })
+    }))
+    vi.resetModules()
+    ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
+    const { StatusFooter } = await import('../src/components/StatusFooter')
+    render(<StatusFooter />)
+    fireEvent.click(await screen.findByRole('button', { name: /Indexing 32%: reading file contents/ }, { timeout: 5000 }))
+    const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
+    expect(within(panel).getByText('450 of 1,000 items')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'View log' })).toBeNull()
+  })
 })

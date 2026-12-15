@@ -56,6 +56,10 @@ const Attach = "Attachments go into your My library, which you have not added ye
 // not administer the Studio.
 const Index = "On a Studio with sign-in, the main library's index and its history are its administrators' to build, rebuild or remove."
 
+// IndexLog is the refusal of the index log to a person who does not
+// administer the Studio: its lines name files of every library built here.
+const IndexLog = "On a Studio with sign-in, the index log is its administrators' to read."
+
 // Person is who asks: whether sign-in is on, and the person signed in.
 type Person struct {
 	AuthEnabled bool

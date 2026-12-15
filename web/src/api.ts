@@ -802,6 +802,7 @@ export interface IndexStatus {
   threads?: number
   folder?: string
   indexDir?: string
+  /** The index log, for those who may read it: the administrators, where people sign in. */
   log?: { path: string; bytes: number; reveal: boolean }
 }
 
