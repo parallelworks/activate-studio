@@ -51,3 +51,20 @@ export function machineImage(machine: IconMachine): MachineImage | undefined {
   if (machine.kind === 'existing') return named(SCHEDULER, machine.schedulerType) ?? named(SYSTEM, machine.os) ?? named(CLOUD, machine.csp)
   return named(CLOUD, machine.csp)
 }
+
+/** A platform cluster's icon from the listing's own fields, by the same rule
+ *  as core's getClusterIcon: an image it was given, else for an existing
+ *  cluster its scheduler's and OS's, else its cloud's. */
+export function systemImage(system: {
+  type?: string | null
+  csp?: string | null
+  os?: string | null
+  schedulerType?: string | null
+  imageUrl?: string | null
+}): MachineImage | undefined {
+  if (system.imageUrl) return { light: system.imageUrl.startsWith('/') ? iconSrc(system.imageUrl) : system.imageUrl }
+  if (system.type === 'existing') {
+    return named(SCHEDULER, system.schedulerType ?? undefined) ?? named(SYSTEM, system.os ?? undefined) ?? named(CLOUD, system.csp ?? undefined)
+  }
+  return named(CLOUD, system.csp ?? undefined) ?? named(CLOUD, system.type ?? undefined)
+}
