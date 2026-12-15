@@ -1048,7 +1048,7 @@ if (Wait-Ready $h1) {
   $winNames = @(WindowProcesses)
   $hostNames = @(HostProcesses)
   $srvNames = @(ServerProcesses)
-  Note ("after the second launch: first window exited=" + $h1.Process.HasExited +
+  Note ("after the second launch: first window exited=" + $h1.Process.HasExited + ", the first background server=" + $HostPid +
     ", windows=" + $winNames.Count + " (" + (($winNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
     ", background servers=" + $hostNames.Count + " (" + (($hostNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
     ", servers=" + $srvNames.Count + " (" + (($srvNames | ForEach-Object { $_.ProcessId }) -join ',') + ")" +
@@ -1118,11 +1118,14 @@ if (Wait-Ready $hStop) {
   $hw = MainWindow $hStop.Process
   $r = Results $hStop
   $portS = [int]$r.results.checks.serverPort
-  Check 'the window started the background server again' { (HostProcesses).Count -eq 1 -and (Answers $portS) }
-  $asked = Invoke-MenuItem $hw 'File|Stop Background Server'
+  # CIM can list a process a moment before it has its command line.
+  Check 'the window started the background server again' { Wait-Until 10 { (HostProcesses).Count -eq 1 -and (Answers $portS) } }
+  # Not $asked: that is Ask's counter in the script's scope, and a Boolean
+  # there broke every later Ask with "'++' works only on numbers".
+  $stopAsked = Invoke-MenuItem $hw 'File|Stop Background Server'
   $dlg = [IntPtr]::Zero
-  if ($asked) { $dlg = Wait-Dialog $hStop.Process 10 }
-  Check 'it asks first' { $asked -and $dlg -ne [IntPtr]::Zero }
+  if ($stopAsked) { $dlg = Wait-Dialog $hStop.Process 10 }
+  Check 'it asks first' { $stopAsked -and $dlg -ne [IntPtr]::Zero }
   if ($dlg -ne [IntPtr]::Zero) {
     Indent ("asked: " + ((@([StudioWin]::Children($dlg)) | Where-Object { $_ }) -join ' | '))
     Shot $dlg 'stop-background-ask'
