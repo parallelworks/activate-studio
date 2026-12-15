@@ -12,6 +12,9 @@ import (
 // The test binary stands in for `studio-server embed-query` when run with
 // EMBED_TEST_CHILD=query.
 func TestMain(m *testing.M) {
+	// The tests are of the tiling cut (the embedding endpoint preview);
+	// legacy_cut_test.go turns it off where it tests the cut before.
+	os.Setenv("STUDIO_EMBED_TILE", "1")
 	if os.Getenv("EMBED_TEST_CHILD") == "query" {
 		os.Exit(cli.QueryMain(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}

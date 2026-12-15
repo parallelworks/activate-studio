@@ -19,9 +19,10 @@ func gvecUsing(n int) string {
 	return fmt.Sprintf("vec0(cid INTEGER PRIMARY KEY, fp384 float[384], chunk_size=%d)", vec0ChunkSize(n))
 }
 
-// DropVectors removes a folder's vector tables, gvec and gvecmodel. gvec
-// leaves by its schema row, as its module, vec0, is gufi_sqlite3's alone;
-// its shadow tables are plain tables after.
+// DropVectors removes a folder's vector tables: gvec, gvecmodel and the
+// endpoint models' studio_vectors. gvec leaves by its schema row, as its
+// module, vec0, is gufi_sqlite3's alone; its shadow tables are plain
+// tables after.
 func DropVectors(ctx context.Context, c *sql.Conn) error {
 	exec := func(q string) error {
 		_, err := c.ExecContext(ctx, q)
@@ -41,7 +42,7 @@ func DropVectors(ctx context.Context, c *sql.Conn) error {
 	if err != nil {
 		return err
 	}
-	names := []string{"gvecmodel"}
+	names := []string{"gvecmodel", "studio_vectors"}
 	for rs.Next() {
 		var n string
 		if err := rs.Scan(&n); err != nil {
@@ -72,7 +73,7 @@ func dropAll(db *sql.DB) error {
 	}
 	defer c.Close()
 	var n int
-	if err := c.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_master WHERE type = 'table' AND (name IN ('gvec', 'gchunks', 'gvecmodel') OR name LIKE 'gvec\_%' ESCAPE '\')`).Scan(&n); err != nil || n == 0 {
+	if err := c.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_master WHERE type = 'table' AND (name IN ('gvec', 'gchunks', 'gvecmodel', 'studio_vectors') OR name LIKE 'gvec\_%' ESCAPE '\')`).Scan(&n); err != nil || n == 0 {
 		return err
 	}
 	if err := DropVectors(ctx, c); err != nil {
@@ -214,7 +215,7 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 	var changed []int
 	hs = make([]string, n)
 	for j, c := range p.rows {
-		hs[j] = ChunkHash(model, c.text)
+		hs[j] = ChunkHash(model, p.win, c.text)
 		if j >= old {
 			redo = append(redo, int64(j+1))
 			continue
@@ -224,7 +225,7 @@ func (p passages) update(model string) (hs []string, redo []int64, old int, ok b
 		// still that of its text.
 		was := o.h.String
 		if !o.h.Valid {
-			was = ChunkHash(model, o.ctext.String)
+			was = ChunkHash(model, p.win, o.ctext.String)
 		}
 		if !o.h.Valid || o.tinode.String != c.tinode || o.fname.String != c.fname || int(o.seq.Int64) != c.seq || o.ctext.String != c.text || was != hs[j] {
 			changed = append(changed, j)

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IndexJob, IndexStatus } from '../src/api'
-import { fmtDuration, indexSummary, jobPercent } from '../src/indexActivity'
+import { fmtDuration, indexSummary, jobPercent, phaseLine } from '../src/indexActivity'
 
 // The footer's index line, the status panel, Settings, Indexing, Libraries and
 // Statistics read one status, once per poll, so they say the same thing,
@@ -38,6 +38,17 @@ describe('what is said about the index', () => {
     const j = job({ id: 6, phases: [phase('names', 'done', 10, 10), phase('documents', 'running', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] })
     const first = jobPercent(j)!
     expect(jobPercent({ ...j, phases: [phase('names', 'done', 10, 10), phase('documents', 'running', 1, 500), phase('text', 'pending', 0, 0), phase('meaning', 'skipped', 0, 0)] as IndexJob['phases'] })).toBe(first)
+  })
+
+  it('meaning counts its passages, then the folders it writes, and neither reads as starting over', () => {
+    const meaning = (done: number, total: number, unit: string, step: string) =>
+      job({ id: 7, phases: [phase('names', 'done', 40, 40), phase('meaning', 'running', done, total)].map(p => p.id === 'meaning' ? { ...p, unit, step } : p) as IndexJob['phases'] })
+    const embedding = meaning(600, 675, 'passages', 'embed')
+    const writing = meaning(10, 300, 'folders', 'write')
+    expect(phaseLine(embedding)).toBe('meaning 89%')
+    expect(phaseLine(writing)).toBe('meaning, writing to the index')
+    const pct = jobPercent(embedding)!
+    expect(jobPercent(writing)).toBeGreaterThanOrEqual(pct)
   })
 
   it('the sync walking the folder: folders read so far, before any job runs', () => {

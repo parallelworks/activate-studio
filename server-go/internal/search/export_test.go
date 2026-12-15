@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,12 +29,19 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
-func TestMergeTextJoinsPiecesInOrder(t *testing.T) {
+// A text export is one file made of what gufi_query wrote: a header, then the
+// rows of the files a thread in order, and the files it read are gone.
+func TestFinishMakesOneFileOfTheThreadsFiles(t *testing.T) {
 	dir := t.TempDir()
 	pieces := []string{filepath.Join(dir, "r.tsv.0"), filepath.Join(dir, "r.tsv.1")}
-	os.WriteFile(pieces[0], []byte("a\t1\n"), 0o644)
-	os.WriteFile(pieces[1], []byte("b\t2\nsay \"hi\", then go\t-5\n"), 0o644)
-	files, err := mergeText(dir, "r.tsv", pieces)
+	os.WriteFile(pieces[0], []byte("a\x1e1\n"), 0o644)
+	os.WriteFile(pieces[1], []byte("b\x1e2\nsay \"hi\", then go\x1e-5\n"), 0o644)
+	plan, err := gufi.RawPlan("SELECT name, size FROM vrpentries", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := &ExportResult{Format: gufi.ExportText}
+	files, err := res.finish(&gufi.Planner{IndexRoot: dir}, plan, dir, "r.tsv", pieces)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +53,11 @@ func TestMergeTextJoinsPiecesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// gufi_query's own lines, unchanged and in thread order.
-	if want := "a\t1\nb\t2\nsay \"hi\", then go\t-5\n"; string(b) != want {
-		t.Fatalf("the merged file: %q", b)
+	if want := "name\tsize\na\t1\nb\t2\nsay \"hi\", then go\t-5\n"; string(b) != want {
+		t.Fatalf("the file: %q", b)
+	}
+	if res.Rows != 3 || res.Bytes != int64(len(b)) || !reflect.DeepEqual(res.Columns, []string{"name", "size"}) {
+		t.Fatalf("%+v", res)
 	}
 	if st, err := os.Stat(dst); err != nil || st.Mode().Perm() != 0o644 {
 		t.Fatalf("the file's mode: %v %v", st, err)
@@ -382,8 +393,8 @@ func TestExportFromARemoteLibrary(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	b, _ := os.ReadFile(file)
-	if got := int64(bytes.Count(b, []byte("\n"))); got != n {
-		t.Fatalf("%d lines, not %d", got, n)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != n+1 {
+		t.Fatalf("%d lines, not a header and %d", got, n)
 	}
 	wrote := false
 	for _, c := range cmds {
@@ -416,8 +427,8 @@ for a in "$@"; do
   [ "$prev" = "-o" ] && out=$a
   prev=$a
 done
-printf 'a\t1\n' > "$out.2"
-printf 'b\t2\n' > "$out.10"
+printf 'a\0361\n' > "$out.2"
+printf 'b\0362\n' > "$out.10"
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
@@ -453,7 +464,7 @@ exit 0
 			t.Fatalf("the file beside it, %s: %q %v", name, b, err)
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(hostDir, "kept.tsv")); err != nil || string(b) != "a\t1\nb\t2\n" {
+	if b, err := os.ReadFile(filepath.Join(hostDir, "kept.tsv")); err != nil || string(b) != "name\tsize\na\t1\nb\t2\n" {
 		t.Fatalf("the export: %q %v", b, err)
 	}
 }
@@ -472,7 +483,7 @@ for a in "$@"; do
   [ "$prev" = "-o" ] && out=$a
   prev=$a
 done
-printf 'a\tb' > "$out"
+printf 'a\036b' > "$out"
 exit 1
 `
 	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
@@ -504,8 +515,8 @@ exit 1
 	if res.Path != file || !reflect.DeepEqual(res.Files, []string{file}) {
 		t.Fatalf("%+v", res)
 	}
-	// The count completes the cut last line, as a local export does.
-	if b, err := os.ReadFile(file); err != nil || string(b) != "a\tb\n" {
+	// The cut last line is completed, as a local export's is.
+	if b, err := os.ReadFile(file); err != nil || string(b) != "path\tbytes\tmodified\na\tb\n" {
 		t.Fatalf("the rows: %q %v", b, err)
 	}
 	if !strings.Contains(res.Warning, "gufi_query") {
@@ -527,8 +538,8 @@ for a in "$@"; do
 done
 # The second thread's file comes first in a plain listing: the join must
 # order the pieces by their number, not by the name.
-printf 'a\t1\n' > "$out.2"
-printf 'b\t2\n' > "$out.10"
+printf 'a\0361\n' > "$out.2"
+printf 'b\0362\n' > "$out.10"
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(fake, "gufi_query"), []byte(fakeQuery), 0o755); err != nil {
@@ -547,7 +558,7 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "a\t1\nb\t2\n" {
+	if string(got) != "name\tsize\na\t1\nb\t2\n" {
 		t.Fatalf("the rows: %q", got)
 	}
 }
@@ -620,7 +631,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 	file := filepath.Join(exports, "all.tsv")
 	staged := regexp.MustCompile(` -o ` + regexp.QuoteMeta(filepath.Join(exports, stagingDir, "export-")) + `[^/ ]+/all\.tsv ` + regexp.QuoteMeta(e.GufiIndex) + `$`)
-	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\t' -a 1`) || !staged.MatchString(cmds[0].Command) {
+	if cmds := commands(); len(cmds) != 1 || !strings.Contains(cmds[0].Command, `-d $'\x1e' -a 1`) || !staged.MatchString(cmds[0].Command) {
 		t.Fatalf("the trace: %+v", cmds)
 	}
 	if tsv.Path != file || !reflect.DeepEqual(tsv.Files, []string{file}) || tsv.Rows != n || tsv.Format != "tsv" || tsv.Library != "kb" ||
@@ -629,12 +640,12 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 	b, _ := os.ReadFile(file)
 	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	if int64(len(b)) != tsv.Bytes || len(lines) != n {
+	if int64(len(b)) != tsv.Bytes || len(lines) != n+1 || lines[0] != "path\tbytes\tmodified" {
 		t.Fatalf("%d bytes (%d said), %d lines", len(b), tsv.Bytes, len(lines))
 	}
-	first := strings.Split(lines[0], "\t")
-	last := strings.Split(lines[n-1], "\t")
-	if len(first) != 3 || !strings.HasSuffix(first[0], fmt.Sprintf("/kb/d%d/f%05d.txt", (n-1)%10, n-1)) || first[1] != fmt.Sprint(n) || last[1] != "1" {
+	first := strings.Split(lines[1], "\t")
+	last := strings.Split(lines[n], "\t")
+	if len(first) != 3 || first[0] != fmt.Sprintf("d%d/f%05d.txt", (n-1)%10, n-1) || first[1] != fmt.Sprint(n) || last[1] != "1" {
 		t.Fatalf("the largest first: %q ... %q", first, last)
 	}
 
@@ -654,8 +665,8 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if err != nil || raw.Rows != n || !reflect.DeepEqual(raw.Files, []string{filepath.Join(exports, "raw.tsv")}) || !reflect.DeepEqual(raw.Columns, []string{"name", "size"}) {
 		t.Fatalf("%+v %v", raw, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(exports, "raw.tsv")); int64(bytes.Count(b, []byte("\n"))) != n {
-		t.Fatalf("SQL of your own wrote %d lines, not %d", bytes.Count(b, []byte("\n")), n)
+	if b, _ := os.ReadFile(filepath.Join(exports, "raw.tsv")); int64(bytes.Count(b, []byte("\n"))) != n+1 {
+		t.Fatalf("SQL of your own wrote %d lines, not a header and %d", bytes.Count(b, []byte("\n")), n)
 	}
 	if left := ExportFiles(filepath.Join(exports, "raw.tsv"), true); len(left) != 0 {
 		t.Fatalf("SQL of your own left files a thread: %q", left)
@@ -671,7 +682,7 @@ func TestExportWritesEveryRow(t *testing.T) {
 	if _, err := e.Export(ctx, []byte(`{"sql":"SELECT nope FROM vrpentries","name":"raw.tsv","format":"tsv","overwrite":true}`), single, "kb", ExportAccess{Admin: true}); status(err) != 400 {
 		t.Fatalf("a replacement that fails: %v", err)
 	}
-	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), false); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n {
+	if kept := ExportFiles(filepath.Join(exports, "raw.tsv"), false); !reflect.DeepEqual(kept, raw.Files) || lineCount(t, kept) != n+1 {
 		t.Fatalf("a replacement that failed took the export it was to replace: %q", kept)
 	}
 
@@ -732,8 +743,8 @@ func TestExportWritesEveryRow(t *testing.T) {
 	}
 }
 
-// The default is TSV, gufi_query's own text: no header, one file for SQL of
-// your own too, every row past the 2,000-row cap.
+// The default is TSV: a header, one file for SQL of your own too, every row
+// past the 2,000-row cap.
 func TestExportDefaultsToTSVAndOneFile(t *testing.T) {
 	const n = gufi.MaxRows + 150
 	e, exports := exportEngine(t, n)
@@ -751,11 +762,11 @@ func TestExportDefaultsToTSVAndOneFile(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	b, _ := os.ReadFile(file)
-	if bytes.HasPrefix(b, []byte("path\tbytes\tmodified\n")) {
-		t.Fatalf("a header row: %q", b[:min(len(b), 40)])
+	if !bytes.HasPrefix(b, []byte("path\tbytes\tmodified\n")) {
+		t.Fatalf("no header row: %q", b[:min(len(b), 40)])
 	}
-	if got := int64(bytes.Count(b, []byte("\n"))); got != n {
-		t.Fatalf("%d lines, not %d", got, n)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != n+1 {
+		t.Fatalf("%d lines, not a header and %d", got, n)
 	}
 
 	raw, err := e.Export(ctx, []byte(`{"sql":"SELECT name, size FROM vrpentries","name":"raw-default.tsv"}`), single, "kb", ExportAccess{Admin: true})
@@ -985,8 +996,8 @@ func TestExportDownloadKeepsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := int64(bytes.Count(b, []byte("\n"))); got != 30 {
-		t.Fatalf("%d lines, not 30", got)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != 31 {
+		t.Fatalf("%d lines, not a header and 30", got)
 	}
 	res.Cleanup()
 	if _, err := os.Stat(res.File); err == nil {
@@ -1106,8 +1117,8 @@ func TestExportDownloadFromARemoteLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := int64(bytes.Count(b, []byte("\n"))); got != 25 {
-		t.Fatalf("%d lines, not 25", got)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != 26 {
+		t.Fatalf("%d lines, not a header and 25", got)
 	}
 	// SQL of your own too: its threads are joined on the host, and the one
 	// file comes back whole.
@@ -1123,7 +1134,160 @@ func TestExportDownloadFromARemoteLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := int64(bytes.Count(b, []byte("\n"))); got != 25 {
-		t.Fatalf("raw: %d lines, not 25", got)
+	if got := int64(bytes.Count(b, []byte("\n"))); got != 26 {
+		t.Fatalf("raw: %d lines, not a header and 25", got)
+	}
+}
+
+// awkwardNames are file names a line of tab-separated text can break on, or
+// that a script on a library's host could misread.
+var awkwardNames = []string{
+	"tab\there.txt", "two\t\ttabs.txt", "return\rhere.txt", "=1+1.txt", "-dash.txt", "@at.txt", `back\slash\t.txt`,
+	"it's \"quoted\".txt", "100%done #1?.txt", "café.txt", "not-utf8-\xff\xfe.txt", " spaces .txt", "$HOME `x`.txt",
+}
+
+// The full export of a query is the file the page's own Export makes of the
+// same rows (web/src/tableExport.ts, toTsv), kept on the server or
+// downloaded, for a library here and for one on another computer, whichever
+// awk that computer has.
+func TestFullExportIsThePagesExport(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a name that is not UTF-8")
+	}
+	e, _ := exportRemoteEngine(t, 12)
+	odd := filepath.Join(e.KBRoot, "odd\tfolder")
+	for i, name := range awkwardNames {
+		write(t, filepath.Join(odd, name), 100+i)
+	}
+	tree := filepath.Dir(e.GufiIndex)
+	os.RemoveAll(e.GufiIndex)
+	if out, err := exec.Command(filepath.Join(e.GufiBin, "gufi_dir2index"), "-x", e.KBRoot, tree).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	ctx, single, admin := context.Background(), libraries.ViewerOf(""), ExportAccess{Admin: true}
+	breaks := regexp.MustCompile(`[\t\r\n]+`)
+	toTsv := func(q *QueryResult) string {
+		var b strings.Builder
+		for _, r := range append([][]string{q.Columns}, q.Rows...) {
+			for i, c := range r {
+				if i > 0 {
+					b.WriteByte('\t')
+				}
+				b.WriteString(breaks.ReplaceAllString(c, " "))
+			}
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	queries := map[string]string{
+		"files":         `"builder":{"source":"files","groupBy":"none","sort":"size","dir":"desc","limit":2000}`,
+		"in a folder":   `"builder":{"source":"files","groupBy":"none","sort":"size","dir":"desc","limit":2000,"subtree":"d3"}`,
+		"folders":       `"builder":{"source":"files","groupBy":"directory","sort":"bytes","dir":"desc","limit":2000}`,
+		"directories":   `"builder":{"source":"directories","groupBy":"none","sort":"bytes","dir":"desc","limit":2000}`,
+		"none match":    `"builder":{"source":"files","filters":[{"field":"name","op":"eq","value":"nothing"}],"groupBy":"none","sort":"size","limit":2000}`,
+		"canned":        `"canned":"by_extension","n":2000`,
+		"your own":      `"sql":"SELECT rpath(sname, sroll)||'/'||name AS file, size FROM vrpentries WHERE size >= 100"`,
+		"your own by *": `"sql":"SELECT * FROM (SELECT name, size FROM vrpentries WHERE size >= 100)"`,
+		"your own none": `"sql":"SELECT name, size FROM vrpentries WHERE size < 0"`,
+	}
+	sorted := func(s string) string {
+		l := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+		sort.Strings(l[1:])
+		return strings.Join(l, "\n")
+	}
+	check := func(t *testing.T, library string) {
+		t.Helper()
+		for name, q := range queries {
+			page, err := e.QueryScope(ctx, []byte(`{`+q+`,"library":"`+library+`"}`), single, "kb")
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			want := toTsv(page)
+			kept, err := e.Export(ctx, []byte(`{`+q+`,"library":"`+library+`","name":"k.tsv","overwrite":true}`), single, "kb", admin)
+			if err != nil {
+				t.Fatalf("%s, kept: %v", name, err)
+			}
+			sent, err := e.ExportDownload(ctx, []byte(`{`+q+`,"library":"`+library+`","name":"s.tsv","destination":"download"}`), single, "kb", admin)
+			if err != nil {
+				t.Fatalf("%s, downloaded: %v", name, err)
+			}
+			defer sent.Cleanup()
+			for how, x := range map[string]*ExportResult{"kept": kept, "downloaded": sent.ExportResult} {
+				b, err := os.ReadFile(x.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := string(b)
+				if strings.HasPrefix(name, "your own") {
+					// Its rows come in no order of their own.
+					got, want = sorted(got), sorted(want)
+				}
+				if got != want {
+					t.Errorf("%s of %s, %s:\n%q\n the page's:\n%q", name, library, how, got, want)
+				}
+				if x.Rows != int64(len(page.Rows)) || x.Bytes != int64(len(b)) || !reflect.DeepEqual(x.Columns, page.Columns) {
+					t.Errorf("%s of %s, %s: %d rows, %d bytes, columns %q, not %d, %d, %q", name, library, how, x.Rows, x.Bytes, x.Columns, len(page.Rows), len(b), page.Columns)
+				}
+			}
+		}
+	}
+	t.Run("here", func(t *testing.T) { check(t, "kb") })
+	for _, awk := range []string{"awk", "gawk", "mawk", "original-awk", "busybox"} {
+		t.Run("on another computer with "+awk, func(t *testing.T) {
+			bin, err := exec.LookPath(awk)
+			if err != nil {
+				t.Skip("not here")
+			}
+			if awk != "awk" {
+				dir := t.TempDir()
+				if err := os.Symlink(bin, filepath.Join(dir, "awk")); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			}
+			check(t, "u-remote")
+		})
+	}
+	// SQLite keeps each cell as it is, its paths the library's too.
+	for _, library := range []string{"kb", "u-remote"} {
+		res, err := e.Export(ctx, []byte(`{`+queries["files"]+`,"library":"`+library+`","name":"k.db","format":"sqlite"}`), single, "kb", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", res.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var path string
+		if err := db.QueryRow(`SELECT path FROM results WHERE bytes = 100`).Scan(&path); err != nil || path != "odd\tfolder/"+awkwardNames[0] {
+			t.Errorf("SQLite of %s: %q %v", library, path, err)
+		}
+	}
+}
+
+// A line break in a file's name is a space in its row, as a tab is: the row
+// stays one line and names the file, here and on another computer.
+func TestFullExportOfANameWithLineBreaks(t *testing.T) {
+	e, _ := exportRemoteEngine(t, 3)
+	write(t, filepath.Join(e.KBRoot, "d1", "first\n\nsecond\nthird.txt"), 500)
+	tree := filepath.Dir(e.GufiIndex)
+	os.RemoveAll(e.GufiIndex)
+	if out, err := exec.Command(filepath.Join(e.GufiBin, "gufi_dir2index"), "-x", e.KBRoot, tree).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	for _, library := range []string{"kb", "u-remote"} {
+		res, err := e.Export(context.Background(), []byte(`{"canned":"largest","library":"`+library+`","name":"k.tsv"}`), libraries.ViewerOf(""), "kb", ExportAccess{Admin: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(res.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(b), "\n")
+		if res.Rows != 4 || len(lines) != 6 || !strings.HasPrefix(lines[1], "d1/first second third.txt\t500\t") {
+			t.Errorf("%s: %d rows\n%s", library, res.Rows, b)
+		}
 	}
 }

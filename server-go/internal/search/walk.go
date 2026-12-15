@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -42,22 +43,80 @@ func IsONNXModel(id string) bool { return id == ONNXModelID || strings.HasPrefix
 
 const legacyModel = "minilm384"
 
+// QueryModel is one OpenAI-compatible embedding model a library may have
+// embedded with: its name as vector_model_name holds it, the endpoint
+// client, and the K its vector rank keeps per directory. The query is
+// embedded with it as well as the offline model, and the walk fuses the
+// two by rank, never by distance.
+type QueryModel struct {
+	Name   string
+	Client *embed.OpenAI
+	K      int
+}
+
 // QueryVectors is queryVectors: the query's embedding for the walk, for
 // the Studio's model and the external databases that name it.
 func (e *Engine) QueryVectors(ctx context.Context, text string) []gufi.QueryVector {
-	if e.Embed == nil || !e.Embed.Present() {
-		return nil
+	var out []gufi.QueryVector
+	// The offline model's vector, for the Studio's gvec and the external
+	// databases that name it, when the model is here.
+	if e.Embed != nil && e.Embed.Present() {
+		vecs, err := e.Embed.Embed(ctx, []string{jsSlice(text, 500)})
+		if err != nil {
+			e.Log.Warn("search by meaning: " + err.Error())
+		} else if len(vecs) > 0 && len(vecs[0]) == 384*4 {
+			h := hex.EncodeToString(vecs[0])
+			out = append(out, gufi.QueryVector{Pattern: ONNXModelID, Hex: h}, gufi.QueryVector{Pattern: ONNXModelID + "-t%", Hex: h}, gufi.QueryVector{Pattern: "%all-MiniLM-L6-v2", Hex: h})
+		}
 	}
-	vecs, err := e.Embed.Embed(ctx, []string{jsSlice(text, 500)})
-	if err != nil {
-		e.Log.Warn("search by meaning: " + err.Error())
-		return nil
+	// The endpoint models, each its own rank with its own K. The query is
+	// short, so one vector per model serves every passage of it, and a
+	// library that holds no such vectors simply matches nothing. These do
+	// not need the offline model, so they are added whether it is here or
+	// not. They are embedded together, so a slow endpoint costs a search
+	// one timeout, not one per model.
+	type embedded struct {
+		qv gufi.QueryVector
+		ok bool
 	}
-	if len(vecs) == 0 || len(vecs[0]) != 384*4 {
-		return nil
+	models := e.QueryModels
+	if e.QueryModelsFor != nil {
+		models = e.QueryModelsFor()
 	}
-	h := hex.EncodeToString(vecs[0])
-	return []gufi.QueryVector{{Pattern: ONNXModelID, Hex: h}, {Pattern: ONNXModelID + "-t%", Hex: h}, {Pattern: "%all-MiniLM-L6-v2", Hex: h}}
+	got := make([]embedded, len(models))
+	var wg sync.WaitGroup
+	for i, m := range models {
+		if m.Client == nil || m.Name == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, m QueryModel) {
+			defer wg.Done()
+			c := *m.Client
+			c.Model = m.Name
+			c.Dims = 0
+			res, err := c.EmbedTexts(ctx, []string{jsSlice(text, 2000)})
+			if err != nil {
+				e.Log.Warn("search by meaning with " + m.Name + ": " + err.Error())
+				return
+			}
+			if len(res.Vectors) != 1 {
+				return
+			}
+			k := m.K
+			if k <= 0 {
+				k = embed.DefaultK(m.Name)
+			}
+			got[i] = embedded{gufi.QueryVector{Pattern: m.Name, Hex: hex.EncodeToString(res.Vectors[0]), K: k}, true}
+		}(i, m)
+	}
+	wg.Wait()
+	for _, g := range got {
+		if g.ok {
+			out = append(out, g.qv)
+		}
+	}
+	return out
 }
 
 // jsSlice is s.slice(0, n) in UTF-16 units.

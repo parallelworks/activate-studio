@@ -56,7 +56,7 @@ func TestAPendingPassageReadsAnUnchangedDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	texts, got, errs := pendingTexts(dbs, "m", part)
+	texts, got, errs := pendingTexts(dbs, "m", OfflineWindow(), part)
 	if len(errs) > 0 || len(texts) != len(part) || len(got) != len(part) {
 		t.Fatalf("pendingTexts = %d texts, %d entries, errors %v; want the %d passages from their other folder", len(texts), len(got), errs, len(part))
 	}

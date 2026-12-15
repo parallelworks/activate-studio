@@ -225,12 +225,10 @@ func TestASizeChangeIsStaleWithoutHashing(t *testing.T) {
 }
 
 // An entry from before the stamp is current while it is newer than its
-// source's last change, with no read. One whose source only had its
-// metadata changed since (newer than its mtime, older than its ctime) is
-// stamped by the source's hash, not read again; one older than the source's
-// mtime is stale and the pass that reads the source stamps it. A copy that
-// kept the old times before the upgrade goes unnoticed, as it did before the
-// stamp, until the source next changes; once stamped, a copy is caught.
+// source's last change, with no read. One whose source changed since in any
+// way, its metadata alone or a copy that kept older times, says nothing of
+// what it was read from: the source is read again, once, and stamped, and
+// none of the earlier text stays.
 func TestAnEntryFromBeforeTheStamp(t *testing.T) {
 	needsCtime(t)
 	ctx := context.Background()
@@ -271,38 +269,62 @@ func TestAnEntryFromBeforeTheStamp(t *testing.T) {
 		laterOnDisk(t, src)
 		put(t, entry, []byte("From: a@example.com\nSubject: Plan\n\nfirst draft"))
 		laterOnDisk(t, entry)
-		// A chmod moves the ctime and not the mtime: the entry is hashed
-		// and stamped once, not read again.
 		if err := os.Chmod(src, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		st, err := os.Stat(src)
-		if err != nil {
-			t.Fatal(err)
+		if _, same, err := x.Unchanged(ctx, PassOptions{KBRoot: kb, CacheRoot: cache}); err != nil || same {
+			t.Fatalf("Unchanged %v, %v; a pass is due to read it", same, err)
 		}
-		if ok, _ := Current(entry, src, st); ok {
-			t.Fatal("Current took an unstamped entry; a pass is due to stamp it")
-		}
-		hashes := countHashes(t)
-		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Reused || hashes.Load() != 1 {
-			t.Fatalf("after a chmod: %+v, %d hashes, want the entry kept after one hash", r, hashes.Load())
+		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Written {
+			t.Fatalf("after a chmod: %+v, want the source read", r)
 		}
 		if got := EntryStamp(entry); len(strings.Fields(got)) != 4 {
 			t.Fatalf("stamp %q, want size, mtime, ctime and a hash", got)
 		}
-		if got := read(t, entry); !strings.Contains(got, "first draft") {
-			t.Fatalf("entry: %q", got)
-		}
-		// Stamped now, so a copy that keeps the times is caught.
+		// Stamped now, so the next such change costs a hash.
 		laterOnDisk(t, entry)
-		copyKeepingTimes(t, src, mailOf("final draft"))
-		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Written {
-			t.Fatalf("after the copy: %+v", r)
+		if err := os.Chmod(src, 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if got := read(t, entry); !strings.Contains(got, "final draft") {
-			t.Fatalf("entry: %q", got)
+		hashes := countHashes(t)
+		if r := x.Update(ctx, src, "plan.eml", cache); r.Action != Reused || hashes.Load() != 1 {
+			t.Fatalf("after a second chmod: %+v, %d hashes, want the entry kept after one", r, hashes.Load())
 		}
 	})
+	for _, c := range []struct {
+		name, old, stamp string
+		doc              []byte
+	}{
+		{"report.docx", "aardvark burrows", "", docx(t, "zeppelin hangars")},
+		{"report.docx", "aardvark burrows", "<!-- extracted by downmark 0.10.0 -->\n\n", docx(t, "zeppelin hangars")},
+		{"plan.eml", "aardvark burrows", "", mailOf("zeppelin hangars")},
+	} {
+		t.Run("a copy with older times over "+c.name+" "+c.stamp, func(t *testing.T) {
+			kb, cache := t.TempDir(), t.TempDir()
+			src, entry := filepath.Join(kb, c.name), CacheFile(cache, c.name)
+			put(t, src, []byte("what the entry was read from"))
+			laterOnDisk(t, src)
+			put(t, entry, []byte(c.stamp+c.old))
+			laterOnDisk(t, entry)
+			put(t, src, c.doc)
+			old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+			if err := os.Chtimes(src, old, old); err != nil {
+				t.Fatal(err)
+			}
+			if _, same, err := x.Unchanged(ctx, PassOptions{KBRoot: kb, CacheRoot: cache}); err != nil || same {
+				t.Fatalf("Unchanged %v, %v; a pass is due to read the copy", same, err)
+			}
+			if r := x.Update(ctx, src, c.name, cache); r.Action != Written {
+				t.Fatalf("after the copy: %+v, want it read", r)
+			}
+			if got := IndexText(read(t, entry)); !strings.Contains(got, "zeppelin hangars") || strings.Contains(got, "aardvark") {
+				t.Fatalf("entry: %q", got)
+			}
+			if got := EntryStamp(entry); len(strings.Fields(got)) != 4 {
+				t.Fatalf("stamp %q, want size, mtime, ctime and a hash", got)
+			}
+		})
+	}
 }
 
 // A file renamed with its entry (kb's moveCaches) has a new ctime and the
