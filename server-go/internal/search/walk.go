@@ -516,6 +516,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		}
 		any = true
 		rel, _ := filepath.Rel(idx, filepath.Dir(v.db))
+		rel = filepath.ToSlash(rel)
 		if rel == "." {
 			rel = ""
 		}

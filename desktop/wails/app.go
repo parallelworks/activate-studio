@@ -47,6 +47,10 @@ type Config struct {
 	TestDir    string
 	TestFolder string // chooseFolder's answer
 	TestSearch string // "words:file name": a search the page runs and must find
+	// TestVCRuntime: the DLLs the Windows Visual C++ check looks for in the
+	// self test, "default" for its own list; empty, it does not run
+	// (vcruntime_windows.go).
+	TestVCRuntime string
 	// FocusGuard: hold the window's focus handling while a dialog is open
 	// (Windows; see focusguard_windows.go).
 	FocusGuard bool
@@ -103,6 +107,7 @@ func NewApp(cfg Config) *App {
 	}
 	a.sup = &Supervisor{
 		RunScript:   cfg.RunScript,
+		Tree:        cfg.Tree,
 		Server:      cfg.Server,
 		SemanticMap: cfg.SemanticMap,
 		AppDir:      cfg.AppDir,
@@ -119,6 +124,7 @@ func NewApp(cfg Config) *App {
 // startup runs once the window exists (Wails OnStartup).
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.fitWindow()
 	wruntime.OnFileDrop(ctx, a.onFileDrop)
 	// TERM, INT or HUP (a logout, kill, Ctrl-C) stop the server first.
 	sig := make(chan os.Signal, 1)
@@ -137,6 +143,75 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	go a.sup.Run()
+	a.platformStarted()
+}
+
+// fitWindow shrinks the window to fit the screen it opened on. Wails creates
+// it at windowWidth x windowHeight whatever the display is; on a smaller
+// desktop it hangs off the edges, with the title bar above the top of the
+// screen, and the window looks fullscreen and cannot be moved back. The
+// margins leave the title bar and the taskbar or dock visible. It starts
+// from the window's current size, not Wails' default: on a Mac the frame
+// saved at the last quit is restored before this runs (macwindow_darwin.go),
+// and resizing it here would lose it on every launch, so a size other than
+// the default is left alone unless it is larger than the screen.
+func (a *App) fitWindow() {
+	if a.test != nil {
+		// The self test's screenshots compare against fixed positions (the
+		// zoom check's menu, the title bar's controls); leave the window at
+		// the size the test expects.
+		return
+	}
+	screens, err := wruntime.ScreenGetAll(a.ctx)
+	if err != nil || len(screens) == 0 {
+		return
+	}
+	scr := screens[0]
+	for _, s := range screens {
+		if s.IsCurrent {
+			scr = s
+			break
+		}
+		if s.IsPrimary {
+			scr = s
+		}
+	}
+	w, h := scr.Size.Width, scr.Size.Height
+	if w <= 0 || h <= 0 {
+		return
+	}
+	maxW, maxH := w-80, h-120
+	if maxW < windowMinW {
+		maxW = w
+	}
+	if maxH < windowMinH {
+		maxH = h
+	}
+	cw, ch := wruntime.WindowGetSize(a.ctx)
+	if cw <= 0 || ch <= 0 {
+		cw, ch = windowWidth, windowHeight
+	}
+	// Windows rounds a size through the display's scale, so a custom scale
+	// can read the default back a pixel off.
+	near := func(x, y int) bool { return x-y <= 2 && y-x <= 2 }
+	if (!near(cw, windowWidth) || !near(ch, windowHeight)) && cw <= w && ch <= h {
+		// A size someone chose (a frame restored on a Mac) that fits the
+		// screen stays as it is. One larger than the screen (saved on a
+		// bigger display) shrinks to the margins like the default.
+		return
+	}
+	nw, nh := cw, ch
+	if nw > maxW {
+		nw = maxW
+	}
+	if nh > maxH {
+		nh = maxH
+	}
+	if nw == cw && nh == ch {
+		return
+	}
+	wruntime.WindowSetSize(a.ctx, nw, nh)
+	wruntime.WindowCenter(a.ctx)
 }
 
 // show brings the window forward (a second launch asked for it).
@@ -191,14 +266,21 @@ func (a *App) onServerEvent(e ServerEvent) {
 			a.moved = nil
 		}
 		a.mu.Unlock()
+		// A startup-retry keeps the page behavior of the reason it makes
+		// good on: after an update or a relaunch the Studio page is showing
+		// and must load again, while at launch the start page opens it.
+		reason := e.Reason
+		if reason == "startup-retry" && e.RetryOf != "" {
+			reason = e.RetryOf
+		}
 		switch {
 		case moved != nil && moved.port == e.Port:
 			a.showStudio(moved.hash)
-		case e.Reason == "launch" || e.Reason == "retry":
+		case reason == "launch" || reason == "retry":
 			// The start page is showing; it sees "ready" and opens the
 			// Studio itself. Opening it from here too would load the page
 			// twice.
-		case e.Reason == "exit-75":
+		case reason == "exit-75":
 			// A setting changed. The page that changed it waits for the
 			// server and carries on, as it does in the macOS window; a
 			// reload would send setup back to its first step.

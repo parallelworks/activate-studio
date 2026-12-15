@@ -22,6 +22,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
@@ -87,7 +88,7 @@ func within(parent, child string) bool {
 }
 
 func (c *Core) gufiFound() bool {
-	return exists(filepath.Join(c.a.Cfg.GufiBin, "gufi_dir2index")) && exists(filepath.Join(c.a.Cfg.GufiBin, "gufi_query"))
+	return config.HasTool(c.a.Cfg.GufiBin, "gufi_dir2index") && config.HasTool(c.a.Cfg.GufiBin, "gufi_query")
 }
 
 // EarlierIndexOf is indexing.ts's earlierIndexOf: an index of root kept
@@ -226,7 +227,7 @@ func (c *Core) setupStatus(w http.ResponseWriter, r *http.Request) error {
 	g := jsonobj.New()
 	g.SetValue("found", found)
 	g.SetValue("bin", cfg.GufiBin)
-	g.SetValue("semantic", found && model && exists(filepath.Join(cfg.GufiBin, "gufi_sqlite3")))
+	g.SetValue("semantic", found && model && config.HasTool(cfg.GufiBin, "gufi_sqlite3"))
 	o.SetValue("gufi", g)
 	em := jsonobj.New()
 	em.SetValue("path", c.embedModel())

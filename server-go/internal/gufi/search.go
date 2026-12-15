@@ -878,16 +878,20 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
-	// qv holds the vectors that share the walk's limit: the offline model's
-	// patterns (one vector, several names). A model's own vector (K > 0) is
-	// written into its statement directly, so a model name never becomes a
-	// qv pattern.
 	if len(combined) > 0 {
-		vals := make([]string, len(combined))
-		for i, v := range combined {
-			vals[i] = fmt.Sprintf("(%s, X'%s')", q(v.Pattern), v.Hex)
+		// Deduplicate the shared offline vector to stay under Cygwin's per-argument limit.
+		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);")
+		var order []string
+		pats := map[string][]string{}
+		for _, v := range combined {
+			if _, ok := pats[v.Hex]; !ok {
+				order = append(order, v.Hex)
+			}
+			pats[v.Hex] = append(pats[v.Hex], "("+q(v.Pattern)+")")
 		}
-		I = append(I, "CREATE TABLE qv (pat TEXT, qe BLOB);", "INSERT INTO qv VALUES "+strings.Join(vals, ", ")+";")
+		for _, h := range order {
+			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
+		}
 	}
 	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
 	if len(ext) > 0 {

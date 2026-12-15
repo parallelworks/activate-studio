@@ -33,19 +33,19 @@ func TestCheckoutServer(t *testing.T) {
 	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 
 	// Without a built semantic-map: the server's default map.
-	if s, m := checkoutServer(env(nil), checkout); s != filepath.Join(bin, "studio-server") || m != "" {
+	if s, m := checkoutServer("linux", env(nil), checkout); s != filepath.Join(bin, "studio-server") || m != "" {
 		t.Errorf("checkout: %q %q", s, m)
 	}
 	touch(t, filepath.Join(bin, "semantic-map"), 0o755)
-	if s, m := checkoutServer(env(nil), checkout); s != filepath.Join(bin, "studio-server") || m != filepath.Join(bin, "semantic-map") {
+	if s, m := checkoutServer("linux", env(nil), checkout); s != filepath.Join(bin, "studio-server") || m != filepath.Join(bin, "semantic-map") {
 		t.Errorf("checkout with the map: %q %q", s, m)
 	}
-	if s, m := checkoutServer(env(nil), t.TempDir()); s != "" || m != "" {
+	if s, m := checkoutServer("linux", env(nil), t.TempDir()); s != "" || m != "" {
 		t.Errorf("not built: %q %q", s, m)
 	}
 	other := filepath.Join(t.TempDir(), "my-server")
 	touch(t, other, 0o755)
-	if s, _ := checkoutServer(env(map[string]string{"STUDIO_GO_SERVER_BIN": other}), t.TempDir()); s != other {
+	if s, _ := checkoutServer("linux", env(map[string]string{"STUDIO_GO_SERVER_BIN": other}), t.TempDir()); s != other {
 		t.Errorf("STUDIO_GO_SERVER_BIN: %q", s)
 	}
 }
