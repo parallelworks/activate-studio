@@ -3,11 +3,11 @@ import { needsActivate } from '../accounts'
 import { Button, Callout, ExternalLink, Popover } from '@parallelworks/ui'
 import { CodeIcon } from '@parallelworks/ui/icons'
 import { ApprovalBlock, type ApprovalPart, type ApprovalQuestion, useChat } from '@parallelworks/ui/ai'
-import { type Engine, type EngineInfo, readEngine, REPLY_RUNNING, switchEngine, useEngine } from '../chatEngine'
+import { type Engine, type EngineInfo, answersNow, readEngine, REPLY_RUNNING, switchEngine, useEngine } from '../chatEngine'
 import { useChatSessionHref } from '../code/chatSession'
 import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
 import { sessionToolsSaid } from './studioTools'
-import { liveModel, onModel } from '../pwcode/liveModel'
+import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 
@@ -38,15 +38,17 @@ function sessionInfo(c: ChatRecord | undefined): SessionInfo {
 
 /** The pw code session a conversation has, from the conversation itself
  *  (GET /api/chat/conversations/:id) or from a reply as it streams. */
-function useSession(conversationId: string | null): SessionInfo {
-  const [s, setS] = useState<SessionInfo>({})
+export function useSession(conversationId: string | null): SessionInfo {
+  const [s, setS] = useState<SessionInfo>(() => sessionInfo(cachedChat(conversationId)))
   // The model the session runs on now (pwcode/liveModel.ts), over the one
   // the chat was linked with.
-  const [live, setLive] = useState<string | undefined>()
+  const [live, setLive] = useState<string | undefined>(() => (conversationId ? liveModel(conversationId) : undefined))
   useEffect(() => {
     setLive(conversationId ? liveModel(conversationId) : undefined)
     return conversationId ? onModel(conversationId, setLive) : undefined
   }, [conversationId])
+  const had = useRef<string | undefined>(undefined)
+  had.current = s.session
   useEffect(() => {
     if (!conversationId) { setS({}); return }
     let gone = false
@@ -58,11 +60,14 @@ function useSession(conversationId: string | null): SessionInfo {
       .then(c => { if (!gone && !told && c.pwcode) setS(sessionInfo(c)) })
       .catch(() => {})
     const on = (e: Event) => {
-      const d = (e as CustomEvent).detail as SessionInfo & { conversationId?: string }
+      const d = (e as CustomEvent).detail as SessionInfo & { conversationId?: string; modelMoved?: boolean }
       // The note is the session's as the server has it now: a new session
       // has none, so an old session's note does not stay.
       if (d.conversationId !== conversationId) return
       told = told || !!d.session
+      // The session moved to another model, or the chat to another session:
+      // the model said last is no longer the one it runs on.
+      if (d.model && (d.modelMoved || (had.current && d.session && d.session !== had.current))) announceModel(conversationId, d.model)
       setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom }))
     }
     window.addEventListener('ade-pwcode-session', on)
@@ -146,7 +151,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const harnesses = info?.harnesses ?? []
   const pwcode = !!info && !none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
   const shown = pwcode || harnesses.length > 0
-  const current: Exclude<Engine, ''> = engine.current || (info?.current ?? info?.default ?? 'studio')
+  const current: Exclude<Engine, ''> = answersNow(engine)
   const codeHref = useChatSessionHref()(conversationId, session)
   if (!shown || !info) return null
   return (

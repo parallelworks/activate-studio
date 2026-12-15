@@ -5,7 +5,7 @@ import { api, type LibraryStats } from './api'
  * What the sidebar footer and the chat already know, shared with the
  * status panel so it can show the same thing without asking the server
  * again: model health, the index counts, who is signed in, and the model
- * the chat has selected. The footer and the chat publish; the panel reads.
+ * the open chat runs on. The footer and the chat publish; the panel reads.
  */
 
 export interface AiHealth {
@@ -28,13 +28,18 @@ export interface Shared {
   stats: KbStats | null
   /** Whether this deployment signs people in through the platform. */
   authEnabled: boolean | null
-  /** The model the chat has selected (its default until one is picked), by
-   *  the name its picker shows, and the provider beside it. */
+  /** The model the open chat runs on, by the name the chat shows, and the
+   *  provider beside it: the chat's pick (its default until one is made),
+   *  or pw code's where pw code answers (ModelShare.tsx). */
   model: string | null
   modelProvider: string | null
+  /** The model's full id, or what is said of it, on hover; and a line under
+   *  it where the model itself is not known. */
+  modelTitle: string | null
+  modelSub: string | null
 }
 
-let state: Shared = { ai: null, stats: null, authEnabled: null, model: null, modelProvider: null }
+let state: Shared = { ai: null, stats: null, authEnabled: null, model: null, modelProvider: null, modelTitle: null, modelSub: null }
 const subs = new Set<() => void>()
 
 export function share(patch: Partial<Shared>): void {

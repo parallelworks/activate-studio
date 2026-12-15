@@ -41,8 +41,10 @@ describe('what is said about the index', () => {
   })
 
   it('meaning counts its passages, then the folders it writes, and neither reads as starting over', () => {
+    // One job, so one start: the percent is kept by it.
+    const startedAt = new Date(Date.now() - 65_000).toISOString()
     const meaning = (done: number, total: number, unit: string, step: string) =>
-      job({ id: 7, phases: [phase('names', 'done', 40, 40), phase('meaning', 'running', done, total)].map(p => p.id === 'meaning' ? { ...p, unit, step } : p) as IndexJob['phases'] })
+      job({ id: 7, startedAt, phases: [phase('names', 'done', 40, 40), phase('meaning', 'running', done, total)].map(p => p.id === 'meaning' ? { ...p, unit, step } : p) as IndexJob['phases'] })
     const embedding = meaning(600, 675, 'passages', 'embed')
     const writing = meaning(10, 300, 'folders', 'write')
     expect(phaseLine(embedding)).toBe('meaning 89%')

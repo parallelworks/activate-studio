@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isClaudeModel, type PwCodePicker } from '@parallelworks/code'
+import type { PwCodePicker } from '@parallelworks/code'
 import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useStartEffort } from '../code/parts'
@@ -7,13 +7,11 @@ import { EffortPicker } from '../components/EffortPicker'
 import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
 import { engineInfo, useEngine } from '../chatEngine'
-import { onPick, pickModel, pickedModel } from './newChatPick'
+import { pickModel, pickedModel } from './newChatPick'
 import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
 import { usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
-
-/** A model ACTIVATE lists (provider:upstream/name), the same on any machine. */
-const PLATFORM_MODEL = /^[^:/]+:[^/]*\//
+import { useNewChatModel } from './useNewChatModel'
 
 /**
  * pw code's model picker and effort in a new pw code chat, before its first message:
@@ -31,11 +29,7 @@ const PLATFORM_MODEL = /^[^:/]+:[^/]*\//
  */
 export function NewChatModel({ conversationId }: { conversationId: string | null }) {
   const [machine, setMachine] = useState<MachineFacts>({})
-  // The model Settings names, or the one the person chose last, from what
-  // the Studio said of this chat (chatEngine.ts; the chat bar's engine menu
-  // reads it).
   const info = useEngine(conversationId).info
-  const set = info?.model || info?.lastModel || ''
   useEffect(() => {
     let gone = false
     fetch('/api/code/sessions').then(r => (r.ok ? r.json() : null))
@@ -44,11 +38,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     void engineInfo(conversationId)
     return () => { gone = true }
   }, [conversationId])
-  const [pick, setPick] = useState(() => pickedModel(conversationId))
-  useEffect(() => {
-    setPick(pickedModel(conversationId))
-    return onPick(() => setPick(pickedModel(conversationId)))
-  }, [conversationId])
+  const { model: shown, pick } = useNewChatModel(conversationId)
   const platform = usePlatformModels()
   // The machine the chat is set to start on, whose models these are.
   const chosen = useSyncExternalStore(onStart, () => startOf(conversationId)).machine
@@ -58,10 +48,6 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const claudeReady = !!(on.claudeCodeAllowed && on.claudeInstalled)
   const [panel, setPanel] = useState<PwCodePicker>(null)
   const { saved: effort, remember: rememberEffort } = useStartEffort()
-  // Another machine runs Claude's models only with Claude Code, and not one
-  // last chosen that a machine has of its own.
-  const runs = !chosen || (isClaudeModel(set) ? claudeReady : !!info?.model || PLATFORM_MODEL.test(set))
-  const shown = pick?.model || (runs ? set : '')
   const model: BoundSetting = { value: shown || null, onChange: v => pickModel(conversationId, { model: v }) }
   // An allocation chosen goes with the model shown, or the one just picked.
   const billed = pick?.allocation ?? (!pick?.model && shown && shown === info?.lastModel ? info.lastAllocation || null : null)
