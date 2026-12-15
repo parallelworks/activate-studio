@@ -366,8 +366,9 @@ function Results($S) {
 }
 function MainWindow($P) {
   if (-not $P -or $P.HasExited) { return [IntPtr]::Zero }
+  # Not a pop-up, which has the same title and no owner either.
   foreach ($h in [StudioWin]::Windows([uint32]$P.Id)) {
-    if ([StudioWin]::GetWindow($h, 4) -eq [IntPtr]::Zero -and [StudioWin]::Text($h) -eq $Name) { return $h }
+    if ([StudioWin]::GetWindow($h, 4) -eq [IntPtr]::Zero -and [StudioWin]::Text($h) -eq $Name -and [StudioWin]::Class($h) -ne 'ACTIVATEStudioPopup') { return $h }
   }
   return [IntPtr]::Zero
 }
@@ -1482,12 +1483,13 @@ try {
   Set-ItemProperty -Path $ie -Name AutoConfigURL -Value $pac -Type String
   $px = Open-Studio 'proxy'
   if (Wait-Ready $px) {
-    $log = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
-    $line = ([regex]::Matches($log, 'through the proxy [^\r\n]*') | Select-Object -Last 1).Value
+    # Not $log: PowerShell's names ignore case, and $Log is the test's own log.
+    $proxyLog = Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue
+    $line = ([regex]::Matches($proxyLog, 'through the proxy [^\r\n]*') | Select-Object -Last 1).Value
     Check "the server goes through the system's proxy, not for its exceptions ($line)" {
       $line -match "^through the proxy http://127\.0\.0\.1:$pp \(not for [^)]*localhost[^)]*\.studio-test\.invalid[^)]*10\.0\.0\.0/8"
     }
-    Check 'the automatic configuration file is named in the log, as on a Mac' { $log -match [regex]::Escape("automatic configuration file ($pac)") }
+    Check 'the automatic configuration file is named in the log, as on a Mac' { $proxyLog -match [regex]::Escape("automatic configuration file ($pac)") }
     # An update check reaches out: through the proxy, as a CONNECT.
     [void](Page $px "fetch('/api/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})")
     if (Wait-Until 20 { $listener.Pending() }) {
