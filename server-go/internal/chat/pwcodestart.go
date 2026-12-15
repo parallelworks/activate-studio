@@ -411,13 +411,14 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 	var down *studioToolsError
 	if errors.As(err, &down) {
 		// Not silently without them: the chat's note says they are missing.
-		l, err = m.startPlain(ctx, r, t, body, down.detail)
+		if l, err = m.startPlain(ctx, r, t, body, down.detail); err == nil {
+			m.Conv.SetPWCode(c.ID, l)
+		}
 	}
 	if err != nil {
 		gone()
 		return nil, false, err
 	}
-	m.Conv.SetPWCode(c.ID, l)
 	if now := m.Conv.Get(c.ID); now != nil {
 		c = now
 	}
