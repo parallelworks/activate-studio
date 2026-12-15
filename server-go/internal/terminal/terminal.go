@@ -603,9 +603,14 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd *exec.Cmd) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
+	sentExit := false
 	send := func(kind byte, payload []byte) {
 		wmu.Lock()
 		defer wmu.Unlock()
+		if sentExit {
+			return
+		}
+		sentExit = kind == frameExit
 		b := make([]byte, 1+len(payload))
 		b[0] = kind
 		copy(b[1:], payload)
@@ -629,8 +634,9 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd 
 		exited <- code
 	}()
 
-	// PTY output to the page.
+	outputDone := make(chan struct{})
 	go func() {
+		defer close(outputDone)
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := ptmx.Read(buf)
@@ -670,6 +676,12 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx *os.File, cmd 
 
 	select {
 	case code := <-exited:
+		// Drain the final output, but a background child can keep the PTY open after the shell exits.
+		select {
+		case <-outputDone:
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+		}
 		b, _ := json.Marshal(map[string]int{"code": code})
 		send(frameExit, b)
 	case <-ctx.Done():

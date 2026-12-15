@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
@@ -16,7 +17,9 @@ import (
 func TestDocumentsReadButNotIndexedAreNamed(t *testing.T) {
 	kb, index := t.TempDir(), t.TempDir()
 	cache := filepath.Join(t.TempDir(), "extract")
-	for _, rel := range []string{"overview.pptx", "Briefings/2025/review.pptx", "Budgets/q1.xlsx", "Training/onboarding.pptx", "Training/scan.png", "build/out.docx"} {
+	// 254 bytes: it fits a directory entry, and with ".txt" it would not.
+	long := "Training/" + strings.Repeat("minutes ", 30) + "minutes-1.docx"
+	for _, rel := range []string{"overview.pptx", "Briefings/2025/review.pptx", "Budgets/q1.xlsx", "Training/onboarding.pptx", "Training/scan.png", "build/out.docx", long} {
 		write(t, filepath.Join(kb, rel), "a document")
 		write(t, extract.CacheFile(cache, rel), "the "+rel+" text\n")
 	}
@@ -30,12 +33,14 @@ func TestDocumentsReadButNotIndexedAreNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Missing != 2 {
-		t.Errorf("Missing = %d, want 2: %v", res.Missing, res.Absent)
+	if res.Missing != 3 {
+		t.Errorf("Missing = %d, want 3: %v", res.Missing, res.Absent)
 	}
+	// A name too long for its entry, whose entry is cut short, is named too.
 	want := map[string]string{
 		"Briefings/2025/review.pptx": "its folder is not in the index",
 		"Training/onboarding.pptx":   "its folder is not in the index",
+		long:                         "its folder is not in the index",
 	}
 	for _, u := range res.Absent {
 		if want[u.Path] != u.Reason {

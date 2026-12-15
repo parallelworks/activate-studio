@@ -43,7 +43,7 @@ import { ConversationScrubber } from '../components/ConversationScrubber'
 import { CHAT_MARKDOWN } from '../chatMarkdown'
 import { SideViewHost } from '../components/RunPane'
 import { PanelToggle } from '../components/StatusPanel'
-import { modelLabel, share } from '../statusShare'
+import { ModelShare } from '../components/ModelShare'
 import { ToolApproval } from '../components/ToolApproval'
 import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
@@ -148,17 +148,6 @@ export function LeaveOtherChat({ conversationId, sessionShown }: { conversationI
     leave()
     return onFirstMessage(leave)
   }, [own, clearCurrentConversation])
-  return null
-}
-
-/** Tells the status panel which model the chat has selected, which is the
- *  package's default until the viewer picks one. */
-function ModelShare() {
-  const { selectedProvider, models } = useChat()
-  const m = models.find(x => x.id === selectedProvider)
-  const model = m ? modelLabel(m) : selectedProvider ? modelLabel({ id: selectedProvider }) : null
-  const provider = m?.provider ?? null
-  useEffect(() => { share({ model, modelProvider: provider }) }, [model, provider])
   return null
 }
 
@@ -764,7 +753,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           <PwCodeOwnModel conversationId={activeId} fresh={pw.known && !pw.link?.session} />
           <RetryWithModel />
           <VoiceChatAnswerer activeId={activeId} enabled={!pw.shown} />
-          <ModelShare />
+          <ModelShare key={activeId ?? ''} conversationId={activeId} onScreen={active} known={pw.known} sessionShown={pw.shown} />
           <StudioChatLayout
             sidebarMode={chatListPlacement(phone, touch)}
             sidebarTop={({ collapsed }) => (
