@@ -366,6 +366,15 @@ PY
   check "installing is refused (409), not attempted" sh -c "! '$PY' -I '$HERE/api.py' POST 'http://127.0.0.1:$PORT/api/updates/install' '{}' >/dev/null 2>&1"
   api -m 5 GET "http://127.0.0.1:$PORT/api/index/extractors" >/dev/null 2>&1 || true
 
+  # The terminal over its WebSocket, as the window's page opens one: a
+  # shell on this computer that answers and is told it is drawn by
+  # xterm.js, and one opened in the main library, which starts in its
+  # folder. The typed line holds only the format, so only the answers match.
+  check "the terminal opens a shell on this computer, which answers" \
+    "$PY" -I "$HERE/terminal_check.py" "$PORT" "kind=local" "printf 'STUDIO_%s_OK\\n' terminal" STUDIO_terminal_OK
+  check "a shell opened in a library starts in its folder" \
+    "$PY" -I "$HERE/terminal_check.py" "$PORT" "kind=library&library=kb" "printf 'DIR=%s\\n' \"\$(pwd -P)\"" "DIR=$(cd "$T/corpus" && pwd -P)"
+
   # Stopping it: a TERM to the run loop ends the server and the loop.
   kill -TERM "$SERVER_LOOP"
   stopped=0
