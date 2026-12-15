@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
@@ -73,6 +75,16 @@ type extRecord struct {
 	// Kept counts the files whose text stays in the index's own tables,
 	// since GUFI's format cannot key them (extdb.ExportStats.Left).
 	Kept int `json:"kept,omitempty"`
+	// EmbedModel and EmbedEndpoint name the endpoint model the library's
+	// vectors in its shards were made with, and where: a change to either
+	// replaces them, so a query of the new model is never compared with
+	// passages of the old one.
+	EmbedModel    string `json:"embedModel,omitempty"`
+	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window the model's vectors were cut at, in
+	// characters: the limit its server reports, the one set in Settings,
+	// the one a write learned, or the default.
+	EmbedChars int `json:"embedChars,omitempty"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -127,6 +139,32 @@ func (b *builds) extPreview() bool { return b.s.a.Settings.Effective().ExtdbPrev
 // GUFI's format: it was written so before, or the preview is on.
 func (b *builds) extOn(id string) bool {
 	return b.extRecordOf(id).Format == extdb.Prefix || b.extPreview()
+}
+
+// endpointEmbedder is the library's embedding endpoint model: its name and
+// a client, or "" and nil for the Studio's own model. The endpoint is the
+// one set up in Settings, else the deployment's STUDIO_EMBED_* variables; a
+// model the endpoint does not serve is no model, as Settings clears one no
+// longer offered.
+func (b *builds) endpointEmbedder(id string) (string, *embed.OpenAI) {
+	name := b.ix().Settings.Built(id).EmbedModel
+	if name == "" {
+		return "", nil
+	}
+	store := embedendpoint.Of(b.s.a.Cfg.IndexBase)
+	c := store.Resolve()
+	if c.BaseURL == "" || !store.Listed(name) {
+		return "", nil
+	}
+	return name, &embed.OpenAI{BaseURL: c.BaseURL, APIKey: c.Key, Model: name}
+}
+
+// endpointBase is a client's base URL as a record keeps it.
+func endpointBase(c *embed.OpenAI) string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 }
 
 // markExt records that a library is written in GUFI's format, with what
@@ -522,17 +560,63 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	artifact := filepath.Join(dir, "ext-text.db")
 	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	// The library's embedding model: the endpoint's when one is chosen, the
+	// Studio's own otherwise. Its vectors are made in the artifact, so they
+	// go into the shards with the text; the index's own tables hold only
+	// the Studio's model.
+	model, client := b.endpointEmbedder(l.ID)
+	base := endpointBase(client)
+	wantModel, wantBase, wantChars := "", "", 0
+	windowFile := filepath.Join(b.s.a.Cfg.IndexBase, embed.WindowFile)
+	if client != nil && extVectors() {
+		wantModel, wantBase = model, base
+		// The window the model reads: the limit its server reports, the one
+		// set in Settings, the one a write learned, or the default.
+		cfg := embedendpoint.Of(b.s.a.Cfg.IndexBase).Resolve()
+		learned := embed.ReadWindow(windowFile, base, model)
+		win, why := embed.ResolveEndpointWindow(b.ctx, client, cfg.MaxChars, learned)
+		wantChars = win.Cap
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s reads at most %d characters (%s)", b.libName(l.ID), model, win.Cap, why))
+	}
+	changed := rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase
+	// The old model's vectors go only after the new ones are in: a switch
+	// whose endpoint call fails keeps them, and the search with them. The
+	// same model at another endpoint keeps its rows: they are re-embedded
+	// in place, since the new endpoint answers different vectors.
+	prev := rec.EmbedModel
+	sameName := wantModel != "" && prev == wantModel && rec.EmbedEndpoint != wantBase
 	ex, err := extdb.ExportTree(b.ctx, l.Index, artifact, extdb.ExportOptions{Fsid: fsid, Route: routeOf, Stop: b.stopping.Load, Vectors: extVectors()})
 	if err != nil {
 		return err
 	}
-	if ex.Put > 0 {
+	if wantModel != "" {
+		e := extdb.Embedder{Endpoint: client, ModelName: model, MaxChars: wantChars, Force: sameName, WindowFile: windowFile}
+		st, err := e.EmbedArtifact(b.ctx, artifact)
+		if err != nil {
+			return fmt.Errorf("the embedding endpoint %s (%s): %w", client.BaseURL, model, err)
+		}
+		if st.Window > 0 {
+			wantChars = st.Window
+		}
+	}
+	// The endpoint's vectors of files the export passed by are new in the
+	// artifact too, so they are loaded as well.
+	if ex.Put > 0 || wantModel != "" {
 		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
 			return err
 		}
 	}
+	// Before the shards are written, so the folders they are written from
+	// no longer hold the old model's rows.
+	if changed && prev != "" && prev != wantModel {
+		if _, err := extdb.DropModelVectors(b.ctx, artifact, spread, prev); err != nil {
+			return fmt.Errorf("removing the vectors of %s: %w", prev, err)
+		}
+	}
 	opts := b.shardOptions()
-	if rec.ExtOnly {
+	// A model change leaves vectors to remove from every folder's shards,
+	// not only the folders an index pass wrote to.
+	if rec.ExtOnly && !changed {
 		opts.Only = func(d string) bool {
 			_, own := owns[d]
 			return own || !hasShard(d)
@@ -544,6 +628,12 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	b.markExt(l.ID, fsid, sh)
 	b.extKept(l.ID, ex)
+	if rec = b.extRecordOf(l.ID); rec.EmbedModel != wantModel || rec.EmbedEndpoint != wantBase || rec.EmbedChars != wantChars {
+		rec.EmbedModel, rec.EmbedEndpoint, rec.EmbedChars = wantModel, wantBase, wantChars
+		if err := b.saveExtRecord(l.ID, rec); err != nil {
+			b.logLib(l.ID, fmt.Sprintf("library %s: recording its embedding model: %s", b.libName(l.ID), err))
+		}
+	}
 	defer func() {
 		b.s.Reg.StaleProbe(l.Index)
 		search.InvalidateDbList()
@@ -564,7 +654,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	drop := []string{"words"}
 	vectorsMoved := opts.GufiSqlite3 != "" && sh.VectorError == ""
 	if vectorsMoved {
-		drop = append(drop, "gvec", "gvecmodel", "gchunks")
+		drop = append(drop, "gvec", "gvecmodel", "gchunks", "studio_vectors")
 	}
 	// A folder with text its shards do not hold keeps its tables.
 	dirs := make([]string, 0, len(owns))

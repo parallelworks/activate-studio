@@ -836,7 +836,28 @@ export interface IndexSettings {
   meaning: MeaningLevel
   /** Standard embeds the first 256 tokens of each passage, faster the first 128. */
   meaningSpeed: 'standard' | 'faster'
+  /** The endpoint model search by meaning embeds with; absent or empty is
+   *  the Studio's own offline MiniLM. */
+  embedModel?: string
 }
+/** The embedding endpoint set up under Settings, Indexing, Embedding model
+ *  (GET /api/embed/endpoint). The key never comes back, only its last four. */
+export interface EmbedEndpoint {
+  baseUrl: string
+  models: string[]
+  /** The model's input limit in characters, when the server reports none
+   *  and it was set here. */
+  maxChars?: number
+  last4?: string
+  hasKey: boolean
+  source: 'stored' | 'env' | 'none'
+  addedAt?: string
+  /** Whether the embedding endpoint preview is on (Settings, Feature previews). */
+  preview?: boolean
+}
+/** The input limit an endpoint's server reports for a model: tokens as it
+ *  says, and the characters the window uses (conservatively, 3 a token). */
+export interface EmbedInputLimit { tokens: number; chars: number; from: string }
 export interface IndexSettingsInfo {
   settings: IndexSettings
   defaults: IndexSettings
@@ -845,6 +866,8 @@ export interface IndexSettingsInfo {
   threads: number
   readers: ReadersReport
   ai: { enabled: boolean; visionModel: string }
+  /** The endpoint in force, and the models a library may choose. */
+  embed?: EmbedEndpoint
   location: { current: string; default: string; folder: string; canChange: boolean; saved: string
     /** The Studio's own folders under home on the cloud cluster it runs on:
      *  the workflow's input for each, and where to move it. storage is the
@@ -872,6 +895,18 @@ async function postJson<T>(url: string, body: unknown, routed = false): Promise<
     method: 'POST',
     headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
     body: JSON.stringify(body && typeof body === 'object' && !routed ? withLib(body as object) : body),
+  })
+  const data = await res.json().catch(() => ({}))
+  noticeRefusal(res.status, (data as { error?: string }).error)
+  if (!res.ok) throw failure(res.status, data, url)
+  return data as T
+}
+
+async function putJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   })
   const data = await res.json().catch(() => ({}))
   noticeRefusal(res.status, (data as { error?: string }).error)
@@ -1209,6 +1244,15 @@ export const api = {
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { settings: IndexSettings; threads: number; readers: ReadersReport }
   },
+  /** The embedding endpoint search by meaning uses. */
+  embedEndpoint: () => getJson<EmbedEndpoint>('/api/embed/endpoint'),
+  saveEmbedEndpoint: (body: { baseUrl: string; key?: string; models: string[]; maxChars?: number }) =>
+    putJson<EmbedEndpoint>('/api/embed/endpoint', body),
+  clearEmbedEndpoint: () => postJson<EmbedEndpoint>('/api/embed/endpoint/clear', {}, true),
+  embedEndpointModels: (body: { baseUrl: string; key?: string }) =>
+    postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
+  testEmbedEndpoint: (body: { baseUrl: string; key?: string; model?: string }) =>
+    postJson<{ ok: boolean; model: string; dims: number; inputLimit?: EmbedInputLimit }>('/api/embed/endpoint/test', body, true),
   moveIndex: (path: string) => postJson<{ moved: boolean; restarting: boolean; note?: string; job?: IndexJob }>('/api/index/location', { path }),
 
   // In All mode the folder's prefix names its library, and a library's top

@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
 )
@@ -218,6 +222,196 @@ func TestConvertTree(t *testing.T) {
 	again, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: "/elsewhere", GufiBin: bin, Vectors: true})
 	if err != nil || again.Format != Prefix || again.Dropped != 0 || again.Files != 4 || again.Fsid != rep.Fsid {
 		t.Errorf("again: %+v %v", again, err)
+	}
+}
+
+// vec2 is a unit 2-float vector, as bytes.
+func vec2(a, b float32) []byte {
+	buf := make([]byte, 8)
+	binary.LittleEndian.PutUint32(buf[0:], math.Float32bits(a))
+	binary.LittleEndian.PutUint32(buf[4:], math.Float32bits(b))
+	return buf
+}
+
+// A library whose embedding model is an endpoint's: the conversion makes
+// its vectors with the endpoint and writes them in the shards' ext_vectors
+// under the model's name, so a query that model embeds finds the right
+// file; a conversion after the model is removed drops them.
+func TestConvertTreeEndpointModel(t *testing.T) {
+	bin := convertBin(t)
+	code := strings.Repeat("x = 1\n", 334) // 2,004 characters
+	files := map[string]string{
+		"heron.txt":   "the heron colony nests by the river",
+		"kestrel.txt": "kestrel survey of the moor",
+		"code.py":     code,
+	}
+	src, tree := studioTree(t, bin, files, nil, nil)
+	// The endpoint's "meaning": passages about the heron one way, the rest
+	// the other. longest is the longest input it was asked to embed.
+	var longest int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i, in := range req.Input {
+			if len(in) > longest {
+				longest = len(in)
+			}
+			v := []float64{1, 0}
+			if strings.Contains(strings.ToLower(in), "heron") {
+				v = []float64{0, 1}
+			}
+			data[i] = map[string]any{"index": i, "embedding": v}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data, "usage": map[string]int{"prompt_tokens": len(req.Input), "total_tokens": len(req.Input)}})
+	}))
+	defer srv.Close()
+	const model = "test/bge"
+	client := &embed.OpenAI{BaseURL: srv.URL, Model: model, Client: srv.Client()}
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	rep, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true, Endpoint: client, EmbedModel: model})
+	if err != nil {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	// The export splits the 2,004-character file into two chunks, and each
+	// chunk into the model window's passages: more vectors than chunks.
+	if rep.Format != Prefix || rep.EmbedModel != model || rep.Embedded < rep.Chunks || rep.Embedded < 4 {
+		t.Fatalf("report %+v", rep)
+	}
+	// EmbedChars is 0 here, the offline window: each chunk is cut into
+	// 800-character passages, and no input is longer.
+	if longest != 800 {
+		t.Errorf("longest input embedded %d characters, want the 800-character passage", longest)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != srv.URL {
+		t.Errorf("record %+v", rec)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: model, Hex: strings.ToUpper(hex.EncodeToString(vec2(0, 1)))}}
+	got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector")
+	if len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("meaning with the endpoint model: %v", got)
+	}
+	// The model removed: its vectors go, and a query of it finds nothing.
+	rep2, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true})
+	if err != nil || rep2.EmbedModel != "" {
+		t.Fatalf("removed: %+v %v", rep2, err)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != "" || rec.EmbedEndpoint != "" {
+		t.Errorf("record after removal %+v", rec)
+	}
+	if got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector"); len(got) != 0 {
+		t.Errorf("meaning after removal: %v", got)
+	}
+}
+
+// A model name that stays while the endpoint changes answers different
+// vectors: the library is embedded again in place, and the search with the
+// new endpoint's query vector finds the text.
+func TestSameModelAtAnotherEndpointReembeds(t *testing.T) {
+	bin := convertBin(t)
+	src, tree := studioTree(t, bin, map[string]string{
+		"heron.txt":   "the heron colony nests by the river",
+		"kestrel.txt": "kestrel survey of the moor",
+	}, nil, nil)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0, 1}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i, in := range req.Input {
+			v := []float64{0, 1}
+			if strings.Contains(strings.ToLower(in), "heron") {
+				v = []float64{1, 0}
+			}
+			data[i] = map[string]any{"index": i, "embedding": v}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer second.Close()
+	const model = "test/bge"
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	opts := ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true,
+		Endpoint: &embed.OpenAI{BaseURL: first.URL, Model: model, Client: first.Client()}, EmbedModel: model}
+	if _, err := ConvertTree(context.Background(), tree, opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Endpoint = &embed.OpenAI{BaseURL: second.URL, Model: model, Client: second.Client()}
+	rep, err := ConvertTree(context.Background(), tree, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Embedded == 0 || rep.Chunks == 0 {
+		t.Errorf("the same model at another endpoint embedded nothing: %+v", rep)
+	}
+	if rec := ReadRecord(lib); rec.EmbedModel != model || rec.EmbedEndpoint != second.URL {
+		t.Errorf("record after the endpoint change %+v, want %s at %s", rec, model, second.URL)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: model, Hex: strings.ToUpper(hex.EncodeToString(vec2(1, 0)))}}
+	got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector")
+	if len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("the new endpoint's vectors: %v", got)
+	}
+}
+
+// A switch to a model whose endpoint fails keeps the old model's vectors:
+// the record still names them, and a search with the old model's query
+// vector still finds the passage.
+func TestFailedSwitchKeepsOldVectors(t *testing.T) {
+	bin := convertBin(t)
+	src, tree := studioTree(t, bin, map[string]string{"heron.txt": "the heron colony nests by the river"}, nil, nil)
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0, 1}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer good.Close()
+	const first = "test/one"
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	opts := ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true,
+		Endpoint: &embed.OpenAI{BaseURL: good.URL, Model: first, Client: good.Client()}, EmbedModel: first}
+	if _, err := ConvertTree(context.Background(), tree, opts); err != nil {
+		t.Fatal(err)
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "overloaded", http.StatusServiceUnavailable)
+	}))
+	defer bad.Close()
+	opts.Endpoint = &embed.OpenAI{BaseURL: bad.URL, Model: "test/two", Client: bad.Client(), Retries: -1}
+	opts.EmbedModel = "test/two"
+	if _, err := ConvertTree(context.Background(), tree, opts); err == nil {
+		t.Fatal("a failed endpoint switch converted without an error")
+	}
+	rec := ReadRecord(lib)
+	if rec.EmbedModel != first || rec.EmbedEndpoint != good.URL {
+		t.Errorf("record after the failed switch %+v, want %s at %s", rec, first, good.URL)
+	}
+	lim := searchLimits()
+	q := []gufi.QueryVector{{Pattern: first, Hex: strings.ToUpper(hex.EncodeToString(vec2(0, 1)))}}
+	if got := walk(t, bin, tree, "nothing-by-name", lim, q, "vector"); len(got) == 0 || !strings.HasPrefix(got[0], "heron.txt:") {
+		t.Errorf("the old model's vectors after the failed switch: %v", got)
 	}
 }
 

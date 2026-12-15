@@ -11,7 +11,7 @@ func TestPhaseProgress(t *testing.T) {
 	var phase string
 	var cur *string
 	at := func(p string, _ int, c *string) { phase, cur = p, c }
-	step := "embed"
+	embed, write := "embed", "write"
 	for _, c := range []struct {
 		p           index.Phase
 		share       string
@@ -20,7 +20,8 @@ func TestPhaseProgress(t *testing.T) {
 		{index.Phase{ID: "documents", State: "running", Done: 12, Total: 1130}, "", "Extracting text", "12 of 1,130 documents"},
 		{index.Phase{ID: "documents", State: "running", Done: 1, Total: 2}, "smbfs", "Extracting text", "1 of 2 documents, each copied from the network share first"},
 		{index.Phase{ID: "text", State: "running", Done: 3, Total: 9}, "", "Adding the text to the index", "3 of 9 folders"},
-		{index.Phase{ID: "meaning", State: "running", Step: &step, Done: 4, Total: 40}, "", "Computing search by meaning", "4 of 40 files"},
+		{index.Phase{ID: "meaning", State: "running", Step: &embed, Unit: "passages", Done: 4, Total: 40}, "", "Computing search by meaning", "4 of 40 passages"},
+		{index.Phase{ID: "meaning", State: "running", Step: &write, Unit: "folders", Done: 3, Total: 12}, "", "Computing search by meaning", "3 of 12 folders"},
 		{index.Phase{ID: "documents", State: "running"}, "", "Extracting text", ""},
 	} {
 		phase, cur = "", nil

@@ -311,7 +311,7 @@ func (b *builds) bucketBuild(id string, own *index.OwnJob) (int64, error) {
 		if err != nil {
 			return err
 		}
-		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s)); err != nil {
+		if err := index.WriteDepthRecord(b.depthFile(id), index.DepthRecordOf(s, b.s.a.Cfg.IndexBase)); err != nil {
 			return err
 		}
 		now := isoNow()
