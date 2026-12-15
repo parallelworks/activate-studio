@@ -17,11 +17,13 @@ func TestSavedSectionsGainNewPages(t *testing.T) {
 		want  []string
 	}{
 		{"saved before Transfers", `{"setupDone":true,"sections":["chat","library","search","query","overview","history","agents","settings","help"]}`,
-			[]string{"chat", "library", "transfers", "search", "query", "overview", "history", "agents", "settings", "help"}},
-		{"switched off since", `{"setupDone":true,"sections":["chat","library","search","settings","help"],"sectionsGen":1}`,
+			[]string{"chat", "library", "transfers", "search", "query", "overview", "history", "agents", "terminal", "settings", "help"}},
+		{"saved before Terminal", `{"setupDone":true,"sections":["chat","library","search","agents","settings","help"],"sectionsGen":1}`,
+			[]string{"chat", "library", "search", "agents", "terminal", "settings", "help"}},
+		{"switched off since", `{"setupDone":true,"sections":["chat","library","search","settings","help"],"sectionsGen":2}`,
 			[]string{"chat", "library", "search", "settings", "help"}},
 		{"no library on the list", `{"setupDone":true,"sections":["chat","search","settings","help"]}`,
-			[]string{"transfers", "chat", "search", "settings", "help"}},
+			[]string{"terminal", "transfers", "chat", "search", "settings", "help"}},
 		{"every page", `{"setupDone":true,"sections":[]}`, []string{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -33,9 +35,18 @@ func TestSavedSectionsGainNewPages(t *testing.T) {
 			}
 		})
 	}
+	// A list a deployment's STUDIO_SECTIONS chose gains the terminal only
+	// when that list names it; Transfers it gains as before.
+	viewer := []string{"library", "search", "overview"}
+	if got := WithNewPages(viewer, 0, viewer); !slices.Equal(got, []string{"library", "transfers", "search", "overview"}) {
+		t.Errorf("an index viewer's list: %q", got)
+	}
+	if got := WithNewPages([]string{"search", "agents"}, 1, []string{"search", "agents", "terminal"}); !slices.Equal(got, []string{"search", "agents", "terminal"}) {
+		t.Errorf("a deployment that names the terminal: %q", got)
+	}
 	// The saved list itself is not changed.
 	in := slices.Clone(old)
-	WithNewPages(in, 0)
+	WithNewPages(in, 0, nil)
 	if !slices.Equal(in, old) {
 		t.Errorf("the saved list changed: %q", in)
 	}
