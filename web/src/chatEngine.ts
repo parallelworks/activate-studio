@@ -234,6 +234,11 @@ export function useEngine(conversationId: string | null): EngineEntry {
   return useSyncExternalStore(onEngine, () => entries.get(key) ?? NONE)
 }
 
+/** What answers a conversation now, or would answer a new chat. */
+export function answersNow({ current, info }: EngineEntry): Exclude<Engine, ''> {
+  return current || (info?.current ?? info?.default ?? 'studio')
+}
+
 /**
  * The person switches what answers a conversation, between turns: the
  * server keeps it for that conversation (PUT .../engine), and it becomes
