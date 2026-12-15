@@ -10,7 +10,10 @@ import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const vitest = join(root, 'node_modules', 'vitest', 'vitest.mjs')
+// The CLI vitest's package names as its bin, as `vitest` on the command line runs.
+const pkg = join(root, 'node_modules', 'vitest')
+const bin = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8')).bin
+const vitest = join(pkg, typeof bin === 'string' ? bin : bin.vitest)
 const args = process.argv.slice(2)
 const trace = mkdtempSync(join(tmpdir(), 'studio-intl-trace-'))
 

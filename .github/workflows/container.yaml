@@ -103,8 +103,8 @@ jobs:
           if [ -n "$files" ]; then
             image=false
             # Not web/ or docs/: the image builds the web client as ci.yml's
-            # build-and-test does, from the same lockfile on the same Node,
-            # and copies docs/ in as files nothing in the build or the
+            # build-and-test (server) does, from the same lockfile on the
+            # same Node, and copies docs/ in as files nothing in the build or the
             # smoke test reads. A change to either alone is tested there,
             # and would only make this job build GUFI and the image again.
             while read -r f; do
