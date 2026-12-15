@@ -483,7 +483,7 @@ On a Studio with sign-in, settings belong to the administrators: the deployment'
 
 A Studio may ask you to sign in with your organization's account, and then takes you to the page you were on. Your name at the bottom of the navigation shows what the sign-in says, with **Sign out**, which ends your session here and not your organization's. Inside ACTIVATE's session view, **Sign in** opens a new tab; keep using Studio there.
 
-Signing in tells Studio who you are. Where the Studio signs you in through ACTIVATE and asks for it, signing in also lets it act for you on the platform, with only what you approved when you signed in, such as reaching your clusters. Otherwise that takes your own **Sign in with ACTIVATE** under **Settings**, **Accounts**, which also comes first when you have both.
+Signing in tells Studio who you are. Where the Studio signs you in through ACTIVATE and asks for it, signing in also lets it act for you on the platform, with only what you approved when you signed in, such as listing your clusters or running your workflows. Otherwise that takes your own **Sign in with ACTIVATE** under **Settings**, **Accounts**, which also comes first when you have both.
 
 When a change goes through ACTIVATE's session view and the Studio takes too long to answer, the page says the Studio did not answer in time and the change may have been made, and reads the folder again. A delete that went anyway is done: **Delete** again closes the dialog.
 
