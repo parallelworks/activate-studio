@@ -425,7 +425,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if kb.Default != nil {
 			kb.Default.Previews.RemovePreview(rel)
 		}
-		os.Remove(roots.ModelCachePath(rel))
+		os.Remove(roots.ModelCachePath("", rel))
 		m.reindexAttachments(r)
 		return reqbody.OK(w, reqbody.O("deleted", rel))
 	})

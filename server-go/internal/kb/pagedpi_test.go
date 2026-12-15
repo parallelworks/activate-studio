@@ -33,7 +33,7 @@ func TestAPageIsDrawnAtTheResolutionAskedFor(t *testing.T) {
 	}
 	os.WriteFile(pdf, r.Data, 0o644)
 	width := func(dpi int) (int, string) {
-		path, err := p.PagePNG(context.Background(), pdf, "a.pdf", 1, dpi)
+		path, err := p.PagePNG(context.Background(), pdf, "", "a.pdf", 1, dpi)
 		if err != nil {
 			t.Fatal(err)
 		}

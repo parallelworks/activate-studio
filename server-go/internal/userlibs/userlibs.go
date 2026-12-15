@@ -225,6 +225,7 @@ func New(p *platform.Platform, pool *remote.Pool, runners *remote.Runners, index
 				os.Chmod(p, 0o700)
 			}
 		}
+		kb.CloseRenderings(indexBase)
 	}
 	m.Background = context.Background
 	m.Notify = func(string, string) {}
@@ -1488,6 +1489,7 @@ func (m *Module) forgetKept(owner, id string) {
 	}
 	key := settingsKey(owner, id)
 	os.RemoveAll(filepath.Join(m.IndexBase, "remote-previews", key))
+	kb.ForgetRenderings(m.IndexBase, key)
 	if key != id {
 		os.RemoveAll(filepath.Join(m.IndexBase, "libraries", key))
 	}
