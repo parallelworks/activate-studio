@@ -2,6 +2,62 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.232 (2026-12-15)
+
+### The Studio's tools on another machine, over pw ssh (#1183)
+
+A chat or pw code session on another machine can now use the Studio's tools when the Studio runs on a person's own computer, such as the Mac app, which that machine has no address to reach. Setting up the tools on a machine opens a `pw ssh` from the Studio and carries the tools over it, with the HTTPS entry kept as the fallback.
+
+### Voice mode on the chat (#1152, #1157, #1158, #1160)
+
+The Voice button sits in the composer beside send, for the Studio's own chat engine and for pw code. What the person says becomes their message in the open chat, the chat's engine answers it with the same model, tools, libraries and history as a typed message, and the voice reports the answer in a few sentences. Settings, Feature previews offers **Set up voice**: on the Mac and Linux apps it downloads the models that fit and starts the service, and on a hosted Studio it launches ACTIVATE's speakrail workflow on the Studio's host. A voice service at an ACTIVATE endpoint is reached with the person's ACTIVATE sign-in, and Check no longer takes the sign-in redirect for an answer.
+
+### URSA answers chats, as a feature preview (#1161, #1163, #1181)
+
+A layer for other agent harnesses can answer chats, with URSA (`ursa-ai`) as the first. It is off by default and turned on in Settings, Feature previews. On a Studio with sign-in, URSA's commands run as the person the Studio runs as, and only that person may use it. URSA's agent (Chat, Execute, Plan and execute, Research, Hypothesize, Hypothesis symposium) is chosen in the composer, where pw code's permission mode is.
+
+### pw code stays on the Studio's ACTIVATE platform (#1172, #1174, #1177, #1180)
+
+A pw code daemon already running on another ACTIVATE platform, for example one started from a terminal signed in elsewhere, is no longer used, so nothing a person types reaches that platform. The Studio runs a pw code daemon of its own beside the person's instead, and an older chat whose session is on the other daemon continues in the Studio's own with a short note. On a cluster the Studio reads the daemon's platform from its process over `pw ssh`, so daemons started without flags are accepted.
+
+### Libraries and indexes under /shared on cloud clusters (#1167, #1170, #1171)
+
+Home on a cloud cluster can be lost when its nodes are replaced or the cluster is destroyed. Where a computer has `/shared`, a hosted Studio keeps its data there, My library starts at `/shared/<you>/studio` with its indexes under `/shared` as well, and **Move to /shared** moves an existing library and its index, with a bar that follows the copy and says where it goes.
+
+### The Query page exports every row (#1166)
+
+**Export** saves the rows shown, up to 2,000. The arrow beside it exports every matching row, kept on the server beside the index or downloaded, for a library here and for one on another computer.
+
+### Large trees and unusual folder names index cleanly (#1109, #1154)
+
+Indexing a tree of 150,000 folders over NFS no longer crashes the Studio, and every phase shows its progress. Indexes under folder names with `#`, `?` or `%` are read, a passage that changes while it is embedded no longer costs the other passages their vectors, and a file replaced by an older copy that keeps its times is read again when its text was cached by this version or later.
+
+### Each passage is embedded alone (#1077)
+
+A passage's vector no longer depends on the passages that shared its embedding batch, so two builds of the same files give the same vectors. Vectors written by earlier versions are kept and still searched, and new or changed files get the new vectors.
+
+### Hosted Studios always show Updates (#1159)
+
+A hosted Studio's administrators always see Settings, Updates, with the version running and how the Studio updates, whether it was launched from an older workflow record, a bundle or a release payload.
+
+### Fixes (#1141, #1143, #1153, #1155, #1162, #1164, #1165, #1169, #1178, #1179, #1184)
+
+- Equations in chat answers are typeset in `\( \)`, `\[ \]`, `$$` and single-dollar math, and prices, shell variables and code stay as written (#1153).
+- A turn the Anthropic API paused is no longer taken for the whole answer, a model endpoint's secret headers are not sent on after a redirect to another host, and effort and token limits, label filters and sweep pruning are corrected (#1155).
+- A Studio launched with no Platform API key no longer keeps the run's key, which the platform revokes when the run ends, and lists its models (#1162).
+- On a Mac with pw CLI v7.140 or later, pw code is found again, and the Studio says why when pw code cannot answer (#1164).
+- The workflow is back under ACTIVATE's 100 KB limit, so `pw workflows run activate-studio` launches again (#1165).
+- A launch or Cleanup run stops only its own session's Studio (#1169).
+- The Code page's search lists only the sessions that match (#1178).
+- A pw code session one person continued as a chat stays open to the others who share the machine's account (#1179).
+- The folder check after a Library write makes no file outside the library's own folder (#1184).
+- The Linux app started from a terminal gets its server (#1141).
+- A vector shard sizes its chunk to the vectors it holds, so a small folder no longer writes a 17 MB table (#1143).
+
+### Tests and CI (#1108, #1142)
+
+GUFI-backed Go tests run in CI against GUFI 0.8.1 instead of skipping, and the packaging and update tests bound every wait on a child process.
+
 ## v1.231 (2026-12-09)
 
 ### ONNX Runtime sends no telemetry to Microsoft (#1150)

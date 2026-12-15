@@ -28,6 +28,9 @@ import (
 // is run with INDEX_TEST_CHILD=extract or embed (through a small wrapper
 // script).
 func TestMain(m *testing.M) {
+	// The tests are of the tiling cut (the embedding endpoint preview);
+	// legacy_cut_test.go turns it off where it tests the cut before.
+	os.Setenv("STUDIO_EMBED_TILE", "1")
 	switch os.Getenv("INDEX_TEST_CHILD") {
 	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
@@ -410,6 +413,9 @@ func TestDepthChange(t *testing.T) {
 	r := func(d Depth, ocr bool, speed string) DepthRecord {
 		return DepthRecord{Depth: d, OCR: ocr, MeaningSpeed: speed}
 	}
+	m := func(d Depth, ocr bool, speed, model string) DepthRecord {
+		return DepthRecord{Depth: d, OCR: ocr, MeaningSpeed: speed, EmbedModel: model}
+	}
 	cases := []struct {
 		was, now DepthRecord
 		want     string
@@ -423,6 +429,13 @@ func TestDepthChange(t *testing.T) {
 		{r("meaning-documents", true, "standard"), r("meaning-full", true, "standard"), "false true search by meaning"},
 		{r("meaning-full", true, "standard"), r("meaning-whole", true, "standard"), "false true search by meaning"},
 		{r("meaning-whole", true, "standard"), r("meaning-full", true, "standard"), "false false "},
+		// The endpoint model is part of what the meaning pass reads: a
+		// change re-embeds the whole folder, and clearing it does too.
+		{m("meaning-documents", true, "standard", ""), m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), "false true search by meaning"},
+		{m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), m("meaning-documents", true, "standard", "BAAI/bge-base-en-v1.5"), "false true search by meaning"},
+		{m("meaning-documents", true, "standard", "BAAI/bge-small-en-v1.5"), m("meaning-documents", true, "standard", ""), "false true search by meaning"},
+		// With search by meaning off, a model change runs nothing.
+		{m("text", false, "standard", "BAAI/bge-small-en-v1.5"), m("text", false, "standard", ""), "false false "},
 	}
 	for _, c := range cases {
 		ch := DepthChangeOf(c.was, c.now)
@@ -479,6 +492,45 @@ func TestDepthChange(t *testing.T) {
 	os.WriteFile(file, []byte(`{"depth":"text","ocr":false,"meaningSpeed":"standard"}`), 0o644)
 	if got := ReadDepthRecord(file); got == nil || DepthChangeOf(*got, r("text", false, "standard").With(nil, nil)) != nil {
 		t.Errorf("an earlier record: %v", got)
+	}
+}
+
+// An endpoint model change is a change of what search by meaning reads,
+// even when the depth, OCR and speed are unchanged: #1126's skip-list
+// comparison must not take it for the same record.
+func TestDepthChangeEmbedModel(t *testing.T) {
+	rec := func(model string) DepthRecord {
+		return DepthRecord{Depth: DepthMeaningDocuments, OCR: true, MeaningSpeed: "standard", EmbedModel: model}
+	}
+	for _, c := range [][2]string{
+		{"", "BAAI/bge-base-en-v1.5"},
+		{"BAAI/bge-small-en-v1.5", "BAAI/bge-base-en-v1.5"},
+		{"BAAI/bge-small-en-v1.5", ""},
+	} {
+		ch := DepthChangeOf(rec(c[0]), rec(c[1]))
+		if ch == nil {
+			t.Fatalf("%q to %q: no change", c[0], c[1])
+		}
+		if ch.Text || !ch.Meaning || ch.Lists || len(ch.LeftOut) > 0 || ch.Label != "search by meaning" {
+			t.Errorf("%q to %q: %+v", c[0], c[1], ch)
+		}
+		if !ch.Work() {
+			t.Errorf("%q to %q: no work", c[0], c[1])
+		}
+	}
+	if DepthChangeOf(rec("BAAI/bge-base-en-v1.5"), rec("BAAI/bge-base-en-v1.5")) != nil {
+		t.Error("same model: a change")
+	}
+	// Alongside a folder newly left out it is not only a lists change.
+	ch := DepthChangeOf(rec("a").With(nil, nil), rec("b").With([]string{".snapshot"}, nil))
+	if !ch.Meaning || ch.Lists || !slices.Equal(ch.LeftOut, []string{".snapshot"}) || ch.Label != "the folders left out and search by meaning" {
+		t.Errorf("with a new folder left out: %+v", ch)
+	}
+	// The record keeps the model beside the skip lists.
+	file := filepath.Join(t.TempDir(), "depth.json")
+	WriteDepthRecord(file, rec("a").With([]string{".git"}, []string{".iso"}))
+	if got := ReadDepthRecord(file); got == nil || got.EmbedModel != "a" || !slices.Equal(got.SkipDirs, []string{".git"}) || !slices.Equal(got.SkipTypes, []string{".iso"}) {
+		t.Errorf("read back: %+v", got)
 	}
 }
 

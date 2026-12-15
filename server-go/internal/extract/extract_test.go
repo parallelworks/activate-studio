@@ -770,6 +770,10 @@ func TestWindowsLineEnds(t *testing.T) {
 	crlf := "<!-- extracted by downmark " + x.Version() + " -->\r\n\r\nHello\r\nWorld\r\n"
 	put(t, CacheFile(cache, "a.docx"), []byte(crlf))
 	put(t, CacheFile(cache, "b.odt"), []byte("plain\r\ntext"))
+	// Newer than their sources, however coarse the clock.
+	later := time.Now().Add(time.Second)
+	os.Chtimes(CacheFile(cache, "a.docx"), later, later)
+	os.Chtimes(CacheFile(cache, "b.odt"), later, later)
 	for _, rel := range []string{"a.docx", "b.odt"} {
 		if r := x.Update(context.Background(), filepath.Join(kb, rel), rel, cache); r.Action != Reused {
 			t.Errorf("%s: %+v", rel, r)

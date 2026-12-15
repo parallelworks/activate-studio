@@ -19,6 +19,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
 	"github.com/parallelworks/activate-studio/server-go/internal/state"
@@ -76,6 +78,8 @@ func run() int {
 	go front.Run(ctx)
 
 	a := app.New(cfg, log, nil)
+	embedendpoint.Enabled = func() bool { return a.Settings.Effective().EmbedEndpointPreview }
+	embed.Tiling = embedendpoint.Enabled
 	fsrv := server.NewWithApp(cfg, log, a, front)
 	// A restart the launcher asked for (setup's new folder or port, an
 	// update's relaunch): the server stops gracefully with that code.

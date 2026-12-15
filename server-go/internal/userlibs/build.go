@@ -415,6 +415,13 @@ func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries
 		createArg = "1"
 	}
 	threads := strconv.Itoa(m.Pool.Threads(ctx, site, key))
+	// The endpoint the build embeds with, where the library's model is one:
+	// its key is written 0600 there, never on a command line. Without one
+	// the file is emptied, so no earlier build's key is sourced.
+	model, cfg, ok := m.buildEndpoint()
+	if err := m.sendEmbedEnv(ctx, site, key, b.ID, model, cfg, ok); err != nil {
+		return apierr.New(502, "The embedding endpoint could not be set up on %s: %s", remote.SiteName(site), err.Error())
+	}
 	r, err := m.Pool.Run(ctx, site, key, []string{"bash", "-c", buildStart, "_", b.ID, buildRun, when(sendTools, tools), when(onnx && send, version),
 		b.GufiBin, b.SourceRoot, b.IndexDir, threads, tools, deref(b.Model), createArg, strings.Join(level, " "),
 		strings.Join(text, " "), version, flag(reads), flag(embedding), depth, ext.args()[0], ext.args()[1], ext.args()[2]}, 60*time.Second)

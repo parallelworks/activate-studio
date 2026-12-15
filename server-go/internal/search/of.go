@@ -2,12 +2,15 @@ package search
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
@@ -45,6 +48,30 @@ func Of(a *app.App) *Engine {
 	}
 	if kb.Default != nil {
 		e.Tags = kb.Default.Tags
+	}
+	// Endpoint embedding models: the endpoint set up in Settings
+	// (Settings, Indexing, Embedding model), or, with none, the
+	// deployment's STUDIO_EMBED_ENDPOINT and STUDIO_EMBED_MODELS. Every
+	// query is embedded with each model; a library that holds none of a
+	// model's vectors matches nothing for it, so listing a model costs a
+	// query embedding, not wrong hits. It is read on every search, so an
+	// endpoint or model change applies without a restart. The query call is
+	// on the request path: it gets a short timeout and no retries, and the
+	// models are embedded together (QueryVectors).
+	e.QueryModelsFor = func() []QueryModel {
+		c := embedendpoint.Of(cfg.IndexBase).Resolve()
+		if c.BaseURL == "" || len(c.Models) == 0 {
+			return nil
+		}
+		client := &embed.OpenAI{
+			BaseURL: c.BaseURL, APIKey: c.Key,
+			Client: &http.Client{Timeout: 20 * time.Second}, Retries: -1,
+		}
+		out := make([]QueryModel, 0, len(c.Models))
+		for _, name := range c.Models {
+			out = append(out, QueryModel{Name: name, Client: client})
+		}
+		return out
 	}
 	// A change to the main folder's index ("dbList": a re-index after a
 	// transfer or an upload, a sweep, a build) makes the counts Library
