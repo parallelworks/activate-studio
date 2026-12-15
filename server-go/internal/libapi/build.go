@@ -867,8 +867,8 @@ func phaseProgress(p index.Phase, share string, progress progressFn) {
 	case "text":
 		phase, unit = "Adding the text to the index", "folders"
 	case "meaning":
-		// Its steps (chunk, embed, write) each count files.
-		phase, unit = "Computing search by meaning", "files"
+		// Its passages, then the folders their vectors are written in.
+		phase, unit = "Computing search by meaning", p.Unit
 	default:
 		return
 	}

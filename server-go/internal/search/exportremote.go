@@ -161,7 +161,7 @@ func (e *Engine) noFullExport(l libraries.Library) error {
 	return apierr.New(409, "%s", NoFullExportThere(t.Site))
 }
 
-func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportResult, error) {
+func (e *Engine) exportRemoteHost(ctx context.Context, o *exportOptions, l libraries.Library, p *gufi.Planner, plan gufi.Plan, res *ExportResult) (*ExportResult, error) {
 	t, err := e.Target(l.IndexRoot)
 	if err != nil {
 		return nil, err
@@ -235,7 +235,7 @@ printf '%s\n' "$s"
 		_, _ = e.remoteSh(context.WithoutCancel(ctx), t, `rm -rf -- `+shQuote(staging), time.Minute)
 	}()
 	staged := path.Join(staging, o.Name)
-	run, err := e.remoteGufiExport(ctx, t, plan, o.Format, staged, target)
+	run, err := e.remoteGufiExport(ctx, t, p, plan, o.Format, staged, target)
 	if err != nil {
 		return nil, err
 	}
@@ -250,20 +250,24 @@ printf '%s\n' "$s"
 		return nil, apierr.New(502, "gufi_query on %s failed: %s", host, why)
 	}
 	if pieces {
-		r, err := e.remoteSh(ctx, t, `set -u
-cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | grep -E '\.(0|[1-9][0-9]*)$' | sort -V)
-[ -n "$files" ] || exit 4
-: > `+shQuote(o.Name+".tmp")+` || exit 5
-for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
-mv -f -- `+shQuote(o.Name+".tmp")+` `+shQuote(o.Name)+` || exit 5
-rm -f -- $files
-`, ExportTimeout)
+		r, err := e.remoteSh(ctx, t, joinPieces(staging, o.Name), ExportTimeout)
 		if err != nil {
 			return nil, err
 		}
 		if r.Code != 0 {
 			return nil, apierr.New(502, "the export on %s could not be joined into one file: %s", host, lastLine(r.Stderr))
+		}
+	}
+	if o.Format == gufi.ExportText {
+		r, err := e.remoteSh(ctx, t, textExportScript(p, plan, staging, o.Name), ExportTimeout)
+		if err != nil {
+			return nil, err
+		}
+		if r.Code != 0 {
+			return nil, apierr.New(502, "the export on %s could not be written: %s", host, lastLine(r.Stderr))
+		}
+		if head := strings.TrimSuffix(r.Stdout, "\n"); head != "" {
+			res.Columns = strings.Split(head, "\t")
 		}
 	}
 	// The name is taken in dir once whole: a link refuses one already there,
@@ -309,6 +313,89 @@ fi
 	return res, nil
 }
 
+// joinPieces is the script that makes one file, name, in the host's folder
+// dir of the files a thread SQL of your own wrote there, in thread order.
+func joinPieces(dir, name string) string {
+	return `set -u
+cd ` + shQuote(dir) + ` || exit 3
+files=$(ls -1 ` + shQuote(name) + `.* 2>/dev/null | grep -E '\.(0|[1-9][0-9]*)$' | sort -V)
+[ -n "$files" ] || exit 4
+: > ` + shQuote(name+".tmp") + ` || exit 5
+for f in $files; do cat -- "$f" >> ` + shQuote(name+".tmp") + ` || exit 5; done
+mv -f -- ` + shQuote(name+".tmp") + ` ` + shQuote(name) + ` || exit 5
+rm -f -- $files
+`
+}
+
+// textExportScript makes the text export name in the host's folder dir of
+// the rows gufi_query wrote there, as gufi.TextExport makes one here (the
+// header, the library's paths, cells with no tab or line break), and prints
+// its header. Every row stays on the host. ROOT, WIDTH and HEAD go through
+// the environment, since awk reads escapes in a -v value; in the C locale
+// its strings are bytes, whatever encoding the names are in. SQL of your own
+// is read twice: first for its widest row, which names its columns.
+func textExportScript(p *gufi.Planner, plan gufi.Plan, dir, name string) string {
+	const awk = `
+function clean(c) {
+  if (root != "" && index(c, root) == 1) c = substr(c, length(root) + 1)
+  gsub(/[\t\r\n]+/, " ", c)
+  return c
+}
+function put(n,  i, l) {
+  l = clean(cell[1])
+  for (i = 2; i <= n; i++) l = l "\t" clean(cell[i])
+  print l
+}
+function heading(  i, l) {
+  if (headed) return
+  headed = 1
+  if (raw && widest > 0 && widest != width) {
+    l = "col1"
+    for (i = 2; i <= widest; i++) l = l "\tcol" i
+    print l
+  } else print head
+}
+BEGIN {
+  root = ENVIRON["ROOT"]; head = ENVIRON["HEAD"]
+  width = ENVIRON["WIDTH"] + 0; raw = ENVIRON["RAW"] + 0
+}
+$0 == "" { next }
+raw && pass == 1 { n = split($0, cell, "\036"); if (n > widest) widest = n; next }
+{
+  heading()
+  line = part == "" ? $0 : part "\n" $0
+  n = split(line, cell, "\036")
+  if (!raw && n < width) { part = line; next }
+  part = ""
+  put(n)
+}
+END {
+  heading()
+  if (part != "") put(split(part, cell, "\036"))
+}
+`
+	cols, raw, passes := plan.Columns, "0", `pass=2 "$f"`
+	if plan.Raw {
+		// The names SQL of your own gives its columns, or one column where
+		// they cannot be told and there are no rows; awk names them after the
+		// widest row where these do not fit it.
+		raw, passes = "1", `pass=1 "$f" pass=2 "$f"`
+		cols = gufi.SelectColumnNames(plan.Stages.E)
+	}
+	width := len(cols)
+	if cols == nil {
+		cols = gufi.RawColumns(plan.Stages.E, 1, false)
+	}
+	return `set -u
+cd ` + shQuote(dir) + ` || exit 3
+f=./` + shQuote(name) + `
+LC_ALL=C ROOT=` + shQuote(p.RootPath()+"/") + ` HEAD=` + shQuote(gufi.TextLine(cols)) + ` WIDTH=` + strconv.Itoa(width) + ` RAW=` + raw + ` \
+  awk ` + shQuote(awk) + ` ` + passes + ` > "$f.tmp" || exit 5
+mv -f -- "$f.tmp" "$f" || exit 5
+head -n 1 "$f"
+`
+}
+
 // remoteWroteRows is whether gufi_query left rows at file on the host: the
 // file, or one a thread of SQL of your own.
 func (e *Engine) remoteWroteRows(ctx context.Context, t *libraries.Target, file string) bool {
@@ -326,9 +413,9 @@ func nonEmpty(a, b string) []string {
 // remoteGufiExport runs gufi_query on the host with the plan's export
 // arguments, again without its --internal-copy stages on a GUFI that lacks
 // the option, as exportRun does.
-func (e *Engine) remoteGufiExport(ctx context.Context, t *libraries.Target, plan gufi.Plan, format, file, target string) (remote.Result, error) {
+func (e *Engine) remoteGufiExport(ctx context.Context, t *libraries.Target, p *gufi.Planner, plan gufi.Plan, format, file, target string) (remote.Result, error) {
 	for {
-		args, err := plan.ExportArgs(format, file)
+		args, err := p.ExportArgs(plan, format, file)
 		if err != nil {
 			return remote.Result{}, err
 		}
@@ -346,8 +433,8 @@ func (e *Engine) remoteGufiExport(ctx context.Context, t *libraries.Target, plan
 }
 
 // remoteExportCount is the export's rows and bytes on the host: its lines
-// and size as text (a cut last line is completed), its export table's count
-// and size as SQLite.
+// after the header and size as text, its export table's count and size as
+// SQLite.
 func (e *Engine) remoteExportCount(ctx context.Context, t *libraries.Target, file, format string) (int64, int64, error) {
 	var script string
 	if format == gufi.ExportSQLite {
@@ -359,7 +446,6 @@ printf 'select count(*) from %s;\n' ` + shQuote(gufi.ExportTable) + ` | ` + shQu
 	} else {
 		script = `set -u
 f=` + shQuote(file) + `
-[ -s "$f" ] && [ "$(tail -c 1 -- "$f" | wc -l)" -eq 0 ] && printf '\n' >> "$f"
 wc -c < "$f" || exit 3
 wc -l < "$f" || exit 3
 `
@@ -390,7 +476,7 @@ wc -l < "$f" || exit 3
 	if err != nil {
 		return 0, bytes, apierr.New(502, "the export's rows could not be counted")
 	}
-	return rows, bytes, nil
+	return rows - 1, bytes, nil
 }
 
 // ExportDownloadResult is a full export on its way to the person: the file
@@ -409,7 +495,7 @@ func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer librari
 	if err := e.ExportPermit(body, viewer, label, access); err != nil {
 		return nil, err
 	}
-	o, l, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportDownload)
+	o, l, p, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportDownload)
 	if err != nil {
 		return nil, err
 	}
@@ -417,14 +503,14 @@ func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer librari
 		if err := e.noFullExport(l); err != nil {
 			return nil, err
 		}
-		return e.downloadRemote(ctx, o, l, plan, res)
+		return e.downloadRemote(ctx, o, l, p, plan, res)
 	}
-	return e.downloadLocal(ctx, o, l, plan, res)
+	return e.downloadLocal(ctx, o, l, p, plan, res)
 }
 
 // downloadLocal runs a local export into a folder of its own to send, with
 // no name to take in the export folder and no overwrite to mind.
-func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
+func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l libraries.Library, p *gufi.Planner, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
 	dir, err := os.MkdirTemp("", "studio-export-")
 	if err != nil {
 		return nil, apierr.New(500, "the export cannot be made: %v", err)
@@ -442,7 +528,7 @@ func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l librarie
 	}
 	pieces := plan.Raw && o.Format == gufi.ExportText
 	t0 := time.Now()
-	run, err := e.exportRun(ctx, plan, o.Format, file, scope)
+	run, err := e.exportRun(ctx, p, plan, o.Format, file, scope)
 	written := ExportFiles(file, pieces)
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
@@ -450,11 +536,8 @@ func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l librarie
 	if err == nil {
 		err = cutShort(dir, written, o.Format)
 	}
-	if err == nil && pieces {
-		written, err = mergeText(dir, o.Name, written)
-	}
 	if err == nil {
-		err = res.count(written, o.Format)
+		written, err = res.finish(p, plan, dir, o.Name, written)
 	}
 	if err != nil {
 		cleanup()
@@ -473,7 +556,7 @@ func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l librarie
 // downloadRemote runs the export on the library's host into a folder there,
 // then brings the file here to send it; the host keeps nothing. A host that
 // runs only gufi_query sends its text as it prints it, as before.
-func (e *Engine) downloadRemote(ctx context.Context, o *exportOptions, l libraries.Library, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
+func (e *Engine) downloadRemote(ctx context.Context, o *exportOptions, l libraries.Library, p *gufi.Planner, plan gufi.Plan, res *ExportResult) (*ExportDownloadResult, error) {
 	t, err := e.Target(l.IndexRoot)
 	if err != nil {
 		return nil, err
@@ -506,7 +589,7 @@ printf '%s\n' "$s"
 			_, _ = e.remoteSh(context.WithoutCancel(ctx), t, `rm -rf -- `+shQuote(staging), time.Minute)
 		}()
 		staged := path.Join(staging, o.Name)
-		run, err = e.remoteGufiExport(ctx, t, plan, o.Format, staged, target)
+		run, err = e.remoteGufiExport(ctx, t, p, plan, o.Format, staged, target)
 		if err == nil && run.Code != 0 && strings.TrimSpace(run.Stdout) == "" {
 			why := lastLine(run.Stderr)
 			if why == "" {
@@ -515,15 +598,7 @@ printf '%s\n' "$s"
 			err = apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
 		}
 		if err == nil && pieces {
-			r, rerr := e.remoteSh(ctx, t, `set -u
-cd `+shQuote(staging)+` || exit 3
-files=$(ls -1 `+shQuote(o.Name)+`.* 2>/dev/null | grep -E '\.(0|[1-9][0-9]*)$' | sort -V)
-[ -n "$files" ] || exit 4
-: > `+shQuote(o.Name+".tmp")+` || exit 5
-for f in $files; do cat -- "$f" >> `+shQuote(o.Name+".tmp")+` || exit 5; done
-mv -f -- `+shQuote(o.Name+".tmp")+` `+shQuote(o.Name)+` || exit 5
-rm -f -- $files
-`, ExportTimeout)
+			r, rerr := e.remoteSh(ctx, t, joinPieces(staging, o.Name), ExportTimeout)
 			if rerr != nil {
 				err = rerr
 			} else if r.Code != 0 {
@@ -568,7 +643,7 @@ rm -f -- $files
 		err = cutShort(dir, written, o.Format)
 	}
 	if err == nil {
-		err = res.count(written, o.Format)
+		written, err = res.finish(p, plan, dir, o.Name, written)
 	}
 	if err != nil {
 		cleanup()

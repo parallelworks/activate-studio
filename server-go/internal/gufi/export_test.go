@@ -21,7 +21,7 @@ import (
 
 // exportCommand is an export's gufi_query command line, as the trace shows it.
 func exportCommand(p *Planner, plan Plan, format, file string) (string, error) {
-	args, err := plan.ExportArgs(format, file)
+	args, err := p.ExportArgs(plan, format, file)
 	if err != nil {
 		return "", err
 	}
@@ -105,21 +105,22 @@ func TestExportPlansAreTheQueryWithoutItsLimit(t *testing.T) {
 }
 
 func TestExportArgsRefusals(t *testing.T) {
+	p := &Planner{IndexRoot: "/ix/kb", Export: true}
 	raw, _ := RawPlan("SELECT name FROM vrpentries", "")
-	if _, err := raw.ExportArgs(ExportSQLite, "/x/q.db"); err == nil || !strings.Contains(err.Error(), "as text") {
+	if _, err := p.ExportArgs(raw, ExportSQLite, "/x/q.db"); err == nil || !strings.Contains(err.Error(), "as text") {
 		t.Fatalf("raw SQL as SQLite: %v", err)
 	}
-	if _, err := raw.ExportArgs("csv", "/x/q.csv"); err == nil {
+	if _, err := p.ExportArgs(raw, "csv", "/x/q.csv"); err == nil {
 		t.Fatal("an unknown format passed")
 	}
-	if args, err := raw.ExportArgs(ExportText, "/x/q.tsv"); err != nil || !reflect.DeepEqual(args, []string{"-n", "8", "-d", "\t", "-E", "SELECT name FROM vrpentries;", "-o", "/x/q.tsv"}) {
+	if args, err := p.ExportArgs(raw, ExportText, "/x/q.tsv"); err != nil || !reflect.DeepEqual(args, []string{"-n", "8", "-d", Delim, "-E", "SELECT name FROM vrpentries;", "-o", "/x/q.tsv"}) {
 		t.Fatalf("%q %v", args, err)
 	}
 }
 
 // The export of each plan on the fixture index holds the rows the query
-// gives, all of them (its limit does not apply): as text, tab-separated
-// lines, a file a thread for raw SQL; as SQLite, the results table.
+// gives, all of them (its limit does not apply): as text, the lines TextExport
+// reads, a file a thread for raw SQL; as SQLite, the results table.
 func TestExportOnFixture(t *testing.T) {
 	bin := gufiBin(t)
 	base := t.TempDir()
@@ -161,7 +162,7 @@ func TestExportOnFixture(t *testing.T) {
 				continue
 			}
 			file := filepath.Join(out, fmt.Sprintf("q%d.%s", i, format))
-			args, err := xplan.ExportArgs(format, file)
+			args, err := x.ExportArgs(xplan, format, file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,12 +189,15 @@ func TestExportOnFixture(t *testing.T) {
 					}
 					for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 						if l != "" {
-							got = append(got, strings.Split(l, "\t"))
+							got = append(got, strings.Split(l, Delim))
 						}
 					}
 				}
 			}
-			got = strip(got, p)
+			if format == ExportText {
+				// The SQLite's paths are the library's as gufi_query wrote it.
+				got = strip(got, p)
+			}
 			if plan.Raw {
 				sortRows(got)
 				sortRows(want.Rows)
@@ -207,7 +211,7 @@ func TestExportOnFixture(t *testing.T) {
 	x := &Planner{IndexRoot: root, Export: true}
 	plan, _ := x.PlanFor([]byte(`{"canned":"largest","n":3}`))
 	file := filepath.Join(out, "all.tsv")
-	args, _ := plan.ExportArgs(ExportText, file)
+	args, _ := x.ExportArgs(plan, ExportText, file)
 	if res, err := runner.Run(ctx, Command{Tool: ToolQuery, Args: append(args, root)}); err != nil || res.ExitCode != 0 {
 		t.Fatalf("%v %s", err, res.Stderr)
 	}
@@ -268,4 +272,53 @@ func tableCount(db *sql.DB) (int, error) {
 	var n int
 	err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&n)
 	return n, err
+}
+
+// TextExport writes what gufi_query wrote as the page's Export writes its
+// rows: a header, the library's paths, and no tab or line break in a cell.
+func TestTextExport(t *testing.T) {
+	p := &Planner{IndexRoot: "/ix/kb", Export: true}
+	files, err := p.PlanFor([]byte(`{"canned":"largest"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := func(sql string) Plan {
+		plan, err := RawPlan(sql, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	for _, c := range []struct {
+		name string
+		plan Plan
+		srcs []string
+		want string
+		rows int64
+	}{
+		{"paths", files, []string{"/ix/kb/a/b.txt\x1e12\x1e2026-01-02 03:04:05\n/ix/kbx/c\x1e1\x1e\n"},
+			"path\tbytes\tmodified\na/b.txt\t12\t2026-01-02 03:04:05\n/ix/kbx/c\t1\t\n", 2},
+		{"a tab, a carriage return and line breaks in a name", files, []string{"/ix/kb/a\tb\t\tc\rd\x1e1\x1ex\n/ix/kb/e\n\nf\ng\x1e2\x1ey\n/ix/kb/h\x1e3\x1ez\n"},
+			"path\tbytes\tmodified\na b c d\t1\tx\ne f g\t2\ty\nh\t3\tz\n", 3},
+		{"what reads as a formula stays as it is", files, []string{"/ix/kb/=1+1\x1e1\x1ex\n"}, "path\tbytes\tmodified\n=1+1\t1\tx\n", 1},
+		{"a row cut short", files, []string{"/ix/kb/a\x1e1\x1ex\n/ix/kb/b\x1e2"}, "path\tbytes\tmodified\na\t1\tx\nb\t2\n", 2},
+		{"no rows", files, []string{""}, "path\tbytes\tmodified\n", 0},
+		{"SQL of your own, a file a thread", raw("SELECT name AS file, size FROM vrpentries"), []string{"a\x1e1\n", "", "b\x1e2\n"}, "file\tsize\na\t1\nb\t2\n", 2},
+		{"SQL of your own with *", raw("SELECT * FROM vrpentries"), []string{"a\x1e1\n", "/ix/kb/b\x1e2\x1e3\n"}, "col1\tcol2\tcol3\na\t1\nb\t2\t3\n", 2},
+		{"SQL of your own with no rows", raw("SELECT name, size FROM vrpentries"), []string{""}, "name\tsize\n", 0},
+	} {
+		var srcs []string
+		for i, text := range c.srcs {
+			src := filepath.Join(t.TempDir(), fmt.Sprintf("q.tsv.%d", i))
+			if err := os.WriteFile(src, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			srcs = append(srcs, src)
+		}
+		var b strings.Builder
+		cols, rows, err := p.TextExport(c.plan, srcs, &b)
+		if err != nil || b.String() != c.want || rows != c.rows || strings.Join(cols, "\t") != strings.SplitN(c.want, "\n", 2)[0] {
+			t.Errorf("%s: %q, %d rows, columns %q, %v\n want %q, %d rows", c.name, b.String(), rows, cols, err, c.want, c.rows)
+		}
+	}
 }

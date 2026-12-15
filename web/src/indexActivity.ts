@@ -159,10 +159,13 @@ export function jobPercent(job: IndexJob | null | undefined): number | null {
   return pct
 }
 
-/** The running phase as a short line: "meaning 21%". */
+/** The running phase as a short line: "meaning 21%". Meaning's vectors are
+ *  written to the index after its passages are counted to the end, a count
+ *  of its own that would read as the percent starting over. */
 export function phaseLine(job: IndexJob | null | undefined): string | null {
   const ph = currentPhase(job)
   if (!ph) return null
+  if (ph.id === 'meaning' && ph.step === 'write') return 'meaning, writing to the index'
   return `${SHORT[ph.id]}${ph.total > 0 ? ` ${Math.min(100, Math.round((ph.done / ph.total) * 100))}%` : ''}`
 }
 
