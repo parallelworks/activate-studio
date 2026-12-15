@@ -623,9 +623,13 @@ func (s *Service) bucketTextEstimate(w http.ResponseWriter, r *http.Request) err
 	}
 	// Read before is by inode and mtime, whatever the extra_info: an
 	// artifact not yet given the bucket's fsid counts the same.
-	read := map[[2]int64]bool{}
+	type version struct {
+		inode uint64
+		mtime int64
+	}
+	read := map[version]bool{}
 	for k := range states {
-		read[[2]int64{k.Inode, k.Mtime}] = true
+		read[version{k.Inode, k.Mtime}] = true
 	}
 	e := textEstimate{MaxBytes: libraries.BucketTextMax}
 	if err := extdb.WalkIndex(d.IndexRoot, func(_ string, files []extdb.IndexEntry) error {
@@ -638,7 +642,7 @@ func (s *Service) bucketTextEstimate(w http.ResponseWriter, r *http.Request) err
 				e.OverBytes += f.Size
 			case f.Size <= 0:
 			default:
-				if read[[2]int64{f.Inode, f.Mtime}] {
+				if read[version{f.Inode, f.Mtime}] {
 					e.Done++
 					e.DoneBytes += f.Size
 				} else {

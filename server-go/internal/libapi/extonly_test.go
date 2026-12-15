@@ -57,7 +57,7 @@ func conceptVector(c int) string {
 func addVectors(t *testing.T, tree, name string, concept int) {
 	t.Helper()
 	var dir string
-	var ino int64
+	var ino uint64
 	extdb.WalkIndex(tree, func(d string, files []extdb.IndexEntry) error {
 		for _, e := range files {
 			if e.Name == name {
@@ -69,7 +69,7 @@ func addVectors(t *testing.T, tree, name string, concept int) {
 	if ino == 0 {
 		t.Fatalf("%s is not in the index", name)
 	}
-	in := strconv.FormatInt(ino, 10)
+	in := strconv.FormatUint(ino, 10)
 	q := strings.Join([]string{
 		"DROP TABLE IF EXISTS gchunks; DROP TABLE IF EXISTS gvec; DROP TABLE IF EXISTS gvecmodel;",
 		"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);",

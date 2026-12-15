@@ -15,7 +15,10 @@ import (
 // involved and an index can be rebuilt from the source and refilled from
 // here. The db of inode 123456789 with two digits a level is
 // <Top>/<Prefix>/<Fsid>/89/67/45.db, as in GUFI's plan for system-level
-// external databases. Every db holds the prefix's tables (Schema).
+// external databases and as GUFI's gufi_spread_shard_path.sh names it from
+// the inode's unsigned decimal text (the last two digits, the two before,
+// the two before those, zero padded). Every db holds the prefix's tables
+// (Schema).
 type Spread struct {
 	Top, Prefix, Fsid string
 }
@@ -38,9 +41,9 @@ func (s Spread) Check() error {
 }
 
 // Path is the db that holds an inode's records.
-func (s Spread) Path(inode int64) string {
+func (s Spread) Path(inode uint64) string {
 	parts := []string{s.Top, s.Prefix, s.Fsid}
-	n := uint64(inode)
+	n := inode
 	for i, d := range spreadDigits {
 		mod := uint64(1)
 		for j := 0; j < d; j++ {
@@ -146,6 +149,12 @@ func begin(db *sql.DB, file, prefix string, vecRows bool) (*sql.Tx, error) {
 		return nil, err
 	}
 	schema := schemaFor(prefix, tx)
+	// A db written with INTEGER inodes takes text ones before anything
+	// is written to it.
+	if _, err := textInodes(tx, schema); err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
 	if vecRows && !Legacy(prefix) {
 		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(tx) + "\n" + vecPassageColumn(tx)
 	}
@@ -205,7 +214,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 		hasVecs = 0
 	}
 	type asset struct {
-		inode int64
+		inode uint64
 		vals  []any
 	}
 	q, args := "SELECT "+assetCols+" FROM ext_assets", []any{}
@@ -228,10 +237,13 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 			rows.Close()
 			return st, err
 		}
-		ino, ok := vals[0].(int64)
+		// An artifact written before keeps integers; every inode goes
+		// into the tree as text.
+		ino, ok := InodeOf(vals[0])
 		if !ok {
 			continue
 		}
+		vals[0] = InodeArg(ino)
 		p := s.Path(ino)
 		byDB[p] = append(byDB[p], asset{ino, vals})
 	}
@@ -333,6 +345,7 @@ func copyChunks(src *sql.DB, tx *sql.Tx, assetID any) (int, error) {
 		if err := rows.Scan(ptrs...); err != nil {
 			return n, err
 		}
+		vals[0] = inodeValue(vals[0])
 		if _, err := tx.Exec("INSERT INTO ext_bm25 ("+bm25Cols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", vals...); err != nil {
 			return n, err
 		}

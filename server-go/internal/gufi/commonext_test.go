@@ -44,8 +44,8 @@ func TestCommonExternalStages(t *testing.T) {
 		t.Errorf("the earlier schema's copy changed: %s", copies[0])
 	}
 	for _, want := range []string{
-		"INSERT INTO wm_n (r, i, t, b) SELECT rowid, CAST(inode AS INT64), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH ",
-		"FROM vrpentries e CROSS JOIN wm_n m ON m.i = e.inode AND m.t = e.mtime",
+		"INSERT INTO wm_n (r, i, t, b) SELECT rowid, " + InodeText("inode") + ", CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH ",
+		"FROM vrpentries e CROSS JOIN wm_n m ON m.i = " + InodeText("e.inode") + " AND m.t = e.mtime",
 		"WHERE ext_bm25 MATCH ",
 		"LIMIT 20) ",
 	} {
@@ -56,7 +56,7 @@ func TestCommonExternalStages(t *testing.T) {
 	for _, want := range []string{
 		"CROSS JOIN extdb.ext_vectors x ",
 		"(c.vector_model_name LIKE '%all-MiniLM-L6-v2')",
-		"JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime",
+		"LIMIT -1) x CROSS JOIN vrpentries e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime",
 		"c.vector_native_dimensions * 4 = 1536",
 		"LIMIT 3;",
 	} {

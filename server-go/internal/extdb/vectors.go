@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 )
 
 // StoredDims is how many floats ext_vectors stores per vector: a model's
@@ -458,7 +459,7 @@ func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 				" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);"+
 				" INSERT INTO d.ext_vectors (inode, mtime, extra_info, outer_file_uuid, asset_id, embedding_id, chunk_id, vector_mechanism, vector_model_name,"+
 				" vector_native_dimensions, vector_stored_dimensions, page_number, chunk_content, embedding)"+
-				" SELECT a.inode, a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id, v.passage), v.chunk_id,"+
+				" SELECT "+gufi.InodeText("a.inode")+", a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id, v.passage), v.chunk_id,"+
 				fmt.Sprintf(" v.vector_mechanism, v.vector_model_name, v.vector_native_dimensions, %d, c.page_start, coalesce(v.chunk_content, c.content),", StoredDims)+
 				// || makes text of blobs; hex and unhex keep the bytes.
 				fmt.Sprintf(" vec_f32(unhex(hex(v.embedding) || hex(zeroblob(4 * (%d - v.vector_native_dimensions)))))", StoredDims)+
