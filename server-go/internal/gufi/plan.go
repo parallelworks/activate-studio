@@ -565,9 +565,9 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 			// before -E reads it.
 			t := fmt.Sprintf("xt%d", len(p.matches))
 			p.matches = append(p.matches, esc(strings.Join(qs, " AND ")))
-			// Inodes compare as GUFI writes them, as text: a cast to
-			// INT64 makes every inode above 2^63-1 that number.
-			return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s.i = CAST(vrpentries.inode AS TEXT) AND (%s.m IS NULL OR %s.m = vrpentries.mtime))", t, t, t, t), nil
+			// Inodes compare as GUFI writes them, unsigned text (InodeText):
+			// a cast to INT64 makes every inode above 2^63-1 that number.
+			return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s.i = %s AND (%s.m IS NULL OR %s.m = vrpentries.mtime))", t, t, InodeText("vrpentries.inode"), t, t), nil
 		}
 		return fmt.Sprintf("vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '%s')", esc(strings.Join(qs, " AND "))), nil
 	case "size":
@@ -653,7 +653,7 @@ func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
 	for i, m := range p.matches {
 		t := fmt.Sprintf("xt%d", i)
 		plan.Stages.I += fmt.Sprintf(" CREATE TABLE %s (i TEXT, m INT64);", t)
-		plan.Stages.X = append(plan.Stages.X, fmt.Sprintf("INSERT INTO %s SELECT DISTINCT CAST(CAST(inode AS INT64) AS TEXT), CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH '%s';", t, m))
+		plan.Stages.X = append(plan.Stages.X, fmt.Sprintf("INSERT INTO %s SELECT DISTINCT %s, CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH '%s';", t, InodeText("inode"), m))
 		if p.ExtMixed {
 			plan.Stages.C = append(plan.Stages.C, [2]string{HasWordsSQL,
 				fmt.Sprintf("INSERT INTO %s SELECT DISTINCT CAST(tinode AS TEXT), NULL FROM tree.words WHERE wordf MATCH '%s';", t, m)})

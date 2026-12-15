@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	_ "modernc.org/sqlite"
 )
 
@@ -116,22 +117,24 @@ func schemaFor(prefix string, q interface {
 }
 
 // filesTable is the artifact's own table of outcomes.
-const filesTable = `CREATE TABLE IF NOT EXISTS studio_extract_files (inode INTEGER NOT NULL, mtime INTEGER NOT NULL, extra_info TEXT NOT NULL,
+const filesTable = `CREATE TABLE IF NOT EXISTS studio_extract_files (inode TEXT NOT NULL, mtime INTEGER NOT NULL, extra_info TEXT NOT NULL,
  size INTEGER, state TEXT NOT NULL, reader TEXT, chunks INTEGER NOT NULL DEFAULT 0, chars INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER NOT NULL,
  PRIMARY KEY (inode, mtime, extra_info)) WITHOUT ROWID;`
 
-// Key identifies one version of one file: its inode, its mtime in
-// seconds, and the extra_info string that makes the pair unique.
+// Key identifies one version of one file: its inode (unsigned, as the
+// file system gives it), its mtime in seconds, and the extra_info string
+// that makes the pair unique.
 type Key struct {
-	Inode, Mtime int64
-	ExtraInfo    string
+	Inode     uint64
+	Mtime     int64
+	ExtraInfo string
 }
 
 // FileUUID is the file's outer_file_uuid: the same for the same key in
 // every run, so a second extraction replaces the first and never adds to
 // it. It has the form of a name-based (version 5) UUID.
 func (k Key) FileUUID() string {
-	h := sha1.Sum([]byte("studio\x00" + strconv.FormatInt(k.Inode, 10) + "\x00" + strconv.FormatInt(k.Mtime, 10) + "\x00" + k.ExtraInfo))
+	h := sha1.Sum([]byte("studio\x00" + strconv.FormatUint(k.Inode, 10) + "\x00" + strconv.FormatInt(k.Mtime, 10) + "\x00" + k.ExtraInfo))
 	h[6] = h[6]&0x0f | 0x50
 	h[8] = h[8]&0x3f | 0x80
 	s := hex.EncodeToString(h[:16])
@@ -209,12 +212,16 @@ func Create(path string) (*Artifact, error) { return CreateAs(path, Prefix) }
 // CreateAs opens the artifact at path for a prefix: LegacyPrefix opens it
 // as the Studio did before the preview, and changes nothing else in it.
 func CreateAs(path, prefix string) (*Artifact, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(60000)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", sqliteuri.File(path, "_pragma=busy_timeout(60000)&_pragma=synchronous(NORMAL)"))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	legacy := Legacy(prefix)
+	if err := upgradeInodes(db, schemaFor(prefix, db)); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("extdb: %s: %w", path, err)
+	}
 	schema := schemaFor(prefix, db) + "\n" + filesTable
 	if !legacy {
 		schema += "\n" + vecRowsTable + "\n" + vecContentColumn(db)
@@ -224,6 +231,23 @@ func CreateAs(path, prefix string) (*Artifact, error) {
 		return nil, fmt.Errorf("extdb: %s: %w", path, err)
 	}
 	return &Artifact{db: db, CommitEvery: 100, CommitAfter: 5 * time.Second, legacy: legacy}, nil
+}
+
+// upgradeInodes moves an artifact written with INTEGER inodes to text
+// inodes (textInodes), in a transaction of its own.
+func upgradeInodes(db *sql.DB, schema string) error {
+	if inodeType(db, "ext_assets") != "INTEGER" && inodeType(db, "studio_extract_files") != "INTEGER" {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := textInodes(tx, schema); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 // vecContentColumn adds studio_vectors' chunk_content to a db made before
@@ -250,10 +274,16 @@ func (a *Artifact) States() (map[Key]string, error) {
 	out := map[Key]string{}
 	for rows.Next() {
 		var k Key
+		var ino any
 		var s string
-		if err := rows.Scan(&k.Inode, &k.Mtime, &k.ExtraInfo, &s); err != nil {
+		if err := rows.Scan(&ino, &k.Mtime, &k.ExtraInfo, &s); err != nil {
 			return nil, err
 		}
+		n, ok := InodeOf(ino)
+		if !ok {
+			continue
+		}
+		k.Inode = n
 		out[k] = s
 	}
 	return out, rows.Err()
@@ -338,7 +368,7 @@ func (a *Artifact) Put(f File) error {
 		// outer_file_uuid, as GUFI gives a file's own asset, and every
 		// chunk and vector of the file joins to it.
 		if _, err := tx.Exec("INSERT INTO ext_assets (inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json, file_metadata, indexing_provenance, mimetype, asset_route) VALUES (?, ?, ?, ?, ?, 'file', '[]', ?, ?, ?, ?)",
-			f.Inode, f.Mtime, f.ExtraInfo, id, id, meta, prov, mime, f.Reader); err != nil {
+			InodeArg(f.Inode), f.Mtime, f.ExtraInfo, id, id, meta, prov, mime, f.Reader); err != nil {
 			return err
 		}
 		st, err := tx.Prepare("INSERT INTO ext_bm25 (inode, mtime, extra_info, outer_file_uuid, asset_id, chunk_sequence, start_position, end_position, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -346,7 +376,7 @@ func (a *Artifact) Put(f File) error {
 			return err
 		}
 		for _, c := range f.Chunks {
-			if _, err := st.Exec(f.Inode, f.Mtime, f.ExtraInfo, id, id, c.Seq, c.Start, c.End, c.Text); err != nil {
+			if _, err := st.Exec(InodeArg(f.Inode), f.Mtime, f.ExtraInfo, id, id, c.Seq, c.Start, c.End, c.Text); err != nil {
 				st.Close()
 				return err
 			}
@@ -371,7 +401,7 @@ func (a *Artifact) Put(f File) error {
 		errText = f.Err
 	}
 	if _, err := tx.Exec("INSERT OR REPLACE INTO studio_extract_files (inode, mtime, extra_info, size, state, reader, chunks, chars, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		f.Inode, f.Mtime, f.ExtraInfo, f.Size, f.State, f.Reader, len(f.Chunks), chars, errText, time.Now().Unix()); err != nil {
+		InodeArg(f.Inode), f.Mtime, f.ExtraInfo, f.Size, f.State, f.Reader, len(f.Chunks), chars, errText, time.Now().Unix()); err != nil {
 		return err
 	}
 	a.pending++

@@ -448,7 +448,7 @@ func TestRemoteMap(t *testing.T) {
 		defer func() { w.m.RemoteFiles = was }()
 		byHash := append([]*farFile{}, mapped...)
 		sort.SliceStable(byHash, func(i, j int) bool {
-			return maps.FileHash(int64(byHash[i].inode)) < maps.FileHash(int64(byHash[j].inode))
+			return maps.FileHash(uint64(byHash[i].inode)) < maps.FileHash(uint64(byHash[j].inode))
 		})
 		want := paths(byHash[:5])
 		for round := 0; round < 2; round++ {

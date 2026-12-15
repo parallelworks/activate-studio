@@ -770,14 +770,14 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if external != "" && expr != "" && !lim.CommonOnly {
 		ext = append(ext, "INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			"replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
+			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON "+InodeJoin("binode", "bmtime", "e.inode", "e.mtime")+" "+
 			fmt.Sprintf("WHERE ext_bm25_by_file MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
 	if external != "" && len(vecs) > 0 && !lim.CommonOnly {
 		ext = append(ext, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+
-			"JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+			"JOIN "+entries+" e ON "+InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")+" "+
 			fmt.Sprintf("WHERE length(x.embedding) >= 1536%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
 	common := commonExternal(external, expr, vecs, lim, and, entries)
@@ -858,14 +858,14 @@ func commonExternal(external, expr string, vecs []QueryVector, lim WalkLimits, a
 	if expr != "" {
 		out = append(out, "INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			"replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25 JOIN "+entries+" e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
+			"FROM extdb.ext_bm25 JOIN "+entries+" e ON "+InodeJoin("ext_bm25.inode", "ext_bm25.mtime", "e.inode", "e.mtime")+" "+
 			fmt.Sprintf("WHERE ext_bm25 MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
 	if len(vecs) > 0 {
 		out = append(out, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat "+
-			"JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
+			"JOIN "+entries+" e ON "+InodeJoin("x.inode", "x.mtime", "e.inode", "e.mtime")+" "+
 			fmt.Sprintf("WHERE x.vector_native_dimensions * 4 = length(qv.qe)%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
 	return out

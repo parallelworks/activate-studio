@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 func TestSpreadPath(t *testing.T) {
@@ -72,7 +74,7 @@ func artifactWith(t *testing.T, files map[Key]string) string {
 func fakeDir(t *testing.T, dir string, duid, dgid int64, files [][5]int64) {
 	t.Helper()
 	os.MkdirAll(dir, 0o755)
-	db, err := sql.Open("sqlite", filepath.Join(dir, "db.db"))
+	db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, "db.db"), ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,9 +107,9 @@ func shardsIn(t *testing.T, dir string) []string {
 	return out
 }
 
-func texts(t *testing.T, shard string) map[int64]string {
+func texts(t *testing.T, shard string) map[uint64]string {
 	t.Helper()
-	db, err := sql.Open("sqlite", shard)
+	db, err := sql.Open("sqlite", sqliteuri.File(shard, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,9 +119,9 @@ func texts(t *testing.T, shard string) map[int64]string {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	out := map[int64]string{}
+	out := map[uint64]string{}
 	for rows.Next() {
-		var i int64
+		var i uint64
 		var c string
 		rows.Scan(&i, &c)
 		out[i] += c

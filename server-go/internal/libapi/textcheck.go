@@ -62,7 +62,7 @@ func textNotInIndex(tree, cache string) (int, []extract.Unread) {
 		if !listed || f.words[name] {
 			return nil
 		}
-		if n, ok := extdb.ParseInode(ino); ok && !extdb.Unkeyed(n) && f.shards[int64(n)] {
+		if f.shards[ino] {
 			return nil
 		}
 		text, err := extract.ReadEntry(p)
@@ -70,12 +70,7 @@ func textNotInIndex(tree, cache string) (int, []extract.Unread) {
 			return nil
 		}
 		why := "its folder's words table has no row for it"
-		switch n, ok := extdb.ParseInode(ino); {
-		case ok && extdb.Unkeyed(n) && !f.hasWords:
-			why = "its folder in the index has no words table, and its inode number is too large for GUFI's external databases"
-		case ok && extdb.Unkeyed(n):
-			why += ", and its inode number is too large for GUFI's external databases"
-		case !f.hasWords:
+		if !f.hasWords {
 			why = "its folder in the index has no words table, and its shards have no record of it"
 		}
 		n++
@@ -101,10 +96,10 @@ func docSuffix(name string) string {
 // name, the names its words table has text for, and the inodes its
 // shards in GUFI's format have records of.
 type folderHas struct {
-	entries  map[string]string
+	entries  map[string]uint64
 	hasWords bool
 	words    map[string]bool
-	shards   map[int64]bool
+	shards   map[uint64]bool
 }
 
 // readFolderHas reads a folder's db.db and shards; nil where it has no
@@ -118,15 +113,18 @@ func readFolderHas(dbFile string) *folderHas {
 		return nil
 	}
 	defer db.Close()
-	f := &folderHas{entries: map[string]string{}, words: map[string]bool{}, shards: map[int64]bool{}}
+	f := &folderHas{entries: map[string]uint64{}, words: map[string]bool{}, shards: map[uint64]bool{}}
 	rows, err := db.Query("SELECT name, inode FROM entries WHERE type = 'f'")
 	if err != nil {
 		return nil
 	}
 	for rows.Next() {
-		var name, ino sql.NullString
+		var name sql.NullString
+		var ino any
 		if rows.Scan(&name, &ino) == nil {
-			f.entries[name.String] = ino.String
+			if n, ok := extdb.InodeOf(ino); ok {
+				f.entries[name.String] = n
+			}
 		}
 	}
 	rows.Close()

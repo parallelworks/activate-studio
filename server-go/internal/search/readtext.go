@@ -103,7 +103,7 @@ func externalTextArgs(name string) []string {
 	return []string{"-n", "1", "--min-level", "0", "--max-level", "1",
 		"-I", "CREATE TABLE c (a TEXT, s INT64, x TEXT);",
 		"--external-copy", *p, "INSERT INTO c SELECT b.asset_id, CAST(b.chunk_sequence AS INT64), b.content FROM extdb.ext_bm25 b " +
-			"JOIN vrpentries e ON CAST(b.inode AS INT64) = e.inode AND CAST(b.mtime AS INT64) = e.mtime WHERE level() = 0 AND e.name = " + q(name) + ";",
+			"JOIN vrpentries e ON " + gufi.InodeJoin("b.inode", "b.mtime", "e.inode", "e.mtime") + " WHERE level() = 0 AND e.name = " + q(name) + ";",
 		"-E", fmt.Sprintf("SELECT substr(group_concat(x, char(10) || char(10)), 1, %d) FROM (SELECT x FROM c WHERE level() = 0 ORDER BY a, s) HAVING count(*) > 0;", IndexTextCap)}
 }
 

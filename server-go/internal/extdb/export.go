@@ -111,10 +111,12 @@ func (st *ExportStats) leave(dir, name, why string) {
 	}
 }
 
-// Why a file's text stays in its folder's own tables.
+// Why a file's text stays in its folder's own tables. A file whose inode
+// is above 2^63-1 (a Samba share on macOS) was kept there too before the
+// inode became text in GUFI's common schema; it is written like any other
+// now.
 const (
-	WhyInodeTooLarge = "its inode number is too large for GUFI's external databases (above 2^63-1, as a Samba share can give on macOS)"
-	WhyInodeChanged  = "its inode is not the one its folder's index lists (it was replaced or renamed while it was indexed)"
+	WhyInodeChanged = "its inode is not the one its folder's index lists (it was replaced or renamed while it was indexed)"
 )
 
 // VectorModelName is the vector_model_name of a Studio index's vectors,
@@ -170,7 +172,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 	if route == nil {
 		route = func(string) string { return "document" }
 	}
-	err = walkIndex(tree, func(dir string, files []IndexEntry, unkeyed map[uint64]string) error {
+	err = walkIndex(tree, func(dir string, files []IndexEntry) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -188,7 +190,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 		// they are.
 		listed := make(map[uint64]bool, len(files))
 		for _, f := range files {
-			listed[uint64(f.Inode)] = true
+			listed[f.Inode] = true
 		}
 		for _, ino := range ft.order {
 			if listed[ino] {
@@ -197,19 +199,15 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 			if _, ok := texts[ino]; !ok && (!o.Vectors || len(fileVecs[ino]) == 0) {
 				continue
 			}
-			if name, ok := unkeyed[ino]; ok {
-				st.leave(dir, name, WhyInodeTooLarge)
-			} else {
-				st.leave(dir, ft.names[ino], WhyInodeChanged)
-			}
+			st.leave(dir, ft.names[ino], WhyInodeChanged)
 		}
 		for _, f := range files {
 			k := Key{Inode: f.Inode, Mtime: f.Mtime, ExtraInfo: o.Fsid}
 			var fv []Vector
 			if o.Vectors {
-				fv = fileVecs[uint64(f.Inode)]
+				fv = fileVecs[f.Inode]
 			}
-			text, ok := texts[uint64(f.Inode)]
+			text, ok := texts[f.Inode]
 			var chunks []Chunk
 			if !ok {
 				// A folder whose text is in its shards alone (its words

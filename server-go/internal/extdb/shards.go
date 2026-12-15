@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Shards are named and classed as GUFI main's spread_to_external names
@@ -171,25 +172,25 @@ type ShardOptions struct {
 }
 
 type indexFile struct {
-	inode, mtime, uid, gid, mode int64
+	inode                 uint64
+	mtime, uid, gid, mode int64
 }
 
 // IndexEntry is a file of an index folder's db.db.
 type IndexEntry struct {
-	Name                               string
-	Inode, Mtime, Size, UID, GID, Mode int64
+	Name                        string
+	Inode                       uint64
+	Mtime, Size, UID, GID, Mode int64
 }
 
 // WalkIndex calls fn with each folder of the index at root that has a
 // db.db, as a path relative to root ("" for root itself, with slashes),
 // and the files its db.db lists.
 func WalkIndex(root string, fn func(dir string, files []IndexEntry) error) error {
-	return walkIndex(root, func(dir string, files []IndexEntry, _ map[uint64]string) error { return fn(dir, files) })
+	return walkIndex(root, fn)
 }
 
-// walkIndex is WalkIndex that also gives each folder's files whose inode
-// is too large for a record's key (Unkeyed), by inode.
-func walkIndex(root string, fn func(dir string, files []IndexEntry, unkeyed map[uint64]string) error) error {
+func walkIndex(root string, fn func(dir string, files []IndexEntry) error) error {
 	return filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
@@ -198,7 +199,7 @@ func walkIndex(root string, fn func(dir string, files []IndexEntry, unkeyed map[
 		if _, err := os.Stat(dbFile); err != nil {
 			return nil
 		}
-		files, unkeyed, _, _, err := readEntries(dbFile)
+		files, _, _, err := readEntries(dbFile)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dbFile, err)
 		}
@@ -206,7 +207,7 @@ func walkIndex(root string, fn func(dir string, files []IndexEntry, unkeyed map[
 		if rel == "." {
 			rel = ""
 		}
-		return fn(filepath.ToSlash(rel), files, unkeyed)
+		return fn(filepath.ToSlash(rel), files)
 	})
 }
 
@@ -216,14 +217,6 @@ func ParseInode(s string) (uint64, bool) {
 	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 	return n, err == nil
 }
-
-// Unkeyed says whether an inode is too large for the key of a record in
-// GUFI's common schema, whose inode is a signed 64-bit integer, and for
-// GUFI's queries, which join a record to its entry with CAST(inode AS
-// INT64): SQLite casts every number above 2^63-1 to 2^63-1. A Samba
-// share gives such inodes on macOS, whose smbfs shows the server's file
-// ids, and Samba sets their top bit.
-func Unkeyed(ino uint64) bool { return ino > math.MaxInt64 }
 
 // FillShards writes the permission shards of every folder of the index
 // at root from the spread tree: each file in a folder's db.db whose inode
@@ -257,7 +250,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			}
 		}
 	}()
-	spread := func(inode int64) *sql.DB {
+	spread := func(inode uint64) *sql.DB {
 		p := s.Path(inode)
 		db, ok := spreads[p]
 		if !ok {
@@ -303,7 +296,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 				continue
 			}
 			var n int
-			if err := src.QueryRow("SELECT count(*) FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", f.inode, f.mtime, extraInfo).Scan(&n); err != nil || n == 0 {
+			if err := src.QueryRow("SELECT count(*) FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", InodeArg(f.inode), f.mtime, extraInfo).Scan(&n); err != nil || n == 0 {
 				continue
 			}
 			name, class := shardOf(s.Prefix, f.mode, f.uid, f.gid, duid, dgid)
@@ -381,7 +374,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 // shardHolds is how many files a shard holds, and whether it has
 // ext_vectors.
 func shardHolds(file string) (files int, vectors bool) {
-	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro&_pragma=busy_timeout(30000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return 0, false
 	}
@@ -396,25 +389,29 @@ func shardHolds(file string) (files int, vectors bool) {
 func ShardFiles(dir string) int { return len(ShardInodes(dir)) }
 
 // ShardInodes are the inodes of the files a folder's shards in GUFI's
-// format hold records of.
-func ShardInodes(dir string) []int64 {
+// format hold records of, whether a shard keeps them as text or, written
+// before, as integers.
+func ShardInodes(dir string) []uint64 {
 	pat := ShardPattern(Prefix)
 	entries, _ := os.ReadDir(dir)
-	seen := map[int64]bool{}
-	var out []int64
+	seen := map[uint64]bool{}
+	var out []uint64
 	for _, e := range entries {
 		if !pat.MatchString(e.Name()) {
 			continue
 		}
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, e.Name())+"?mode=ro&_pragma=busy_timeout(30000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, e.Name()), "mode=ro&_pragma=busy_timeout(30000)"))
 		if err != nil {
 			continue
 		}
-		rows, err := db.Query("SELECT DISTINCT CAST(inode AS INT64) FROM ext_assets")
+		rows, err := db.Query("SELECT DISTINCT inode FROM ext_assets")
 		if err == nil {
 			for rows.Next() {
-				var n int64
-				if rows.Scan(&n) == nil && !seen[n] {
+				var v any
+				if rows.Scan(&v) != nil {
+					continue
+				}
+				if n, ok := InodeOf(v); ok && !seen[n] {
 					seen[n] = true
 					out = append(out, n)
 				}
@@ -428,7 +425,7 @@ func ShardInodes(dir string) []int64 {
 
 // readDir is a folder's files from its db.db, and the folder's owner.
 func readDir(dbFile string) ([]indexFile, int64, int64, error) {
-	es, _, duid, dgid, err := readEntries(dbFile)
+	es, duid, dgid, err := readEntries(dbFile)
 	out := make([]indexFile, len(es))
 	for i, e := range es {
 		out[i] = indexFile{inode: e.Inode, mtime: e.Mtime, uid: e.UID, gid: e.GID, mode: e.Mode}
@@ -437,51 +434,42 @@ func readDir(dbFile string) ([]indexFile, int64, int64, error) {
 }
 
 // readEntries is a folder's files from its db.db, and the folder's owner.
-// A file whose inode no record can key (Unkeyed) is not among them: it is
-// in unkeyed, its name by its inode.
-func readEntries(dbFile string) ([]IndexEntry, map[uint64]string, int64, int64, error) {
-	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(60000)")
+// GUFI keeps an inode as unsigned text; an index from an earlier GUFI with
+// an INT64 column holds integers, read as the inode's signed pattern.
+func readEntries(dbFile string) ([]IndexEntry, int64, int64, error) {
+	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(60000)"))
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return nil, 0, 0, err
 	}
 	defer db.Close()
 	var duid, dgid int64
 	if err := db.QueryRow("SELECT uid, gid FROM summary WHERE isroot = 1 LIMIT 1").Scan(&duid, &dgid); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, 0, 0, err
+			return nil, 0, 0, err
 		}
 	}
 	rows, err := db.Query("SELECT name, inode, mtime, size, uid, gid, mode FROM entries WHERE type = 'f'")
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
 	var out []IndexEntry
-	var unkeyed map[uint64]string
 	for rows.Next() {
-		var ino string
+		var ino any
 		var f IndexEntry
 		var size sql.NullInt64
 		if err := rows.Scan(&f.Name, &ino, &f.Mtime, &size, &f.UID, &f.GID, &f.Mode); err != nil {
-			return nil, nil, 0, 0, err
+			return nil, 0, 0, err
 		}
 		f.Size = size.Int64
-		// GUFI keeps the inode as text, unsigned.
-		n, ok := ParseInode(ino)
+		n, ok := InodeOf(ino)
 		if !ok {
 			continue
 		}
-		if Unkeyed(n) {
-			if unkeyed == nil {
-				unkeyed = map[uint64]string{}
-			}
-			unkeyed[n] = f.Name
-			continue
-		}
-		f.Inode = int64(n)
+		f.Inode = n
 		out = append(out, f)
 	}
-	return out, unkeyed, duid, dgid, rows.Err()
+	return out, duid, dgid, rows.Err()
 }
 
 // pendingShard is a shard written to its temporary file, to be put in
@@ -499,7 +487,7 @@ type pendingShard struct {
 
 // writeShard writes one shard whole from the spread tree to a temporary
 // file beside it; with vec, the files' vectors go into its studio_vectors.
-func writeShard(file, prefix string, files []indexFile, spread func(int64) *sql.DB, extraInfo string, mode os.FileMode, vec bool) (pendingShard, error) {
+func writeShard(file, prefix string, files []indexFile, spread func(uint64) *sql.DB, extraInfo string, mode os.FileMode, vec bool) (pendingShard, error) {
 	ps := pendingShard{tmp: file + ".tmp", file: file, files: len(files), mode: mode}
 	if len(files) > 0 {
 		ps.uid, ps.gid = files[0].uid, files[0].gid
@@ -583,8 +571,11 @@ func dropVecRows(file string) {
 
 // copyKey copies one version of a file's records from a spread db, with
 // vec its vectors too, and says how many vectors it copied.
-func copyKey(src *sql.DB, tx *sql.Tx, inode, mtime int64, extra string, vec bool) (int, error) {
-	rows, err := src.Query("SELECT "+assetCols+" FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", inode, mtime, extra)
+func copyKey(src *sql.DB, tx *sql.Tx, inode uint64, mtime int64, extra string, vec bool) (int, error) {
+	// A spread tree db written before keeps integers: its INTEGER column
+	// reads the text bound here as the number. Every inode goes into the
+	// shard as text.
+	rows, err := src.Query("SELECT "+assetCols+" FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", InodeArg(inode), mtime, extra)
 	if err != nil {
 		return 0, err
 	}
@@ -604,6 +595,7 @@ func copyKey(src *sql.DB, tx *sql.Tx, inode, mtime int64, extra string, vec bool
 	rows.Close()
 	nvec := 0
 	for _, a := range assets {
+		a[0] = inodeValue(a[0])
 		if _, err := tx.Exec("INSERT INTO ext_assets ("+assetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", a...); err != nil {
 			return 0, err
 		}
@@ -626,6 +618,7 @@ func copyKey(src *sql.DB, tx *sql.Tx, inode, mtime int64, extra string, vec bool
 		}
 		crows.Close()
 		for _, c := range chunks {
+			c[0] = inodeValue(c[0])
 			if _, err := tx.Exec("INSERT INTO ext_bm25 ("+bm25Cols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", c...); err != nil {
 				return 0, err
 			}

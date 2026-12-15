@@ -29,7 +29,13 @@ func hasObject(t *testing.T, db, name string) bool {
 
 // fakeIndexDir writes a db.db with the GUFI columns shards reads: one
 // folder of this account's files, readable by all.
-func fakeIndexDir(t *testing.T, dir string, files [][2]int64) {
+// fileKey is a file's inode and mtime.
+type fileKey struct {
+	ino   uint64
+	mtime int64
+}
+
+func fakeIndexDir(t *testing.T, dir string, files []fileKey) {
 	t.Helper()
 	os.MkdirAll(dir, 0o755)
 	db, err := sql.Open("sqlite", filepath.Join(dir, "db.db"))
@@ -48,7 +54,7 @@ func fakeIndexDir(t *testing.T, dir string, files [][2]int64) {
 		}
 	}
 	for _, f := range files { // inode, mtime
-		if _, err := db.Exec("INSERT INTO entries VALUES (?, 'f', ?, ?, ?, ?, ?, 10)", fmt.Sprintf("f%d", f[0]), f[0], 0o100644, uid, gid, f[1]); err != nil {
+		if _, err := db.Exec("INSERT INTO entries VALUES (?, 'f', ?, ?, ?, ?, ?, 10)", fmt.Sprintf("f%d", f.ino), fmt.Sprint(f.ino), 0o100644, uid, gid, f.mtime); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,10 +71,10 @@ func TestCLIDefaultIsExt(t *testing.T) {
 	root := t.TempDir()
 	lines := tree(t, root, map[string][]byte{"a.txt": []byte("alpha beta"), "b.md": []byte("# gamma delta")})
 	list := strings.Join(lines, "\n") + "\n"
-	var keys [][2]int64
+	var keys []fileKey
 	for _, l := range lines {
 		e, _ := ParseLine(l, DefaultDelim)
-		keys = append(keys, [2]int64{e.Inode, e.Mtime})
+		keys = append(keys, fileKey{e.Inode, e.Mtime})
 	}
 
 	for _, c := range []struct {
@@ -104,8 +110,8 @@ func TestCLIDefaultIsExt(t *testing.T) {
 			st, _ := a.States()
 			a.Close()
 			for _, k := range keys {
-				if got := st[extdb.Key{Inode: k[0], Mtime: k[1], ExtraInfo: extra}]; got != extdb.StateText {
-					t.Errorf("inode %d with extra_info %q: %q", k[0], extra, got)
+				if got := st[extdb.Key{Inode: k.ino, Mtime: k.mtime, ExtraInfo: extra}]; got != extdb.StateText {
+					t.Errorf("inode %d with extra_info %q: %q", k.ino, extra, got)
 				}
 			}
 

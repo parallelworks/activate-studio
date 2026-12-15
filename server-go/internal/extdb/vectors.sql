@@ -5,7 +5,7 @@
 -- a KNN MATCH on the column (declared cosine) all rank alike.
 
 CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors USING vec0(
-    inode INTEGER,
+    inode TEXT,
     mtime INTEGER,
     +extra_info TEXT,
     +outer_file_uuid TEXT,

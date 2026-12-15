@@ -44,7 +44,7 @@ func TestCommonExternalStages(t *testing.T) {
 		t.Errorf("the earlier schema's copy changed: %s", copies[0])
 	}
 	for _, want := range []string{
-		"FROM extdb.ext_bm25 JOIN vrpentries e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime",
+		"FROM extdb.ext_bm25 JOIN vrpentries e ON " + InodeJoin("ext_bm25.inode", "ext_bm25.mtime", "e.inode", "e.mtime"),
 		"WHERE ext_bm25 MATCH ",
 		"LIMIT 20;",
 	} {
@@ -54,7 +54,7 @@ func TestCommonExternalStages(t *testing.T) {
 	}
 	for _, want := range []string{
 		"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat",
-		"JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime",
+		"JOIN vrpentries e ON " + InodeJoin("x.inode", "x.mtime", "e.inode", "e.mtime"),
 		"WHERE x.vector_native_dimensions * 4 = length(qv.qe)",
 		"LIMIT 3;",
 	} {

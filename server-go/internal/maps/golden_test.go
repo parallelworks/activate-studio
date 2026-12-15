@@ -85,7 +85,7 @@ console.log(JSON.stringify({
 			}
 		}
 	}
-	for i, in := range []int64{0, 1, 5000, 123456789, 1<<40 + 3} {
+	for i, in := range []uint64{0, 1, 5000, 123456789, 1<<40 + 3} {
 		if g := FileHash(in); g != want.Hash[i] {
 			t.Errorf("FileHash(%d) = %d, node %d", in, g, want.Hash[i])
 		}
