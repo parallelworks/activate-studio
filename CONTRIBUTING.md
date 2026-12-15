@@ -37,7 +37,7 @@ Architecture and design notes live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 pnpm test
 ```
 
-That builds the server and runs its suite (Node's test runner) and the web suite (Vitest). CI runs the same on Linux and macOS for every pull request. A change that alters behavior comes with a test that fails without it.
+That builds the server and runs its suite (Node's test runner) and the web suite (Vitest). The web suite runs twice: every file in jsdom, then again on an engine whose `Intl` is broken as in RHEL 9's WebKitGTK, with the guard from `web/index.html` in place; the second pass reruns only the files that used number, plural or list formatting in the first (`web/test/run-passes.mjs`). CI runs the build and both suites on Linux, and the build and the server's suite on macOS, for every pull request. A change that alters behavior comes with a test that fails without it.
 
 The Go server's tests run with `go test ./...` in `server-go/`. Those that need GUFI look for it in `/opt/gufi/bin` (most also read `STUDIO_GUFI_BIN`) and skip without it; CI's `go` job runs them against GUFI 0.8.1 as the Linux app carries it, which its `gufi` job builds with `deploy/linux/build_gufi.sh` (`GUFI_LEMBED=0`).
 
