@@ -24,6 +24,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC2034  # read by the sourced lib.sh, for its messages
 NAME=build_gufi
 # shellcheck source=../common/lib.sh
 . "$HERE/../common/lib.sh"

@@ -1,8 +1,8 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package main
 
-// Elsewhere (Windows) the shell sets no zoom of its own (zoom.go).
+// Elsewhere the shell sets no zoom of its own (zoom.go).
 const pageZoomWorks = false
 const zoomKeys = false
 
