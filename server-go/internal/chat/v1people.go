@@ -2,10 +2,7 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -85,7 +82,7 @@ func (m *Module) platformAccountOf(ctx context.Context, origin, key string) (str
 	if whoamiHook != nil {
 		account, ok, err = whoamiHook(ctx, origin, key)
 	} else {
-		account, ok, err = whoami(ctx, origin, key)
+		account, ok, err = platform.Whoami(ctx, origin, key)
 	}
 	if err != nil {
 		return "", false, err
@@ -97,40 +94,6 @@ func (m *Module) platformAccountOf(ctx context.Context, origin, key string) (str
 	owners.at[id] = keyOwner{account, time.Now()}
 	owners.mu.Unlock()
 	return account, account != "", nil
-}
-
-func whoami(ctx context.Context, origin, key string) (string, bool, error) {
-	res, cancel, err := platform.Request(ctx, http.MethodGet, origin+"/api/auth/whoami", map[string]string{"Authorization": "Bearer " + key}, nil, 15*time.Second)
-	if err != nil {
-		return "", false, err
-	}
-	defer cancel()
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return "", false, nil
-	}
-	if res.StatusCode != http.StatusOK {
-		return "", false, &platformAnswer{res.StatusCode}
-	}
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-	who := strings.TrimSpace(string(b))
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		who = strings.TrimSpace(s)
-	}
-	// A person's account: "user:<name>" or the bare name. Anything else
-	// (a service's credential, an organization's) is no person's.
-	name := strings.TrimPrefix(who, "user:")
-	if name == "" || strings.ContainsAny(name, ":/ {}\"") {
-		return "", false, nil
-	}
-	return name, true, nil
-}
-
-type platformAnswer struct{ status int }
-
-func (e *platformAnswer) Error() string {
-	return "the platform answered " + http.StatusText(e.status)
 }
 
 // v1Person is the person of this Studio a call to /v1 is made for, where

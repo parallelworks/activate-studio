@@ -39,10 +39,6 @@ func countHashes(t *testing.T) *atomic.Int32 {
 	return &n
 }
 
-func mailOf(body string) []byte {
-	return []byte("From: a@example.com\nSubject: Plan\n\n" + body + "\n")
-}
-
 // laterOnDisk waits until the filesystem stamps a write later than file's
 // times: its clock can tick coarser than two writes in a row, and a
 // change in the same tick would leave the ctime where it was.

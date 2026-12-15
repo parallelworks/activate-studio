@@ -542,7 +542,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
       )}
       {cfg.aiEnabled !== false && (shared.ai || model) && (
         <Card id="model" title="Model" summary={modelSummary(shared.ai, model, cfg.signInStopped)}>
-          {model && <Row tone={shared.ai?.status === 'ok' ? 'success' : 'muted'} name={model} meta={shared.modelProvider ?? 'selected'} title={model} />}
+          {model && <Row tone={shared.ai?.status === 'ok' ? 'success' : 'muted'} name={model} sub={shared.modelSub ?? undefined} meta={shared.modelProvider ?? 'selected'} title={shared.modelTitle ?? model} />}
           {shared.ai && (
             <Row tone={shared.ai.status === 'ok' ? 'success' : shared.ai.status === 'unconfigured' || shared.ai.status === 'off' ? 'muted' : 'warning'}
               name={shared.ai.status === 'ok' ? modelsReady(shared.ai.models) : aiLabel(shared.ai.status, cfg.signInStopped)}

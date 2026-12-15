@@ -10,4 +10,6 @@ import (
 
 // inodeOf is the file index os.Stat does not read on Windows: the inode
 // GUFI records there, which a words row must match.
-func inodeOf(path string, _ os.FileInfo) uint64 { return kb.FileIndex(path) }
+func inodeOf(path string, st os.FileInfo) uint64 {
+	return kb.FileIndex(path, st.Mode()&os.ModeSymlink == 0)
+}

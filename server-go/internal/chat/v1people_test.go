@@ -11,6 +11,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/people"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
 // aPlatform answers GET /api/auth/whoami as the platform does, with the
@@ -203,13 +204,13 @@ func TestWhoamiIsAPersonsAccount(t *testing.T) {
 	aPlatform(t, accounts, down)
 	origin := platformOrigin(nil)
 	for key, want := range map[string]string{"a": "ada", "b": "bob", "c": "", "d": "", "e": "", "f": "", "z": ""} {
-		got, ok, err := whoami(t.Context(), origin, key)
+		got, ok, err := platform.Whoami(t.Context(), origin, key)
 		if err != nil || got != want || ok != (want != "") {
 			t.Errorf("%s: %q %v %v", key, got, ok, err)
 		}
 	}
 	down.Store(true)
-	if _, ok, err := whoami(t.Context(), origin, "a"); ok || err == nil {
+	if _, ok, err := platform.Whoami(t.Context(), origin, "a"); ok || err == nil {
 		t.Errorf("down: %v %v", ok, err)
 	}
 }

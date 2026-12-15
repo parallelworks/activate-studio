@@ -128,8 +128,8 @@ func TestLeftOutFoldersAndTypes(t *testing.T) {
 		t.Errorf("numbat, left out again: %q", got)
 	}
 	// An index built before .snapshot was listed holds the snapshots, and
-	// the sync, which looks at no folder whose name starts with a dot,
-	// would keep them: the first sync after the upgrade takes them out.
+	// its depth record lists no folders left out: the first sync after the
+	// upgrade takes them out.
 	put(t, filepath.Join(tree, ".snapshot", "hourly.0", "db.db"), "")
 	put(t, filepath.Join(tree, "logs", "~snapshot", "db.db"), "")
 	rec := index.ReadDepthRecord(f.s.builds.depthFile("share"))

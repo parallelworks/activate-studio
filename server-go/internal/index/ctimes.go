@@ -7,63 +7,89 @@ import (
 	"strings"
 )
 
-// Ctimes is each folder's newest ctime as a sync last recorded it, kept
-// beside the sync's state file. The sync compares mtimes, which a copy that
-// keeps them (cp -p or scp -p onto an existing file) or touch can set back;
-// a write always moves the ctime. Until a sync or build records them, the
-// sync compares mtimes alone, so the first one after an upgrade does not
-// take every folder copied with its times kept for changed.
+// Ctimes is each folder's newest ctime and its inode as a sync last
+// recorded them, kept beside the sync's state file. The sync compares
+// mtimes, which a copy that keeps them (cp -p or scp -p onto an existing
+// file) or touch can set back; a write always moves the ctime. A folder
+// put back in place of another (mv beta beta-old; mv beta-copy beta) brings
+// folders whose times are older than those recorded for the ones they
+// replaced, but whose inodes differ. Until a sync or build records them,
+// the sync compares mtimes alone, so the first one after an upgrade does
+// not take every folder copied with its times kept for changed.
 type Ctimes struct {
-	path  string
-	saved map[string]int64
+	path, inoPath string
+	saved         map[string]int64
+	inos          map[string]uint64
 }
 
 // CtimePath is where the ctimes of the state file state are kept.
 func CtimePath(state string) string { return strings.TrimSuffix(state, ".json") + "-ctime.json" }
 
+// InoPath is where the folders' inodes of the state file state are kept.
+func InoPath(state string) string { return strings.TrimSuffix(state, ".json") + "-ino.json" }
+
 // LoadCtimes is the record kept beside the state file state.
 func LoadCtimes(state string) Ctimes {
-	c := Ctimes{path: CtimePath(state)}
+	c := Ctimes{path: CtimePath(state), inoPath: InoPath(state)}
 	if b, err := os.ReadFile(c.path); err == nil {
 		var m map[string]int64
 		if json.Unmarshal(b, &m) == nil && m != nil {
 			c.saved = m
 		}
 	}
+	if b, err := os.ReadFile(c.inoPath); err == nil {
+		var m map[string]uint64
+		if json.Unmarshal(b, &m) == nil && m != nil {
+			c.inos = m
+		}
+	}
 	return c
 }
 
-func (c Ctimes) Recorded() bool { return c.saved != nil }
+func (c Ctimes) Recorded() bool { return c.saved != nil && c.inos != nil }
 
-// Moved is whether a folder's ctime in the scan is newer than recorded.
+// Moved is whether a folder's ctime in the scan is newer than recorded, or
+// the folder at its path is another than the one recorded there.
 func (c Ctimes) Moved(sc Scan, rel string) bool {
-	return c.saved != nil && c.saved[rel] < sc.Ctime[rel]
+	if c.saved != nil && c.saved[rel] < sc.Ctime[rel] {
+		return true
+	}
+	was, now := c.inos[rel], sc.Ino[rel]
+	return was != 0 && now != 0 && was != now
 }
 
-// Save records the scan's ctimes. A folder keep names keeps its recorded
-// one (none, when it had none), so a folder whose sync failed is looked at
-// again; so does one the scan could not read.
+// Save records the scan's ctimes and inodes. A folder keep names keeps its
+// recorded ones (none, when it had none), so a folder whose sync failed is
+// looked at again; so does one the scan could not read.
 func (c Ctimes) Save(sc Scan, keep func(rel string) bool) error {
-	next := map[string]int64{}
-	for rel, v := range sc.Ctime {
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Denied))
+	if err := os.WriteFile(c.path, b, 0o644); err != nil {
+		return err
+	}
+	b, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Denied))
+	return os.WriteFile(c.inoPath, b, 0o644)
+}
+
+func merged[V any](saved, now map[string]V, keep func(rel string) bool, denied []string) map[string]V {
+	next := map[string]V{}
+	for rel, v := range now {
 		if keep != nil && keep(rel) {
-			if old, ok := c.saved[rel]; ok {
+			if old, ok := saved[rel]; ok {
 				next[rel] = old
 			}
 			continue
 		}
 		next[rel] = v
 	}
-	for rel, v := range c.saved {
-		if _, in := sc.Ctime[rel]; !in && underAny(rel, sc.Denied) {
+	for rel, v := range saved {
+		if _, in := now[rel]; !in && underAny(rel, denied) {
 			next[rel] = v
 		}
 	}
-	b, _ := json.Marshal(next)
-	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(c.path, b, 0o644)
+	return next
 }
 
 func underAny(rel string, dirs []string) bool {
