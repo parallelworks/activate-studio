@@ -209,7 +209,7 @@ func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
 
 func (t *Tags) read(ctx context.Context) *tagMaps {
 	m := &tagMaps{dirs: map[string][]string{}, files: map[string][]string{}}
-	if t.gufiOK() && !t.folderMaps(m) {
+	if t.gufiOK() && !t.folderMaps(ctx, m) {
 		t.walkMaps(ctx, m)
 	}
 	if t.readHook != nil {

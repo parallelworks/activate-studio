@@ -48,11 +48,16 @@ func FindMoves(src, index string, gone, added []string) []Move {
 		if exists(filepath.Join(index, n)) {
 			continue
 		}
-		st, err := os.Stat(filepath.Join(src, n))
-		if err != nil || inodeOf(st) == 0 {
+		p := filepath.Join(src, n)
+		st, err := os.Stat(p)
+		if err != nil {
 			continue
 		}
-		k := id{devOf(st), inodeOf(st)}
+		ino := inodeOf(p, st)
+		if ino == 0 {
+			continue
+		}
+		k := id{devOf(st), ino}
 		now[k] = append(now[k], n)
 	}
 	var out []Move

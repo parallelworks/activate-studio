@@ -66,9 +66,9 @@ type fileID struct {
 	Gid   uint32 `json:"g,omitempty"`
 }
 
-func idOf(st os.FileInfo) fileID {
+func idOf(path string, st os.FileInfo) fileID {
 	uid, gid := ownerOf(st)
-	id := fileID{Ino: inodeOf(st), Mtime: st.ModTime().UnixNano(), Mode: uint32(st.Mode().Perm()), Uid: uid, Gid: gid}
+	id := fileID{Ino: inodeOf(path, st), Mtime: st.ModTime().UnixNano(), Mode: uint32(st.Mode().Perm()), Uid: uid, Gid: gid}
 	if !st.IsDir() {
 		id.Size = st.Size()
 	}
@@ -336,13 +336,13 @@ func statFolder(dir string, ext []string) (folderIDs, error) {
 	if err != nil {
 		return folderIDs{}, err
 	}
-	ids := folderIDs{Dir: idOf(dst), DB: idOf(fst)}
+	ids := folderIDs{Dir: idOf(dir, dst), DB: idOf(filepath.Join(dir, "db.db"), fst)}
 	for _, n := range ext {
 		if st, err := os.Stat(filepath.Join(dir, n)); err == nil {
 			if ids.Ext == nil {
 				ids.Ext = map[string]fileID{}
 			}
-			ids.Ext[n] = idOf(st)
+			ids.Ext[n] = idOf(filepath.Join(dir, n), st)
 		}
 	}
 	return ids, nil
@@ -379,11 +379,12 @@ func StampTree(tree, src, settings string, alone bool) error {
 		if _, err := os.Stat(db); err != nil {
 			return nil
 		}
-		sst, err := os.Stat(filepath.Join(src, rel))
+		srcDir := filepath.Join(src, rel)
+		sst, err := os.Stat(srcDir)
 		if err != nil {
 			return nil
 		}
-		return dbstamp.Write(db, dbstamp.Stamp{Dev: devOf(sst), Ino: inodeOf(sst), Settings: settings, Build: dbstamp.NewBuild()})
+		return dbstamp.Write(db, dbstamp.Stamp{Dev: devOf(sst), Ino: inodeOf(srcDir, sst), Settings: settings, Build: dbstamp.NewBuild()})
 	})
 }
 
@@ -620,7 +621,7 @@ func judgeFolder(in IntegrityIn, rel string, quick bool) (string, folderIDs) {
 	ext := shardsIn(dir)
 	switch {
 	case stamped:
-		if stamp.Ino != inodeOf(sst) || stamp.Dev != devOf(sst) {
+		if stamp.Ino != inodeOf(src, sst) || stamp.Dev != devOf(sst) {
 			return whyOutside, folderIDs{}
 		}
 		if stamp.Settings != in.Settings {

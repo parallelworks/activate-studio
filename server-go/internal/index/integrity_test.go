@@ -49,7 +49,7 @@ func TestABuildStampsEveryFolderDatabase(t *testing.T) {
 			t.Fatalf("%q: no stamp (%v)", rel, err)
 		}
 		st, _ := os.Stat(filepath.Join(f.kb, rel))
-		if s.Ino != inodeOf(st) || s.Settings == "" || s.Build == 0 {
+		if s.Ino != inodeOf(filepath.Join(f.kb, rel), st) || s.Settings == "" || s.Build == 0 {
 			t.Errorf("%q: stamp %+v", rel, s)
 		}
 	}
@@ -312,7 +312,7 @@ func TestARenamedFolderKeepsItsIndexAndCache(t *testing.T) {
 	}
 	s, _, _ := dbstamp.Read(filepath.Join(f.ix.P.GufiIndex, "gamma", "db.db"))
 	st, _ := os.Stat(filepath.Join(f.kb, "gamma"))
-	if s.Ino != inodeOf(st) {
+	if s.Ino != inodeOf(filepath.Join(f.kb, "gamma"), st) {
 		t.Fatal("the moved folder's database is not stamped for it")
 	}
 	quiet(t, f, "after the move")

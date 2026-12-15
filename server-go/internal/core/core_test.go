@@ -26,6 +26,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/stepmesh"
 )
 
@@ -339,6 +340,11 @@ func TestSettingsValidation(t *testing.T) {
 	}
 	if got, _ := json.Marshal(saved["sections"]); string(got) != `["chat","null"]` {
 		t.Fatalf("String(null) is \"null\": %s", got)
+	}
+	// The save records the generation of the pages the list knows of, so a
+	// page switched off since stays off rather than coming back.
+	if saved["sectionsGen"] != float64(settings.SectionsGen) {
+		t.Fatalf("sectionsGen %v, want %d: %s", saved["sectionsGen"], settings.SectionsGen, r.raw)
 	}
 	// On disk Preview is "prerelease", the value v1.188 and older read, so
 	// a rollback to one of them stays on the channel.

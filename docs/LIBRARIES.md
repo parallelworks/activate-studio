@@ -1914,11 +1914,11 @@ command to a log file ([`REFERENCE.md`](REFERENCE.md), GUFI commands).
 ## Sections
 
 `STUDIO_SECTIONS` chooses which parts of the app appear, from `chat`,
-`library`, `search`, `query`, `overview`, `history`, `agents`, and
-`workflows`. Leave it
+`library`, `search`, `query`, `overview`, `history`, `agents`,
+`workflows` and `terminal`. Leave it
 unset for all of them. A site that wants an index viewer and nothing else
-sets `library,search,overview`, and the assistant and the agents are not
-rendered. Settings and Help always remain reachable.
+sets `library,search,overview`, and the assistant, the agents and the
+terminal are not rendered (the terminal's socket refuses too). Settings and Help always remain reachable.
 
 ## Addressing
 
