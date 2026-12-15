@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +80,22 @@ func TestAPassStartedAheadWaitsForGo(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "chunked: 1 chunks across 1 dbs") || untouched(t, db) {
 		t.Fatalf("after go the pass did not run over the index:\n%s%s", out.String(), errb.String())
+	}
+}
+
+// A pass whose endpoint model cannot be embedded into a folder exits
+// non-zero: the sync that asked for a model change reads that as a failure
+// and leaves its depth record alone, so the next sync tries again.
+func TestAPassWhoseEndpointFailsExitsNonZero(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no such model", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	args, _, _ := waitingPass(t)
+	args = append(args[:len(args)-1], "--embed-model", "m", "--embed-endpoint", srv.URL, "--embed-models", "m")
+	var out, errb bytes.Buffer
+	if code := Main(args, strings.NewReader("go\n"), &out, &errb); code != 1 {
+		t.Fatalf("exit %d, want 1: %s%s", code, out.String(), errb.String())
 	}
 }
 

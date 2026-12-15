@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 )
 
 // Naming clusters by their words: each file's passages give at most
@@ -12,10 +14,6 @@ import (
 const (
 	TextChars = 20_000
 	FileTerms = 30
-	// embed.py's passages: ChunkChars characters, one every ChunkStep, cut
-	// wherever that falls.
-	ChunkChars = 1000
-	ChunkStep  = 880
 )
 
 var termRE = regexp.MustCompile(`[a-z][a-z0-9]{2,23}`)
@@ -90,14 +88,21 @@ func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 // (the "eef" of "reef") and a full-length one can end inside one. Where the
 // passages on either side overlap it, as consecutive passages do, the
 // characters around the cut say whether it split a word, which is then whole
-// in the neighbor; otherwise a word at the cut is taken off. Lengths and
-// offsets count characters (code points), as Python's do.
-func wholeWords(parts []string) string {
-	over := ChunkChars - ChunkStep
+// in the neighbor; otherwise a word at the cut is taken off. w is the cut
+// the passages were stored with (embed.CutFromHash); zero w, a hash written
+// before the cut version, is embed.LegacyWindow. Lengths and offsets count
+// characters (code points), as Python's do.
+func wholeWords(parts []string, w embed.Window) string {
+	chars := embed.PassageChars()
 	rs := make([][]rune, len(parts))
 	for i, p := range parts {
 		rs[i] = []rune(p)
 	}
+	step := w.Step
+	if step <= 0 || step > chars {
+		step = embed.LegacyWindow().Step
+	}
+	over := chars - step
 	eq := func(a, b []rune) bool {
 		if len(a) != len(b) {
 			return false
@@ -134,15 +139,15 @@ func wholeWords(parts []string) string {
 			next = rs[k+1]
 		}
 		if k > 0 && len(t) > 0 && isAlnum(t[0]) {
-			joined := hasPrev && len(prev) == ChunkChars && eq(from(prev, ChunkStep), upto(t, over))
-			if !joined || isAlnum(prev[ChunkStep-1]) {
+			joined := hasPrev && step > 0 && len(prev) == chars && eq(from(prev, step), upto(t, over))
+			if !joined || isAlnum(prev[step-1]) {
 				for start < end && isAlnum(t[start]) {
 					start++
 				}
 			}
 		}
-		if len(t) >= ChunkChars && len(t) > 0 && isAlnum(t[len(t)-1]) {
-			joined := hasNext && eq(from(t, ChunkStep), upto(next, over))
+		if len(t) >= chars && len(t) > 0 && isAlnum(t[len(t)-1]) {
+			joined := hasNext && step > 0 && eq(from(t, step), upto(next, over))
 			if !joined || (len(next) > over && isAlnum(next[over])) {
 				for end > start && isAlnum(t[end-1]) {
 					end--

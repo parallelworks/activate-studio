@@ -51,7 +51,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 PY_SCRIPT = ROOT / 'indexer' / 'semantic_map.py'
 D = 384
-CHUNK_CHARS, CHUNK_STEP = 1000, 880
+# embed.py's passages: CHUNK_CHARS characters, one every WINDOW_STEP
+# (the model's window, embed.OfflineWindow()), their hash carrying the cut.
+CHUNK_CHARS, WINDOW_CAP, WINDOW_STEP = 1000, 800, 680
 
 COMMON = ('the system data report results using model analysis project version notes value time based '
           'process design review summary method approach include work team').split()
@@ -86,7 +88,7 @@ def passages(text: str) -> list[str]:
         out.append(text[i:i + CHUNK_CHARS])
         if i + CHUNK_CHARS >= len(text):
             return out
-        i += CHUNK_STEP
+        i += WINDOW_STEP
 
 
 def make_files(seed: int, topics: int, per_topic: int, spread: float, subtopics: int = 1):
@@ -140,7 +142,7 @@ def write_index(root: Path, files, invalid_every: int = 7) -> None:
             for seq, (v, t) in enumerate(zip(vecs, parts)):
                 cid += 1
                 slot = len(slots)
-                c.execute('INSERT INTO gchunks VALUES (?, ?, ?, ?, ?, ?)', (cid, '1', name, seq, t, f'h{cid}'))
+                c.execute('INSERT INTO gchunks VALUES (?, ?, ?, ?, ?, ?)', (cid, '1', name, seq, t, f'w{WINDOW_CAP}.{WINDOW_STEP}:h{cid}'))
                 c.execute('INSERT INTO gvec_rowids (rowid, chunk_id, chunk_offset) VALUES (?, ?, ?)', (cid, slot // 1024 + 1, slot % 1024))
                 slots.append(v)
                 valid.append(True)

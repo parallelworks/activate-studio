@@ -623,8 +623,9 @@ def extract_image(path: Path) -> str:
 def image_cache_usable(text: str) -> bool:
     """A cached image result is reused unless it is empty while a vision
     model is configured: a successful caption is never empty, so that entry
-    was written by a failed request or before captioning was switched on."""
-    return bool(text.strip()) or not vision_model()
+    was written by a failed request or before captioning was switched on.
+    A stamp line is metadata, not a caption."""
+    return bool(index_text(text).strip()) or not vision_model()
 
 
 def office_lock_file(name: str) -> bool:
@@ -666,14 +667,21 @@ def extract(path: Path) -> str | None:
 # The first line of a cache entry the server's converter wrote names the
 # converter (preextract.ts), for the cache's own use: not the document's text.
 PROVENANCE_PREFIX = '<!-- extracted by downmark '
+# The line an extract cache entry carries, naming the size, mtime, ctime and
+# SHA-256 its source had when it was read. It is metadata, not content.
+STAMP_PREFIX = '<!-- studio source '
 
 
 def index_text(text: str) -> str:
-    """A cache entry's text as it is indexed: without the provenance line,
-    so it is neither searched nor shown in a snippet."""
+    """A cache entry's text as it is indexed: without the provenance line
+    and a stamp line of its own, so neither is searched nor shown in a
+    snippet."""
     if text.startswith(PROVENANCE_PREFIX):
         nl = text.find('\n')
         return '' if nl < 0 else text[nl + 1:].lstrip('\n')
+    if text.startswith(STAMP_PREFIX):
+        nl = text.find('\n')
+        return '' if nl < 0 else text[nl + 1:]
     return text
 
 

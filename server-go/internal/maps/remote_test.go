@@ -663,7 +663,12 @@ func TestLocalMapRoutesAndSchedule(t *testing.T) {
 
 	// Asked for by hand: a build now. With the map there, building is
 	// whether one runs, as in Node, so the answer comes before it starts.
-	time.Sleep(30 * time.Millisecond)
+	// The missing map's build must have finished first, however slow the runner.
+	for end := time.Now().Add(10 * time.Second); w.get("/api/kb/semantic-map")["available"] != true; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the missing map was never made")
+		}
+	}
 	before = count()
 	if s, b := w.call("POST", "/api/kb/semantic-map/refresh", nil); s != 200 || b["available"] != true {
 		t.Errorf("refresh: %d %v", s, b)

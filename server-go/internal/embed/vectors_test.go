@@ -89,7 +89,7 @@ func hashes(docs []doc) []string {
 	for _, d := range docs {
 		for _, c := range Chunk(indexText(d.text), 4) {
 			if pytext.Strip(c) != "" {
-				out = append(out, ChunkHash(LembedModel, c))
+				out = append(out, ChunkHash(LembedModel, OfflineWindow(), c))
 			}
 		}
 	}
@@ -252,11 +252,14 @@ func TestASyncUpdatesItsVectorsInPlace(t *testing.T) {
 		t.Fatalf("inode only:\n%s\nwant a whole write's\n%s", a, b)
 	}
 	// A passage changed past what is embedded of it: the same hash, new
-	// text in gchunks.
+	// text in gchunks. Passages overlap so every character is embedded but
+	// the last kept passage's tail, so the change goes there.
 	tail := slices.Clone(again)
 	b := []byte(tail[3].text)
-	b[850] = 'X'
+	at := 3*offlineWindow.Step + offlineWindow.Cap + (chunkChars-offlineWindow.Cap)/2
+	b[at] = 'X'
 	tail[3].text = string(b)
+	changed := string(b[at-8 : at+8])
 	if !slices.Equal(hashes(tail), hashes(again)) {
 		t.Fatal("the tail change changed a hash")
 	}
@@ -265,7 +268,7 @@ func TestASyncUpdatesItsVectorsInPlace(t *testing.T) {
 	if res.Errors > 0 || res.Updated != 1 || !strings.Contains(out, "updated in place: 1 directory tables, 0 vectors") {
 		t.Fatalf("tail only: %+v\n%s", res, out)
 	}
-	if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, tail))); a != b || !strings.Contains(a, "where tXe dingo") {
+	if a, b := vectorState(t, db(synced)), vectorState(t, db(built(t, sqlite3, cache, tail))); a != b || !strings.Contains(a, changed) {
 		t.Fatalf("tail only:\n%s\nwant a whole write's\n%s", a, b)
 	}
 }
@@ -552,5 +555,52 @@ func TestASyncDropsTheVectorsItKeptFirst(t *testing.T) {
 	}
 	if s := after(rebuilt); !strings.HasPrefix(s, "PRAGMA d.synchronous=OFF;\nBEGIN;\nDROP TABLE IF EXISTS d.gvec;\n") {
 		t.Fatalf("a build's script:\n%s", s)
+	}
+}
+
+// The pass counts the passages it embeds, then the folders it writes, each
+// against its own total: one total of both named twice the files of a library
+// with a passage a file. It ends on the passages.
+func TestAPassCountsPassagesThenFolders(t *testing.T) {
+	root := t.TempDir()
+	var docs []doc
+	for i := range 3 {
+		dir := filepath.Join(root, fmt.Sprintf("d%d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d := []doc{{fmt.Sprint(10 + i), "a.txt", paper(fmt.Sprintf("animal %d", i))}}
+		docs = append(docs, d...)
+		execAll(t, filepath.Join(dir, "db.db"), "CREATE TABLE words (tinode TEXT, fname TEXT, wordf TEXT)")
+		setWords(t, dir, d)
+	}
+	passages := len(hashes(docs))
+	pass := func(cache string) (said []string) {
+		last := ""
+		var out strings.Builder
+		if _, err := Pass(t.Context(), PassOptions{Index: root, Backend: "lembed", Model: "/nonexistent.gguf", GufiSqlite3: "/bin/true",
+			Cache: cache, Scratch: t.TempDir(), Out: &out, Err: &out, Jobs: 2, MaxChunks: 4,
+			Progress: func(step string, done, total int) {
+				if at := fmt.Sprintf("%s of %d", step, total); at != last {
+					last = at
+					said = append(said, at)
+				}
+				if done > total && total > 0 {
+					t.Errorf("%s: %d of %d", step, done, total)
+				}
+			}}); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		return said
+	}
+	want := []string{"chunk of 0", fmt.Sprintf("embed of %d", passages), "write of 3", fmt.Sprintf("embed of %d", passages)}
+	if got := pass(filepath.Join(t.TempDir(), "cache.db")); passages == 3 || !slices.Equal(got, want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// Every passage in the cache: the folders alone are counted.
+	cache := filepath.Join(t.TempDir(), "cache.db")
+	fill(t, cache, docs)
+	if got := pass(cache); !slices.Equal(got, []string{"chunk of 0", "write of 3"}) {
+		t.Fatalf("with every passage cached: %q", got)
 	}
 }

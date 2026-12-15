@@ -232,6 +232,13 @@ func (m *Module) startConvert(ctx context.Context, site, key string, d *librarie
 		src = b.SourceRoot
 	}
 	ext := m.extFor(d).args()
+	// The endpoint the conversion embeds with, where the library's model is
+	// one: written 0600 there, never on a command line. Without one the
+	// file is emptied, so no earlier run's key is sourced.
+	model, cfg, ok := m.buildEndpoint()
+	if err := m.sendEmbedEnv(ctx, site, key, b.ID, model, cfg, ok); err != nil {
+		return apierr.New(502, "The embedding endpoint could not be set up on %s: %s", remote.SiteName(site), err.Error())
+	}
 	res, err := m.Pool.Run(ctx, site, key, []string{"bash", "-c", buildStart, "_", b.ID, extdbRun, sending, "",
 		bin, b.IndexDir, *d.IndexRoot, tools, src, ext[1], ext[2]}, 60*time.Second)
 	if err != nil {
