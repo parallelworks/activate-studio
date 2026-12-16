@@ -141,13 +141,16 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 			r.Err = err
 		}
 	case KindDownmark:
-		text = x.fallback(ctx, src)
+		var why error
+		if text, why = x.fallback(ctx, src); why != nil {
+			r.Err = why
+		}
 	case KindNative:
 		text = x.native(src)
 		if text == "" {
 			// LibreOffice, where configured, for a file the reader here
 			// could not read.
-			text = x.Legacy(ctx, src)
+			text, r.Err = x.Legacy(ctx, src)
 		}
 	}
 	text = pytext.Head(text, MaxText)
@@ -332,31 +335,31 @@ func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.
 
 // fallback is enrich.py's reader for a PDF or Office document downmark
 // did not convert.
-func (x *Extractor) fallback(ctx context.Context, src string) string {
+func (x *Extractor) fallback(ctx context.Context, src string) (string, error) {
 	switch Suffix(src) {
 	case ".pdf":
-		return x.pdfText(ctx, src)
+		return x.pdfText(ctx, src), nil
 	case ".doc":
 		return x.Legacy(ctx, src)
 	}
 	f, err := os.Open(src)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	switch Suffix(src) {
 	case ".docx":
-		return ooxmlDocx(f, st.Size())
+		return ooxmlDocx(f, st.Size()), nil
 	case ".pptx":
-		return ooxmlPptx(f, st.Size())
+		return ooxmlPptx(f, st.Size()), nil
 	case ".xlsx":
-		return ooxmlXlsx(f, st.Size())
+		return ooxmlXlsx(f, st.Size()), nil
 	}
-	return ""
+	return "", nil
 }
 
 // native reads an OpenDocument, .xls, .ppt or mail file with the reader

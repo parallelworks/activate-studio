@@ -59,7 +59,7 @@ What only the Node or Python versions used in the data folder (`INDEX_BASE`, `<d
 | `models/minilm384.gguf` | a link into the app's GGUF model, made by the run loop at each start, for sqlite-lembed | reads it only with the full GUFI, which the Go build does not carry | removed when the link leads nowhere |
 | `models/minilm-l6` | a link into the app's ONNX model | the same link | kept |
 | `pdf-preview`, `pdf-pages`, `model-cache` | caches of previews | `renderings`, by library, then path | removed when the Studio starts |
-| `extract`, `embed-cache.db`, `semantic-map`, `.soffice`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
+| `extract`, `embed-cache.db`, `semantic-map`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
 | `~/.cache/activate-studio`, `<data>/webview` | the Linux window's web view (cache, storage) | the same window | kept |
 | Python bytecode | none: the run loops set `PYTHONDONTWRITEBYTECODE=1`, and the indexer runs from the app | none | nothing to remove |
 

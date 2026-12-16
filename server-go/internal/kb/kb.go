@@ -65,7 +65,7 @@ func (r Roots) ModelCachePath(lib, rel string) string { return r.rendering(lib, 
 // RemoveFolderRenderings drops what is kept of everything in a folder of
 // the main library.
 func (r Roots) RemoveFolderRenderings(rel string) {
-	for _, kind := range []string{"pdf", "pages", "models"} {
+	for _, kind := range []string{"office", "pages", "models"} {
 		os.RemoveAll(r.rendering("", kind, rel))
 	}
 }
