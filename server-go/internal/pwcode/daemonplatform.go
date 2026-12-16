@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -135,8 +136,10 @@ type platformSeen struct {
 	pid   int
 	host  string
 	until time.Time
-	// unread is whether the pid's process could not be read.
+	// unread is whether the pid's process could not be read, and lost the
+	// connection for it that was dropped, if that is why.
 	unread bool
+	lost   *pwssh.DroppedError
 	// wrong is the daemon's last refusal, for a list that asks nothing.
 	wrong   *PlatformError
 	wrongAt time.Time
@@ -177,7 +180,7 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	seen := s.platforms.at(at.id())
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
-	seen.unread = false
+	seen.unread, seen.lost = false, nil
 	host := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "platformHost")))
 	if host == "" {
 		host = s.daemonHost(ctx, at, st, seen)
@@ -192,6 +195,9 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if seen.lost != nil {
+		return droppedError(seen.lost)
 	}
 	seen.wrong, seen.wrongAt = &PlatformError{Site: at.resource, Daemon: host, Studio: studio, unread: seen.unread}, time.Now()
 	return seen.wrong
@@ -272,7 +278,7 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 		f = parseProcess(out)
 	}
 	if err != nil {
-		seen.pid, seen.unread = 0, true
+		seen.pid, seen.unread, seen.lost = 0, true, pwssh.Of(err)
 		s.logUnknown(at, "its process could not be read: "+err.Error())
 		return ""
 	}
@@ -386,7 +392,20 @@ func (s *Service) readWindowsProcess(ctx context.Context, pid int) (string, erro
 }
 
 // run is a command's output on another machine, over pw ssh as the viewer.
+// It only reads.
 func (s *Service) run(ctx context.Context, at daemonAt, command string) (string, error) {
+	// Past a request that gave up, so the next one finds the answer kept.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	out := ""
+	err := pwssh.Do(ctx, func() (err error) {
+		out, err = s.runOnce(ctx, at, command)
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) runOnce(ctx context.Context, at daemonAt, command string) (string, error) {
 	s.bridges.mu.Lock()
 	start := s.bridges.command
 	s.bridges.mu.Unlock()
@@ -398,12 +417,12 @@ func (s *Service) run(ctx context.Context, at daemonAt, command string) (string,
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	// Past a request that gave up, so the next one finds the answer kept.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
-	defer cancel()
 	select {
 	case err := <-done:
 		if err != nil {
+			if d := pwssh.Dropped(at.resource, said.String()); d != nil && out.Len() == 0 {
+				return "", d
+			}
 			if l := lastLine(said.String()); l != "" {
 				err = errors.New(l)
 			}

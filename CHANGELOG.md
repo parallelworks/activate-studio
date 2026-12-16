@@ -2,6 +2,30 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.233 (2026-12-16)
+
+### pw code's sign-in follows the Studio's own (#1206)
+
+pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The Studio asked for it only in a chat, sometimes after a message had failed, and a page could look ready before it was.
+
+- After a person signs in to ACTIVATE with a code under **Settings**, **Accounts**, the same place goes on to pw code as **Step 2 of 2**, where pw code there is not signed in yet. **Not now** leaves it for later.
+- A chat checks pw code's sign-in before anything else. Where there is none it says so, and a message is held with its words kept. A code that waits for approval is shown again after a reload, and the page goes on by itself once it is approved.
+- A person with no model set for pw code is asked to choose one once pw code is signed in. The first message failed with "No model is set" before.
+
+### A message survives a machine that drops its first connections (#1206)
+
+Where a machine closes a new connection before the login, the Studio tries again for about ten seconds, and only where nothing can have reached pw code, so a message is not sent twice. What still fails names the machine and says what to do, with what ssh said under **Details of the message that was not sent**.
+
+### Previews are kept for each person (#1206)
+
+On a Studio people sign in to, page images, the PDFs made of Office files and the meshes of 3D models were kept by library and path, and everyone's My library has the same name there. A person who opened a file could be shown the preview of another person's file at the same path. Previews are now kept for each library and owner, in a folder closed to other accounts on the host. What earlier versions kept is removed when the Studio starts and made again when a file is opened. Studios that more than one person signs in to should update. Versions v1.204 to v1.232 are affected.
+
+The record of what a chat's documents were made from is kept the same way. An index built in a folder that other accounts can open is closed to them at its top.
+
+### An installed Studio's icon has a background on Windows and Linux (#1198)
+
+A deployment's own logo on a transparent background was installed as it was, and was hard to see on a Windows taskbar. It is now drawn on a tile, white or dark by which the logo stands out on. Logos with a background of their own and the Studio's own icon are unchanged. Windows may keep the old icon until the app is installed again.
+
 ## v1.232 (2026-12-15)
 
 ### The Studio's tools on another machine, over pw ssh (#1183)

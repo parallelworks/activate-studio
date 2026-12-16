@@ -40,16 +40,33 @@ func (r Roots) ExtractCache() string { return filepath.Join(r.IndexDir, "extract
 // ExtractPath is the extracted-text cache file of a KB-relative path.
 func (r Roots) ExtractPath(rel string) string { return filepath.Join(r.ExtractCache(), rel+".txt") }
 
-// PDFCache is where office documents rendered as PDF are kept. Node keeps
-// it under INDEX_BASE, not the index folder (preview.ts).
-func (r Roots) PDFCache() string { return filepath.Join(r.IndexBase, "pdf-preview") }
+// Renderings is where what a library's files are shown as is kept: office
+// documents as PDF (pdf), PDF pages as PNG (pages), meshed 3D models
+// (models), each by the file's path. lib is the library's StateKey, and ""
+// the main library, whose folder is beside the others' and not above them,
+// so no path in one library leads to what is kept for another.
+func (r Roots) Renderings(lib string) string {
+	if lib == "" {
+		return filepath.Join(r.IndexBase, renderingsDir, "main")
+	}
+	return filepath.Join(r.IndexBase, renderingsDir, "libraries", lib)
+}
 
-// PDFPages is where PDF pages rendered as PNG are kept (INDEX_BASE too).
-func (r Roots) PDFPages() string { return filepath.Join(r.IndexBase, "pdf-pages") }
+// rendering is where one kind is kept of the file or folder at rel in lib.
+// A rel that climbs stays in the folder.
+func (r Roots) rendering(lib, kind, rel string) string {
+	return filepath.Join(r.Renderings(lib), kind, filepath.Clean("/"+filepath.ToSlash(rel)))
+}
 
-// ModelCachePath is model.ts's cache file of a 3D model.
-func (r Roots) ModelCachePath(rel string) string {
-	return filepath.Join(r.IndexBase, "model-cache", rel+".mdl")
+// ModelCachePath is the mesh kept of a 3D model at rel in lib.
+func (r Roots) ModelCachePath(lib, rel string) string { return r.rendering(lib, "models", rel+".mdl") }
+
+// RemoveFolderRenderings drops what is kept of everything in a folder of
+// the main library.
+func (r Roots) RemoveFolderRenderings(rel string) {
+	for _, kind := range []string{"pdf", "pages", "models"} {
+		os.RemoveAll(r.rendering("", kind, rel))
+	}
 }
 
 // Error is a KbError: a status and a message the client sees.
@@ -199,6 +216,15 @@ func Resolve(rel, base string) (string, error) {
 		return "", Error(404, "not found")
 	}
 	return abs, nil
+}
+
+// InRoot is abs, a path Resolve answered, by its path in base; rel where
+// that cannot be said.
+func InRoot(abs, base, rel string) string {
+	if in, err := filepath.Rel(jsResolve(base, ""), abs); err == nil && filepath.IsLocal(in) {
+		return filepath.ToSlash(in)
+	}
+	return rel
 }
 
 // jsResolve is path.resolve(base, rel) for an absolute base: rel joined

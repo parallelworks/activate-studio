@@ -2,6 +2,7 @@ import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
 import { canRestart, type PWCodePlatform } from './pwcode/platform'
 import { clearRefused, ofChat, setRefused } from './pwcode/refused'
+import { setUnsent } from './pwcode/unsent'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
 import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
 import { toast } from '@parallelworks/ui'
@@ -56,6 +57,7 @@ function effortFor(conversationId: string | undefined): string {
 }
 
 const readReply: StreamCompletion = async (req, handlers, signal) => {
+  setUnsent(req.conversationId, '')
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -227,6 +229,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         break
       case 'error':
         errorMessage = payload.message ?? 'stream error'
+        // What ssh said of a machine that took no connection.
+        if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {
           // Not sent: pw code there is not signed in. The steps are over
           // the composer; the error says it in a line.

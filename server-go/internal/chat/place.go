@@ -69,17 +69,20 @@ func (p place) link(rel string) string {
 }
 
 // key names rel for locks and the made-from records: a space's paths are
-// kept apart from the main library's.
-func (p place) key(rel string) string {
+// kept apart from the main library's and from another person's space, by
+// the library's StateKey between two NULs, which no path holds.
+func (p place) key(rel string) string { return p.keyTop() + rel }
+
+func (p place) keyTop() string {
 	if p.space {
-		return "space:" + p.lib.ID + ":" + rel
+		return "\x00" + p.lib.StateKey() + "\x00"
 	}
-	return rel
+	return ""
 }
 
 // unkey is rel from a key of this place.
 func (p place) unkey(k string) string {
-	return strings.TrimPrefix(k, "space:"+p.lib.ID+":")
+	return strings.TrimPrefix(k, p.keyTop())
 }
 
 // writable is nil when the person may change this library.

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -27,7 +29,11 @@ func (m *Module) handFirst(res *sseWriter, convID, msgID, text string, refused e
 	m.Conv.DropUserTurn(convID, msgID)
 	why := ""
 	if refused != nil {
-		_, why = problemOf(refused)
+		if _, ok := unreached(refused); ok || pwssh.Of(refused) != nil {
+			why, _ = m.failure(refused)
+		} else {
+			_, why = problemOf(refused)
+		}
 	}
 	res.event("pwcode_first", reqbody.O("text", text, "refused", why))
 	res.event("done", reqbody.O("finishReason", "stop", "model", nil))
@@ -111,6 +117,13 @@ func (m *Module) pwcodeNeedsModel(r *http.Request) bool {
 		if id := jsonv.String(jsonv.Path(v, "id")); id != "" {
 			_, _ = h.client.Call(ctx, http.MethodDelete, "/v1/sessions/"+id, nil, 0)
 		}
+	}
+	// Only the daemon's own answer is kept: one not asked (the machine
+	// dropped the connection, or pw code there is not signed in) has said
+	// nothing of a model.
+	var said *pwcode.DaemonError
+	if err != nil && (!errors.As(err, &said) || said.Unreached) {
+		return false
 	}
 	needs := err != nil && err.Error() == pwcode.NoModel
 	m.pw.mu.Lock()

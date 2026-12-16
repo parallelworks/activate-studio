@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // Local is the local site's name.
@@ -186,7 +187,35 @@ func (s *Sites) pwWithKey(ctx context.Context, args []string, key string) (strin
 	out, err := s.P.Exec(context.WithoutCancel(ctx), args, platform.ExecOptions{Timeout: 90 * time.Second, MaxBuffer: 8 << 20, Env: map[string]string{"PW_API_KEY": key}})
 	if err != nil {
 		lines := strings.Split(trimJS(platform.ErrText(err)), "\n")
-		return "", kb(502, sliceRunes(lines[len(lines)-1], 300))
+		return "", kb(502, sliceRunes(pwssh.Plain(lines[len(lines)-1]), 300))
+	}
+	return out, nil
+}
+
+// onSite is what command, for the person's login shell, writes on site over
+// pw ssh as key's owner. One whose connection was dropped before the login
+// ran nothing, and is tried again (pwssh.Do).
+func (s *Sites) onSite(ctx context.Context, site, key, command string) (string, error) {
+	args := []string{"ssh"}
+	if h := s.platformHost(); h != "" {
+		args = append(args, "--platform-host", h)
+	}
+	args = append(args, site, command)
+	out := ""
+	err := pwssh.Do(ctx, func() error {
+		var err error
+		out, err = s.P.Exec(context.WithoutCancel(ctx), args, platform.ExecOptions{Timeout: 90 * time.Second, MaxBuffer: 8 << 20, Env: map[string]string{"PW_API_KEY": key}})
+		if err == nil {
+			return nil
+		}
+		if d := pwssh.Dropped(site, platform.ErrText(err)); d != nil {
+			return d
+		}
+		lines := strings.Split(trimJS(platform.ErrText(err)), "\n")
+		return kb(502, remote.ShortName(site)+": "+sliceRunes(pwssh.Plain(lines[len(lines)-1]), 300))
+	})
+	if err != nil {
+		return "", err
 	}
 	return out, nil
 }
@@ -341,13 +370,8 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 		}
 		return abs, nil
 	}
-	args := []string{"ssh"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
-	}
 	// Made closed to other accounts, as home is.
-	args = append(args, site, remote.Sh("umask 077 && mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
-	out, err := s.pwWithKey(ctx, args, key)
+	out, err := s.onSite(ctx, site, key, remote.Sh("umask 077 && mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
 	if err != nil {
 		return "", err
 	}
@@ -373,12 +397,7 @@ func (s *Sites) FolderThere(ctx context.Context, site, key, folder string) (bool
 		st, err := os.Stat(abs)
 		return err == nil && st.IsDir(), nil
 	}
-	args := []string{"ssh"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
-	}
-	args = append(args, site, remote.Sh("if [ -d "+folder+" ]; then echo studio-there; else echo studio-gone; fi"))
-	out, err := s.pwWithKey(ctx, args, key)
+	out, err := s.onSite(ctx, site, key, remote.Sh("if [ -d "+folder+" ]; then echo studio-there; else echo studio-gone; fi"))
 	if err != nil {
 		return false, err
 	}

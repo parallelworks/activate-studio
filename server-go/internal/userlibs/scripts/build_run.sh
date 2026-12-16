@@ -56,8 +56,13 @@ if grep -q '^mkdir .*/db\.db failure: ' "$s/dir2index.log"; then
 fi
 [ -d "$stage/$base" ] || fail "gufi_dir2index wrote no tree at $stage/$base."
 # The index folders opened for this user, so the text pass can write in them
-# and the tree can be moved; their group and other bits stay the source's.
+# and the tree can be moved; below its top, their group and other bits stay
+# the source's.
 [ "$(id -u)" = 0 ] || find "$stage/$base" -type d ! -perm -700 -exec chmod u+rwx {} + 2>/dev/null
+# The top of the tree is the person's alone, as the rest of what a build
+# writes is, in an index folder they opened to others too. Where the file
+# system takes no chmod it keeps its mode, and the build goes on.
+[ "$(id -u)" = 0 ] || chmod go-rwx "$stage/$base" || echo "The top of the index at $idx could not be closed to other accounts; it keeps the mode of $src."
 new="$stage/$base"
 # The folders of files still arriving, which the Studio names once they are
 # whole. gufi_dir2index passes over whole names, and these end in something
