@@ -7,7 +7,7 @@
 - `ACTIVATE Studio.exe`, the window: `desktop/wails` cross-compiled with `GOOS=windows CGO_ENABLED=0` (Wails v2 on Windows needs no C compiler), as a GUI program (`-H=windowsgui`), with its icon, version and manifest made by go-winres. It shows the Studio in WebView2, and starts and stops the server itself.
 - `studio-server.exe` and `semantic-map.exe`, cross-compiled with `GOOS=windows GOARCH=amd64` (x64) or `arm64` (ARM64), `CGO_ENABLED=0 go build`.
 - GUFI 0.8.1, the lean build (sqlite-vec, without sqlite-lembed), built under Cygwin by [`deploy/windows/build_gufi.sh`](../deploy/windows/build_gufi.sh). It ships with every DLL its tools load, the Cygwin runtime among them, so no Cygwin needs to be installed. `getfattr` and `setfattr` come with it; they store labels as NTFS extended attributes. Cygwin has no ARM64 port and GUFI is a POSIX program, so the ARM64 app carries this x64 GUFI, which Windows 11 on ARM runs emulated; its `gufi\README.txt` says so.
-- tesseract for OCR: Cygwin's `tesseract-ocr` package on x64, with its DLLs and English from tessdata_fast ([`deploy/windows/build_ocr.sh`](../deploy/windows/build_ocr.sh)); on ARM64 the CLANGARM64 package, native, with the same English ([`deploy/windows/build_ocr_msys2.sh`](../deploy/windows/build_ocr_msys2.sh)). The Mac and Linux apps build tesseract from source instead.
+- tesseract for OCR: MSYS2's `tesseract-ocr` package, from the CLANG64 environment on x64 and CLANGARM64 on ARM64, native on each, with its DLLs and English from tessdata_fast ([`deploy/windows/build_ocr.sh`](../deploy/windows/build_ocr.sh)). The Mac and Linux apps build tesseract from source instead.
 - ONNX Runtime 1.31.0: `onnxruntime.dll` and `onnxruntime_providers_shared.dll`, from the `Microsoft.ML.OnnxRuntime` NuGet package (`runtimes/win-x64/native` or `runtimes/win-arm64/native`), since that release has no Windows zip. They are placed beside `studio-server.exe`. They need the Visual C++ runtime. Without it, search by meaning reports "The specified module could not be found". The app carries Microsoft's runtime DLLs itself (`vcdlls\`, from the Visual Studio redistributable by [`deploy/windows/build_vc.ps1`](../deploy/windows/build_vc.ps1)), so a computer without the redistributable can still load them; the build also puts them beside the window and beside `studio-server.exe`, where Windows looks first, so the zip an update installs keeps them, and the install scripts copy them to both places as well. On ARM64 that is `msvcp140.dll`, `msvcp140_1.dll` and `vcruntime140.dll`: its programs import the exception-handling runtime from `vcruntime140.dll`, and Visual Studio 2026's arm64 folder holds an x64 `vcruntime140_1.dll`, which the build drops (`Get-Machine` in `build_vc.ps1`); x64 carries all four. The window still looks for the runtime's DLLs at each launch and, when one is missing, offers Microsoft's installer; a No is remembered (`run\vcruntime-declined`) and not asked again.
 - The embedding model, the built web app and the STEP preview's modules, as in the other apps.
 
@@ -57,15 +57,15 @@ Starting the server has a budget rather than a deadline to beat. On a virtual ma
 
 ## Building it
 
-GUFI and tesseract are built on Windows, in Cygwin, with the packages listed in `build_gufi.sh` plus `tesseract-ocr`; the Visual C++ runtime DLLs are copied out of Visual Studio's redistributable folder:
+GUFI is built on Windows in Cygwin, with the packages listed in `build_gufi.sh`; tesseract in MSYS2, in the CLANG64 environment for x64 or CLANGARM64 for ARM64, with the packages listed in `build_ocr.sh`; the Visual C++ runtime DLLs are copied out of Visual Studio's redistributable folder:
 
 ```
-deploy/windows/build_gufi.sh                    # deploy/windows/out/gufi
-deploy/windows/build_ocr.sh                     # deploy/windows/out/ocr
+deploy/windows/build_gufi.sh                    # in Cygwin: deploy/windows/out/gufi
+deploy/windows/build_ocr.sh                     # in MSYS2: deploy/windows/out/ocr
 powershell -File deploy/windows/build_vc.ps1    # deploy/windows/out/vc
 ```
 
-For ARM64, tesseract is built in MSYS2's CLANGARM64 environment instead ([`build_ocr_msys2.sh`](../deploy/windows/build_ocr_msys2.sh)), and `build_vc.ps1 -Arch arm64` takes the ARM64 runtime. GUFI stays the x64 build, which Windows 11 on ARM runs emulated, since Cygwin has no ARM64 port.
+For ARM64, `build_vc.ps1 -Arch arm64` takes the ARM64 runtime. GUFI stays the x64 build, which Windows 11 on ARM runs emulated, since Cygwin has no ARM64 port.
 
 The app is built on Linux or macOS (Go, Python 3, curl, git and pnpm), from those folders:
 

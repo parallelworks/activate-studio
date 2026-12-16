@@ -20,8 +20,8 @@
 # windows-window-shots and windows-installer-shots artifacts.
 #
 # GUFI and tesseract are built on Windows: GUFI in Cygwin (build_gufi.sh),
-# tesseract in Cygwin for x64 (build_ocr.sh) and in MSYS2's CLANGARM64 for
-# ARM64 (build_ocr_msys2.sh). Cygwin has no ARM64 port, so the ARM64 app
+# tesseract in MSYS2, CLANG64 for x64 and CLANGARM64 for ARM64
+# (build_ocr.sh). Cygwin has no ARM64 port, so the ARM64 app
 # carries the x64 GUFI, which Windows 11 on ARM runs emulated. The Visual C++
 # runtime DLLs come from the runner's Visual Studio (build_vc.ps1) and ship
 # beside the programs that load them. The rest of the app, Go and the web
@@ -79,14 +79,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # GUFI (the lean build, sqlite-vec without llama.cpp) and tesseract, each
-  # with every Cygwin DLL it loads, built side by side in Cygwin for x64. A
-  # push to main builds GUFI only, for the cache; nothing takes its tesseract.
+  # GUFI (the lean build, sqlite-vec without llama.cpp) with every Cygwin DLL
+  # it loads, built in Cygwin for x64, or taken from an earlier run's build of
+  # the same scripts and packages. A push to main runs only this, to keep that
+  # build in main's cache, which pull requests and releases read.
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        component: ${{ fromJSON(github.event_name == 'push' && '["gufi"]' || '["gufi","ocr"]') }}
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -101,22 +98,14 @@ jobs:
       - name: the Cygwin packages
         id: packages
         shell: bash
-        env:
-          COMPONENT: ${{ matrix.component }}
-        run: |
-          case "$COMPONENT" in
-            gufi) list="attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel" ;;
-            ocr) list="curl python3 tesseract-ocr" ;;
-          esac
-          echo "list=$list" >>"$GITHUB_OUTPUT"
+        run: echo "list=attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel" >>"$GITHUB_OUTPUT"
       # GUFI is built from pinned sources by the scripts in the key, with the
       # Cygwin packages above, so a run whose scripts, pins and package list
       # match an earlier run's takes that run's zip, Cygwin and its build
-      # skipped. A release builds it afresh. tesseract is Cygwin's own
-      # package, which changes with Cygwin, so the ocr build runs every time.
+      # skipped. A release reads it too: a run on a tag sees only its own
+      # entries and main's, and main's are written only by pushes to main.
       - name: the cache key
         id: key
-        if: matrix.component == 'gufi' && inputs.release == ''
         shell: bash
         env:
           PACKAGES: ${{ steps.packages.outputs.list }}
@@ -125,7 +114,6 @@ jobs:
         run: echo "key=gufi-windows-x64-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
       - name: GUFI from an earlier run
         id: cache
-        if: steps.key.outputs.key != ''
         # A cache that cannot be read means a build, not a failed run.
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,11 +126,11 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           packages: ${{ steps.packages.outputs.list }}
-      - name: build ${{ matrix.component }} in Cygwin
+      - name: build gufi in Cygwin
         if: steps.cache.outputs.cache-hit != 'true'
         shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
         env:
-          COMPONENT: ${{ matrix.component }}
+          COMPONENT: gufi
         run: |
           export PATH="/usr/local/bin:/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32"
           cd "$(cygpath -u "$GITHUB_WORKSPACE")"
@@ -162,7 +150,7 @@ jobs:
           sha256sum "$COMPONENT-windows-x64.zip" >"$COMPONENT-windows-x64.zip.sha256"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s; $(du -sh "$COMPONENT" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - name: keep it for later runs
-        if: steps.key.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -179,20 +167,30 @@ jobs:
           echo "GUFI from an earlier run's build of these scripts, pins and Cygwin packages" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.component }}
+          name: native-gufi
           path: |
             ${{ runner.temp }}/out/*.zip
             ${{ runner.temp }}/out/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
 
-  # tesseract for ARM64, native, in MSYS2's CLANGARM64 environment. GUFI is
-  # not built here: Cygwin, which it is built in, has no ARM64 port, and the
-  # ARM64 app carries the x64 GUFI above, which Windows 11 on ARM runs
-  # emulated (deploy/windows/build_app.sh writes that in its README).
-  native-arm64:
+  # tesseract, native, from MSYS2: CLANG64 for x64, CLANGARM64 for ARM64.
+  # GUFI is not built for ARM64: Cygwin, which it is built in, has no ARM64
+  # port, and the ARM64 app carries the x64 GUFI above, which Windows 11 on
+  # ARM runs emulated (deploy/windows/build_app.sh writes that in its README).
+  ocr:
     if: github.event_name != 'push'
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            runner: windows-2025
+            msystem: CLANG64
+          - platform: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -204,20 +202,22 @@ jobs:
           persist-credentials: false
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: CLANGARM64
+          msystem: ${{ matrix.msystem }}
           update: true
           install: curl python
           pacboy: tesseract-ocr:p binutils:p
           # The tesseract package is not cached with the rest: it changes
-          # when the CLANGARM64 repository does.
+          # when the environment's repository does.
           cache: false
       - name: build ocr in MSYS2
         shell: msys2 {0}
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           cd "$GITHUB_WORKSPACE"
           tmp="$(cygpath -u "$RUNNER_TEMP")"
           start=$(date +%s)
-          OUT_DIR="$tmp/out" CACHE_DIR="$tmp/cache" bash deploy/windows/build_ocr_msys2.sh
+          OUT_DIR="$tmp/out" CACHE_DIR="$tmp/cache" bash deploy/windows/build_ocr.sh
           cd "$tmp/out"
           python3 -I -c 'import os, sys, zipfile
           top, out = sys.argv[1], sys.argv[2]
@@ -225,12 +225,12 @@ jobs:
               for d, dirs, files in os.walk(top):
                   dirs.sort()
                   for f in sorted(files):
-                      z.write(os.path.join(d, f))' ocr ocr-windows-arm64.zip
-          sha256sum ocr-windows-arm64.zip >ocr-windows-arm64.zip.sha256
-          echo "build_ocr for ARM64 took $(( $(date +%s) - start )) s; $(du -sh ocr | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+                      z.write(os.path.join(d, f))' ocr "ocr-windows-$PLATFORM.zip"
+          sha256sum "ocr-windows-$PLATFORM.zip" >"ocr-windows-$PLATFORM.zip.sha256"
+          echo "build_ocr for $PLATFORM took $(( $(date +%s) - start )) s; $(du -sh ocr | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-ocr-arm64
+          name: native-ocr-${{ matrix.platform }}
           path: |
             ${{ runner.temp }}/out/*.zip
             ${{ runner.temp }}/out/*.zip.sha256
@@ -323,7 +323,7 @@ jobs:
   # everything else is ARM64.
   app:
     if: github.event_name != 'push'
-    needs: [native, native-arm64, runtime]
+    needs: [native, ocr, runtime]
     strategy:
       fail-fast: false
       matrix:
@@ -362,6 +362,21 @@ jobs:
           pattern: native-*
           path: ${{ runner.temp }}/native
           merge-multiple: true
+      # Main's Go modules (ci's go-modules job), checked against go.sum before
+      # anything is built from them, so a module cache can save the downloads
+      # without being trusted.
+      - name: the Go modules
+        id: gomod
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+      - name: check them against go.sum
+        if: steps.gomod.outputs.cache-hit == 'true'
+        run: |
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
       - name: the scripts
         shell: bash
         run: |

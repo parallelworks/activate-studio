@@ -44,7 +44,19 @@ name: linux-app
 
 on:
   push:
-    branches: [linux-app, linux-desktop]
+    branches: [linux-app, linux-desktop, main]
+    # On main only when what the cached GUFI, OCR and window shell builds are
+    # made from changes, so that main holds them: a release, which runs on its
+    # tag, reads its own entries and main's. Such a run builds those (native
+    # and shell) and nothing else.
+    paths:
+      - deploy/linux/build_gufi.sh
+      - deploy/linux/build_ocr.sh
+      - deploy/linux/ci_mirrors.sh
+      - deploy/common/**
+      - desktop/linux/build_shell.sh
+      - desktop/wails/**
+      - .github/workflows/linux-app.yml
   workflow_dispatch:
     inputs:
       release:
@@ -95,7 +107,25 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # Built from pinned sources by the scripts in the key, in the image the
+      # key names, so a run whose scripts, pins and image tag match an
+      # earlier run's takes that run's archive and skips the build.
+      - name: the cache key
+        id: key
+        env:
+          COMPONENT: ${{ matrix.component }}
+          SCRIPTS: ${{ hashFiles('deploy/linux/build_gufi.sh', 'deploy/linux/build_ocr.sh', 'deploy/linux/ci_mirrors.sh', 'deploy/common/**', '.github/workflows/linux-app.yml') }}
+        run: echo "key=$COMPONENT-linux-x86_64-$(printf '%s' "$BUILD_IMAGE" | sha256sum | cut -c1-12)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+      - name: ${{ matrix.component }} from an earlier run
+        id: cache
+        # A cache that cannot be read means a build, not a failed run.
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ steps.key.outputs.key }}
       - name: build ${{ matrix.component }} in Rocky Linux 8
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           COMPONENT: ${{ matrix.component }}
         run: |
@@ -105,6 +135,21 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
             -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: keep it for later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ steps.key.outputs.key }}
+      - name: ${{ matrix.component }} from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c ./*.tar.gz.sha256
+          echo "$COMPONENT from an earlier run's build of these scripts, pins and image" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          COMPONENT: ${{ matrix.component }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.component }}
@@ -135,7 +180,26 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # The shell is the window's code (desktop/wails) built by build_shell.sh
+      # in the image the key names, so a run whose sources, script and image
+      # tag match an earlier run's takes that run's shell, its build and its
+      # tests skipped. Its --version then names the commit that built it.
+      - name: the cache key
+        id: key
+        env:
+          VARIANT: ${{ matrix.variant }}
+          IMAGE: ${{ matrix.image }}
+          SOURCES: ${{ hashFiles('desktop/wails/**', 'desktop/linux/build_shell.sh', 'deploy/linux/ci_mirrors.sh', '.github/workflows/linux-app.yml') }}
+        run: echo "key=shell-$VARIANT-$(printf '%s' "$IMAGE" | sha256sum | cut -c1-12)-$SOURCES" >>"$GITHUB_OUTPUT"
+      - name: the shell from an earlier run
+        id: cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}
+          key: ${{ steps.key.outputs.key }}
       - name: build ${{ matrix.variant }} in ${{ matrix.image }}
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           VARIANT: ${{ matrix.variant }}
           IMAGE: ${{ matrix.image }}
@@ -144,6 +208,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
             -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
+      - name: keep it for later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}
+          key: ${{ steps.key.outputs.key }}
+      - name: the shell from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: echo "shell $VARIANT from an earlier run's build of these sources and image" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shell-${{ matrix.variant }}
@@ -154,6 +229,8 @@ jobs:
   # The payload: the Go server and web app built here, the two archives
   # above and the window shells, put together and checked.
   app:
+    # A push to main only fills the cache (native, shell).
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     needs: [native, shell]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -187,6 +264,21 @@ jobs:
           pattern: shell-*
           path: ${{ runner.temp }}/shells
           merge-multiple: true
+      # Main's Go modules (ci's go-modules job), checked against go.sum before
+      # anything is built from them, so a module cache can save the downloads
+      # without being trusted.
+      - name: the Go modules
+        id: gomod
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+      - name: check them against go.sum
+        if: steps.gomod.outputs.cache-hit == 'true'
+        run: |
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
       - name: install and build
         run: |
           pnpm install --frozen-lockfile

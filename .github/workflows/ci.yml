@@ -130,6 +130,57 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:web
 
+  # The Go modules the server and the window need, kept in main's cache for
+  # the app builds (windows-app, linux-app), which read it, check it against
+  # go.sum (go mod verify) and so skip about three minutes of downloads. A
+  # push to main writes it when go.sum changes; a run started by hand writes
+  # its branch's, to try it; pull requests never write it.
+  go-modules:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: already kept?
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+          lookup-only: true
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: download them
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          (cd server-go && go mod download && go mod verify)
+          (cd desktop/wails && go mod download && go mod verify)
+      - name: keep them
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+
   # The required check: both halves passed. It runs even when one failed or
   # was cancelled, so the check always reports.
   build-and-test:
