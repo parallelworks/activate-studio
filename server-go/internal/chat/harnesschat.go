@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/harness/ursa"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -318,7 +319,11 @@ var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 // takes none, a folder of the Studio's own.
 func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link *conversations.HarnessLink) error {
 	if link.Folder != "" {
-		if err := os.MkdirAll(link.Folder, 0o755); err == nil {
+		mk := func() error { return os.MkdirAll(link.Folder, 0o755) }
+		if link.Path != "" {
+			mk = func() error { return reach.MkdirAll(m.kbRoot(), link.Folder, 0o755) }
+		}
+		if err := mk(); err == nil {
 			return nil
 		}
 	}
@@ -338,10 +343,10 @@ func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link
 				rel += "-" + strconv.Itoa(n)
 			}
 			abs := filepath.Join(root, filepath.FromSlash(rel))
-			if os.MkdirAll(filepath.Dir(abs), 0o755) != nil {
+			if reach.MkdirAll(root, filepath.Dir(abs), 0o755) != nil {
 				break
 			}
-			if err := os.Mkdir(abs, 0o755); err == nil {
+			if err := reach.Change(root, abs, func(p string) error { return os.Mkdir(p, 0o755) }); err == nil {
 				link.Folder, link.Path = abs, rel
 				return nil
 			} else if !errors.Is(err, os.ErrExist) {
@@ -564,7 +569,7 @@ func (t *harnessTurn) ownLinks(s string) string {
 			return l
 		}
 		there := func(dir string) bool {
-			st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p)))
+			st, err := reach.Stat(dir, filepath.Join(dir, filepath.FromSlash(p)))
 			return err == nil && st.Mode().IsRegular()
 		}
 		// A path that is a file of the library's already says where it is.
@@ -631,8 +636,8 @@ func (t *harnessTurn) finish(made []harness.File) {
 			go func() { _, _ = kb.ReindexForDir(ctx, ix, dir) }()
 		} else if abs, err := filepath.Abs(filepath.Join(m.kbRoot(), filepath.FromSlash(t.link.Path))); err == nil && abs == t.link.Folder {
 			// A chat that has made no files leaves no folder in the library.
-			_ = os.Remove(abs)
-			_ = os.Remove(filepath.Dir(abs))
+			_ = reach.Change(m.kbRoot(), abs, os.Remove)
+			_ = reach.Change(m.kbRoot(), filepath.Dir(abs), os.Remove)
 		}
 	}
 	t.mu.Lock()

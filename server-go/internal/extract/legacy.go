@@ -33,6 +33,11 @@ func (x *Extractor) Legacy(ctx context.Context, path string) string {
 		return ""
 	}
 	defer os.RemoveAll(out)
+	path, done, err := owned(path)
+	if err != nil {
+		return ""
+	}
+	defer done()
 	profileURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(profile)}).String()
 	if !strings.HasPrefix(filepath.ToSlash(profile), "/") {
 		profileURL = "file:///" + filepath.ToSlash(profile) // a Windows drive path

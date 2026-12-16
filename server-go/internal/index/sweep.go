@@ -823,6 +823,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	if !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
+	// First, so it does not wait for a long sync.
+	if err := ix.applyLinks(ctx); err != nil {
+		log("index: links that lead outside the library: " + err.Error())
+	}
 	ix.indexOnLaunch()
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()

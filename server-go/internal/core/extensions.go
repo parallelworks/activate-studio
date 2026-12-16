@@ -35,7 +35,7 @@ func (c *Core) labelPersonas(ctx context.Context, r *http.Request) int {
 }
 
 func listMD(dir string) []string {
-	entries, err := os.ReadDir(dir)
+	entries, err := extensions.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -141,7 +141,7 @@ func (c *Core) extPersonaRead(w http.ResponseWriter, r *http.Request) error {
 	if hit == nil {
 		return writeJSON(w, 404, map[string]string{"error": "no such persona"})
 	}
-	raw, err := os.ReadFile(hit.File)
+	raw, err := extensions.Read(hit.File)
 	if err != nil {
 		return writeJSON(w, 404, map[string]string{"error": "unreadable"})
 	}
@@ -200,15 +200,12 @@ func (c *Core) extPersonaIcon(w http.ResponseWriter, r *http.Request) error {
 		return writeJSON(w, 400, map[string]string{"error": "image must be one of " + strings.Join(iconSuffixes, ", ")})
 	}
 	dir := filepath.Join(c.exts.Corpus, "icons")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	for _, e := range iconSuffixes {
 		if e != ext {
-			os.Remove(filepath.Join(dir, name+e))
+			extensions.Remove(filepath.Join(dir, name+e))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+ext), data, 0o644); err != nil {
+	if err := extensions.Write(filepath.Join(dir, name+ext), data); err != nil {
 		return err
 	}
 	icon := filepath.Base(c.exts.Corpus) + "/icons/" + name + ext
@@ -217,7 +214,7 @@ func (c *Core) extPersonaIcon(w http.ResponseWriter, r *http.Request) error {
 		if a.Name != name {
 			continue
 		}
-		if raw, err := os.ReadFile(a.File); err == nil {
+		if raw, err := extensions.Read(a.File); err == nil {
 			meta := extensions.DocMeta(a.File)
 			body := jsval.Trim(extensions.StripFrontmatter(string(raw)))
 			if _, _, err := extensions.WriteDoc(filepath.Dir(a.File), name, body, meta.Description, icon); err == nil {
@@ -244,7 +241,7 @@ func (c *Core) extPersonaDelete(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, map[string]bool{"ok": false})
 	}
 	for _, dir := range []string{c.exts.Corpus, filepath.Join(c.exts.Ext, "agents")} {
-		os.Remove(filepath.Join(dir, name+".md"))
+		extensions.Remove(filepath.Join(dir, name+".md"))
 	}
 	return ok(w, map[string]bool{"ok": true})
 }

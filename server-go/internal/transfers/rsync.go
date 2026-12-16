@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
@@ -360,6 +361,9 @@ func (m *rsyncMover) route(ctx context.Context, p *planRec) (rsyncRoute, string)
 	}
 	const here = "this computer"
 	if !srcRemote || !dstRemote {
+		if pol, ok := reach.Current(); ok && pol.Hold {
+			return rsyncRoute{}, "with sign-in on, Studio opens the files on this computer itself; studio-copy carries the data"
+		}
 		bin, lc, why := m.local(ctx, p.set)
 		if why != "" {
 			return rsyncRoute{}, why

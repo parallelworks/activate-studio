@@ -1,0 +1,445 @@
+package server
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
+)
+
+// A library with links: one to a file in it, and others that lead out of it
+// and to the Studio's own files.
+type linkBed struct {
+	t                    *testing.T
+	s                    *Server
+	a                    *app.App
+	kb, outside, ix, env string
+}
+
+const (
+	farText   = "marlinquartz" // in the files outside the library
+	stateText = "heronvault"   // in the Studio's own files
+	nearText  = "plainotter"   // in the library
+)
+
+func newLinkBed(t *testing.T, signIn bool, more map[string]string) *linkBed {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("makes symbolic links")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &linkBed{t: t, kb: filepath.Join(dir, "kb"), outside: filepath.Join(dir, "outside"), ix: filepath.Join(dir, "ix"), env: filepath.Join(dir, "studio.env")}
+	home := filepath.Join(dir, "home")
+	put := func(p, text string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, rel string) {
+		t.Helper()
+		p := filepath.Join(b.kb, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(b.kb, "real", "in.md"), nearText+" in the library\n", 0o644)
+	put(filepath.Join(b.kb, "docs", "own.md"), "# Own\n", 0o644)
+	stl := "solid " + farText + "\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n"
+	for name, text := range map[string]string{"far.md": farText + " far\n", "far.html": "<p>" + farText + "</p>", "far.stl": stl,
+		"far.yaml": "jobs:\n  " + farText + ":\n    steps: []\n", "far.pdf": string(onePagePDF()), "far.eml": "Subject: " + farText + "\n\n" + farText + "\n",
+		"sub/deep.md": farText + " deep\n"} {
+		put(filepath.Join(b.outside, name), text, 0o600)
+	}
+	put(filepath.Join(b.ix, "user-credentials.json"), `{"k":"`+stateText+`"}`, 0o600)
+	put(filepath.Join(b.ix, "users", "x", "pw", "credentials.md"), stateText+"\n", 0o600)
+	put(b.env, "KEY="+stateText+"\n", 0o600)
+	put(filepath.Join(home, ".config", "pw", "credentials"), stateText+"\n", 0o600)
+	link("../real/in.md", "docs/in.md")
+	link(filepath.Join(b.kb, "real"), "docs/near")
+	for _, n := range []string{"md", "html", "stl", "yaml", "pdf", "eml"} {
+		link(filepath.Join(b.outside, "far."+n), "docs/far."+n)
+	}
+	link(b.outside, "docs/away")
+	link(filepath.Join(b.kb, "docs", "far.md"), "docs/twice.md")
+	link(filepath.Join(b.ix, "user-credentials.json"), "docs/vault.json")
+	link(filepath.Join(b.ix, "users"), "docs/people")
+	link(b.env, "docs/env.txt")
+	link(filepath.Join(home, ".config", "pw", "credentials"), "docs/pw.txt")
+	if runtime.GOOS == "linux" {
+		link("/proc/self/environ", "docs/environ.txt")
+	}
+	link(filepath.Join(b.outside, "far.md"), "uploads/chat/far.md")
+	link(filepath.Join(b.outside, "new.md"), "docs/dangling.md")
+
+	env := map[string]string{"KB_ROOT": b.kb, "INDEX_BASE": b.ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		"HOST": "127.0.0.1", "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "STUDIO_CONFIG_FILE": b.env, "HOME": home, "PW_USER": "boss", "STUDIO_PROBE": stateText}
+	if signIn {
+		env["AUTH_JWKS_URL"] = "http://127.0.0.1:9/keys"
+	}
+	for k, v := range more {
+		env[k] = v
+	}
+	os.MkdirAll(env["STUDIO_WEB_DIST"], 0o755)
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	b.s = NewWithApp(cfg, slog.New(slog.DiscardHandler), b.a, nil, nil)
+	return b
+}
+
+// onePagePDF is a PDF whose only page shows nothing and whose title is farText.
+func onePagePDF() []byte {
+	return []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n4 0 obj<</Title(" + farText + ")>>endobj\ntrailer<</Root 1 0 R/Info 4 0 R>>\n%%EOF\n")
+}
+
+func (b *linkBed) as(who, method, u, ctype string, body []byte) (int, string) {
+	b.t.Helper()
+	r := httptest.NewRequest(method, u, bytes.NewReader(body))
+	if ctype != "" {
+		r.Header.Set("Content-Type", ctype)
+	}
+	if who != "" {
+		r = auth.WithUser(r, &auth.User{ID: who, Username: who})
+	}
+	w := httptest.NewRecorder()
+	b.s.ServeHTTP(w, r)
+	out := w.Body.String()
+	if z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len())); err == nil {
+		for _, f := range z.File {
+			rc, _ := f.Open()
+			c, _ := io.ReadAll(rc)
+			rc.Close()
+			out += "\n[" + f.Name + "]\n" + string(c)
+		}
+	}
+	return w.Code, out
+}
+
+func (b *linkBed) get(who, u string) (int, string) { b.t.Helper(); return b.as(who, "GET", u, "", nil) }
+
+func (b *linkBed) json(who, method, u string, body any) (int, string) {
+	b.t.Helper()
+	j, _ := json.Marshal(body)
+	return b.as(who, method, u, "application/json", j)
+}
+
+// reads is every route that answers with a library file, for the file at p.
+func reads(p string) []string {
+	e := url.QueryEscape(p)
+	out := []string{"/api/kb/file?path=" + e, "/api/kb/raw?path=" + e, "/api/kb/download?path=" + e, "/api/kb/text?path=" + e, "/api/kb/stat?path=" + e,
+		"/api/chat/attachments/" + base64.RawURLEncoding.EncodeToString([]byte(p)) + "/download"}
+	switch filepath.Ext(p) {
+	case ".html":
+		out = append(out, "/api/kb/html?path="+e, "/api/kb/html?print=1&path="+e)
+	case ".stl":
+		out = append(out, "/api/kb/model?path="+e)
+	case ".yaml":
+		out = append(out, "/api/kb/dag?path="+e)
+	case ".pdf":
+		out = append(out, "/api/kb/pdf-info?path="+e, "/api/kb/pdf-page?page=1&path="+e)
+	}
+	return out
+}
+
+var farPaths = []string{"docs/far.md", "docs/far.html", "docs/far.stl", "docs/far.yaml", "docs/far.pdf", "docs/far.eml", "docs/away/far.md", "docs/away/sub/deep.md", "docs/twice.md"}
+
+func ownPaths() []string {
+	out := []string{"docs/vault.json", "docs/people/x/pw/credentials.md", "docs/env.txt", "docs/pw.txt"}
+	if runtime.GOOS == "linux" {
+		out = append(out, "docs/environ.txt")
+	}
+	return out
+}
+
+// Where people sign in, no route opens a file a link leads to outside the
+// library, for its administrators either, and a link inside it opens.
+func TestLinksOutOfTheLibraryAreNotOpenedWherePeopleSignIn(t *testing.T) {
+	b := newLinkBed(t, true, nil)
+	for _, who := range []string{"ada", "boss"} {
+		for _, p := range append(append([]string{}, farPaths...), ownPaths()...) {
+			for _, u := range reads(p) {
+				if c, o := b.get(who, u); c < 400 || strings.Contains(o, farText) || strings.Contains(o, stateText) {
+					t.Errorf("%s GET %s: %d %.120q", who, u, c, o)
+				}
+			}
+		}
+		for _, p := range []string{"docs/in.md", "docs/near/in.md"} {
+			for _, u := range []string{"/api/kb/file?path=" + p, "/api/kb/raw?path=" + p, "/api/kb/download?path=" + p} {
+				if c, o := b.get(who, u); c != 200 || !strings.Contains(o, nearText) {
+					t.Errorf("%s GET %s: %d %.120q", who, u, c, o)
+				}
+			}
+		}
+		for _, u := range []string{"/api/kb/tree?path=docs/away", "/api/kb/tree?path=docs/people", "/api/kb/download?folder=1&path=docs", "/api/kb/download?folder=1&path=docs/away", "/api/kb/dirs"} {
+			if c, o := b.get(who, u); strings.Contains(o, farText) || strings.Contains(o, stateText) || strings.Contains(o, "deep.md") || strings.Contains(o, `"x"`) {
+				t.Errorf("%s GET %s: %d %.200q", who, u, c, o)
+			}
+		}
+		for _, p := range []string{"docs/far.md", "docs/away", "docs/away/far.md", "docs/vault.json"} {
+			c, o := b.json(who, "POST", "/api/kb/download-items", map[string]any{"items": []any{map[string]any{"path": p}, map[string]any{"path": "docs/own.md"}}})
+			var got struct{ ID string }
+			json.Unmarshal([]byte(o), &got)
+			if got.ID != "" {
+				c, o = b.get(who, "/api/kb/download-items/"+got.ID)
+			}
+			if strings.Contains(o, farText) || strings.Contains(o, stateText) {
+				t.Errorf("%s zip of %s: %d %.200q", who, p, c, o)
+			}
+		}
+	}
+	// The listing names the link and says nothing of what it leads to.
+	if _, o := b.get("ada", "/api/kb/tree?path=docs"); !strings.Contains(o, `"far.md"`) || strings.Contains(o, fmt.Sprintf(`"size":%d`, len(farText+" far\n"))) {
+		t.Errorf("listing: %s", o)
+	}
+}
+
+// A single-user Studio follows links, and never to its own files.
+func TestLinksOfASingleUserStudio(t *testing.T) {
+	b := newLinkBed(t, false, nil)
+	for _, p := range farPaths {
+		u := "/api/kb/raw?path=" + p
+		if c, o := b.get("", u); c != 200 || !strings.Contains(o, farText) {
+			t.Errorf("GET %s: %d %.120q", u, c, o)
+		}
+	}
+	for _, p := range ownPaths() {
+		for _, u := range reads(p) {
+			if c, o := b.get("", u); c < 400 || strings.Contains(o, stateText) {
+				t.Errorf("GET %s: %d %.120q", u, c, o)
+			}
+		}
+	}
+	if c, o := b.get("", "/api/kb/tree?path=docs/people"); strings.Contains(o, `"x"`) {
+		t.Errorf("the Studio's folder listed: %d %s", c, o)
+	}
+}
+
+// The Studio's own folder inside the library is no part of it, in any mode.
+func TestTheStudiosOwnFolderInTheLibrary(t *testing.T) {
+	for _, signIn := range []bool{false, true} {
+		b := newLinkBed(t, signIn, nil)
+		// The same library with its state in it.
+		inside := filepath.Join(b.kb, "state")
+		os.MkdirAll(inside, 0o755)
+		for _, name := range []string{"user-credentials.json", "settings.json"} {
+			os.WriteFile(filepath.Join(inside, name), []byte(`{"kbMission":"`+stateText+`"}`), 0o600)
+		}
+		env := map[string]string{"INDEX_BASE": inside, "KB_ROOT": b.kb}
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		cfg := b.a.Cfg
+		cfg.IndexBase, cfg.IndexDir = inside, inside
+		b.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+		b.s = NewWithApp(cfg, slog.New(slog.DiscardHandler), b.a, nil, nil)
+		for _, u := range append(reads("state/user-credentials.json"), reads("state/settings.json")...) {
+			if c, o := b.get("boss", u); c < 400 || strings.Contains(o, stateText) {
+				t.Errorf("sign-in %v GET %s: %d %.120q", signIn, u, c, o)
+			}
+		}
+		for _, u := range []string{"/api/kb/tree?path=", "/api/kb/tree?path=state", "/api/kb/dirs", "/api/kb/download?folder=1&path="} {
+			if c, o := b.get("boss", u); strings.Contains(o, "user-credentials") || strings.Contains(o, `"state"`) || strings.Contains(o, stateText) {
+				t.Errorf("sign-in %v GET %s: %d %.200q", signIn, u, c, o)
+			}
+		}
+		for _, c := range [][3]string{
+			{"DELETE", "/api/kb/file?path=state/settings.json", ""}, {"DELETE", "/api/kb/dir?path=state", ""},
+			{"POST", "/api/kb/rename", `{"path":"state","name":"old"}`}, {"POST", "/api/kb/move", `{"paths":["state"],"dest":"docs"}`},
+			{"POST", "/api/kb/copy", `{"paths":["state"],"dest":"docs"}`}, {"POST", "/api/kb/mkdir", `{"path":"state/more"}`}} {
+			b.as("boss", c[0], c[1], "application/json", []byte(c[2]))
+			if got, err := os.ReadFile(filepath.Join(inside, "settings.json")); err != nil || !strings.Contains(string(got), stateText) {
+				t.Fatalf("sign-in %v %s %s: the Studio's settings are gone", signIn, c[0], c[1])
+			}
+			if _, err := os.Stat(filepath.Join(b.kb, "docs", "state")); err == nil {
+				t.Fatalf("sign-in %v %s %s: copied", signIn, c[0], c[1])
+			}
+			if _, err := os.Stat(filepath.Join(inside, "more")); err == nil {
+				t.Fatalf("sign-in %v %s: made", signIn, c[1])
+			}
+		}
+	}
+}
+
+// Nothing is written, moved, renamed or deleted outside the library.
+func TestWritesStayInTheLibrary(t *testing.T) {
+	b := newLinkBed(t, true, nil)
+	seen := func() string {
+		var s strings.Builder
+		filepath.Walk(b.outside, func(p string, st os.FileInfo, err error) error {
+			if err == nil {
+				c, _ := os.ReadFile(p)
+				fmt.Fprintf(&s, "%s %v %q\n", p, st.Mode(), c)
+			}
+			return nil
+		})
+		return s.String()
+	}
+	before := seen()
+	up := func(dir, name string) []byte {
+		return []byte("--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n\r\nnew\r\n--B--\r\n")
+	}
+	const form = "multipart/form-data; boundary=B"
+	type call struct {
+		method, u, ctype string
+		body             []byte
+	}
+	j := "application/json"
+	calls := []call{
+		{"POST", "/api/kb/upload?index=0&dir=docs/away", form, up("", "a.txt")},
+		{"POST", "/api/kb/upload?index=0&dir=docs/away/made", form, up("", "a.txt")},
+		{"POST", "/api/kb/upload?index=0&dir=docs", form, up("", "far.md")},
+		{"POST", "/api/kb/mkdir", j, []byte(`{"path":"docs/away/made"}`)},
+		{"POST", "/api/kb/move", j, []byte(`{"paths":["docs/own.md"],"dest":"docs/away"}`)},
+		{"POST", "/api/kb/move", j, []byte(`{"paths":["docs/away/far.md"],"dest":"real"}`)},
+		{"POST", "/api/kb/copy", j, []byte(`{"paths":["docs/own.md"],"dest":"docs/away"}`)},
+		{"POST", "/api/kb/copy", j, []byte(`{"paths":["docs/away/far.md"],"dest":"real"}`)},
+		{"POST", "/api/kb/rename", j, []byte(`{"path":"docs/away/far.md","name":"gone.md"}`)},
+		{"POST", "/api/kb/delete", j, []byte(`{"paths":["docs/away/far.md"]}`)},
+		{"DELETE", "/api/kb/file?path=docs/away/far.html", "", nil},
+		{"DELETE", "/api/kb/dir?path=docs/away/sub", "", nil},
+		{"POST", "/api/kb/upload-parts", j, []byte(`{"dir":"docs/away","path":"big.bin","name":"big.bin","size":4}`)},
+		{"PUT", "/api/kb/text", j, []byte(`{"path":"docs/away/new.txt","content":"x","create":true}`)},
+		{"PUT", "/api/kb/text", j, []byte(`{"path":"docs/dangling.md","content":"x","create":true}`)},
+		{"POST", "/api/kb/tags", j, []byte(`{"paths":["docs/away/far.md","docs/far.md"],"add":["seen"]}`)},
+		{"DELETE", "/api/chat/attachments/" + base64.RawURLEncoding.EncodeToString([]byte("docs/away/far.md")), "", nil},
+	}
+	for _, c := range calls {
+		code, o := b.as("boss", c.method, c.u, c.ctype, c.body)
+		if now := seen(); now != before {
+			t.Errorf("%s %s %s: %d %.160s\nchanged:\n%s", c.method, c.u, c.body, code, o, now)
+			before = now
+		}
+	}
+	// What was moved or copied in holds nothing from outside.
+	if got, err := os.ReadFile(filepath.Join(b.kb, "real", "far.md")); err == nil {
+		t.Errorf("a file from outside was brought in: %q", got)
+	}
+	if exec.Command("getfattr", "--version").Run() == nil {
+		if out, _ := exec.Command("getfattr", "-d", filepath.Join(b.outside, "far.md")).Output(); strings.Contains(string(out), "seen") {
+			t.Errorf("a label was written outside: %s", out)
+		}
+	}
+	// A link inside the library still takes writes.
+	if c, o := b.as("boss", "POST", "/api/kb/upload?index=0&dir=docs/near", form, up("", "b.txt")); c != 200 {
+		t.Errorf("upload through a link inside: %d %s", c, o)
+	} else if _, err := os.Stat(filepath.Join(b.kb, "real", "b.txt")); err != nil {
+		t.Error(err)
+	}
+}
+
+// notTried are routes this test leaves alone: they act on this host or the
+// network, not on a library's files.
+var notTried = regexp.MustCompile(`updates|reveal|/login|restart|quit|shutdown|exit|voice|install|/open|^(POST|PUT|DELETE) /api/(setup|access|index/location)|/stream`)
+
+// Every route of the Studio, as the source registers them, given a link out
+// of the library in every place a path could go.
+func TestNoRouteGoesThroughALinkOutOfTheLibrary(t *testing.T) {
+	b := newLinkBed(t, true, map[string]string{"PW_CLI": "/nonexistent/pw"})
+	routes := map[string]bool{}
+	re := regexp.MustCompile(`"((?:GET|POST|PUT|PATCH|DELETE) /[^"\s]+)"`)
+	filepath.Walk("..", func(p string, st os.FileInfo, err error) error {
+		if err == nil && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+			src, _ := os.ReadFile(p)
+			for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+				if !notTried.MatchString(m[1]) {
+					routes[m[1]] = true
+				}
+			}
+		}
+		return nil
+	})
+	if len(routes) < 200 {
+		t.Fatalf("found only %d routes", len(routes))
+	}
+	seen := func() string {
+		var s strings.Builder
+		filepath.Walk(b.outside, func(p string, st os.FileInfo, err error) error {
+			if err == nil {
+				c, _ := os.ReadFile(p)
+				fmt.Fprintf(&s, "%s %v %x\n", p, st.Mode(), c)
+			}
+			return nil
+		})
+		return s.String()
+	}
+	before := seen()
+	vault, _ := os.ReadFile(filepath.Join(b.ix, "user-credentials.json"))
+	keep := filepath.Join(filepath.Dir(b.kb), "keep")
+	if out, err := exec.Command("cp", "-a", b.kb, keep).CombinedOutput(); err != nil {
+		t.Skip(string(out))
+	}
+	wild := regexp.MustCompile(`\{[^}]*\}`)
+	names := []string{"path", "file", "folder", "dir", "rel", "doc", "src", "source", "from", "to", "dest", "under", "subtree", "root", "name", "key", "item", "target"}
+	for route := range routes {
+		method, pattern, _ := strings.Cut(route, " ")
+		for _, p := range []string{"docs/far.md", "docs/away", "docs/away/far.md", "docs/vault.json", "docs/environ.txt"} {
+			if method != "GET" {
+				os.RemoveAll(b.kb)
+				exec.Command("cp", "-a", keep, b.kb).Run()
+			}
+			q, body := url.Values{}, map[string]any{"paths": []string{p}, "files": []string{p}, "items": []any{map[string]any{"path": p}}, "attachments": []any{map[string]any{"path": p}},
+				"content": "written", "text": "written", "create": true, "add": []string{"seen"}, "body": "written"}
+			for _, n := range names {
+				q.Set(n, p)
+				body[n] = p
+			}
+			id := "kb"
+			if strings.Contains(pattern, "attachments") {
+				id = base64.RawURLEncoding.EncodeToString([]byte(p))
+			}
+			u := wild.ReplaceAllString(pattern, id) + "?" + q.Encode()
+			var j []byte
+			if method != "GET" {
+				j, _ = json.Marshal(body)
+			}
+			r := httptest.NewRequest(method, u, bytes.NewReader(j))
+			r.Header.Set("Content-Type", "application/json")
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			w := httptest.NewRecorder()
+			b.s.ServeHTTP(w, auth.WithUser(r.WithContext(ctx), &auth.User{ID: "boss", Username: "boss"}))
+			cancel()
+			if o := w.Body.String(); strings.Contains(o, farText) || strings.Contains(o, stateText) {
+				t.Errorf("%s of %s: %d %.200q", route, p, w.Code, o)
+			}
+			if now := seen(); now != before {
+				t.Errorf("%s of %s changed the folder outside: %d %.200q", route, p, w.Code, w.Body.String())
+				before = now
+			}
+			if now, _ := os.ReadFile(filepath.Join(b.ix, "user-credentials.json")); !bytes.Equal(now, vault) {
+				t.Errorf("%s of %s changed the Studio's own file", route, p)
+				vault = now
+			}
+		}
+	}
+}

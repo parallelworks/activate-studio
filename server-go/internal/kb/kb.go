@@ -17,6 +17,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -203,9 +204,22 @@ func HiddenName(name string) bool {
 
 // Resolve is kb.ts's resolveKb: a client's relative path inside base (the
 // main library's folder unless a library's own root is given), refused
-// with 400 when it leaves base. Like Node it checks the path as written:
-// a symbolic link inside base is followed wherever it points.
+// with 400 when it leaves base, and with 403 when a link in it leads where
+// the library may not (internal/reach). What is read or written is judged
+// again as it is opened.
 func Resolve(rel, base string) (string, error) {
+	abs, err := resolvePath(rel, base)
+	if err == nil {
+		err = reach.Check(base, abs)
+	}
+	if err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+// resolvePath is Resolve without a look at what is there.
+func resolvePath(rel, base string) (string, error) {
 	cleaned := strings.TrimLeft(rel, "/")
 	abs := jsResolve(base, cleaned)
 	if abs != base && !strings.HasPrefix(abs, base+string(filepath.Separator)) {

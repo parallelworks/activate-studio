@@ -2,7 +2,6 @@ package search
 
 import (
 	"context"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -486,7 +486,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 		hasDB := exists(filepath.Join(l.IndexRoot, sub, "db.db"))
 		isDir = hasDB
 		if !isDir && l.SourceRoot != "" {
-			if st, err := os.Stat(filepath.Join(l.SourceRoot, sub)); err == nil && st.IsDir() {
+			if st, err := reach.Stat(l.SourceRoot, filepath.Join(l.SourceRoot, sub)); err == nil && st.IsDir() {
 				isDir = true
 			}
 		}
@@ -536,7 +536,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 		if en != nil {
 			size, mtime = en.size, en.mtime
 		} else if l.SourceRoot != "" {
-			st, err := os.Stat(filepath.Join(l.SourceRoot, sub))
+			st, err := reach.Stat(l.SourceRoot, filepath.Join(l.SourceRoot, sub))
 			if err != nil {
 				return Details{}, apierr.New(404, "no such file: %s", sub)
 			}

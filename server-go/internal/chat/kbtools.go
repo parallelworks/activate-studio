@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -384,6 +385,9 @@ func (m *Module) headText(t labelTarget, rel string) string {
 	if !t.primary() && kb.Default != nil {
 		return jsval.Slice(m.libraryHead(t, rel), labelHeadChars)
 	}
+	if _, err := kb.Resolve(rel, m.A.Cfg.KBRoot); err != nil {
+		return ""
+	}
 	if b, err := os.ReadFile(kb.RootsFrom(m.A.Cfg).ExtractPath(rel)); err == nil && jsTrim(string(b)) != "" {
 		return jsval.Slice(string(b), labelHeadChars)
 	}
@@ -426,7 +430,7 @@ func (m *Module) labelEntries(t labelTarget, rel string) ([]labelEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entries, err := os.ReadDir(abs)
+		entries, err := reach.ReadDir(m.A.Cfg.KBRoot, abs)
 		if err != nil {
 			return nil, err
 		}

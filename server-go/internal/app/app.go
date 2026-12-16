@@ -35,6 +35,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
@@ -90,6 +91,7 @@ func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node)
 	if store == nil {
 		store = settings.Open(cfg.IndexBase, cfg.KBRoot, cfg.AuthEnabled(), nil)
 	}
+	reach.Set(reach.Policy{Own: ownFiles(cfg), Hold: cfg.AuthEnabled(), Allow: LinkFolders(cfg.IndexBase)})
 	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, ctx: context.Background()}
 	a.Gufi = gufi.NewRunner(gufi.NewLocal(cfg.GufiBin), log, gufi.OptionsFrom(cfg.Gufi))
 	a.Lock = NewIndexLock(cfg.IndexBase, cfg.Port)

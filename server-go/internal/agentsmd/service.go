@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 
@@ -130,7 +129,7 @@ func (s *Service) Instructions(name string) (string, string, error) {
 		if a.Name != want {
 			continue
 		}
-		b, err := os.ReadFile(a.File)
+		b, err := extensions.Read(a.File)
 		if err != nil {
 			return "", "", err
 		}

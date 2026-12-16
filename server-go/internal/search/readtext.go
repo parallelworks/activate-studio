@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // IndexTextCap is INDEX_TEXT_CAP: the most characters of a file the
@@ -35,6 +37,9 @@ type IndexedText struct {
 func (e *Engine) IndexedTextState(ctx context.Context, indexRoot, dir, name string) IndexedText {
 	remote := strings.HasPrefix(indexRoot, libraries.RemotePrefix)
 	got := IndexedText{State: "none"}
+	if !e.textHeld(indexRoot, path.Join(dir, name)) {
+		return got
+	}
 	if !e.textOnlyExternal(indexRoot) {
 		args := []string{"-n", "1", "--min-level", "0", "--max-level", "0", "-E", "SELECT wordf FROM words WHERE fname = " + q(name) + " LIMIT 1;"}
 		got = e.indexedText(ctx, indexRoot, dir, args)
@@ -137,7 +142,7 @@ func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.Command("grep", "-ril", "--include=*.md", "--include=*.txt", "--include=*.py", "--include=*.yaml",
-		"--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.venv", "--exclude-dir=__pycache__", query, kbRoot)
+		"--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.venv", "--exclude-dir=__pycache__", "-e", query, "--", kbRoot)
 	ownGroup(cmd)
 	var out capBuf
 	cmd.Stdout = &out
@@ -156,7 +161,7 @@ func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string
 	close(done)
 	rels := []string{}
 	for _, p := range strings.Split(out.String(), "\n") {
-		if p == "" || ownfile.At(p) {
+		if p == "" || ownfile.At(p) || reach.Check(kbRoot, p) != nil {
 			continue
 		}
 		if len(rels) >= limit {

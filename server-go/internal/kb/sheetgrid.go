@@ -97,11 +97,14 @@ type Grid struct {
 
 // Sheet reads sheet `want` of the workbook at abs (the active sheet when
 // want is negative).
-func (g *Grid) Sheet(abs string, want int) (*GridSheet, error) {
+func (g *Grid) Sheet(abs string, want int) (*GridSheet, error) { return g.sheetOf(abs, abs, want) }
+
+// sheetOf is Sheet of the file at abs, read by the path from (Source.Path).
+func (g *Grid) sheetOf(abs, from string, want int) (*GridSheet, error) {
 	if !GridSuffixes[strings.ToLower(ExtName(abs))] {
 		return nil, Error(415, "Only Excel workbooks (.xlsx) are read into the grid here.")
 	}
-	st, err := os.Stat(abs)
+	st, err := os.Stat(from)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +118,7 @@ func (g *Grid) Sheet(abs string, want int) (*GridSheet, error) {
 	if hit != nil {
 		return hit, nil
 	}
-	out, err := readGridSheet(abs, want)
+	out, err := readGridSheet(from, want)
 	if err != nil {
 		return nil, err
 	}
@@ -513,10 +516,11 @@ func sheetDrawings(abs string, idx int) (charts, pictures int) {
 // for the grid, with the workbook's sheet names. Tagged with the file's
 // version, so a browser holding it is answered 304.
 func (m *Module) sheetGrid(w http.ResponseWriter, r *http.Request) error {
-	_, _, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
+	defer src.Close()
 	want := -1
 	if s := qs(r, "sheet"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -525,10 +529,10 @@ func (m *Module) sheetGrid(w http.ResponseWriter, r *http.Request) error {
 		}
 		want = n
 	}
-	if fresh(w, r, abs, "sheet"+strconv.Itoa(want)) {
+	if fresh(w, r, src.Path(), "sheet"+strconv.Itoa(want)) {
 		return nil
 	}
-	out, err := m.Grid.Sheet(abs, want)
+	out, err := m.Grid.sheetOf(src.Abs, src.Path(), want)
 	if err != nil {
 		w.Header().Del("ETag")
 		w.Header().Del("Cache-Control")

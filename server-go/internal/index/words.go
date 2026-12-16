@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
@@ -48,9 +49,11 @@ var excludeDirs = map[string]bool{
 // WordsOptions are enrich.py's arguments that bear on the words.
 type WordsOptions struct {
 	KBRoot, Index, Cache string
-	Subdir               string
-	NoRecurse            bool
-	Jobs                 int
+	// Root is the folder of the library KBRoot is in; "" is KBRoot.
+	Root      string
+	Subdir    string
+	NoRecurse bool
+	Jobs      int
 	// NoDocuments: PDFs and Office documents index by name only.
 	NoDocuments bool
 	// Soffice set: the formats LibreOffice reads are read from the cache.
@@ -134,6 +137,16 @@ type wordFile struct {
 	name, suffix string
 	ino          uint64
 	text         bool // read from the file itself
+	// st is the file as it was listed, and dir its folder.
+	st, dir os.FileInfo
+}
+
+// root is the library's folder.
+func (o WordsOptions) root() string {
+	if o.Root != "" {
+		return o.Root
+	}
+	return o.KBRoot
 }
 
 type wordDir struct {
@@ -221,10 +234,10 @@ func WriteWords(ctx context.Context, o WordsOptions) (WordsResult, error) {
 		}
 		wd := wordDir{db: dbfile, rel: rel}
 		src := filepath.Join(o.KBRoot, rel)
-		if st, err := os.Stat(src); err != nil {
+		if st, err := reach.Stat(o.root(), src); err != nil {
 			warn(fmt.Sprintf("  cannot list %s: %s", src, pyErr(err)))
 		} else if st.IsDir() && !excludedRel(rel, skip) {
-			wd.files, wd.nameOnly, wd.listed = listWordFiles(src, st, rel, cacheable, o, fileLevel, warn)
+			wd.files, wd.nameOnly, wd.listed = listWordFiles(src, st, rel, cacheable, o, warn)
 		}
 		dirs = append(dirs, wd)
 		return nil
@@ -348,7 +361,7 @@ func notIndexed(o WordsOptions, dirs []wordDir, texted, cacheable, skip map[stri
 			return nil
 		}
 		abs := filepath.Join(o.KBRoot, filepath.FromSlash(rel))
-		st, err := os.Stat(abs)
+		st, err := reach.Stat(o.root(), abs)
 		if err != nil || !st.Mode().IsRegular() || ownfile.At(abs) || online && dataless.Is(abs, st) {
 			return nil
 		}
@@ -387,11 +400,16 @@ func excludedRel(rel string, skip map[string]bool) bool {
 }
 
 // listWordFiles are the files of a source folder whose text is indexed,
-// sorted by name, with their inodes (enrich.py's plan). With fileLevel, a
+// sorted by name, with their inodes (enrich.py's plan). With file level builds, a
 // file that not everyone who can enter the folder may read is left out
 // and counted: its folder's db.db is readable by all of them.
-func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[string]bool, o WordsOptions, fileLevel bool, warn func(string)) ([]wordFile, int, bool) {
-	entries, err := os.ReadDir(src)
+func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[string]bool, o WordsOptions, warn func(string)) ([]wordFile, int, bool) {
+	folder, err := reach.OpenDir(o.root(), src)
+	var entries []reach.Entry
+	if err == nil {
+		defer folder.Close()
+		entries, err = folder.Entries()
+	}
 	if err != nil {
 		warn(fmt.Sprintf("  cannot list %s: %s", src, pyErr(err)))
 		return nil, 0, false
@@ -407,7 +425,12 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if ownfile.At(abs) {
 			continue
 		}
-		st, err := os.Stat(abs)
+		var st os.FileInfo
+		if e.Type().IsRegular() {
+			st, err = e.Info()
+		} else {
+			st, err = folder.StatIn(e.Name())
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
 				warn(fmt.Sprintf("  cannot read %s: %s", abs, pyErr(err)))
@@ -432,11 +455,11 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if online && dataless.Is(abs, st) {
 			continue
 		}
-		if fileLevel && !posixaccess.Shared(srcSt, st) {
+		if !textAllowed(srcSt, st) {
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(st), text: isText, st: st, dir: srcSt})
 	}
 	return out, nameOnly, true
 }
@@ -547,9 +570,9 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 // readWordText is f's text as its words row holds it; ok is false where
 // there is none to read.
 func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
+	abs := filepath.Join(o.KBRoot, rel, f.name)
 	if f.text {
-		abs := filepath.Join(o.KBRoot, rel, f.name)
-		b, err := readTextFile(abs, o.Download)
+		b, err := readTextFile(abs, f, o)
 		if err != nil {
 			if o.Unread != nil {
 				o.Unread(extract.Unread{Path: filepath.ToSlash(filepath.Join(rel, f.name)), Reason: extract.ReasonFor(abs, err)})
@@ -558,7 +581,13 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		}
 		return pytext.ReadText(b, extract.MaxText), true
 	}
-	b, err := os.ReadFile(extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name))))
+	// An entry is the text of the file listed, not of one that was at its
+	// path before.
+	entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name)))
+	if !extract.Of(entry, abs, f.st) {
+		return "", false
+	}
+	b, err := os.ReadFile(entry)
 	if err != nil {
 		return "", false
 	}
@@ -571,16 +600,38 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 
 // readTextFile is the head of a text file. One online only, to be
 // downloaded, is fetched first (dataless.Fetch).
-func readTextFile(abs string, download bool) ([]byte, error) {
-	if download && dataless.Possible() {
+func readTextFile(abs string, f wordFile, o WordsOptions) ([]byte, error) {
+	if o.Download && dataless.Possible() {
 		if st, err := os.Stat(abs); err == nil && dataless.Is(abs, st) {
 			if err := dataless.Fetch(abs); err != nil {
 				return nil, fmt.Errorf("%w: %v", extract.ErrDownload, err)
 			}
 		}
 	}
-	return readHead(abs)
+	in, err := reach.Open(o.root(), abs)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	// The file listed, read by those who could read it then.
+	now, err := in.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(f.st, now) || !textAllowed(f.dir, now) {
+		return nil, errFileChanged
+	}
+	return readHead(in)
 }
+
+// textAllowed says whether the text of the file st may be in the index of
+// its folder dir, by their permissions. It is asked as the file is listed
+// and again of the file opened.
+func textAllowed(dir, st os.FileInfo) bool {
+	return !posixaccess.FileLevel() || posixaccess.Shared(dir, st)
+}
+
+var errFileChanged = errors.New("the file changed while it was read")
 
 // spare runs each(i) for every i below n, on this goroutine and on as many
 // more as sem has free slots for: a sync of one big folder reads its files
@@ -1373,11 +1424,6 @@ const WordsStub = "CREATE TABLE words (tinode, fname, wordf, words, rank)"
 // readHead reads a text file, enough of it for MaxText characters: four
 // bytes each at most, and twice that for "\r\n" pairs newline
 // translation joins.
-func readHead(file string) ([]byte, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func readHead(f io.Reader) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, int64(extract.MaxText)*8))
 }

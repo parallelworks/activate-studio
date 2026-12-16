@@ -170,11 +170,11 @@ func (m *Module) downloadItems(w http.ResponseWriter, r *http.Request) error {
 			switch {
 			case st.IsDir():
 				dir = true
-				if got, err = localFolderFiles(abs, top); err != nil {
+				if got, err = localFolderFiles(root, abs, top); err != nil {
 					return err
 				}
 			case st.Mode().IsRegular() && !HiddenName(st.Name()) && !ownfile.At(abs):
-				got = []zipFile{{name: top, abs: abs, size: st.Size(), mod: st.ModTime()}}
+				got = []zipFile{{name: top, abs: abs, root: root, size: st.Size(), mod: st.ModTime()}}
 			default:
 				return Error(400, "%s is not a file or folder that can be downloaded", path.Base(it.sub))
 			}

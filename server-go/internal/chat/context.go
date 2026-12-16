@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // context.ts: the system prompt for one reply.
@@ -45,6 +46,10 @@ type promptCache struct {
 
 func statSig(p string) string {
 	st, err := os.Stat(p)
+	return sigOf(st, err)
+}
+
+func sigOf(st os.FileInfo, err error) string {
 	if err != nil {
 		return "-"
 	}
@@ -52,7 +57,7 @@ func statSig(p string) string {
 }
 
 func (m *Module) promptSig() string {
-	return statSig(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)) + "|" + statSig(filepath.Join(m.A.Cfg.GufiIndex, "db.db"))
+	return sigOf(reach.Stat(m.A.Cfg.KBRoot, filepath.Join(m.A.Cfg.KBRoot, conventionsFile))) + "|" + statSig(filepath.Join(m.A.Cfg.GufiIndex, "db.db"))
 }
 
 // InvalidateContext is invalidateContext.
@@ -166,7 +171,7 @@ func (m *Module) staticPrompt(ctx context.Context) string {
 	m.prompt.mu.Unlock()
 	kbRoot := m.A.Cfg.KBRoot
 	conventions := ""
-	if b, err := os.ReadFile(filepath.Join(kbRoot, conventionsFile)); err == nil {
+	if b, err := reach.ReadFile(kbRoot, filepath.Join(kbRoot, conventionsFile)); err == nil {
 		conventions = string(b)
 	}
 	statsLine := "Corpus index not yet built; search_kb falls back to grep."
