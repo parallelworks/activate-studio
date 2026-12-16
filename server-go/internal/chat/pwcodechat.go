@@ -887,8 +887,9 @@ func contextBetween(c *conversations.Conversation, after, upto, current string) 
 	}
 	var lines []string
 	for _, mm := range msgs[start:end] {
-		// A fallback note (fallbackNote) is about pw code, not for it.
-		if mm.ID == current || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
+		// A fallback note (fallbackNote) is about pw code, not for it. A
+		// message that was not sent is no turn: sent again, it is there.
+		if mm.ID == current || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
 		who := "The person"
@@ -956,7 +957,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// machine is the one a first message was to start on, which the chat
 	// does not have yet.
 	machine := ""
+	// may is that pw code may have the message, though its sending failed.
+	may := false
 	fail := func(err error) error {
+		if !may {
+			m.Conv.MarkUnsent(convID, msgID)
+		}
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
 		var signIn *signInError
@@ -1166,6 +1172,8 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
+		_, cut := unreached(err)
+		may = cut && pwssh.Of(err) == nil
 		return fail(m.goneErr(ctx, r, t, m.sentUnsure(err, t)))
 	}
 	if link.Owed != nil || told != "" {
