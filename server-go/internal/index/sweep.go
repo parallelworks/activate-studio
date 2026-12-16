@@ -35,9 +35,10 @@ const pruneAllEvery = time.Hour
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
 func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
 	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
 }
 
 // pruneCache removes cache entries whose source file no longer exists,
