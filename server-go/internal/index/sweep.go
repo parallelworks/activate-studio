@@ -876,6 +876,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		ix.mu.Lock()
 		ix.status.SweepIntervalSec = sec
 		ix.mu.Unlock()
+		// Again, where a folder could not be written at the start.
+		if err := ix.applyLinks(ctx); err != nil {
+			log("index: links that lead outside the library: " + err.Error())
+		}
 		if sec > 0 && !ix.Running() {
 			ix.Sweep(ctx, log)
 			if afterSweep != nil {

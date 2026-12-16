@@ -32,18 +32,8 @@ import (
 type linksFile struct {
 	Folders []string `json:"folders"`
 	// Applied is the rule the index was last brought in step with
-	// (linkRule).
+	// (reach.Rule).
 	Applied string `json:"applied,omitempty"`
-}
-
-// linkRule is the rule links are opened by now.
-func linkRule() string {
-	p, _ := reach.Current()
-	b, _ := json.Marshal(struct {
-		Hold  bool     `json:"hold"`
-		Allow []string `json:"allow"`
-	}{p.Hold, p.Allow})
-	return string(b)
 }
 
 var linksFileMu sync.Mutex
@@ -85,18 +75,22 @@ type Link struct {
 	// Own: it leads to the Studio's own files, which no list lets through.
 	Own     bool `json:"own,omitempty"`
 	refused bool
-	// text: it leads to a file, so its folder's index may hold its text.
+	// text: its folder's index may hold its text, as it leads to no folder,
+	// or to nothing that is there now.
 	text bool
+	// changed: it is not the link that was indexed, so its folder's index
+	// may hold the text of where it led.
+	changed bool
 }
 
 // outsideLinks are the links the index names that lead outside the main
-// library, or to the Studio's own files in it.
+// library, or to the Studio's own files in it, and those changed since.
 func (ix *Indexer) outsideLinks(ctx context.Context) ([]Link, error) {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) || ix.App == nil || ix.App.Gufi == nil {
 		return nil, nil
 	}
 	res, err := ix.App.Gufi.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: []string{"-n", strconv.Itoa(min(max(runtime.NumCPU(), 1), 16)), "-d", gufi.Delim,
-		"-E", "SELECT rpath(sname, sroll, name) FROM vrpentries WHERE type = 'l';", ix.P.GufiIndex}})
+		"-E", "SELECT rpath(sname, sroll, name), linkname FROM vrpentries WHERE type = 'l';", ix.P.GufiIndex}})
 	if err != nil {
 		return nil, err
 	}
@@ -104,12 +98,16 @@ func (ix *Indexer) outsideLinks(ctx context.Context) ([]Link, error) {
 		return nil, gufi.RawError(string(res.Stdout), res.Stderr)
 	}
 	var out []Link
-	for _, row := range gufi.ParseRows(string(res.Stdout), 1) {
+	for _, row := range gufi.ParseRows(string(res.Stdout), 2) {
 		rel := ix.History.kbRel(row[0])
 		if rel == "" {
 			continue
 		}
 		abs := filepath.Join(ix.P.KBRoot, filepath.FromSlash(rel))
+		if !sameLink(abs, row[1]) {
+			out = append(out, Link{Path: rel, changed: true})
+			continue
+		}
 		no := reach.Check(ix.P.KBRoot, abs)
 		l := Link{Path: rel, refused: reach.Refused(no), Own: errors.Is(no, reach.ErrOwn)}
 		if !l.refused && !reach.Outside(ix.P.KBRoot, abs) {
@@ -119,11 +117,25 @@ func (ix *Indexer) outsideLinks(ctx context.Context) ([]Link, error) {
 			continue
 		}
 		st, err := os.Stat(abs)
-		l.text = err == nil && st.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist)
+		l.text = err != nil || !st.IsDir()
 		out = append(out, l)
 	}
 	slices.SortFunc(out, func(a, b Link) int { return strings.Compare(a.Path, b.Path) })
 	return out, nil
+}
+
+// sameLink says whether there is a link at abs that leads to target, and
+// not by way of another link, which may have changed.
+func sameLink(abs, target string) bool {
+	to, err := os.Readlink(abs)
+	if err != nil || to != target {
+		return false
+	}
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(filepath.Dir(abs), to)
+	}
+	st, err := os.Lstat(to)
+	return err != nil || st.Mode()&fs.ModeSymlink == 0
 }
 
 // applyLinks brings the index in step with the rule links are opened by,
@@ -131,7 +143,7 @@ func (ix *Indexer) outsideLinks(ctx context.Context) ([]Link, error) {
 // that lead outside are indexed again, whole, so the text of a link not
 // opened goes and that of one now opened comes.
 func (ix *Indexer) applyLinks(ctx context.Context) error {
-	was, now := ix.readLinks().Applied, linkRule()
+	was, now := ix.readLinks().Applied, reach.Rule()
 	if was == now {
 		return nil
 	}
@@ -142,10 +154,10 @@ func (ix *Indexer) applyLinks(ctx context.Context) error {
 	var folders []string
 	for _, l := range links {
 		// Before there was a rule every link was followed.
-		if !l.text || was == "" && !l.refused {
+		if !l.changed && (!l.text || was == "" && !l.refused) {
 			continue
 		}
-		if l.refused {
+		if l.refused || l.changed {
 			os.Remove(extract.CacheFile(ix.P.ExtractCache, l.Path))
 		}
 		dir := path.Dir(l.Path)
@@ -194,7 +206,15 @@ func (ix *Indexer) applyLinks(ctx context.Context) error {
 			if c.aborted() {
 				return ErrCancelled
 			}
-			if !exists(filepath.Join(ix.P.GufiIndex, dir, "db.db")) {
+			at := filepath.Join(ix.P.GufiIndex, dir)
+			if !exists(filepath.Join(at, "db.db")) {
+				continue
+			}
+			// No folder of the library any more: a sync would take it out
+			// of the index.
+			if st, err := reach.Lstat(ix.P.KBRoot, filepath.Join(ix.P.KBRoot, dir)); dir != "" && (errors.Is(err, fs.ErrNotExist) || reach.Refused(err) || err == nil && !st.IsDir()) {
+				failed = errors.Join(failed, rmTree(at), rmTree(filepath.Join(ix.P.ExtractCache, dir)))
+				ix.afterChange(dir)
 				continue
 			}
 			if err := c.indexAlone(dir); err != nil {

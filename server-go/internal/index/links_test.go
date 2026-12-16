@@ -139,7 +139,7 @@ func TestAnIndexIsBroughtInStepWithTheRuleForLinks(t *testing.T) {
 	}
 	// Once: nothing is queued at the next start.
 	n := f.ix.readLinks()
-	if n.Applied != linkRule() {
+	if n.Applied != reach.Rule() {
 		t.Errorf("applied %q", n.Applied)
 	}
 
@@ -272,4 +272,56 @@ func TestNothingFromOutsideIsIndexedWhileFoldersAreSwapped(t *testing.T) {
 		t.Error("no build finished: the test shows nothing")
 	}
 	t.Log(finished, "of 15 builds finished")
+}
+
+// What was indexed through links goes also where a link's file is not there
+// at the start, and where the link was removed or replaced since.
+func TestTheTextOfLinksNotThereAnyMoreGoes(t *testing.T) {
+	for name, change := range map[string]func(f *fixture, out string){
+		"its file is missing for now": func(f *fixture, out string) { os.Rename(out, out+".aside") },
+		"removed":                     func(f *fixture, _ string) { os.Remove(filepath.Join(f.kb, "docs", "far.md")) },
+		"replaced by a file": func(f *fixture, _ string) {
+			os.Remove(filepath.Join(f.kb, "docs", "far.md"))
+			write(f.t, filepath.Join(f.kb, "docs", "far.md"), "now here\n")
+		},
+		"leads into the library now": func(f *fixture, _ string) {
+			os.Remove(filepath.Join(f.kb, "docs", "far.md"))
+			os.Symlink("plain.md", filepath.Join(f.kb, "docs", "far.md"))
+		},
+		"a folder now": func(f *fixture, _ string) {
+			os.Remove(filepath.Join(f.kb, "docs", "far.md"))
+			os.Mkdir(filepath.Join(f.kb, "docs", "far.md"), 0o755)
+		},
+		"its folder removed": func(f *fixture, _ string) { os.RemoveAll(filepath.Join(f.kb, "docs")) },
+		"its folder a link now": func(f *fixture, out string) {
+			os.RemoveAll(filepath.Join(f.kb, "docs"))
+			os.Symlink(out, filepath.Join(f.kb, "docs"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, out := linkFixture(t)
+			for _, other := range []string{"own.md", "away"} {
+				os.Remove(filepath.Join(f.kb, "docs", other))
+			}
+			reach.Reset()
+			reach.Set(reach.Policy{Hold: true, Allow: []string{out, f.base}})
+			f.build()
+			if len(f.holds("marlinquartz")) == 0 {
+				t.Fatal("the test's index does not hold what it should lose")
+			}
+			reach.Reset()
+			change(f, out)
+			f.hold(true)
+			if err := f.ix.applyLinks(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			f.settle()
+			if at := f.holds("marlinquartz"); len(at) > 0 {
+				t.Errorf("still in %v", at)
+			}
+			if f.ix.readLinks().Applied != reach.Rule() {
+				t.Error("not recorded as done")
+			}
+		})
+	}
 }

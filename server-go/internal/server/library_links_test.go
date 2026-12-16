@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // A library with links: one to a file in it, and others that lead out of it
@@ -441,5 +443,67 @@ func TestNoRouteGoesThroughALinkOutOfTheLibrary(t *testing.T) {
 				vault = now
 			}
 		}
+	}
+}
+
+// Until the index is in step with the rule for links, the Query page gives
+// its text to administrators alone, and says why.
+func TestTheIndexsTextWaitsForTheRule(t *testing.T) {
+	bin := "/opt/gufi/bin"
+	if _, err := os.Stat(filepath.Join(bin, "gufi_query")); err != nil {
+		t.Skip("no GUFI")
+	}
+	b := newLinkBed(t, true, map[string]string{"GUFI_BIN": bin, "QUERY_EXPORTERS": "everyone"})
+	tree := filepath.Join(b.ix, "gufi", "kb")
+	os.MkdirAll(filepath.Dir(tree), 0o755)
+	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), b.kb, filepath.Dir(tree)).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), filepath.Join(tree, "docs", "db.db"),
+		"CREATE VIRTUAL TABLE words USING fts5(tinode, fname, wordf); INSERT INTO words VALUES ('1', 'far.md', '"+farText+"');").CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	mark := func(applied string) {
+		v, _ := json.Marshal(map[string]any{"folders": []string{}, "applied": applied})
+		if err := os.WriteFile(filepath.Join(b.ix, app.LinksFile), v, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := []map[string]any{
+		{"library": "kb", "sql": "SELECT fname, wordf FROM words"},
+		{"library": "kb", "sql": "SELECT name FROM entries WHERE EXISTS (SELECT 1 FROM \"WORDS\" WHERE wordf LIKE 'marlin%')"},
+		{"library": "kb", "sql": "SELECT c0 FROM words_content"},
+		{"library": "kb", "sql": "SELECT ctext FROM gchunks"},
+		{"library": "kb", "builder": map[string]any{"filters": []map[string]any{{"field": "text", "op": "match", "value": farText}}}},
+		{"library": "all", "sql": "SELECT fname, wordf FROM words"},
+	}
+	ask := func(who, route string, body map[string]any) (int, string) {
+		if route != "/api/query" {
+			body = maps.Clone(body)
+			body["destination"], body["name"] = "server", fmt.Sprintf("x%d.tsv", time.Now().UnixNano())
+		}
+		return b.json(who, "POST", route, body)
+	}
+	for _, applied := range []string{"", `{"hold":false,"allow":null}`} {
+		mark(applied)
+		for _, q := range text {
+			code, out := ask("ada", "/api/query", q)
+			if strings.Contains(out, farText) || strings.Contains(out, `"far.md"`) || !strings.Contains(out, "being updated") {
+				t.Errorf("applied %q, %v: %d %.300s", applied, q, code, out)
+			}
+		}
+		if code, out := ask("ada", "/api/query", map[string]any{"library": "kb", "sql": "SELECT name FROM entries"}); code != 200 || !strings.Contains(out, "own.md") {
+			t.Errorf("names: %d %.300s", code, out)
+		}
+		if code, out := ask("boss", "/api/query", text[0]); code != 200 || !strings.Contains(out, farText) {
+			t.Errorf("administrator: %d %.300s", code, out)
+		}
+		if code, out := ask("ada", "/api/query/export", text[0]); code == 200 || !strings.Contains(out, "being updated") {
+			t.Errorf("export: %d %.300s", code, out)
+		}
+	}
+	mark(reach.Rule())
+	if code, out := ask("ada", "/api/query", text[0]); code != 200 || !strings.Contains(out, farText) {
+		t.Errorf("once in step: %d %.300s", code, out)
 	}
 }

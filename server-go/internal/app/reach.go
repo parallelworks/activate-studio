@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // LinksFile, in INDEX_BASE, holds the folders outside the main library that
@@ -22,6 +23,21 @@ func LinkFolders(indexBase string) []string {
 		return nil
 	}
 	return v.Folders
+}
+
+// LinksInStep says whether the main library's index is in step with the
+// rule links are opened by now (internal/index, applyLinks): until it is,
+// it may hold the text of links that are not opened any more.
+func LinksInStep(indexBase string) bool {
+	p, ok := reach.Current()
+	if !ok || !p.Hold {
+		return true
+	}
+	var v struct {
+		Applied string `json:"applied"`
+	}
+	b, err := os.ReadFile(filepath.Join(indexBase, LinksFile))
+	return err == nil && json.Unmarshal(b, &v) == nil && v.Applied == reach.Rule()
 }
 
 // ownFiles are the folders and files the Studio keeps for itself, which no

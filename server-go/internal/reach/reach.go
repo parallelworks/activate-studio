@@ -102,6 +102,17 @@ func Current() (Policy, bool) {
 	return Policy{}, false
 }
 
+// Rule is what decides which links are opened, written out: the main
+// library's index is in step with the rule it was last brought in step with.
+func Rule() string {
+	p, _ := Current()
+	b, _ := json.Marshal(struct {
+		Hold  bool     `json:"hold"`
+		Allow []string `json:"allow"`
+	}{p.Hold, p.Allow})
+	return string(b)
+}
+
 // EnvName is the variable a child process reads its policy from.
 const EnvName = "STUDIO_LIBRARY_REACH"
 
