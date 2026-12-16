@@ -52,6 +52,11 @@ func (m *Module) failure(err error) (said, detail string) {
 		m.A.Log.Warn("pw code chat: the machine dropped the connection before the login, so the message was not sent", "site", d.Site, "err", d.Said)
 		return remote.ShortName(d.Site) + " is not accepting connections now, so your message was not sent. Try again in a minute.", d.Said
 	}
+	var u *unreachedMachine
+	if errors.As(err, &u) {
+		m.A.Log.Warn("pw code chat: the machine cannot be reached, so the message was not sent", "machine", u.name, "err", u.said)
+		return u.Error(), u.said
+	}
 	return pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), ""
 }
 

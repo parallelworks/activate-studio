@@ -959,6 +959,24 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	// Where the person chose to start it counts for the session a first
 	// message makes; a later one works in the folder they chose then.
+	//
+	// Before anything else that goes there over pw ssh, the folder it works
+	// in included, pw code on the Studio's own machine is asked whether it
+	// is signed in: without that it would retry for minutes and then fail.
+	asked := false
+	signedIn := func() error {
+		own := m.ownCluster()
+		if asked || own == "" {
+			return nil
+		}
+		asked = true
+		return m.signInBefore(ctx, r, own, agentSiteName(own), directMachine, prior == nil || prior.Session == "")
+	}
+	if at := strings.TrimSpace(deref(body.PWCodeMachine)); prior != nil && prior.Session != "" && !prior.Relay || (prior == nil || prior.Session == "") && (at == "" || at == directMachine) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	start, err := m.startFor(r, body, c, prior)
 	if err != nil {
 		return fail(err)
@@ -972,16 +990,14 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			return fail(errors.New("the conversation is gone"))
 		}
 	}
+	if machine == "" && (prior == nil || !prior.Relay) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
 	if err != nil {
 		return fail(err)
-	}
-	// Not sent where pw code cannot reach a model: it would retry for
-	// minutes and then fail.
-	if !t.relay {
-		if err := m.signInBefore(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), directMachine); err != nil {
-			return fail(err)
-		}
 	}
 	t.chatModel = StripAvailabilityMark(jsString(body.Model))
 	// A pick is for the session a first message makes: one the chat has

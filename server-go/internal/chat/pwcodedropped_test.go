@@ -1,11 +1,14 @@
 package chat
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -128,5 +131,87 @@ func TestAMessageWhosePipeBreaksIsNotSentAgain(t *testing.T) {
 	}
 	if !strings.Contains(sse, "The connection to testcluster closed as your message was sent, so pw code there may have it.") || strings.Contains(sse, "was not sent") {
 		t.Errorf("%s", sse)
+	}
+}
+
+// signInNowOf is GET /api/chat/pwcode/signin/now for cy.
+func signInNowOf(t *testing.T, m *Module) (state, code string, took time.Duration) {
+	t.Helper()
+	at := time.Now()
+	rec := httptest.NewRecorder()
+	if err := m.signInRoutesHandler(t, "GET /api/chat/pwcode/signin/now")(rec, as("cy", http.MethodGet, "/api/chat/pwcode/signin/now?machine=studio", "")); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		SignIn struct{ State string }
+		Device struct{ Code string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err, rec.Body.String())
+	}
+	return out.SignIn.State, out.Device.Code, time.Since(at)
+}
+
+// A page that opens hears at once that the machine is being checked, then
+// that pw code there is not signed in, and, opened again while a code waits
+// for approval, the code.
+func TestAPageThatOpensHearsHowTheSignInStands(t *testing.T) {
+	f := &fakePW{script: helloTurn, status: map[string]any{"machineId": "d9", "hostname": "login1"}}
+	m := unsignedCluster(t, f, &clusterWhoami{})
+	asked := &atomic.Int32{}
+	pwSites().Daemon.SetSignInSpawn(func(resource, key string) *exec.Cmd {
+		asked.Add(1)
+		return exec.Command("sh", "-c", "sleep 1; echo \"no context configured\"; echo \"@@studio-whoami 1\"")
+	})
+	state, _, took := signInNowOf(t, m)
+	if state != pwcode.SignInChecking || took > 900*time.Millisecond {
+		t.Fatalf("at first: %q after %s", state, took)
+	}
+	waitFor(t, func() bool { s, _, _ := signInNowOf(t, m); return s == pwcode.SignedOut })
+	// The looks while it was asked started no more of them.
+	if asked.Load() != 1 {
+		t.Errorf("asked %d times", asked.Load())
+	}
+	newDeviceMachine(t, m, &clusterWhoami{})
+	deviceCall(t, m, http.MethodPost, "/api/chat/pwcode/signin/device", `{"machine":"studio"}`)
+	if st := waitDevice(t, m, pwcode.DeviceWaiting); st.Code == "" {
+		t.Fatal(st)
+	}
+	if _, code, _ := signInNowOf(t, m); code != "WXYZ-1234" {
+		t.Errorf("opened again: code %q", code)
+	}
+	pwSites().Daemon.CancelDeviceSignIn("testcluster", "cy-own-key")
+}
+
+// Where pw code is not signed in, or the machine cannot be reached, the
+// chat says which, and nothing else is asked of the machine: no folder is
+// made and no pw code started.
+func TestTheSignInIsCheckedBeforeAnythingElse(t *testing.T) {
+	for _, tc := range []struct{ name, whoami, want string }{
+		{"not signed in", `echo "no context configured"; echo "@@studio-whoami 1"`, "pw code on testcluster is not signed in to ACTIVATE"},
+		{"not reached", `echo "2026-12-15T18:02:11Z [ERROR] cluster is not running" >&2; exit 1`, `"message":"The Studio cannot reach testcluster now, so your message was not sent. Try again in a minute.","kind":"pwcode","detail":"cluster is not running"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ran, cli := filepath.Join(dir, "ran"), filepath.Join(dir, "pw")
+			os.WriteFile(cli, []byte("#!/bin/sh\necho \"$@\" >> "+ran+"\necho /home/cy/studio-chat\n"), 0o755)
+			f := &fakePW{script: helloTurn, status: map[string]any{"machineId": "d9", "hostname": "login1"}}
+			m := signInStudio(t, f, "PW_CLI", cli)
+			// No library of their own there, so a folder is to be made.
+			prev := m.A.Providers.SpaceFolder
+			m.A.Providers.SpaceFolder = nil
+			t.Cleanup(func() { m.A.Providers.SpaceFolder = prev })
+			d := pwSites().Daemon
+			d.SetSignInSpawn(func(resource, key string) *exec.Cmd { return exec.Command("sh", "-c", tc.whoami) })
+			bridges := &atomic.Int32{}
+			d.SetBridgeSpawn(func(resource, key string) *exec.Cmd { bridges.Add(1); return exec.Command("false") })
+			sse := sendAs(t, m, "cy", m.Conv.CreateWith(nil, "cy", nil, nil).ID, "u1", "", "")
+			if !strings.Contains(sse, tc.want) || strings.Contains(sse, "[ERROR]") {
+				t.Errorf("%s", sse)
+			}
+			if b, _ := os.ReadFile(ran); len(b) > 0 || bridges.Load() != 0 || sentTo(f) != 0 {
+				t.Errorf("ran %q, bridges %d", b, bridges.Load())
+			}
+		})
 	}
 }

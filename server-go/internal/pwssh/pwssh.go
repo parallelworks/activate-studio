@@ -60,7 +60,9 @@ func Plain(said string) string { return stamp.ReplaceAllString(said, "") }
 // "failed to start SSH connection" only where the ssh handshake or login
 // failed, before it opened any session, while a warning of a handshake it
 // got over comes earlier. A login the machine refused is not one: another
-// try is refused the same way, and counts against the person there.
+// try is refused the same way, and counts against the person there. Nor is
+// a machine whose host key is not the one ACTIVATE has for it, or for which
+// it has none: that one was not to be connected to.
 func Dropped(site, stderr string) *DroppedError {
 	last := ""
 	for _, l := range strings.Split(stderr, "\n") {
@@ -69,8 +71,13 @@ func Dropped(site, stderr string) *DroppedError {
 		}
 	}
 	said := Plain(last)
-	if !strings.Contains(said, "failed to start SSH connection: ") || strings.Contains(said, "unable to authenticate") || strings.Contains(said, "no common algorithm") {
+	if !strings.Contains(said, "failed to start SSH connection: ") {
 		return nil
+	}
+	for _, refusal := range []string{"unable to authenticate", "no common algorithm", "host key"} {
+		if strings.Contains(strings.ToLower(said), refusal) {
+			return nil
+		}
 	}
 	return &DroppedError{Site: site, Said: said}
 }

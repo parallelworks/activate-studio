@@ -1178,7 +1178,7 @@ func (m *Module) codeListing(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	m.annotateSignIns(r, objs, clusters)
+	m.annotateSignIns(r, objs, clusters, signInWait)
 	return reqbody.OK(w, jsonv.NewObject("machines", machines, "sessions", rows))
 }
 

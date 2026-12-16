@@ -34,8 +34,11 @@ const (
 	// or revoked API key or token.
 	SignInExpired = "expired"
 	// SignInUnknown is a machine that did not say: pw ssh failed, or pw
-	// there could not reach the platform. It blocks nothing.
+	// there could not reach the platform. SignIn.Unreached tells the two
+	// apart.
 	SignInUnknown = "unknown"
+	// SignInChecking is a machine being asked now.
+	SignInChecking = "checking"
 )
 
 // SignIn is how pw code on one machine stands with ACTIVATE.
@@ -55,7 +58,10 @@ type SignIn struct {
 	Label   string `json:"label"`
 	Message string `json:"message,omitempty"`
 	// Detail is what pw there said, for a details toggle.
-	Detail    string    `json:"detail,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	// Unreached: the machine did not answer at all, so what pw code there
+	// has is not known; Detail is what pw ssh said.
+	Unreached bool      `json:"unreached,omitempty"`
 	CheckedAt time.Time `json:"checkedAt"`
 }
 
@@ -76,6 +82,8 @@ func signInLabel(state, user string) string {
 		return "pw code not signed in to ACTIVATE"
 	case SignInExpired:
 		return "pw code sign-in expired"
+	case SignInChecking:
+		return "checking pw code's sign-in"
 	}
 	return "pw code sign-in not checked"
 }
@@ -144,14 +152,20 @@ const (
 type signIns struct {
 	mu     sync.Mutex
 	m      map[string]SignIn
-	flight map[string]chan struct{}
+	flight map[string]*signInFlight
 	// spawn makes the command that asks the machine (a test seam).
 	spawn func(resource, key string) *exec.Cmd
 }
 
+// signInFlight is one question to a machine, and its answer once done.
+type signInFlight struct {
+	done chan struct{}
+	v    SignIn
+}
+
 func (s *Service) signIns() *signIns {
 	s.signInOnce.Do(func() {
-		s.signIn = &signIns{m: map[string]SignIn{}, flight: map[string]chan struct{}{}}
+		s.signIn = &signIns{m: map[string]SignIn{}, flight: map[string]*signInFlight{}}
 		s.signIn.spawn = s.bridges.proxy(whoamiCommand)
 	})
 	return s.signIn
@@ -233,52 +247,65 @@ func (s *Service) signInOf(state, machine, user, detail string) SignIn {
 // ACTIVATE, asked as the viewer (key authenticates the pw ssh hop only):
 // the answer kept for them, else the machine's pw CLI's, which is then
 // kept. fresh asks the machine whatever is kept. machine is its name as
-// shown.
+// shown. The machine is asked on whatever becomes of ctx, so its answer is
+// kept for the next look and no login is cut off half way; a caller whose
+// ctx ends first hears SignInChecking.
 func (s *Service) CheckSignIn(ctx context.Context, resource, key, machine string, fresh bool) SignIn {
 	if !fresh {
 		if v, ok := s.CachedSignIn(resource, key); ok {
-			v.Machine = machine
-			if v.Blocks() {
-				v.Message = SignInMessage(machine, v.Host, v.State == SignInExpired)
-			}
-			return v
+			return v.named(machine)
 		}
 	}
 	si := s.signIns()
 	id := signInKey(resource, key)
 	for {
 		si.mu.Lock()
-		wait, busy := si.flight[id]
+		f, busy := si.flight[id]
 		if !busy {
-			done := make(chan struct{})
-			si.flight[id] = done
+			f = &signInFlight{done: make(chan struct{})}
+			si.flight[id] = f
 			spawn := si.spawn
-			si.mu.Unlock()
-			v := s.askWhoami(ctx, func() *exec.Cmd { return spawn(resource, key) }, resource, machine)
-			si.mu.Lock()
-			delete(si.flight, id)
-			// A check that the asker gave up on learned nothing.
-			if ctx.Err() == nil {
-				si.m[id] = v
-			}
-			si.mu.Unlock()
-			close(done)
-			return v
+			go func() {
+				v := s.askWhoami(context.Background(), func() *exec.Cmd { return spawn(resource, key) }, resource, machine)
+				si.mu.Lock()
+				delete(si.flight, id)
+				si.m[id], f.v = v, v
+				si.mu.Unlock()
+				close(f.done)
+			}()
 		}
 		si.mu.Unlock()
 		select {
-		case <-wait:
+		case <-f.done:
 		case <-ctx.Done():
-			return s.signInOf(SignInUnknown, machine, "", ctx.Err().Error())
+			return s.signInOf(SignInChecking, machine, "", "")
 		}
-		if v, ok := s.CachedSignIn(resource, key); ok {
-			v.Machine = machine
-			if v.Blocks() {
-				v.Message = SignInMessage(machine, v.Host, v.State == SignInExpired)
-			}
-			return v
+		// One asked before this fresh look may be older than the sign-in
+		// it looks for.
+		if fresh && busy {
+			continue
 		}
+		return f.v.named(machine)
 	}
+}
+
+// named is s as said of machine.
+func (s SignIn) named(machine string) SignIn {
+	s.Machine = machine
+	if s.Blocks() {
+		s.Message = SignInMessage(machine, s.Host, s.State == SignInExpired)
+	}
+	return s
+}
+
+// unreachedSignIn is how pw code on machine stands where pw ssh did not
+// get there, which said so.
+func (s *Service) unreachedSignIn(machine, said string) SignIn {
+	v := s.signInOf(SignInUnknown, machine, "", pwssh.Plain(said))
+	v.Unreached = true
+	v.Label = "cannot be reached now"
+	v.Message = "The Studio cannot reach " + machine + " now, so it cannot say whether pw code there is signed in to ACTIVATE. Try again in a minute."
+	return v
 }
 
 // askWhoami runs what spawn makes, the pw ssh that asks the machine at
@@ -295,8 +322,8 @@ func (s *Service) askWhoami(ctx context.Context, spawn func() *exec.Cmd, resourc
 		}
 		return nil
 	})
-	if err != nil {
-		return s.signInOf(SignInUnknown, machine, "", err.Error())
+	if d := pwssh.Of(err); d != nil {
+		return s.unreachedSignIn(machine, d.Said)
 	}
 	return v
 }
@@ -306,7 +333,7 @@ func (s *Service) whoamiOnce(ctx context.Context, cmd *exec.Cmd, machine string)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Start(); err != nil {
-		return s.signInOf(SignInUnknown, machine, "", err.Error()), ""
+		return s.unreachedSignIn(machine, err.Error()), ""
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -315,9 +342,12 @@ func (s *Service) whoamiOnce(ctx context.Context, cmd *exec.Cmd, machine string)
 	case <-ctx.Done():
 		_ = cmd.Process.Kill()
 		<-done
-		return s.signInOf(SignInUnknown, machine, "", "pw ssh did not answer in time"), ""
+		return s.unreachedSignIn(machine, "pw ssh did not answer in time"), ""
 	}
 	state, user, detail := ReadWhoami(out.String(), errb.String())
+	if !strings.Contains(out.String(), whoamiMark) {
+		return s.unreachedSignIn(machine, detail), errb.String()
+	}
 	return s.signInOf(state, machine, user, detail), errb.String()
 }
 
