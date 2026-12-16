@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
@@ -309,6 +310,13 @@ func TestTheTextOfLinksNotThereAnyMoreGoes(t *testing.T) {
 			if len(f.holds("marlinquartz")) == 0 {
 				t.Fatal("the test's index does not hold what it should lose")
 			}
+			// What its pages and shape were drawn as.
+			roots := kb.Roots{KBRoot: f.kb, IndexBase: f.ix.P.IndexBase}
+			pdf, pages := (&kb.Previews{Roots: roots}).PreviewPaths("docs/far.md")
+			kept := []string{pdf, filepath.Join(pages, "p1.png"), roots.ModelCachePath("", "docs/far.md")}
+			for _, p := range kept {
+				write(t, p, "drawn")
+			}
 			reach.Reset()
 			change(f, out)
 			f.hold(true)
@@ -321,6 +329,11 @@ func TestTheTextOfLinksNotThereAnyMoreGoes(t *testing.T) {
 			}
 			if f.ix.readLinks().Applied != reach.Rule() {
 				t.Error("not recorded as done")
+			}
+			for _, p := range kept {
+				if exists(p) {
+					t.Errorf("%s is kept", p)
+				}
 			}
 		})
 	}

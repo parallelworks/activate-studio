@@ -14,6 +14,8 @@ gufi_query -E "SELECT inode, mtime, size, rpath(sname, sroll)||'/'||name FROM vr
 
 The listed paths begin with the index's path. `--strip /index/top` removes that, and `--root /data/top` names the folder the rest is found in. Any other walk that knows the four values can write the list, with another delimiter given by `--delim` (`\t`, `,` and so on).
 
+The program reads each path of the list as the account that runs it, and a path that is a symbolic link, or goes through one, is read where it leads. The query above lists plain files only. For a tree other people can write in, run the program as an account that may read no more than the people who will read its output.
+
 ## Running it
 
 ```sh

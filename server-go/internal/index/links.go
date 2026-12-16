@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
@@ -153,6 +154,9 @@ func (ix *Indexer) applyLinks(ctx context.Context) error {
 	}
 	var folders []string
 	for _, l := range links {
+		if l.refused || l.changed {
+			ix.dropDrawn(l.Path)
+		}
 		// Before there was a rule every link was followed.
 		if !l.changed && (!l.text || was == "" && !l.refused) {
 			continue
@@ -179,6 +183,7 @@ func (ix *Indexer) applyLinks(ctx context.Context) error {
 				continue
 			default:
 				os.Remove(extract.CacheFile(ix.P.ExtractCache, filepath.ToSlash(rel)))
+				ix.dropDrawn(filepath.ToSlash(rel))
 				dir := filepath.ToSlash(filepath.Dir(rel))
 				if dir == "." {
 					dir = ""
@@ -227,6 +232,15 @@ func (ix *Indexer) applyLinks(ctx context.Context) error {
 		return applied()
 	}, "links:"+now)
 	return err
+}
+
+// dropDrawn removes what the file or folder at rel was drawn as: its pages
+// and its mesh.
+func (ix *Indexer) dropDrawn(rel string) {
+	roots := kb.Roots{KBRoot: ix.P.KBRoot, IndexBase: ix.P.IndexBase}
+	(&kb.Previews{Roots: roots}).RemovePreview(rel)
+	os.Remove(roots.ModelCachePath("", rel))
+	roots.RemoveFolderRenderings(rel)
 }
 
 // linksShown is how many links GET /api/index/links names.
