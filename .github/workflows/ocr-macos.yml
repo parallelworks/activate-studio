@@ -22,6 +22,7 @@ on:
     paths:
       - deploy/mac/build_ocr.sh
       - deploy/mac/ocr_key.sh
+      - deploy/common/ocr_build.sh
       - deploy/common/pins.sh
       - .github/workflows/ocr-macos.yml
   push:
