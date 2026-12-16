@@ -158,7 +158,7 @@ test('an existing GUFI index connected as it is stays in Query and search by nam
   const src = tmp('lrestart-archive-')
   for (let i = 0; i < 5; i++) write(src, `box/numbat${i}.dat`, 'x'.repeat(100 + i))
   const out = tmp('lrestart-archive-ix-')
-  execFileSync(path.join(GUFI, 'gufi_dir2index'), ['-n', '2', src, out])
+  execFileSync(path.join(GUFI, 'gufi_dir2index'), ['-n', '2', src, out], { timeout: 120_000 })
   const root = path.join(out, path.basename(src))
   const r = await j('POST', '/api/libraries', { id: 'archive', label: 'Archive', indexRoot: root })
   assert.equal(r.status, 200, JSON.stringify(r.body))

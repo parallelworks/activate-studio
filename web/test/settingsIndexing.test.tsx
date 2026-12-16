@@ -25,11 +25,11 @@ vi.mock('../src/components/LibrariesSection', () => ({
 const EFFECTIVE = {
   appName: 'Studio', kbLabel: 'Notes', theme: 'light', accent: 'navy', surface: 'neutral', iconUrl: '', iconUrlDark: '',
   sweepIntervalSec: 300, searchEngine: 'parallel', gufiLog: false, historyIntervalSec: 86400, suggestedPrompts: [],
-  visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, ragAllowDeploymentKey: false,
+  visionModel: '', disabledTools: [], customTools: [], ragDefaultModel: '', ragTopK: 6, 
   ragAdvertiseRagModel: false, ragAdvertiseAgentModel: true, mcpEnabled: true, mcpServers: [], delegationEnabled: true,
-  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voiceEnabled: false, voiceUrl: '',
+  delegationMaxAgents: 6, maxToolRounds: 50, delegationMaxDepth: 1, agentExecution: 'runner', voicePreview: false, voiceService: '',
   ragProxyEnabled: true, ragEndpointAutoStart: false, ragEndpointName: '', requirePersonalKey: false, chatSharedHistory: true,
-  bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, allowKeySharing: true, kbMission: '',
+  bannerText: '', bannerColor: '#24612e', bannerWhenEmbedded: false, kbMission: '',
   sections: [], aiEnabled: true,
 }
 
@@ -43,7 +43,7 @@ const INDEX_INFO = {
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function stub() {
+function stub(info: typeof INDEX_INFO = INDEX_INFO) {
   const s = { puts: [] as Record<string, unknown>[], indexPuts: [] as unknown[] }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input).split('?')[0]
@@ -54,7 +54,8 @@ function stub() {
     if (url === '/api/setup/status') return reply({ firstRun: false, standalone: true, canRestart: true, launcher: true, port: 4180 })
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
     if (url === '/api/index/settings' && method === 'PUT') { s.indexPuts.push(body); return reply({ settings: { ...SETTINGS, ...body }, threads: 8, readers: INDEX_INFO.readers }) }
-    if (url === '/api/index/settings') return reply(INDEX_INFO)
+    if (url === '/api/index/settings') return reply(info)
+    if (url === '/api/config') return reply({ appName: 'Studio', kbLabel: 'My library', signIn: false, libraries: [] })
     if (url === '/api/index/status') return reply({ running: false, job: null, queued: [], last: null, lastBuild: null, runs: [], indexed: true, threads: 8 })
     return reply({})
   }))
@@ -77,7 +78,7 @@ describe('Settings, Indexing', () => {
       { id: 'indexing', label: 'Indexing', group: 'Studio' },
     ])
     expect(rows.map(r => r.id)).not.toContain('libraries')
-    expect(INDEXING_TABS.map(t => t.label)).toEqual(['Libraries', 'Sync and search', 'Building', 'Storage and logs'])
+    expect(INDEXING_TABS.map(t => t.label)).toEqual(['Libraries', 'Sync and search', 'Building', 'Embedding model', 'Storage and logs'])
   })
 
   it('maps its tabs and the old addresses to the section', () => {
@@ -85,8 +86,8 @@ describe('Settings, Indexing', () => {
     expect(settingsTarget('sync-search')).toEqual({ section: 'indexing', tab: 'sync-search' })
     expect(settingsTarget('building')).toEqual({ section: 'indexing', tab: 'building' })
     expect(settingsTarget('storage')).toEqual({ section: 'indexing', tab: 'storage' })
-    // General's Indexing tab opened on the search and sync settings.
-    expect(settingsTarget('indexing')).toEqual({ section: 'indexing', tab: 'sync-search' })
+    // The section's own address opens its first tab, as the rail does.
+    expect(settingsTarget('indexing')).toEqual({ section: 'indexing', tab: 'libraries' })
   })
 
   it('#view=settings:libraries opens the Libraries tab, without a second heading', async () => {
@@ -110,9 +111,16 @@ describe('Settings, Indexing', () => {
     expect(location.hash).toBe('#view=settings:libraries?add=1')
   })
 
-  it('#view=settings:indexing opens Sync and search, which saves through Save settings', async () => {
-    const s = stub()
+  it('#view=settings:indexing opens the section on its first tab, Libraries', async () => {
+    stub()
     at('#view=settings:indexing')
+    render(<SettingsView />)
+    expect(await screen.findByRole('tab', { name: 'Libraries' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('#view=settings:sync-search opens Sync and search, which saves through Save settings', async () => {
+    const s = stub()
+    at('#view=settings:sync-search')
     render(<SettingsView />)
     expect(await screen.findByRole('tab', { name: 'Sync and search' })).toHaveAttribute('aria-selected', 'true')
     for (const l of ['Search across libraries', 'Background sync interval (seconds, 0 pauses)', 'Corpus history snapshot (seconds between points)']) {
@@ -133,7 +141,9 @@ describe('Settings, Indexing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Indexing' }))
     expect(location.hash).toBe('#view=settings:libraries')
     expect(tabNamed('Libraries')).toHaveAttribute('aria-selected', 'true')
-    for (const t of INDEXING_TABS.slice(1)) {
+    // Embedding model is a feature preview's tab, off here.
+    expect(screen.queryByRole('tab', { name: 'Embedding model' })).toBeNull()
+    for (const t of INDEXING_TABS.slice(1).filter(t => t.value !== 'embedding')) {
       fireEvent.click(tabNamed(t.label))
       expect(location.hash).toBe(`#view=settings:${t.value}`)
     }
@@ -146,8 +156,10 @@ describe('Settings, Indexing', () => {
     const s = stub()
     at('#view=settings:building')
     render(<SettingsView />)
-    expect(await screen.findByRole('heading', { level: 2, name: 'How the index is built' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'What is read from files' })).toBeInTheDocument()
+    // Each group is a card under its heading, once the settings are read.
+    expect(await screen.findByRole('heading', { level: 2, name: 'What is read from files' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'How the index is built' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'What is read from files' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'What this computer can read' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 2, name: 'Where the index is kept' })).toBeNull()
     expect(saveButton()).toBeNull()
@@ -160,8 +172,10 @@ describe('Settings, Indexing', () => {
     const s = stub()
     at('#view=settings:storage')
     render(<SettingsView />)
-    expect(await screen.findByRole('heading', { level: 2, name: 'Where the index is kept' })).toBeInTheDocument()
-    expect(screen.getByText('/data/index')).toBeInTheDocument()
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Where the index is kept' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'GUFI command log' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy the index folder' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Choose another place…' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 2, name: 'How the index is built' })).toBeNull()
     const box = screen.getByRole('checkbox', { name: /Log GUFI commands/ })
@@ -171,5 +185,64 @@ describe('Settings, Indexing', () => {
     expect(screen.getByText(/One JSON object per line in/)).toHaveTextContent('(2 KB), one previous file kept past 10 MB.')
     fireEvent.click(saveButton()!)
     await waitFor(() => expect(s.puts.at(-1)?.gufiLog).toBe(true))
+  })
+
+  it('Storage and logs says how to move the Studio off home on the cloud cluster it runs on', async () => {
+    const work = { field: 'Work Directory', from: '/home/u/studio-work', to: '/shared/u/studio-work' }
+    const kb = { field: 'Knowledge Base Directory', from: '/home/u/knowledge-base', to: '/shared/u/knowledge-base' }
+    const on = (storage: string, moves: typeof work[]) =>
+      stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/home/u/studio-work/data/index', cloudHome: { storage, moves } } as typeof INDEX_INFO.location })
+    const note = async () => {
+      const title = await screen.findByText('Under home on a cloud cluster')
+      return title.closest<HTMLElement>('[role]') ?? panel()
+    }
+    at('#view=settings:storage')
+
+    on('/shared/u', [work, kb])
+    let shown = render(<SettingsView />)
+    let box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries, and its knowledge base \(\/home\/u\/knowledge-base\), are under home on the cloud cluster it runs on\. Home there is on the cluster's own disks, and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\.\s*To move all of it to \/shared\/u, on shared storage:/)
+    expect(box).not.toHaveTextContent(/stopped and started/)
+    const steps = within(box).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
+    expect(steps[0]).toHaveTextContent('Stop the Studio: run its workflow with Session Method set to Cleanup.')
+    expect(steps[1]).toHaveTextContent('mkdir -p -m 700 /shared/u/studio-work && cp -a /home/u/studio-work/. /shared/u/studio-work/')
+    expect(steps[1]).toHaveTextContent('cp -a /home/u/knowledge-base/. /shared/u/knowledge-base/')
+    expect(steps[2]).toHaveTextContent('Launch the workflow with Work Directory set to /shared/u/studio-work and Knowledge Base Directory set to /shared/u/knowledge-base.')
+    shown.unmount()
+
+    on('/shared/u', [work])
+    shown = render(<SettingsView />)
+    box = await note()
+    expect(box).toHaveTextContent(/settings, chats and libraries are under home.*To move them to \/shared\/u/)
+    expect(box).not.toHaveTextContent(/knowledge base/i)
+    shown.unmount()
+
+    on('', [{ ...work, to: '' }])
+    const { unmount } = render(<SettingsView />)
+    box = await note()
+    expect(box).toHaveTextContent('To keep them, mount shared storage on the cluster at /shared.')
+    expect(within(box).queryAllByRole('listitem')).toHaveLength(0)
+    unmount()
+    stub()
+    render(<SettingsView />)
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.queryByText('Under home on a cloud cluster')).toBeNull()
+  })
+
+  it('Building and Storage call the main library by its name, as every other page does (Q)', async () => {
+    stub()
+    at('#view=settings:building')
+    const { unmount } = render(<SettingsView />)
+    expect(await screen.findByText(/^Index of My library\. Each setting/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('Index depth of My library')).toBeInTheDocument())
+    expect(screen.getByText(/How deep My library is indexed/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More actions for the index of My library' })).toBeInTheDocument()
+    expect(panel()).not.toHaveTextContent(/main folder/i)
+    unmount()
+    at('#view=settings:storage')
+    render(<SettingsView />)
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.getByText('The index of My library and its caches, on this computer.')).toBeInTheDocument()
   })
 })

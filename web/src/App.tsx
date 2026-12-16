@@ -1,66 +1,95 @@
-import { ReactElement, Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { IconButton, SearchInput } from '@parallelworks/ui'
+import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { CountBadge, IconButton, SearchInput, StatusDot } from '@parallelworks/ui'
+import { TerminalIcon } from '@parallelworks/ui/icons'
 import { buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
+import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
+import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
+import { leaveUnsaved, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
+import { LibraryPageFrame } from './components/LibraryImage'
 import { DagViewer } from './components/DagViewer'
 import { SessionView } from './components/SessionView'
 const ModelViewer = lazy(() => import('./components/ModelViewer').then(m => ({ default: m.ModelViewer })))
-import { LibraryView } from './views/LibraryView'
+import { LibraryView, type Reveal } from './views/LibraryView'
 import { SearchView } from './views/SearchView'
 import { QueryView } from './views/QueryView'
 import { OverviewView } from './views/OverviewView'
 import { HistoryView } from './views/HistoryView'
-import { useInstall } from './install'
+import { useInstall, useRunsInstalled } from './install'
+import { reloadOntoNewest } from './shellWorker'
 import { WorkflowsView } from './views/WorkflowsView'
+import { CodePage } from './code/CodePage'
+import { useCodeWaiting } from './code/waiting'
+import { countFor, setTransfersShown, useNotices, useNoticesRead } from './notices'
+import { NoticesView } from './views/NoticesView'
 import { AgentsView } from './views/AgentsView'
 import { HelpView } from './views/HelpView'
 import { SettingsView } from './views/SettingsView'
+import { TerminalPanel } from './terminal/TerminalPanel'
+import { TransfersView } from './views/TransfersView'
+import { TRANSFERS_SEEN, transferApi, transfersPresent, type TransferSummary } from './transferApi'
 import { SetupWizard } from './views/SetupWizard'
+import { GettingStarted } from './components/GettingStarted'
 import { StatusFooter } from './components/StatusFooter'
-import { UpdateNotice } from './components/UpdateNotice'
-import { UpdatedNotice } from './components/UpdatedNotice'
+import { embedded, signInHref } from './signIn'
 import { ClassificationBanner, bannerInk, bannerShownColor } from './components/ClassificationBanner'
-import { aiPagesMounted, applyNavWidth, sectionAllowed, shownView, useAppConfig } from './config'
+import { aiPagesMounted, applyNavWidth, sectionAllowed, setTabIcon, shownView, useAppConfig } from './config'
+import { NameTips } from './components/NameTip'
 import { NavResize } from './components/NavResize'
 import { applyAccent, applySurface } from './accents'
-import { onThemeChoice } from './theme'
+import { onThemeChoice, rememberGround } from './theme'
 import { FullViewHost, RunPane } from './components/RunPane'
+import { startLive, useWatch } from './live'
+import { PageHeadSlot } from './pageHead'
 import { PanelToggle, StatusPanel } from './components/StatusPanel'
 import { setPanelView } from './panelState'
 import { studioMark } from './studioMark'
 import { SEARCH_NOTE, searchReach, useSearchScope } from './searchReach'
 
-type ViewId = 'chat' | 'library' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'settings' | 'help'
+type ViewId = 'chat' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
+/** Pages whose sidebar item always leads to their main page: Workflows from a
+ *  workflow's form, Transfers from New transfer or a transfer's details. */
+const HOME_EVENT: Partial<Record<ViewId, string>> = { workflows: 'ade:workflows-home', transfers: 'ade:transfers-home' }
+const goHome = (id: ViewId) => { const e = HOME_EVENT[id]; if (e) window.dispatchEvent(new Event(e)) }
 export type Display = { kind: 'file'; target: string; q?: string; lib?: string } | { kind: 'workflow_dag'; target: string }
 
-// The destinations that keep a spot in the phone bottom bar; the rest
-// move into the More sheet.
-const MOBILE_PRIMARY = new Set<string>(['chat', 'library', 'search', 'overview'])
+// The destinations that keep a spot in the phone bottom bar (Notices with
+// them, for its count); the rest move into the More sheet.
+const MOBILE_PRIMARY = new Set<string>(['chat', 'library', 'search', 'overview', 'notices'])
 
 // The list-style views share one header bar: the section's name and a
-// short note on what it covers. Chat, the library, settings, and help lay
+// short note on what it covers. Assistant, the library, settings, and help lay
 // out their own tops.
 const PAGE_NOTES: Partial<Record<ViewId, string>> = {
   // Search's note says what the libraries searched can match (searchReach.ts).
   query: 'Sizes, ages, types, labels, and locations, from the index',
   overview: 'What the knowledge base holds and how the index is doing',
   agents: '',
+  notices: 'What needs you across the Studio',
   workflows: 'Each runs under your own account',
+  // The Code page's own start says what it is for.
+  code: '',
   history: 'The corpus at each index pass',
+  transfers: 'Copy, move and sync files between libraries, this computer, clusters and saved locations',
 }
 
 const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
   {
     id: 'chat',
-    label: 'Chat',
-    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M14 10.5a1.5 1.5 0 0 1-1.5 1.5H5l-3 3V3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v7z"/></svg>,
+    label: 'Assistant',
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M6.5 3 7.7 6.3 11 7.5 7.7 8.7 6.5 12 5.3 8.7 2 7.5 5.3 6.3 6.5 3z"/><path d="M12.5 1.8v3.4M10.8 3.5h3.4M12.5 10.8v3M11 12.3h3"/></svg>,
   },
   {
     id: 'library',
     label: 'Library',
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9z"/></svg>,
+  },
+  {
+    id: 'transfers',
+    label: 'Transfers',
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 5h10.5M10 2.5 12.5 5 10 7.5"/><path d="M14 11H3.5M6 8.5 3.5 11 6 13.5"/></svg>,
   },
   {
     id: 'search',
@@ -88,9 +117,19 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2" width="5" height="4" rx="1"/><rect x="9.5" y="10" width="5" height="4" rx="1"/><path d="M4 6v3a1.5 1.5 0 0 0 1.5 1.5h4"/><path d="m8 9 1.5 1.5L8 12"/></svg>,
   },
   {
+    id: 'code',
+    label: 'Code',
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m5.5 4.5-3.5 3.5 3.5 3.5"/><path d="m10.5 4.5 3.5 3.5-3.5 3.5"/></svg>,
+  },
+  {
     id: 'history',
     label: 'History',
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.4V8l2.6 1.6"/></svg>,
+  },
+  {
+    id: 'notices',
+    label: 'Notices',
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M12.5 11V7a4.5 4.5 0 0 0-9 0v4L2.2 12.5h11.6L12.5 11z"/><path d="M6.6 14.2a1.6 1.6 0 0 0 2.8 0"/></svg>,
   },
   {
     id: 'settings',
@@ -111,10 +150,10 @@ type NavEntry = { id: ViewId } | { group: string; label: string; items: ViewId[]
 const NAV_LAYOUT: NavEntry[] = [
   { id: 'chat' },
   {
-    group: 'knowledge', label: 'Knowledge', items: ['library', 'search', 'query', 'overview', 'history'],
+    group: 'knowledge', label: 'Knowledge', items: ['library', 'transfers', 'search', 'query', 'overview', 'history'],
   },
   {
-    group: 'run', label: 'Run', items: ['workflows', 'agents'],
+    group: 'run', label: 'Run', items: ['workflows', 'agents', 'code'],
   },
 ]
 const navItem = (id: ViewId) => NAV.find(n => n.id === id)!
@@ -136,9 +175,35 @@ function inOpenLibrary(d: Display | null): Display | null {
   }
   return { ...d, target: linkTarget(d.target, d.lib), lib: 'all' }
 }
+/** Reloads the page where it is (the hash keeps the view and what is open),
+ *  onto the newest build the Studio serves. */
+function ReloadItem({ onDone }: { onDone?: () => void }) {
+  return (
+    <button className="sidenav-item nav-reload" title="Reload the page, staying where you are" data-testid="nav-reload"
+      onClick={() => { onDone?.(); void reloadOntoNewest() }}>
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75"/><path d="M13.4 2.6v3.2h-3.2"/></svg>
+      <span>Reload</span>
+    </button>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState<ViewId>('chat')
   const [display, setDisplay] = useState<Display | null>(null)
+  // What is open in the Library is put away only once an edit of it that is
+  // not saved is settled.
+  const showing = useRef<Display | null>(null)
+  showing.current = display
+  const showsOpen = useCallback((d: Display) => {
+    const cur = showing.current
+    if (d.kind !== 'file' || cur?.kind !== 'file') return false
+    const to = d.lib === 'all' || currentLibrary() !== 'all' ? d.target : linkTarget(d.target, d.lib)
+    return cur.target === to && (!d.lib || d.lib === 'all' || currentLibrary() === 'all' || d.lib === currentLibrary())
+  }, [])
+  const showDisplay = useCallback((d: Display | null) => {
+    if (d && showsOpen(d)) setDisplay(d)
+    else leaveUnsaved(() => setDisplay(d))
+  }, [showsOpen])
   const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('ade-nav-collapsed') === '1')
   // The sidebar's search box, as on the platform: Enter searches the
   // knowledge base in the Search view, and Cmd+K or Ctrl+K reaches it from
@@ -156,6 +221,16 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // The terminal panel owns its shells and whether it is up; the sidebar
+  // asks it to toggle and follows the state it reports, so closing from
+  // either place goes through the same close (and its confirm).
+  const [termOpen, setTermOpen] = useState(false)
+  useEffect(() => {
+    const onOpen = (e: Event) => setTermOpen(Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open))
+    window.addEventListener('ade:terminal-open', onOpen)
+    return () => window.removeEventListener('ade:terminal-open', onOpen)
+  }, [])
+  const toggleTerminal = () => window.dispatchEvent(new Event('ade:toggle-terminal'))
   const submitNavSearch = () => {
     const q = navQuery.trim()
     if (!q) return
@@ -173,21 +248,71 @@ export default function App() {
     return next
   })
   const cfg = useAppConfig()
+  // A deployment whose sidebar pages leave out the terminal has none.
+  const terminalOn = sectionAllowed('terminal', cfg)
   const { canInstall, install } = useInstall()
+  const installedApp = useRunsInstalled()
   // A deployment can leave sections out, which is how the Studio becomes an
   // index viewer with no assistant. Settings and Help always stay reachable.
-  // The Workflows tab lists platform workflows, so it exists only there.
-  const allowed = (id: ViewId) => sectionAllowed(id, cfg)
+  // The Workflows tab lists platform workflows, so it exists only there, or
+  // where Accounts can sign in to the platform (it then asks to sign in).
+  // Transfers needs a server that has them: an older one answers 404 and
+  // the page stays out of the menu, so the page can ship before the server.
+  const [hasTransfers, setHasTransfers] = useState<boolean | null>(null)
+  useEffect(() => { void transfersPresent().then(setHasTransfers) }, [])
+  // The menu entry's mark: how many transfers are under way, or a warning
+  // when one failed in the last day and has not been seen. Followed at 15
+  // seconds, and the notices bring it as well. While the Transfers page is
+  // open its failures are seen, so the read marks them seen first; a
+  // transfer's details mark theirs and send the summary.
+  const [xferSummary, setXferSummary] = useState<TransferSummary | null>(null)
+  // Sessions waiting on the person, as PW Code on the web's menu counts
+  // them, and what else needs them: one read for every mark (notices.ts).
+  const codeWaiting = useCodeWaiting(cfg.loaded && sectionAllowed('code', cfg))
+  useNoticesRead(cfg.loaded)
+  // What the pages follow comes over one socket (live.ts).
+  useEffect(() => startLive(), [])
+  const notices = useNotices()
+  const onTransfers = view === 'transfers'
+  useEffect(() => { setTransfersShown(onTransfers) }, [onTransfers])
+  useEffect(() => {
+    if (notices.transfers && !onTransfers) setXferSummary(notices.transfers)
+  }, [notices.transfers, onTransfers])
+  useWatch<TransferSummary>('/api/transfers/summary', XFER_EVERY_MS, hasTransfers === true && !onTransfers, setXferSummary)
+  useEffect(() => {
+    if (!hasTransfers) return
+    const read = () => {
+      if (onTransfers && document.visibilityState !== 'hidden') transferApi.seen().then(setXferSummary, () => {})
+    }
+    read()
+    const t = onTransfers ? setInterval(read, XFER_EVERY_MS) : undefined
+    const seen = (e: Event) => {
+      const sum = (e as CustomEvent<TransferSummary | undefined>).detail
+      if (sum) setXferSummary(sum)
+    }
+    window.addEventListener(TRANSFERS_SEEN, seen)
+    return () => { clearInterval(t); window.removeEventListener(TRANSFERS_SEEN, seen) }
+  }, [hasTransfers, onTransfers])
+  // It shows when the server has it and the pages setting allows it.
+  const allowed = (id: ViewId) => (id === 'transfers' ? hasTransfers === true && sectionAllowed(id, cfg) : sectionAllowed(id, cfg))
+  useEffect(() => {
+    if (view !== 'transfers') return
+    if (hasTransfers === false || (cfg.loaded && !sectionAllowed('transfers', cfg))) {
+      history.replaceState(null, '', location.pathname + location.search)
+      setView('chat')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasTransfers, view, cfg.loaded, cfg.sections])
   // A hidden page is not reachable by a link or the address either: asking
   // for one shows the first page that is shown, in place of the request.
   useEffect(() => {
-    if (!cfg.loaded) return
+    if (!cfg.loaded || view === 'transfers') return
     const next = shownView(view, NAV.map(n => n.id), cfg)
     if (next === view) return
     history.replaceState(null, '', location.pathname + location.search + (next === 'chat' ? '' : `#view=${next}`))
     setView(next)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg.loaded, cfg.sections, cfg.platform, cfg.aiEnabled, view])
+  }, [cfg.loaded, cfg.sections, cfg.platform, cfg.localCode, cfg.aiEnabled, cfg.accounts, view])
 
   // First-run setup on a single-user install, and again from Settings. A
   // framed page is a session inside the platform, or an embed, never a first run.
@@ -238,12 +363,57 @@ export default function App() {
   // The status panel steps aside for the side view of the page on screen.
   useEffect(() => { setPanelView(view) }, [view])
   const searchScope = useSearchScope()
-  const pageNote = view === 'search' ? SEARCH_NOTE[searchReach(cfg.libraries ?? [], searchScope)] : PAGE_NOTES[view]
+  const pageNote = view === 'search' ? SEARCH_NOTE[searchReach(cfg.libraries ?? [], searchScope)]
+    : view === 'code' && !cfg.platform && cfg.localCode ? 'Your pw code sessions on this computer'
+    : PAGE_NOTES[view]
   useEffect(() => { if (cfg.loaded) document.title = cfg.appName }, [cfg])
   // The tab's library: its own choice, else All libraries where there are
   // several, once the configuration says which exist.
   const libIds = (cfg.libraries ?? []).map(l => l.id).join(',')
   useEffect(() => { if (cfg.loaded) settleLibraries(libIds ? libIds.split(',') : []) }, [cfg.loaded, libIds])
+  // A link to a file or folder (itemLinks.ts), in the address the page was
+  // opened at or a later one in it. It is followed once the libraries are
+  // known and settled above, and stays in the address until then, where a
+  // sign-in on the way finds it.
+  const [link, setLink] = useState<LinkState | null>(() => {
+    const id = itemInAddress(location)
+    return id ? { id, state: 'opening' } : null
+  })
+  const [reveal, setReveal] = useState<Reveal | null>(null)
+  const [replaced, setReplaced] = useState<{ path: string; text: string } | null>(null)
+  const opening = link?.state === 'opening' ? link : null
+  useEffect(() => {
+    if (!opening || !cfg.loaded) return
+    let live = true
+    void openItem(opening.id).then(o => {
+      if (!live) return
+      if (o.state !== 'opened') {
+        if (o.state === 'signed-out') {
+          if (o.signIn && !embedded()) { location.assign(signInHref(o.signIn)); return }
+        } else {
+          dropItem()
+          setView('library')
+        }
+        setLink({ id: opening.id, ...o })
+        return
+      }
+      dropItem()
+      setLink(null)
+      leaveUnsaved(() => {
+        const to = inOpenLibrary({ kind: 'file', target: o.path, lib: o.library }) as { target: string; lib?: string }
+        // All libraries names the library first, with nothing after it for
+        // the library itself.
+        const at = to.target.replace(/\/$/, '')
+        setReplaced(o.replaced ? { path: at, text: replacedText(o.type) } : null)
+        if (o.type === 'dir') {
+          setDisplay(null)
+          setReveal({ path: at })
+        } else setDisplay({ kind: 'file', ...to })
+        setView('library')
+      })
+    })
+    return () => { live = false }
+  }, [opening, cfg.loaded])
   const effectiveTheme = theme ?? (sysDark ? 'dark' : cfg.theme)
   // A mark drawn in dark ink disappears on a dark background, so a
   // deployment may configure a second image; fall back to the one image
@@ -255,13 +425,7 @@ export default function App() {
     // With no icon of its own (one just removed, say), the bundled mark.
     const favicon = (effectiveTheme === 'dark' ? (cfg.faviconUrlDark ?? cfg.faviconUrl) : cfg.faviconUrl) ?? (cfg.loaded ? '/favicon.svg' : null)
     if (!favicon) return
-    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-    if (!link) {
-      link = document.createElement('link')
-      link.rel = 'icon'
-      document.head.appendChild(link)
-    }
-    link.href = favicon
+    setTabIcon(favicon)
   }, [cfg, effectiveTheme])
   useEffect(() => { if (cfg.loaded) { applyAccent(cfg.accent); applySurface(cfg.surface) } }, [cfg])
   useEffect(() => { if (cfg.loaded) applyNavWidth(cfg.navWidth) }, [cfg.loaded, cfg.navWidth])
@@ -286,7 +450,12 @@ export default function App() {
       const meta = document.querySelector('meta[name="theme-color"]')
       const color = bannerShownColor(cfg) ?? getComputedStyle(document.documentElement).getPropertyValue('--pw-bg').trim()
       if (meta && color) meta.setAttribute('content', color)
-      if (cfg.loaded && color) { try { localStorage.setItem('ade-theme-color', color) } catch { /* ignore */ } }
+      // With the theme it is for: the next launch paints it only in that one
+      // (index.html, theme-boot).
+      if (cfg.loaded && color) { try { localStorage.setItem('ade-theme-color', color); localStorage.setItem('ade-theme-color-for', effective) } catch { /* ignore */ } }
+      // The splash of the next launch takes this ground (the manifest's
+      // background_color). Not from a document whose theme its host chose.
+      if (cfg.loaded && told !== 'dark' && told !== 'light') rememberGround(getComputedStyle(document.documentElement).getPropertyValue('--pw-bg'))
       // The banner too, so the next launch's loading screen draws it: in an
       // installed app it is the title bar, which otherwise shows the page's
       // ground between the window controls until the app arrives.
@@ -316,8 +485,22 @@ export default function App() {
   // applyHash covers initial load, chat links, manual edits, and browser
   // back/forward (hash-only history moves fire hashchange).
   useEffect(() => {
-    const applyHash = () => {
-      const opened = inOpenLibrary(parseOpenHash(location.hash))
+    const applyHash = (e?: HashChangeEvent) => {
+      // At the first load the link is already being followed.
+      const item = e ? itemInAddress({ search: '', hash: location.hash }) : null
+      if (item) { setLink({ id: item, state: 'opening' }); return }
+      const wanted = parseOpenHash(location.hash)
+      // Where it would put away an edit that is not saved, the page stays at
+      // the address it had while that is asked, and goes once it is settled.
+      const away = wanted ? !showsOpen(wanted) : /^#view=library(?:\?|:|$)/.test(location.hash)
+      if (away && unsavedPath() !== null) {
+        const to = location.hash
+        const from = e?.oldURL ? new URL(e.oldURL).hash : ''
+        if (from !== to) history.pushState(null, '', location.pathname + location.search + from)
+        leaveUnsaved(() => { if (location.hash === to) applyHash(); else location.hash = to })
+        return
+      }
+      const opened = inOpenLibrary(wanted)
       if (opened) {
         setDisplay(opened)
         setView('library')
@@ -341,12 +524,12 @@ export default function App() {
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest?.('a[href*="#open="], a[href*="#view="]') as HTMLAnchorElement | null
       const href = a?.getAttribute('href') ?? ''
-      const opened = inOpenLibrary(parseOpenHash(href.slice(href.indexOf('#open='))))
-      if (opened) {
+      const linked = parseOpenHash(href.slice(href.indexOf('#open=')))
+      if (linked) {
         e.preventDefault()
         e.stopPropagation()
-        setDisplay(opened)
-        setView('library')
+        const go = () => { setDisplay(inOpenLibrary(linked)); setView('library') }
+        if (showsOpen(linked)) go(); else leaveUnsaved(go)
         return
       }
       // A chat reply can hand the user a view link ("watch the agents
@@ -396,8 +579,8 @@ export default function App() {
     const d: Display = { kind: 'file', target: path }
     if (q) d.q = q
     if (lib !== 'kb') d.lib = lib
-    setDisplay(d)
-    setView('library')
+    const go = () => { setDisplay(d); setView('library') }
+    if (showsOpen(d)) go(); else leaveUnsaved(go)
   }
 
   // Embed mode: /?embed=dag&workflow=<name> or /?embed=model&path=<rel>
@@ -417,7 +600,8 @@ export default function App() {
     )
   }
   if (embedKind === 'model' && embedParams.get('path')) {
-    return <div className="embed-root"><Suspense fallback={null}><ModelViewer path={embedParams.get('path')!} /></Suspense></div>
+    // The path is in the library the link names with &lib=, else the main one.
+    return <div className="embed-root"><Suspense fallback={null}><ModelViewer path={embedParams.get('path')!} library={embedParams.get('lib') || 'kb'} /></Suspense></div>
   }
   // A run popped out of the chat's side view into a window of its own.
   if (embedKind === 'run' && embedParams.get('slug')) {
@@ -434,12 +618,7 @@ export default function App() {
     // network access.
     return (
       <div className="embed-root">
-        <iframe
-          sandbox="allow-scripts"
-          src={`/api/kb/html?path=${encodeURIComponent(embedParams.get('path')!)}`}
-          title="sandboxed page"
-          style={{ width: '100%', height: '100%', border: 0 }}
-        />
+        <LibraryPageFrame src={`/api/kb/html?path=${encodeURIComponent(embedParams.get('path')!)}`} />
       </div>
     )
   }
@@ -453,9 +632,21 @@ export default function App() {
   const framedBySelf = (() => { try { return window.parent !== window && window.parent.location.origin === window.location.origin } catch { return false } })()
   if (embedKind || framedBySelf) return <UnknownEmbed kind={embedKind ?? 'page'} />
 
+  // A menu entry's mark: what there needs the person (notices.ts).
+  const navMark = (id: ViewId): ReactElement | null => {
+    if (id === 'transfers') return <TransferMark summary={xferSummary} />
+    const of = id === 'code' ? codeWaiting : id === 'notices' ? notices.items.length : id === 'chat' || id === 'agents' ? countFor(notices, id) : 0
+    if (!of) return null
+    const waits = notices.items.some(i => i.what === 'waiting' && (id === 'notices' || i.nav.includes(id)))
+    return <CountMark id={id} count={of} waiting={waits} said={id === 'code' || id === 'agents' ? `${of} waiting for you` : `${of} ${of === 1 ? 'needs' : 'need'} you`} />
+  }
+
   return (
     <div className="app">
       <ClassificationBanner />
+      <LinkNotice link={link} onClose={() => { dropItem(); setLink(null) }} onRetry={id => setLink({ id, state: 'opening' })} />
+      <LinkToCopy />
+      <NameTips />
       {/* The setup panel covers the app; the app behind it takes no focus or clicks. */}
       <div className="app-body" inert={setupOpen}>
       <nav className={`sidenav ${navCollapsed ? 'collapsed' : ''}`}>
@@ -470,12 +661,23 @@ export default function App() {
             <img className="brand-icon" src={brandIcon ?? studioMark(cfg.accent)} alt="" />
             {(cfg.loaded || cfg.brandRemembered) && <span className="brand-text"><b>{cfg.appName}</b></span>}
           </div>
-          <IconButton
-            className="nav-collapse"
-            label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-            onClick={() => setNavCollapsed(c => !c)}
-            icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
-          />
+          {/* ACTIVATE keeps the terminal beside the collapse toggle, in the
+              head row with the window's controls; Ctrl+` does the same. */}
+          <div className="sidenav-head-tools">
+            {terminalOn && <IconButton
+              className="nav-terminal"
+              label="Terminal (Ctrl+`)"
+              pressed={termOpen}
+              onClick={toggleTerminal}
+              icon={<TerminalIcon />}
+            />}
+            <IconButton
+              className="nav-collapse"
+              label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              onClick={() => setNavCollapsed(c => !c)}
+              icon={<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M6 2.5v11"/></svg>}
+            />
+          </div>
         </div>
         {allowed('search') && (
           <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}>
@@ -498,18 +700,19 @@ export default function App() {
                   className={`sidenav-item ${view === item.id ? 'active' : ''}${MOBILE_PRIMARY.has(item.id) ? '' : ' mob-hide'}${inGroup ? ' in-group' : ''}`}
                   title={item.label}
                   onClick={() => {
-                    if (item.id === 'library' && view === 'library') setDisplay(null)
+                    if (item.id === 'library' && view === 'library') showDisplay(null)
                     // On a phone the conversations rail is a slide-over, and
-                    // re-tapping the Chat item in the bottom bar is its toggle.
+                    // re-tapping Assistant in the bottom bar is its toggle.
                     if (item.id === 'chat' && view === 'chat') window.dispatchEvent(new Event('ade:toggle-chat-rail'))
-                    // Workflows always opens on its main page, not on the
-                    // workflow form that was last open there.
-                    if (item.id === 'workflows') window.dispatchEvent(new Event('ade:workflows-home'))
+                    // Workflows and Transfers always open on their main page,
+                    // not on the form that was last open there.
+                    goHome(item.id)
                     setView(item.id)
                   }}
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {navMark(item.id)}
                 </button>
               )
             }
@@ -537,6 +740,12 @@ export default function App() {
               </div>,
             ]
           })}
+          {/* In the phone's bar; the sidebar has it at its foot. */}
+          <button className={`sidenav-item nav-notices-phone ${view === 'notices' ? 'active' : ''}`} title="Notices" onClick={() => setView('notices')}>
+            {navItem('notices').icon}
+            <span>Notices</span>
+            {navMark('notices')}
+          </button>
           <button
             className={`sidenav-item nav-more ${moreOpen || !MOBILE_PRIMARY.has(view) ? 'active' : ''}`}
             title="More"
@@ -554,18 +763,26 @@ export default function App() {
                 <button
                   key={item.id}
                   className={`sidenav-item ${view === item.id ? 'active' : ''}`}
-                  onClick={() => { if (item.id === 'workflows') window.dispatchEvent(new Event('ade:workflows-home')); setView(item.id); setMoreOpen(false) }}
+                  onClick={() => { goHome(item.id); setView(item.id); setMoreOpen(false) }}
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {navMark(item.id)}
                 </button>
               ))}
+              {terminalOn && <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
+                <TerminalIcon />
+                <span>Terminal</span>
+              </button>}
+              {/* A phone's installed app has no other way to reload; it fits
+                  here in a phone's browser too. */}
+              <ReloadItem onDone={() => setMoreOpen(false)} />
               <StatusFooter />
             </div>
           </>
         )}
         <div className="sidenav-items sidenav-secondary">
-          {NAV.filter(i => i.id === 'settings' || i.id === 'help').map(item => (
+          {NAV.filter(i => i.id === 'notices' || i.id === 'settings' || i.id === 'help').map(item => (
             <button
               key={item.id}
               className={`sidenav-item ${view === item.id ? 'active' : ''}`}
@@ -574,6 +791,7 @@ export default function App() {
             >
               {item.icon}
               <span>{item.label}</span>
+              {navMark(item.id)}
             </button>
           ))}
           {canInstall && (
@@ -592,52 +810,93 @@ export default function App() {
               : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>}
             <span>{effectiveTheme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </button>
+          {/* An installed app has no address bar, so no reload of its own. */}
+          {installedApp && <ReloadItem />}
         </div>
         <StatusFooter collapsed={navCollapsed} />
       </nav>
       {!navCollapsed && <NavResize width={cfg.navWidth} />}
       <main className="content">
-        {/* Above every page: a newer version to install, and once after an
-            update, what it brought. */}
-        <UpdatedNotice />
-        <UpdateNotice />
+        <div className="content-views">
         {view in PAGE_NOTES && (
           <header className="page-head">
             <h1>{NAV.find(n => n.id === view)?.label}</h1>
             {pageNote && <span className="page-note" title={pageNote}>{pageNote}</span>}
+            <PageHeadSlot />
             <PanelToggle className="page-head-toggle" />
           </header>
         )}
-        {/* Chat puts the status panel's toggle beside its own controls; the
+        {/* Assistant puts the status panel's toggle beside its own controls; the
             library, settings, and help have no header, so it floats at
             their top right. */}
-        {/* With AI features off, Chat and Agents are not mounted at all, so
+        {/* With AI features off, Assistant and Agents are not mounted at all, so
             nothing of theirs polls the server or reads a model. */}
         {aiPagesMounted(cfg) && <div className={`view view-chat${view === 'chat' ? '' : ' hidden'}`}><ChatView active={view === 'chat'} /></div>}
         <div className={view === 'library' ? 'view with-toggle' : 'view hidden'}>
-          <LibraryView display={display} onDisplay={setDisplay} />
+          <LibraryView display={display} onDisplay={showDisplay} reveal={reveal} replaced={replaced} onReplacedRead={() => setReplaced(null)} />
           {view === 'library' && <PanelToggle className="panel-toggle-float" />}
         </div>
+        {view === 'transfers' && hasTransfers && <div className="view"><TransfersView /></div>}
         <div className={view === 'search' ? 'view' : 'view hidden'}><SearchView onOpen={openFile} /></div>
         <div className={view === 'query' ? 'view' : 'view hidden'}><QueryView onOpen={openFile} /></div>
-        <div className={view === 'overview' ? 'view' : 'view hidden'}><OverviewView onOpen={openFile} /></div>
+        <div className={view === 'overview' ? 'view' : 'view hidden'}><OverviewView active={view === 'overview'} onOpen={openFile} /></div>
         <div className={view === 'history' ? 'view' : 'view hidden'}><HistoryView onOpen={openFile} /></div>
-        {aiPagesMounted(cfg) && <div className={view === 'agents' ? 'view' : 'view hidden'}><AgentsView onOpen={openFile} /></div>}
-        {cfg.platform && view === 'workflows' && <div className="view"><WorkflowsView /></div>}
+        {aiPagesMounted(cfg) && <div className={view === 'agents' ? 'view' : 'view hidden'}><AgentsView active={view === 'agents'} onOpen={openFile} /></div>}
+        {/* Without ACTIVATE, where Accounts can sign in to it, these ask to sign in. */}
+        {allowed('workflows') && view === 'workflows' && <div className="view"><WorkflowsView /></div>}
+        {allowed('code') && view === 'code' && <div className="view"><CodePage /></div>}
+        {view === 'notices' && <div className="view"><NoticesView /></div>}
         <div className={view === 'settings' ? 'view with-toggle' : 'view hidden'}>
-          <SettingsView />
+          <SettingsView active={view === 'settings'} />
           {view === 'settings' && <PanelToggle className="panel-toggle-float" />}
         </div>
         <div className={view === 'help' ? 'view with-toggle' : 'view hidden'}>
           <HelpView />
           {view === 'help' && <PanelToggle className="panel-toggle-float" />}
         </div>
+        <GettingStarted />
+        </div>
+        {terminalOn && <TerminalPanel />}
       </main>
       <StatusPanel view={view} cfg={cfg} />
       <FullViewHost />
       </div>
       {setupOpen && <SetupWizard onClose={changed => { setSetupOpen(false); if (changed) location.reload() }} />}
     </div>
+  )
+}
+
+/** How often the Transfers entry's summary is read. */
+const XFER_EVERY_MS = 15_000
+
+/** A menu entry's count of what needs the person: in the warning color when
+ *  something there waits on them, else in blue (a reply to read). */
+function CountMark({ id, count, waiting, said }: { id: string; count: number; waiting: boolean; said: string }) {
+  return (
+    <span className="nav-xfer-mark" title={said} data-testid={`nav-${id}-waiting`}>
+      <CountBadge count={count} max={99} size="sm" variant={waiting ? 'warning' : 'info'} />
+      <span className="sr-only">{said}</span>
+    </span>
+  )
+}
+
+/** The Transfers entry's mark: the count under way, or a warning dot when
+ *  one failed in the last day and has not been seen, with the same said
+ *  for a screen reader. */
+function TransferMark({ summary }: { summary: TransferSummary | null }) {
+  if (!summary) return null
+  const said = [
+    summary.active ? `${summary.active} under way` : '',
+    summary.awaitingApproval ? `${summary.awaitingApproval} awaiting approval` : '',
+    summary.failedLast24h ? `${summary.failedLast24h} failed in the last day` : '',
+  ].filter(Boolean).join(', ')
+  if (!said) return null
+  return (
+    <span className="nav-xfer-mark" title={said}>
+      {summary.active > 0 && <CountBadge count={summary.active} max={99} size="sm" variant={summary.awaitingApproval ? 'warning' : 'accent'} />}
+      {summary.failedLast24h > 0 && <StatusDot variant="error" />}
+      <span className="sr-only">{said}</span>
+    </span>
   )
 }
 

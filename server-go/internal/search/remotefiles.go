@@ -2,7 +2,10 @@ package search
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // A library's files on another system (userLibraries.ts): its folders
@@ -89,6 +93,51 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 	if dr.err != nil {
 		return nil, dr.err
 	}
+	return treeEntries(sub, fr.r.Stdout, dr.r.Stdout), nil
+}
+
+// LocalTree is one folder of a library whose index is on this host and
+// whose files are not (a bucket library), from its index, as RemoteTree
+// lists one on another system.
+func (e *Engine) LocalTree(ctx context.Context, indexRoot, rel string) ([]kb.Entry, error) {
+	sub, err := CleanRel(rel)
+	if err != nil {
+		return nil, err
+	}
+	target := indexRoot
+	if sub != "" {
+		target = filepath.Join(indexRoot, filepath.FromSlash(sub))
+	}
+	if st, err := os.Stat(filepath.Join(target, "db.db")); err != nil || st.IsDir() {
+		return nil, apierr.New(404, "no such folder: %s", sub)
+	}
+	type res struct {
+		out string
+		err error
+	}
+	files, dirs := make(chan res, 1), make(chan res, 1)
+	go func() {
+		out, err := e.runLocal(ctx, []string{"-d", "\x1e", "-n", "1", "--min-level", "0", "--max-level", "0", "-E", "SELECT name, type, size, mtime FROM vrpentries;", target}, 60*time.Second)
+		files <- res{out, err}
+	}()
+	go func() {
+		out, err := e.runLocal(ctx, []string{"-d", "\x1e", "-n", "1", "--min-level", "1", "--max-level", "1", "-S", "SELECT name, mtime FROM vrsummary;", target}, 60*time.Second)
+		dirs <- res{out, err}
+	}()
+	fr, dr := <-files, <-dirs
+	if fr.err != nil {
+		return nil, fr.err
+	}
+	if dr.err != nil {
+		return nil, dr.err
+	}
+	return treeEntries(sub, fr.out, dr.out), nil
+}
+
+// treeEntries is a folder's listing from its two gufi_query answers: its
+// subfolders (name, mtime) and its files (name, type, size, mtime[,
+// atroot]), subfolders first, then files, each by name.
+func treeEntries(sub, filesOut, dirsOut string) []kb.Entry {
 	rows := func(s string) [][]string {
 		var out [][]string
 		for _, l := range strings.Split(s, "\n") {
@@ -116,14 +165,14 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 	}
 	var ds, fs []kb.Entry
 	seen := map[string]int{}
-	for _, x := range rows(dr.r.Stdout) {
+	for _, x := range rows(dirsOut) {
 		// A rolled-up child's descendants come as "child/sub": each stands
 		// for its first part, which is listed once.
 		name, deeper := x[0], false
 		if i := strings.IndexByte(name, '/'); i >= 0 {
 			name, deeper = name[:i], true
 		}
-		if name == "" {
+		if name == "" || staging.Name(name) {
 			continue
 		}
 		if j, ok := seen[name]; ok {
@@ -139,11 +188,11 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 		seen[name] = len(ds)
 		ds = append(ds, kb.Entry{Name: name, Path: at(name), Type: "dir", Mtime: mtime, Kind: kb.KindDir})
 	}
-	for _, x := range rows(fr.r.Stdout) {
+	for _, x := range rows(filesOut) {
 		if len(x) >= 5 && strings.TrimSpace(x[4]) == "0" {
 			continue // a file of a subfolder, in a rolled-up folder's database
 		}
-		if x[0] != "" && (len(x) < 2 || x[1] != "d") {
+		if x[0] != "" && !staging.Name(x[0]) && (len(x) < 2 || x[1] != "d") {
 			fs = append(fs, kb.Entry{Name: x[0], Path: at(x[0]), Type: "file", Size: num(x, 2), Mtime: num(x, 3), Kind: kb.Classify(x[0], false)})
 		}
 	}
@@ -152,7 +201,7 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 	}
 	byName(ds)
 	byName(fs)
-	return append(append([]kb.Entry{}, ds...), fs...), nil
+	return append(append([]kb.Entry{}, ds...), fs...)
 }
 
 // noFilesThere is why a file cannot be opened from a host whose login
@@ -174,17 +223,91 @@ func (e *Engine) RemoteFile(ctx context.Context, root, rel string) (*kb.Obj, err
 	if err != nil {
 		return o, err
 	}
-	if src, _ := o.Get("source"); src != "none" {
-		return o, nil
+	return e.withIndexedText(ctx, t, root, rel, o), nil
+}
+
+// WithIndexedText is a file of a library read with no text of its own (a
+// PDF, an Office file or an image) with the text the library's index at
+// root holds for it, as the file view shows a local file's extracted
+// text: for a file read through the host named for reading originals,
+// whose index is elsewhere. Any other file is returned as it is.
+func (e *Engine) WithIndexedText(ctx context.Context, root, rel string, o *kb.Obj) *kb.Obj {
+	var t *libraries.Target
+	if strings.HasPrefix(root, libraries.RemotePrefix) {
+		t, _ = e.Target(root)
 	}
-	// A PDF, an Office file or an image: the text its index there holds,
-	// as the file view shows a local file's extracted text.
+	return e.withIndexedText(ctx, t, root, rel, o)
+}
+
+// withIndexedText is WithIndexedText; t, the library on another system,
+// says why the text is missing or older than the file, and is nil for an
+// index here.
+func (e *Engine) withIndexedText(ctx context.Context, t *libraries.Target, root, rel string, o *kb.Obj) *kb.Obj {
+	if src, _ := o.Get("source"); src != "none" {
+		return o
+	}
 	sub, _ := CleanRel(rel)
 	dir, name := path.Split(sub)
 	if it := e.IndexedTextState(ctx, root, strings.TrimSuffix(dir, "/"), name); it.State == "text" {
-		o = o.Set("truncated", kb.UTF16Len(it.Text) > PreviewBytes).Set("content", kb.SliceUTF16(it.Text, PreviewBytes)).Set("format", "text").Set("source", "extracted")
+		o = o.Set("truncated", kb.UTF16Len(it.Text) > PreviewBytes).Set("content", kb.SliceUTF16(it.Text, PreviewBytes)).Set("format", "text").Set("source", "extracted").Set("textFrom", "index")
+		if t == nil {
+			return o
+		}
+		if note := staleNote(t, root, o); note != nil {
+			o = o.Set("index", note)
+		}
+		return o
 	}
-	return o, nil
+	if t == nil {
+		return o
+	}
+	if note := indexNote(t, root, o); note != nil {
+		o = o.Set("index", note)
+	}
+	return o
+}
+
+// IndexQueued says whether a build of the library at indexRoot is waiting
+// to start (a space waits for its changes to settle). Set by the
+// libraries track; nil says none is.
+var IndexQueued func(indexRoot string) bool
+
+// indexNote is why a file of a library on another system has no text in
+// its index when that is the index and not the file: the library is
+// indexing now, or the file changed after its last pass. nil when the
+// file was indexed and has no text.
+func indexNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
+	if t.Def.State == "building" || t.Def.State == "updating" || (IndexQueued != nil && IndexQueued(root)) {
+		return kb.O("state", "indexing")
+	}
+	built, err := time.Parse(time.RFC3339, t.BuiltAt)
+	if err != nil {
+		return nil
+	}
+	mtime, _ := o.Get("mtime")
+	if m, ok := mtime.(int64); ok && m > built.Unix() {
+		return kb.O("state", "newer", "indexedAt", t.BuiltAt)
+	}
+	return nil
+}
+
+// staleNote is why the indexed text shown for a file of a library on
+// another system is not the file's: the file changed after the library's
+// last pass, so its text is from before; the library may be indexing now.
+// nil when the file is no newer than that pass, or its time is unknown.
+func staleNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
+	built, err := time.Parse(time.RFC3339, t.BuiltAt)
+	if err != nil {
+		return nil
+	}
+	mtime, _ := o.Get("mtime")
+	if m, ok := mtime.(int64); !ok || m <= built.Unix() {
+		return nil
+	}
+	if t.Def.State == "building" || t.Def.State == "updating" || (IndexQueued != nil && IndexQueued(root)) {
+		return kb.O("state", "indexing")
+	}
+	return kb.O("state", "newer", "indexedAt", t.BuiltAt)
 }
 
 // noSourceRoot is why a library on another system opens no file: it was
@@ -195,7 +318,7 @@ const noSourceRoot = "the library's folder on that host is not known: remove the
 // its size and time from the file itself, and its text when it is a text
 // file, in one round trip.
 func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (*kb.Obj, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -239,6 +362,36 @@ func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel 
 	return o.Set("truncated", kb.UTF16Len(body) > PreviewBytes).Set("content", kb.SliceUTF16(body, PreviewBytes)).Set("source", "raw"), nil
 }
 
+// RemoteStat is a file's size and modification time on a host.
+type RemoteStat struct{ Size, Mtime int64 }
+
+// StatRemoteFile is the size and time of one file under sourceRoot on a
+// host, in one round trip.
+func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (RemoteStat, error) {
+	if e.Pool.IsDirect(site, key) {
+		return RemoteStat{}, apierr.New(409, "%s", noFilesThere(site))
+	}
+	if sourceRoot == "" {
+		return RemoteStat{}, apierr.New(409, "%s", noSourceRoot)
+	}
+	sub, err := CleanRel(rel)
+	if err != nil {
+		return RemoteStat{}, err
+	}
+	r, err := e.Pool.Run(ctx, site, key, []string{"bash", "-c", statFn + ` "%s %Y" "%z %m" "$1"`, "_", path.Join(sourceRoot, sub)}, timeout)
+	if err != nil {
+		return RemoteStat{}, err
+	}
+	if r.Code != 0 {
+		return RemoteStat{}, apierr.New(404, "%s: %s", remote.SiteName(site), lastStderrLine(r.Stderr))
+	}
+	var st RemoteStat
+	if _, err := fmt.Sscanf(strings.TrimSpace(r.Stdout), "%d %d", &st.Size, &st.Mtime); err != nil {
+		return RemoteStat{}, apierr.New(502, "%s did not say the file's size", remote.SiteName(site))
+	}
+	return st, nil
+}
+
 // RemoteDownload is remoteDownload: a file of a library on another
 // system, whole.
 func (e *Engine) RemoteDownload(ctx context.Context, root, rel string) (string, []byte, error) {
@@ -255,7 +408,7 @@ func (e *Engine) RemoteDownload(ctx context.Context, root, rel string) (string, 
 // DownloadRemoteFile is downloadRemoteFile: a file under sourceRoot on a
 // host, whole, up to DownloadMax.
 func (e *Engine) DownloadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string) (string, []byte, error) {
-	if e.Pool.IsDirect(site) {
+	if e.Pool.IsDirect(site, key) {
 		return "", nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {

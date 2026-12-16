@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/extractfiles"
 	"io"
 	"log/slog"
 	"net/http"
@@ -34,10 +36,22 @@ func TestMain(m *testing.M) {
 	if os.Getenv("LIBAPI_TEST_CHILD") == "extract" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
 	}
+	if os.Getenv("LIBAPI_TEST_CHILD") == "rclone" {
+		os.Exit(fakeRclone(os.Args[1:]))
+	}
+	if os.Getenv("LIBAPI_TEST_CHILD") == "index-extract" {
+		os.Exit(extractfiles.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }
 
-const testGufi = "/opt/gufi/bin"
+// testGufi is GUFI's programs: STUDIO_GUFI_BIN, else /opt/gufi/bin.
+var testGufi = func() string {
+	if v := os.Getenv("STUDIO_GUFI_BIN"); v != "" {
+		return v
+	}
+	return "/opt/gufi/bin"
+}()
 
 type buildFixture struct {
 	t                 *testing.T
@@ -183,7 +197,7 @@ func TestLibraryBuild(t *testing.T) {
 	if got := c["create"].([]any); len(got) != 2 || got[0] != fresh || got[1] != idx {
 		t.Fatalf("create: %v", got)
 	}
-	if !strings.Contains(c["steps"].([]any)[1].(map[string]any)["detail"].(string), "does not exist yet; it is created, empty") {
+	if !strings.Contains(c["steps"].([]any)[1].(map[string]any)["detail"].(string), "does not exist yet. It is made, empty, when you confirm") {
 		t.Fatalf("source detail: %v", c["steps"])
 	}
 	if _, err := os.Stat(fresh); err == nil {
@@ -239,6 +253,20 @@ func TestLibraryBuild(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), `"source": "`+real+`"`) {
 		t.Fatalf("manifest: %s %v", raw, err)
 	}
+	// No library asked for is the main library alone, and the reply says so;
+	// library=all takes in the library built here.
+	_, none := f.call("GET", "/api/search?q=turbine", nil)
+	if fmt.Sprint(none["searched"]) != "[kb]" {
+		t.Fatalf("searched with no library: %v", none["searched"])
+	}
+	// An empty query searches nothing, and says so.
+	if _, empty := f.call("GET", "/api/search?q=", nil); fmt.Sprint(empty["searched"]) != "[]" {
+		t.Fatalf("searched with no query: %v", empty["searched"])
+	}
+	_, every := f.call("GET", "/api/search?q=turbine&library=all", nil)
+	if !slices.Contains(every["searched"].([]any), any("papers")) {
+		t.Fatalf("searched with library=all: %v", every["searched"])
+	}
 	if got := f.hits("turbine", "papers"); !slices.Contains(got, "intro.md") {
 		t.Fatalf("turbine: %v", got)
 	}
@@ -273,6 +301,56 @@ func TestLibraryBuild(t *testing.T) {
 		t.Fatal("the gone folder's index stays")
 	}
 
+	// A folder that changed is indexed alone: a folder gone below it is
+	// dropped and a new one below it indexed whole.
+	put(t, filepath.Join(papers, "data", "old", "z.md"), "A zebrafin note.\n")
+	later := time.Now().Add(6 * time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	if changed, _ = f.s.builds.sync("papers"); !slices.Contains(changed, "data/old") {
+		t.Fatalf("new folder: %v", changed)
+	}
+	os.RemoveAll(filepath.Join(papers, "data", "old"))
+	put(t, filepath.Join(papers, "data", "fresh", "q.md"), "A quillback note.\n")
+	later = later.Add(time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	changed, _ = f.s.builds.sync("papers")
+	for _, want := range []string{"data", "data/fresh", "data/old (removed)"} {
+		if !slices.Contains(changed, want) {
+			t.Fatalf("changed %v, want %q", changed, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(pidx, "papers", "data", "old")); err == nil {
+		t.Fatal("the gone folder's index stays")
+	}
+	if got := f.hits("quillback", "papers"); !slices.Equal(got, []string{"data/fresh/q.md"}) {
+		t.Fatalf("quillback: %v", got)
+	}
+	if got := f.hits("compressor", "papers"); !slices.Equal(got, []string{"data/later.md"}) {
+		t.Fatalf("compressor after: %v", got)
+	}
+	os.RemoveAll(filepath.Join(papers, "data", "fresh"))
+	later = later.Add(time.Second)
+	os.Chtimes(filepath.Join(papers, "data"), later, later)
+	if changed, _ = f.s.builds.sync("papers"); !slices.Contains(changed, "data/fresh (removed)") {
+		t.Fatalf("removed again: %v", changed)
+	}
+	// A file written over in place with its old time kept (cp -p, touch -r)
+	// is indexed again: its ctime moved.
+	time.Sleep(20 * time.Millisecond)
+	note := filepath.Join(papers, "data", "later.md")
+	was, _ := os.Stat(note)
+	put(t, note, "# later\nA bowfin note.\n")
+	os.Chtimes(note, was.ModTime(), was.ModTime())
+	if changed, _ = f.s.builds.sync("papers"); !slices.Equal(changed, []string{"data"}) {
+		t.Fatalf("written over in place: %v", changed)
+	}
+	if got := f.hits("bowfin", "papers"); !slices.Equal(got, []string{"data/later.md"}) {
+		t.Fatalf("bowfin: %v", got)
+	}
+	if changed, _ = f.s.builds.sync("papers"); len(changed) != 0 {
+		t.Fatalf("indexing moved a ctime: %v", changed)
+	}
+
 	// The depth is set per library the Studio builds.
 	if l := f.library("papers"); l["depth"] != "meaning-documents" || l["meaning"] != "documents" {
 		t.Fatalf("starting depth: %v %v", l["depth"], l["meaning"])
@@ -280,6 +358,13 @@ func TestLibraryBuild(t *testing.T) {
 	code, r = f.call("PUT", "/api/libraries/papers/depth", map[string]any{"depth": "meaning-full"})
 	if code != 200 || r["depth"] != "meaning-full" || r["meaning"] != "full" {
 		t.Fatalf("depth: %d %v", code, r)
+	}
+	code, r = f.call("PUT", "/api/libraries/papers/meaning", map[string]any{"level": "whole"})
+	if code != 200 || r["depth"] != "meaning-whole" || r["meaning"] != "whole" {
+		t.Fatalf("meaning whole: %d %v", code, r)
+	}
+	if code, r = f.call("PUT", "/api/libraries/papers/depth", map[string]any{"depth": "meaning-full"}); code != 200 || r["meaning"] != "full" {
+		t.Fatalf("back to full: %d %v", code, r)
 	}
 	if code, _ := f.call("PUT", "/api/libraries/papers/depth", map[string]any{"depth": "deepest"}); code != 400 {
 		t.Fatalf("bad depth: %d", code)

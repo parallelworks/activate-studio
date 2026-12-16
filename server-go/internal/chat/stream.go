@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -33,6 +35,14 @@ type sseWriter struct {
 	w     http.ResponseWriter
 	f     http.Flusher
 	ended bool
+	// tap sees every event, also once the page has gone (liveturn.go).
+	tap func(name string, data []byte)
+}
+
+func (s *sseWriter) setTap(f func(name string, data []byte)) {
+	s.mu.Lock()
+	s.tap = f
+	s.mu.Unlock()
 }
 
 func (s *sseWriter) raw(b string) {
@@ -54,6 +64,12 @@ func (s *sseWriter) event(name string, data any) {
 	b, err := jsonobj.Marshal(data)
 	if err != nil {
 		b = []byte("null")
+	}
+	s.mu.Lock()
+	tap := s.tap
+	s.mu.Unlock()
+	if tap != nil {
+		tap(name, b)
 	}
 	s.raw("event: " + name + "\ndata: " + string(b) + "\n\n")
 }
@@ -85,9 +101,73 @@ type streamBody struct {
 	Tools           any               `json:"tools"`
 	Resume          any               `json:"resume"`
 	Library         any               `json:"library"`
+	// Effort is the composer's reasoning effort for this turn; empty
+	// leaves it to the model (and chatTemplateKwargs).
+	Effort *string `json:"effort"`
+	// Engine is the composer's choice of what answers: "pwcode",
+	// "studio", an outside harness's id, or empty for the deployment's (pwcodechat.go).
+	Engine *string `json:"engine"`
+	// NewChatEngine is the engine last chosen in this browser, which a
+	// chat nothing has answered yet starts with.
+	NewChatEngine *string `json:"newChatEngine"`
+	// HarnessAgent is the way an outside harness works in this chat, as
+	// the person chose it (harness.Info's Agents); the chat's last without
+	// it.
+	HarnessAgent *string `json:"harnessAgent"`
+	// PWCodeModel and PWCodeAllocation are the model a new pw code chat's
+	// composer chose before its first message, and the allocation that
+	// bills it: its session is made with them.
+	PWCodeModel      *string `json:"pwcodeModel"`
+	PWCodeAllocation *string `json:"pwcodeAllocation"`
+	// PWCodeEffort is the reasoning effort that session starts at, one of
+	// pw code's levels; pw code's own without it.
+	PWCodeEffort *string `json:"pwcodeEffort"`
+	// PWCodeMachine, PWCodeFolder and PWCodeMode are where the composer
+	// chose to start it: another of the person's machines (its platform
+	// id), the folder, and, on another machine, the permission mode
+	// (pwcodestart.go).
+	PWCodeMachine *string `json:"pwcodeMachine"`
+	PWCodeFolder  *string `json:"pwcodeFolder"`
+	// PWCodeLibrary and PWCodePath are the library's folder or file a chat
+	// was started at from the Library, which PWCodeMachine and PWCodeFolder
+	// must be where it is (pwcodeplace.go).
+	PWCodeLibrary *string `json:"pwcodeLibrary"`
+	PWCodePath    *string `json:"pwcodePath"`
+	PWCodeMode    *string `json:"pwcodeMode"`
+	// PWCodeTools is whether to add the Studio's tools to pw code on that
+	// machine first, as the person chose with the message.
+	PWCodeTools *bool `json:"pwcodeTools"`
+	// OpensSession: the page runs a pw code command a chat starts with
+	// itself, in the session's view, and takes back a first message the
+	// session refused (pwcodefirst.go).
+	OpensSession bool `json:"opensSession"`
+
+	// engineNote is the note stored after the reply when the Studio
+	// assistant answers in pw code's place (engineFor); never read from
+	// the request.
+	engineNote string
 }
 
 func sp(s string) *string { return &s }
+
+// labelScopeOf is the labels a chat is scoped to, as the composer sends
+// them: at most 16, without empty ones.
+func labelScopeOf(v any) []string {
+	labelScope := []string{}
+	if ls, ok := v.([]any); ok {
+		for _, x := range ls {
+			// String(x), then filter(Boolean)
+			s := reqbody.JSString(x)
+			if x == nil {
+				s = "null"
+			}
+			if s != "" && len(labelScope) < 16 {
+				labelScope = append(labelScope, s)
+			}
+		}
+	}
+	return labelScope
+}
 
 func strOrNil(s string) *string {
 	if s == "" {
@@ -146,6 +226,27 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	if rb.Present {
 		_ = json.Unmarshal(rb.Raw, &body)
 	}
+	// A chat that drives a pw code session takes messages only from its
+	// owner, as its Stop and approvals do: nothing another person sends is
+	// stored in it or reaches the session.
+	if id := deref(body.ConversationID); id != "" {
+		c := m.Conv.Get(id)
+		// Only its owner adds to a chat, changes what answers it or answers
+		// a call it holds (an administrator, where it has no owner, whose it
+		// is from then on); one the person may not see is not there. With
+		// sign-in one that is not there gets the same answer, so nothing is
+		// made under an id the page did not get from the Studio.
+		if c != nil || m.Convs.AuthEnabled() {
+			if _, err := m.ownChat(r, id); err != nil {
+				return err
+			}
+		}
+		if c != nil && c.PWCode != nil && c.PWCode.Session != "" {
+			if _, err := m.ownPWChat(r, c.ID); err != nil {
+				return err
+			}
+		}
+	}
 	model := StripAvailabilityMark(jsString(body.Model))
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -167,6 +268,8 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	defer done()
 	convID := deref(body.ConversationID)
 	defer m.Conv.BeginAnswer(convID)()
+	// A transfer's note waits until this reply is stored (transfertools.go).
+	defer m.notes.begin(convID)()
 	ctx := r.Context()
 	kctx, stopKeep := context.WithCancel(ctx)
 	defer stopKeep()
@@ -183,16 +286,69 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		}
 	}()
 
+	// The outside harness that answers, or nil (harnesschat.go).
+	var outside harness.Harness
+	// pw code answers where it is chosen or, by default, offered; a
+	// resumed Studio approval is the Studio assistant's.
+	if _, isResume := body.Resume.(map[string]any); !isResume {
+		engine, note, err := m.engineFor(r, deref(body.Engine), deref(body.NewChatEngine), convID)
+		if err != nil {
+			said, kind := pwSaid(apiMessage(err)), "pwcode"
+			if m.harnessNamed(deref(body.Engine)) != nil {
+				said, kind = apiMessage(err), "harness"
+			}
+			res.event("error", reqbody.O("message", said, "kind", kind))
+			return nil
+		}
+		if note != "" {
+			// pw code is not for this person here: the Studio assistant
+			// answers, and a note after its reply says why (once: the chat
+			// is the Studio assistant's from now on).
+			body.engineNote = note
+			res.event("engine_fallback", reqbody.O("conversationId", convID, "note", note))
+		}
+		if convID != "" {
+			outside = m.harnessNamed(engine)
+		}
+		if engine == enginePWCode {
+			err := m.streamPWCode(r, res, &body, convID)
+			var down *studioToolsError
+			if !errors.As(err, &down) {
+				return err
+			}
+			// pw code could not reach the Studio's tools: the Studio
+			// assistant answers this message with them, and says why.
+			m.A.Log.Warn("pw code chat: the Studio answers in pw code's place", "conversation", convID, "detail", down.detail)
+			// The chat goes on with the engine that answered it, until the
+			// person switches it back.
+			m.Conv.SetEngine(convID, engineStudio)
+			res.event("pwcode_fallback", reqbody.O("conversationId", convID,
+				"reason", down.Error()+", so the Studio answered this message with its own tools."))
+		}
+	}
+
+	return m.answerOnPast(r, res, convID, func(r *http.Request) error {
+		if outside != nil {
+			return m.answerHarness(r, res, &body, convID, model, outside)
+		}
+		return m.answer(r, res, body, convID, model)
+	})
+}
+
+// answer writes the Studio assistant's reply to a message, and stores it
+// in the conversation.
+func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID, model string) error {
+	ctx := r.Context()
 	userCred := m.cred(r)
 	if userCred == nil {
 		m.refreshAccess(r, 15000)
 	}
 	if m.personalRequired(userCred) {
-		res.event("error", reqbody.O("message", "This deployment requires your own model credential. Add your API key or platform token in Settings, Model access, then retry. Browsing, search, and adding material work without one.", "kind", "credential"))
+		res.event("error", reqbody.O("message", m.signInFirstFor(r), "kind", "credential"))
 		return nil
 	}
-	if m.GatewayKey() == "" && userCred == nil && !m.LLM.SidecarConfigured() {
-		res.event("error", reqbody.O("message", "No gateway credential (set PW_API_KEY, authenticate the pw CLI, or add your key in Settings); chat is unavailable."))
+	if m.deploymentModelsKey() == "" && userCred == nil && !m.LLM.SidecarConfigured() {
+		res.event("error", reqbody.O("message", m.noCredential(r), "kind", "credential"))
 		return nil
 	}
 
@@ -238,9 +394,11 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	} else if userCred != nil {
 		userKey, userBase, userEndpoint = userCred.Key, userCred.Base(), userCred.Endpoint
 	}
+	// The platform's tools run with the person's sign-in or ACTIVATE key,
+	// also when chat answers from their endpoint.
 	var pwToolKey *string
-	if userCred != nil && userCred.Base() == "" {
-		pwToolKey = sp(userCred.Key)
+	if c := m.platformCred(r); c != nil {
+		pwToolKey = sp(c.Key)
 	}
 	var changeKey *string
 	if m.A.Cfg.AuthEnabled() {
@@ -250,23 +408,14 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	} else if k := m.GatewayKey(); k != "" {
 		changeKey = &k
 	}
-	labelScope := []string{}
-	if ls, ok := body.LabelScope.([]any); ok {
-		for _, x := range ls {
-			// String(x), then filter(Boolean)
-			v := reqbody.JSString(x)
-			if x == nil {
-				v = "null"
-			}
-			if v != "" && len(labelScope) < 16 {
-				labelScope = append(labelScope, v)
-			}
-		}
-	}
+	labelScope := labelScopeOf(body.LabelScope)
 	scopeNote := ""
 	if len(labelScope) > 0 {
 		scopeNote = "\n\nThe user has scoped this conversation to knowledge base material labeled: " + strings.Join(labelScope, ", ") + ". search_kb is restricted server-side to those labels for this conversation. Ground answers in that material, and say so when the scoped material has nothing relevant rather than answering from outside the scope."
 	}
+	// The libraries the chat's Scope selects, as this user can read them.
+	library := m.chatLibraries(body.Library, libraries.ViewerOf(userID(r)))
+	scopeNote += libraryScopeNote(library)
 	var userTexts []string
 	for _, mm := range raw {
 		if mm.Role == "user" {
@@ -306,6 +455,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	meta := begin.Meta
 	viewer := begin.Viewer
 	changes := begin.Changes
+	kbChanges := begin.KBChanges
 	platform := begin.Platform
 	var groupsMu sync.Mutex
 	activeGroups := map[string]bool{}
@@ -361,8 +511,15 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	if body.Allocation == nil {
 		allocation = os.Getenv("PW_ALLOCATION")
 	}
-	library := strOrNil(jsString(body.Library))
-	cited := &CitationContext{Known: map[string]string{}, Library: deref(library)}
+	// Files the user linked with @ go in the system prompt, read as this
+	// user (messages[0] points at sys).
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i].Role == "user" {
+			sys += m.mentionNote(r, raw[i].Text(), ToolCtx{LabelScope: labelScope, Library: library, UserKey: pwToolKey, ConversationID: strOrNil(convID), UserID: strOrNil(userID(r))})
+			break
+		}
+	}
+	cited := &CitationContext{Known: map[string]string{}, Library: scopeOne(library)}
 	var citedMu sync.Mutex
 	if c := m.Conv.Get(convID); c != nil {
 		for _, mm := range c.Messages {
@@ -475,6 +632,12 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			Model: finalModel, HasModel: true, Reasoning: finalReasoning, ReasoningDuration: reasoningDur(),
 			TokensUsed: tokensUsed(), Parts: finalParts, FinishReason: deref(finishReason),
 		})
+		if body.engineNote != "" {
+			// The note follows the reply, and the chat is the Studio
+			// assistant's from now on (engineFor).
+			m.Conv.AppendNoteKind(convID, "engine", body.engineNote)
+			m.Conv.SetEngine(convID, engineStudio)
+		}
 		if jsTrim(finalContent) == "" && !paused {
 			m.A.Log.Warn("empty reply", "model", model, "finishReason", deref(finishReason), "toolCalls", callCount, "modelReasoned", modelReasoned)
 			var ct *float64
@@ -507,9 +670,9 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		allocation: allocation, userKey: userKey, userBase: userBase, userEndpoint: userEndpoint, finalContent: &finalContent,
 		usage: &usageTotal, finalModel: &finalModel, finalReasoning: &finalReasoning, turnBreak: &turnBreak, finalParts: &finalParts,
 		markThinking: markThinking, flushCites: flushCites, finish: finish, resume: resume, resumedFrom: &resumedFrom,
-		viewer: viewer, changes: changes, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
+		viewer: viewer, changes: changes, kbChanges: kbChanges, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
 		activeGroups: activeGroups, groupsMu: &groupsMu, groupList: groupList, labelScope: labelScope, library: library, pwToolKey: pwToolKey,
-		convID: convID, lastUser: lastUserMsg(messages),
+		convID: convID, lastUser: lastUserMsg(messages), effort: effortOf(body.Effort),
 		timing: func(kind string, ms int64, extra string) {
 			switch kind {
 			case "round":
@@ -534,7 +697,12 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	})
 	if failErr != nil && !recorded {
 		errorID := shortID()
-		m.A.Log.Error("chat stream failed", "err", failErr.Error(), "errorId", errorID)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// Stop, which the person asked for.
+			m.A.Log.Info("chat reply stopped", "conversation", convID)
+		} else {
+			m.A.Log.Error("chat stream failed", "err", failErr.Error(), "errorId", errorID)
+		}
 		if ctx.Err() == nil {
 			msg := failErr.Error()
 			var auth *llm.AuthError

@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/delegation"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
+	"github.com/parallelworks/activate-studio/server-go/internal/pasttasks"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
-	"github.com/parallelworks/activate-studio/server-go/internal/tasks"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/runs"
 	"github.com/parallelworks/activate-studio/server-go/internal/workspace"
@@ -28,13 +29,13 @@ func init() {
 	for name, fn := range map[string]func(*Module, *http.Request, map[string]any, ToolCtx) (*Outcome, error){
 		"list_sessions":  (*Module).toolListSessions,
 		"agent_sites":    (*Module).toolAgentSites,
-		"agent_sessions": (*Module).toolAgentSessions,
+		"agent_sessions": withoutStart((*Module).toolAgentSessions),
 		"start_agent":    (*Module).toolStartAgent,
-		"agent_status":   (*Module).toolAgentStatus,
-		"agent_steer":    (*Module).toolAgentSteer,
-		"agent_goal":     (*Module).toolAgentGoal,
-		"agent_approve":  (*Module).toolAgentApprove,
-		"agent_stop":     (*Module).toolAgentStop,
+		"agent_status":   withoutStart(bySession((*Module).toolAgentStatus)),
+		"agent_steer":    bySession((*Module).toolAgentSteer),
+		"agent_goal":     bySession((*Module).toolAgentGoal),
+		"agent_approve":  bySession((*Module).toolAgentApprove),
+		"agent_stop":     bySession((*Module).toolAgentStop),
 		"delegate":       (*Module).toolDelegate,
 		"task_status":    (*Module).toolTaskStatus,
 		"list_storage":   (*Module).toolListStorage,
@@ -49,7 +50,7 @@ func init() {
 	}
 }
 
-const noPlatformKey = "No platform credential: the user can add their ACTIVATE API key under Settings, Model access."
+const noPlatformKey = "No platform credential: the user can add their ACTIVATE API key under Settings, Accounts."
 
 /* ---- run_workflow ---- */
 
@@ -555,7 +556,7 @@ func (m *Module) toolRunWorkflow(r *http.Request, args map[string]any, ctx ToolC
 					if truthy(resource) {
 						res = runs.Str(tmpl(resource))
 					}
-					routes.Runs.RecordRun(runs.RecordInput{Slug: launched, Workflow: wfName, Resource: res, ConversationID: ctx.ConversationID, Owner: ctx.UserID})
+					routes.Runs.RecordRun(runs.RecordInput{Slug: launched, Workflow: wfName, Resource: res, ConversationID: ctx.ConversationID, Owner: ctx.UserID, OwnerID: ctx.UserID})
 				}
 			}
 		}
@@ -612,6 +613,14 @@ func (m *Module) runSessionsNote(r *http.Request, ctx ToolCtx, slug string) stri
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// openInTerminal is where a session on site opens in a terminal, and the command.
+func openInTerminal(site, session string) string {
+	if s := pwSites(); s != nil && site == agentsites.Local {
+		return " on the Studio's computer with " + s.Daemon.ResumeCommand(session)
+	}
+	return " there with pw code attach " + site + "/" + session
 }
 
 var matchWords = regexp.MustCompile(`[|,\s]+`)
@@ -714,7 +723,7 @@ func plural(n int) string {
 /* ---- agent sites ---- */
 
 func (m *Module) sites() (*agentsites.Sites, error) {
-	s := tasks.CurrentSites()
+	s := agentsites.Current()
 	if s == nil {
 		return nil, errNotHere
 	}
@@ -736,36 +745,6 @@ func (m *Module) toolAgentSites(r *http.Request, args map[string]any, ctx ToolCt
 	if err != nil {
 		return nil, err
 	}
-	var probe []string
-	for _, x := range strings.Split(tmplOr(arg(args, "probe"), ""), ",") {
-		if x = jsTrim(x); x != "" && len(probe) < 5 {
-			probe = append(probe, x)
-		}
-	}
-	checked := make([]string, len(probe))
-	var wg sync.WaitGroup
-	for i, site := range probe {
-		wg.Add(1)
-		go func(i int, site string) {
-			defer wg.Done()
-			st, err := s.ProbeSite(r.Context(), site, key, auth)
-			if err != nil {
-				checked[i] = site + ": " + jsval.Slice(err.Error(), 200)
-				return
-			}
-			if truthy(prop(st, "usable")) {
-				n := prop(st, "sessions")
-				one := ""
-				if n != 1.0 {
-					one = "s"
-				}
-				checked[i] = site + ": pw code " + tmpl(prop(st, "version")) + " on " + tmpl(prop(st, "hostname")) + ", " + tmpl(n) + " session" + one
-			} else {
-				checked[i] = site + ": not usable, " + tmpl(prop(st, "why"))
-			}
-		}(i, site)
-	}
-	wg.Wait()
 	lines := make([]string, len(list))
 	for i, x := range list {
 		l := tmpl(prop(x, "name"))
@@ -777,8 +756,11 @@ func (m *Module) toolAgentSites(r *http.Request, args map[string]any, ctx ToolCt
 		}
 		lines[i] = l
 	}
-	head := orStr(strings.Join(lines, "\n"), "No sites: the user has no active clusters.")
-	return &Outcome{Result: capText(strings.Join(append([]string{head}, checked...), "\n")), Summary: strconv.Itoa(len(list)) + " site" + plural(len(list))}, nil
+	out := orStr(strings.Join(lines, "\n"), "No sites: the user has no active clusters.")
+	if truthy(arg(args, "probe")) {
+		out += "\nagent_sites only lists, so no site was checked. " + startDaemonTool + " asks the user in the Studio's chat, then starts pw code on a site and says its version."
+	}
+	return &Outcome{Result: capText(out), Summary: strconv.Itoa(len(list)) + " site" + plural(len(list))}, nil
 }
 
 func (m *Module) toolAgentSessions(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -790,11 +772,23 @@ func (m *Module) toolAgentSessions(r *http.Request, args map[string]any, ctx Too
 	if err != nil {
 		return nil, err
 	}
+	rows = s.MineOnly(r, tmplOr(arg(args, "site"), ""), rows, m.A.Cfg.AuthEnabled())
+	find := tmplOr(arg(args, "find"), "")
+	head := ""
+	if strings.TrimSpace(find) != "" {
+		hits := findSessions(rows, find)
+		if len(hits) == 0 {
+			head = "No session matches " + strconv.Quote(find) + "; the most recent are:\n"
+			rows = recentSessions(rows, 10)
+		} else {
+			rows = hits
+		}
+	}
 	lines := make([]string, len(rows))
 	for i, x := range rows {
-		lines[i] = jsTrim(tmpl(prop(x, "id")) + "  " + tmplOr(prop(x, "status"), "") + "  " + tmplOr(prop(x, "name"), "") + "  " + tmplOr(prop(x, "workspace"), "") + "  " + tmplOr(prop(x, "model"), ""))
+		lines[i] = sessionLine(x)
 	}
-	return &Outcome{Result: capText(orStr(strings.Join(lines, "\n"), "No sessions on that site.")), Summary: strconv.Itoa(len(rows)) + " session" + plural(len(rows))}, nil
+	return &Outcome{Result: capText(head + orStr(strings.Join(lines, "\n"), "No sessions on that site.")), Summary: strconv.Itoa(len(rows)) + " session" + plural(len(rows))}, nil
 }
 
 var agentModel = regexp.MustCompile(`^[^\s:]+:[^\s]+/[^\s]+$`)
@@ -817,8 +811,22 @@ func (m *Module) toolStartAgent(r *http.Request, args map[string]any, ctx ToolCt
 		model = deref(ctx.Model)
 	}
 	turns := numOr(arg(args, "max_turns"), 0)
+	// The agent's folder is in the main library only for a person who may
+	// change it. Anyone else's agent works in a workspace of theirs on the
+	// site, under their own key, as it does when no library is given.
+	library := m.A.Cfg.KBRoot
+	if err := mainLibraryWritable(r); err != nil {
+		if optStr(arg(args, "folder")) != "" {
+			return nil, err
+		}
+		library = ""
+	}
+	if err := s.MayStart(tmplOr(arg(args, "site"), ""), m.A.Cfg.AuthEnabled()); err != nil {
+		return nil, err
+	}
 	st, err := s.Start(r.Context(), agentsites.StartAgent{Site: tmplOr(arg(args, "site"), ""), Key: m.agentKey(s, ctx), Objective: tmplOr(arg(args, "objective"), ""),
-		Goal: optStr(arg(args, "goal")), MaxTurns: turns, Workspace: optStr(arg(args, "workspace")), Model: model, PermissionMode: optStr(arg(args, "permission_mode"))}, m.A.Cfg.AuthEnabled())
+		Goal: optStr(arg(args, "goal")), MaxTurns: turns, Workspace: optStr(arg(args, "workspace")), Model: model, PermissionMode: optStr(arg(args, "permission_mode")),
+		Library: library, Folder: optStr(arg(args, "folder"))}, m.A.Cfg.AuthEnabled())
 	if err != nil {
 		return nil, err
 	}
@@ -827,8 +835,12 @@ func (m *Module) toolStartAgent(r *http.Request, args map[string]any, ctx ToolCt
 		goal = ", with a goal it works toward until met or bounded"
 	}
 	site := tmpl(prop(st, "site"))
-	return &Outcome{Result: "Started pw code session " + tmpl(prop(st, "session")) + " on " + site + " (" + tmpl(prop(st, "host")) + "), workspace " + tmpl(prop(st, "workspace")) + ", mode " + tmpl(prop(st, "mode")) + goal +
-		". Follow it with agent_status; it can also be opened in a terminal there with pw code attach " + site + "/" + tmpl(prop(st, "session")) + ".", Summary: "agent started on " + site}, nil
+	lib := ""
+	if l := prop(st, "library"); truthy(l) {
+		lib = ", the library folder " + tmpl(l) + " (what it writes there is indexed and linked when agent_status finds it finished)"
+	}
+	return &Outcome{Result: "Started pw code session " + tmpl(prop(st, "session")) + " on " + site + " (" + tmpl(prop(st, "host")) + "), workspace " + tmpl(prop(st, "workspace")) + lib + ", mode " + tmpl(prop(st, "mode")) + goal +
+		". Follow it with agent_status (wait lets it block until the agent finishes); it can also be opened in a terminal" + openInTerminal(site, tmpl(prop(st, "session"))) + ".", Summary: "agent started on " + site}, nil
 }
 
 func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -836,6 +848,10 @@ func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolC
 	if err != nil {
 		return nil, err
 	}
+	if err := s.Mine(r, tmplOr(arg(args, "site"), ""), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
+		return nil, err
+	}
+	m.awaitAgent(r, s, args, ctx)
 	st, err := s.Status(r.Context(), tmplOr(arg(args, "site"), ""), m.agentKey(s, ctx), tmplOr(arg(args, "session"), ""), numOr(arg(args, "lines"), 12), m.A.Cfg.AuthEnabled())
 	if err != nil {
 		return nil, err
@@ -869,7 +885,11 @@ func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolC
 		}
 		asks = "waiting for approval:\n" + strings.Join(ls, "\n")
 	}
-	parts := []string{tmpl(prop(st, "session")) + " on " + tmpl(prop(st, "site")) + ": " + tmpl(prop(st, "status")) + ", workspace " + tmpl(prop(st, "workspace")) + ", model " + tmpl(prop(st, "model")), goal, check, asks, "recent:"}
+	failed := ""
+	if e := prop(st, "lastError"); truthy(e) {
+		failed = "last error (the agent stopped on it; tell the user, and steer or start again once it is fixed): " + tmpl(e)
+	}
+	parts := []string{tmpl(prop(st, "session")) + " on " + tmpl(prop(st, "site")) + ": " + tmpl(prop(st, "status")) + ", workspace " + tmpl(prop(st, "workspace")) + ", model " + tmpl(prop(st, "model")), failed, goal, check, asks, "recent:"}
 	for _, l := range jsonv.Arr(prop(st, "recent")) {
 		parts = append(parts, tmpl(l))
 	}
@@ -880,8 +900,19 @@ func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolC
 		}
 	}
 	sum := tmpl(prop(st, "status"))
+	if failed != "" {
+		sum += ", stopped on an error"
+	}
 	if len(approvals) > 0 {
 		sum += ", needs approval"
+	}
+	// The files come first, so a long transcript never cuts them off.
+	if files := m.agentLibraryFiles(r, st); files != "" {
+		keep = append([]string{keep[0], files}, keep[1:]...)
+	}
+	if delegation.Default != nil && delegation.Settled(st) {
+		// A delegated session's record is brought up to date too.
+		delegation.Default.Look(r.Context(), tmpl(prop(st, "session")), m.agentKey(s, ctx))
 	}
 	return &Outcome{Result: capText(strings.Join(keep, "\n")), Summary: sum}, nil
 }
@@ -889,6 +920,9 @@ func (m *Module) toolAgentStatus(r *http.Request, args map[string]any, ctx ToolC
 func (m *Module) toolAgentSteer(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	s, err := m.sites()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.Mine(r, tmplOr(arg(args, "site"), ""), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
 		return nil, err
 	}
 	mode := "direction"
@@ -911,6 +945,9 @@ func (m *Module) toolAgentSteer(r *http.Request, args map[string]any, ctx ToolCt
 func (m *Module) toolAgentGoal(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	s, err := m.sites()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.Mine(r, tmplOr(arg(args, "site"), ""), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
 		return nil, err
 	}
 	action := tmplOr(arg(args, "action"), "")
@@ -937,6 +974,9 @@ func (m *Module) toolAgentApprove(r *http.Request, args map[string]any, ctx Tool
 	if err != nil {
 		return nil, err
 	}
+	if err := s.Mine(r, tmplOr(arg(args, "site"), ""), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
+		return nil, err
+	}
 	allow := arg(args, "allow") == true
 	if _, err := s.Approve(r.Context(), tmplOr(arg(args, "site"), ""), m.agentKey(s, ctx), tmplOr(arg(args, "session"), ""), tmplOr(arg(args, "approval"), ""), allow, optStr(arg(args, "message")), m.A.Cfg.AuthEnabled()); err != nil {
 		return nil, err
@@ -952,6 +992,9 @@ func (m *Module) toolAgentStop(r *http.Request, args map[string]any, ctx ToolCtx
 	if err != nil {
 		return nil, err
 	}
+	if err := s.Mine(r, tmplOr(arg(args, "site"), ""), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
+		return nil, err
+	}
 	if _, err := s.Stop(r.Context(), tmplOr(arg(args, "site"), ""), m.agentKey(s, ctx), tmplOr(arg(args, "session"), ""), m.A.Cfg.AuthEnabled()); err != nil {
 		return nil, err
 	}
@@ -961,65 +1004,99 @@ func (m *Module) toolAgentStop(r *http.Request, args map[string]any, ctx ToolCtx
 /* ---- delegation ---- */
 
 func (m *Module) toolDelegate(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
-	agents, _ := arg(args, "subtasks").([]any)
-	if !truthy(arg(args, "objective")) || len(agents) == 0 {
-		return &Outcome{Result: "objective and subtasks are required", Summary: "error"}, nil
+	objective := strings.TrimSpace(tmplOr(arg(args, "objective"), ""))
+	if objective == "" {
+		return &Outcome{Result: "objective is required", Summary: "error"}, nil
 	}
-	model := deref(ctx.Model)
-	if model == "" {
-		return &Outcome{Result: "No model in context to run agents with.", Summary: "error"}, nil
-	}
-	eff := m.eff()
-	if !eff.DelegationEnabled {
+	if !m.eff().DelegationEnabled {
 		return &Outcome{Result: "Delegation is disabled for this deployment; do the work yourself in this conversation.", Summary: "disabled"}, nil
 	}
-	maxAgents := float64(eff.DelegationMaxAgents)
-	if float64(len(agents)) > maxAgents {
-		return &Outcome{Result: "Too many subtasks: this deployment allows " + jsonv.FormatNumber(maxAgents) + ". Combine them into fewer, larger strands.", Summary: "over ceiling"}, nil
-	}
-	e := tasks.CurrentEngine()
-	if e == nil {
+	if delegation.Default == nil {
 		return nil, errNotHere
 	}
-	execution := "local"
-	if arg(args, "execution") == "campaign" {
-		execution = "campaign"
-	}
-	var resource any
-	if execution == "campaign" && truthy(arg(args, "resource")) {
-		resource = m.resolveResource(r, ctx, tmpl(arg(args, "resource")))
-	}
-	var runtime any
-	switch arg(args, "runtime") {
-	case "runner":
-		runtime = "runner"
-	case "session":
-		runtime = "session"
-	}
-	specs := make([]tasks.AgentSpec, len(agents))
-	for i, a := range agents {
-		specs[i] = tasks.AgentSpec{Persona: tmplOr(prop(a, "persona"), ""), Objective: tmplOr(prop(a, "objective"), "")}
-	}
-	t, err := e.Create(tasks.CreateOptions{Objective: tmpl(arg(args, "objective")), Model: model, Agents: specs,
-		MaxAgents: maxAgents, MaxDepth: float64(eff.DelegationMaxDepth), Execution: execution, Resource: resource, Runtime: runtime})
+	s, err := m.sites()
 	if err != nil {
-		return &Outcome{Result: "Could not delegate: " + err.Error(), Summary: "error"}, nil
+		return nil, err
 	}
-	sum := e.Summary(t.ID)
-	id := tmpl(prop(sum, "id"))
-	campaign := ""
-	if prop(sum, "execution") == "campaign" {
-		campaign = "; campaign on " + tmpl(prop(sum, "resource")) + ", agents run as platform workflow runs and survive restarts"
+	instructions := tmplOr(arg(args, "instructions"), "")
+	// Strands the model saw are a suggestion in the brief; pw code splits.
+	var strands []string
+	subs, _ := arg(args, "subtasks").([]any)
+	for _, x := range subs {
+		if o := strings.TrimSpace(tmplOr(prop(x, "objective"), "")); o != "" {
+			strands = append(strands, "- "+o)
+		}
+		if instructions == "" {
+			instructions = tmplOr(prop(x, "persona"), "")
+		}
 	}
-	return &Outcome{Result: "Task " + id + " started with " + strconv.Itoa(len(jsonv.Arr(prop(sum, "agents")))) + " subtasks (ceiling " + tmpl(prop(sum, "maxAgents")) + ", depth " + tmpl(prop(sum, "maxDepth")) + campaign +
-		"). Results land under tasks/" + id + "/ in the knowledge base. In your reply, give the user this link to watch the agents live: [View agents working](#view=agents:" + id + "). Poll with task_status; do not wait idly, tell the user it is running.",
-		Summary: "task " + id}, nil
+	if len(strands) > 0 {
+		objective += "\n\nStrands this may split into (a suggestion; split it as suits the work):\n" + strings.Join(strands, "\n")
+	}
+	goal := strings.TrimSpace(tmplOr(arg(args, "goal"), ""))
+	if goal == "" {
+		goal = "The work in this brief is done and its outputs are written in the working folder: " + jsval.Slice(strings.TrimSpace(tmplOr(arg(args, "objective"), "")), 600)
+	}
+	site := tmplOr(arg(args, "site"), "")
+	if site == "" {
+		if !m.localAgents() {
+			return &Outcome{Result: "Name the site to run it on: one of the user's clusters, from agent_sites.", Summary: "site needed"}, nil
+		}
+		site = agentsites.Local
+	}
+	model := optStr(arg(args, "model"))
+	if model == "" && agentModel.MatchString(deref(ctx.Model)) {
+		model = deref(ctx.Model)
+	}
+	rec, err := delegation.Default.Start(r, delegation.Start{Site: site, Key: m.agentKey(s, ctx), Objective: objective, Goal: goal,
+		MaxTurns: numOr(arg(args, "max_turns"), 0), Model: model, Instructions: instructions, Folder: optStr(arg(args, "folder")),
+		ModelFor: func(current string) (string, string) { return m.agentModel(r, current, model) }})
+	if err != nil {
+		return nil, err
+	}
+	where := "workspace " + rec.Workspace + " (outside the library: its files are on " + rec.Site + ", not indexed)"
+	if rec.Folder != "" {
+		where = "the library folder " + rec.Folder + " (indexed and linked when it finishes)"
+	}
+	with := ""
+	if rec.Instructions != "" {
+		with = ", with the instructions " + rec.Instructions
+		if rec.Folder != "" {
+			with += " in its AGENTS.md"
+		} else {
+			with += " at the top of its brief"
+		}
+	}
+	return &Outcome{Result: "Started pw code session " + rec.Session + " on " + rec.Site + ", working in " + where + with + ", with a goal it works toward until met or bounded. " + modelNote(rec) +
+		"In your reply, give the user this link to follow it: [Open on the Code page](#view=code?session=" + rec.Session + "). Follow it with agent_status (site " + rec.Site + ", session " + rec.Session + "); do not wait idly, tell the user it is running." + unrecorded(rec),
+		Summary: "delegated to " + rec.Session}, nil
+}
+
+// modelNote is what the delegate tool says of a session moved to another
+// model.
+func modelNote(rec *delegation.Record) string {
+	if rec.ModelNote == "" {
+		return ""
+	}
+	return "Tell the user: " + rec.ModelNote + ". "
+}
+
+// unrecorded is what the delegate tool adds when the start's record
+// could not be kept.
+func unrecorded(rec *delegation.Record) string {
+	if rec.Unrecorded == "" {
+		return ""
+	}
+	return " Tell the user: " + rec.Unrecorded + "."
 }
 
 func (m *Module) toolTaskStatus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
-	e := tasks.CurrentEngine()
+	e := pasttasks.Default
 	if e == nil {
 		return nil, errNotHere
+	}
+	if !pasttasks.MayRead(m.A, r) {
+		return &Outcome{Result: pasttasks.AdminsOnly, Summary: "0 tasks"}, nil
 	}
 	mid := tmplOr(arg(args, "id"), "")
 	if mid == "" {
@@ -1030,9 +1107,8 @@ func (m *Module) toolTaskStatus(r *http.Request, args map[string]any, ctx ToolCt
 		}
 		return &Outcome{Result: res, Summary: strconv.Itoa(len(all)) + " tasks"}, nil
 	}
-	sum := e.Summary(mid)
-	snap := e.Get(mid)
-	if sum == nil || snap == nil {
+	sum := e.Task(mid)
+	if sum == nil {
 		return &Outcome{Result: "No such task: " + mid, Summary: "error"}, nil
 	}
 	out := sum.Clone()
@@ -1044,13 +1120,13 @@ func (m *Module) toolTaskStatus(r *http.Request, args map[string]any, ctx ToolCt
 		agents = []any{}
 	}
 	out.Set("agents", agents)
-	board := snap.Board
+	board := e.Board(mid, 0)
 	if len(board) > 15 {
 		board = board[len(board)-15:]
 	}
 	tail := make([]string, len(board))
 	for i, b := range board {
-		tail[i] = "[" + b.Topic + "] " + b.From + ": " + jsval.Slice(b.Body, 200)
+		tail[i] = "[" + tmpl(prop(b, "topic")) + "] " + tmpl(prop(b, "from")) + ": " + jsval.Slice(tmpl(prop(b, "body")), 200)
 	}
 	return &Outcome{Result: stringify1(out) + "\n\nRecent board:\n" + strings.Join(tail, "\n"), Summary: "task " + mid + ": " + tmpl(prop(sum, "state"))}, nil
 }

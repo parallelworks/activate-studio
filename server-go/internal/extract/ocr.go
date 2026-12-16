@@ -105,15 +105,7 @@ func (x *Extractor) tesseract(ctx context.Context, path string, timeout time.Dur
 // and running tesseract on it. Text downmark's OCR or an earlier pass
 // already read as ink is left as it is.
 func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) string {
-	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
-		return text
-	}
-	n := pytext.Len(pytext.Strip(text))
-	if n >= ocrTextCeiling {
-		return text
-	}
-	pages := x.pageCount(ctx, path)
-	if n < ocrCharsPerPage*pages {
+	if pages, thin := x.thinText(ctx, path, text); thin {
 		if ocr := x.pdfOCR(ctx, path, pages); ocr != "" {
 			// Keep both: the text layer may hold a header the scan blurs.
 			if pytext.Strip(text) != "" {
@@ -123,6 +115,24 @@ func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) string {
 		}
 	}
 	return text
+}
+
+// thinText reports whether ocrIfThin reads a PDF with OCR, and its page
+// count when it does. The provenance and stamp lines are metadata, not
+// text: an entry is no thicker for carrying them.
+func (x *Extractor) thinText(ctx context.Context, path, text string) (pages int, thin bool) {
+	text = IndexText(text)
+	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
+		return 0, false
+	}
+	// The entry's provenance and stamp lines are not the document's text; a
+	// stamp is long enough to make a thin page look full.
+	n := pytext.Len(pytext.Strip(IndexText(text)))
+	if n >= ocrTextCeiling {
+		return 0, false
+	}
+	pages = x.pageCount(ctx, path)
+	return pages, n < ocrCharsPerPage*pages
 }
 
 // pageCount is a PDF's page count: pdfinfo's where poppler is installed,

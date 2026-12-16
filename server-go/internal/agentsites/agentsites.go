@@ -13,6 +13,7 @@ package agentsites
 import (
 	"context"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"math"
 	"net/http"
 	"os"
@@ -21,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -52,6 +55,25 @@ type Sites struct {
 	AuthEnabled func(r *http.Request) bool
 	// Now is time.Now (tests).
 	Now func() time.Time
+	// Owned is the sessions on this host the Studio started for the
+	// viewer of r (app.Providers.SessionsOf); with sign-in on, the only
+	// ones of this host they reach.
+	Owned func(r *http.Request) map[string]bool
+	// CloudWhere is what is known of a cluster for key's owner
+	// (app.Providers.CloudWhere): on a cloud cluster with storage that
+	// outlives it, agents work there by default rather than under home.
+	CloudWhere func(ctx context.Context, site, key string) *cloudhome.Where
+}
+
+// agentsHome is where new agent folders go by default on site: on storage
+// that outlives a cloud cluster where there is any, else ~/studio-agents.
+func (s *Sites) agentsHome(ctx context.Context, site, key string) string {
+	if site != Local && s.CloudWhere != nil {
+		if d := s.CloudWhere(ctx, site, key).Lasting("studio-agents"); d != "" && workspaceRe.MatchString(d) {
+			return d
+		}
+	}
+	return "~/studio-agents"
 }
 
 func (s *Sites) authOn(r *http.Request) bool {
@@ -63,10 +85,14 @@ func (s *Sites) authOn(r *http.Request) bool {
 
 func kb(status int, msg string) error { return platform.KbError(status, msg) }
 
-// LocalSiteAllowed is localSiteAllowed.
+// LocalSiteAllowed says whether this host is a site: on a Studio of one
+// that has an ACTIVATE credential (pw code there signs in with it), unless
+// AGENT_LOCAL_SITE=0. Not after Stop using the pw CLI, nor with no
+// ACTIVATE at all. Never with sign-in on, whatever AGENT_LOCAL_SITE says:
+// the host's daemon runs as the Studio's own account, and no person
+// borrows the deployment's credential.
 func (s *Sites) LocalSiteAllowed(authEnabled bool) bool {
-	v := s.P.Getenv("AGENT_LOCAL_SITE")
-	return v == "1" || (v != "0" && !authEnabled)
+	return !authEnabled && s.P.Getenv("AGENT_LOCAL_SITE") != "0" && s.P.HasActivate()
 }
 
 // AgentKey is agentKey: the viewer's own key, or on a one-person Studio
@@ -114,9 +140,27 @@ func (s *Sites) ClientFor(site, key string, authEnabled bool) (pwcode.Client, er
 		return s.Daemon.Local(), nil
 	}
 	if key == "" {
-		return nil, kb(409, "Agents on your clusters run with your own platform key: add your ACTIVATE API key under Settings, Model access.")
+		return nil, kb(409, "Agents on your clusters run with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 	}
 	return s.Daemon.Remote(v, key), nil
+}
+
+type withoutStartKey struct{}
+
+// WithoutStart is ctx for a read: Sessions and Status reach a cluster's pw
+// code only where it runs already.
+func WithoutStart(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutStartKey{}, true)
+}
+
+// clientToRead is ClientFor for what only reads: it starts no daemon where
+// ctx says so.
+func (s *Sites) clientToRead(ctx context.Context, site, key string, authEnabled bool) (pwcode.Client, error) {
+	c, err := s.ClientFor(site, key, authEnabled)
+	if err != nil || s.Daemon.IsLocal(c) || ctx.Value(withoutStartKey{}) == nil {
+		return c, err
+	}
+	return s.Daemon.RemoteIfRunning(c.Site(), key), nil
 }
 
 func (s *Sites) platformHost() string {
@@ -227,6 +271,9 @@ func (s *Sites) ProbeSite(ctx context.Context, site, key string, authEnabled boo
 			out = st.Clone()
 		}
 		why := pwcode.UnusableReason(st)
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			why = pe.Error()
+		}
 		out.Set("usable", st != nil)
 		out.Set("why", nullable(why))
 		return out, nil
@@ -237,6 +284,11 @@ func (s *Sites) ProbeSite(ctx context.Context, site, key string, authEnabled boo
 	}
 	st := jsonv.Obj(v)
 	why := pwcode.UnusableReason(st)
+	if why == "" {
+		if err := s.Daemon.CheckPlatform(ctx, c, st); err != nil {
+			why = err.Error()
+		}
+	}
 	out := jsonv.NewObject()
 	if st != nil {
 		out = st.Clone()
@@ -268,6 +320,12 @@ func (s *Sites) defaultWorkspace(objective string) string {
 	return "~/studio-agents/" + stamp + "-" + slug
 }
 
+// MakeWorkspace makes ws on site (as the key's owner there) and gives it
+// as an absolute path; ws is absolute or under ~, $HOME or $WORKDIR.
+func (s *Sites) MakeWorkspace(ctx context.Context, site, key, ws string) (string, error) {
+	return s.makeWorkspace(ctx, site, key, ws)
+}
+
 // makeWorkspace makes the workspace and gives it as an absolute path.
 func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string, error) {
 	if !workspaceRe.MatchString(ws) {
@@ -287,7 +345,8 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 	if h := s.platformHost(); h != "" {
 		args = append(args, "--platform-host", h)
 	}
-	args = append(args, site, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd")
+	// Made closed to other accounts, as home is.
+	args = append(args, site, remote.Sh("umask 077 && mkdir -p -- "+ws+" && cd -- "+ws+" && pwd"))
 	out, err := s.pwWithKey(ctx, args, key)
 	if err != nil {
 		return "", err
@@ -298,6 +357,38 @@ func (s *Sites) makeWorkspace(ctx context.Context, site, key, ws string) (string
 		return "", kb(502, "could not make the workspace on "+site)
 	}
 	return abs, nil
+}
+
+// FolderThere says whether folder (absolute, or under ~ or $HOME) is a
+// folder on site, as the key's owner there sees it.
+func (s *Sites) FolderThere(ctx context.Context, site, key, folder string) (bool, error) {
+	if !workspaceRe.MatchString(folder) {
+		return false, kb(400, "folder: an absolute path, or one under ~ or $HOME, in plain path characters")
+	}
+	if site == Local {
+		abs := folder
+		if !strings.HasPrefix(folder, "/") {
+			abs = filepath.Join(s.P.IndexBase(), "agents", homePrefix.ReplaceAllString(folder, ""))
+		}
+		st, err := os.Stat(abs)
+		return err == nil && st.IsDir(), nil
+	}
+	args := []string{"ssh"}
+	if h := s.platformHost(); h != "" {
+		args = append(args, "--platform-host", h)
+	}
+	args = append(args, site, remote.Sh("if [ -d "+folder+" ]; then echo studio-there; else echo studio-gone; fi"))
+	out, err := s.pwWithKey(ctx, args, key)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case strings.Contains(out, "studio-there"):
+		return true, nil
+	case strings.Contains(out, "studio-gone"):
+		return false, nil
+	}
+	return false, kb(502, "could not look for "+folder+" on "+site)
 }
 
 // BoundedGoal is boundedGoal: the condition with the turn bound written
@@ -311,10 +402,29 @@ func BoundedGoal(goal string, turns float64) string {
 	return sliceRunes(trimJS(goal), 3600) + "\n\nIf this is not met within " + jsonv.FormatNumber(n) + " turns, stop and say what remains."
 }
 
+func stringsAny(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, x := range ss {
+		out[i] = x
+	}
+	return out
+}
+
 // StartAgent is startAgent's options.
 type StartAgent struct {
 	Site, Key, Objective, Goal, Workspace, Model, PermissionMode string
 	MaxTurns                                                     float64 // 0: the default
+	// Library is the library's top on this machine, "" for none. With no
+	// Workspace, an agent on a site that sees the library works in a new
+	// folder under agents/ there, so what it writes is in the library.
+	Library string
+	// Folder is a library folder to work in, relative to its top; the
+	// site must see the library.
+	Folder string
+	// ModelFor, when set, is asked about the model the new session was
+	// made on, before its first message: a pick moves it there, and why
+	// is answered as modelNote.
+	ModelFor func(current string) (pick, why string)
 }
 
 // Start is startAgent: a pw code session at the site on the objective,
@@ -347,17 +457,53 @@ func (s *Sites) Start(ctx context.Context, o StartAgent, authEnabled bool) (*jso
 		why, _ := status.Get("why")
 		return nil, kb(502, o.Site+": "+jsString(why))
 	}
-	ws := o.Workspace
-	if ws == "" {
-		ws = s.defaultWorkspace(objective)
+	var workspace string
+	library := any(jsonv.Undefined)
+	if o.Workspace == "" && o.Library != "" {
+		rel := o.Folder
+		if rel != "" {
+			if rel, err = LibraryFolder(rel); err != nil {
+				return nil, err
+			}
+		} else {
+			rel = agentsFolder + "/" + strings.TrimPrefix(s.defaultWorkspace(objective), "~/studio-agents/")
+		}
+		seen, ok, err := s.placeInLibrary(ctx, c.Site(), o.Key, o.Library, rel)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			workspace, library = seen, rel
+		} else if o.Folder != "" {
+			return nil, kb(400, "folder: "+c.Site()+" does not see this Studio's library, so an agent there cannot work in it; run it on a site that does, or leave the folder out")
+		}
+	} else if o.Folder != "" {
+		return nil, kb(400, "folder: give a folder or a workspace, not both")
 	}
-	workspace, err := s.makeWorkspace(ctx, c.Site(), o.Key, trimJS(ws))
-	if err != nil {
-		return nil, err
+	if workspace == "" {
+		ws := o.Workspace
+		if ws == "" {
+			ws = s.agentsHome(ctx, c.Site(), o.Key) + "/" + strings.TrimPrefix(s.defaultWorkspace(objective), "~/studio-agents/")
+		}
+		if workspace, err = s.makeWorkspace(ctx, c.Site(), o.Key, trimJS(ws)); err != nil {
+			return nil, err
+		}
 	}
 	req := jsonv.NewObject("workspace", workspace, "permissionMode", mode, "remoteControl", true)
 	if o.Model != "" {
 		req.Set("model", o.Model)
+	}
+	// On this host the session reads the library and lists its folder
+	// without asking (agentsmd.ReadRules), and its first message says so;
+	// a remote daemon takes no rules.
+	first := objective
+	if c.Site() == Local {
+		first += "\n\n" + agentsmd.WorkingNote
+		top := ""
+		if rel, ok := library.(string); ok {
+			top = strings.TrimSuffix(strings.TrimSuffix(workspace, "/"), "/"+rel)
+		}
+		req.Set("allowedTools", stringsAny(agentsmd.ReadRules(top)))
 	}
 	session, err := pwcode.CreateSession(ctx, c, req)
 	if err != nil {
@@ -365,7 +511,23 @@ func (s *Sites) Start(ctx context.Context, o StartAgent, authEnabled bool) (*jso
 	}
 	id := jsonv.Path(session, "id")
 	sidStr := jsonv.String(id)
-	if _, err := pwcode.SendMessage(ctx, c, sidStr, objective); err != nil {
+	modelNote := jsonv.Undefined
+	if o.ModelFor != nil {
+		cur := jsonv.String(jsonv.Path(session, "model"))
+		if cur == "" {
+			if d, err := pwcode.GetSession(ctx, c, sidStr); err == nil {
+				cur = jsonv.String(jsonv.Path(d, "model"))
+			}
+		}
+		if pick, why := o.ModelFor(cur); pick != "" {
+			if _, err := pwcode.SetSessionModel(ctx, c, sidStr, pick); err != nil {
+				modelNote = "pw code's model " + cur + " is not one the AI connection offers, and the session could not be moved to " + pick + ": " + err.Error()
+			} else {
+				modelNote = why
+			}
+		}
+	}
+	if _, err := pwcode.SendMessage(ctx, c, sidStr, first); err != nil {
 		return nil, err
 	}
 	var goal any
@@ -384,7 +546,7 @@ func (s *Sites) Start(ctx context.Context, o StartAgent, authEnabled bool) (*jso
 	if !has {
 		host = jsonv.Undefined
 	}
-	return jsonv.NewObject("site", c.Site(), "session", undef(session, "id"), "workspace", workspace, "host", host, "mode", mode, "goal", goal), nil
+	return jsonv.NewObject("site", c.Site(), "session", undef(session, "id"), "workspace", workspace, "host", host, "mode", mode, "goal", goal, "library", library, "modelNote", modelNote), nil
 }
 
 // undef is o[k], undefined when absent.
@@ -495,7 +657,7 @@ func str(o *jsonv.Object, k string) string {
 
 // Status is agentStatus: where a session stands.
 func (s *Sites) Status(ctx context.Context, site, key, id string, lines float64, authEnabled bool) (*jsonv.Object, error) {
-	c, err := s.ClientFor(site, key, authEnabled)
+	c, err := s.clientToRead(ctx, site, key, authEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -562,12 +724,12 @@ func (s *Sites) Status(ctx context.Context, site, key, id string, lines float64,
 	}
 	return jsonv.NewObject("site", c.Site(), "session", undef(d, "id"), "status", undef(d, "status"),
 		"workspace", undef(d, "workspace"), "model", undef(d, "model"), "goal", goal, "lastCheck", lastCheck,
-		"approvals", approvals, "recent", recent), nil
+		"approvals", approvals, "recent", recent, "lastError", undef(d, "lastError")), nil
 }
 
 // Sessions is agentSessions.
 func (s *Sites) Sessions(ctx context.Context, site, key string, authEnabled bool) ([]any, error) {
-	c, err := s.ClientFor(site, key, authEnabled)
+	c, err := s.clientToRead(ctx, site, key, authEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +748,8 @@ func (s *Sites) Sessions(ctx context.Context, site, key string, authEnabled bool
 			return v
 		}
 		out = append(out, jsonv.NewObject("id", undef(o, "id"), "name", orNull("name"), "status", orNull("status"),
-			"workspace", orNull("workspace"), "model", orNull("model"), "updatedAt", orNull("updatedAt")))
+			"workspace", orNull("workspace"), "model", orNull("model"), "updatedAt", orNull("updatedAt"),
+			"autoName", undef(o, "autoName"), "preview", undef(o, "preview")))
 	}
 	return out, nil
 }

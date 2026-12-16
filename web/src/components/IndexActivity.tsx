@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { shownInterval } from '../live'
 import { Button, Callout, ConfirmModal, CopyButton, Modal, ProgressBar, StatusDot, Table, toast, type BadgeVariant } from '@parallelworks/ui'
-import { api, type IndexJob, type IndexPhase, type IndexStatus } from '../api'
+import { api, type IndexJob, type IndexPhase, type IndexScan, type IndexStatus } from '../api'
 import { elapsed, fmtDuration, jobPercent, kickIndexStatus, phaseTimes, useIndexStatus } from '../indexActivity'
 
 /**
@@ -21,8 +22,13 @@ const PHASE_TONE: Record<IndexPhase['state'], BadgeVariant> = {
 function phaseCount(p: IndexPhase): string {
   if (p.state === 'skipped') return p.note ?? 'skipped'
   if (p.state === 'pending') return 'waiting'
-  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : null
-  if (p.state === 'running' && !p.total) return step ? `${step}…` : 'counting…'
+  // Steps the server names in words show as they are; its internal ids
+  // (embed, extract) say nothing a person needs.
+  const step = p.step === 'chunk' ? 'preparing passages' : p.step === 'write' ? 'writing tables' : p.step?.includes(' ') ? p.step : null
+  if (p.state === 'running' && !p.total) {
+    if (p.done > 0) return `${n(p.done)} ${p.unit} so far${step ? `, ${step}` : ''}`
+    return step ? `${step}…` : 'counting…'
+  }
   if (p.total) return `${n(p.done)} of ${n(p.total)} ${p.unit}${p.state === 'running' && step ? `, ${step}` : ''}`
   return p.note ?? ''
 }
@@ -54,6 +60,17 @@ export function IndexPhaseList({ job }: { job: IndexJob }) {
         )
       })}
     </ol>
+  )
+}
+
+/** The look for changes a build or sync makes before its job starts: how
+ *  many folders it has checked. Its total is not known until it ends. */
+export function IndexScanView({ scan }: { scan: IndexScan }) {
+  return (
+    <div className="ix-job" aria-live="polite">
+      <ProgressBar label="Looking for changes" value={null} max={1}
+        detail={`${n(scan.folders)} folders checked so far`} />
+    </div>
   )
 }
 
@@ -112,8 +129,8 @@ export function IndexLogDialog({ open, onClose }: { open: boolean; onClose: () =
     let live = true
     const load = () => api.indexLog(500).then(t => { if (live) { setText(t); setError('') } }).catch(e => { if (live) setError(errText(e)) })
     void load()
-    const t = running ? window.setInterval(load, 2000) : undefined
-    return () => { live = false; if (t) window.clearInterval(t) }
+    const stop = running ? shownInterval(() => void load(), 2000) : undefined
+    return () => { live = false; stop?.() }
   }, [open, running])
   const reveal = async () => {
     try { await api.revealIndexLog() } catch (e) { toast.error(errText(e)) }
@@ -172,11 +189,81 @@ function LogText({ text }: { text: string }) {
   )
 }
 
+/**
+ * One library's lines of the index log, from its recent builds and syncs,
+ * newest last (GET /api/libraries/{id}/log); Copy the log copies them
+ * alone. Copy for support shows the library's text for support first, to
+ * read, then copies it: the Studio's version and this computer's system,
+ * what the library is and how it is built, what it leaves out, how its
+ * last build went, and these lines.
+ */
+export function LibraryLogDialog({ id, label, open, onClose }: { id: string; label: string; open: boolean; onClose: () => void }) {
+  const [text, setText] = useState<string | null>(null)
+  const [support, setSupport] = useState<string | null>(null)
+  const [view, setView] = useState<'log' | 'support'>('log')
+  const [error, setError] = useState('')
+  const full = !!useIndexStatus()?.log
+  useEffect(() => {
+    if (!open) return
+    setView('log'); setSupport(null); setError('')
+    let live = true
+    const load = () => api.libraryLog(id).then(t => { if (live) { setText(t); setError('') } }).catch(e => { if (live) setError(errText(e)) })
+    void load()
+    const stop = shownInterval(() => void load(), 3000)
+    return () => { live = false; stop() }
+  }, [open, id])
+  const forSupport = async () => {
+    setView('support'); setSupport(null); setError('')
+    try { setSupport(await api.librarySupport(id)) } catch (e) { setError(errText(e)) }
+  }
+  return (
+    <Modal open={open} onClose={onClose} size="xl" title={view === 'log' ? `Index log of ${label}` : `${label}, for support`}
+      description={view === 'log'
+        ? 'Its lines from its recent builds and syncs, newest last.'
+        : 'Read it before you copy it. It has the Studio\'s version and this computer\'s system, the library\'s folder and settings, how its last build went, and its log lines. It has no keys, tokens or passwords.'}
+      footer={view === 'log' ? (
+        <>
+          <Button variant="ghost" onClick={() => void forSupport()}>Copy for support…</Button>
+          {full && <a className="ix-log-full" href="/api/index/log?full=1" target="_blank" rel="noopener noreferrer">Open the full log</a>}
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </>
+      ) : (
+        <>
+          <Button variant="ghost" onClick={() => setView('log')}>Back to the log</Button>
+          {support !== null && <CopyButton text={support} label="the text for support" showLabel variant="primary" />}
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </>
+      )}>
+      {error && <Callout tone="error">{error}</Callout>}
+      {view === 'support'
+        ? support === null ? !error && <p className="muted">Loading…</p>
+          : <div className="ix-log"><pre tabIndex={0} aria-label="The text for support">{support}</pre></div>
+        : text === null ? !error && <p className="muted">Loading…</p>
+          : text.trim() ? <LogText text={text} />
+            : <p className="muted">Nothing about {label} is in the log yet. Its lines are there from its next build or sync.</p>}
+    </Modal>
+  )
+}
+
+/** View log, on a library's card: its own lines of the index log. */
+export function LibraryLogButton({ id, label }: { id: string; label: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="ghost" size="sm" aria-label={`View the log of ${label}`} onClick={() => setOpen(true)}>View log</Button>
+      <LibraryLogDialog id={id} label={label} open={open} onClose={() => setOpen(false)} />
+    </>
+  )
+}
+
+/** View log, for those who may read the whole index log (status.log). */
 export function IndexLogButton({ size = 'sm', variant = 'ghost', label = 'View log' }: { size?: 'xs' | 'sm'; variant?: 'ghost' | 'secondary'; label?: string }) {
   const [open, setOpen] = useState(false)
+  const readable = !!useIndexStatus()?.log
   const show = () => {
     if (hosts > 0) { for (const fn of logOpeners) { fn(); break } } else setOpen(true)
   }
+  if (!readable) return null
   return (
     <>
       <Button variant={variant} size={size} onClick={show}>{label}</Button>
@@ -273,18 +360,25 @@ export function IndexControls({ canDelete, canBuild = true, folder, part = 'all'
         {secondary && <IndexLogButton />}
       </div>
       {c.error && <Callout tone="error">{c.error}</Callout>}
-      {secondary && (
-        <ConfirmModal open={c.confirming} onClose={c.closeConfirm} destructive closeOnConfirm={false}
-          title="Delete the index?" confirmLabel="Delete index" cancelLabel="Keep it"
-          description={<>
-            Search, Query and Stats find nothing in {folder ? <code>{folder}</code> : 'the main folder'} until the index is built
-            again. The files in the folder are not touched.
-          </>}
-          pending={c.busy === 'delete'} error={c.deleteError || undefined}
-          onConfirm={() => c.remove()}
-        />
-      )}
+      {secondary && <DeleteIndexDialog controls={c} folder={folder} />}
     </>
+  )
+}
+
+/** The question before the main folder's index is deleted, opened by
+ *  `controls.setConfirming(true)`: what stops working, and that the files
+ *  stay. It stays open on a failure, with the reason, for another try. */
+export function DeleteIndexDialog({ controls: c, folder }: { controls: ReturnType<typeof useIndexControls>; folder?: string | null }) {
+  return (
+    <ConfirmModal open={c.confirming} onClose={c.closeConfirm} destructive closeOnConfirm={false}
+      title="Delete the index?" confirmLabel="Delete index" cancelLabel="Keep it"
+      description={<>
+        Search, Query and Stats find nothing in {folder ? <code>{folder}</code> : 'the main folder'} until the index is built
+        again. The files in the folder are not touched.
+      </>}
+      pending={c.busy === 'delete'} error={c.deleteError || undefined}
+      onConfirm={() => c.remove()}
+    />
   )
 }
 

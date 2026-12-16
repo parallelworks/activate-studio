@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
 
@@ -29,6 +30,12 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 		Log:         func(m string) { a.Log.Info(m) },
 		Restart:     a.RequestRestart,
 		Busy:        a.Busy,
+		Administers: func(r *http.Request) bool {
+			p := mainlib.Of(a, r)
+			p.AuthEnabled = true // asked only where people sign in
+			ok, _ := mainlib.Administers(p)
+			return ok
+		},
 		Version: func() (string, *string) {
 			i := version.Of(root)
 			return i.Version, i.BuiltAt
@@ -82,14 +89,16 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	h := func(fn func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
 		return apierr.Handler(log, fn)
 	}
-	refuseHosted := func() error {
-		if u.Mode() == "hosted" {
-			return apierr.New(403, "This Studio is updated by its deployment, not from here.")
+	// Where people sign in, only its administrators update a Studio
+	// (deployment.go).
+	refuse := func(r *http.Request) error {
+		if !u.MayUpdate(r) {
+			return apierr.New(403, "%s", u.adminsOnly(r))
 		}
 		return nil
 	}
-	requireApp := func() error {
-		if err := refuseHosted(); err != nil {
+	requireApp := func(r *http.Request) error {
+		if err := refuse(r); err != nil {
 			return err
 		}
 		if mode := u.Mode(); mode != "app" {
@@ -106,8 +115,9 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	}
 
 	mux.HandleFunc("GET /api/updates", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := refuseHosted(); err != nil {
-			return err
+		if !u.MayUpdate(r) {
+			apierr.JSON(w, 200, u.statusFor(r))
+			return nil
 		}
 		// The window opening after the Mac slept past a check starts it
 		// here, without waiting for the next poll.
@@ -127,7 +137,7 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	}))
 
 	mux.HandleFunc("POST /api/updates/check", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := refuseHosted(); err != nil {
+		if err := refuse(r); err != nil {
 			return err
 		}
 		u.mu.Lock()
@@ -141,7 +151,7 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	}))
 
 	mux.HandleFunc("POST /api/updates/install", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := requireApp(); err != nil {
+		if err := requireApp(r); err != nil {
 			return err
 		}
 		body := readBody(r)
@@ -212,7 +222,7 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	// What installing a version would do, from its signed manifest: older
 	// or not, and whether it reads the state or needs a snapshot put back.
 	mux.HandleFunc("POST /api/updates/inspect", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := requireApp(); err != nil {
+		if err := requireApp(r); err != nil {
 			return err
 		}
 		vs, _ := readBody(r)["version"].(string)
@@ -248,7 +258,7 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 	// release, downloaded and installed as a picked version is (retire.go),
 	// the state snapshot put back when it cannot read the state as it is.
 	mux.HandleFunc("POST /api/updates/rollback", h(func(w http.ResponseWriter, r *http.Request) error {
-		if err := requireApp(); err != nil {
+		if err := requireApp(r); err != nil {
 			return err
 		}
 		u.mu.Lock()

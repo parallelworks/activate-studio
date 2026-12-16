@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // Files are the operations on the main library's files (move.ts and the
@@ -16,6 +19,8 @@ type Files struct {
 	Roots    Roots
 	Previews *Previews
 	Indexer  Indexer
+	// Links are the IDs of items here, which follow what is done to them.
+	Links *links.Store
 }
 
 // Moved is one item a move, copy or rename did.
@@ -95,20 +100,31 @@ func caseOnly(fromRel, toRel, fromAbs, toAbs string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(a, b)
 }
 
-// moveCaches carries a file's path-keyed caches to its new path: the
-// extracted text, the PDF rendering, the page images, the model cache. A
-// cache that is not there, or across devices, is rebuilt later.
-func (f *Files) moveCaches(from, to string) {
+// moveCaches carries the path-keyed caches of a file, or of the files in a
+// folder, to its new path: the extracted text (with the stamp in it), the
+// PDF rendering, the page images, the model cache. A cache that is not
+// there, or across devices, is rebuilt later.
+func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 	mv := func(a, b string) {
 		os.MkdirAll(filepath.Dir(b), 0o777)
 		os.Rename(a, b)
+	}
+	if st.IsDir() {
+		mv(filepath.Join(f.Roots.ExtractCache(), from), filepath.Join(f.Roots.ExtractCache(), to))
+		for _, kind := range renderingKinds {
+			mv(f.Roots.rendering("", kind, from), f.Roots.rendering("", kind, to))
+		}
+		return
+	}
+	if !st.Mode().IsRegular() {
+		return
 	}
 	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
 	ff, fp := f.Previews.PreviewPaths(from)
 	tf, tp := f.Previews.PreviewPaths(to)
 	mv(ff, tf)
 	mv(fp, tp)
-	mv(f.Roots.ModelCachePath(from), f.Roots.ModelCachePath(to))
+	mv(f.Roots.ModelCachePath("", from), f.Roots.ModelCachePath("", to))
 }
 
 func skipReason(err error) string { return errMessage(err) }
@@ -199,9 +215,8 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 	if err := os.Rename(abs, targetAbs); err != nil {
 		return err
 	}
-	if st.Mode().IsRegular() {
-		f.moveCaches(cleaned, target)
-	}
+	f.moveCaches(cleaned, target, st)
+	f.Links.Moved("", PrimaryID, cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	out.touch(cleaned)
 	out.touch(target)
@@ -255,9 +270,8 @@ func (f *Files) Rename(rel, nameRaw string) (*Outcome, error) {
 	if err := os.Rename(abs, targetAbs); err != nil {
 		return nil, err
 	}
-	if st.Mode().IsRegular() {
-		f.moveCaches(cleaned, target)
-	}
+	f.moveCaches(cleaned, target, st)
+	f.Links.Moved("", PrimaryID, cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	if parent != "" {
 		out.Roots = append(out.Roots, strings.SplitN(parent, "/", 2)[0])
@@ -393,6 +407,9 @@ func copyDir(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	for _, e := range entries {
+		if staging.Name(e.Name()) {
+			continue
+		}
 		s, d := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
 		info, err := os.Lstat(s)
 		if err != nil {
@@ -492,13 +509,14 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 		return "not found", err
 	}
 	f.dropCaches(cleaned)
+	f.Links.Deleted("", PrimaryID, cleaned)
 	return "", nil
 }
 
 func (f *Files) dropCaches(rel string) {
-	os.Remove(f.Roots.ExtractPath(rel))
+	f.Roots.DropExtract(rel)
 	f.Previews.RemovePreview(rel)
-	os.Remove(f.Roots.ModelCachePath(rel))
+	os.Remove(f.Roots.ModelCachePath("", rel))
 }
 
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
@@ -507,19 +525,21 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 	if err := os.RemoveAll(abs); err != nil {
 		return err
 	}
-	for _, c := range []string{"extract", "pdf-preview", "pdf-pages", "model-cache"} {
-		os.RemoveAll(filepath.Join(f.Roots.IndexBase, c, cleaned))
-	}
+	f.Links.Deleted("", PrimaryID, trimSlashes(cleaned))
+	os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
+	f.Roots.RemoveFolderRenderings(cleaned)
 	os.RemoveAll(filepath.Join(f.Roots.GufiIndex, cleaned))
 	f.Indexer.Changed(ctx, "dbList", "context")
 	return nil
 }
 
-// DeleteFile removes one file and its caches, then re-indexes what covers it.
-func (f *Files) DeleteFile(ctx context.Context, rel, abs string) (int64, error) {
+// DeleteFile removes one file and its caches. What covers it in the index
+// is the caller's to re-index (indexAfter).
+func (f *Files) DeleteFile(rel, abs string) error {
 	if err := os.Remove(abs); err != nil {
-		return 0, err
+		return err
 	}
 	f.dropCaches(rel)
-	return ReindexForFile(ctx, f.Indexer, rel)
+	f.Links.Deleted("", PrimaryID, trimSlashes(rel))
+	return nil
 }

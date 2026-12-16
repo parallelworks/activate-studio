@@ -1,6 +1,6 @@
 # Running on Windows
 
-There is no native Windows build of the Studio. On a Windows computer it runs as the Linux app inside WSL2 (Windows Subsystem for Linux): in its own window, which WSLg puts on the Windows desktop, or in the background with a Windows browser open on it. Its index and settings live in the Linux file system, and Windows folders are indexed through `/mnt/c`. A Windows browser can also open a Studio that runs on a Linux server or workstation, which needs nothing installed on Windows; that setup is in [`DEPLOY.md`](DEPLOY.md).
+Windows has a native app of the Studio, which is how it runs on a Windows computer: download `ACTIVATE-Studio-Setup.exe` from the fixed `windows` release, install it, update it from the app and uninstall it from Settings, Apps ([`WINDOWS-NATIVE.md`](WINDOWS-NATIVE.md)). This page is for running the Linux app instead, inside WSL2 (Windows Subsystem for Linux): in its own window, which WSLg puts on the Windows desktop, or in the background with a Windows browser open on it. Its index and settings live in the Linux file system, and Windows folders are indexed through `/mnt/c`. A Windows browser can also open a Studio that runs on a Linux server or workstation, which needs nothing installed on Windows; that setup is in [`DEPLOY.md`](DEPLOY.md).
 
 *Status:* this page has been tested only in Ubuntu 24.04 containers that stand in for WSL (the install, browser mode through Windows' URL opener, Windows paths, and labels on a file system that refuses extended attributes). It has not yet been run on Windows 11. The items still to confirm there are marked *(not yet confirmed on Windows)*.
 
@@ -46,7 +46,7 @@ Without it the Studio opens in a Windows browser. Optionally, `sudo apt install 
 activate-studio
 ```
 
-With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
+With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. In v1.221 and earlier, a launch from a terminal could wait for the server and show "The Studio's server stopped (exit status -1)" after 90 seconds. Stop the affected launch with `activate-studio --stop` (using the same `STUDIO_DATA_DIR`), then retry with `setsid -f activate-studio`. See [Linux app: Use](LINUX-APP.md#use). Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
 
 ```
 activate-studio --browser
@@ -93,7 +93,7 @@ Where the Studio opens something outside itself (a link, or a folder from the wi
 
 ## Models
 
-Settings, Model access takes any OpenAI-compatible endpoint, as on Linux. A model server on Windows, such as Ollama for Windows, is reached from WSL at the Windows host's address, which `ip route show | awk '/default/ {print $3}'` prints, as `http://<host address>:11434/v1`. That server has to listen on all addresses (`OLLAMA_HOST=0.0.0.0`), and Windows Firewall may need to allow it. With `networkingMode=mirrored`, `127.0.0.1` reaches Windows directly.
+Settings, Accounts takes any OpenAI-compatible endpoint, as on Linux. A model server on Windows, such as Ollama for Windows, is reached from WSL at the Windows host's address, which `ip route show | awk '/default/ {print $3}'` prints, as `http://<host address>:11434/v1`. That server has to listen on all addresses (`OLLAMA_HOST=0.0.0.0`), and Windows Firewall may need to allow it. With `networkingMode=mirrored`, `127.0.0.1` reaches Windows directly.
 
 ## Updating and removing
 

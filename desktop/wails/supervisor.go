@@ -11,8 +11,9 @@ package main
 // tree's own run script, studio-run.sh --once, which sets up the payload's
 // Node, Python, GUFI and tesseract, the login shell's PATH and the models
 // exactly as the run loop does without a window; the shell does the
-// restarting itself. Without a tree (a checkout, and Windows) it starts
-// node directly.
+// restarting itself. A Windows tree has no run script (no bash): the
+// supervisor sets up what the script would and starts the tree's Go server
+// itself (payload.go). Without a tree (a checkout) it starts node directly.
 //
 // With GoServer set (STUDIO_GO_SERVER=1, see goServerPaths) the server is
 // the Go front server (server-go/cmd/studio-server, docs/GO-PORT.md), which
@@ -34,6 +35,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,18 +46,33 @@ import (
 const (
 	exitRestart  = 75 // a setting changed; start again (deploy/mac/studio-run.sh)
 	exitRelaunch = 76 // an update replaced the app; start again and reload
+
+	// startupAttempts is how many launches one start gets: the first, then
+	// one more after it did not answer. On a virtual machine under TCG a
+	// launch that answered took 21 s, and launches that had bound the port at
+	// 73 s and 95 s were killed by the old 90 s deadline before they
+	// answered; a desktop takes about a second.
+	startupAttempts = 2
+
+	// healthTimeout is one /api/version request's limit. A server that has
+	// bound its port may still be starting Node and the index behind it; the
+	// request is also canceled by the startup deadline, so a shorter timeout
+	// only abandons answers that were coming.
+	healthTimeout = 10 * time.Second
 )
 
 // ServerEvent is what the supervisor tells the window.
 type ServerEvent struct {
 	Kind    string // "starting", "ready", "failed"
 	Port    int
-	Reason  string // why it (re)started: "launch", "exit-75", "exit-76", "relaunch", "retry"
+	Reason  string // why it (re)started: "launch", "exit-75", "exit-76", "relaunch", "retry", "startup-retry"
+	RetryOf string // for "startup-retry": the reason it makes good on, whose page behavior the ready keeps
 	Message string // for "failed": the end of the server's log
 }
 
 type Supervisor struct {
 	RunScript   string // the payload's studio-run.sh; when set the server starts through it
+	Tree        string // the payload tree (Windows has no run script; the shell sets its environment)
 	Node        string // the node binary (no RunScript)
 	Script      string // server/dist/main.js (no RunScript)
 	GoServer    string // studio-server, the Go front server; empty: Node alone
@@ -64,6 +82,12 @@ type Supervisor struct {
 	KBRoot      string // the documents folder
 	Events      func(ServerEvent)
 	Pause       time.Duration // the wait before starting again after an update's stop (default 2 s; tests shorten it)
+	// StartupDeadline is how long a launch may take to answer /api/version
+	// before it is stopped and tried again (default 5 min; tests shorten it).
+	// A launch on a virtual machine under TCG answered in 21 s, and two that
+	// had bound the port at 73 s and 95 s were killed by the old 90 s
+	// deadline before they answered; a desktop takes about a second.
+	StartupDeadline time.Duration
 
 	mu       sync.Mutex
 	child    *serverProcess
@@ -85,10 +109,12 @@ func (s *Supervisor) Run() {
 	s.retry = make(chan string, 1)
 	s.mu.Unlock()
 	reason := "launch"
+	retryOf := "" // the reason a startup-retry makes good on
+	attempts := 0 // launches since the server last answered
 	for {
 		s.recoverTree()
 		startedAt := time.Now()
-		code, err := s.runOnce(reason)
+		code, ready, err := s.runOnce(reason, retryOf)
 		s.mu.Lock()
 		stopping := s.stopping
 		asked := s.restart
@@ -97,13 +123,41 @@ func (s *Supervisor) Run() {
 		if stopping {
 			return
 		}
+		if ready {
+			attempts = 0
+		} else {
+			attempts++
+		}
 		switch {
 		case asked != "":
 			reason = asked
+			retryOf = ""
+			attempts = 0
 		case err == nil && code == exitRestart:
 			reason = "exit-75"
+			retryOf = ""
+			attempts = 0
+		case err == nil && code == exitRelaunch && runtime.GOOS == "windows" && s.Tree != "":
+			// The update is unpacked beside the app, and a helper outside it
+			// waits for this window to end before it moves the folders and
+			// opens the new copy: quit rather than start the old server
+			// again.
+			s.emit(ServerEvent{Kind: "relaunch", Reason: "exit-76"})
+			return
 		case err == nil && code == exitRelaunch:
 			reason = "exit-76"
+			retryOf = ""
+			attempts = 0
+		case !ready && attempts < startupAttempts:
+			// The launch did not answer. On a slow machine that can be the
+			// machine rather than the server, so try it once more the same
+			// way before showing the failure. Keep the reason it makes good
+			// on: the ready event keeps that launch's page behavior.
+			if retryOf == "" {
+				retryOf = reason
+			}
+			reason = "startup-retry"
+			continue
 		case s.RunScript != "" && err == nil && code != exitRestart && s.pendingUpdate():
 			// Just after an update (updates/pending.json, written by the
 			// server when it swaps the new payload in): as the run loop
@@ -114,6 +168,7 @@ func (s *Supervisor) Run() {
 			} else {
 				reason = "after-update"
 			}
+			retryOf = ""
 		default:
 			msg := fmt.Sprintf("The Studio's server stopped (exit status %d).", code)
 			if err != nil {
@@ -123,12 +178,16 @@ func (s *Supervisor) Run() {
 				msg += "\n\n" + tail
 			}
 			s.emit(ServerEvent{Kind: "failed", Message: msg})
-			// Wait for Retry (or Stop, which closes the channel).
+			// Wait for Retry (or Stop, which closes the channel). Try Again
+			// gets the automatic retry too, rather than one attempt and a
+			// failure because the failed launches used the budget.
 			r, ok := <-s.retry
 			if !ok {
 				return
 			}
 			reason = r
+			retryOf = ""
+			attempts = 0
 		}
 	}
 }
@@ -257,18 +316,34 @@ func (s *Supervisor) emit(e ServerEvent) {
 
 func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", "studio.log") }
 
-// runOnce starts one server, reports it ready, and waits for it to exit.
-func (s *Supervisor) runOnce(reason string) (int, error) {
+// startupDeadline: five minutes, since launches on a slow virtual machine have
+// needed more than the old 90 s where a desktop takes about a second, unless a
+// test shortened it.
+func (s *Supervisor) startupDeadline() time.Duration {
+	if s.StartupDeadline > 0 {
+		return s.StartupDeadline
+	}
+	return 5 * time.Minute
+}
+
+// runOnce starts one server, reports it ready, and waits for it to exit. ready
+// is false when the server did not answer before the deadline or exited
+// first; Run starts it once more in that case.
+func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err error) {
 	settings := readSettings(filepath.Join(s.DataDir, "studio.env"))
 	port := s.choosePort(settings)
-	s.emit(ServerEvent{Kind: "starting", Port: port, Reason: reason})
+	s.emit(ServerEvent{Kind: "starting", Port: port, Reason: reason, RetryOf: retryOf})
 
 	if err := os.MkdirAll(filepath.Join(s.DataDir, "logs"), 0o755); err != nil {
-		return -1, err
+		return -1, false, err
+	}
+	if s.payload() {
+		// The run script keeps one previous log; here the shell does.
+		rotateLog(s.logFile(), 10<<20)
 	}
 	log, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	defer log.Close()
 	fmt.Fprintf(log, "%s shell: starting the server on http://127.0.0.1:%d/ (%s)\n", time.Now().Format(time.RFC3339), port, reason)
@@ -278,7 +353,7 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	cmd.Stderr = log
 	child, err := startServerProcess(cmd)
 	if err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	s.mu.Lock()
 	s.child = child
@@ -289,11 +364,11 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	var waitErr error
 	go func() { waitErr = cmd.Wait(); child.exited() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.startupDeadline())
 	readyErr := waitForServer(ctx, port, child.done)
 	cancel()
 	if readyErr == nil {
-		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason})
+		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason, RetryOf: retryOf})
 	} else {
 		fmt.Fprintf(log, "%s shell: %v\n", time.Now().Format(time.RFC3339), readyErr)
 		child.stop(5 * time.Second)
@@ -307,16 +382,16 @@ func (s *Supervisor) runOnce(reason string) (int, error) {
 	s.child = nil
 	s.mu.Unlock()
 
-	code := cmd.ProcessState.ExitCode()
+	code = cmd.ProcessState.ExitCode()
 	fmt.Fprintf(log, "%s shell: the server exited with status %d\n", time.Now().Format(time.RFC3339), code)
 	if readyErr != nil && code == 0 {
-		return -1, readyErr
+		return -1, false, readyErr
 	}
 	var exitErr *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exitErr) {
-		return code, waitErr
+		return code, readyErr == nil, waitErr
 	}
-	return code, nil
+	return code, readyErr == nil, nil
 }
 
 // command is the process that runs the server on port: the payload's run
@@ -344,11 +419,23 @@ func (s *Supervisor) command(port int, settings map[string]string) *exec.Cmd {
 		}
 		return cmd
 	}
+	if s.payload() {
+		return s.payloadCommand(port, settings)
+	}
 	if s.GoServer != "" {
 		cmd := exec.Command(s.GoServer)
 		cmd.Dir = s.AppDir
-		cmd.Env = append(s.serverEnv(port, settings),
-			"STUDIO_NODE_SPAWN=1", "STUDIO_NODE_BIN="+s.Node, "STUDIO_NODE_MAIN="+s.Script, "STUDIO_PROJECT_ROOT="+s.AppDir)
+		env := append(s.serverEnv(port, settings), "STUDIO_PROJECT_ROOT="+s.AppDir)
+		// As the payload's run script does: Node behind the Go server when
+		// the tree has a real one, and STUDIO_NODE=off when it has none (a
+		// Go-only payload), so the server neither spawns Node nor expects it.
+		if s.realNode() {
+			env = append(env, "STUDIO_NODE_SPAWN=1", "STUDIO_NODE_BIN="+s.Node,
+				"STUDIO_NODE_MAIN="+s.Script)
+		} else {
+			env = append(env, "STUDIO_NODE=off")
+		}
+		cmd.Env = env
 		if s.SemanticMap != "" {
 			cmd.Env = append(envWithout(cmd.Env, "STUDIO_SEMANTIC_MAP_BIN"), "STUDIO_SEMANTIC_MAP_BIN="+s.SemanticMap)
 		}
@@ -375,6 +462,16 @@ next:
 	return out
 }
 
+// binName is a payload program's file name on goos. The host system is not
+// enough: a test on a Windows runner asks for the Linux rules, and the
+// names must follow the system asked for.
+func binName(goos, name string) string {
+	if goos == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 // goServerPaths: the Go front server and the Go semantic map, from the tree
 // (app/bin/) or a checkout (server-go/bin/), or STUDIO_GO_SERVER_BIN and
 // STUDIO_SEMANTIC_MAP_BIN when set. The switch is STUDIO_GO_SERVER: 1 turns
@@ -383,6 +480,10 @@ next:
 // A tree without a Node (node/PLACEHOLDER) runs Go whatever the switch says.
 // Empty when it is off or studio-server is not there, which leaves Node alone.
 func goServerPaths(getenv func(string) string, tree, appDir string) (server, semanticMap string) {
+	return goServerPathsFor(runtime.GOOS, getenv, tree, appDir)
+}
+
+func goServerPathsFor(goos string, getenv func(string) string, tree, appDir string) (server, semanticMap string) {
 	on := getenv("STUDIO_GO_SERVER") == "1"
 	if tree != "" && !on {
 		goRelease, noNode := treeServer(tree)
@@ -395,21 +496,41 @@ func goServerPaths(getenv func(string) string, tree, appDir string) (server, sem
 	if tree != "" {
 		dir = filepath.Join(tree, "app", "bin")
 	}
+	return serverPrograms(goos, getenv, dir)
+}
+
+// serverPrograms: studio-server and semantic-map in dir, or the files
+// STUDIO_GO_SERVER_BIN and STUDIO_SEMANTIC_MAP_BIN name, each as a program
+// file on goos (programFile). server is empty when it is not there, and
+// semanticMap likewise.
+func serverPrograms(goos string, getenv func(string) string, dir string) (server, semanticMap string) {
 	server = getenv("STUDIO_GO_SERVER_BIN")
 	if server == "" {
-		server = filepath.Join(dir, "studio-server")
+		server = filepath.Join(dir, binName(goos, "studio-server"))
 	}
-	if st, err := os.Stat(server); err != nil || st.IsDir() {
+	if server = programFile(goos, server); server == "" {
 		return "", ""
 	}
 	semanticMap = getenv("STUDIO_SEMANTIC_MAP_BIN")
 	if semanticMap == "" {
-		semanticMap = filepath.Join(dir, "semantic-map")
+		semanticMap = filepath.Join(dir, binName(goos, "semantic-map"))
 	}
-	if _, err := os.Stat(semanticMap); err != nil {
-		semanticMap = ""
+	return server, programFile(goos, semanticMap)
+}
+
+// programFile is the program at path, or "" when there is none: the file
+// itself, or on Windows, where os.Stat does not add the .exe that running a
+// program does, path.exe.
+func programFile(goos, path string) string {
+	if st, err := os.Stat(path); err == nil && !st.IsDir() {
+		return path
 	}
-	return server, semanticMap
+	if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		if st, err := os.Stat(path + ".exe"); err == nil && !st.IsDir() {
+			return path + ".exe"
+		}
+	}
+	return ""
 }
 
 // treeServer reads what a payload tree says about its server: a Go release
@@ -471,43 +592,121 @@ func writePort(file string, p int) {
 	_ = os.WriteFile(file, []byte(strconv.Itoa(p)+"\n"), 0o644)
 }
 
-// serverEnv is the environment deploy/mac/studio-run.sh gives the server,
-// without the macOS parts (bundled Python, GUFI and OCR are out of scope
-// here), then studio.env on top.
+// serverEnv is the environment deploy/mac/studio-run.sh gives the server
+// (its macOS parts, the system proxy and the login shell's PATH, excepted),
+// then studio.env on top.
 func (s *Supervisor) serverEnv(port int, settings map[string]string) []string {
-	env := map[string]string{}
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
+	return s.serverEnvFor(runtime.GOOS, os.Environ(), port, settings)
+}
+
+// serverEnvFor is serverEnv for goos and environ, so a test can ask for
+// Windows' rules on any system. On Windows an environment's keys match
+// whatever their case: the inherited one is usually Path, and a lookup for
+// PATH in a case-sensitive map misses it, so the child would get only the
+// tree's folders and lose the inherited PATH (C:\Windows among it), which
+// tesseract and GUFI's programs are found by.
+func (s *Supervisor) serverEnvFor(goos string, environ []string, port int, settings map[string]string) []string {
+	env := newEnvList(goos, environ)
+	env.unset("KB_ROOT")
+	env.set("INDEX_BASE", filepath.Join(s.DataDir, "index"))
+	env.set("NODE_ENV", "production")
+	env.setDefault("AI_ENABLED", "0")
+	// The payload's own GUFI, tesseract and modules, as the run script gives
+	// them (a Windows tree has no run script; the shell stands in for it).
+	if s.Tree != "" {
+		tree := s.Tree
+		if dirExists(filepath.Join(tree, "gufi", "bin")) {
+			env.setDefault("STUDIO_GUFI_PREFIX", filepath.Join(tree, "gufi"))
+			env.setDefault("GUFI_BIN", filepath.Join(tree, "gufi", "bin"))
+		}
+		if dirExists(filepath.Join(tree, "ocr", "share", "tessdata")) {
+			env.setDefault("TESSDATA_PREFIX", filepath.Join(tree, "ocr", "share", "tessdata"))
+		}
+		if fileExists(filepath.Join(tree, "app", "occt", "occt-import-js.wasm")) {
+			env.setDefault("STUDIO_OCCT_WASM", filepath.Join(tree, "app", "occt", "occt-import-js.wasm"))
+		}
+		var front []string
+		if s.realNode() {
+			front = append(front, filepath.Dir(s.Node))
+		}
+		front = append(front, filepath.Join(tree, "ocr", "bin"), filepath.Join(tree, "gufi", "bin"))
+		path, _ := env.get("PATH")
+		env.set("PATH", strings.Join(front, string(os.PathListSeparator))+
+			string(os.PathListSeparator)+path)
+	}
+	// studio.env on top, in a fixed order so the child's environment is the
+	// same from one start to the next.
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		env.set(k, settings[k])
+	}
+	// The embedding models ship with the payload; the index refers to them.
+	if s.Tree != "" {
+		if base, _ := env.get("INDEX_BASE"); base != "" {
+			linkModel(filepath.Join(s.Tree, "models", "minilm-l6"), filepath.Join(base, "models", "minilm-l6"))
+			linkModel(filepath.Join(s.Tree, "models", "minilm384.gguf"), filepath.Join(base, "models", "minilm384.gguf"))
 		}
 	}
-	delete(env, "KB_ROOT")
-	env["INDEX_BASE"] = filepath.Join(s.DataDir, "index")
-	env["NODE_ENV"] = "production"
-	if _, set := env["AI_ENABLED"]; !set {
-		env["AI_ENABLED"] = "0"
-	}
-	for k, v := range settings {
-		env[k] = v
-	}
-	if env["KB_ROOT"] == "" {
-		env["KB_ROOT"] = s.KBRoot
+	if kb, _ := env.get("KB_ROOT"); kb == "" {
+		env.set("KB_ROOT", s.KBRoot)
 		_ = os.MkdirAll(s.KBRoot, 0o755)
-	} else if _, set := env["KB_STARTER_DIRS"]; !set {
+	} else if _, set := env.get("KB_STARTER_DIRS"); !set {
 		// A folder the person chose holds their own material.
-		env["KB_STARTER_DIRS"] = ""
+		env.set("KB_STARTER_DIRS", "")
 	}
 	// Not settings: loopback only, the restart and settings-file contract.
-	env["PORT"] = strconv.Itoa(port)
-	env["HOST"] = "127.0.0.1"
-	env["STUDIO_CONFIG_FILE"] = filepath.Join(s.DataDir, "studio.env")
-	env["STUDIO_RESTARTABLE"] = "1"
-	env["STUDIO_DATA_DIR"] = s.DataDir
-	out := make([]string, 0, len(env))
-	for k, v := range env {
-		out = append(out, k+"="+v)
+	env.set("PORT", strconv.Itoa(port))
+	env.set("HOST", "127.0.0.1")
+	env.set("STUDIO_CONFIG_FILE", filepath.Join(s.DataDir, "studio.env"))
+	env.set("STUDIO_RESTARTABLE", "1")
+	env.set("STUDIO_DATA_DIR", s.DataDir)
+	return env.list()
+}
+
+// realNode reports whether the payload has a Node to run behind the Go
+// server: a Go-only tree has node/PLACEHOLDER and no server/dist/main.js.
+func (s *Supervisor) realNode() bool {
+	if s.Node == "" || s.Script == "" {
+		return false
 	}
-	return out
+	// A checkout's node and script are given by the environment and the
+	// checkout, as before.
+	if s.Tree == "" {
+		return true
+	}
+	if fileExists(filepath.Join(s.Tree, "node", "PLACEHOLDER")) {
+		return false
+	}
+	return fileExists(s.Node) && fileExists(s.Script)
+}
+
+// dirExists and linkModel stand in for the run script's mkdir and ln.
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// linkModel points the index's models at the payload's copy, when the index
+// has none there yet (an existing folder or link is left alone).
+func linkModel(src, dst string) {
+	if _, err := os.Stat(src); err != nil {
+		return
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return
+	}
+	if err := os.Symlink(src, dst); err != nil && runtime.GOOS == "windows" {
+		if st, err := os.Stat(src); err == nil && st.IsDir() {
+			_ = exec.Command("cmd", "/c", "mklink", "/J", dst, src).Run()
+		}
+	}
 }
 
 // readSettings reads studio.env: KEY='value' lines, single-quoted as
@@ -534,12 +733,19 @@ func readSettings(file string) map[string]string {
 }
 
 // waitForServer polls GET /api/version until it answers 200, the server
-// exits, or the context ends.
+// exits, or the context ends. A request is bound to the context, so the
+// deadline ends the wait even while one is in flight, and healthTimeout gives
+// a first answer that a slow machine delays time to arrive instead of
+// abandoning it.
 func waitForServer(ctx context.Context, port int, exited <-chan struct{}) error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/api/version", port)
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: healthTimeout}
 	for {
-		if res, err := client.Get(url); err == nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		if res, err := client.Do(req); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
 				return nil
@@ -579,8 +785,13 @@ func logTail(file string, n int) string {
 	if err != nil {
 		return ""
 	}
+	return lastLines(string(b), n)
+}
+
+// lastLines is the last n non-empty lines of s.
+func lastLines(s string, n int) string {
 	var lines []string
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range strings.Split(s, "\n") {
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
@@ -124,10 +126,10 @@ func TestAccessSourcesAndChoice(t *testing.T) {
 	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, n)
 
 	_, body, raw := s.do("GET", "/api/access", nil)
-	if !strings.HasPrefix(raw, `{"single":true,"authEnabled":false,"models":{"source":"endpoint","host":"127.0.0.1:11434","context":null,"baseUrl":"http://127.0.0.1:11434/v1","last4":"ocal","kind":"api-key"},"platform":{"source":"cli","host":"platform-a.example.com","context":"work"},"deployment":{"source":"cli","host":"platform-a.example.com","context":"work"},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","cli":{"available":true,"version":"v7.1.0","path":"`+cli+`","source":"env","chosenPath":null,"commonDirs":[`) {
+	if !strings.HasPrefix(raw, `{"single":true,"authEnabled":false,"models":{"source":"endpoint","host":"127.0.0.1:11434","context":null,"baseUrl":"http://127.0.0.1:11434/v1","last4":"ocal","kind":"api-key"},"platform":{"source":"cli","host":"platform-a.example.com","context":"work"},"deployment":{"source":"cli","host":"platform-a.example.com","context":"work"},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","signInOffered":false,"signInStopped":null,"cli":{"available":true,"version":"v7.1.0","path":"`+cli+`","source":"env","chosenPath":null,"commonDirs":[`) {
 		t.Fatal(raw)
 	}
-	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false},"login":null}`) || strings.Contains(raw, "work-api-key") {
+	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false,"envModelKey":false,"stopped":false},"login":null}`) || strings.Contains(raw, "work-api-key") {
 		t.Fatal(raw)
 	}
 	_ = body
@@ -162,10 +164,12 @@ func TestAccessOnASignedInDeployment(t *testing.T) {
 		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
 	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, n)
 	_, _, raw := s.do("GET", "/api/access", nil)
-	if raw != `{"single":false,"authEnabled":true,"models":{"source":"env","host":"platform-a.example.com","context":null},"platform":{"source":"env","host":"platform-a.example.com","context":null},"deployment":{"source":"env","host":"platform-a.example.com","context":null},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","cli":null,"login":null}` {
+	// The deployment's ACTIVATE credential (PW_API_KEY here) is the
+	// administrator's: a person without one of their own has none.
+	if raw != `{"single":false,"authEnabled":true,"models":{"source":"none","host":null,"context":null},"platform":{"source":"none","host":null,"context":null},"deployment":{"source":"none","host":null,"context":null},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","signInOffered":true,"signInStopped":null,"cli":null,"login":null}` {
 		t.Fatal(raw)
 	}
-	for _, c := range [][2]string{{"PUT", "/api/access/cli/path"}, {"PUT", "/api/access/source"}, {"POST", "/api/access/cli/login"}, {"GET", "/api/access/cli/login"}, {"POST", "/api/access/cli/login/cancel"}} {
+	for _, c := range [][2]string{{"PUT", "/api/access/cli/path"}, {"PUT", "/api/access/source"}, {"PUT", "/api/access/cli/use"}, {"POST", "/api/access/cli/login"}, {"GET", "/api/access/cli/login"}, {"POST", "/api/access/cli/login/cancel"}} {
 		var b any
 		if c[0] != "GET" {
 			b = map[string]any{}
@@ -352,7 +356,7 @@ func TestPlatformRefusalsAndReach(t *testing.T) {
 		w.WriteHeader(401)
 		io.WriteString(w, `{"error":"bad token"}`)
 	})
-	if st, body, _ := s.do("GET", "/api/access/subscriptions", nil); st != 401 || body["error"] != "The platform refused this credential (401): bad token. A platform token or platform API key is needed; an AI gateway key is not enough." {
+	if st, body, _ := s.do("GET", "/api/access/subscriptions", nil); st != 401 || body["error"] != "The platform refused this credential (401): bad token. It may have expired, been revoked, or come from another platform. Sign in again, or add a current key under Settings, Accounts." {
 		t.Fatal(st, body)
 	}
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500); io.WriteString(w, "oops") })
@@ -370,4 +374,203 @@ func TestPlatformRefusalsAndReach(t *testing.T) {
 		t.Fatal(st, body)
 	}
 	_ = time.Second
+}
+
+// TestSignInComesBeforeAPastedKey: a person's own platform sign-in is the
+// source for the platform and for models over a key they pasted; an
+// endpoint they chose still serves models.
+func TestSignInComesBeforeAPastedKey(t *testing.T) {
+	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "alex", "name": "Alex"},
+		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_API_KEY": "env-key"}, n)
+	src := func(o any) string { return jsonv.Str(jsonv.Path(o, "source")) }
+
+	v := &platform.Viewer{AuthEnabled: true, SignIn: "signed-in-token", Cred: &platform.Cred{Key: "pasted"}}
+	models, plat := s.routes.sources(v)
+	if src(models) != "signin" || src(plat) != "signin" || s.routes.ownPlatformKey(v) != "signed-in-token" {
+		t.Fatalf("with a key: models %s, platform %s", src(models), src(plat))
+	}
+	v.Cred = &platform.Cred{Key: "k", BaseURL: "http://127.0.0.1:11434/v1"}
+	if models, plat = s.routes.sources(v); src(models) != "endpoint" || src(plat) != "signin" {
+		t.Fatalf("with an endpoint: models %s, platform %s", src(models), src(plat))
+	}
+	v.SignIn, v.Cred = "", &platform.Cred{Key: "pasted"}
+	if models, plat = s.routes.sources(v); src(models) != "key" || src(plat) != "key" || s.routes.ownPlatformKey(v) != "pasted" {
+		t.Fatalf("without a sign-in: models %s, platform %s", src(models), src(plat))
+	}
+}
+
+// Stop using the pw CLI and Use it again, on a Studio of one: with it
+// stopped, nothing ACTIVATE is in use, and the CLI's own sign-in and
+// context choices wait until it is used again.
+func TestStopUsingThePwCLIAndUseItAgain(t *testing.T) {
+	cli := fakeCLI(t, `[ "$1" = "--version" ] && echo "pw version v7.1.0"`)
+	n := newNode(t, map[string]any{"authEnabled": false, "user": nil, "cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}, n)
+	st, _, raw := s.do("PUT", "/api/access/cli/use", map[string]any{"use": false})
+	if st != 200 || raw != `{"ok":true,"stopped":true,"models":{"source":"none","host":null,"context":null},"platform":{"source":"none","host":null,"context":null}}` {
+		t.Fatal(st, raw)
+	}
+	_, body, raw := s.do("GET", "/api/access", nil)
+	if !strings.Contains(raw, `"stopped":true`) || !strings.Contains(raw, `"used":null`) || !strings.Contains(raw, `"deployment":{"source":"none"`) {
+		t.Fatal(raw)
+	}
+	_ = body
+	for _, c := range [][2]string{{"POST", "/api/access/cli/login"}, {"PUT", "/api/access/source"}} {
+		if st, body, _ := s.do(c[0], c[1], map[string]any{"host": "platform-a.example.com", "context": "work"}); st != 409 || !strings.HasPrefix(body["error"].(string), "The Studio is not using the pw CLI.") {
+			t.Fatal(c, st, body)
+		}
+	}
+	if st, body, _ := s.do("PUT", "/api/access/cli/use", map[string]any{"use": "no"}); st != 400 {
+		t.Fatal(st, body)
+	}
+	st, _, raw = s.do("PUT", "/api/access/cli/use", map[string]any{"use": true})
+	if st != 200 || !strings.HasPrefix(raw, `{"ok":true,"stopped":false,"models":{"source":"cli","host":"platform-a.example.com","context":"work"}`) {
+		t.Fatal(st, raw)
+	}
+}
+
+// A person with both of their own keys: models come from their endpoint,
+// the platform from their ACTIVATE key, and neither is said to be the
+// other. The endpoint beside the key is known to the Go server only
+// (EndpointOf), as where it keeps the keys.
+func TestAccessWithAnEndpointBesideAnActivateKey(t *testing.T) {
+	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "alex", "name": "Alex"},
+		"cred": map[string]any{"key": "pwt_alex.key-1234", "baseUrl": "", "endpoint": nil}, "keyStatus": map[string]any{"mode": "session", "last4": "1234", "kind": "api-key"}, "sharedLast4": nil})
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, n)
+	s.p.OwnKeys = func(r *http.Request, owner string) (key, endpoint *platform.Cred) {
+		if owner != "u1" {
+			return nil, nil
+		}
+		return &platform.Cred{Key: "pwt_alex.key-1234"}, &platform.Cred{Key: "sk-alex-5678", BaseURL: "https://models.example.org/v1"}
+	}
+	_, _, raw := s.do("GET", "/api/access", nil)
+	if !strings.Contains(raw, `"models":{"source":"endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1","last4":null,"kind":null},"platform":{"source":"key","host":"platform-a.example.com","context":null,"baseUrl":null,"last4":"1234","kind":"api-key"}`) {
+		t.Fatal(raw)
+	}
+	if strings.Contains(raw, "sk-alex") || strings.Contains(raw, "pwt_alex") {
+		t.Fatal("a key in the answer")
+	}
+}
+
+// Choosing a pw CLI context and dropping the stored key, on a Studio of
+// one with both of the owner's keys kept by the Go server: the key goes,
+// the endpoint stays and still serves models.
+func TestChoosingAContextKeepsTheEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	keys := modelkeys.New(dir, func() bool { return false })
+	u := "https://models.example.org/v1"
+	keys.Set(modelkeys.SingleOwner, "sk-owner-5678", &u, nil)
+	keys.Set(modelkeys.SingleOwner, "pwt_owner.key-1234", nil, nil)
+	cli := fakeCLI(t, `[ "$1" = "--version" ] && echo "pw version v7.1.0"`)
+	env := map[string]string{"PW_CREDENTIALS_DIR": credsDir(t), "PW_CLI": cli, "PATH": "/usr/bin:/bin"}
+	p := platform.New(platform.Options{IndexBase: dir, Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+	p.ClearOwnKey = func(owner string) { keys.ClearOne(owner, false) }
+	a := &app.App{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	mux := http.NewServeMux()
+	s := &studio{t: t, routes: Register(mux, a, p), p: p}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s.url = srv.URL
+	if _, _, raw := s.do("GET", "/api/access", nil); !strings.Contains(raw, `"models":{"source":"endpoint"`) || !strings.Contains(raw, `"platform":{"source":"key"`) {
+		t.Fatal(raw)
+	}
+	st, _, raw := s.do("PUT", "/api/access/source", map[string]any{"context": "lab", "clearKey": true})
+	if st != 200 || !strings.Contains(raw, `"models":{"source":"endpoint","host":"models.example.org"`) || !strings.Contains(raw, `"platform":{"source":"cli","host":"platform-b.example.com","context":"lab"}`) {
+		t.Fatal(st, raw)
+	}
+	if keys.ResolveKey("") != nil || keys.ResolveEndpoint("") == nil {
+		t.Fatal("the key stayed, or the endpoint went")
+	}
+	if _, _, raw := s.do("GET", "/api/access", nil); !strings.Contains(raw, `"models":{"source":"endpoint"`) || !strings.Contains(raw, `"platform":{"source":"cli"`) {
+		t.Fatal(raw)
+	}
+}
+
+// A Studio of one whose only credential is a model key in its environment
+// (OPENAI_API_KEY beside an endpoint that is not an ACTIVATE platform's):
+// models come from that endpoint, and ACTIVATE is not signed in. The same
+// key beside a platform's gateway is an ACTIVATE credential, and so is
+// PW_API_KEY; a pw CLI sign-in beside a model key still is.
+func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
+	viewer := map[string]any{"authEnabled": false, "user": nil, "cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil}
+	none := `{"source":"none","host":null,"context":null}`
+	for _, c := range []struct {
+		name              string
+		env               map[string]string
+		models, plat, dep string
+		envKey, envModel  bool
+	}{
+		{"model key", map[string]string{"OPENAI_BASE_URL": "https://models.example.org/v1", "OPENAI_API_KEY": "sk-example-1234"},
+			`{"source":"env-endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1"}`, none,
+			`{"source":"env-endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1"}`, false, true},
+		{"model key and a pw CLI sign-in", map[string]string{"OPENAI_BASE_URL": "https://models.example.org/v1", "OPENAI_API_KEY": "sk-example-1234", "PW_CREDENTIALS_DIR": "creds"},
+			`{"source":"env-endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1"}`,
+			`{"source":"cli","host":"platform-a.example.com","context":"work"}`,
+			`{"source":"env-endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1"}`, false, true},
+		{"a platform's gateway", map[string]string{"OPENAI_BASE_URL": "https://platform-a.example.com/api/openai/v1", "OPENAI_API_KEY": "sk-example-1234"},
+			`{"source":"env","host":"platform-a.example.com","context":null}`, `{"source":"env","host":"platform-a.example.com","context":null}`,
+			`{"source":"env","host":"platform-a.example.com","context":null}`, true, false},
+		{"PW_API_KEY", map[string]string{"PW_API_KEY": "pwt_example-1234"},
+			`{"source":"env","host":"platform-a.example.com","context":null}`, `{"source":"env","host":"platform-a.example.com","context":null}`,
+			`{"source":"env","host":"platform-a.example.com","context":null}`, true, false},
+		{"neither", map[string]string{"PW_GATEWAY_URL": "https://platform-a.example.com/api/openai/v1"},
+			`{"source":"none","host":"platform-a.example.com","context":null}`, `{"source":"none","host":"platform-a.example.com","context":null}`,
+			`{"source":"none","host":"platform-a.example.com","context":null}`, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := map[string]string{"PATH": "/usr/bin:/bin", "PW_CLI": "/nonexistent", "PW_CREDENTIALS_DIR": t.TempDir()}
+			if _, ok := env["PW_GATEWAY_URL"]; !ok && c.env["OPENAI_BASE_URL"] == "" && c.env["PW_GATEWAY_URL"] == "" {
+				env["PW_GATEWAY_URL"] = "https://platform-a.example.com/api/openai/v1"
+			}
+			for k, v := range c.env {
+				env[k] = v
+			}
+			if env["PW_CREDENTIALS_DIR"] == "creds" {
+				env["PW_CREDENTIALS_DIR"] = credsDir(t)
+			}
+			s := newStudio(t, env, newNode(t, viewer))
+			_, body, raw := s.do("GET", "/api/access", nil)
+			got := func(k string) string { b, _ := json.Marshal(body[k]); return string(b) }
+			want := func(j string) string {
+				var m any
+				json.Unmarshal([]byte(j), &m)
+				b, _ := json.Marshal(m)
+				return string(b)
+			}
+			if got("models") != want(c.models) || got("platform") != want(c.plat) || got("deployment") != want(c.dep) {
+				t.Fatalf("models %s\nplatform %s\ndeployment %s", got("models"), got("platform"), got("deployment"))
+			}
+			cli := body["cli"].(map[string]any)
+			if cli["envKey"] != c.envKey || cli["envModelKey"] != c.envModel {
+				t.Fatal(cli["envKey"], cli["envModelKey"])
+			}
+			if s.p.HasActivate() != !strings.Contains(c.plat, `"none"`) {
+				t.Fatal("HasActivate", s.p.HasActivate())
+			}
+			if strings.Contains(raw, "sk-example") || strings.Contains(raw, "pwt_example") {
+				t.Fatal("a key in the answer")
+			}
+		})
+	}
+}
+
+// A person whose kept ACTIVATE sign-in stopped working is told why under
+// Settings, Accounts, and asked to sign in again; the platform is not
+// theirs until then.
+func TestAccessSaysASignInStoppedWorking(t *testing.T) {
+	n := newNode(t, map[string]any{"authEnabled": true, "user": map[string]any{"id": "u1", "username": "ada", "name": "Ada"},
+		"cred": nil, "keyStatus": map[string]any{"mode": "none"}, "sharedLast4": nil})
+	s := newStudio(t, map[string]string{"PW_CREDENTIALS_DIR": credsDir(t)}, n)
+	why := "ACTIVATE no longer accepts your sign-in. Sign in again under Settings, Accounts."
+	s.p.SignInStopped = func(owner string) string {
+		if owner == "u1" {
+			return why
+		}
+		return ""
+	}
+	_, body, raw := s.do("GET", "/api/access", nil)
+	if body["signInStopped"] != why || !strings.Contains(raw, `"platform":{"source":"none"`) {
+		t.Fatal(raw)
+	}
 }

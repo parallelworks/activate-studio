@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -21,7 +22,7 @@ func ToKB(l libraries.Library) kb.Library {
 	return kb.Library{
 		ID: l.ID, Label: l.Label, IndexRoot: l.IndexRoot, SourceRoot: l.SourceRoot, CacheRoot: l.CacheRoot,
 		Writable: l.Writable, Primary: l.Primary, Pinned: l.Pinned, Indexed: l.Caps.Index,
-		ReadThrough: l.ReadThrough != nil, Site: l.Site,
+		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: l.ReadOnlyWhy,
 	}
 }
 
@@ -64,6 +65,9 @@ func (k kbResolver) All(r *http.Request) ([]kb.Library, error) {
 }
 
 func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entry, error) {
+	if lib.Bucket {
+		return k.s.Engine.LocalTree(r.Context(), lib.IndexRoot, rel)
+	}
 	return k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
 }
 
@@ -72,12 +76,20 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 	if err != nil {
 		return nil, err
 	}
+	if l.Bucket != nil {
+		if err := k.s.openVisit(r, l); err != nil {
+			return nil, err
+		}
+		return k.s.bucketFile(r.Context(), l, rel)
+	}
 	if l.ReadThrough != nil {
 		o, err := k.s.OpenOriginal(r.Context(), l, rel, viewer)
 		if err != nil {
 			return nil, err
 		}
-		return o.File, nil
+		// Read through another host, a PDF or Office file comes with no
+		// text; its Indexed text is what the library's index holds.
+		return k.s.Engine.WithIndexedText(r.Context(), l.IndexRoot, rel, o.File), nil
 	}
 	if l.Site == "" {
 		return nil, apierr.New(409, "%s has no files on this host; it can be searched and described but not opened", l.Label)
@@ -90,10 +102,36 @@ func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (strin
 	if err != nil {
 		return "", nil, err
 	}
+	if l.Bucket != nil {
+		if err := k.s.openVisit(r, l); err != nil {
+			return "", nil, err
+		}
+		return k.s.bucketDownload(r.Context(), l, rel)
+	}
 	if l.ReadThrough != nil {
 		return k.s.DownloadOriginal(r.Context(), l, rel, viewer)
 	}
 	return k.s.Engine.RemoteDownload(r.Context(), l.IndexRoot, rel)
+}
+
+// Stat is a file's size and time on the system a viewer's own library is
+// on, read with their key in one round trip; -1 for every other library.
+func (k kbResolver) Stat(r *http.Request, lib kb.Library, rel string) (int64, int64, error) {
+	if lib.Site == "" || lib.Bucket || lib.ReadThrough {
+		return -1, 0, nil
+	}
+	t, err := k.s.Engine.Target(lib.IndexRoot)
+	if err != nil {
+		return 0, 0, err
+	}
+	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site, t.Key) {
+		return -1, 0, nil
+	}
+	o, err := k.s.Engine.StatRemoteFile(r.Context(), t.Site, t.Key, t.SourceRoot, rel, 60*time.Second)
+	if err != nil {
+		return 0, 0, err
+	}
+	return o.Size, o.Mtime, nil
 }
 
 func (k kbResolver) Aggregate(ctx context.Context, indexRoot string, stages []string) (string, error) {

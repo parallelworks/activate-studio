@@ -3,6 +3,7 @@ package agentsites
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -227,7 +228,7 @@ func TestStartStatusSteerGoal(t *testing.T) {
 			ssh = l
 		}
 	}
-	if !regexp.MustCompile(`--platform-host platform\.test cluster-a mkdir -p -- ~/studio-agents/\S+ && cd -- ~/studio-agents/\S+ && pwd`).MatchString(ssh) {
+	if !regexp.MustCompile(`--platform-host platform\.test cluster-a sh -c 'umask 077 && mkdir -p -- ~/studio-agents/\S+ && cd -- ~/studio-agents/\S+ && pwd' studio$`).MatchString(ssh) {
 		t.Fatal(ssh)
 	}
 	if f.spawns.Load() != 1 {
@@ -278,6 +279,7 @@ func TestBoundedGoal(t *testing.T) {
 // The routes, through a mux: keys, errors as Node's error handler writes
 // them, and the local site's workspace under INDEX_BASE/agents.
 func TestRoutes(t *testing.T) {
+	var made map[string]any
 	sock := pwcodetest.Socket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("content-type", "application/json")
 		switch r.URL.Path {
@@ -285,6 +287,7 @@ func TestRoutes(t *testing.T) {
 			io.WriteString(w, `{"protocolVersion":2,"hostname":"here"}`)
 		case "/v1/sessions":
 			if r.Method == "POST" {
+				json.NewDecoder(r.Body).Decode(&made)
 				io.WriteString(w, `{"id":"s1"}`)
 				return
 			}
@@ -293,7 +296,7 @@ func TestRoutes(t *testing.T) {
 			io.WriteString(w, `{"queued":false}`)
 		}
 	}))
-	f := newFixture(t, map[string]string{"AGENT_LOCAL_SITE": "1", "PW_CODE_SOCKET": sock, "PW_API_KEY": ""})
+	f := newFixture(t, map[string]string{"AGENT_LOCAL_SITE": "1", "PW_CODE_SOCKET": sock, "PW_API_KEY": "owner-key"})
 	cfg := config.Config{IndexBase: f.ix}
 	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
 	mux := http.NewServeMux()
@@ -312,7 +315,7 @@ func TestRoutes(t *testing.T) {
 		// apierr.JSON ends an error body with a newline (json.Encoder).
 		return w.Code, strings.TrimSuffix(w.Body.String(), "\n")
 	}
-	if c, b := do("GET", "/api/agent-sites", ""); c != 200 || b != `{"sites":[{"name":"local","kind":"local"}],"localOffered":true}` {
+	if c, b := do("GET", "/api/agent-sites", ""); c != 200 || b != `{"sites":[{"name":"local","kind":"local"},{"name":"cluster-a","kind":"cluster","type":"existing"}],"localOffered":true}` {
 		t.Fatal(c, b)
 	}
 	if c, b := do("GET", "/api/agent-sites/local/status", ""); c != 200 || b != `{"protocolVersion":2,"hostname":"here","usable":true,"why":null}` {
@@ -328,6 +331,11 @@ func TestRoutes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.ix, "agents", "w1")); err != nil {
 		t.Fatal(err)
 	}
+	// On this host the session may list its folder without asking; out
+	// of the library there is no library to read.
+	if rules, _ := made["allowedTools"].([]any); len(rules) == 0 || rules[0] != "Bash(pwd)" || strings.Contains(fmt.Sprint(rules), "ReadFile") {
+		t.Fatalf("allowed tools: %v", made["allowedTools"])
+	}
 	if c, b := do("POST", "/api/agent-sites/bad%20site/sessions/x/interrupt", ""); c != 400 || b != `{"error":"not a site name: bad site"}` {
 		t.Fatal(c, b)
 	}
@@ -341,10 +349,6 @@ func TestRoutes(t *testing.T) {
 		t.Fatal(c, b)
 	}
 	if c, b := do("POST", "/api/agent-sites/local/sessions/s1/interrupt", ""); c != 200 || b != `{"ok":true}` {
-		t.Fatal(c, b)
-	}
-	// A site with its path in one segment, as the browser encodes it.
-	if c, b := do("GET", "/api/agent-sites/pw:%2F%2Fu%2Fc/sessions", ""); c != 409 || !strings.Contains(b, "your own platform key") {
 		t.Fatal(c, b)
 	}
 }

@@ -152,7 +152,7 @@ jobs:
           # GUFI source tree for systems that cannot reach GitHub. The install
           # is keyed by commit, or by a hash of the tarball's path.
           GUFI_SOURCE="$(value source)"
-          [ -n "$GUFI_SOURCE" ] || GUFI_SOURCE="https://github.com/mar-file-system/GUFI@021a717a6089b9e28b068695dc7c7f3732fd1a56"
+          [ -n "$GUFI_SOURCE" ] || GUFI_SOURCE="https://github.com/mar-file-system/GUFI@f2292ea596405c245fec8d4306cc5b14e736d61f"
           case "$GUFI_SOURCE" in
             pw://*)
               GUFI_ID="tar-$(printf '%s' "$GUFI_SOURCE" | sha256sum | cut -c1-12)"
@@ -200,6 +200,9 @@ jobs:
           previous="$( { sed -n 's/.*"startedAt": *\([0-9][0-9]*\).*/\1/p' "$manifest" 2>/dev/null || true; } | head -1)"
           echo "Indexing $SOURCE_DIR into $tree on $(hostname -s) with $THREADS threads (mode $MODE)"
 
+          # What a Studio was still writing in the directory is left out.
+          unstage() { find "$1" -mindepth 1 -type d \( -name '.studio-upload-*' -o -name '.studio-transfer-*' \) -prune -exec rm -rf {} + || true; }
+
           # gufi_incremental_update resolves the tree's entries relative to its
           # working directory and creates (and removes) a temporary database
           # there, so it runs from the directory that holds the tree, which
@@ -231,6 +234,7 @@ jobs:
             fi
             cd "$INDEX_DIR"
             rm -rf "$park"
+            unstage "$tree"
           else
             # A full build goes beside the current index and replaces it only
             # when complete.
@@ -245,6 +249,7 @@ jobs:
             fi
             gufi_dir2index -n "$THREADS" ${skip[@]+"${skip[@]}"} "$SOURCE_DIR" "$stage"
             [ -d "$stage/$base" ] || { echo "gufi_dir2index wrote no tree at $stage/$base"; exit 1; }
+            unstage "$stage/$base"
             if [ -d "$tree" ]; then mv "$tree" "$INDEX_DIR/.old-$$"; fi
             mv "$stage/$base" "$tree"
             rm -rf "$stage" "$INDEX_DIR/.old-$$"
@@ -586,5 +591,5 @@ jobs:
           source:
             label: GUFI source
             type: string
-            default: https://github.com/mar-file-system/GUFI@021a717a6089b9e28b068695dc7c7f3732fd1a56
+            default: https://github.com/mar-file-system/GUFI@f2292ea596405c245fec8d4306cc5b14e736d61f
             tooltip: A git URL with @<commit, tag, or branch>, or a pw:// path to a tarball of the GUFI source for clusters that cannot reach GitHub.

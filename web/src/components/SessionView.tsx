@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { shownTimeout } from '../live'
 import { Button, Callout, StatusDot } from '@parallelworks/ui'
 import { openBeside, openFullView } from '../sideBySide'
+import { DesktopView, isDesktop } from './DesktopView'
+import { statusLook } from '../statusLook'
+import { Dotted, MachineLabel } from './MachineLabel'
 
 /**
  * One platform session as a card: its state, the run that opened it, and
@@ -10,13 +14,17 @@ import { openBeside, openFullView } from '../sideBySide'
  * session's host through the platform's login page, which refuses to load
  * in a frame. A window of its own loads every session the way the platform
  * does, and Beside chat sends it to the chat's side view, which shows it
- * through the Studio's relay. A session that is not running yet is polled until it
- * is, so a chat note posted while a run is still starting fills in.
+ * through the Studio's relay. A platform desktop shows the same way, drawn
+ * by the Studio's own viewer (DesktopView). The card keeps checking the
+ * session, every 10 seconds until it runs and every 30 seconds while it
+ * does, and at once when its desktop closes the connection, so a chat note
+ * posted while a run is still starting fills in, and a session stopped or
+ * deleted later no longer shows as running.
  */
 
 export interface SessionInfo {
   name: string; user: string; type: string; status: string; healthy: boolean | null
-  url: string | null; ownHost: boolean; platformUrl?: string | null
+  url: string | null; ownHost: boolean; desktop?: boolean; platformUrl?: string | null
   run: { slug: string; workflow: string; number: number | null; status: string | null } | null
   resource: string | null; createdAt: string | null
 }
@@ -30,6 +38,12 @@ export function sessionOfRun(s: Pick<SessionInfo, 'name' | 'run'>, slug: string)
   if (!slug) return false
   if (s.run) return s.run.slug === slug
   return s.name === slug || s.name.endsWith(`-${slug}`)
+}
+
+/** Whether the Studio can show a session itself: one served on its own
+ *  host, through the relay, or a platform desktop, through its viewer. */
+export function showsInStudio(s: Pick<SessionInfo, 'ownHost' | 'url' | 'desktop'> | null | undefined): boolean {
+  return !!s && ((s.ownHost && !!s.url) || isDesktop(s))
 }
 
 /** The windows this page opened, by session, so a second Open focuses the
@@ -87,29 +101,43 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
   // In a chat reply the session shows under its bar, through the Studio's
   // relay, unless the reader hides it.
   const [inline, setInline] = useState(true)
+  // A session the platform no longer lists, after the card had it.
+  const [gone, setGone] = useState(false)
+  const recheck = useRef<() => void>(() => {})
 
   useEffect(() => {
     let stop = false
-    let timer = 0
+    let cancel = () => {}
+    let had = !!initial
     const load = () => {
+      cancel()
       fetch(`/api/sessions/item?user=${encodeURIComponent(user)}&name=${encodeURIComponent(name)}${host ? `&host=${encodeURIComponent(host)}` : ''}${run ? `&run=${encodeURIComponent(run)}` : ''}`)
         .then(async r => {
           const d = await r.json().catch(() => ({}))
+          if (r.status === 404 && had) return null
           if (!r.ok) throw new Error((d as { error?: string }).error ?? `${r.status}`)
           return d as SessionInfo
         })
         .then(d => {
           if (stop) return
-          setS(d); setError('')
-          if (d.status !== 'running') timer = window.setTimeout(load, 10_000)
+          setError('')
+          if (!d) { setGone(true); cancel = shownTimeout(load, 30_000); return }
+          had = true
+          setS(d); setGone(false)
+          cancel = shownTimeout(load, d.status === 'running' ? 30_000 : 10_000)
         })
-        .catch(e => { if (!stop) { setError(String((e as Error).message)); timer = window.setTimeout(load, 15_000) } })
+        .catch(e => { if (!stop) { setError(String((e as Error).message)); cancel = shownTimeout(load, 15_000) } })
     }
+    recheck.current = load
     load()
-    return () => { stop = true; window.clearTimeout(timer) }
+    return () => { stop = true; cancel(); recheck.current = () => {} }
   }, [user, name, host, run])
 
-  const running = s?.status === 'running'
+  const running = s?.status === 'running' && !gone
+  // A check that failed after the card had the session (the platform down,
+  // a key it refused): the card keeps what it last knew, which may still
+  // work, and says the state is unknown until a check works again.
+  const unsure = !!error && !!s && !gone
 
   // Inside a chat embed, tell the chat the card's height so the reply does
   // not hold an empty box.
@@ -121,21 +149,21 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
     const ro = new ResizeObserver(post)
     ro.observe(rootRef.current)
     return () => ro.disconnect()
-  }, [s, error, blocked, inline])
+  }, [s, error, blocked, inline, gone, unsure])
 
   return (
     <div className="session-view" ref={rootRef}>
       <div className="session-bar">
-        <StatusDot variant={running ? 'success' : 'warning'} size={7} />
+        <StatusDot {...(unsure ? { variant: 'warning' as const } : gone ? { variant: 'muted' as const } : { variant: 'warning' as const, ...statusLook(s?.status ?? '') })} size={7} />
         <span className="session-name">{s?.name ?? (name || (run ? `Session of ${run}` : host))}</span>
         <span className="muted session-meta">
-          {[s?.run ? `${s.run.workflow} · ${s.run.slug}` : s?.type, s?.resource ? `on ${s.resource}` : '', s && !running ? (s.status || 'not running') : ''].filter(Boolean).join(' · ')}
+          <Dotted parts={[s?.run ? `${s.run.workflow} · ${s.run.slug}` : s?.type, s?.resource && <>on <MachineLabel machine={{ name: s.resource }} /></>, gone ? 'no longer listed' : unsure ? 'state unknown' : s && !running ? (s.status || 'not running') : '']} />
         </span>
         {running && s?.url && (
           <span className="session-bar-actions">
             <Button variant="primary" onClick={() => setBlocked(!openSessionWindow(s))}
               title={insidePlatform() ? 'Open its page on ACTIVATE, which shows it embedded' : 'Open in a window of its own'}>{insidePlatform() && s.platformUrl ? 'Open in ACTIVATE' : 'Open'}</Button>
-            {inChat && s.ownHost && (
+            {inChat && showsInStudio(s) && (
               <>
                 <Button variant="secondary" onClick={() => setInline(v => !v)}>{inline ? 'Hide' : 'Show here'}</Button>
                 <Button variant="secondary" title="Show it in the side view beside the chat"
@@ -149,9 +177,14 @@ export function SessionView({ user, name, host = '', run = '', initial }: { user
         )}
       </div>
       {error && !s && <Callout variant="bar" tone="error">{error}</Callout>}
-      {s && !running && <p className="session-note muted">Session {name} is {s.status || 'not running'}. This card updates when it is running.</p>}
+      {unsure && <p className="session-note muted">Could not check the session: {error.replace(/\.?$/, '.')} Trying again every 15 seconds.</p>}
+      {gone && <p className="session-note muted">Session {s?.name ?? name} is no longer listed on ACTIVATE. This card updates if it runs again.</p>}
+      {s && !running && !gone && !unsure && <p className="session-note muted">Session {name} is {s.status || 'not running'}. This card updates when it is running.</p>}
       {blocked && <p className="session-note muted">This session has no address yet.</p>}
-      {inChat && inline && running && s?.ownHost && s.url && (
+      {inChat && inline && running && s && isDesktop(s) && (
+        <div className="session-desktop-inline"><DesktopView user={s.user} name={s.name} onClosed={() => recheck.current()} /></div>
+      )}
+      {inChat && inline && running && s?.ownHost && s.url && !isDesktop(s) && (
         <iframe className="session-inline" title={s.name} src={`/api/session-proxy/${new URL(s.url).host}/`} />
       )}
     </div>

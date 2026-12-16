@@ -50,6 +50,12 @@ export function formatGap(r: FormatRecord | null | undefined): string | null {
     : null
 }
 
+/** Whether every library's index is known to have GUFI 0.8.0's summary
+ *  columns, so a walk may read its entries and summary tables itself. */
+export function readsEntries(ls: { format?: FormatRecord | null }[]): boolean {
+  return ls.length > 0 && ls.every(l => l.format?.format === 'current' || l.format?.format === 'earlier')
+}
+
 /** A query's failure on an index of an earlier format, in plain words, or null when the message says nothing of format. */
 export function formatFailure(message: string, r: FormatRecord | null | undefined): string | null {
   if (!r || r.format === 'current') return null

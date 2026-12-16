@@ -7,13 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 
 	_ "modernc.org/sqlite" // pure Go: sqlite-vec's tables are read as plain tables, no extension
 )
@@ -43,8 +45,7 @@ type Source func(emit func(File) error) (dbs int, err error)
 // (gchunks), the text its vectors were made from. Any error reading the
 // folder leaves it out, as the Python script does.
 func folderVectors(dbPath string) []File {
-	u := url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&_pragma=busy_timeout(30000)"}
-	c, err := sql.Open("sqlite", u.String())
+	c, err := sql.Open("sqlite", sqliteuri.File(dbPath, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return nil
 	}
@@ -168,12 +169,14 @@ func readFolder(c *sql.DB) ([]File, error) {
 		return nil, err
 	}
 	// Whole passages, about TextChars characters of them, so the words at
-	// their cuts can be told apart (wholeWords).
+	// their cuts can be told apart (wholeWords). Each file's cut is the one
+	// its passages' hashes carry: the window the pass cut them with.
 	texts := map[string][]string{}
 	sizes := map[string]int{}
-	if err := scanAll(c, "SELECT fname, ctext FROM gchunks ORDER BY fname, seq", func(r *sql.Rows) error {
-		var f, t sql.NullString
-		if err := r.Scan(&f, &t); err != nil {
+	wins := map[string]embed.Window{}
+	if err := scanAll(c, "SELECT fname, ctext, h FROM gchunks ORDER BY fname, seq", func(r *sql.Rows) error {
+		var f, t, h sql.NullString
+		if err := r.Scan(&f, &t, &h); err != nil {
 			return err
 		}
 		if _, ok := sums[f.String]; !ok || !f.Valid || !t.Valid || t.String == "" || sizes[f.String] >= TextChars {
@@ -181,6 +184,11 @@ func readFolder(c *sql.DB) ([]File, error) {
 		}
 		texts[f.String] = append(texts[f.String], t.String)
 		sizes[f.String] += len([]rune(t.String))
+		if _, ok := wins[f.String]; !ok && h.Valid {
+			if w, ok := embed.CutFromHash(h.String); ok {
+				wins[f.String] = w
+			}
+		}
 		return nil
 	}); err != nil {
 		texts = map[string][]string{}
@@ -192,7 +200,7 @@ func readFolder(c *sql.DB) ([]File, error) {
 		for d, x := range sums[f] {
 			v[d] = float32(x / n)
 		}
-		out = append(out, File{Path: f, Vec: v, Model: model, Terms: fileTerms(wholeWords(texts[f]))})
+		out = append(out, File{Path: f, Vec: v, Model: model, Terms: fileTerms(wholeWords(texts[f], wins[f]))})
 	}
 	return out, nil
 }
@@ -218,57 +226,132 @@ func scanAll(c *sql.DB, q string, fn func(*sql.Rows) error) error {
 // IndexSource reads every folder's db.db in an index tree, top down with
 // each folder's subfolders in name order and hidden ones skipped, as
 // Python's os.walk with sorted dirnames does. Symbolic links to folders are
-// not followed.
+// not followed. Folders are read side by side and handed to emit in that
+// order, so the map is the same as from one reader.
 func IndexSource(index string) Source {
+	return indexSource(index, mapReaders(runtime.GOMAXPROCS(0)))
+}
+
+// mapReaders is how many folder databases a map reads at once on a machine
+// with cpus CPUs: one for every six, from one to four. The map is rebuilt in
+// the background, and a folder read is mostly SQLite's own system calls, so
+// readers cost more CPU than they save: on 12 CPUs two readers took 38% off
+// a 1,570-folder map for 20% more CPU, four took another 10% off for twice
+// the CPU, and eight were slower than four.
+func mapReaders(cpus int) int { return min(4, max(1, cpus/6)) }
+
+func indexSource(index string, workers int) Source {
 	return func(emit func(File) error) (int, error) {
-		dbs := 0
-		var walk func(dir string) error
-		walk = func(dir string) error {
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return nil // os.walk ignores a folder it cannot list
-			}
-			var subdirs []string
-			hasDB := false
-			for _, e := range entries {
-				isDir := e.IsDir()
-				if e.Type()&os.ModeSymlink != 0 {
-					if st, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && st.IsDir() {
-						continue // listed by os.walk but not walked into
-					}
+		dirs := dbFolders(index)
+		emitFolder := func(dir string, files []File) error {
+			rel, _ := filepath.Rel(index, dir)
+			rel = filepath.ToSlash(rel)
+			for _, f := range files {
+				if rel != "." {
+					f.Path = rel + "/" + f.Path
 				}
-				if isDir {
-					if !strings.HasPrefix(e.Name(), ".") {
-						subdirs = append(subdirs, e.Name())
-					}
-				} else if e.Name() == "db.db" {
-					hasDB = true
-				}
-			}
-			sort.Strings(subdirs)
-			if hasDB {
-				dbs++
-				rel, _ := filepath.Rel(index, dir)
-				rel = filepath.ToSlash(rel)
-				for _, f := range folderVectors(filepath.Join(dir, "db.db")) {
-					if rel != "." {
-						f.Path = rel + "/" + f.Path
-					}
-					if err := emit(f); err != nil {
-						return err
-					}
-				}
-			}
-			for _, d := range subdirs {
-				if err := walk(filepath.Join(dir, d)); err != nil {
+				if err := emit(f); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
-		err := walk(index)
-		return dbs, err
+		if workers <= 1 {
+			for _, d := range dirs {
+				if err := emitFolder(d, folderVectors(filepath.Join(d, "db.db"))); err != nil {
+					return len(dirs), err
+				}
+			}
+			return len(dirs), nil
+		}
+		// A folder is handed out only while fewer than ahead folders wait
+		// to be emitted, so the ones in flight have distinct slots.
+		ahead := 2 * workers
+		slots := make([]chan []File, ahead)
+		for i := range slots {
+			slots[i] = make(chan []File, 1)
+		}
+		tokens := make(chan struct{}, ahead)
+		jobs := make(chan int)
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(jobs)
+			for i := range dirs {
+				select {
+				case tokens <- struct{}{}:
+				case <-stop:
+					return
+				}
+				select {
+				case jobs <- i:
+				case <-stop:
+					return
+				}
+			}
+		}()
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					slots[i%ahead] <- folderVectors(filepath.Join(dirs[i], "db.db"))
+				}
+			}()
+		}
+		var err error
+		for i, d := range dirs {
+			files := <-slots[i%ahead]
+			<-tokens
+			if err = emitFolder(d, files); err != nil {
+				close(stop)
+				break
+			}
+		}
+		wg.Wait()
+		return len(dirs), err
 	}
+}
+
+// dbFolders lists the folders of an index tree that hold a db.db, in
+// IndexSource's order.
+func dbFolders(index string) []string {
+	var dirs []string
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return // os.walk ignores a folder it cannot list
+		}
+		var subdirs []string
+		hasDB := false
+		for _, e := range entries {
+			isDir := e.IsDir()
+			if e.Type()&os.ModeSymlink != 0 {
+				if st, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && st.IsDir() {
+					continue // listed by os.walk but not walked into
+				}
+			}
+			if isDir {
+				if !strings.HasPrefix(e.Name(), ".") {
+					subdirs = append(subdirs, e.Name())
+				}
+			} else if e.Name() == "db.db" {
+				hasDB = true
+			}
+		}
+		sort.Strings(subdirs)
+		if hasDB {
+			dirs = append(dirs, dir)
+		}
+		for _, d := range subdirs {
+			walk(filepath.Join(dir, d))
+		}
+	}
+	walk(index)
+	return dirs
 }
 
 // VectorsSource reads the file means fetched from an index on another
@@ -436,7 +519,7 @@ func vectorLine(line []byte, model string) (File, bool) {
 	}
 	var terms []TermCount
 	if row.T != "" {
-		terms = fileTerms(wholeWords([]string{row.T}))
+		terms = fileTerms(wholeWords([]string{row.T}, embed.Window{}))
 	}
 	return File{Path: *row.P, Vec: vec, Model: model, Terms: terms}, true
 }

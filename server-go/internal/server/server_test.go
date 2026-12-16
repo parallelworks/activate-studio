@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -174,32 +175,52 @@ func TestNodeDown(t *testing.T) {
 	}
 }
 
-// The ETag is Node's (W/"<size hex>-<mtime ms hex>"), and a request that
-// sends it back gets a 304.
+// A file's ETag is Node's (W/"<size hex>-<mtime ms hex>"), and a request
+// that sends it back gets a 304. The page, which the server writes the
+// configured icons into, has its content's.
 func TestStaticETagAsNode(t *testing.T) {
 	dist := webDist(t)
+	os.WriteFile(filepath.Join(dist, "robots.txt"), []byte("User-agent: *\nAllow\n"), 0o644)
 	mtime := time.UnixMilli(1793987792827)
-	os.Chtimes(filepath.Join(dist, "index.html"), mtime, mtime)
+	os.Chtimes(filepath.Join(dist, "robots.txt"), mtime, mtime)
 	srv := front(t, dist, nil)
-	res, err := http.Get(srv.URL + "/some/deep/link")
+	revalidate := func(path, tag string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("If-None-Match", tag)
+		req.Header.Set("Accept-Encoding", "identity")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotModified {
+			t.Fatalf("%s revalidation: %d, want 304", path, res.StatusCode)
+		}
+	}
+	res, err := http.Get(srv.URL + "/robots.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	want := `W/"12-1a1b2014fbb"` // 18 bytes, 1793987792827 ms
+	want := `W/"14-1a1b2014fbb"` // 20 bytes, 1793987792827 ms
 	if got := res.Header.Get("ETag"); got != want {
 		t.Fatalf("ETag %q, want %q", got, want)
 	}
-	req, _ := http.NewRequest("GET", srv.URL+"/", nil)
-	req.Header.Set("If-None-Match", want)
+	revalidate("/robots.txt", want)
+
+	req, _ := http.NewRequest("GET", srv.URL+"/some/deep/link", nil)
+	req.Header.Set("Accept-Encoding", "identity")
 	res, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusNotModified {
-		t.Fatalf("revalidation: %d, want 304", res.StatusCode)
+	page := res.Header.Get("ETag")
+	if !regexp.MustCompile(`^W/"[0-9a-f]{16}"$`).MatchString(page) {
+		t.Fatalf("page ETag %q", page)
 	}
+	revalidate("/", page)
 }
 
 // A stream the client leaves (Stop in the chat) is still in the access log.
@@ -290,10 +311,21 @@ func TestProxyKeepsConnectionsForABurst(t *testing.T) {
 // one: Node here waits for the client to read each event, so a buffered
 // proxy would stall. This holds for both event streams, for an event
 // stream whose type carries a charset, and for a response with no length
-// (the session relay).
+// (the session relay). Each stream has its own signal, by path, and Node
+// answers any other request at once: a request the server's background
+// jobs make to Node on their own would otherwise wait on a shared signal
+// and take one meant for a stream.
 func TestStreamsAreNotBuffered(t *testing.T) {
-	next := make(chan struct{})
+	var mu sync.Mutex
+	nexts := map[string]chan struct{}{}
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		next := nexts[r.URL.Path]
+		mu.Unlock()
+		if next == nil {
+			http.NotFound(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/__test/event-stream", "/v1/__test/event-stream":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -307,7 +339,9 @@ func TestStreamsAreNotBuffered(t *testing.T) {
 			w.(http.Flusher).Flush()
 			select {
 			case <-next:
-			case <-time.After(5 * time.Second):
+			case <-r.Context().Done(): // the proxy hung up: end now, so a failure does not wait 30 s
+				return
+			case <-time.After(30 * time.Second):
 				return
 			}
 		}
@@ -316,6 +350,10 @@ func TestStreamsAreNotBuffered(t *testing.T) {
 	u, _ := url.Parse(node.URL)
 	f := front(t, webDist(t), u)
 	for _, p := range []string{"/api/__test/event-stream", "/v1/__test/event-stream", "/api/__test/charset-stream", "/api/__test/relay/h/x"} {
+		next := make(chan struct{})
+		mu.Lock()
+		nexts[p] = next
+		mu.Unlock()
 		req, _ := http.NewRequest("POST", f.URL+p, strings.NewReader("{}"))
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -337,16 +375,75 @@ func TestStreamsAreNotBuffered(t *testing.T) {
 		}()
 		for i := 0; i < 3; i++ {
 			select {
-			case l := <-lines:
+			case l, ok := <-lines:
+				if !ok {
+					t.Fatalf("%s: the stream ended before event %d", p, i)
+				}
 				if l != fmt.Sprintf("data: %d\n", i) {
 					t.Fatalf("%s: event %d is %q", p, i, l)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatalf("%s: event %d did not arrive before Node wrote the next: buffered", p, i)
 			}
-			next <- struct{}{}
+			select {
+			case next <- struct{}{}:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: Node stopped waiting after event %d", p, i)
+			}
 		}
 		res.Body.Close()
+	}
+}
+
+// Requests reach Node in full duplex (nodeProxy). Here the client sends the
+// second half of its body only after the answer's first event. In half
+// duplex the server closes the unread body as the answer's header goes out,
+// and that close waits to drain a body still on its way, so the header
+// never leaves and the event never comes.
+func TestProxyIsFullDuplex(t *testing.T) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Node reads the body while answering, as the proxy now lets it.
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: ready\n\n")
+		w.(http.Flusher).Flush()
+		b, _ := io.ReadAll(r.Body)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+	}))
+	t.Cleanup(node.Close)
+	u, _ := url.Parse(node.URL)
+	f := front(t, webDist(t), u)
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { pw.CloseWithError(io.ErrUnexpectedEOF) }) // runs before the servers close
+	req, _ := http.NewRequest("POST", f.URL+"/api/__test/duplex", pr)
+	req.Header.Set("Content-Type", "application/json")
+	go pw.Write([]byte(`{"half":`))
+	type result struct {
+		res *http.Response
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { res, err := http.DefaultClient.Do(req); done <- result{res, err} }()
+	var res *http.Response
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		res = r.res
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer's header waited for the whole request body: the proxy is half duplex")
+	}
+	defer res.Body.Close()
+	br := bufio.NewReader(res.Body)
+	if l, _ := br.ReadString('\n'); l != "data: ready\n" {
+		t.Fatalf("first event %q", l)
+	}
+	pw.Write([]byte(`2}`))
+	pw.Close()
+	br.ReadString('\n')
+	if l, _ := br.ReadString('\n'); l != `data: {"half":2}`+"\n" {
+		t.Fatalf("Node did not get the whole body after answering: %q", l)
 	}
 }
 

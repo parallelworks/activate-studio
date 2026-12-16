@@ -279,11 +279,8 @@ func appMenu(a *App) *menu.Menu {
 	app := m.AddSubmenu(windowTitle)
 	app.AddText("About "+windowTitle, nil, func(*menu.CallbackData) { a.about() })
 	app.AddSeparator()
-	// The page's own Check for Updates (web/src: the ade:check-updates event).
-	app.AddText("Check for Updates…", nil, func(*menu.CallbackData) {
-		a.execJS(`window.dispatchEvent(new CustomEvent('ade:check-updates'))`)
-	})
-	app.AddText("Run Setup…", nil, func(*menu.CallbackData) { a.execJS(`location.hash = '#view=settings:setup'`) })
+	app.AddText("Check for Updates…", nil, func(*menu.CallbackData) { a.checkForUpdates() })
+	app.AddText("Run Setup…", nil, func(*menu.CallbackData) { a.runSetup() })
 	app.AddSeparator()
 	app.AddText("Stop Background Server", nil, func(*menu.CallbackData) { a.stopBackground() })
 	app.AddText("Uninstall "+windowTitle+"…", nil, func(*menu.CallbackData) { a.uninstall() })
@@ -296,37 +293,14 @@ func appMenu(a *App) *menu.Menu {
 	m.Append(menu.EditMenu())
 	view := m.AddSubmenu("View")
 	view.AddText("Reload", keys.CmdOrCtrl("r"), func(*menu.CallbackData) { a.reloadStudio() })
-	view.AddText("Actual Size", keys.CmdOrCtrl("0"), func(*menu.CallbackData) { a.execJS(`document.body.style.zoom = ''`) })
-	view.AddText("Zoom In", keys.CmdOrCtrl("="), func(*menu.CallbackData) {
-		a.execJS(`document.body.style.zoom = String((parseFloat(document.body.style.zoom) || 1) * 1.1)`)
-	})
-	view.AddText("Zoom Out", keys.CmdOrCtrl("-"), func(*menu.CallbackData) {
-		a.execJS(`document.body.style.zoom = String((parseFloat(document.body.style.zoom) || 1) / 1.1)`)
-	})
+	// The web view's page zoom (zoom.go).
+	view.AddText("Actual Size", keys.CmdOrCtrl("0"), func(*menu.CallbackData) { a.setZoom("reset") })
+	view.AddText("Zoom In", keys.CmdOrCtrl("="), func(*menu.CallbackData) { a.setZoom("in") })
+	view.AddText("Zoom Out", keys.CmdOrCtrl("-"), func(*menu.CallbackData) { a.setZoom("out") })
 	view.AddSeparator()
-	view.AddText("Enter Full Screen", keys.Combo("f", keys.CmdOrCtrlKey, keys.ControlKey), func(*menu.CallbackData) {
-		if wruntime.WindowIsFullscreen(a.ctx) {
-			wruntime.WindowUnfullscreen(a.ctx)
-		} else {
-			wruntime.WindowFullscreen(a.ctx)
-		}
-	})
+	view.AddText("Enter Full Screen", keys.Combo("f", keys.CmdOrCtrlKey, keys.ControlKey), func(*menu.CallbackData) { a.toggleFullscreen() })
 	m.Append(menu.WindowMenu())
 	return m
-}
-
-func (a *App) about() {
-	v := version
-	if b, err := os.ReadFile(filepath.Join(a.cfg.AppDir, "build-info.json")); err == nil {
-		if m := regexp.MustCompile(`"version":\s*"([^"]*)"`).FindSubmatch(b); m != nil {
-			v = string(m[1])
-		}
-	}
-	_, _ = wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{
-		Type:    wruntime.InfoDialog,
-		Title:   windowTitle,
-		Message: "Version " + v + "\n\nBuilt and maintained by Parallel Works.\nhttps://parallelworks.com",
-	})
 }
 
 // stopBackground stops the server and quits, as the Swift menu item did.

@@ -7,6 +7,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,12 +17,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwhome"
 )
 
 const (
@@ -36,30 +39,48 @@ const (
 	optionsTagLen = 8
 )
 
-// loop is the remote end of a session (remoteExec.ts LOOP), byte for byte.
+// readyLine is what the loop says once it runs, before any request: the
+// session is open, and the login runs a shell.
+const readyLine = "studio-loop-ready"
+
+// loop is the remote end of a session (remoteExec.ts LOOP), with the ready
+// line added.
 var loop = strings.Join([]string{
 	"set -f",
 	`d=-d; [ "$(printf eA== | base64 -d 2>/dev/null)" = x ] || d=-D`,
 	"os=$(uname -s 2>/dev/null)",
+	`t=$(mktemp -d 2>/dev/null) || { t="${TMPDIR:-/tmp}/studio-loop.$$"; mkdir -p "$t"; }`,
+	// Requests reach the loop through a fifo. When the session ends, its
+	// input closes: the reader stops the command that is running and the
+	// loop, so nothing it started runs on after it. The reader is given
+	// the input on fd 3, since a background job without job control reads
+	// /dev/null unless told otherwise.
+	`if mkfifo "$t/q" 2>/dev/null; then`,
+	`  exec 3<&0`,
+	`  (while IFS= read -r l; do printf '%s\n' "$l"; done; p=$(cat "$t/p" 2>/dev/null); [ -z "$p" ] || kill "$p" 2>/dev/null; kill $$ 2>/dev/null; rm -rf "$t") <&3 >"$t/q" &`,
+	`  exec 3<&- <"$t/q"`,
+	"fi",
+	"echo " + readyLine,
 	"while IFS= read -r line; do",
 	`  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done`,
 	`  if [ "$os" = Darwin ]; then`,
-	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac`,
+	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac`,
 	"  fi",
-	"  o=$(mktemp); e=$(mktemp)",
-	`  "${args[@]}" </dev/null >"$o" 2>"$e"; rc=$?`,
-	"  printf '%s o%s e%s\\n' \"$rc\" \"$(base64 <\"$o\" | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " \"$e\" | base64 | tr -d '\\n')\"",
-	`  rm -f "$o" "$e"`,
+	`  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"`,
+	"  printf '%s o%s e%s\\n' \"$rc\" \"$(base64 <\"$t/o\" | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " \"$t/e\" | base64 | tr -d '\\n')\"",
 	"done",
+	`rm -rf "$t"`,
 }, "\n")
 
 // BootstrapCommand is bootstrapCommand: the command that starts the loop.
 func BootstrapCommand(site string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(loop))
+	// The whole script is in single quotes, so the login shell expands
+	// nothing: csh and tcsh refuse $( with "Illegal variable name".
 	if IsSSH(site) {
-		return `bash -c "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"`
+		return `bash -c 'eval "$(echo ` + b64 + ` | base64 -D 2>/dev/null || echo ` + b64 + ` | base64 -d)"'`
 	}
-	return `bash -c "$(echo ` + b64 + ` | base64 -d)"`
+	return `bash -c 'eval "$(echo ` + b64 + ` | base64 -d)"'`
 }
 
 // Result is a command's answer (RemoteResult).
@@ -84,6 +105,9 @@ type Options struct {
 	// GatewayBase is the model gateway's URL, whose host pw ssh is pointed
 	// at (--platform-host); nil: PW_GATEWAY_URL or OPENAI_BASE_URL.
 	GatewayBase func() string
+	// Context is the pw CLI context a pw ssh without a person's credential
+	// signs in with; nil, or "", leaves it to the CLI.
+	Context func() string
 	// Spawn starts a session or a direct call; nil: ssh or pw ssh. Tests
 	// replace it (remoteExec.ts setRemoteSpawn). STUDIO_REMOTE_SPAWN names
 	// a program run as `<program> <site> <command>` with PW_API_KEY set,
@@ -146,6 +170,7 @@ func New(o Options) *Pool {
 	}
 	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{},
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
+	p.loadDirect()
 	go p.sweep()
 	return p
 }
@@ -186,7 +211,6 @@ func (p *Pool) Close() {
 	}
 	p.channels = map[string][]*channel{}
 	p.cpus = map[string]*cpuEntry{}
-	p.direct = map[string]bool{}
 	p.warming = map[string]*warmEntry{}
 	p.mu.Unlock()
 }
@@ -322,7 +346,7 @@ func (p *Pool) spawn(site, key, command string) (*exec.Cmd, error) {
 	}
 	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
 		cmd := exec.Command(prog, site, command)
-		cmd.Env = append(os.Environ(), "PW_API_KEY="+key)
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
 		return cmd, nil
 	}
 	if IsSSH(site) {
@@ -332,36 +356,218 @@ func (p *Pool) spawn(site, key, command string) (*exec.Cmd, error) {
 		}
 		return exec.Command("ssh", argv...), nil
 	}
-	args := []string{"ssh"}
-	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
-		args = append(args, "--platform-host", u.Hostname())
-	}
+	args := append([]string{"ssh"}, p.pwTarget(key)...)
 	cmd := exec.Command(p.o.PwCLI(), append(args, site, command)...)
 	// Without a key of its own the CLI uses its own sign-in.
 	if key != "" {
-		cmd.Env = append(os.Environ(), "PW_API_KEY="+key)
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
 	}
 	return cmd, nil
 }
 
+// pwTarget is the flags that point pw ssh at the Studio's platform, signed
+// in to it: never the CLI's current context, which can be another's.
+func (p *Pool) pwTarget(key string) []string {
+	var args []string
+	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
+		args = append(args, "--platform-host", u.Hostname())
+	}
+	if key == "" && p.o.Context != nil {
+		if c := p.o.Context(); c != "" {
+			args = append(args, "--context", c)
+		}
+	}
+	return args
+}
+
+// Command is argv on the site as one ssh (or pw ssh) call, not started,
+// for a caller that streams its input or output (a file transfer). Each
+// word is quoted as DirectCommand quotes it, so no name passes through the
+// remote shell unquoted. The caller starts, waits for and kills it.
+func (p *Pool) Command(site, key string, argv []string) (*exec.Cmd, error) {
+	if len(argv) == 0 {
+		return nil, apierr.New(400, "no command")
+	}
+	if p.IsDirect(site, key) {
+		return nil, apierr.New(409, "%s", NoShell(site))
+	}
+	cmd, err := p.spawn(site, key, DirectCommand(argv))
+	if err != nil {
+		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
+	}
+	return cmd, nil
+}
+
+// Subsystem is an ssh subsystem (sftp) on a plain ssh site, not started,
+// with every option the site's other calls use: its own ssh options, the
+// port, batch mode and connection sharing. Sites reached through pw ssh
+// have none.
+func (p *Pool) Subsystem(site, name string) (*exec.Cmd, error) {
+	if !IsSSH(site) {
+		return nil, apierr.New(400, "%s is not reached over plain ssh", SiteName(site))
+	}
+	b, err := p.sshBase(site, "-s")
+	if err != nil {
+		return nil, err
+	}
+	return exec.Command("ssh", append(b, name)...), nil
+}
+
+// RemoteShell is how another program (rsync's -e) reaches a site: the
+// program and its leading arguments, to which the remote command is
+// appended as one word, and the environment it needs (a platform key for
+// pw ssh). The host name rsync puts first must be dropped by the caller.
+func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err error) {
+	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
+		return []string{prog, site}, append([]string{"PW_API_KEY=" + key}, pwhome.Env(key)...), nil
+	}
+	if IsSSH(site) {
+		b, err := p.sshBase(site)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append([]string{"ssh"}, b...), nil, nil
+	}
+	args := append([]string{p.o.PwCLI(), "ssh"}, p.pwTarget(key)...)
+	if key != "" {
+		env = append([]string{"PW_API_KEY=" + key}, pwhome.Env(key)...)
+	}
+	return append(args, site), env, nil
+}
+
+// InteractiveCommand is a login shell on a site as one ssh (or pw ssh)
+// call, not started, for the Studio's terminal. Unlike Command it asks for
+// a tty and never runs in batch mode, so the remote shell reads keys as a
+// person types them. A site reached over pw ssh runs with the viewer's own
+// platform key in PW_API_KEY; a plain ssh site runs as the Studio's own
+// user, with the keys and ~/.ssh/config that user has.
+//
+// dir, when set, is the folder the shell starts in on an ssh site: the
+// login runs a cd there, then the person's own login shell. pw ssh gives a
+// command no tty, so a cluster's shell is moved there by TypeCd once it is
+// up.
+func (p *Pool) InteractiveCommand(site, key, dir string) (*exec.Cmd, error) {
+	if prog := p.o.Getenv("STUDIO_REMOTE_SPAWN"); prog != "" {
+		args := []string{site}
+		if dir != "" {
+			args = append(args, dir)
+		}
+		cmd := exec.Command(prog, args...)
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+		return cmd, nil
+	}
+	if IsSSH(site) {
+		h, err := ParseSSHSite(site)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			return nil, apierr.New(400, "%s is not an ssh site", site)
+		}
+		argv := append([]string{"-tt"}, h.Options...)
+		argv = append(argv, "-o", "ServerAliveInterval=30")
+		argv = append(argv, p.ControlArgs(*h)...)
+		if h.Port != 0 {
+			argv = append(argv, "-p", strconv.Itoa(h.Port))
+		}
+		argv = append(argv, h.Destination)
+		if dir != "" {
+			// A cd that fails says why, and the shell starts anyway.
+			argv = append(argv, "cd -- "+ShQuote(dir)+`; exec "${SHELL:-/bin/sh}" -l`)
+		}
+		return exec.Command("ssh", argv...), nil
+	}
+	args := []string{"ssh"}
+	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
+		args = append(args, "--platform-host", u.Hostname())
+	}
+	cmd := exec.Command(p.o.PwCLI(), append(args, site)...)
+	// Without a key of its own the CLI uses its own sign-in.
+	if key != "" {
+		cmd.Env = append(append(os.Environ(), "PW_API_KEY="+key), pwhome.Env(key)...)
+	}
+	return cmd, nil
+}
+
+// TypeCd is what a terminal types into a cluster's shell to move it to
+// dir: a leading space keeps it out of a shell's history where HISTCONTROL
+// asks for that.
+func TypeCd(dir string) []byte {
+	return []byte(" cd -- " + ShQuote(dir) + "\r")
+}
+
+// ShQuote is s as one word of a POSIX shell.
+func ShQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // ---- hosts that run only gufi_query ----
 
-// SetDirect marks or clears a site whose login runs nothing but gufi_query.
-func (p *Pool) SetDirect(site string, on bool) {
+// SetDirect marks or clears a site whose login, for the key's account,
+// runs nothing but gufi_query. It is the account's login that is limited
+// (a forced command in its authorized_keys), so one person's mark says
+// nothing about another's session on the same site. The marks are kept in
+// the index base (directFile), so after a restart the Studio does not try
+// a shell there again: the one refused session is the first contact.
+func (p *Pool) SetDirect(site, key string, on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	id := channelID(site, key)
+	if p.direct[id] == on {
+		return
+	}
 	if on {
-		p.direct[site] = true
+		p.direct[id] = true
 	} else {
-		delete(p.direct, site)
+		delete(p.direct, id)
+	}
+	p.saveDirectLocked()
+}
+
+// IsDirect reports whether the site runs only gufi_query for the key's
+// account.
+func (p *Pool) IsDirect(site, key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.direct[channelID(site, key)]
+}
+
+// directFile keeps the marks: each a key's hash and a site, never a key.
+const directFile = "remote-direct.json"
+
+func (p *Pool) loadDirect() {
+	if p.o.IndexBase == "" {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(p.o.IndexBase, directFile))
+	if err != nil {
+		return
+	}
+	var ids []string
+	if json.Unmarshal(b, &ids) != nil {
+		return
+	}
+	for _, id := range ids {
+		p.direct[id] = true
 	}
 }
 
-// IsDirect reports whether a site runs only gufi_query.
-func (p *Pool) IsDirect(site string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.direct[site]
+func (p *Pool) saveDirectLocked() {
+	if p.o.IndexBase == "" {
+		return
+	}
+	ids := make([]string, 0, len(p.direct))
+	for id := range p.direct {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	b, _ := json.Marshal(ids)
+	f := filepath.Join(p.o.IndexBase, directFile)
+	tmp := f + ".tmp"
+	if os.MkdirAll(p.o.IndexBase, 0o755) != nil || os.WriteFile(tmp, b, 0o600) != nil {
+		return
+	}
+	os.Rename(tmp, f)
 }
 
 var queryTool = regexp.MustCompile(`(?:^|/)gufi_(?:query|sqlite3)$`)
@@ -392,6 +598,23 @@ func secs(d time.Duration) int { return int(math.Round(d.Seconds())) }
 // error is ssh itself failing (exit 255 over plain ssh); a command that ran
 // and exited nonzero is a Result with its code.
 func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (Result, error) {
+	var out bytes.Buffer
+	r, err := p.runOnceTo(ctx, site, key, argv, timeout, input, &out)
+	if err == nil {
+		r.Stdout = out.String()
+		r.Raw = out.Bytes()
+	}
+	return r, err
+}
+
+// RunTo is RunOnce with the command's output written to w as it arrives,
+// for a file that must not be held whole here: the same one ssh call,
+// timeout and stderr handling, but nothing of the output is kept.
+func (p *Pool) RunTo(ctx context.Context, site, key string, argv []string, timeout time.Duration, w io.Writer) (Result, error) {
+	return p.runOnceTo(ctx, site, key, argv, timeout, nil, w)
+}
+
+func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader, w io.Writer) (Result, error) {
 	if len(argv) == 0 {
 		return Result{}, apierr.New(400, "no command")
 	}
@@ -400,16 +623,15 @@ func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, tim
 	}
 	cmd, err := p.spawn(site, key, DirectCommand(argv))
 	if err != nil {
-		return Result{}, apierr.New(502, "%s: %s", SiteName(site), err.Error())
+		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	var out bytes.Buffer
 	var errb tailBuf
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	cmd.Stdout, cmd.Stderr = w, &errb
 	if input != nil {
 		cmd.Stdin = input
 	}
 	if err := cmd.Start(); err != nil {
-		return Result{}, apierr.New(502, "%s: %s", SiteName(site), err.Error())
+		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -436,10 +658,9 @@ func (p *Pool) RunOnce(ctx context.Context, site, key string, argv []string, tim
 		if last == "" {
 			last = "the ssh connection failed"
 		}
-		return Result{}, apierr.New(502, "%s: %s", SiteName(site), last)
+		return Result{}, apierr.New(502, "%s", siteSaid(site, last))
 	}
-	raw := out.Bytes()
-	return Result{Code: code, Stdout: string(raw), Raw: raw, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
+	return Result{Code: code, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
 }
 
 func lastLine(s string) string {
@@ -463,7 +684,13 @@ type pending struct {
 	timeout time.Duration
 	ch      chan pendingResult
 	timer   *time.Timer
+	sent    time.Time
 }
+
+// stopAfter is how long a command runs before giving up on it ends its
+// session, which stops it on the host. One given up on sooner finishes
+// there and its answer is dropped, which costs less than a new session.
+var stopAfter = time.Second
 
 type pendingResult struct {
 	r   Result
@@ -496,12 +723,23 @@ type channel struct {
 	stderr  string
 	dead    bool
 	started bool
+	// ready is closed once the session has said it runs (readyLine or an
+	// answer) or has ended.
+	ready     chan struct{}
+	readyOnce sync.Once
 	// killed: a command outlived its timeout and the session is being
 	// ended; no new request goes to it.
 	killed bool
 }
 
+func (c *channel) markReady() { c.readyOnce.Do(func() { close(c.ready) }) }
+
+// kill ends the session. Its input is closed first, which the loop on
+// the host reads as the end: it stops the command it runs and exits.
 func (c *channel) kill() {
+	if c.stdin != nil {
+		c.stdin.Close()
+	}
 	if c.cmd.Process != nil {
 		c.cmd.Process.Kill()
 	}
@@ -532,9 +770,9 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
-		return nil, apierr.New(502, "%s: %s", SiteName(site), err.Error())
+		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now()}
+	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{})}
 	errDone := make(chan struct{})
 	go func() {
 		defer close(errDone)
@@ -578,12 +816,20 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 }
 
 func (p *Pool) answer(ch *channel, line string) {
+	if line == readyLine {
+		ch.mu.Lock()
+		ch.started = true
+		ch.mu.Unlock()
+		ch.markReady()
+		return
+	}
 	m := answerRe.FindStringSubmatch(line)
 	if m == nil {
 		return // a login banner or motd before the loop starts
 	}
 	ch.mu.Lock()
 	ch.started = true
+	defer ch.markReady()
 	if len(ch.queue) == 0 {
 		ch.mu.Unlock()
 		return
@@ -605,6 +851,9 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		return
 	}
 	ch.dead = true
+	// Requests waiting for the session to open look again once the
+	// host's mark is set.
+	defer ch.markReady()
 	waiting := ch.queue
 	ch.queue = nil
 	started := ch.started
@@ -620,7 +869,7 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 	}
 	if !started && refusedLoop(site, code, stderr) {
-		p.SetDirect(site, true)
+		p.SetDirect(site, key, true)
 		for _, pd := range waiting {
 			pd.timer.Stop()
 			if queryTool.MatchString(pd.argv[0]) {
@@ -639,30 +888,68 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	}
 	for _, pd := range waiting {
 		pd.timer.Stop()
-		deliver(pd, pendingResult{err: apierr.New(502, "%s: %s", SiteName(site), said)})
+		deliver(pd, pendingResult{err: apierr.New(502, "%s", siteSaid(site, said))})
 	}
 }
 
 func channelID(site, key string) string {
-	k := key
-	if len(k) > 16 {
-		k = k[len(k)-16:]
+	return KeyID(key) + "|" + site
+}
+
+// Live reports whether a session with the site is open, so that a request
+// there makes no connection.
+func (p *Pool) Live(site, key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.channels[channelID(site, key)] {
+		c.mu.Lock()
+		dead := c.dead || c.killed
+		c.mu.Unlock()
+		if !dead {
+			return true
+		}
 	}
-	return k + "|" + site
+	return false
 }
 
 // pick is a session for the next request: an idle one, else a new one
 // while the host has fewer than the pool's most, else the shortest queue.
 func (p *Pool) pick(id, site, key string) (*channel, error) {
+	for {
+		c, wait, err := p.pickNow(id, site, key)
+		if wait == nil {
+			return c, err
+		}
+		<-wait
+		if p.IsDirect(site, key) {
+			return nil, errNowDirect
+		}
+	}
+}
+
+// errNowDirect is a request that waited for the first session to a host,
+// which its login refused: Run sends it again as on a host known to run
+// only gufi_query.
+var errNowDirect = errors.New("the login runs only gufi_query")
+
+// pickNow is pick's choice, or a session still opening to wait for: until
+// one session to a host has said it runs, no other is opened, so a login
+// that runs only gufi_query refuses one session, not one per request.
+func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var live []*channel
+	opening := (*channel)(nil)
 	for _, c := range p.channels[id] {
 		c.mu.Lock()
 		dead := c.dead || c.killed
+		started := c.started
 		c.mu.Unlock()
 		if !dead {
 			live = append(live, c)
+			if !started && opening == nil {
+				opening = c
+			}
 		}
 	}
 	take := func(c *channel) *channel {
@@ -676,16 +963,19 @@ func (p *Pool) pick(id, site, key string) (*channel, error) {
 		n := len(c.queue) + c.picked
 		c.mu.Unlock()
 		if n == 0 {
-			return take(c), nil
+			return take(c), nil, nil
 		}
+	}
+	if opening != nil && len(live) == 1 {
+		return nil, opening.ready, nil
 	}
 	if len(live) < p.poolMax {
 		ch, err := p.open(id, site, key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		p.channels[id] = append(live, ch)
-		return take(ch), nil
+		return take(ch), nil, nil
 	}
 	best, bestN := live[0], -1
 	for _, c := range live {
@@ -696,7 +986,7 @@ func (p *Pool) pick(id, site, key string) (*channel, error) {
 			best, bestN = c, n
 		}
 	}
-	return take(best), nil
+	return take(best), nil, nil
 }
 
 // Run is remoteRun: argv on the site as the key's user (or the ssh login).
@@ -710,7 +1000,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	if p.IsDirect(site) {
+	if p.IsDirect(site, key) {
 		if queryTool.MatchString(argv[0]) {
 			return p.RunOnce(ctx, site, key, argv, timeout, nil)
 		}
@@ -718,6 +1008,9 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	}
 	id := channelID(site, key)
 	c, err := p.pick(id, site, key)
+	if err == errNowDirect {
+		return p.Run(ctx, site, key, argv, timeout)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -750,6 +1043,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
 		c.kill()
 	})
+	pd.sent = time.Now()
 	c.queue = append(c.queue, pd)
 	c.mu.Unlock()
 	c.stdin.Write([]byte(strings.Join(enc, " ") + "\n"))
@@ -758,7 +1052,22 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	case r := <-pd.ch:
 		return r.r, r.err
 	case <-ctx.Done():
-		// The answer still comes and is dropped; the session stays.
+		// Given up on, as when a search is stopped or passes its time
+		// limit. A command that has been running a while is stopped: its
+		// session ends, the loop stops what it runs when its input closes,
+		// and any request behind it fails as after a timeout. Otherwise the
+		// answer still comes and is dropped, and the session stays.
+		c.mu.Lock()
+		stop := len(c.queue) > 0 && c.queue[0] == pd && !c.killed && time.Since(pd.sent) >= stopAfter
+		if stop {
+			c.queue = c.queue[1:]
+			c.killed = true
+		}
+		c.mu.Unlock()
+		if stop {
+			pd.timer.Stop()
+			c.kill()
+		}
 		return Result{}, ctx.Err()
 	}
 }
@@ -768,7 +1077,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 // CPUs is remoteCpus: nproc, else getconf, else sysctl; 4 when none can be
 // read (asked again next time) and on a host that runs only gufi_query.
 func (p *Pool) CPUs(ctx context.Context, site, key string) int {
-	if p.IsDirect(site) {
+	if p.IsDirect(site, key) {
 		return 4
 	}
 	id := channelID(site, key)

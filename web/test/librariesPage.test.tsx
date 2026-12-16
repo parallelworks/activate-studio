@@ -1,6 +1,8 @@
+import { checked, chooseComputer, chooseFolder, closeMenu, computers, folderRoute, nameComputer, pickOption } from './addLibraryHelpers'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addChoices } from '../src/components/AddLibrary'
+import { addChoices } from '../src/components/addLibraryTarget'
+import { addedMessage } from '../src/components/LibraryAddDialogs'
 
 const caps = (fullText: boolean, vectors = false) => ({ index: true, fullText, vectors })
 
@@ -32,6 +34,26 @@ const BUILT_REMOTE = {
   ...SSH, id: 'u-box-data', label: 'data on box', existing: false, built: true, indexDir: '/home/me/.activate-studio/indexes/data-1a2b3c4d', sourceDir: '/home/me/data',
   indexRoot: null, state: 'building', directories: null, files: null, builtAt: null, progress: { phase: 'Extracting text', done: 0, total: 0, current: null },
 }
+/** A copy of a folder in a Transfers location: an SFTP drop's upload folder. */
+const COPY = {
+  id: 'upload', label: 'upload', primary: false, writable: false, pinned: false, source: true, caps: caps(true),
+  indexRoot: '/data/studio/libraries/upload/index/files', sourceRoot: '/data/studio/libraries/upload/files',
+  build: { indexDir: '/data/studio/libraries/upload/index', managed: true, state: 'ready', error: null, builtAt: '2026-11-16T12:00:00Z', files: 3, dirs: 1, progress: null },
+  copyOf: {
+    location: 'saved:drop', path: 'upload', label: 'Drop', every: 15, checkedAt: '2026-11-16T12:30:00Z', changedAt: '2026-11-16T12:00:00Z',
+    transfer: 'abc', files: 3, deleted: 0, error: null as string | null, looking: false, running: null as string | null,
+  },
+}
+/** A bucket of an rclone remote, indexed from its listing. */
+const BUCKET = {
+  id: 'research', label: 'research', primary: false, writable: false, pinned: false, source: false, caps: caps(false), fromBucket: true,
+  indexRoot: '/data/studio/libraries/research/index/files', sourceRoot: null,
+  build: { indexDir: '/data/studio/libraries/research/index', managed: true, state: 'ready', error: null, builtAt: '2026-11-19T12:00:00Z', files: 2_500_000, dirs: 4_000, progress: null },
+  bucket: {
+    location: 'rclone:store', path: 'research', label: 'store', every: 60, listedAt: '2026-11-19T12:00:00Z',
+    objects: 2_500_000, bytes: 3 * 1024 ** 4, folders: 4_000, skipped: 0, requests: 2_500, provider: 'AWS', seconds: 95, error: null as string | null, listing: false,
+  },
+}
 /** A build job as /api/index/status carries it, in its text phase. */
 const phases = (state: 'running' | 'done') => [
   { id: 'names', label: 'Names and folders', state: 'done', done: 3, total: 3, unit: 'folders', step: null, ms: 40, note: null },
@@ -55,6 +77,9 @@ interface Server {
   pwWhy?: string
   workflow?: boolean
   canBuild?: boolean
+  endpoints?: string[]
+  /** An rclone remote among the Transfers locations. */
+  rclone?: boolean
   libs: Record<string, unknown>[]
   user: Record<string, unknown>[]
   primary: string
@@ -64,6 +89,12 @@ interface Server {
   /** A whole-folder build the index status reports: none, running, stopped or done. */
   build: 'none' | 'running' | 'cancelled' | 'done'
   deleted?: boolean
+  /** What /api/user-libraries/cloud-home says of each cluster. */
+  cloud?: Record<string, Record<string, unknown>>
+  /** Where each library would move to. */
+  plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
+  /** What /api/user-libraries/there says is gone. */
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
@@ -82,6 +113,8 @@ function stubServer(s: Server) {
     s.calls.push({ method, url, body })
     const path = url.split('?')[0]
     if (s.fail?.[`${method} ${path}`]) return reply({ error: s.fail[`${method} ${path}`] }, 400)
+    const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
+    if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
       return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: s.libs.map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
@@ -91,7 +124,12 @@ function stubServer(s: Server) {
       s.user = s.user.map(l => (l.id === depth[1] ? { ...l, depth: (body as { depth: string }).depth } : l))
       return reply({ id: depth[1], depth: (body as { depth: string }).depth })
     }
-    if (path === '/api/libraries' && method === 'GET') return reply({ canBuild: !!s.canBuild, libraries: s.libs.map(l => (l.primary ? { ...l, sourceRoot: s.primary, label: s.primary.split('/').pop() } : l)) })
+    if (path === '/api/libraries' && method === 'GET') return reply({ canBuild: !!s.canBuild, bucketEndpoints: s.endpoints, libraries: s.libs.map(l => (l.primary ? { ...l, sourceRoot: s.primary, label: s.primary.split('/').pop() } : l)) })
+    const download = /^\/api\/libraries\/([^/]+)\/download$/.exec(path)
+    if (download && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === download[1] && l.build ? { ...l, build: { ...l.build, download: (body as { download: boolean }).download } } : l))
+      return reply({ library: s.libs.find(l => l.id === download[1]), job: null })
+    }
     const through = /^\/api\/libraries\/([^/]+)\/read-through(\/test)?$/.exec(path)
     if (through) {
       const b = body as { destination: string; root?: string; sshOptions?: string }
@@ -106,6 +144,11 @@ function stubServer(s: Server) {
       s.user = s.user.map(set)
       return reply({ readThrough: rt })
     }
+    const folder = folderRoute(url)
+    if (folder) return folder
+    if (path === '/api/user-libraries/ssh/hosts') return reply({ hosts: [] })
+    if (path.endsWith('/count')) return reply({ count: null })
+    if (path === '/api/libraries/check') return reply({ ok: true, steps: [] })
     if (path === '/api/libraries/build/check') {
       const b = body as { sourceRoot: string; indexRoot?: string }
       return reply({ ok: true, create: [b.sourceRoot, ...(b.indexRoot ? [b.indexRoot] : [])], steps: [
@@ -120,16 +163,58 @@ function stubServer(s: Server) {
       return reply({ library: BUILT_HERE, job: { id: 9 } })
     }
     if (/^\/api\/libraries\/[^/]+\/rebuild$/.test(path)) return reply({ library: s.libs.find(l => path.includes(String(l.id))) })
-    if (path === '/api/user-libraries/ssh/build/test') {
-      return reply({ ok: true, create: ['/home/me/data'], indexDir: '/home/me/.activate-studio/indexes/data-1a2b3c4d', gufiBin: '/opt/gufi/bin', steps: [
-        { name: 'ssh', ok: true, detail: 'Connected to me@box on port 2222, a Linux host.' },
+    if (path === '/api/transfers/locations') {
+      return reply({ locations: [
+        { id: 'library:kb', kind: 'library', label: 'Notes', available: true, writable: true, browsable: true, indexed: true, detail: 'this computer' },
+        { id: 'saved:drop', kind: 'saved', label: 'Drop', available: true, writable: true, browsable: true, indexed: false, detail: 'drop@files.example.com, /srv/drop' },
+        ...(s.rclone ? [{ id: 'rclone:store', kind: 'rclone', label: 'store', available: true, writable: true, browsable: true, indexed: false, detail: 'rclone remote (s3)' }] : []),
+      ] })
+    }
+    if (path === '/api/transfers/browse') {
+      const q = new URL(url, 'http://x').searchParams
+      const at = q.get('path') ?? ''
+      return reply(at === ''
+        ? { location: q.get('location'), path: '', parent: null, truncated: false, entries: [
+          { name: 'upload', type: 'dir', size: 0, mtime: '2026-11-16T00:00:00Z' }, { name: 'readme.txt', type: 'file', size: 9, mtime: '2026-11-16T00:00:00Z' }] }
+        : { location: q.get('location'), path: at, parent: '', truncated: false, entries: [{ name: 'poster.pdf', type: 'file', size: 9, mtime: '2026-11-16T00:00:00Z' }] })
+    }
+    if (path === '/api/libraries/copy') {
+      s.libs = [...s.libs, { ...COPY, build: { ...COPY.build, state: 'building', builtAt: null, files: null, dirs: null, progress: { phase: 'Copying from Drop, upload', done: 1, total: 0, current: '1 of 3 files' } } }]
+      return reply({ library: s.libs.at(-1), job: { id: 9 } })
+    }
+    if (/^\/api\/libraries\/[^/]+\/update$/.test(path)) {
+      // The look is on from the answer until it ends.
+      s.libs = s.libs.map(l => (l.copyOf && path.includes(String(l.id)) ? { ...l, copyOf: { ...(l.copyOf as object), looking: true } } : l))
+      return reply({ library: s.libs.find(l => path.includes(String(l.id))), started: true })
+    }
+    if (path === '/api/libraries/bucket') {
+      s.libs = [...s.libs, { ...BUCKET, build: { ...BUCKET.build, state: 'building', builtAt: null, files: null, dirs: null, progress: { phase: 'Listing store, research', done: 0, total: 0, current: '12,000 objects' } }, bucket: { ...BUCKET.bucket, listedAt: null, objects: 0, bytes: 0, requests: 0 } }]
+      return reply({ library: s.libs.at(-1), job: { id: 9 } })
+    }
+    const bucketEvery = /^\/api\/libraries\/([^/]+)\/bucket$/.exec(path)
+    if (bucketEvery && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === bucketEvery[1] ? { ...l, bucket: { ...(l.bucket as object), every: (body as { every: number }).every } } : l))
+      return reply({ library: s.libs.find(l => l.id === bucketEvery[1]) })
+    }
+    const every = /^\/api\/libraries\/([^/]+)\/copy$/.exec(path)
+    if (every && method === 'PUT') {
+      s.libs = s.libs.map(l => (l.id === every[1] ? { ...l, copyOf: { ...(l.copyOf as object), every: (body as { every: number }).every } } : l))
+      return reply({ library: s.libs.find(l => l.id === every[1]) })
+    }
+    if (path === '/api/user-libraries/space' && method === 'GET') {
+      // No cluster of its own, and no pw sign-in: a host over ssh needs neither.
+      return reply({ available: false, why: 'No sign-in.', cluster: '', suggested: '~/studio', spaces: [], pw: !!s.pw, ssh: s.ssh, signInOffered: false, credential: '' })
+    }
+    if (path === '/api/user-libraries/space/test') {
+      return reply({ ok: true, create: ['/home/me/data'], sourceRoot: '/home/me/data', account: 'me', acl: true, fs: 'ext4', owned: true, readOnly: null, canShare: false, shareWhy: 'x', myLibraryWhy: null, steps: [
+        { name: 'account', ok: true, detail: 'Your session reaches me@box as me (uid 1000).' },
+        { name: 'folder', ok: true, detail: '/home/me/data does not exist yet. It is made, closed to other accounts, when you confirm.' },
         { name: 'gufi', ok: true, detail: 'gufi_query 0.7.0 in /opt/gufi/bin.' },
-        { name: 'source', ok: true, detail: '/home/me/data does not exist yet; it is created, empty, when the build starts.' },
         { name: 'index', ok: true, detail: 'The index is written in /home/me/.activate-studio/indexes/data-1a2b3c4d.' },
         { name: 'extract', ok: true, warn: true, detail: 'No Python 3.10 or later with SQLite\'s full-text module on me@box, so the index has names and metadata only.' },
       ] })
     }
-    if (path === '/api/user-libraries/ssh/build') {
+    if (path === '/api/user-libraries/space' && method === 'POST') {
       s.user = [...s.user, BUILT_REMOTE]
       return reply(BUILT_REMOTE)
     }
@@ -159,6 +244,20 @@ function stubServer(s: Server) {
       return reply({ id: lib.id, label: lib.label })
     }
     if (/^\/api\/user-libraries\/[^/]+\/refresh$/.test(path)) return reply(s.user.find(l => path.includes(String(l.id))) ?? {})
+    if (/^\/api\/user-libraries\/[^/]+\/move$/.test(path)) {
+      return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
+    }
+    if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
+    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
+    if (path === '/api/user-libraries/cloud-home') {
+      const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
+      return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
+    }
+    if (path.startsWith('/api/user-libraries/') && method === 'DELETE') {
+      const id = decodeURIComponent(path.slice('/api/user-libraries/'.length))
+      s.user = s.user.filter(l => l.id !== id)
+      return reply({ ok: true, ...(url.includes('index=1') ? { index: 'deleted' } : {}) })
+    }
     if (path === '/api/agent-sites') return reply({ sites: [{ name: 'c1', kind: 'cluster' }, { name: 'here', kind: 'local' }] })
     if (path === '/api/setup/status') {
       if (!s.standalone) return reply({ firstRun: false, standalone: false, canRestart: false })
@@ -212,29 +311,44 @@ async function renderPage(s: Server) {
   return render(<LibrariesSection pollMs={5} />)
 }
 
-const rowOf = (name: string) => screen.getByText(name, { selector: '.lib-name' }).closest('tr') as HTMLElement
-/** The line under a library's row: a build's progress, the index's other controls. */
-const detailOf = (name: string) => rowOf(name).nextElementSibling as HTMLElement
+/** A library's card. */
+const rowOf = (name: string) => screen.getByText(name, { selector: '.lib-name' }).closest('[data-library]') as HTMLElement
+/** What runs under a library's details, and its foot: a build's progress, the last run and the log. */
+const detailOf = (name: string) => rowOf(name)
+/** Opens a library's More menu and picks one of its actions. */
+async function moreAction(name: string, action: string) {
+  fireEvent.click(within(rowOf(name)).getByRole('button', { name: `More actions for ${name}` }))
+  const item = await screen.findByRole('menuitem', { name: new RegExp(`^${action}`) })
+  fireEvent.click(item)
+  return item
+}
 const posted = (s: Server, url: string) => s.calls.filter(c => c.method === 'POST' && c.url.split('?')[0] === url)
 
 describe('what Add a library offers', () => {
-  it('this computer always; building here, a remote system, and the workflow only where offered', () => {
+  it('where a library can be added from, and where an index can be connected, from what this Studio offers', () => {
+    const systems = { usable: true, why: null, error: null, systems: [] }
+    const here = { kind: 'here' } as const, cluster = { kind: 'cluster', name: 'c1' } as const, ssh = { kind: 'ssh', destination: 'me@lab' } as const
+    // With sign-in on (no building here), the libraries on this computer
+    // are the deployment's, so nothing is offered without a cluster.
     const none = addChoices({ buildHere: false, ssh: false, pw: false, workflow: false })
-    expect(none.where).toEqual(['here'])
-    expect(none.how('here')).toEqual(['connect'])
-    // A computer of its own: build here, and a remote system over ssh or pw ssh, never the workflow.
-    const mine = addChoices({ buildHere: true, ssh: true, pw: true, workflow: false })
-    expect(mine.where).toEqual(['here', 'remote'])
-    expect(mine.how('here')).toEqual(['build', 'connect'])
-    expect(mine.how('remote')).toEqual(['build', 'connect'])
-    expect(mine.via('remote', 'build')).toEqual(['ssh', 'pw'])
-    // A hosted Studio: no ssh, and the workflow builds on a cluster.
-    const hosted = addChoices({ buildHere: false, ssh: false, pw: true, workflow: true })
-    expect(hosted.how('here')).toEqual(['connect'])
-    expect(hosted.via('remote', 'build')).toEqual(['pw', 'workflow'])
-    expect(hosted.via('remote', 'connect')).toEqual(['pw'])
-    const workflowOnly = addChoices({ buildHere: false, ssh: false, pw: false, workflow: true })
-    expect(workflowOnly.how('remote')).toEqual(['build'])
+    expect([none.here, none.clusters, none.ssh, none.bucket]).toEqual([false, false, false, false])
+    // A computer of its own: this computer, clusters and hosts over ssh.
+    const mine = addChoices({ buildHere: true, ssh: true, pw: true, workflow: false }, systems)
+    expect([mine.here, mine.clusters, mine.ssh]).toEqual([true, true, true])
+    for (const t of [here, cluster, ssh]) expect(mine.connect(t)).toBe(true)
+    expect(mine.connect({ kind: 'bucket' })).toBe(false)
+    // Clusters are read over pw ssh, and the workflow is not a choice
+    // beside it.
+    const hosted = addChoices({ buildHere: false, ssh: false, pw: true, workflow: true }, systems)
+    expect([hosted.here, hosted.clusters, hosted.ssh, hosted.workflowOnly]).toEqual([false, true, false, false])
+    expect(addChoices({ buildHere: false, ssh: false, pw: false, workflow: true }).workflowOnly).toBe(true)
+    // Nothing is said of clusters on a Studio of one that reaches none.
+    const off = addChoices({ buildHere: true, ssh: true, pw: true, workflow: false }, { ...systems, usable: false, why: 'x' })
+    expect([off.clusters, off.blocked]).toEqual([false, false])
+    expect(addChoices({ buildHere: false, ssh: false, pw: true, workflow: false }, { ...systems, usable: false, why: 'x' }).blocked).toBe(true)
+    expect(addChoices({ buildHere: true, ssh: false, pw: false, workflow: false, bucket: true }).bucket).toBe(true)
+    expect(addedMessage({ label: 'research', bucket: {} }, true, true)).toBe('Listing research. Its progress shows in the list. It is searchable by name once the listing is indexed.')
+    expect(addedMessage({ label: 'Papers' }, true, true)).toMatch(/^Building Papers\./)
   })
 })
 
@@ -254,6 +368,18 @@ describe('Settings, Indexing, Libraries', () => {
     expect(rowOf('Notes')).not.toHaveClass('lib-focus')
   })
 
+  it('brings the Add a library form into view when its button opens it, below the list', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    await renderPage(server())
+    await waitFor(() => rowOf('Notes'))
+    expect(scrolled).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
+    const form = await screen.findByRole('region', { name: 'Add a library' })
+    await waitFor(() => expect(scrolled).toHaveBeenCalled())
+    expect(scrolled.mock.contexts.at(-1)).toBe(form)
+  })
+
   it('and when the page is open already, as after visiting Settings before the search', async () => {
     Element.prototype.scrollIntoView = vi.fn()
     await renderPage(server())
@@ -262,6 +388,16 @@ describe('Settings, Indexing, Libraries', () => {
     const { openLibraryRow } = await import('../src/components/OmittedLine')
     openLibraryRow('kb')
     await waitFor(() => expect(rowOf('Notes')).toHaveClass('lib-focus'))
+  })
+
+  it('says which libraries are written: the main folder, and My library as your account, not the main folder alone', async () => {
+    const s = server({ libs: [PRIMARY, SITE], user: [SSH] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    // Without sign-in the main library is the person's own folder here.
+    expect(screen.getByText(/your folder on this computer, is written here\. The libraries you index on your remote computers are written as your account there/)).toBeInTheDocument()
+    expect(screen.getByText(/The others are read only/)).toBeInTheDocument()
+    expect(screen.queryByText(/only one written to/)).toBeNull()
   })
 
   it('names another host for reading a library\'s originals, saves it only after its test, and can remove it', async () => {
@@ -347,23 +483,45 @@ describe('Settings, Indexing, Libraries', () => {
     expect(screen.getAllByText(note)).toHaveLength(2)
   })
 
+  it('a library the workflow built before is still refreshed and removed', async () => {
+    const built = { ...CLUSTER, state: 'ready', run: null, indexRoot: '/home/u/idx', sourceRoot: '/home/u/work', directories: 4, files: 9, builtAt: '2026-10-01T00:00:00Z' }
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, workflow: true, user: [built] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('c1 $WORKDIR'))
+    expect(within(row).getByText('Index built on a cluster by a workflow job, yours alone')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(posted(s, `/api/user-libraries/${CLUSTER.id}/refresh`)).toHaveLength(1))
+    await moreAction('c1 $WORKDIR', 'Remove')
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove c1 $WORKDIR?' })).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === `/api/user-libraries/${CLUSTER.id}`)).toBe(true))
+    // A new one is not offered beside pw ssh.
+    fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
+    await screen.findByTestId('add-library-computer')
+    expect(document.body.textContent).not.toMatch(/Workflow job|Build with/)
+  })
+
   it('lists every library in one table: kind, where it is, state, what it searches, and its actions', async () => {
     const s = server({ platform: true, libs: [PRIMARY, SITE, PINNED], user: [SSH, CLUSTER] })
     await renderPage(s)
 
     const main = await waitFor(() => rowOf('Notes'))
-    expect(within(main).getByText('Main folder, read and write')).toBeInTheDocument()
+    expect(within(main).getByText('Main folder')).toBeInTheDocument()
+    expect(within(main).getByText(/· Read\/write$/)).toBeInTheDocument()
     expect(within(main).getByTitle('/home/u/Notes')).toBeInTheDocument()
     expect(await within(main).findByText('12 files')).toBeInTheDocument()
-    expect(within(main).getByText('Indexed')).toBeInTheDocument()
+    // Ready, as every other library that can be searched says.
+    expect(within(main).getByText('Ready')).toBeInTheDocument()
     expect(within(main).getByRole('button', { name: 'Change folder' })).toBeInTheDocument()
     expect(await within(main).findByRole('button', { name: 'Update index' })).toBeEnabled()
-    expect(within(detailOf('Notes')).getByRole('button', { name: 'Delete index' })).toBeInTheDocument()
+    // Delete index is behind More, not beside the everyday actions.
+    expect(within(main).queryByRole('button', { name: 'Delete index' })).toBeNull()
+    expect(within(main).getByRole('button', { name: 'More actions for Notes' })).toBeInTheDocument()
     expect(within(detailOf('Notes')).getByRole('button', { name: 'View log' })).toBeInTheDocument()
     expect(within(main).getByRole('combobox', { name: 'Index depth of Notes' })).toHaveTextContent('Meaning on documents')
 
     const site = rowOf('Site index')
-    expect(within(site).getByText('GUFI index on this machine, read only')).toBeInTheDocument()
+    expect(within(site).getByText('GUFI index on this machine, connected as it is')).toBeInTheDocument()
+    expect(within(site).getByText(/· Read only$/)).toBeInTheDocument()
     // No files here: the row says what the index can be searched by, from what it holds.
     expect(within(site).getByText('Holds')).toBeInTheDocument()
     expect(within(site).getByText('Names, metadata and text')).toBeInTheDocument()
@@ -372,13 +530,14 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(site).getByText('as built')).toBeInTheDocument()
 
     const pinned = rowOf('Scratch')
-    expect(within(pinned).getByText('GUFI index on this machine, read only, set by the deployment')).toBeInTheDocument()
+    expect(within(pinned).getByText('GUFI index on this machine, connected as it is, set by the deployment')).toBeInTheDocument()
     expect(within(pinned).getByText('Index not found')).toBeInTheDocument()
-    expect(within(pinned).queryByRole('button', { name: /Remove/ })).toBeNull()
+    expect(within(pinned).queryByRole('button', { name: /Remove|More actions/ })).toBeNull()
     expect(within(pinned).getByText(/Named in the server's STUDIO_LIBRARIES setting; remove it there/)).toBeInTheDocument()
 
     const ssh = rowOf('index on box')
-    expect(within(ssh).getByText('GUFI index over ssh, read only')).toBeInTheDocument()
+    expect(within(ssh).getByText('GUFI index over ssh, connected as it is')).toBeInTheDocument()
+    expect(ssh.querySelector('.lib-name')).toHaveTextContent(/· Read only \(on me@box\)$/)
     expect(within(ssh).getByTitle('me@box:/data/index')).toHaveTextContent('me@box:/data/index')
     expect(within(ssh).getByText('2222')).toBeInTheDocument()
     expect(within(ssh).getByText('Names and metadata')).toBeInTheDocument()
@@ -386,7 +545,7 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(ssh).getByRole('button', { name: 'Check' })).toBeInTheDocument()
 
     const cluster = rowOf('c1 $WORKDIR')
-    expect(within(cluster).getByText('Index built on a cluster, read only, yours alone')).toBeInTheDocument()
+    expect(within(cluster).getByText('Index built on a cluster by a workflow job, yours alone')).toBeInTheDocument()
     expect(within(cluster).getByText('Building')).toBeInTheDocument()
     expect(within(cluster).getByText('run run-17')).toBeInTheDocument()
     expect(within(cluster).getByText('being built')).toBeInTheDocument()
@@ -396,7 +555,7 @@ describe('Settings, Indexing, Libraries', () => {
     fireEvent.click(within(ssh).getByRole('button', { name: 'Check' }))
     await waitFor(() => expect(posted(s, `/api/user-libraries/${SSH.id}/refresh`)).toHaveLength(1))
     // Remove asks first and says the index stays; then it takes the library out. A pinned one has no Remove.
-    fireEvent.click(within(site).getByRole('button', { name: 'Remove Site index' }))
+    await moreAction('Site index', 'Remove')
     const ask = await screen.findByRole('dialog', { name: 'Remove Site index?' })
     expect(ask.textContent).toMatch(/The index stays where it is, in \/data\/site-index/)
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
@@ -405,15 +564,16 @@ describe('Settings, Indexing, Libraries', () => {
     expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/libraries/site')).toBe(true)
   })
 
-  it('an ssh library shows the account ssh reaches, and a long host and path wrap only at dots and slashes', async () => {
+  it('an ssh library shows the account ssh reaches, on one line cut in the middle, whole on hover and in Copy', async () => {
     const lib = { ...SSH, id: 'u-alias', label: 'alias index', site: 'box', destination: 'box', port: null, reached: 'me@a-long-host-name.example.org', indexRoot: '/data/groups/me/projects/archive' }
     await renderPage(server({ user: [lib] }))
     const row = await waitFor(() => rowOf('alias index'))
     const value = within(row).getByTitle('me@a-long-host-name.example.org:/data/groups/me/projects/archive')
     expect(value).toHaveTextContent('me@a-long-host-name.example.org:/data/groups/me/projects/archive')
-    // A break point after each dot of the host, after the colon, and after each slash of the path.
-    expect(value.querySelectorAll('wbr')).toHaveLength(2 + 1 + 5)
-    expect([...value.querySelectorAll('.lib-seg')].map(s => s.textContent)).toEqual(['me@a-long-host-name', 'example', 'org', '', 'data', 'groups', 'me', 'projects', 'archive'])
+    // Read whole by a screen reader; the start shortens first and the last folders stay.
+    expect(value).toHaveAttribute('aria-label', 'me@a-long-host-name.example.org:/data/groups/me/projects/archive')
+    expect(value.querySelector('.lib-path-tail')).toHaveTextContent(/^\/projects\/archive$/)
+    expect(within(row).getByRole('button', { name: 'Copy the index path of alias index' })).toBeInTheDocument()
   })
 
   it('opens with the add form showing when the + Add menu sent us', async () => {
@@ -421,7 +581,7 @@ describe('Settings, Indexing, Libraries', () => {
     try {
       const s = server({ platform: true, ssh: true, canBuild: true })
       await renderPage(s)
-      expect(await screen.findByRole('button', { name: 'This computer' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByTestId('add-library-computer')).toHaveTextContent('This computer'))
       expect(screen.queryByRole('button', { name: 'Add a library' })).toBeNull()
     } finally { location.hash = '' }
   })
@@ -430,55 +590,50 @@ describe('Settings, Indexing, Libraries', () => {
     const s = server({ platform: true, ssh: true, canBuild: true })
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
-    expect(screen.queryByRole('button', { name: 'This computer' })).toBeNull()
+    expect(screen.queryByTestId('add-library-computer')).toBeNull()
     try {
       location.hash = '#view=settings:libraries?add=1'
       window.dispatchEvent(new HashChangeEvent('hashchange'))
-      expect(await screen.findByRole('button', { name: 'This computer' })).toBeInTheDocument()
+      expect(await screen.findByTestId('add-library-computer')).toBeInTheDocument()
     } finally { location.hash = '' }
   })
 
-  it('a standalone install chooses where and how, and connects an index over ssh', async () => {
+  it('a standalone install chooses a computer and a folder, and connects an index over ssh', async () => {
     const s = server({ platform: true, ssh: true, canBuild: true })
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    expect(await screen.findByRole('button', { name: 'This computer' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Build an index of a folder' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Folder to index')).toBeInTheDocument()
-    // The optional fields wait under More options.
+    expect(await screen.findByTestId('add-library-computer')).toHaveTextContent('This computer')
+    expect(screen.getByRole('button', { name: 'Connect an existing index' })).toBeInTheDocument()
+    // The optional fields wait for a folder, under More options.
     expect(screen.queryByLabelText('Identifier')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'A remote system' }))
     // No workflow or scheduler on a computer of its own, even with a platform.
-    expect(screen.queryByRole('button', { name: 'Platform workflow' })).toBeNull()
-    expect(document.body.textContent).not.toMatch(/Slurm|\$WORKDIR/)
+    expect(document.body.textContent).not.toMatch(/Workflow job|Slurm|\$WORKDIR/)
 
-    // Connect an existing index over ssh: the shared form, and the new library joins the list.
-    fireEvent.click(screen.getByRole('button', { name: 'Connect an existing index' }))
-    fireEvent.change(await screen.findByLabelText('Host'), { target: { value: 'me@lab' } })
-    fireEvent.change(screen.getByLabelText('Index directory'), { target: { value: '/data/index' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
-    await screen.findByText('Connected to me@lab, a Linux host.')
-    fireEvent.click(screen.getByRole('button', { name: 'Add library' }))
+    // Connect an existing index over ssh: the same form, and the new library joins the list.
+    await nameComputer('host', 'me@lab')
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect an existing index' }))
+    await chooseFolder('/data/index')
+    await checked()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText('Connected to me@lab, a Linux host.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByText('index on lab', { selector: '.lib-name' })).toBeInTheDocument()
-    expect(posted(s, '/api/user-libraries/ssh')[0].body).toEqual({ destination: 'me@lab', indexRoot: '/data/index', gufiBin: '/usr/local/bin' })
+    expect(posted(s, '/api/user-libraries/ssh')[0].body).toEqual({ destination: 'me@lab', indexRoot: '/data/index' })
     // The form closes once the library is added.
-    expect(screen.queryByLabelText('Host')).toBeNull()
+    expect(screen.queryByTestId('add-library-computer')).toBeNull()
   })
 
-  it('offers pw ssh beside ssh on a computer of its own, and says why it cannot be used yet', async () => {
-    const why = 'The Studio does not find the pw CLI on this computer. Install it, or choose where it is under Settings, Model access, pw CLI.'
+  it('says nothing of clusters on a computer of its own that reaches none, and offers hosts over ssh', async () => {
+    const why = 'The Studio does not find the pw CLI on this computer. Install it, or choose where it is under Settings, Accounts, pw CLI.'
     const s = server({ platform: true, ssh: true, canBuild: true, pw: false, pwOffered: true, pwWhy: why })
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'A remote system' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Connect an existing index' }))
-    expect(screen.getByRole('button', { name: 'SSH' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'ACTIVATE (pw ssh)' }))
-    expect(await screen.findByText(why)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open Model access' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull()
+    const rows = (await computers()).map(r => r.textContent)
+    expect(rows.join('|')).toMatch(/This computer\|Another host…/)
+    expect(rows.join('|')).not.toMatch(/cluster/i)
+    expect(screen.queryByText(why)).toBeNull()
   })
 
   it('builds a folder on this computer: check, confirm the folders it makes, then progress in the list', async () => {
@@ -487,30 +642,27 @@ describe('Settings, Indexing, Libraries', () => {
     const success = vi.spyOn((await import('@parallelworks/ui')).toast, 'success')
     await waitFor(() => rowOf('Notes'))
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    // Only this computer here: no Where choice, and build comes first.
-    expect(screen.queryByRole('button', { name: 'A remote system' })).toBeNull()
-    fireEvent.change(await screen.findByLabelText('Folder to index'), { target: { value: '~/papers' } })
-    // The depth starts at Meaning on documents, with what it costs, the
-    // order the phases run in, and the faster stop for a very large folder.
-    expect(screen.getByRole('button', { name: 'Meaning on documents' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText(/^Search by meaning is the slowest part of indexing, so it runs last, in the background: names are searchable first, then words\./)).toBeInTheDocument()
-    expect(screen.getByText(/For a folder of more than about 500,000 files, Text \+ OCR is faster; meaning can be added later in Settings, Indexing, Libraries\.$/)).toBeInTheDocument()
-    // This folder is taken to Text, where the note does not apply.
-    fireEvent.click(screen.getByRole('button', { name: 'Text' }))
-    expect(screen.queryByText(/slowest part of indexing/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Build the index' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Check' }))
-    expect(await screen.findByText('~/papers does not exist yet; it is created, empty, when the build starts.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Build the index' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Create this folder?' })
+    // Without ssh or pw ssh there is only this computer.
+    expect((await computers()).map(r => r.textContent).join('|')).toMatch(/^This computer\|A bucket[^|]*$/)
+    closeMenu()
+    await chooseFolder('~/papers')
+    await checked()
+    // The depth starts at Meaning on documents; this folder is taken to Text.
+    expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
+    await pickOption('Index depth', 'Text$')
+    expect(screen.getByText('Search finds names and the words in files.')).toBeInTheDocument()
+    expect(screen.getByTestId('folder-check-line')).toHaveTextContent('New, made when you confirm')
+    await checked()
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
     expect(within(dialog).getByText('~/papers')).toBeInTheDocument()
     expect(posted(s, '/api/libraries/build')).toHaveLength(0)
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create it and build' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     await waitFor(() => expect(posted(s, '/api/libraries/build')).toHaveLength(1))
     expect(posted(s, '/api/libraries/build')[0].body).toEqual({ sourceRoot: '~/papers', depth: 'text', create: true })
     await waitFor(() => expect(success).toHaveBeenCalledWith(expect.stringMatching(/searchable by name once its folders are indexed; text and meaning, where its depth has them, follow in that order\.$/)))
     const row = await waitFor(() => rowOf('Papers'))
-    expect(within(row).getByText('Index of a folder on this machine, kept in step with it, read only')).toBeInTheDocument()
+    expect(within(row).getByText('Index of a folder on this machine, kept in step with it')).toBeInTheDocument()
     expect(within(row).getByText('Building')).toBeInTheDocument()
     expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
     expect(screen.getByRole('progressbar', { name: /Indexing folders/ })).toBeInTheDocument()
@@ -522,37 +674,292 @@ describe('Settings, Indexing, Libraries', () => {
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'A remote system' }))
-    fireEvent.change(await screen.findByLabelText('Host'), { target: { value: 'me@box:2222' } })
-    fireEvent.change(screen.getByLabelText('Source folder'), { target: { value: '~/data' } })
-    // Built there, the depth starts at Meaning on documents, made with the
-    // Studio's model, and the form says what the first build sends.
-    expect(screen.getByRole('button', { name: 'Meaning on documents' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText(/^Search by meaning there uses the Studio's embedding model\./)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
-    expect(await screen.findByText(/no Python 3\.10 or later/i)).toBeInTheDocument()
-    expect(posted(s, '/api/user-libraries/ssh/build/test')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data' })
-    fireEvent.click(screen.getByRole('button', { name: 'Build the index' }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Create it and build' }))
+    await nameComputer('host', 'me@box:2222')
+    await chooseFolder('~/data')
+    await checked()
+    // Built there, the depth starts at Meaning on documents.
+    expect(screen.getByRole('combobox', { name: 'Index depth' })).toHaveTextContent('Meaning on documents')
+    expect(screen.getByText('No Python 3.10 or later with SQLite\'s full-text module on me@box, so the index has names and metadata only', { selector: 'summary' })).toBeInTheDocument()
+    expect(posted(s, '/api/user-libraries/space/test')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data' })
+    fireEvent.click(screen.getByRole('button', { name: 'Make the folder and index' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make this folder?' })
+    expect(dialog).toHaveTextContent('/home/me/data')
+    expect(dialog).toHaveTextContent('on me@box:2222, as me')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it and build' }))
     const row = await waitFor(() => rowOf('data on box'))
-    expect(posted(s, '/api/user-libraries/ssh/build')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data', gufiBin: '/opt/gufi/bin', depth: 'meaning-documents', create: true })
-    expect(within(row).getByText('Index built on me@box over ssh, read only')).toBeInTheDocument()
+    expect(posted(s, '/api/user-libraries/space')[0].body).toEqual({ destination: 'me@box:2222', sourceRoot: '~/data', depth: 'meaning-documents', create: true })
+    expect(within(row).getByText('Index built there over ssh')).toBeInTheDocument()
+    expect(row.querySelector('.lib-name')).toHaveTextContent(/· Read only \(on me@box\)$/)
     expect(within(row).getByTitle('me@box:/home/me/data')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: /Extracting text/ })).toBeInTheDocument()
+  })
+
+  it('copies a folder from a Transfers location here and indexes it, for a host that takes SFTP only', async () => {
+    const s = server({ ssh: true, canBuild: true })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'About adding a library' }))
+    await screen.findByText(/takes SFTP only/)
+    // Add a library points to Transfers, where the copy is made.
+    expect(screen.getByRole('link', { name: 'Transfers' })).toHaveAttribute('href', '#view=transfers')
+    expect(screen.queryByRole('button', { name: 'Copy here and index it' })).toBeNull()
+    const { KeepCopyDialog } = await import('../src/components/KeepCopyDialog')
+    const onClose = vi.fn()
+    render(<KeepCopyDialog open onClose={onClose} />)
+    expect(screen.getByRole('dialog', { name: 'Keep a local copy and index it' })).toBeInTheDocument()
+    // Hosts, clusters and remotes are offered; a library is not.
+    await waitFor(() => expect(s.calls.some(c => c.url === '/api/transfers/locations')).toBe(true))
+    await pickOption('Location', 'Drop', ['Notes'])
+    // Browsing starts where the location does, often a whole home folder,
+    // which is not copied until it is chosen.
+    await screen.findByRole('button', { name: 'upload/' })
+    expect(screen.getByRole('button', { name: 'Copy and index' })).toBeDisabled()
+    expect(screen.getByText('Open the folder to copy below, or choose this whole folder.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy this whole folder' }))
+    expect(screen.getByRole('button', { name: 'Copy and index' })).toBeEnabled()
+    // A folder opened is chosen.
+    fireEvent.click(screen.getByRole('button', { name: 'upload/' }))
+    expect(await screen.findByText('Drop/upload')).toBeInTheDocument()
+    expect(screen.getByText('No folders in it; 1 file.')).toBeInTheDocument()
+    expect(screen.getByText(/takes as much space as the folder holds/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy and index' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/copy')).toHaveLength(1))
+    expect(posted(s, '/api/libraries/copy')[0].body).toEqual({ location: 'saved:drop', path: 'upload', every: 15, depth: 'text' })
+    // The dialog closes once the copy starts; the copy is listed with the
+    // other libraries.
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('a copy library says where it comes from and what the last look found, looks now on Update now, and takes another interval', { timeout: 15_000 }, async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(row.textContent).toMatch(/looked for changes .*last brought 3 files/)
+    expect(row.querySelector('a[href="#view=transfers?transfer=abc"]')).not.toBeNull()
+    expect(row.textContent).toContain('/data/studio/libraries/upload/files')
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/upload/update')).toHaveLength(1))
+    // The row follows the look until it ends, then shows what it found.
+    expect(await within(rowOf('upload')).findByText('Looking for changes')).toBeInTheDocument()
+    expect(screen.getByText('Looking for changes at Drop, upload.')).toBeInTheDocument()
+    expect(within(rowOf('upload')).getByRole('button', { name: 'Update now' })).toBeDisabled()
+    s.libs = s.libs.map(l => (l.id === 'upload' ? { ...l, copyOf: { ...COPY.copyOf, checkedAt: '2026-11-16T12:45:00Z', changedAt: '2026-11-16T12:45:00Z', files: 0, deleted: 2, transfer: 'def' } } : l))
+    await waitFor(() => expect(within(rowOf('upload')).getByText('Ready')).toBeInTheDocument(), { timeout: 5000 })
+    expect(rowOf('upload').textContent).toMatch(/last brought 0 files and removed 2/)
+    await pickOption('How often upload looks for changes', 'Every hour')
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/upload/copy')?.body).toEqual({ every: 60 }))
+    // Removing it says the copy goes and the location's files stay.
+    await moreAction('upload', 'Remove')
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove upload?' })
+    expect(ask.textContent).toMatch(/Its copy and its index, which .* keeps in a folder of its own, are deleted\. The files at Drop, upload are not touched\./)
+  })
+
+  it('a copy library\'s Copied from is a path like Folder and Index: one line, a leading slash, whole on hover and in Copy (O)', async () => {
+    await renderPage(server({ libs: [PRIMARY, COPY] }))
+    const row = await waitFor(() => rowOf('upload'))
+    const from = within(row).getByLabelText('Drop:/upload')
+    expect(from).toHaveAttribute('title', 'Drop:/upload')
+    expect(from.querySelector('.lib-path-tail')?.textContent).toBe('/upload')
+    expect(within(row).getByRole('button', { name: 'Copy the folder upload is copied from' })).toBeInTheDocument()
+    expect(from.closest('dd')?.textContent).not.toContain(',')
+  })
+
+  it('a depth set by the deployment shows its note on a line of its own, under the depth (P)', async () => {
+    const why = 'On a Studio with sign-in, the deployment\'s libraries are indexed as its administrators set them.'
+    await renderPage(server({ libs: [{ ...PRIMARY, readOnlyWhy: why }] }))
+    const row = await waitFor(() => rowOf(PRIMARY.label))
+    const depth = within(row).getByText('Depth', { selector: 'dt' }).nextElementSibling as HTMLElement
+    const value = within(depth).getByText(/^(Names|Text|Text \+ OCR|Meaning on documents|Meaning on all files)$/)
+    const note = within(depth).getByText(why)
+    expect(value).not.toContain(note)
+    expect(note.tagName).toBe('DIV')
+  })
+
+  it('says who else can change a folder the Library writes in, and why one is read only', async () => {
+    const others = 'Members of the group rc can write in /home/me/data (mode 2775).'
+    await renderPage(server({ user: [{ ...BUILT_REMOTE, mine: true, othersWrite: others }] }))
+    let row = await waitFor(() => rowOf(BUILT_REMOTE.label))
+    expect(within(row).getByText(`${others} The Library writes in it as you, and a write cannot be sent outside it.`)).toBeInTheDocument()
+    expect(row.textContent).toContain('read and written as you')
+    cleanup()
+    const why = `${others.slice(0, -1)}, so it is read only here: another account could send what the Studio writes there elsewhere.`
+    await renderPage(server({ user: [{ ...BUILT_REMOTE, readOnlyWhy: why }] }))
+    row = await waitFor(() => rowOf(BUILT_REMOTE.label))
+    expect(within(row).getByText(why)).toBeInTheDocument()
+    expect(row.textContent).not.toContain('written as you')
+  })
+
+  it('a copy library whose last look failed says why and stays Ready', async () => {
+    const s = server({ libs: [PRIMARY, { ...COPY, build: { ...COPY.build, dirs: 1, files: 1 }, copyOf: { ...COPY.copyOf, error: 'its location, Drop, upload, is no longer in Transfers' } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    expect(within(row).getByText('1 folder, 1 file')).toBeInTheDocument()
+    expect(within(row).getByText('Ready; the last pass failed')).toBeInTheDocument()
+    expect(row.textContent).toMatch(/the last look failed: its location, Drop, upload, is no longer in Transfers/)
+  })
+
+  it('indexes a bucket of an rclone remote from its listing', async () => {
+    const s = server({ ssh: true, canBuild: true, rclone: true })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
+    await chooseComputer('A bucket')
+    fireEvent.click(await screen.findByRole('button', { name: 'About adding a library' }))
+    expect(await screen.findByText(/any S3 compatible store, AWS or on premises/)).toBeInTheDocument()
+    closeMenu()
+    // Only rclone remotes are offered: not an SFTP host, not a library.
+    await waitFor(() => expect(s.calls.some(c => c.url === '/api/transfers/locations')).toBe(true))
+    await pickOption('Remote', 'store', ['Drop', 'Notes'])
+    fireEvent.click(await screen.findByRole('button', { name: 'upload/' }))
+    expect(await screen.findByText('store/upload')).toBeInTheDocument()
+    expect(screen.getByText('No folders in it; 1 object.')).toBeInTheDocument()
+    // What the listing reads and costs is said before anything is listed.
+    expect(screen.getByText(/one fast list, about one request per 1,000 objects/)).toBeInTheDocument()
+    expect(screen.getByText(/No object is read to index it/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'List and index' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/bucket')).toHaveLength(1))
+    expect(posted(s, '/api/libraries/bucket')[0].body).toEqual({ location: 'rclone:store', path: 'upload', every: 1440 })
+    const row = await waitFor(() => rowOf('research'))
+    expect(within(row).getByText('Index of store, research, from its listing')).toBeInTheDocument()
+    // Its name is marked as a bucket's, beside the name the pencil renames.
+    expect(row.querySelector('h2.lib-name')).toHaveTextContent(/^research \(bucket\)/)
+    expect(within(row).getByText('Listing and indexing')).toBeInTheDocument()
+  })
+
+  it('an ACTIVATE bucket\'s endpoint is chosen from the administrator\'s list where people sign in', async () => {
+    const pw = { ...BUCKET, bucket: { ...BUCKET.bucket!, location: 'pw://ada/papers', csp: 'aws', region: 'us-east-1' } }
+    const s = server({ libs: [PRIMARY, pw], canBuild: false, endpoints: ['https://s3.gateway.example.com'] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('research'))
+    expect(within(row).queryByRole('textbox', { name: 'Endpoint of research' })).toBeNull()
+    await pickOption('Endpoint of research', 's3.gateway.example.com')
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/research/bucket')?.body).toEqual({ endpoint: 'https://s3.gateway.example.com' }))
+  })
+
+  it('an ACTIVATE bucket has no endpoint to choose where the administrator lists none', async () => {
+    const pw = { ...BUCKET, bucket: { ...BUCKET.bucket!, location: 'pw://ada/papers', csp: 'aws', region: 'us-east-1' } }
+    await renderPage(server({ libs: [PRIMARY, pw], canBuild: false }))
+    const row = await waitFor(() => rowOf('research'))
+    expect(within(row).queryByLabelText('Endpoint of research')).toBeNull()
+  })
+
+  it('a bucket library says what it holds and what a listing costs, lists again when asked, and takes another interval', async () => {
+    const s = server({ libs: [PRIMARY, BUCKET] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('research'))
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(row.textContent).toMatch(/2,500,000 objects, 3(\.0)? TB, listed /)
+    expect(row.textContent).toContain('2,500 list requests a listing, about $0.01 at S3 Standard prices, about $9.00 a month at this interval')
+    // A bucket stays at names for now: no depth to choose.
+    expect(within(row).queryByRole('combobox', { name: /depth/i })).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'List again' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/research/rebuild')).toHaveLength(1))
+    await pickOption('How often research is listed again', 'Once a day')
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/research/bucket')?.body).toEqual({ every: 1440 }))
+    await moreAction('research', 'Remove')
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove research?' })
+    expect(ask.textContent).toMatch(/Its index, which .* keeps in a folder of its own, is deleted\. The objects in store, research are not touched\./)
+  })
+
+  it('a bucket library whose last listing failed says why and stays Ready', async () => {
+    const s = server({ libs: [PRIMARY, { ...BUCKET, bucket: { ...BUCKET.bucket, provider: 'Minio', error: 'rclone: directory not found' } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('research'))
+    expect(within(row).getByText('Ready; the last listing failed')).toBeInTheDocument()
+    expect(row.textContent).toContain('the last listing failed: rclone: directory not found')
+    expect(row.textContent).toContain("2,500 list requests a listing; Minio's own request prices apply, and a store on premises has none")
   })
 
   it('removing a built library whose index the Studio keeps is red and asks as an alert', async () => {
     const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, managed: true, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
     await renderPage(s)
     const row = await waitFor(() => rowOf('Papers'))
-    const remove = within(row).getByRole('button', { name: 'Remove Papers' })
-    expect(remove.className).toMatch(/theme-error/)
-    fireEvent.click(remove)
+    expect(row).toBeInTheDocument()
+    const remove = await moreAction('Papers', 'Remove')
+    expect(remove.className).toMatch(/error/)
     const ask = await screen.findByRole('alertdialog', { name: 'Remove Papers?' })
     expect(ask.textContent).toMatch(/Its index, which .* keeps in a folder of its own, is deleted\. The files in \/home\/u\/papers are not touched/)
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('a library added elsewhere, such as the Library page\'s dialog, joins the list at once with its progress', async () => {
+    const s = server({ libs: [PRIMARY] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Notes'))
+    expect(screen.queryByText('Papers', { selector: '.lib-name' })).toBeNull()
+    s.libs = [...s.libs, BUILT_HERE]
+    const { libraryAdded } = await import('../src/libraryWatch')
+    libraryAdded()
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Building')).toBeInTheDocument()
+    expect(row.textContent).toContain('120 folders')
+  })
+
+  it('says what the last pass left unread, and downloads a cloud folder\'s online only files when asked', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 3, onlineOnly: 1250 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents could not be read; the index log names them.')
+    expect(row.textContent).toContain('1,250 files are online only: indexed by name, not downloaded.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: true }))
+  })
+
+  it('a cloud storage folder keeps its download switch with nothing online only, both ways', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, cloud: true, download: true } }, { ...BUILT_HERE, id: 'local', label: 'Local', build: ready }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('Files kept online only are downloaded and read.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop downloading' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are indexed by name, not downloaded.'))
+    expect(s.calls.find(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download')?.body).toEqual({ download: false })
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Download and read them' }))
+    await waitFor(() => expect(rowOf('Papers').textContent).toContain('Files kept online only are downloaded and read.'))
+    expect(s.calls.filter(c => c.method === 'PUT' && c.url === '/api/libraries/papers/download').map(c => c.body)).toEqual([{ download: false }, { download: true }])
+    // A folder that is not a cloud provider's, with nothing online only, has no switch.
+    expect(within(rowOf('Local')).queryByRole('button', { name: /Download and read them|Stop downloading/ })).toBeNull()
+  })
+
+  it('names the documents a pass could not read, with why, one click from the note', async () => {
+    const files = Array.from({ length: 50 }, (_, i) => ({ path: `Reports/r${String(i).padStart(2, '0')}.docx`, reason: 'password protected' }))
+    files[1] = { path: 'Q3 plan.pdf', reason: 'could not be downloaded from the provider' }
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 53, unreadFiles: files } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const summary = within(row).getByText('53 documents could not be read')
+    expect(within(row).getByRole('list', { name: '53 documents not read', hidden: true })).not.toBeVisible()
+    fireEvent.click(summary)
+    const list = within(row).getByRole('list', { name: '53 documents not read' })
+    expect(list.children).toHaveLength(50)
+    expect(list.children[0].textContent).toBe('Reports/r00.docx: password protected')
+    expect(list.children[1].textContent).toBe('Q3 plan.pdf: could not be downloaded from the provider')
+    expect(row.textContent).toContain('And 3 more; the index log names them.')
+  })
+
+  it('says in one line when documents were read but their text is not in the index', async () => {
+    // A share read file by file, whose folders the index then left out:
+    // Ready, yet nothing it read would be found by its words.
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null, share: 'smbfs' }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...ready, unread: 1, unreadFiles: [{ path: 'Budgets/q4.xlsx', reason: 'no permission to open it' }], notIndexed: 3 } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(row.textContent).toContain('3 documents were read, but their text is not in the index; the index log says why.')
+    expect(within(row).getByText('1 document could not be read')).toBeInTheDocument()
+  })
+
+  it('a library built here says what it leaves out, and opens its own log', async () => {
+    const ready = { ...BUILT_HERE.build, state: 'ready', files: 7, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null }
+    await renderPage(server({ libs: [PRIMARY, { ...BUILT_HERE, build: ready }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(row.textContent).toContain('2 folder names, 1 file type, its own file types'))
+    expect(within(row).getByRole('button', { name: 'Change what Papers leaves out' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'View the log of Papers' })).toBeInTheDocument()
   })
 
   it('a built library rebuilds from its row', async () => {
@@ -574,7 +981,7 @@ describe('Settings, Indexing, Libraries', () => {
     expect(select).toHaveTextContent('Text + OCR')
     fireEvent.click(select)
     const options = await screen.findAllByRole('option')
-    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files'])
+    expect(options.map(o => o.textContent)).toEqual(['Names', 'Text', 'Text + OCR', 'Meaning on documents', 'Meaning on all files', 'Meaning on whole files'])
     const all = options.find(o => o.textContent === 'Meaning on all files')!
     fireEvent.pointerDown(all)
     fireEvent.click(all)
@@ -588,6 +995,39 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(rowOf('Site index')).queryByRole('combobox')).toBeNull()
     expect(within(rowOf('Site index')).getByText('as built')).toBeInTheDocument()
     expect(screen.getByText(/Depth is how far an index goes/)).toBeInTheDocument()
+  })
+
+  it('an index it only reads with vectors in GUFI\'s external databases alone says it is searched by meaning', async () => {
+    const GUFI_FORMAT = { ...SITE, id: 'gufi-format', label: 'GUFI format', indexRoot: '/data/gufi-format', caps: { index: true, fullText: true, vectors: false, extVectors: true } }
+    const s = server({ libs: [PRIMARY, SITE, GUFI_FORMAT] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('GUFI format'))
+    expect(within(row).getByText('Names, metadata, text and meaning')).toBeInTheDocument()
+    expect(within(row).getByText('Text and meaning')).toBeInTheDocument()
+    // One with no vectors anywhere still says text alone.
+    expect(within(rowOf('Site index')).getByText('Names, metadata and text')).toBeInTheDocument()
+  })
+
+  it('an index connected over ssh or pw ssh that is still being counted says so, and not that it has no text', async () => {
+    const COUNTING_SSH = { ...SSH, directories: null, files: null, counting: true }
+    const COUNTING_PW = { ...CLUSTER, id: 'u-c1-big', label: 'big on c1', existing: true, state: 'ready', run: null, indexRoot: '/scratch/big-index', counting: true }
+    const s = server({ platform: true, libs: [PRIMARY, SITE], user: [COUNTING_SSH, COUNTING_PW] })
+    await renderPage(s)
+    for (const name of ['index on box', 'big on c1']) {
+      const row = await waitFor(() => rowOf(name))
+      expect(within(row).getByText(/counting the whole index/)).toBeInTheDocument()
+      expect(within(row).getByText('Being counted; searched by words and meaning meanwhile')).toBeInTheDocument()
+      expect(within(row).getByText('Being counted')).toBeInTheDocument()
+      expect(within(row).queryByText('Names and metadata')).toBeNull()
+      expect(within(row).queryByText('as built')).toBeNull()
+    }
+    // Once counted, it says what it holds again.
+    s.user = [{ ...SSH }]
+    cleanup()
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('index on box'))
+    expect(within(row).queryByText(/counting the whole index/)).toBeNull()
+    expect(within(row).getByText('Names and metadata')).toBeInTheDocument()
   })
 
   describe('a new depth on a library built on a remote system', () => {
@@ -706,9 +1146,11 @@ describe('Settings, Indexing, Libraries', () => {
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'A remote system' }))
-    // Only the workflow reaches a remote system here, and it only builds.
-    expect(screen.queryByRole('button', { name: 'Connect an existing index' })).toBeNull()
+    // A system is the one place offered with sign-in on, so there is no
+    // Where to choose; only the workflow reaches it here, and it only builds.
+    await screen.findByLabelText('Directory')
+    expect(screen.queryByRole('button', { name: 'This computer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Connect an index' })).toBeNull()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Build the index' })).toBeEnabled())
     expect(screen.getByLabelText('Directory')).toHaveValue('$WORKDIR')
     fireEvent.click(screen.getByRole('button', { name: 'Build the index' }))
@@ -717,22 +1159,22 @@ describe('Settings, Indexing, Libraries', () => {
   })
 
   it('adds a GUFI index on this machine, and shows what the server refused', async () => {
-    const s = server({ ssh: false, fail: { 'POST /api/libraries': '/nope does not look like a GUFI index (no db.db at its root)' } })
+    const s = server({ ssh: false, canBuild: true, fail: { 'POST /api/libraries': '/nope does not look like a GUFI index (no db.db at its root)' } })
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
-    // One kind only: the button opens its form directly.
     fireEvent.click(screen.getByRole('button', { name: 'Add a library' }))
-    const add = screen.getByRole('button', { name: 'Add library' })
-    expect(add).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Index directory'), { target: { value: '/nope' } })
-    fireEvent.click(add)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect an existing index' }))
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled()
+    await chooseFolder('/nope')
+    await checked()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByText('/nope does not look like a GUFI index (no db.db at its root)')).toBeInTheDocument()
 
     s.fail = {}
-    fireEvent.change(screen.getByLabelText('Index directory'), { target: { value: '/data/lab' } })
-    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
-    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Lab' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add library' }))
+    await chooseFolder('/data/lab')
+    await checked()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Lab' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByText('Lab', { selector: '.lib-name' })).toBeInTheDocument()
     expect(posted(s, '/api/libraries').at(-1)?.body).toEqual({ id: '', label: 'Lab', indexRoot: '/data/lab' })
   })
@@ -768,7 +1210,7 @@ describe('Settings, Indexing, Libraries', () => {
     expect(posted(s, '/api/index/build')).toHaveLength(1)
     s.build = 'done'
     expect(await screen.findByText(/Updated the index in 2\.5 s \(names 40 ms, documents 900 ms, text 1\.2 s, meaning 400 ms\), on 8 threads\./)).toBeInTheDocument()
-    await waitFor(() => expect(within(rowOf('Notes')).getByText('Indexed')).toBeInTheDocument())
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
   })
 
   it('stops a running build, and says the index is incomplete', async () => {
@@ -787,16 +1229,16 @@ describe('Settings, Indexing, Libraries', () => {
     const s = server()
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
-    const del = await within(detailOf('Notes')).findByRole('button', { name: 'Delete index' })
-    expect(del.className).toMatch(/theme-error/)
-    fireEvent.click(del)
+    await within(rowOf('Notes')).findByText('12 files')
+    const del = await moreAction('Notes', 'Delete index')
+    expect(del.className).toMatch(/error/)
     let dialog = await screen.findByRole('alertdialog', { name: 'Delete the index?' })
     expect(dialog.textContent).toMatch(/The files in the folder are not touched/)
     // Keeping it sends nothing.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep it' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(s.calls.some(c => c.method === 'DELETE')).toBe(false)
-    fireEvent.click(within(detailOf('Notes')).getByRole('button', { name: 'Delete index' }))
+    await moreAction('Notes', 'Delete index')
     dialog = await screen.findByRole('alertdialog', { name: 'Delete the index?' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete index' }))
     await waitFor(() => expect(s.calls.filter(c => c.method === 'DELETE').map(c => c.url)).toEqual(['/api/index?confirm=1']))
@@ -820,12 +1262,145 @@ describe('Settings, Indexing, Libraries', () => {
     const s = server({ standalone: false, ssh: false })
     await renderPage(s)
     const main = await waitFor(() => rowOf('Notes'))
-    expect(within(main).getByText('Indexed')).toBeInTheDocument()
+    expect(within(main).getByText('Ready')).toBeInTheDocument()
     expect(within(main).queryByRole('button', { name: 'Change folder' })).toBeNull()
-    expect(within(main).queryByRole('button', { name: /index/ })).toBeNull()
+    expect(within(main).queryByRole('button', { name: /^(Build|Update|Delete) index/ })).toBeNull()
     // The log is there to read on any Studio, under the row.
     expect(await within(detailOf('Notes')).findByRole('button', { name: 'View log' })).toBeInTheDocument()
-    expect(within(detailOf('Notes')).queryByRole('button', { name: 'Delete index' })).toBeNull()
+    expect(within(main).queryByRole('button', { name: /Delete index|More actions/ })).toBeNull()
     expect(s.calls.some(c => c.url.startsWith('/api/setup/browse'))).toBe(false)
+  })
+})
+
+describe('a library whose folder or index is gone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  it('says so on its card, in the line the server has for it', async () => {
+    const lib = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null, sourceRoot: '/home/me/data' }
+    const line = 'Its index /home/me/.activate-studio/indexes/data-1a2b3c4d/data on box is gone. Rebuild makes it again from the folder.'
+    const s = server({ user: [lib], gone: [{ id: lib.id, folderGone: false, indexGone: true, line }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
+    expect(rowOf('data on box').textContent).toContain('Index gone')
+  })
+})
+
+describe('removing a library from the list', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  /** The names of the items a library's More menu offers, and whether each is enabled. */
+  async function menuOf(name: string) {
+    fireEvent.click(within(rowOf(name)).getByRole('button', { name: `More actions for ${name}` }))
+    const items = await screen.findAllByRole('menuitem')
+    return items.map(i => ({ el: i, text: i.textContent ?? '', disabled: i.getAttribute('aria-disabled') === 'true' || i.hasAttribute('data-disabled') }))
+  }
+  const READY_REMOTE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', progress: null,
+    indexFolder: '/home/me/.activate-studio/indexes/data-1a2b3c4d', sourceRoot: '/home/me/data' }
+  const CONNECTED = { ...CLUSTER, id: 'u-c1-old', label: 'old index', existing: true, state: 'ready', run: null, indexRoot: '/data/old', sourceRoot: null, builtAt: '2026-10-01T00:00:00Z' }
+
+  it('one the Studio built on a remote system is removed with its index, as asked, and never its folder', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it; its index stays/), expect.stringMatching(/^Remove and delete index/)])
+    fireEvent.click(items[1].el)
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove data on box and delete its index?' })
+    expect(ask.textContent).toMatch(/deletes the index it built in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box\. The files in \/home\/me\/data are not touched/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove and delete' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data?index=1')).toBe(true))
+    await waitFor(() => expect(screen.queryByText('data on box', { selector: '.lib-name' })).toBeNull())
+  })
+
+  it('Remove alone keeps the index there, and says where', async () => {
+    const s = server({ user: [READY_REMOTE] })
+    await renderPage(s)
+    await waitFor(() => rowOf('data on box'))
+    const items = await menuOf('data on box')
+    fireEvent.click(items[0].el)
+    const ask = await screen.findByRole('dialog', { name: 'Remove data on box?' })
+    expect(ask.textContent).toMatch(/The index stays where it is, in \/home\/me\/\.activate-studio\/indexes\/data-1a2b3c4d on me@box, and so do the files/)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/user-libraries/u-box-data')).toBe(true))
+  })
+
+  it('an index connected as it is is only taken off the list', async () => {
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [CONNECTED] })
+    await renderPage(s)
+    await waitFor(() => rowOf('old index'))
+    const items = await menuOf('old index')
+    expect(items.map(i => i.text)).toEqual([expect.stringMatching(/^Remove\s*Stops searching it/)])
+  })
+
+  it('where people sign in, one of the deployment\'s libraries cannot be removed by someone who does not administer it, and says why', async () => {
+    const why = 'On a Studio with sign-in, the deployment\'s libraries are removed by its administrators. You can remove your own libraries.'
+    const s = server({ standalone: false, libs: [PRIMARY, { ...SITE, removeWhy: why }] })
+    await renderPage(s)
+    await waitFor(() => rowOf('Site index'))
+    const items = await menuOf('Site index')
+    expect(items).toHaveLength(1)
+    expect(items[0].disabled).toBe(true)
+  })
+
+  it('a card says when its index or My library\'s folder is under home on a cloud cluster, and where storage attached to it is', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const mine = { ...CLUSTER, id: 'u-c1-my', label: 'My library', built: true, existing: false, state: 'ready', run: null, space: { account: 'u', acl: true, fs: 'ext4' },
+      sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio', indexRoot: '/home/u/.activate-studio/indexes/studio-1/studio', indexFolder: '/home/u/.activate-studio/indexes/studio-1', builtAt: '2026-10-01T00:00:00Z' }
+    const kept = { ...mine, id: 'u-c1-kept', label: 'Kept', space: undefined, sourceDir: '/shared/u/data', sourceRoot: '/shared/u/data', indexRoot: '/shared/u/idx/data', indexFolder: '/shared/u/idx' }
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [mine, kept], cloud: { c1: home } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('My library').textContent).toMatch(/Its folder and its index are under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed\. NFS is mounted at \/shared, where \/shared\/u is yours\./))
+    expect(rowOf('Kept').textContent).not.toMatch(/under home/)
+    // Nowhere better for it: the warning alone.
+    expect(within(rowOf('My library')).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+  })
+
+  it('a library being moved says where it goes and how far it is, and no longer that home can be lost', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'updating', moving: true, run: null, sourceDir: '/home/u/papers', sourceRoot: '/home/u/papers', movingTo: '/shared/u/papers',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: index, builtAt: '2026-10-01T00:00:00Z', progress: { phase: 'Copying the index', done: 40, total: 100, current: null } }
+    const alone = { ...lib, id: 'u-c1-alone', label: 'Alone', sourceDir: '/shared/u/x', sourceRoot: '/shared/u/x', movingTo: undefined, progress: { phase: 'Checking the copy', done: 0, total: 0, current: null } }
+    const built = { ...lib, id: 'u-c1-built', label: 'Built', moving: undefined, movingTo: undefined, progress: { phase: 'Indexing folders', done: 5, total: 0, current: '5 folders' } }
+    await renderPage(server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, alone, built], cloud: { c1: home } }))
+    await waitFor(() => expect(rowOf('Built').textContent).toMatch(/under home on c1/))
+    expect(rowOf('Papers').textContent).toMatch(/Moving its files to \/shared\/u\/papers and its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is/)
+    expect(rowOf('Papers').textContent).not.toMatch(/under home/)
+    const bar = within(rowOf('Papers')).getByRole('progressbar')
+    expect(bar).toHaveAttribute('aria-valuenow', '40')
+    expect(rowOf('Papers').textContent).toMatch(/Copying the index.*40%/)
+    expect(rowOf('Alone').textContent).toMatch(/Moving its index to \/shared\/u\/\.activate-studio\/indexes\/u-1\. It is searched where it is until the copy is checked\./)
+    // A check, and a build, do not say how far they are.
+    for (const name of ['Alone', 'Built']) expect(within(rowOf(name)).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
+  })
+
+  it('a card whose index or folder can be lost with home moves it to /shared at a click, saying where', async () => {
+    const home = { cluster: 'c1', cloud: true, type: 'aws-slurm', home: '/home/u', homeShared: false, storage: [{ path: '/shared', fs: 'nfs4', kind: 'NFS', folder: '/shared/u' }], suggested: '/shared/u/studio' }
+    const lib = { ...CLUSTER, id: 'u-c1-papers', label: 'Papers', built: true, existing: false, state: 'ready', run: null, sourceDir: '/shared/u', sourceRoot: '/shared/u',
+      indexRoot: '/home/u/.activate-studio/indexes/u-1/u', indexFolder: '/home/u/.activate-studio/indexes/u-1', builtAt: '2026-10-01T00:00:00Z' }
+    const mine = { ...lib, id: 'u-c1-my', label: 'My library', space: { account: 'u', acl: true, fs: 'ext4' }, sourceDir: '/home/u/studio', sourceRoot: '/home/u/studio' }
+    const placed = { ...lib, id: 'u-c1-placed', label: 'Placed', indexRoot: '/home/u/idx/x', indexFolder: '/home/u/idx' }
+    const failed = { ...lib, id: 'u-c1-failed', label: 'Failed', error: 'Not moved: There is not enough room on the storage of /shared/u.' }
+    const done = { ...lib, id: 'u-c1-done', label: 'Done', sourceDir: '/shared/u/runs', sourceRoot: '/shared/u/runs', indexRoot: '/shared/u/.activate-studio/indexes/runs-1/runs', indexFolder: '/shared/u/.activate-studio/indexes/runs-1', oldFolder: '/home/u/runs' }
+    const shared = { ...mine, id: 'u-c1-out', label: 'Shared out' }
+    const why = 'It is shared with others. Stop sharing it, move it, then share it again.'
+    const index = '/shared/u/.activate-studio/indexes/u-1'
+    const s = server({ platform: true, standalone: false, ssh: false, pw: true, user: [lib, mine, placed, failed, done, shared], cloud: { c1: home }, plans: {
+      'u-c1-papers': { index, folder: null, why: null }, 'u-c1-my': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why: null }, 'u-c1-failed': { index, folder: null, why: null },
+      'u-c1-out': { index: '/shared/u/.activate-studio/indexes/studio-2', folder: '/shared/u/studio', why } } })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index is under home on c1\. c1 is a cloud cluster: home there is on its own disks and can be lost/))
+    await waitFor(() => expect(rowOf('Papers').textContent).toMatch(/Its index can be kept in \/shared\/u\/\.activate-studio\/indexes\/u-1\./))
+    expect(rowOf('My library').textContent).toMatch(/its files in \/shared\/u\/studio and its index in \/shared\/u\/\.activate-studio\/indexes\/studio-2\./)
+    // One the person placed is warned of, and left where it is.
+    expect(rowOf('Placed').textContent).toMatch(/Its index is under home on c1/)
+    for (const name of ['Placed', 'Done', 'Shared out']) expect(within(rowOf(name)).queryByRole('button', { name: 'Move to /shared' })).toBeNull()
+    expect(rowOf('Shared out').textContent).toContain(why)
+    expect(rowOf('Failed').textContent).toMatch(/Ready; not moved/)
+    expect(rowOf('Failed').textContent).toMatch(/There is not enough room/)
+    expect(rowOf('Done').textContent).toMatch(/The folder they were in, \/home\/u\/runs, still holds them, and can be deleted\./)
+    fireEvent.click(within(rowOf('Done')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-done/old-folder')).toBe(true))
+    await waitFor(() => expect(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' })).toBeEnabled())
+    fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' }))
+    await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-papers/move')).toBe(true))
   })
 })

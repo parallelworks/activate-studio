@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"os"
 	"path"
@@ -18,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // A file's nearest files by meaning (semanticNeighbors).
@@ -130,7 +132,7 @@ func (m *Module) vectorDbModels(ctx context.Context, id, root string) (map[strin
 	for s := 0; s < len(all); s += 200 {
 		var lines []string
 		for _, db := range all[s:min(s+200, len(all))] {
-			lines = append(lines, "ATTACH "+esc(db)+" AS c;",
+			lines = append(lines, "ATTACH "+esc(sqliteuri.Reader(db))+" AS c;",
 				"SELECT 'HAS' || "+esc(sep)+" || "+esc(db)+" || "+esc(sep)+" || name FROM c.sqlite_master WHERE name IN ('gvec', 'gvecmodel');", "DETACH c;")
 		}
 		for _, l := range strings.Split(m.sqliteScript(ctx, lines), "\n") {
@@ -155,7 +157,7 @@ func (m *Module) vectorDbModels(ctx context.Context, id, root string) (map[strin
 	for s := 0; s < len(withModel); s += 200 {
 		var lines []string
 		for _, db := range withModel[s:min(s+200, len(withModel))] {
-			lines = append(lines, "ATTACH "+esc(db)+" AS c;",
+			lines = append(lines, "ATTACH "+esc(sqliteuri.Reader(db))+" AS c;",
 				"SELECT 'MODEL' || "+esc(sep)+" || "+esc(db)+" || "+esc(sep)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
 		}
 		for _, l := range strings.Split(m.sqliteScript(ctx, lines), "\n") {
@@ -287,6 +289,8 @@ func (m *Module) Neighbors(ctx context.Context, file string, k float64, id strin
 	a.once.Do(func() {
 		if t.Remote != nil {
 			a.v, a.err = m.remoteNeighbors(ctx, t, rel, n)
+		} else if v, ok, err := m.localExtNeighbors(ctx, t, rel, n); ok || err != nil {
+			a.v, a.err = v, err
 		} else {
 			a.v, a.err = m.localNeighbors(ctx, id, t.Index, rel, n)
 		}
@@ -299,6 +303,47 @@ func (m *Module) Neighbors(ctx context.Context, file string, k float64, id strin
 		}
 	})
 	return a.v, a.err
+}
+
+// localExtNeighbors are the files nearest one of an index here whose map
+// was made from the vectors in its external databases: from the file's
+// mean vector as its map has it, the nearest in those databases, as for a
+// library on another system. ok is false where its map was made from the
+// Studio's own vectors (gvec), or does not have the file.
+func (m *Module) localExtNeighbors(ctx context.Context, t Target, rel string, k int) (*jsonv.Object, bool, error) {
+	if !t.ExtVectors {
+		return nil, false, nil
+	}
+	raw, err := os.ReadFile(localVectors(t) + ".json")
+	if err != nil {
+		return nil, false, nil
+	}
+	var rec struct {
+		Model, Source string
+	}
+	if json.Unmarshal(raw, &rec) != nil || rec.Model == "" || rec.Source == "studio" {
+		return nil, false, nil
+	}
+	row := fetchedRow(localVectors(t), rel)
+	if row == nil {
+		return nil, false, nil
+	}
+	found, err := neighborsOf(ctx, m.localRunner(t.Index), t.Index, rec.Model, rec.Source, Dequantize(jsonv.String(get(row, "v")), 1), k)
+	if err != nil {
+		return nil, true, err
+	}
+	places := m.mapPlaces(t.Key, t.Out)
+	neighbors := []any{}
+	for _, f := range found {
+		if f[0].(string) == rel {
+			continue
+		}
+		if len(neighbors) == k {
+			break
+		}
+		neighbors = append(neighbors, neighborOf(f[0].(string), f[1].(float64), places))
+	}
+	return jsonv.NewObject("file", rel, "neighbors", neighbors), true, nil
 }
 
 func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int) (*jsonv.Object, error) {
@@ -314,7 +359,7 @@ func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int
 	if !ok {
 		return none(), nil
 	}
-	out := m.sqliteScript(ctx, []string{"ATTACH " + esc(own) + " AS s;",
+	out := m.sqliteScript(ctx, []string{"ATTACH " + esc(sqliteuri.Reader(own)) + " AS s;",
 		"SELECT 'Q' || " + esc(sep) + " || vec_to_json(v.fp384) FROM s.gvec v JOIN s.gchunks g ON g.cid = v.cid WHERE g.fname = " + esc(name) + ";", "DETACH s;"})
 	var vecs [][]float64
 	for _, l := range strings.Split(out, "\n") {
@@ -364,10 +409,11 @@ func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int
 			continue
 		}
 		relDir, _ := filepath.Rel(root, filepath.Dir(db))
+		relDir = filepath.ToSlash(relDir)
 		if relDir == "." {
 			relDir = ""
 		}
-		script = append(script, "ATTACH "+esc(db)+" AS d;",
+		script = append(script, "ATTACH "+esc(sqliteuri.Reader(db))+" AS d;",
 			"SELECT 'N' || "+esc(sep)+" || "+esc(relDir)+" || "+esc(sep)+" || g.fname || "+esc(sep)+" || n.distance FROM "+
 				"(SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM temp.q) ORDER BY distance ASC LIMIT "+strconv.Itoa(k+4)+") n JOIN d.gchunks g ON g.cid = n.cid;",
 			"DETACH d;")

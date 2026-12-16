@@ -23,8 +23,11 @@ func script(name string) string {
 }
 
 var (
-	buildCheck    = script("build_check")
-	buildRun      = script("build_run")
+	buildCheck = script("build_check")
+	// buildRun, extdbRun and moveRun start with kit.sh's functions.
+	buildRun      = script("kit") + script("build_run")
+	extdbRun      = script("kit") + script("extdb_run")
+	moveRun       = script("kit") + script("move_run")
 	buildStart    = script("build_start")
 	buildStatusSh = script("build_status")
 	embedProbe    = script("embed_probe")
@@ -60,10 +63,13 @@ const workflowHome = `cd "$HOME" && echo "$HOME"; ls -d "$HOME"/.activate-studio
 // ~/.activate-studio (embed or readers) and the version; PUT's $2 the
 // file's name.
 const (
-	embedList  = `d="$HOME/.activate-studio/$1.files"; [ -d "$d" ] || exit 0` + "\n" + `for f in "$d"/*; do [ -f "$f" ] && printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; done; exit 0`
-	embedPut   = `d="$HOME/.activate-studio/$1.files"; mkdir -p "$d" && cat > "$d/.$2.part" && mv -f "$d/.$2.part" "$d/$2" && touch "$HOME/.activate-studio/$1.sending"`
-	embedTouch = `touch "$HOME/.activate-studio/$1.sending"`
-	embedDone  = `rm -f "$HOME/.activate-studio/$1.sending"`
+	embedList = `d="$HOME/.activate-studio/$1.files"; [ -d "$d" ] || exit 0` + "\n" + `for f in "$d"/*; do [ -f "$f" ] && printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; done; exit 0`
+	embedPut  = `d="$HOME/.activate-studio/$1.files"; mkdir -p "$d" && cat > "$d/.$2.part" && mv -f "$d/.$2.part" "$d/$2" && touch "$HOME/.activate-studio/$1.sending"`
+	// embedTouch makes no mark where there is none: the sending has ended.
+	embedTouch = `touch -c "$HOME/.activate-studio/$1.sending"`
+	// embedDone's $2 is why the sending stopped, "" for one that did not;
+	// kitready puts it in the build's log.
+	embedDone = `d="$HOME/.activate-studio/$1"; if [ -n "$2" ]; then printf '%s' "$2" | tr '\n' ' ' > "$d.why"; else rm -f "$d.why"; fi; rm -f "$d.sending"`
 )
 
 // indexerScript is one of the Studio's indexer files, copied to the remote

@@ -1,12 +1,15 @@
 package agentsites
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -14,10 +17,28 @@ import (
 
 // Register serves the nine /api/agent-sites routes.
 func Register(mux *http.ServeMux, a *app.App, p *platform.Platform, d *pwcode.Service) *Sites {
-	s := &Sites{P: p, Daemon: d}
+	s := &Sites{P: p, Daemon: d, Owned: a.Providers.SessionsOf}
+	// Read when asked: the module that fills it may register later.
+	s.CloudWhere = func(ctx context.Context, site, key string) *cloudhome.Where {
+		if f := a.Providers.CloudWhere; f != nil {
+			return f(ctx, site, key)
+		}
+		return nil
+	}
 	s.Routes(mux, a)
+	current.Store(s)
 	return s
 }
+
+// current is the sites Register made, for the chat's agent tools,
+// delegation and the Code page.
+var current atomic.Pointer[Sites]
+
+// Current is the registered agent sites, or nil.
+func Current() *Sites { return current.Load() }
+
+// SetCurrent sets the registered sites, for tests.
+func SetCurrent(s *Sites) { current.Store(s) }
 
 // viewerKey is keyOf: the viewer's own platform key (a stored credential
 // with no base URL) when signed in, passed through agentKey; and whether
@@ -60,9 +81,12 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		if err != nil {
 			return nil, err
 		}
-		return jsonv.NewObject("sessions", rows), nil
+		return jsonv.NewObject("sessions", s.MineOnly(r, r.PathValue("site"), rows, auth)), nil
 	}))
 	mux.HandleFunc("POST /api/agent-sites/{site}/sessions", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.MayStart(r.PathValue("site"), auth); err != nil {
+			return nil, err
+		}
 		x, err := platform.BodyObject(r)
 		if err != nil {
 			return nil, err
@@ -75,6 +99,9 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		}, auth)
 	}))
 	mux.HandleFunc("GET /api/agent-sites/{site}/sessions/{id}", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.Mine(r, r.PathValue("site"), r.PathValue("id"), auth); err != nil {
+			return nil, err
+		}
 		lines := 30.0
 		if q, ok := platform.Query(r, "lines"); ok {
 			if n := JSNumber(q); n != 0 && !math.IsNaN(n) {
@@ -84,6 +111,9 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		return s.Status(r.Context(), r.PathValue("site"), key, r.PathValue("id"), lines, auth)
 	}))
 	mux.HandleFunc("POST /api/agent-sites/{site}/sessions/{id}/goal", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.Mine(r, r.PathValue("site"), r.PathValue("id"), auth); err != nil {
+			return nil, err
+		}
 		x, err := platform.BodyObject(r)
 		if err != nil {
 			return nil, err
@@ -91,6 +121,9 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		return s.Goal(r.Context(), r.PathValue("site"), key, r.PathValue("id"), field(x, "action"), truthyString(x, "condition"), orZero(JSNumber(get(x, "maxTurns"))), auth)
 	}))
 	mux.HandleFunc("POST /api/agent-sites/{site}/sessions/{id}/steer", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.Mine(r, r.PathValue("site"), r.PathValue("id"), auth); err != nil {
+			return nil, err
+		}
 		x, err := platform.BodyObject(r)
 		if err != nil {
 			return nil, err
@@ -102,6 +135,9 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		return s.Steer(r.Context(), r.PathValue("site"), key, r.PathValue("id"), field(x, "text"), mode, auth)
 	}))
 	mux.HandleFunc("POST /api/agent-sites/{site}/sessions/{id}/approvals/{approval}", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.Mine(r, r.PathValue("site"), r.PathValue("id"), auth); err != nil {
+			return nil, err
+		}
 		x, err := platform.BodyObject(r)
 		if err != nil {
 			return nil, err
@@ -110,6 +146,9 @@ func (s *Sites) Routes(mux *http.ServeMux, a *app.App) {
 		return s.Approve(r.Context(), r.PathValue("site"), key, r.PathValue("id"), r.PathValue("approval"), allowed == true, truthyString(x, "denyMessage"), auth)
 	}))
 	mux.HandleFunc("POST /api/agent-sites/{site}/sessions/{id}/interrupt", h(func(w http.ResponseWriter, r *http.Request, key string, auth bool) (any, error) {
+		if err := s.Mine(r, r.PathValue("site"), r.PathValue("id"), auth); err != nil {
+			return nil, err
+		}
 		return s.Stop(r.Context(), r.PathValue("site"), key, r.PathValue("id"), auth)
 	}))
 }

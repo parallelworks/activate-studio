@@ -73,6 +73,21 @@ const STOPWORDS = new Set([
  * case-insensitively; partial matches happen only when asked for with *.
  */
 export interface QueryItem { text: string; phrase: boolean; prefix: boolean }
+/** Each bare word's text for full-text matching, kept out of the JSON. */
+const ftsWords = new WeakMap<QueryItem, string>()
+const fts = (i: QueryItem) => ftsWords.get(i) ?? i.text
+
+/**
+ * A bare word for full-text matching. Quotes and stars go, as in its text,
+ * but an apostrophe between two letters or digits stays: the indexed text
+ * was split there, so "O'Brien" must match the tokens "o" "brien", which
+ * "OBrien" (one token, "obrien") never does.
+ */
+export function ftsWord(w: string): string {
+  const r = [...w]
+  const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  return r.filter((c, i) => c === "'" ? word(r[i - 1]) && word(r[i + 1]) : c !== '"' && c !== '*').join('')
+}
 export interface QueryGroup { items: QueryItem[]; negatives: QueryItem[] }
 export interface ParsedQuery {
   /** OR-separated groups; within a group every item must match. */
@@ -84,7 +99,7 @@ export interface ParsedQuery {
 
 export function parseSearchQuery(raw: string): ParsedQuery {
   const s = raw.trim()
-  type Tok = { text: string; phrase: boolean; neg: boolean; prefix: boolean; op?: 'OR' | 'AND' }
+  type Tok = { text: string; words?: string; phrase: boolean; neg: boolean; prefix: boolean; op?: 'OR' | 'AND' }
   const toks: Tok[] = []
   let hasOperators = false
   let pendingNot = false
@@ -102,10 +117,11 @@ export function parseSearchQuery(raw: string): ParsedQuery {
     if (w === 'OR' || w === 'AND') { toks.push({ text: w, phrase: false, neg: false, prefix: false, op: w }); hasOperators = true; continue }
     if (w === 'NOT') { pendingNot = true; hasOperators = true; continue }
     const prefix = w.endsWith('*')
+    const words = ftsWord(w)
     w = w.replace(/["'*]/g, '')
     if (!w) continue
     if (neg || pendingNot || prefix) hasOperators = true
-    toks.push({ text: w, phrase: false, neg: neg || pendingNot, prefix })
+    toks.push({ text: w, words, phrase: false, neg: neg || pendingNot, prefix })
     pendingNot = false
   }
   const groups: QueryGroup[] = [{ items: [], negatives: [] }]
@@ -113,6 +129,7 @@ export function parseSearchQuery(raw: string): ParsedQuery {
     if (t.op === 'OR') { groups.push({ items: [], negatives: [] }); continue }
     if (t.op === 'AND') continue
     const item = { text: t.text, phrase: t.phrase, prefix: t.prefix }
+    if (t.words) ftsWords.set(item, t.words)
     if (t.neg) groups[groups.length - 1].negatives.push(item)
     else groups[groups.length - 1].items.push(item)
   }
@@ -132,10 +149,10 @@ const ftsQuote = (t: string) => `"${t.replace(/"/g, '')}"`
 export function ftsExprFor(parsed: ParsedQuery): string {
   const parts: string[] = []
   for (const g of parsed.groups) {
-    const pos = g.items.map(i => ftsQuote(i.text) + (i.prefix ? '*' : ''))
+    const pos = g.items.map(i => ftsQuote(fts(i)) + (i.prefix ? '*' : ''))
     if (!pos.length) continue
     let e = pos.length > 1 ? `(${pos.join(' AND ')})` : pos[0]
-    for (const n of g.negatives) e = `(${e} NOT ${ftsQuote(n.text)})`
+    for (const n of g.negatives) e = `(${e} NOT ${ftsQuote(fts(n))})`
     parts.push(e)
   }
   return parts.length > 1 ? parts.join(' OR ') : (parts[0] ?? '')
@@ -156,10 +173,10 @@ export function ftsExprBare(query: string): string | null {
   const parts: string[] = []
   for (const g of parseSearchQuery(query).groups) {
     const pos: string[] = []
-    for (const i of g.items) { const b = bare(i.text); if (b === null) return null; pos.push(b + (i.prefix ? '*' : '')) }
+    for (const i of g.items) { const b = bare(fts(i)); if (b === null) return null; pos.push(b + (i.prefix ? '*' : '')) }
     if (!pos.length) continue
     let e = pos.length > 1 ? `(${pos.join(' AND ')})` : pos[0]
-    for (const n of g.negatives) { const b = bare(n.text); if (b === null) return null; e = `(${e} NOT ${b})` }
+    for (const n of g.negatives) { const b = bare(fts(n)); if (b === null) return null; e = `(${e} NOT ${b})` }
     parts.push(e)
   }
   return parts.length ? (parts.length > 1 ? parts.join(' OR ') : parts[0]) : null
@@ -167,7 +184,22 @@ export function ftsExprBare(query: string): string | null {
 
 const FTS_COLUMNS = `rpath(sname, sroll)||'/'||vrpentries.name, vrpentries.name, size, mtime, ` +
   `replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ')`
-const FTS_FROM = (expr: string) => `FROM vrpentries INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ${q(expr)}`
+const FTS_FROM = (expr: string, entries = 'vrpentries') => `FROM ${entries} INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ${q(expr)}`
+/** The rows of GUFI's vrpentries, a folder's own entries and those it
+ *  rolled up, with only the columns the walk uses. vrpentries joins every
+ *  summary and entry column through two nested views and a UNION, and
+ *  preparing it in each folder took longer than the search itself. It needs
+ *  summary.isrolledup, which GUFI 0.8.0 added. */
+const WALK_ENTRIES = 'SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 ' +
+  'UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode'
+
+/** WALK_ENTRIES as a TEMP view each walk thread makes once (-I): gufi_query
+ * compiles every statement again in every folder, and the view's text is
+ * parsed once, where the subquery was parsed at each use. Its LIMIT -1 keeps
+ * SQLite from flattening the UNION ALL into each query with an ORDER BY ...
+ * LIMIT or a join, which compiles a sorted merge of both arms in every
+ * folder; the view runs as one subquery instead. */
+const WALK_FILES = 'walk_files'
 
 /** How much of a passage a search by meaning shows. */
 const PASSAGE_CHARS = 200
@@ -219,7 +251,7 @@ export function nameRank(parsed: ParsedQuery): string {
   const whole = clean(first.map(i => i.text).join(' '))
   const lead = clean(first[0]?.text ?? '')
   if (!whole) return '2'
-  return `CASE WHEN name LIKE ${q(whole)} OR name LIKE ${q(whole + '.%')} THEN 0 WHEN name LIKE ${q(lead + '%')} THEN 1 ELSE 2 END`
+  return `CASE WHEN ${likeOver('name', whole)} OR ${likeOver('name', whole + '.%')} THEN 0 WHEN ${likeOver('name', lead + '%')} THEN 1 ELSE 2 END`
 }
 
 /** A full-text row as a hit, its path already relative to the library. */
@@ -242,10 +274,62 @@ function likeClause(col: string, term: string): string {
   const t = term.replace(/%/g, '')
   if (!t.replace(/_/g, '')) return '0'
   // An underscore is part of many file names: NIST_SP811 matches itself.
-  if (t.includes('_')) return `${col} LIKE ${q('%' + t.replace(/\\/g, '\\\\').replace(/_/g, '\\_') + '%')} ESCAPE '\\'`
-  if (t.length > 3) return `${col} LIKE ${q('%' + t + '%')}`
+  if (t.includes('_')) return likeOver(col, '%' + t.replace(/\\/g, '\\\\').replace(/_/g, '\\_') + '%', LIKE_ESCAPE)
+  if (t.length > 3) return likeOver(col, '%' + t + '%')
   const starts = ['', ' ', '-', '_', '.', '(', '[', ',', ...(col === 'name' ? [] : ['/'])]
-  return '(' + starts.map(sep => `${col} LIKE ${q((sep ? '%' + sep : '') + t + '%')}`).join(' OR ') + ')'
+  // LIKE reads a bare "_" as any one character.
+  return '(' + starts.map(sep => sep === '_'
+    ? likeOver(col, '%\\_' + t.replace(/\\/g, '\\\\') + '%', LIKE_ESCAPE)
+    : likeOver(col, (sep ? '%' + sep : '') + t + '%')).join(' OR ') + ')'
+}
+
+const LIKE_ESCAPE = ` ESCAPE '\\'`
+
+/**
+ * col LIKE pattern, matched as a person reads a name: a letter in either
+ * case, in a name kept precomposed (NFC) or decomposed (NFD), as macOS and
+ * files from it often keep them. SQLite's LIKE folds ASCII letters alone
+ * and compares the rest byte for byte, and GUFI's SQLite has no ICU, so a
+ * pattern with other characters is tried in both forms, with its letters
+ * lowered and their capitals in the column replaced by them. escape is ''
+ * or LIKE_ESCAPE. internal/gufi's likeOver writes the same SQL.
+ */
+export function likeOver(col: string, pattern: string, escape = ''): string {
+  if (!/[\u0080-\uffff]/.test(pattern)) return `${col} LIKE ${q(pattern)}${escape}`
+  const nfc = pattern.normalize('NFC')
+  const nfd = pattern.normalize('NFD')
+  const c = foldedLike(col, nfc, escape)
+  return nfd === nfc ? c : `(${c} OR ${foldedLike(col, nfd, escape)})`
+}
+
+function foldedLike(col: string, pattern: string, escape: string): string {
+  let out = ''
+  const seen = new Set<string>()
+  for (const c of pattern) {
+    const pair = casePair(c)
+    if (!pair) {
+      out += c
+      continue
+    }
+    const [lo, up] = pair
+    out += lo
+    if (!seen.has(up)) {
+      seen.add(up)
+      col = `replace(${col}, ${q(up)}, ${q(lo)})`
+    }
+  }
+  return `${col} LIKE ${q(out)}${escape}`
+}
+
+/** A non-ASCII letter's lower and upper case where each is one character
+ *  that maps back to the other (not ß, whose capital is SS, nor the final
+ *  sigma, whose capital lowers to σ), or null. */
+function casePair(c: string): [string, string] | null {
+  if ((c.codePointAt(0) ?? 0) < 0x80) return null
+  const lo = c.toLowerCase()
+  const up = c.toUpperCase()
+  if (lo === up || [...lo].length !== 1 || [...up].length !== 1) return null
+  return up.toLowerCase() === lo && lo.toUpperCase() === up ? [lo, up] : null
 }
 
 function whereOver(col: string, parsed: ParsedQuery): string {
@@ -298,6 +382,42 @@ export function blendHits(fts: SearchHit[], names: SearchHit[], vec: SearchHit[]
 /** The threads a gufi_query here runs with: one per processor core, up to
  *  16. A remote one gets its host's (remoteQuery). */
 const LOCAL_THREADS = Math.min(Math.max(os.availableParallelism?.() ?? os.cpus().length, 1), 16)
+
+const COUNTED_TTL_MS = 5 * 60_000
+const folderCounts = new Map<string, { n: number; at: number }>()
+
+/** The threads a walk over local index roots gets. gufi_query sets each
+ *  thread up one after another before the walk starts, at about the cost of
+ *  searching one folder, so a tree of f folders is walked fastest by about
+ *  √f threads: 1 for one folder, all of them from threads² folders on. */
+export function walkThreads(roots: string[]): number {
+  const f = roots.reduce((sum, r) => sum + treeFolders(r, LOCAL_THREADS * LOCAL_THREADS), 0)
+  return Math.min(LOCAL_THREADS, Math.max(1, Math.ceil(Math.sqrt(f))))
+}
+
+/** The folders of an index tree, up to limit. A count of at least a quarter
+ *  of limit is kept for COUNTED_TTL_MS; a smaller tree is counted on every
+ *  walk, for less than a millisecond, so it is never walked with too few
+ *  threads after it grows. */
+function treeFolders(root: string, limit: number): number {
+  const c = folderCounts.get(root)
+  if (c && Date.now() - c.at < COUNTED_TTL_MS) return Math.min(c.n, limit)
+  let n = 0
+  const queue = [root]
+  while (queue.length && n < limit) {
+    const dir = queue.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    n++
+    for (const e of entries) if (e.isDirectory()) queue.push(path.join(dir, e.name))
+  }
+  if (n * 4 >= limit) folderCounts.set(root, { n, at: Date.now() })
+  return n
+}
 
 export async function queryPerDir(sql: string, opts: { threads?: number; subdir?: string; indexRoot?: string } = {}): Promise<string[][]> {
   const root = opts.indexRoot ?? GUFI_INDEX
@@ -415,6 +535,9 @@ export async function searchNames(queryText: string, limit = 20, indexRoot?: str
 export interface WalkLimits {
   names: number; paths: number; words: number; wordsPerDir: number; vectors: number; vectorsPerDir: number
   studioText: boolean; studioVectors: boolean; external: string | null
+  /** Every folder has GUFI 0.8.0's summary columns, so the walk reads the
+   *  entries and summary tables itself (indexFormat's readsEntries). */
+  directEntries?: boolean
 }
 
 /** The basename pattern for external databases in the shared text and
@@ -508,7 +631,7 @@ export function nameFilterSql(groups: NameTok[][], roots: string[], pre: string,
   const one = (t: NameTok): string => {
     if (t.kind === 'glob') {
       const col = t.text.includes('/') ? `ltrim(${rel}||'/'||${name}, '/')` : name
-      return `${col} LIKE ${q(globLike(t.text))} ESCAPE '\\'`
+      return likeOver(col, globLike(t.text), LIKE_ESCAPE)
     }
     const n = likeClause(name, t.text)
     return words === 'name' ? n : `(${n} OR ${likeClause(rel, t.text)})`
@@ -599,6 +722,8 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   if (nWhere === '0' && pWhere === '0' && !studioWords && !studioVecs && !external) return null
   const cols = 'k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT'
   const rp = `rpath(sname, sroll)||'/'||name`
+  const entries = lim.directEntries ? WALK_FILES : 'vrpentries'
+  const named = lim.directEntries ? `${WALK_FILES} vrpentries` : 'vrpentries'
   // What a thread keeps of each kind; the final step keeps vectors' own limit.
   const held = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors * 3} END`
   // gufi_query compiles every statement again in every directory, which on a
@@ -606,23 +731,26 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
   // one trim, first, keeping each kind's best (it also bounds what an
   // external database and the previous directory added, whichever of their
   // steps failed), then one insert per kind of table read.
-  const E: string[] = [`DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > ${held});`]
+  // The trim waits until t holds 4x what is kept (a LIMIT of 0 skips its
+  // subquery): trimming in every folder cost a big tree more than it saved.
+  const keep = lim.names + lim.paths + lim.words + lim.vectors * 3
+  const E: string[] = [`DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > ${held} LIMIT CASE WHEN (SELECT count(*) FROM t) > ${4 * keep} THEN -1 ELSE 0 END);`]
   const names = nWhere !== '0'
-    ? `SELECT * FROM (SELECT 'n', ${rank}, ${rp}, name, size, mtime, '' FROM vrpentries WHERE ${nWhere} ORDER BY 2, 3 LIMIT ${lim.names})` : ''
+    ? `SELECT * FROM (SELECT 'n', ${rank}, ${rp}, name, size, mtime, '' FROM ${entries} WHERE ${nWhere} ORDER BY 2, 3 LIMIT ${lim.names})` : ''
   // Files below a folder whose path matches; a name that matches is a name
   // match already. Nearer the matching folder first.
   const paths = pWhere !== '0'
-    ? `SELECT * FROM (SELECT 'p', length(${relDir}), ${rp}, name, size, mtime, '' FROM vrpentries WHERE (${pWhere})${nWhere !== '0' ? ` AND NOT (${nWhere})` : ''} ORDER BY 2, 3 LIMIT ${lim.paths})` : ''
+    ? `SELECT * FROM (SELECT 'p', length(${relDir}), ${rp}, name, size, mtime, '' FROM ${entries} WHERE (${pWhere})${nWhere !== '0' ? ` AND NOT (${nWhere})` : ''} ORDER BY 2, 3 LIMIT ${lim.paths})` : ''
   if (names || paths) E.push(`INSERT INTO t ${[names, paths].filter(Boolean).join(' UNION ALL ')};`)
   if (studioWords) {
-    E.push(`INSERT INTO t SELECT 'f', bm25(words), ${FTS_COLUMNS} ${FTS_FROM(expr)}${and('')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
+    E.push(`INSERT INTO t SELECT 'f', bm25(words), ${FTS_COLUMNS} ${FTS_FROM(expr, named)}${and('')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   const ext: string[] = []
   if (external && expr) {
     ext.push(
       `INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
-      `FROM extdb.ext_bm25_by_file JOIN vrpentries e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime ` +
+      `FROM extdb.ext_bm25_by_file JOIN ${entries} e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime ` +
       `WHERE ext_bm25_by_file MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   if (external && vecs.length) {
@@ -630,10 +758,35 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
       `FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
-      `JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime ` +
+      `JOIN ${entries} e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime ` +
       `WHERE length(x.embedding) >= 1536${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
+  // GUFI's common external schema (ext_assets, the fts5 table ext_bm25 and
+  // the vec0 table ext_vectors, published in GUFI's examples), matched to
+  // the directory's entries by inode and mtime; a vector counts its native
+  // dimensions, the first part of the 4096 floats stored. Each statement is
+  // an --external-copy of its own, so a file that holds the earlier schema,
+  // or text without vectors, fails only the statements whose tables it lacks.
+  const common: string[] = []
+  if (external && expr) {
+    common.push(
+      `INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
+      `replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
+      `FROM extdb.ext_bm25 JOIN ${entries} e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime ` +
+      `WHERE ext_bm25 MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
+  }
+  if (external && vecs.length) {
+    common.push(
+      `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
+      `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
+      `FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
+      `JOIN ${entries} e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime ` +
+      `WHERE x.vector_native_dimensions * 4 = length(qv.qe)${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
+  }
   if (studioVecs) {
+    // A directory with no passages has no gvec, where the long statement
+    // below fails after it is parsed; this one fails there first.
+    E.push('SELECT 1 FROM gvec LIMIT 0;')
     // The directory's own model picks the query vector; a directory whose
     // model has none here fails this step alone, as the last one.
     const qe = '(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)'
@@ -642,21 +795,28 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       // on these unit vectors) so the two forms rank alike.
       ? `INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, ${qe}) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
         `${CHUNK_SNIPPET} ` +
-        `FROM vrpentries e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE ${filter('e.')}) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`
+        `FROM ${entries} e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE ${filter('e.')}) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`
       : `INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
         `${CHUNK_SNIPPET} ` +
         `FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH ${qe} ORDER BY distance LIMIT ${lim.vectorsPerDir}) k ` +
-        `JOIN gchunks g ON g.cid = k.cid JOIN vrpentries e ON e.inode = g.tinode;`,
+        `JOIN gchunks g ON g.cid = k.cid JOIN ${entries} e ON e.inode = g.tinode;`,
     )
   }
   const cap = `CASE k WHEN 'n' THEN ${lim.names} WHEN 'p' THEN ${lim.paths} WHEN 'f' THEN ${lim.words} ELSE ${lim.vectors} END`
   const I = [`CREATE TABLE t (${cols});`]
+  if (lim.directEntries) I.push(`CREATE TEMP VIEW ${WALK_FILES} AS ${WALK_ENTRIES} LIMIT -1;`)
   if (vecs.length) I.push('CREATE TABLE qv (pat TEXT, qe BLOB);', `INSERT INTO qv VALUES ${vecs.map(v => `(${q(v.pattern)}, X'${v.hex}')`).join(', ')};`)
   if (!E.length) E.push('SELECT 1 WHERE 0;')
   return [
     '-I', I.join(' '),
     '-K', `CREATE TABLE agg (${cols});`,
     ...(ext.length ? ['--external-copy', external!, ext.join(' ')] : []),
+    ...common.flatMap(s => ['--external-copy', external!, s]),
+    // Every statement of -E reads the folder's files, and compiling them is
+    // most of a folder's cost, so in the tables the Studio knows a folder
+    // with no files of its own or rolled up skips -E (-a 0 runs -E only
+    // when -S returns a row; the row prints as an empty line).
+    ...(lim.directEntries ? ['-a', '0', '-S', `SELECT '' WHERE EXISTS (SELECT 1 FROM ${WALK_FILES});`] : ['-a', '1']),
     '-E', E.join(' '),
     '-J', 'INSERT INTO agg SELECT * FROM t;',
     // Each file once per kind (its best row: several chunks of one file can
@@ -727,6 +887,7 @@ export async function walkSearch(queryText: string, lim: WalkLimits, indexRoots:
   const printed = remote ? indexRoots.map(r => remoteIndexRoot(r)) : indexRoots.map(r => path.resolve(r))
   const stages = onePassStages(queryText, lim, printed, vectors, refine)
   if (!stages) return []
+  const threads = remote ? LOCAL_THREADS : walkThreads(printed)
   const exec = async (current: boolean) => {
     // An older GUFI is asked again without what it may not know:
     // --no-print-sql-on-err (which keeps a failed step's error to one short
@@ -736,7 +897,7 @@ export async function walkSearch(queryText: string, lim: WalkLimits, indexRoots:
       const i = s.indexOf('--external-copy')
       if (i >= 0) s = [...s.slice(0, i), ...s.slice(i + 3)]
     }
-    const args = ['-n', String(LOCAL_THREADS), '-d', DELIM, '-a', '1', ...(current ? ['--no-print-sql-on-err'] : []), ...s]
+    const args = ['-n', String(threads), '-d', DELIM, ...(current ? ['--no-print-sql-on-err'] : []), ...s]
     return remote ? remoteQueryMany(indexRoots, args) : (await runQuery([...args, ...printed])).stdout
   }
   const stdout = await exec(true).catch(e => (unknownOption(e) ? exec(false) : Promise.reject(e)))

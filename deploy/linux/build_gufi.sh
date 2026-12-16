@@ -18,7 +18,7 @@
 #
 # Usage: deploy/linux/build_gufi.sh
 #   GUFI_REF     GUFI branch, tag or commit (default: the commit of GUFI's
-#                0.8.0 tag, deploy/common/pins.sh)
+#                0.8.1 tag, deploy/common/pins.sh)
 #   GUFI_SRC     an existing GUFI checkout to build as it is, instead of
 #                cloning GUFI_REF
 #   OUT_DIR      where the outputs go (default deploy/linux/out)
@@ -28,6 +28,10 @@
 #   GUFI_LEMBED  0 for the lean build: sqlite-vec without sqlite-lembed and
 #                llama.cpp (deploy/common/gufi-no-lembed.patch, applied to
 #                GUFI's source, adds the DEP_LEMBED switch it builds with)
+#   MAX_GLIBC    the newest glibc a file in the tree may need (default 2.34,
+#                elf_check.py's); a tree for the build host alone, as ci.yml
+#                builds for the Go tests on an Ubuntu runner, gives the
+#                host's own
 #
 # Outputs in OUT_DIR: gufi-linux-x86_64.tar.gz (gufi/ with bin, lib,
 # licenses, README.txt and manifest.json) and its .sha256; the lean build is
@@ -46,7 +50,7 @@ CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
 ASSET=gufi-linux-x86_64
 LEMBED="${GUFI_LEMBED:-1}"
 case "$LEMBED" in 1) ;; 0) ASSET=gufi-vec-linux-x86_64 ;; *) die "GUFI_LEMBED is 1 or 0" ;; esac
-GUFI_REF="${GUFI_REF:-$GUFI_COMMIT}"   # tag 0.8.0
+GUFI_REF="${GUFI_REF:-$GUFI_COMMIT}"   # tag 0.8.1
 
 # The ref can come from a workflow's free-text input and goes to git.
 [[ "$GUFI_REF" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || die "GUFI_REF is not a branch, tag or commit: '$GUFI_REF'"
@@ -331,11 +335,11 @@ PY
 echo "Checking the tree..."
 NEED_LEMBED=lib/lembed0.so
 [ "$LEMBED" = 1 ] || NEED_LEMBED=
-for f in bin/gufi_query bin/gufi_dir2index bin/gufi_sqlite3 lib/gufi_vt.so lib/vec0.so $NEED_LEMBED \
+for f in bin/gufi_query bin/gufi_dir2index bin/gufi_trace2index bin/gufi_sqlite3 lib/gufi_vt.so lib/vec0.so $NEED_LEMBED \
   lib/libgomp.so.1 lib/libpcre2-8.so.0 licenses/GUFI-LICENSE.txt manifest.json; do
   [ -s "$TREE/$f" ] || die "the tree has no $f"
 done
-python3 -I "$HERE/elf_check.py" --root "$TREE" --list "$TREE" || die "the ELF check failed (above)"
+python3 -I "$HERE/elf_check.py" --root "$TREE" --max-glibc "${MAX_GLIBC:-2.34}" --list "$TREE" || die "the ELF check failed (above)"
 # Run what was built, from a clean environment, with nothing of the build's
 # (the build tree and PCRE2's prefix are still on disk here, so a library
 # found there would hide a missing one: the loader is told to use only the

@@ -179,11 +179,12 @@ export async function indexRoutes(app: FastifyInstance): Promise<void> {
     const body = (req.body ?? {}) as Record<string, unknown>
     const settings = await saveIndexSettings('kb', body)
     forgetExtractors()
-    // A change of depth, or of the speed of search by meaning, touches no
-    // file: the sync applies it, soon (indexing.ts). The libraries built
-    // here follow the main folder's speed.
-    if (['depth', 'documents', 'ocr', 'meaning', 'embeddings', 'meaningSpeed'].some(k => body[k] !== undefined)) requestSweep()
-    if (body.meaningSpeed !== undefined) requestAllLibrarySyncs()
+    // A change of depth, of the speed of search by meaning, or of the
+    // endpoint model touches no file: the sync applies it, soon
+    // (indexing.ts). The libraries built here follow the main folder's
+    // speed and model.
+    if (['depth', 'documents', 'ocr', 'meaning', 'embeddings', 'meaningSpeed', 'embedModel'].some(k => body[k] !== undefined)) requestSweep()
+    if (body.meaningSpeed !== undefined || body.embedModel !== undefined) requestAllLibrarySyncs()
     return { settings, threads: threadsFor(), readers: extractorReport(readerOptions()) }
   })
 

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type Client struct {
 	probes      map[string]probeHit
 	pings       map[string]pingHit
 	now         func() time.Time
+	// anthropicQuirks is what each model at an Anthropic endpoint refused.
+	anthropicQuirks map[string]anthropicQuirks
 }
 
 // CallFailure is lastCallFailure.
@@ -103,7 +106,7 @@ func New(base, key func() string) *Client {
 		sk = "local"
 	}
 	return &Client{
-		Base: base, Key: key, HTTP: &http.Client{},
+		Base: base, Key: key, HTTP: &http.Client{CheckRedirect: keepKeyOnHost},
 		SidecarBase:     strings.TrimRight(os.Getenv("SIDECAR_MODEL_URL"), "/"),
 		SidecarKey:      sk,
 		SidecarEndpoint: os.Getenv("SIDECAR_ENDPOINT"),
@@ -165,6 +168,9 @@ func Headers(key string, ep *modelkeys.Endpoint) http.Header {
 	case "x-api-key":
 		h.Set("x-api-key", key)
 	}
+	if IsAnthropic(ep) && h.Get("anthropic-version") == "" {
+		h.Set("anthropic-version", AnthropicVersion)
+	}
 	return h
 }
 
@@ -181,8 +187,8 @@ func WithQuery(u string, ep *modelkeys.Endpoint) string {
 
 // reach is a request whose network failure reads as a sentence about the
 // host.
-func (c *Client) reach(req *http.Request) (*http.Response, error) {
-	res, err := c.HTTP.Do(req)
+func (c *Client) reach(req *http.Request, ep *modelkeys.Endpoint) (*http.Response, error) {
+	res, err := c.Do(req, ep)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || req.Context().Err() != nil {
 			return nil, err
@@ -235,27 +241,42 @@ func (c *Client) LastFailure() *CallFailure {
 	return c.lastFailure
 }
 
-// ModelFailure is modelFailure(id).
-func (c *Client) ModelFailure(id string) (ModelFailure, bool) {
+// failKey is where a model's last outcome is kept: the model, and the
+// credential that called it (a hash, never the key), "" meaning the
+// gateway's own. A call that failed with one person's key says nothing
+// of the model under another's, so each is remembered apart.
+func (c *Client) failKey(key, id string) string {
+	if key == "" && c.Key != nil {
+		key = c.Key()
+	}
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:8]) + "|" + id
+}
+
+// ModelFailure is modelFailure(id) for calls made with key ("" for the
+// gateway's own).
+func (c *Client) ModelFailure(key, id string) (ModelFailure, bool) {
+	k := c.failKey(key, id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	f, ok := c.failures[id]
+	f, ok := c.failures[k]
 	return f, ok
 }
 
-// RecordOutcome is recordModelOutcome.
-func (c *Client) RecordOutcome(id string, failure *ModelFailure) {
+// RecordOutcome is recordModelOutcome, for calls made with key.
+func (c *Client) RecordOutcome(key, id string, failure *ModelFailure) {
 	if id == "" {
 		return
 	}
+	k := c.failKey(key, id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if failure != nil {
 		f := *failure
 		f.At = iso(c.now())
-		c.failures[id] = f
+		c.failures[k] = f
 	} else {
-		delete(c.failures, id)
+		delete(c.failures, k)
 	}
 }
 
@@ -371,7 +392,7 @@ func (c *Client) ListModels(ctx context.Context, key string, baseURL string, ep 
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", WithQuery(ModelsURL(base), target), nil)
 	req.Header = Headers(key, target)
-	res, err := c.reach(req)
+	res, err := c.reach(req, target)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +429,7 @@ func NotFoundMessage(tried, base string) string {
 		return fmt.Sprintf("%s does not exist (404). The base URL ends before /chat/completions: try %s%s.", tried, origin, trimmed)
 	}
 	if regexp.MustCompile(`(?i)/v\d+[a-z0-9]*$`).MatchString(path) {
-		return fmt.Sprintf("%s does not exist (404). If %s is the right address, the endpoint does not list its models: type their names under Advanced (Settings, Model access, OpenAI-compatible endpoint), and Test then tries a chat completion with the first.", tried, base)
+		return fmt.Sprintf("%s does not exist (404). If %s is the right address, the endpoint does not list its models: type their names under Advanced (Settings, Accounts, OpenAI-compatible endpoint), and Test then tries a chat completion with the first.", tried, base)
 	}
 	return fmt.Sprintf("%s does not exist (404). An OpenAI-compatible base URL usually ends in a version, such as %s%s/v1.", tried, origin, path)
 }
@@ -648,7 +669,7 @@ func orEmpty(s []string) []string {
 
 func strp(s string) *string { return &s }
 
-func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, model, ck string) (int, string, error) {
+func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, ep *modelkeys.Endpoint, model, ck string) (int, string, error) {
 	c.mu.Lock()
 	if hit, ok := c.pings[ck]; ok && c.now().Sub(hit.at) < probeTTL {
 		c.mu.Unlock()
@@ -659,7 +680,7 @@ func (c *Client) pingCompletion(ctx context.Context, u string, h http.Header, mo
 	req, _ := http.NewRequestWithContext(pctx, "POST", u, bytes.NewReader(orderedPing(model)))
 	req.Header = h.Clone()
 	req.Header.Set("Content-Type", "application/json")
-	res, err := c.HTTP.Do(req)
+	res, err := c.Do(req, ep)
 	if err != nil {
 		cancel()
 		return 0, "", err
@@ -713,14 +734,14 @@ func (c *Client) Health(ctx context.Context, key, baseURL string, ids bool, endp
 	if len(typed) > 0 {
 		epj, _ := json.Marshal(ep)
 		sum := sha256.Sum256([]byte(fmt.Sprintf("[%q,%q,%s]", apiBase, key, epj)))
-		status, text, err = c.pingCompletion(ctx, tried, headers, typed[0], hex.EncodeToString(sum[:]))
+		status, text, err = c.pingCompletion(ctx, tried, headers, ep, typed[0], hex.EncodeToString(sum[:]))
 	} else {
 		hctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(hctx, "GET", tried, nil)
 		req.Header = headers
 		var res *http.Response
-		res, err = c.HTTP.Do(req)
+		res, err = c.Do(req, ep)
 		if err == nil {
 			b, _ := io.ReadAll(res.Body)
 			res.Body.Close()
@@ -871,7 +892,7 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 		b, _ := jsonobj.Marshal(o)
 		req, _ := http.NewRequestWithContext(sctx, "POST", u, bytes.NewReader(b))
 		req.Header = headers.Clone()
-		res, err := c.HTTP.Do(req)
+		res, err := c.Do(req, target)
 		if err != nil {
 			return result{}, err
 		}
@@ -1001,3 +1022,61 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 	}
 	return ToolProbe{"failed", fmt.Sprintf("%d: %s", r.status, reason)}
 }
+
+// keepKeyOnHost follows a redirect as net/http does, but a key sent in a
+// header of its own (x-api-key, api-key) and the endpoint's own header
+// values, which are kept as secrets whatever their names, do not follow it
+// to another host. A value the Studio sent over the endpoint's goes on, and
+// the Studio's own Content-Type and anthropic-version go in place of the
+// endpoint's. net/http drops only Authorization and Cookie there, and keeps
+// them for a subdomain.
+func keepKeyOnHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.URL.Host != via[0].URL.Host {
+		req.Header.Del("x-api-key")
+		req.Header.Del("api-key")
+		if ep, _ := req.Context().Value(endpointKey{}).(*modelkeys.Endpoint); ep != nil {
+			for _, x := range ep.Headers {
+				k := http.CanonicalHeaderKey(x.Name)
+				if studioValue(k, x.Value) {
+					continue
+				}
+				// net/http hands every hop the first request's slices.
+				vv := slices.DeleteFunc(slices.Clone(req.Header[k]), func(v string) bool { return v == x.Value })
+				if len(vv) == 0 {
+					delete(req.Header, k)
+				} else {
+					req.Header[k] = vv
+				}
+			}
+			// Every body the Studio sends a model is JSON.
+			if req.GetBody != nil && req.Header.Get("Content-Type") == "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if IsAnthropic(ep) && req.Header.Get("anthropic-version") == "" {
+				req.Header.Set("anthropic-version", AnthropicVersion)
+			}
+		}
+	}
+	return nil
+}
+
+// studioValue is whether v is a value the Studio sends k with itself, which
+// is no secret whoever configured it.
+func studioValue(k, v string) bool {
+	switch k {
+	case "Accept":
+		return v == "text/event-stream"
+	case "Content-Type":
+		return v == "application/json"
+	case "Anthropic-Version":
+		return v == AnthropicVersion
+	}
+	return false
+}
+
+// endpointKey holds, in a request's context, the endpoint whose headers it
+// carries, for keepKeyOnHost.
+type endpointKey struct{}

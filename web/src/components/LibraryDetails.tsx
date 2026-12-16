@@ -1,6 +1,10 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, CopyButton, Loader, Meter, RelativeTime, TagList, formatBytes } from '@parallelworks/ui'
 import { api, currentLibrary, onLibraryChange, type EntryDetails } from '../api'
+import { type MachineRef, shortMachine } from '../machines'
+import { MachineLabel } from './MachineLabel'
+import { useAppConfig } from '../config'
+import { libraryLabel } from '../libraryLabel'
 
 /**
  * The folder or file selected in the Library view's tree, and what the
@@ -23,6 +27,21 @@ export function selectLibraryEntry(next: Selection | null): void {
   selection = next
   emit()
 }
+
+const under = (p: string, root: string) => p === root || (root === '' ? true : p.startsWith(root + '/'))
+
+/** What was selected is gone (deleted, with whatever was under it). */
+export function forgetSelectionUnder(path: string): void {
+  if (selection && under(selection.path, path)) selectLibraryEntry(null)
+}
+
+/** What was selected was renamed or moved: it is selected under its new name. */
+export function renameSelection(from: string, to: string): void {
+  if (selection && under(selection.path, from)) selectLibraryEntry({ ...selection, path: to + selection.path.slice(from.length) })
+}
+
+/** What is selected now. */
+export function librarySelection(): Selection | null { return selection }
 
 function useSelection(): Selection | null {
   return useSyncExternalStore(fn => { subs.add(fn); return () => { subs.delete(fn) } }, () => selection)
@@ -52,6 +71,14 @@ export function useEntryDetails(active = true): DetailsState {
   const [lib, setLib] = useState(currentLibrary())
   useEffect(() => onLibraryChange(id => { setLib(id); forget(); selectLibraryEntry(null) }), [])
   const [state, setState] = useState<{ key: string; details: EntryDetails | null; error: string; loading: boolean }>({ key: '', details: null, error: '', loading: false })
+  // A change to the library (a transfer, an upload, a sync) reads what is
+  // selected again; the kept details were dropped (forget, above).
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const again = () => setTick(t => t + 1)
+    window.addEventListener('ade-kb-changed', again)
+    return () => window.removeEventListener('ade-kb-changed', again)
+  }, [])
   const all = lib === 'all'
   const path = !active ? null : sel?.path ?? (all ? null : '')
   const key = path === null ? '' : `${lib}|${path}`
@@ -67,7 +94,7 @@ export function useEntryDetails(active = true): DetailsState {
         .catch(e => { if (live) setState({ key, details: null, error: String((e as Error).message ?? e), loading: false }) })
     }, 120)
     return () => { live = false; window.clearTimeout(t) }
-  }, [key, path])
+  }, [key, path, tick])
   const countWhole = () => {
     if (path === null) return
     setState(s => ({ ...s, loading: true, error: '' }))
@@ -135,7 +162,7 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       )}
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div>{d.library.label} <span className="details-muted">· {d.library.kind}{d.library.writable ? ', read and write' : ', read only'}</span></div>
+        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
@@ -146,6 +173,27 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       </div>
     </div>
   )
+}
+
+/** The machine a library is on. */
+const libraryOn = ({ site, kind }: EntryDetails['library']): MachineRef => ({ name: site, kind: / over ssh$/.test(kind) ? 'ssh' : undefined })
+
+/** What a library is, as the server says it, with its machine as a label. */
+/** The library's name with its mark (libraryLabel.tsx); its kind, beside
+ *  it, says where it is. */
+function LibraryName({ library }: { library: EntryDetails['library'] }) {
+  const { libraries, signIn } = useAppConfig()
+  const l = libraries?.find(x => x.id === library.id)
+  return <>{l ? libraryLabel(l, signIn, { machine: false }) : library.label}</>
+}
+
+function LibraryKind({ library }: { library: EntryDetails['library'] }) {
+  const { site, kind } = library
+  const said = [site, shortMachine(site)].map(n => ` on ${n}`).find(n => site && kind.includes(n))
+  if (!said) return <>{kind}</>
+  const at = kind.indexOf(said)
+  const after = kind.slice(at + said.length)
+  return <>{kind.slice(0, at)} on <MachineLabel machine={libraryOn(library)} />{after}</>
 }
 
 /** A remote library's whole index before it is counted: the counts from
@@ -159,13 +207,13 @@ function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
         <div><dt>Folders</dt><dd>{d.dirs.toLocaleString()}</dd></div>
       </dl>
       <p className="details-note">
-        As of its connection test. Size and types need a pass over the whole index on {d.library.site}, which can take minutes on a large one.
+        As of its connection test. Size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.
       </p>
       {state.error && <p className="details-note">{state.error}</p>}
       <Button size="sm" loading={state.loading} onClick={() => state.count?.()}>{state.loading ? 'Counting…' : 'Count size and types'}</Button>
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div>{d.library.label} <span className="details-muted">· {d.library.kind}, read only</span></div>
+        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>

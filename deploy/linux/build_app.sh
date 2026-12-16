@@ -73,7 +73,9 @@ case "$SERVER" in node | go | go-only) ;; *) die "STUDIO_SERVER is node, go or g
 # What only this platform pins (the rest is deploy/common/pins.sh).
 # The ONNX runtime's own release for Linux x64, for the Go server's embedder.
 ORT_VERSION=1.31.0
-ORT_SHA256=cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57
+# The onnxruntime wheel the library comes out of (indexer/embed_deps.json
+# pins it by SHA-256); the library is the same for every Python.
+ORT_WHEEL=linux-x86_64-cp312
 NODE_SHA256=cb5c9ce9c80d7b8821e3a258543c71b939138cf17c74d5cc44bbe85d6dbc5ad8
 PY_SHA256=178d3d83b6e8e99285a65d3fce9c16b87952cc5efdb4d1a0e3ff3be18ff0fc9c
 # The oldest targets' libraries: RHEL 8's glibc, and the libstdc++ GCC 8
@@ -116,10 +118,10 @@ done
 mkdir -p "$APP/app/server" "$APP/app/web" "$APP/app/deploy" "$APP/node/bin" "$APP/models" "$APP/share"
 
 if [ "$SERVER" != node ]; then
-  echo "The Go server (studio-server, semantic-map)..."
+  echo "The Go server (studio-server, semantic-map, index-extract)..."
   mkdir -p "$APP/app/bin"
   (cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
-    -o "$APP/app/bin/" ./cmd/studio-server ./cmd/semantic-map)
+    -o "$APP/app/bin/" ./cmd/studio-server ./cmd/semantic-map ./cmd/index-extract)
   # The helper a library's build on another system runs, for each system
   # it is sent to: Linux x86_64 and aarch64, macOS arm64 (internal/userlibs);
   # about 25 MB each.
@@ -257,14 +259,11 @@ else
 fi
 if [ "$SERVER" != node ]; then
   echo "The ONNX runtime $ORT_VERSION library, for the Go server's embedder..."
-  ORT_DIST="onnxruntime-linux-x64-$ORT_VERSION"
-  fetch "https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_DIST.tgz" "$CACHE_DIR/$ORT_DIST.tgz" "$ORT_SHA256"
-  tar -xzf "$CACHE_DIR/$ORT_DIST.tgz" -C "$WORK" "$ORT_DIST/lib/libonnxruntime.so.$ORT_VERSION" "$ORT_DIST/LICENSE" "$ORT_DIST/ThirdPartyNotices.txt"
-  # In app/lib: the embedder looks beside studio-server and in ../lib.
-  mkdir -p "$APP/app/lib" "$APP/licenses"
-  mv "$WORK/$ORT_DIST/lib/libonnxruntime.so.$ORT_VERSION" "$APP/app/lib/libonnxruntime.so.1"
-  mv "$WORK/$ORT_DIST/LICENSE" "$APP/licenses/onnxruntime-LICENSE.txt"
-  mv "$WORK/$ORT_DIST/ThirdPartyNotices.txt" "$APP/licenses/onnxruntime-ThirdPartyNotices.txt"
+  # Out of the pinned onnxruntime wheel, since Microsoft's release archives
+  # left GitHub. In app/lib: the embedder looks beside studio-server and in
+  # ../lib.
+  python3 "$PROJECT_ROOT/indexer/fetch_embed.py" --platform "$ORT_WHEEL" --cache "$CACHE_DIR/embed" \
+    --ort-library "$APP/app/lib/libonnxruntime.so.1" --ort-licenses "$APP/licenses" --ort-version "$ORT_VERSION"
 fi
 
 echo "GUFI from $GUFI_TARBALL (deploy/linux/build_gufi.sh)..."
@@ -277,17 +276,18 @@ tar -xzf "$GUFI_TARBALL" -C "$WORK/gufi-tarball"
 # The Go version needs no sqlite-lembed: the lean GUFI (GUFI_LEMBED=0) will do.
 NEED_LEMBED=lib/lembed0.so
 [ "$SERVER" != go-only ] || NEED_LEMBED=
-for f in manifest.json bin/gufi_query bin/gufi_dir2index bin/gufi_sqlite3 lib/gufi_vt.so lib/vec0.so $NEED_LEMBED \
+for f in manifest.json bin/gufi_query bin/gufi_dir2index bin/gufi_trace2index bin/gufi_sqlite3 lib/gufi_vt.so lib/vec0.so $NEED_LEMBED \
   lib/libgomp.so.1 lib/libpcre2-8.so.0 licenses/GUFI-LICENSE.txt; do
   [ -e "$WORK/gufi-tarball/gufi/$f" ] || die "$GUFI_TARBALL has no gufi/$f; it is not an archive from build_gufi.sh"
 done
 mv "$WORK/gufi-tarball/gufi" "$APP/gufi"
 if [ "$SERVER" = go-only ]; then
-  # The Go version keeps the three GUFI tools the server runs (and gufi_vt,
-  # which runs gufi_query). The lean GUFI's programs come stripped
+  # The Go version keeps the GUFI tools the server runs (and gufi_vt,
+  # which runs gufi_query); gufi_trace2index builds a bucket library's
+  # index from its listing. The lean GUFI's programs come stripped
   # (build_gufi.sh GUFI_LEMBED=0): stripped here, after patchelf, they
   # would not load.
-  find "$APP/gufi/bin" -mindepth 1 -maxdepth 1 ! -name gufi_query ! -name gufi_dir2index ! -name gufi_sqlite3 -exec rm -f {} +
+  find "$APP/gufi/bin" -mindepth 1 -maxdepth 1 ! -name gufi_query ! -name gufi_dir2index ! -name gufi_trace2index ! -name gufi_sqlite3 -exec rm -f {} +
   rm -f "$APP"/gufi/lib/*.py
 fi
 

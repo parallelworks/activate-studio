@@ -1,4 +1,5 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { shownTimeout } from '../live'
 import { createPortal } from 'react-dom'
 import { Button, IconButton, Loader, SegmentedControl } from '@parallelworks/ui'
 import { CloseIcon, ExpandIcon, ResetIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
@@ -6,6 +7,7 @@ import { api, type PublicLibrary } from '../api'
 import { useMapLibrary } from '../mapLibrary'
 import { openInLibrary } from '../scope'
 import { LibraryScope } from './LibraryScope'
+import { plural } from '../plural'
 
 /**
  * Two views of the corpus from the index, on canvases that zoom, pan and
@@ -534,9 +536,9 @@ function reachOf(reach: Map<string, number>, dir: string): { root: string; level
 }
 const depthOf = (p: string) => p.split('/').filter(Boolean).length
 
-export function TopologyMap({ libraries = [] }: { libraries?: PublicLibrary[] }) {
+export function TopologyMap({ libraries = [], follow }: { libraries?: PublicLibrary[]; follow?: string | null }) {
   const PALETTE = accentPalette()
-  const [libId, setLib] = useMapLibrary('topology', libraries, 'kb')
+  const [libId, setLib] = useMapLibrary('topology', libraries, 'kb', follow)
   const lib = libraries.length > 1 ? libId ?? 'kb' : 'kb'
   const label = libraries.find(l => l.id === lib)?.label ?? 'the main folder'
   const [dirs, setDirs] = useState<DirRow[] | null>(null)
@@ -656,7 +658,7 @@ export function TopologyMap({ libraries = [] }: { libraries?: PublicLibrary[] })
   )
   const legend = (
     <Legend onHover={setHighlight} items={topDirs.map(d => ({
-      key: d.path, name: d.name, color: topColor(d.path), note: fmtB(d.bytes), title: `${d.path} · ${d.files.toLocaleString()} files`,
+      key: d.path, name: d.name, color: topColor(d.path), note: fmtB(d.bytes), title: `${d.path} · ${plural(d.files, 'file')}`,
       on: focus === d.path || focus.startsWith(`${d.path}/`), onClick: () => setFocus(d.path),
     }))} />
   )
@@ -752,7 +754,7 @@ function TopologyCanvas({ node, height, colorOf, onDrill, api, highlight = null 
       g.fillText(cl.node.name, vx + 5, vy + 3)
       if (!hasKids && vw > 90 && vh > 34) {
         g.font = '11px system-ui, sans-serif'
-        g.fillText(`${cl.node.files.toLocaleString()} files · ${fmtB(cl.node.bytes)}`, vx + 5, vy + 17)
+        g.fillText(`${plural(cl.node.files, 'file')} · ${fmtB(cl.node.bytes)}`, vx + 5, vy + 17)
       }
       g.restore()
     }
@@ -795,7 +797,7 @@ function TopologyCanvas({ node, height, colorOf, onDrill, api, highlight = null 
     <div className={`map-canvas${height === 'fill' ? ' fill' : ''}`}>
       <canvas ref={cv} className="treemap-canvas" tabIndex={0} aria-label="Corpus topology: zoom with + and -, move with the arrow keys, 0 resets"
         style={{ width: '100%', height: height === 'fill' ? '100%' : height, display: 'block', cursor: hover?.node.children.size ? 'pointer' : 'default' }} />
-      {hover && <div className="map-tip">{hover.node.path} · {hover.node.files.toLocaleString()} files · {fmtB(hover.node.bytes)}</div>}
+      {hover && <div className="map-tip">{hover.node.path} · {plural(hover.node.files, 'file')} · {fmtB(hover.node.bytes)}</div>}
     </div>
   )
 }
@@ -1039,10 +1041,10 @@ export function remoteProgress(p: MapProgress | null | undefined, host: string):
   if (p?.phase === 'counting') return `Counting the files with meaning vectors on ${where}.`
   if (p?.phase === 'fetching') {
     const n = p.files ?? 0, of = p.of ?? n
-    return n < of ? `Fetching the vectors of a sample of ${n.toLocaleString()} of ${of.toLocaleString()} files from ${where}.`
-      : `Fetching the vectors of ${of.toLocaleString()} files from ${where}.`
+    return n < of ? `Fetching the vectors of a sample of ${n.toLocaleString()} of ${plural(of, 'file')} from ${where}.`
+      : `Fetching the vectors of ${plural(of, 'file')} from ${where}.`
   }
-  if (p?.phase === 'drawing') return `Drawing the map from ${(p.files ?? 0).toLocaleString()} files.`
+  if (p?.phase === 'drawing') return `Drawing the map from ${plural(p.files ?? 0, 'file')}.`
   return `Making the map from the vectors on ${where}.`
 }
 
@@ -1058,7 +1060,7 @@ export function defaultMapLibrary(maps: { id: string; available: boolean; files:
   return best?.id ?? libraries.find(l => l.caps?.vectors)?.id ?? 'kb'
 }
 
-export function SemanticMap({ onOpen, libraries = [] }: { onOpen: (path: string) => void; libraries?: PublicLibrary[] }) {
+export function SemanticMap({ active = true, onOpen, libraries = [], follow }: { active?: boolean; onOpen: (path: string) => void; libraries?: PublicLibrary[]; follow?: string | null }) {
   const PALETTE = accentPalette()
   const several = libraries.length > 1
   // Without a choice kept, the largest map: asked for once.
@@ -1071,9 +1073,12 @@ export function SemanticMap({ onOpen, libraries = [] }: { onOpen: (path: string)
       .catch(() => { if (alive) setFallback('kb') })
     return () => { alive = false }
   }, [several]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [chosen, setLib] = useMapLibrary('semantic', libraries, fallback)
+  const [chosen, setLib] = useMapLibrary('semantic', libraries, fallback, follow)
   const lib = several ? chosen : 'kb'
   const base = lib ? mainOrLibrary(lib, 'semantic-map') : null
+  const shown = useRef(active)
+  shown.current = active
+  const due = useRef<(() => void) | null>(null)
   const [data, setData] = useState<MapOverview | null>(null)
   // What changes from one look to the next while a map stays the same.
   const [live, setLive] = useState<{ building: boolean; progress: MapProgress | null; error: string | null }>({ building: false, progress: null, error: null })
@@ -1096,18 +1101,23 @@ export function SemanticMap({ onOpen, libraries = [] }: { onOpen: (path: string)
   useEffect(() => { setData(null); setLive({ building: false, progress: null, error: null }) }, [base])
   useEffect(() => {
     if (!base) return
-    let alive = true, timer: ReturnType<typeof setTimeout> | undefined
+    let alive = true, stop = () => {}
     const load = () => fetch(base).then(r => r.json()).then((d: MapOverview) => {
       if (!alive) return
       setData(prev => (prev && sameMap(prev, d) ? prev : d))
       setLive({ building: !!d.building, progress: d.progress ?? null, error: d.error ?? null })
       // A map being made (a first one, or a new one over the one shown), or
-      // one waiting for its embeddings, shows when ready.
-      if (d.building || (!d.available && d.reason === 'none')) timer = setTimeout(load, d.building ? 5000 : 30_000)
+      // one waiting for its embeddings, shows when ready: asked for again
+      // while the page shows, and as it is opened.
+      if (d.building || (!d.available && d.reason === 'none')) {
+        due.current = () => { due.current = null; stop(); void load() }
+        if (shown.current) stop = shownTimeout(() => due.current?.(), d.building ? 5000 : 30_000)
+      }
     }).catch(() => { /* stays empty */ })
     void load()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
+    return () => { alive = false; stop(); due.current = null }
   }, [base, depthAsked, tick])
+  useEffect(() => { if (active) due.current?.() }, [active])
   // Another library starts with no depth asked for.
   useEffect(() => { setDepthAsked(false); setDepthError('') }, [lib])
   // A new map starts over: no cluster open, nothing extra loaded, no answers kept.
@@ -1244,7 +1254,7 @@ export function SemanticMap({ onOpen, libraries = [] }: { onOpen: (path: string)
       `${data.model ? `, made with ${data.model}` : ''}${data.remote?.fetchedAt ? `, ${ago(data.remote.fetchedAt)}` : ''})`
     : ''
   const status = open
-    ? `${(pages.get(open.c)?.length ?? 0).toLocaleString()} of ${open.count.toLocaleString()} files in ${open.label}${(pages.get(open.c)?.length ?? 0) < open.count ? '; zoom in for more' : ''}.`
+    ? `${(pages.get(open.c)?.length ?? 0).toLocaleString()} of ${plural(open.count, 'file')} in ${open.label}${(pages.get(open.c)?.length ?? 0) < open.count ? '; zoom in for more' : ''}.`
     : `${points.length.toLocaleString()} of ${((sampled ? data.of : data.files) ?? 0).toLocaleString()} files shown${fetched}; click a cluster for all of its files.`
   const remoteNotes = remote
     ? `${otherModels ? ` ${otherModels.toLocaleString()} file${otherModels === 1 ? '' : 's'} made with another model ${otherModels === 1 ? 'is' : 'are'} left out.` : ''}` +
@@ -1287,7 +1297,7 @@ export function SemanticMap({ onOpen, libraries = [] }: { onOpen: (path: string)
     <Legend chipClass="map-cluster-chip" onHover={k => setHighlight(k === null ? null : Number(k))} items={clusters.map(cl => ({
       key: String(cl.c), name: labels.get(cl.c) ?? cl.label, color: PALETTE[cl.c % PALETTE.length], note: cl.count.toLocaleString(),
       title: cl.folder && cl.folder !== cl.label ? `${cl.label} · ${cl.folder}` : cl.label,
-      ariaLabel: `${cl.label}, ${cl.count.toLocaleString()} files`, on: focus === cl.c,
+      ariaLabel: `${cl.label}, ${plural(cl.count, 'file')}`, on: focus === cl.c,
       onClick: () => setFocus(focus === cl.c ? null : cl.c),
     }))} />
   )
@@ -1761,7 +1771,7 @@ function SemanticCanvas({ clusters, links, points, mode, focus, height, palette,
   })
   const hoverCluster = hover?.kind === 'cluster' ? clusters.find(x => x.c === hover.c) : null
   const tip = hover?.kind === 'point' ? points[hover.i]?.p
-    : hoverCluster ? `${hoverCluster.label}${hoverCluster.folder && hoverCluster.folder !== hoverCluster.label ? ` (${hoverCluster.folder})` : ''} · ${hoverCluster.count.toLocaleString()} files · click for all of them`
+    : hoverCluster ? `${hoverCluster.label}${hoverCluster.folder && hoverCluster.folder !== hoverCluster.label ? ` (${hoverCluster.folder})` : ''} · ${plural(hoverCluster.count, 'file')} · click for all of them`
       : null
   const nearNote = showLinks && hover?.kind === 'point' && near?.p === points[hover.i]?.p && near.list.length
     ? `lines to its ${near.list.length} nearest files by meaning` : null

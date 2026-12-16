@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
@@ -26,9 +28,10 @@ import (
 //   - the tools: the Studio's helper (cmd/studio-remote) for the system's
 //     platform, which runs the text pass and the embedder, in
 //     ~/.activate-studio/go/<version>;
-//   - the embedding kit: ONNX Runtime's library, taken from the
-//     onnxruntime wheel indexer/embed_deps.json pins, and the model files
-//     it pins, in ~/.activate-studio/embed/<version>.
+//   - the embedding kit: ONNX Runtime's library, the one the Studio came
+//     with where that is the platform's, else taken from the onnxruntime
+//     wheel indexer/embed_deps.json pins, and the model files it pins, in
+//     ~/.activate-studio/embed/<version>.
 //
 // Each is sent to <folder>.files with a SHA256SUMS file, which the build
 // there checks with the helper before it takes the folder into use.
@@ -51,10 +54,13 @@ func helperPlatform(uname string) string { return helperPlatforms[strings.TrimSp
 
 const helperName = "studio-remote"
 
-// helperPath is the helper for a platform here: in the folder
+// helperPath is the helper for a platform here.
+func (m *Module) helperPath(platform string) string { return m.helperFile(platform, helperName) }
+
+// helperFile is a helper for a platform here, by name: in the folder
 // STUDIO_REMOTE_HELPERS names, beside the server (the packages' bin/remote),
 // or in a checkout's server-go/bin/remote; "" for none.
-func (m *Module) helperPath(platform string) string {
+func (m *Module) helperFile(platform, name string) string {
 	if platform == "" {
 		return ""
 	}
@@ -73,7 +79,7 @@ func (m *Module) helperPath(platform string) string {
 		dirs = append(dirs, filepath.Join(m.ProjectRoot, "server-go", "bin", "remote"))
 	}
 	for _, d := range dirs {
-		p := filepath.Join(d, platform, helperName)
+		p := filepath.Join(d, platform, name)
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 			return p
 		}
@@ -324,6 +330,39 @@ func (m *Module) unpackORT(f *zip.File, dest string) (string, error) {
 	return dest, os.Rename(tmp, dest)
 }
 
+// ortInWheels are the SHA-256 digests of ONNX Runtime's library in the
+// pinned Linux wheels, by platform: the same file whichever Python a wheel
+// is for. A packaged Linux Studio comes with its platform's
+// (fetch_embed.py --ort-library), so a build on another Linux system of the
+// same machine needs no download. The macOS wheels' libraries are not here:
+// they differ by Python, and the app's is signed again. A new pin needs its
+// digest here (TestShippedLibraryIsPinned says how).
+var ortInWheels = map[string]struct{ version, sha256 string }{
+	"linux-amd64": {"1.31.0", "21901b1b02233484b80888c16f4f5473742f796bf5528d5d0c4073dbe9802001"},
+	"linux-arm64": {"1.31.0", "b79d2fcf36b8870f4b2da95784a6ad846c47f05511ffa7be409c79a44f9dc9a4"},
+}
+
+// shippedLibrary is the ONNX Runtime library this Studio runs on, where it
+// is byte for byte the one in the platform's pinned wheel; "" where not.
+func (m *Module) shippedLibrary(platform string) string {
+	want, ok := ortInWheels[platform]
+	if !ok {
+		return ""
+	}
+	find := embed.FindLibrary
+	if m.ortHere != nil {
+		find = m.ortHere
+	}
+	p, err := find()
+	if err != nil {
+		return ""
+	}
+	if sum, _, err := m.digestOf(p); err != nil || sum != want.sha256 {
+		return ""
+	}
+	return p
+}
+
 // embedKit is the kit's files for a platform, downloading and unpacking
 // what is not here yet.
 func (m *Module) embedKit(ctx context.Context, platform string) ([]sendFile, error) {
@@ -331,13 +370,15 @@ func (m *Module) embedKit(ctx context.Context, platform string) ([]sendFile, err
 	if w == nil {
 		return nil, fmt.Errorf("no ONNX Runtime is pinned for %s", platform)
 	}
-	wheel, err := m.have(ctx, w, "")
-	if err != nil {
-		return nil, err
-	}
-	lib, err := m.ortLibrary(wheel, jsonv.String(get(w, "sha256")))
-	if err != nil {
-		return nil, err
+	lib := m.shippedLibrary(platform)
+	if lib == "" {
+		wheel, err := m.have(ctx, w, "")
+		if err != nil {
+			return nil, err
+		}
+		if lib, err = m.ortLibrary(wheel, jsonv.String(get(w, "sha256"))); err != nil {
+			return nil, err
+		}
 	}
 	files := []sendFile{{Name: ortName(lib), Path: lib}}
 	model := m.modelPins()
@@ -384,7 +425,7 @@ func sums(files []sendFile) string {
 // for: BUILD_START marked the version as being sent, and the build waits
 // for that mark to go. One sending per system and version at a time.
 func (m *Module) sendTools(site, key, platform, version string) {
-	m.queued(slice16(key)+"|"+site+"|go/"+version, func() {
+	m.queued(keyID(key)+"|"+site+"|go/"+version, func() {
 		m.send(site, key, "go/"+version, func(context.Context) ([]sendFile, error) { return m.toolsKit(platform) }, "the Studio's helper for "+platform)
 	})
 }
@@ -392,19 +433,14 @@ func (m *Module) sendTools(site, key, platform, version string) {
 // sendEmbed is the same for the embedding kit, which its meaning phase
 // waits for.
 func (m *Module) sendEmbed(site, key, platform, version string) {
-	m.queued(slice16(key)+"|"+site+"|embed/"+version, func() {
+	m.queued(keyID(key)+"|"+site+"|embed/"+version, func() {
 		m.send(site, key, "embed/"+version, func(ctx context.Context) ([]sendFile, error) { return m.embedKit(ctx, platform) },
 			"ONNX Runtime and the embedding model for "+platform)
 	})
 }
 
-// slice16 is key.slice(-16).
-func slice16(key string) string {
-	if len(key) <= 16 {
-		return key
-	}
-	return key[len(key)-16:]
-}
+// keyID stands for a key in the module's maps (remote.KeyID).
+func keyID(key string) string { return remote.KeyID(key) }
 
 func (m *Module) queued(k string, job func()) {
 	m.mu.Lock()
@@ -419,11 +455,16 @@ func (m *Module) queued(k string, job func()) {
 	job()
 }
 
+// sendTouch is how often a sending says it goes on, well inside the ten
+// minutes a build waits without a word.
+var sendTouch = 60 * time.Second
+
 func (m *Module) send(site, key, folder string, prepare func(context.Context) ([]sendFile, error), what string) {
 	ctx := context.Background()
-	stop := make(chan struct{})
+	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
-		t := time.NewTicker(60 * time.Second)
+		defer close(stopped)
+		t := time.NewTicker(sendTouch)
 		defer t.Stop()
 		for {
 			select {
@@ -434,11 +475,17 @@ func (m *Module) send(site, key, folder string, prepare func(context.Context) ([
 			}
 		}
 	}()
+	// What stopped the sending goes there with the end of it, for the build
+	// to say on the library's card.
+	why := ""
 	defer func() {
+		// The last touch lands before the mark goes, so none puts it back.
 		close(stop)
-		m.Pool.Run(ctx, site, key, []string{"sh", "-c", embedDone, "_", folder}, 30*time.Second)
+		<-stopped
+		m.Pool.Run(ctx, site, key, []string{"sh", "-c", embedDone, "_", folder, why}, 30*time.Second)
 	}()
 	fail := func(msg string) {
+		why = msg
 		m.Log.Warn(fmt.Sprintf("a build on %s: sending %s failed: %s", remote.SiteName(site), what, msg))
 	}
 	pctx, cancel := context.WithTimeout(ctx, fetchTotal)
@@ -446,6 +493,10 @@ func (m *Module) send(site, key, folder string, prepare func(context.Context) ([
 	cancel()
 	if err != nil {
 		fail(err.Error())
+		var d *downloadError
+		if errors.As(err, &d) {
+			why = d.plain()
+		}
 		return
 	}
 	listed, err := m.Pool.Run(ctx, site, key, []string{"sh", "-c", embedList, "_", folder}, 60*time.Second)

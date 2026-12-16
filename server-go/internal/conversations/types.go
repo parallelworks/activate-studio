@@ -3,6 +3,7 @@ package conversations
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 )
@@ -14,6 +15,39 @@ type File struct {
 	Library *string `json:"library"`
 	Extra   Extra   `json:"-"`
 }
+
+// Listing is the folder listing a call returned, for the call's row in the
+// chat to show; the model gets it as text. Entries stop at ListedMax.
+type Listing struct {
+	Library string      `json:"library,omitempty"` // absent for the main folder
+	Total   int         `json:"total"`
+	Entries []ListEntry `json:"entries"`
+}
+
+type ListEntry struct {
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
+	Size *int64 `json:"size,omitempty"`
+}
+
+// ListedMax is the most entries a Listing keeps.
+const ListedMax = 200
+
+// Hits are the files a search call found, for the call's row in the chat
+// to show; the model gets them as text.
+type Hits struct {
+	Entries []Hit `json:"entries"`
+}
+
+type Hit struct {
+	Path    string   `json:"path"`
+	Library string   `json:"library,omitempty"` // absent for the main folder
+	Kinds   []string `json:"kinds,omitempty"`   // what matched: name, path, text, meaning
+	Snippet string   `json:"snippet,omitempty"`
+}
+
+// HitSnippetMax is the most characters of a hit's snippet the row keeps.
+const HitSnippetMax = 300
 
 type fileFields File
 
@@ -94,6 +128,8 @@ type Part struct {
 	Gufi       json.RawMessage
 	GufiViewer string
 	Files      []File
+	Listing    *Listing
+	Hits       *Hits
 	Decision   *Decision
 
 	// approval
@@ -115,7 +151,7 @@ type Part struct {
 }
 
 var (
-	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "decision")
+	toolCallKeys = keys("kind", "id", "name", "args", "status", "result", "gufi", "gufiViewer", "files", "listing", "hits", "decision")
 	approvalKeys = keys("kind", "id", "approvalKind", "toolName", "subject", "header", "command", "reason", "canAllowDirectory", "expiresAt", "instead", "resolved", "answer", "waitingOn")
 )
 
@@ -176,6 +212,12 @@ func (p Part) MarshalJSON() ([]byte, error) {
 	if len(p.Files) > 0 {
 		_ = o.SetValue("files", p.Files)
 	}
+	if p.Listing != nil {
+		_ = o.SetValue("listing", p.Listing)
+	}
+	if p.Hits != nil {
+		_ = o.SetValue("hits", p.Hits)
+	}
 	if p.Decision != nil {
 		_ = o.SetValue("decision", p.Decision)
 	}
@@ -194,6 +236,8 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 		Gufi              json.RawMessage `json:"gufi"`
 		GufiViewer        string          `json:"gufiViewer"`
 		Files             []File          `json:"files"`
+		Listing           *Listing        `json:"listing"`
+		Hits              *Hits           `json:"hits"`
 		Decision          *Decision       `json:"decision"`
 		ApprovalKind      string          `json:"approvalKind"`
 		ToolName          string          `json:"toolName"`
@@ -211,7 +255,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Decision: raw.Decision,
+	*p = Part{Kind: raw.Kind, ID: raw.ID, Name: raw.Name, Args: raw.Args, Status: raw.Status, Result: raw.Result, GufiViewer: raw.GufiViewer, Files: raw.Files, Listing: raw.Listing, Hits: raw.Hits, Decision: raw.Decision,
 		ApprovalKind: raw.ApprovalKind, ToolName: raw.ToolName, Subject: raw.Subject, Header: raw.Header, Command: raw.Command, Reason: raw.Reason, CanAllowDirectory: raw.CanAllowDirectory,
 		ExpiresAt: raw.ExpiresAt, Instead: raw.Instead, Resolved: raw.Resolved, Answer: raw.Answer, WaitingOn: raw.WaitingOn}
 	if g := bytes.TrimSpace(raw.Gufi); len(g) > 0 && string(g) != "null" {
@@ -350,13 +394,165 @@ type Conversation struct {
 	UpdatedAt      string    `json:"updatedAt"`
 	ActiveBranchID *string   `json:"activeBranchId"`
 	Messages       []Message `json:"messages"`
+	// PWCode is the pw code session this conversation runs in, when its
+	// replies come from pw code.
+	PWCode *PWCodeLink `json:"pwcode,omitempty"`
+	// Harness is the session an outside harness (internal/harness) has for
+	// this conversation, when one has answered it.
+	Harness *HarnessLink `json:"harness,omitempty"`
+	// Engine is what answers the conversation ("pwcode", "studio", or an
+	// outside harness's id): the engine that answered it last, or the one
+	// the person switched it to.
+	// "" for a conversation stored before it was kept.
+	Engine string `json:"engine,omitempty"`
+	// SessionName is its pw code session's name as this chat knows it, so
+	// the two keep one name.
+	SessionName *SessionName `json:"sessionName,omitempty"`
 	// Extra is the stored conversation's other fields and key order.
 	Extra Extra `json:"-"`
 }
 
+// SessionName is what a chat knows of its pw code session's name: the
+// session it is the name of, the name last seen there, and a title given
+// here that has not reached the session yet. Given is that the name was
+// given from here, and Was the name before it, which a listing may have for
+// a moment yet.
+type SessionName struct {
+	Session string `json:"session"`
+	Seen    string `json:"seen,omitempty"`
+	Rename  string `json:"rename,omitempty"`
+	Given   bool   `json:"given,omitempty"`
+	Was     string `json:"was,omitempty"`
+}
+
+// HarnessLink is the session an outside harness has for a conversation.
+type HarnessLink struct {
+	// ID is the harness, Session its session and Agent the way the person
+	// chose for it to work ("" for its first).
+	ID      string `json:"id"`
+	Session string `json:"session,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	// Folder is where it works; Path is that folder in the main library,
+	// "" for one outside it.
+	Folder string `json:"folder,omitempty"`
+	Path   string `json:"path,omitempty"`
+	// LastMessage is the id of the last reply it gave here, so a later turn
+	// tells it what came after.
+	LastMessage string `json:"lastMessage,omitempty"`
+	// Library and LabelScope are the conversation's scope as of its latest
+	// message, which its Studio tool calls run in; Tools is the kinds of
+	// tools the person left on (nil for all); ScopeNote is what it was last
+	// told of the scope.
+	Library    []string  `json:"library,omitempty"`
+	LabelScope []string  `json:"labelScope,omitempty"`
+	Tools      *[]string `json:"tools,omitempty"`
+	ScopeNote  string    `json:"scopeNote,omitempty"`
+}
+
+// PWCodeLink is a conversation's pw code session: the site whose daemon
+// holds it ("local" for this host's), its id, the folder it works in,
+// its PW Code on the web address, and when the Studio made it.
+type PWCodeLink struct {
+	Site      string `json:"site"`
+	Session   string `json:"session"`
+	Workspace string `json:"workspace,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Model     string `json:"model,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	// LastMessage is the id of the last reply the session gave here, so
+	// a later turn tells it what came after (a reply from the Studio
+	// assistant, say).
+	LastMessage string `json:"lastMessage,omitempty"`
+	// MCPURL is where the session reaches this Studio's MCP server.
+	MCPURL string `json:"mcpUrl,omitempty"`
+	// Library and LabelScope are the conversation's scope as of its latest
+	// message, which the session's Studio tool calls run in; Tools is the
+	// kinds of tools the person left on (nil for all); ScopeNote is what
+	// the session was last told of the scope.
+	Library    []string  `json:"library,omitempty"`
+	LabelScope []string  `json:"labelScope,omitempty"`
+	Tools      *[]string `json:"tools,omitempty"`
+	ScopeNote  string    `json:"scopeNote,omitempty"`
+	// Continued: the session began outside this Studio (in a terminal, or
+	// in PW Code on the web) and the person continued it here from the
+	// Code page. The Studio never archives or replaces such a session.
+	// Machine and MachineName are its machine as the platform lists it.
+	Continued bool `json:"continued,omitempty"`
+	// ModelNote says why the session runs on Model when the Studio moved
+	// it there from pw code's own model, which the AI connection does not
+	// offer.
+	ModelNote string `json:"modelNote,omitempty"`
+	// ModelFrom is the model the session was moved off, with ModelNote.
+	ModelFrom string `json:"modelFrom,omitempty"`
+	// Relay: the session runs on another of the person's machines and
+	// the chat drives it through the platform's relay as them, so it
+	// stays where it is (Site is then pwcode.RelaySite(Machine)).
+	Relay       bool   `json:"relay,omitempty"`
+	Machine     string `json:"machine,omitempty"`
+	MachineName string `json:"machineName,omitempty"`
+	// HostOf is the machine a relayed chat started on, a resource, when the
+	// chat moved to the pw code daemon on that resource's host that had its
+	// session open (chat/pwcodehost.go); Machine is then that daemon's.
+	HostOf string `json:"hostOf,omitempty"`
+	// HeldOn is the host where another pw code has the session open, which
+	// is none of the person's machines the Studio could move the chat to;
+	// empty once the session is free.
+	HeldOn string `json:"heldOn,omitempty"`
+	// ToolsError is why the session lacked the Studio's tools at the last
+	// message, after a retry; empty when it had them.
+	ToolsError string `json:"toolsError,omitempty"`
+	// Persona is the agent instructions the conversation chose when its
+	// session was made, "" for none: a session with instructions works in
+	// agents/<persona>/, whose AGENTS.md carries them.
+	Persona string `json:"persona,omitempty"`
+	// Picked: Workspace is a folder the person chose as the chat started,
+	// so a later session of the chat works there too, and instructions go
+	// into its session rather than into the folder.
+	Picked bool `json:"picked,omitempty"`
+	// Gone: what the chat's view was told when pw code no longer had its
+	// session (a cloud cluster destroyed, say). The chat shows its own
+	// thread until its next message starts a session, with a new link.
+	Gone string `json:"gone,omitempty"`
+	// Moved: Gone says that the chat goes on in the Studio's own pw code,
+	// its session still in the computer's.
+	Moved bool `json:"moved,omitempty"`
+	// Replaced: the chat started Session itself, in place of the one it
+	// continued.
+	Replaced bool `json:"replaced,omitempty"`
+	// HasTools: a session on another machine that started with this
+	// Studio's tools in pw code there. Untold: it has not been given the
+	// Studio's instructions yet, which its first message brings.
+	HasTools bool `json:"hasTools,omitempty"`
+	Untold   bool `json:"untold,omitempty"`
+	// Owed: the chat's turns the session has not seen, which a command run
+	// in it did not bring and the next message there does.
+	Owed *PWCodeOwed `json:"owed,omitempty"`
+}
+
+// clone is a copy for one holder to change; nil for nil. What its fields
+// point to is replaced, never changed in place.
+func (l *PWCodeLink) clone() *PWCodeLink {
+	if l == nil {
+		return nil
+	}
+	d := *l
+	return &d
+}
+
+// BegunElsewhere: the session is one the chat continued, and not one the
+// Studio started for it (Picked, Replaced).
+func (l *PWCodeLink) BegunElsewhere() bool { return l.Continued && !l.Picked && !l.Replaced }
+
+// PWCodeOwed is a chat's turns after one message ("" for its start), up to
+// another.
+type PWCodeOwed struct {
+	After string `json:"after,omitempty"`
+	Upto  string `json:"upto"`
+}
+
 type conversationFields Conversation
 
-var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages")
+var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
 
 // MarshalJSON writes the fields in their declared order over the stored object.
 func (c Conversation) MarshalJSON() ([]byte, error) {
@@ -374,6 +570,32 @@ func (c *Conversation) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AnsweredBy is what answers the conversation when nothing is picked for
+// a message: the engine it keeps (the last to answer it, or the one the
+// person switched it to); for one stored before that was kept, the engine
+// of its last reply (pw code's are pwc- and pwh- messages, notes are not
+// replies), or "pwcode" for a chat that continues a session; "" for a chat
+// nothing has answered yet, which a new chat's default answers.
+func (c *Conversation) AnsweredBy() string {
+	if c.Engine != "" {
+		return c.Engine
+	}
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		m := c.Messages[i]
+		if m.Role != "assistant" || strings.HasPrefix(m.ID, "note-") {
+			continue
+		}
+		if strings.HasPrefix(m.ID, "pwc-") || strings.HasPrefix(m.ID, "pwh-") || (m.Model != nil && strings.HasPrefix(*m.Model, "pw code")) {
+			return "pwcode"
+		}
+		return "studio"
+	}
+	if c.PWCode != nil && c.PWCode.Continued {
+		return "pwcode"
+	}
+	return ""
+}
+
 // OwnerName is the owner, ” for none.
 func (c *Conversation) OwnerName() string {
 	if c.Owner == nil {
@@ -385,6 +607,15 @@ func (c *Conversation) OwnerName() string {
 // Clone is a deep enough copy for the read-time decorations.
 func (c *Conversation) Clone() *Conversation {
 	d := *c
+	d.PWCode = c.PWCode.clone()
+	if c.Harness != nil {
+		l := *c.Harness
+		d.Harness = &l
+	}
+	if c.SessionName != nil {
+		n := *c.SessionName
+		d.SessionName = &n
+	}
 	d.Messages = make([]Message, len(c.Messages))
 	for i, m := range c.Messages {
 		d.Messages[i] = m

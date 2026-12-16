@@ -51,6 +51,18 @@ const card = () => screen.getByRole('button', { name: /^Details/ }).closest('sec
 const detailsAsked = () => asked.filter(u => u.startsWith('/api/kb/details'))
 
 describe('the Details card', () => {
+  it('reads what is selected again when the library changes, as after a transfer', async () => {
+    const { unmount } = render(<StatusPanel view="library" cfg={cfg} />)
+    expect(await within(card()).findByText('120')).toBeInTheDocument()
+    DETAILS[''] = { ...(DETAILS[''] as object), files: 119 }
+    act(() => { window.dispatchEvent(new Event('ade-kb-changed')) })
+    expect(await within(card()).findByText('119')).toBeInTheDocument()
+    expect(detailsAsked()).toEqual(['/api/kb/details?path=', '/api/kb/details?path='])
+    DETAILS[''] = { ...(DETAILS[''] as object), files: 120 }
+    unmount()
+    window.dispatchEvent(new Event('ade-kb-changed'))
+  })
+
   it('describes the library with nothing selected, then the folder chosen', async () => {
     render(<StatusPanel view="library" cfg={cfg} />)
     expect(await within(card()).findByText(`Notes · ${formatBytes(5_300_000)}`)).toBeInTheDocument()
@@ -114,7 +126,7 @@ describe('a remote library\'s whole index', () => {
     setLibrary('u-box')
     render(<StatusPanel view="library" cfg={{ ...cfg, libraries: [lib, remote] }} />)
     expect(await within(card()).findByText('Box · 1,500,000 files')).toBeInTheDocument()
-    expect(within(card()).getByText(/As of its connection test\. Size and types need a pass over the whole index on me@box/)).toBeInTheDocument()
+    expect(card()).toHaveTextContent(/As of its connection test\. Size and types need a pass over the whole index on me@box/)
     expect(detailsAsked()).toEqual(['/api/kb/details?path=&library=u-box'])
     act(() => { within(card()).getByRole('button', { name: 'Count size and types' }).click() })
     expect(await within(card()).findByText(`Box · ${formatBytes(9_000_000)}`)).toBeInTheDocument()

@@ -37,6 +37,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
 // Module is the user libraries of one server.
@@ -61,8 +63,19 @@ type Module struct {
 	// key now (ok false for none or a provider key), after rehydrating the
 	// session from cookie when one is given. nil: the viewer's key only.
 	OwnerKey func(owner, cookie string) (key string, ok bool)
+	// SignedIn: owner has their own ACTIVATE sign-in (internal/personal),
+	// which OwnerKey uses before a pasted key.
+	SignedIn func(owner string) bool
+	// FromSignIn: key is an access token of someone's ACTIVATE sign-in.
+	FromSignIn func(key string) bool
+	// RedirectURI is where a sign-in comes back to (OIDC_REDIRECT_URI), at
+	// the Studio's own address.
+	RedirectURI string
 	// Background is the context builds are followed and files sent in.
 	Background func() context.Context
+	// ExtPreview says whether the GUFI common external database preview is
+	// on (extdbPreview): a build there writes GUFI's format (extdb.go).
+	ExtPreview func() bool
 
 	mu        sync.Mutex
 	passed    map[string]passedProbe
@@ -71,12 +84,26 @@ type Module struct {
 	followers map[string]*follower
 	sent      int
 	pinned    pinsFile
+	counts    bgCounts
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
+	// ortHere, in tests, stands in for embed.FindLibrary.
+	ortHere func() (string, error)
 	// Helpers is a folder of the helpers by platform
-	// (<platform>/studio-remote), looked in first (STUDIO_REMOTE_HELPERS).
+	// (<platform>/studio-remote and studio-write), looked in first
+	// (STUDIO_REMOTE_HELPERS).
 	Helpers string
+	// GufiBin is the Studio's own GUFI (GUFI_BIN); a space gets a copy of
+	// the bundle above it (spaces.go).
+	GufiBin string
+	// Home, in tests, stands in for the home folder of the account the
+	// Studio runs as.
+	Home string
+	spaceState
+	spaceWrites
+	shareStore
+	writeTools
 }
 
 type follower struct {
@@ -99,7 +126,7 @@ func Of(a *app.App) *Module {
 	}
 	p := platform.Of(a)
 	pool, runners := remote.Shared(a, func() remote.Options {
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
 	})
 	m := New(p, pool, runners, a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Log)
 	// The libraries track's one registry keeps the same stores, so both
@@ -107,7 +134,11 @@ func Of(a *app.App) *Module {
 	m.Users = libraries.Of(a).Users()
 	m.Settings = libraries.Of(a).FileSettings()
 	m.eng = search.Of(a)
+	m.eng.Reg.SetShareSource(m.shareSource)
+	m.eng.Reg.SetSharedOut(m.sharedOut)
+	m.eng.Reg.SetSharing(m.sharing)
 	m.Helpers = os.Getenv("STUDIO_REMOTE_HELPERS")
+	m.GufiBin = a.Cfg.GufiBin
 	m.Jobs = func() *kb.Jobs {
 		if kb.Default != nil {
 			return kb.Default.Jobs
@@ -115,7 +146,32 @@ func Of(a *app.App) *Module {
 		return m.ownJobs()
 	}
 	m.Background = func() context.Context { return context.Background() }
+	m.ExtPreview = func() bool { return a.Settings != nil && a.Settings.Effective().ExtdbPreview }
+	// A job in a person's space is theirs to read (kb.JobOwner).
+	kb.JobOwner = func(r *http.Request) string {
+		w, err := m.whoOf(r)
+		if err != nil {
+			return ""
+		}
+		return w.ID
+	}
+	m.RedirectURI = a.Cfg.OIDC.RedirectURI
+	m.SignedIn = func(owner string) bool {
+		f := a.Providers.SignInKey
+		return f != nil && owner != single && f(owner) != ""
+	}
+	m.FromSignIn = func(key string) bool {
+		f := a.Providers.SignInOwner
+		return f != nil && f(key) != ""
+	}
 	m.OwnerKey = func(owner, cookie string) (string, bool) {
+		// The person's own platform sign-in first: it renews itself and
+		// was checked to be theirs.
+		if f := a.Providers.SignInKey; f != nil && owner != single {
+			if k := f(owner); k != "" {
+				return k, true
+			}
+		}
 		if a.Providers.PersonalCred == nil {
 			return "", false
 		}
@@ -129,6 +185,14 @@ func Of(a *app.App) *Module {
 	// What keeps something per library on another system (its semantic
 	// map, internal/maps) is told, as userLibraries.ts tells semanticMap.ts.
 	m.Notify = func(event, root string) { maps.Of(a).UserLibrary(event, root) }
+	prev := a.Providers.CredentialChanged
+	a.Providers.CredentialChanged = func(owner string) {
+		m.lists.forgetOwner(owner)
+		m.forgetLooks(owner)
+		if prev != nil {
+			prev(owner)
+		}
+	}
 	a.OnStop("user libraries: ssh sessions", func() int { pool.Close(); return 0 })
 	inst[a] = m
 	return m
@@ -154,6 +218,18 @@ func New(p *platform.Platform, pool *remote.Pool, runners *remote.Runners, index
 		followers: map[string]*follower{},
 	}
 	m.Jobs = m.ownJobs
+	// What earlier versions kept for each person under the index base
+	// (their libraries, maps with text from their files, preview copies)
+	// was open to the index base's group; it is closed when the Studio
+	// starts (libraries.PrivateDir).
+	if indexBase != "" {
+		for _, d := range []string{"users", "remote-previews"} {
+			if p := filepath.Join(indexBase, d); dirExists(p) {
+				os.Chmod(p, 0o700)
+			}
+		}
+		kb.CloseRenderings(indexBase)
+	}
 	m.Background = context.Background
 	m.Notify = func(string, string) {}
 	return m
@@ -241,6 +317,67 @@ func (m *Module) keyOf(w who, owner string) string {
 	return m.P.GatewayKey()
 }
 
+// refusedRe is the platform turning a key away: an HTTP 401, or the pw
+// CLI's own words for it ("Authentication has expired. Please authenticate
+// again using 'pw auth'.").
+var refusedRe = regexp.MustCompile(`(?i)unauthori[sz]ed|status 401|authentication has expired|please authenticate again`)
+
+// refusedKey is what to do when the platform refused key, used for a
+// person on the cluster named name ("" when it was for no one cluster): sign
+// in again when it came from their ACTIVATE sign-in, else sign in. Running
+// pw auth, as the CLI says, would sign in the Studio's own account.
+func (m *Module) refusedKey(name, key string) string {
+	on, forOn := "", ""
+	if name != "" {
+		on, forOn = " on "+name, " for "+name
+	}
+	if m.FromSignIn != nil && m.FromSignIn(key) {
+		return "The platform refused your ACTIVATE sign-in" + forOn + " (Unauthorized). Sign out under Settings, Accounts, sign in again, then try again."
+	}
+	return "The platform refused the credential the Studio used for you" + on + " (Unauthorized). Sign in with ACTIVATE under Settings, Accounts, then try again."
+}
+
+// personsKey: key is a person's own, not the one the Studio's computer
+// has (the deployment's key or the pw CLI's sign-in), which pw auth renews.
+func (m *Module) personsKey(key string) bool {
+	return key != "" && (m.P == nil || key != m.P.GatewayKey())
+}
+
+// pwAdviceFor is pwAdvice for a session with key: a refused key that is a
+// person's own is said as sessionErr says it, since pw auth on the Studio's
+// computer is not theirs to run.
+func (m *Module) pwAdviceFor(cluster, key string) func(string) string {
+	return func(msg string) string {
+		if m.personsKey(key) && refusedRe.MatchString(msg) {
+			return m.refusedKey(remote.ShortName(cluster), key)
+		}
+		return pwAdvice(msg, cluster)
+	}
+}
+
+// sessionErr is why a person's session with key to the cluster named name
+// did not open, saying what to do when the platform refused the key: sign
+// in again when it came from their ACTIVATE sign-in, else sign in.
+func (m *Module) sessionErr(name, key string, err error) error {
+	msg := err.Error()
+	if l := strings.ToLower(msg); strings.Contains(l, "unauthorized") || strings.Contains(l, "status 401") || (m.personsKey(key) && refusedRe.MatchString(msg)) {
+		return apierr.New(502, "%s", m.refusedKey(name, key))
+	}
+	if why := homeNotShared(name, msg); why != "" {
+		return apierr.New(502, "%s", why)
+	}
+	// The platform has no such cluster for this key: said as the connect
+	// check says it, with whose it is when it was named in full.
+	if m := clusterNotFoundRe.FindStringSubmatch(msg); m != nil {
+		return apierr.New(502, "%s", pwAdvice(msg, m[1]))
+	}
+	return apierr.New(502, "Your session to %s did not open: %s", name, msg)
+}
+
+// clusterNotFoundRe is pw ssh's answer for a cluster the key cannot reach,
+// after the site the pool names it by.
+var clusterNotFoundRe = regexp.MustCompile(`^(\S+): (?:\S+ )?\[ERROR\] Cluster not found`)
+
 // sshAllowed: libraries over ssh only for the one user of a Studio with
 // sign-in off.
 func (w who) sshAllowed() bool { return !w.Auth && w.owner() == single }
@@ -258,7 +395,7 @@ func (m *Module) pwKey(w who) (owner, key string, err error) {
 		if owner == single {
 			return "", "", apierr.New(409, "The pw CLI on this computer is not signed in. Run pw auth, then test again.")
 		}
-		return "", "", apierr.New(409, "Indexes on your clusters are read with your own platform key: add your ACTIVATE API key under Settings, Model access.")
+		return "", "", apierr.New(409, "Indexes on your clusters are read with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 	}
 	return owner, key, nil
 }
@@ -274,13 +411,13 @@ func (m *Module) pwUnavailable(w who) string {
 		if env := m.getenv("PW_CLI"); strings.Contains(env, "/") {
 			set = " PW_CLI names " + env + ", which is not there."
 		}
-		return "The Studio does not find the pw CLI on this computer." + set + " Install it, or choose where it is under Settings, Model access, pw CLI."
+		return "The Studio does not find the pw CLI on this computer." + set + " Install it, or choose where it is under Settings, Accounts, pw CLI."
 	}
 	if m.keyOf(w, owner) == "" {
 		if owner == single {
-			return "The pw CLI on this computer is not signed in to a platform. Sign it in under Settings, Model access."
+			return "The pw CLI on this computer is not signed in to a platform. Sign it in under Settings, Accounts."
 		}
-		return "Systems on the platform are reached with your own platform key: add your ACTIVATE API key under Settings, Model access."
+		return "Systems on the platform are reached with your own platform key: add your ACTIVATE API key under Settings, Accounts."
 	}
 	return ""
 }
@@ -312,6 +449,26 @@ func (m *Module) workflowOffered(w who) bool { return w.Auth || m.getenv("PW_PLA
 // ---- the store ----
 
 func (m *Module) load(owner string) []libraries.UserDef { return m.Users.Load(owner) }
+
+// SpaceFolder is owner's own space: its site and folder, or "" and "".
+func (m *Module) SpaceFolder(owner string) (string, string) {
+	if owner == "" {
+		return "", ""
+	}
+	// The space on the Studio's own cluster first, where pw code runs.
+	site, folder := "", ""
+	for _, d := range m.load(owner) {
+		if d.Space != nil && d.Shared == nil && d.SourceDir != "" && !d.IsSSH() {
+			if remote.ShortName(d.Site) == remote.ShortName(HomeCluster()) {
+				return d.Site, d.SourceDir
+			}
+			if folder == "" {
+				site, folder = d.Site, d.SourceDir
+			}
+		}
+	}
+	return site, folder
+}
 
 func find(defs []libraries.UserDef, id string) *libraries.UserDef {
 	for i := range defs {
@@ -374,6 +531,31 @@ func intOf(p *int) int {
 func Register(mux *http.ServeMux, a *app.App) {
 	m := Of(a)
 	m.Routes(mux, a.Log)
+	kb.SpaceFiles = m.SpaceFiles()
+	kb.SpaceText = spaceFiles{m}
+	kb.Links = spaceFiles{m}
+	kb.Folders = spaceFiles{m}
+	kb.LibraryFolders = spaceFiles{m}
+	m.Users.OnRemoved(m.linksRemoved)
+	search.IndexQueued = m.spaceQueued
+	a.Providers.SpaceFolder = m.SpaceFolder
+	a.Providers.CloudWhere = m.CloudWhere
+	a.Providers.SpaceChanged = m.SpaceTransferred
+	a.Providers.SpaceAccount = m.SpaceAccount
+	a.Providers.WriteShares = func(root string) []string {
+		owner, d, err := m.Users.FindRoot(root)
+		if err != nil || d == nil {
+			return nil
+		}
+		return m.writeShares(owner, d.ID)
+	}
+	a.Providers.LibraryWriter = func(ctx context.Context, root, site, key string) writehelper.Tool {
+		owner, d, err := m.Users.FindRoot(root)
+		if err != nil || d == nil {
+			return writehelper.Tool{Why: "The library is not there any more."}
+		}
+		return m.writeTool(ctx, owner, d, site, key)
+	}
 	if !a.Cfg.FrontAuth {
 		registerWhoami(mux, a)
 	}
@@ -387,9 +569,10 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 			// the same way whether the route reads it or not.
 			var body *jsonv.Object
 			if read {
+				// A body that cannot be read is said to be, not a 500.
 				b, err := platform.BodyObject(r)
 				if err != nil {
-					return nil, err
+					return nil, platform.BadBody(err)
 				}
 				body = b
 			}
@@ -408,7 +591,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		if err != nil {
 			return nil, err
 		}
-		return m.public(d, 0), nil
+		return m.public(w.owner(), d, 0), nil
 	}))
 	mux.HandleFunc("POST "+base+"/ssh/test", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
 		if !w.sshAllowed() {
@@ -429,7 +612,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		if err != nil {
 			return nil, err
 		}
-		return m.public(d, 0), nil
+		return m.public(w.owner(), d, 0), nil
 	}))
 	mux.HandleFunc("POST "+base+"/pw/test", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
 		_, key, err := m.pwKey(w)
@@ -447,7 +630,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		if err != nil {
 			return nil, err
 		}
-		return m.public(d, 0), nil
+		return m.public(w.owner(), d, 0), nil
 	}))
 	for _, t := range []string{"ssh", "pw"} {
 		mux.HandleFunc("POST "+base+"/"+t+"/build/test", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
@@ -462,40 +645,114 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 			if err != nil {
 				return nil, err
 			}
-			return m.public(d, job), nil
+			return m.public(w.owner(), d, job), nil
 		}))
 	}
+	mux.HandleFunc("GET "+base+"/ssh/hosts", h(false, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.sshHosts(w)
+	}))
+	mux.HandleFunc("GET "+base+"/folders", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.remoteFolders(r, w)
+	}))
+	mux.HandleFunc("POST "+base+"/space/count", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		return m.countSpace(r.Context(), w, b)
+	}))
+	mux.HandleFunc("GET "+base+"/space", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.spaceStatus(w), nil
+	}))
+	mux.HandleFunc("POST "+base+"/space/test", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		return m.testSpace(r.Context(), w, b)
+	}))
+	mux.HandleFunc("POST "+base+"/space", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		d, job, shareErr, err := m.addSpace(context.WithoutCancel(r.Context()), w, b)
+		if err != nil {
+			return nil, err
+		}
+		o := m.public(w.owner(), d, job)
+		if shareErr != "" {
+			o.Set("shareError", shareErr)
+		}
+		return o, nil
+	}))
+	mux.HandleFunc("GET "+base+"/share-names", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.shareNamesFor(r, w)
+	}))
+	mux.HandleFunc("GET "+base+"/{id}/shares", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.listShares(w, r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST "+base+"/{id}/shares", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		return m.addShare(context.WithoutCancel(r.Context()), w, r.PathValue("id"), b)
+	}))
+	mux.HandleFunc("DELETE "+base+"/{id}/shares/{share}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		if err := m.removeShare(context.WithoutCancel(r.Context()), w, r.PathValue("id"), r.PathValue("share")); err != nil {
+			return nil, err
+		}
+		return jsonv.NewObject("ok", true), nil
+	}))
+	mux.HandleFunc("GET "+base+"/shared-with-me", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.sharedWithMe(r.Context(), w)
+	}))
+	mux.HandleFunc("POST "+base+"/shared-with-me/{share}/add", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
+		// The sharer knows the share's ID, so only the Studio's own page
+		// adds it for someone.
+		if sessions.OtherSite(r, os.Getenv("STUDIO_SELF_URL"), m.RedirectURI) {
+			return nil, apierr.New(403, "A page of another site cannot add a folder for you."+sessions.OtherSiteRemedy)
+		}
+		d, job, err := m.addShared(context.WithoutCancel(r.Context()), w, r.PathValue("share"), b)
+		if err != nil {
+			return nil, err
+		}
+		return m.public(w.owner(), d, job), nil
+	}))
 	mux.HandleFunc("POST "+base+"/{id}/refresh", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		d, err := m.refresh(r.Context(), w, r.PathValue("id"))
 		if err != nil {
 			return nil, err
 		}
-		return m.public(d, 0), nil
+		return m.public(w.owner(), d, 0), nil
 	}))
 	mux.HandleFunc("PUT "+base+"/{id}/ssh-options", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
 		d, err := m.setSSHOptions(r.Context(), w, r.PathValue("id"), field(b, "sshOptions"))
 		if err != nil {
 			return nil, err
 		}
-		return m.public(d, 0), nil
+		return m.public(w.owner(), d, 0), nil
 	}))
 	// Search and Query call this as they open, so the first query after a
 	// long gap does not wait for the ssh login.
 	mux.HandleFunc("POST "+base+"/warm", h(true, func(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return jsonv.NewObject("hosts", float64(m.warm(w))), nil
 	}))
+	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
+	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
+	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
+	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
+	mux.HandleFunc("POST "+base+"/{id}/old-folder", h(true, m.forgetOldFolder))
+	// ?index=1 deletes the index the Studio built first, as the person.
 	mux.HandleFunc("DELETE "+base+"/{id}", h(true, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		index := ""
+		if r.URL.Query().Get("index") == "1" {
+			var err error
+			if index, err = m.deleteIndex(r.Context(), w, r.PathValue("id")); err != nil {
+				return nil, err
+			}
+		}
 		if err := m.remove(w, r.PathValue("id")); err != nil {
 			return nil, err
 		}
-		return jsonv.NewObject("ok", true), nil
+		o := jsonv.NewObject("ok", true)
+		if index != "" {
+			o.Set("index", index)
+		}
+		return o, nil
 	}))
 }
 
 func (m *Module) list(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 	libs := []any{}
 	for _, d := range m.listDefs(r.Context(), w) {
-		libs = append(libs, m.public(&d, 0))
+		libs = append(libs, m.public(w.owner(), &d, 0))
 	}
 	why := m.pwUnavailable(w)
 	return jsonv.NewObject("libraries", libs, "available", w.owner() != "", "ssh", w.sshAllowed(), "pw", why == "",
@@ -520,16 +777,42 @@ func (m *Module) listDefs(ctx context.Context, w who) []libraries.UserDef {
 		if d.Build != nil && (d.State == "building" || d.State == "updating") {
 			m.follow(w, owner, d.ID)
 		}
-	}
-	defs := m.load(owner)
-	// Where each ssh library lands, so the next listing names the account
-	// and host reached. Never waited on.
-	for i := range defs {
-		if site := sshSiteOf(&defs[i]); site != "" {
-			go m.Pool.ReachedHost(site)
+		// An index whose count was going on when the Studio stopped is
+		// counted again.
+		if d.ExtFound.Counting() {
+			key := ""
+			if !d.IsSSH() {
+				key = m.keyOf(w, owner)
+			}
+			m.countLater(owner, &d, key, false)
 		}
 	}
+	defs := m.load(owner)
+	// Where each ssh library lands (ssh -G, read from the local ssh config
+	// and kept ten minutes), so this listing names the account and host
+	// reached, as the library list does (libraries.ReachedLabel). Two
+	// libraries added as host, user@host or a config alias are then on one
+	// machine wherever machines are listed.
+	var wg sync.WaitGroup
+	for _, site := range sshSitesOf(defs) {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.Pool.ReachedHost(site) }()
+	}
+	wg.Wait()
 	return defs
+}
+
+// sshSitesOf is each ssh site among defs, once.
+func sshSitesOf(defs []libraries.UserDef) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i := range defs {
+		if site := sshSiteOf(&defs[i]); site != "" && !seen[site] {
+			seen[site] = true
+			out = append(out, site)
+		}
+	}
+	return out
 }
 
 func (m *Module) pwSystems(r *http.Request, w who, _ *jsonv.Object) (any, error) {
@@ -544,7 +827,7 @@ func (m *Module) pwSystems(r *http.Request, w who, _ *jsonv.Object) (any, error)
 }
 
 // public is publicUserLibrary: the shape Settings shows, no keys.
-func (m *Module) public(d *libraries.UserDef, job int) *jsonv.Object {
+func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Object {
 	transport := d.Transport
 	if transport == "" {
 		transport = "pw"
@@ -552,12 +835,13 @@ func (m *Module) public(d *libraries.UserDef, job int) *jsonv.Object {
 	built := d.Build != nil
 	var meaning, depth any
 	if built {
-		meaning, depth = m.Settings.Meaning(d.ID), m.Settings.Depth(d.ID)
+		meaning, depth = m.Settings.Meaning(settingsKey(owner, d.ID)), m.Settings.Depth(settingsKey(owner, d.ID))
 	}
 	var reached any
+	machine := d.Site
 	if site := sshSiteOf(d); site != "" {
 		if r := m.Pool.ReachedKnown(site); r != nil {
-			reached = r.Label
+			reached, machine = r.Label, r.Label
 		}
 	}
 	var sshOptions, jump any
@@ -608,8 +892,8 @@ func (m *Module) public(d *libraries.UserDef, job int) *jsonv.Object {
 	for _, g := range d.Gaps {
 		gaps = append(gaps, g)
 	}
-	o := jsonv.NewObject("id", d.ID, "label", d.Label, "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
-		"meaning", meaning, "depth", depth, "site", d.Site, "destination", optional(d.Destination), "reached", reached,
+	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
+		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,
 		"run", run, "error", optional(d.Error), "builtAt", optional(d.BuiltAt),
@@ -617,6 +901,49 @@ func (m *Module) public(d *libraries.UserDef, job int) *jsonv.Object {
 		"fullText", d.FullText != nil && *d.FullText, "vectors", d.Vectors != nil && *d.Vectors, "formatNote", formatNote, "readThrough", readThrough,
 		"built", built, "indexDir", indexDir, "progress", progress, "builtDepth", optional(d.BuiltDepth), "gaps", gaps,
 		"buildingDepth", buildingDepth)
+	// A library the person built on one of their systems is written as
+	// them; over plain ssh, only on a Studio one person uses.
+	writable := d.WritableBy(owner, m.Users.AuthEnabled)
+	if d.Mine() && writable {
+		o.Set("mine", true)
+	}
+	// Its whole index is still being counted (countLater).
+	if d.ExtFound.Counting() {
+		o.Set("counting", true)
+	}
+	// The folder of an index the Studio built there, which Remove can delete.
+	if f := IndexFolder(d); f != "" {
+		o.Set("indexFolder", f)
+	}
+	if d.OldFolder != "" {
+		o.Set("oldFolder", d.OldFolder)
+	}
+	if busy := d.State == "updating"; busy && built && d.Build.Move {
+		o.Set("moving", true)
+		// Where its folder goes; its index goes in indexFolder.
+		if d.Build.FolderFrom != "" {
+			o.Set("movingTo", d.Build.SourceRoot)
+		}
+	}
+	access := libraries.UserAccess(*d, writable)
+	if m.Users.AuthEnabled {
+		access.Who = libraries.WhoOpens(*d, writable, m.sharing(owner, d.ID))
+	}
+	o.Set("access", access)
+	if d.Space != nil {
+		o.Set("space", jsonv.NewObject("account", d.Space.Account, "acl", d.Space.ACL, "fs", d.Space.FS))
+	}
+	if d.Own != nil && d.Mine() {
+		o.Set("own", jsonv.NewObject("account", d.Own.Account, "acl", d.Own.ACL, "fs", d.Own.FS))
+	}
+	if d.ReadOnly != nil {
+		o.Set("readOnlyWhy", *d.ReadOnly)
+	} else if d.Loose != nil && writable {
+		o.Set("othersWrite", *d.Loose)
+	}
+	if d.Shared != nil {
+		o.Set("shared", jsonv.NewObject("from", d.Shared.From, "access", d.Shared.Access, "share", d.Shared.ShareID))
+	}
 	if job != 0 {
 		o.Set("job", float64(job))
 	}
@@ -664,7 +991,7 @@ func (m *Module) addFromCluster(ctx context.Context, w who, b *jsonv.Object) (*l
 	}
 	key := m.keyOf(w, owner)
 	if key == "" {
-		return nil, apierr.New(409, "Libraries on your clusters are built with your own platform key: add your ACTIVATE API key under Settings, Model access.")
+		return nil, apierr.New(409, "Libraries on your clusters are built with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 	}
 	site := str(field(b, "site"))
 	if !siteRe.MatchString(site) {
@@ -738,7 +1065,7 @@ func (m *Module) refresh(ctx context.Context, w who, id string) (*libraries.User
 	}
 	key := m.keyOf(w, owner)
 	if key == "" {
-		return nil, apierr.New(409, "add your ACTIVATE API key under Settings, Model access")
+		return nil, apierr.New(409, "add your ACTIVATE API key under Settings, Accounts")
 	}
 	mode, state := "build", "building"
 	if deref(d.IndexRoot) != "" {
@@ -779,6 +1106,7 @@ func fromProbe(d *libraries.UserDef, p *probe) {
 		d.FullText = ptr(true)
 	}
 	d.Vectors = p.Vectors
+	d.ExtFound = p.ExtFound
 	d.IndexFormat = p.IndexFormat
 	d.State = "ready"
 	if p.BuiltAt != nil {
@@ -825,8 +1153,8 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	indexRoot := deref(p.IndexRoot)
 	defs := m.load(owner)
 	for _, d := range defs {
-		if !d.IsSSH() && d.Site == spec.Cluster && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
-			return nil, apierr.New(409, "This index is already a library: %s.", d.Label)
+		if !d.IsSSH() && sameSite(d.Site, spec.Cluster) && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
+			return nil, apierr.New(409, "This index is already a library: %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}
 	name := basename(indexRoot)
@@ -839,6 +1167,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, key, true)
 	return &d, nil
 }
 
@@ -862,7 +1191,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	defs := m.load(owner)
 	for _, d := range defs {
 		if d.IsSSH() && deref(d.Destination) == spec.Destination && d.Destination != nil && intOf(d.Port) == spec.Port && deref(d.IndexRoot) == indexRoot && d.IndexRoot != nil {
-			return nil, apierr.New(409, "This index is already a library: %s.", d.Label)
+			return nil, apierr.New(409, "This index is already a library: %s.", d.ShownLabel(m.Users.AuthEnabled))
 		}
 	}
 	host := spec.Destination[strings.LastIndex(spec.Destination, "@")+1:]
@@ -883,6 +1212,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.countLater(owner, &d, "", true)
 	return &d, nil
 }
 
@@ -891,6 +1221,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // to date.
 func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
 	var p *probe
+	key := ""
 	if d.IsSSH() {
 		if !w.sshAllowed() {
 			return nil, errSSHSingle()
@@ -911,10 +1242,11 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		if err != nil {
 			return nil, err
 		}
-		_, key, err := m.pwKey(w)
+		_, k, err := m.pwKey(w)
 		if err != nil {
 			return nil, err
 		}
+		key = k
 		p = m.probePw(ctx, spec, key, false)
 	}
 	failed := p.firstFailed()
@@ -948,6 +1280,9 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		}
 		if p.FullText != nil {
 			x.FullText = p.FullText
+			// Counted again with the index: what it found of GUFI's
+			// external databases, or none.
+			x.ExtFound = p.ExtFound
 		}
 		if p.Vectors != nil {
 			x.Vectors = p.Vectors
@@ -959,6 +1294,8 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	// Its walk ran long again: the rest is counted in the background.
+	m.countLater(owner, next, key, true)
 	// The index there was made again since the last test.
 	if failed == nil && p.BuiltAt != nil && *p.BuiltAt != deref(d.BuiltAt) {
 		m.tellBuilt(owner, d.ID)
@@ -971,6 +1308,21 @@ func (m *Module) remove(w who, id string) error {
 	if owner == "" {
 		return apierr.New(404, "no such library")
 	}
+	var gone *libraries.UserDef
+	if d := find(m.load(owner), id); d != nil {
+		x := *d
+		gone = &x
+	}
+	if gone != nil {
+		if folder := spaceRoot(gone); folder != "" && gone.Site != "" {
+			m.lists.changed(gone.Site, folder)
+		}
+	}
+	// A space's shares end with it; a library made from a share leaves it.
+	if gone != nil && gone.Shareable() != nil {
+		m.endShares(w, owner, gone)
+	}
+	defer m.forgetAdopted(owner, gone)
 	err := m.Users.Modify(owner, func(defs []libraries.UserDef) ([]libraries.UserDef, error) {
 		if find(defs, id) == nil {
 			return nil, apierr.New(404, "no such library")
@@ -986,11 +1338,12 @@ func (m *Module) remove(w who, id string) error {
 	if err != nil {
 		return err
 	}
-	m.Settings.Forget(id)
+	m.Settings.Forget(settingsKey(owner, id))
 	root := libraries.RemoteRootOf(owner, id)
 	if home, err := m.Users.RemoteMapHome(root); err == nil {
 		os.RemoveAll(home)
 	}
+	m.forgetKept(owner, id)
 	m.Users.TellRemoved(root)
 	m.Notify("removed", root)
 	return nil
@@ -1044,22 +1397,66 @@ func (m *Module) setSSHOptions(ctx context.Context, w who, id string, text any) 
 }
 
 // warm opens the shared ssh connection to each host the viewer's
-// libraries are on, without waiting for it.
+// libraries are on, and the session kept open with their own key to each
+// cluster they reach with pw ssh, without waiting for either, and puts back
+// a GUFI of the Studio's lost there (gufiBack). A session to
+// a cluster takes about a second to start, which the first click in the
+// Library would otherwise wait for.
 func (m *Module) warm(w who) int {
-	if !w.sshAllowed() {
+	owner := w.owner()
+	if owner == "" {
 		return 0
 	}
 	sites := map[string]bool{}
-	for _, d := range m.load(w.owner()) {
-		if site := sshSiteOf(&d); site != "" {
-			sites[site] = true
+	clusters := map[string]int{}
+	for _, d := range m.load(owner) {
+		if d.IsSSH() {
+			if site := sshSiteOf(&d); site != "" && w.sshAllowed() {
+				sites[site] = true
+			}
+			continue
+		}
+		if d.Site == "" {
+			continue
+		}
+		uid := -1
+		if _, u, ok := d.Account(); ok {
+			uid = u
+		}
+		if _, seen := clusters[d.Site]; !seen || uid >= 0 {
+			clusters[d.Site] = uid
 		}
 	}
 	for site := range sites {
 		wait := m.Pool.Warm(site)
-		go wait()
+		go func() {
+			wait()
+			ctx, cancel := context.WithTimeout(m.Background(), 5*time.Minute)
+			defer cancel()
+			m.gufiBack(ctx, owner, site, "")
+		}()
 	}
-	return len(sites)
+	key := m.keyOf(w, owner)
+	if key == "" {
+		return len(sites)
+	}
+	for site, uid := range clusters {
+		go func() {
+			ctx, cancel := context.WithTimeout(m.Background(), 90*time.Second)
+			defer cancel()
+			if uid >= 0 {
+				// Also reads which account the session reaches, which
+				// the first write would otherwise wait for.
+				m.sameAccount(ctx, site, key, uid)
+			} else {
+				m.Pool.Run(ctx, site, key, []string{"true"}, 60*time.Second)
+			}
+			back, done := context.WithTimeout(m.Background(), 5*time.Minute)
+			defer done()
+			m.gufiBack(back, owner, site, key)
+		}()
+	}
+	return len(sites) + len(clusters)
 }
 
 // ---- helpers shared by the build ----
@@ -1081,4 +1478,31 @@ func posixNormalize(p string) string {
 
 func (m *Module) workflowFile() string {
 	return filepath.Join(m.ProjectRoot, "deploy", "gufi-index.yaml")
+}
+
+// settingsKey is the key a person's library's index settings are kept
+// under, which two people's libraries of one id do not share.
+func settingsKey(owner, id string) string {
+	return kb.StateKey(id, libraries.RemoteRootOf(owner, id))
+}
+
+// forgetKept drops what this host kept for a person's library that is
+// gone: the copies its previews were made from, and its labels, where
+// they are the person's own (a Studio with sign-in on). A folder shared
+// and then taken back leaves no copy of its files here.
+func (m *Module) forgetKept(owner, id string) {
+	if m.IndexBase == "" {
+		return
+	}
+	key := settingsKey(owner, id)
+	os.RemoveAll(filepath.Join(m.IndexBase, "remote-previews", key))
+	kb.ForgetRenderings(m.IndexBase, key)
+	if key != id {
+		os.RemoveAll(filepath.Join(m.IndexBase, "libraries", key))
+	}
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }

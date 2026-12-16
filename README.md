@@ -2,63 +2,104 @@
 
 [![ci](https://github.com/parallelworks/activate-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/parallelworks/activate-studio/actions/workflows/ci.yml)
 
-A web workspace over a folder of documents. It indexes the folder, including the text inside PDFs, office files, and images, and puts a chat assistant over it that answers from those files and links its sources, alongside search, browsing, and structured queries. It runs anywhere Node and GUFI run, with any OpenAI-compatible model. On the Parallel Works ACTIVATE platform it can also run workflows and agents on connected HPC and cloud systems.
+ACTIVATE Studio is a workspace for the files a research or engineering team already has. It indexes them where they are and puts search, browsing, structured queries and an AI assistant over that index. It runs as a macOS app, a Linux app, or a server that people open in a browser, and on the Parallel Works ACTIVATE platform it also runs workflows and agents on connected HPC and cloud systems.
 
-## Quick start
+## Why
 
-**On a Mac (Apple silicon, macOS 14 or later):** `curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/macos/install.sh | bash` installs the ACTIVATE Studio app in `~/Applications`, which runs the Studio on your own folder with nothing else to install and no administrator rights, including on a managed Mac that does not allow LaunchAgents. The disk image on the [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos) page does the same: double-click the app in it and choose Install. To remove it, choose **Uninstall ACTIVATE Studio…** in the app menu: it lists what it removes (the app, and by default its indexes, settings and logs) and never your documents. See [`docs/MACOS.md`](docs/MACOS.md).
-
-**On Linux (x86_64, glibc 2.28 or newer, so RHEL 8 and 9 and their rebuilds, Ubuntu 20.04 and later, Debian 11 and later):** a per-user install with no administrator rights (`activate-studio/install.sh` from the unpacked archive) or an administrator's `.deb` (Ubuntu, Debian) or `.rpm` (RHEL, Rocky, Alma) puts the same Studio in its own window, where WebKitGTK is installed, and in your browser where it is not. See [`docs/LINUX-APP.md`](docs/LINUX-APP.md).
-
-The macOS and Linux apps are built as the Go version: the Go server (`server-go`) with GUFI, tesseract and the embedding model, and no Node or Python. Installed copies of v1.188 and earlier move to it through their normal update ([`docs/UPDATES.md`](docs/UPDATES.md), "The Go version"). So is the container image on ghcr.io, built from the release's Linux app with `deploy/app-go.def`.
-
-**On Windows:** the Linux app runs inside WSL2 (Windows Subsystem for Linux), in its own window through WSLg or in a Windows browser, and indexes Windows folders through `/mnt/c`. There is no native Windows build, and this setup has been tested only in containers so far. A browser can also open a Studio that runs on a Linux machine. See [`docs/WINDOWS.md`](docs/WINDOWS.md).
-
-**On ACTIVATE:** run the workflow in [`deploy/workflow.yaml`](deploy/workflow.yaml) on a connected resource and set its "Knowledge Base Directory" to your folder. It builds the index and opens the Studio as a session. The platform's models work with no setup.
-
-**On your own machine** (Linux or macOS, with git, Node 26 and pnpm; on Ubuntu or Debian `indexer/setup_gufi.sh` installs the build tools and libraries it needs with apt, so it asks for sudo unless run as root; on macOS it uses Homebrew):
-
-```
-git clone https://github.com/parallelworks/activate-studio && cd activate-studio
-pnpm install && pnpm build
-indexer/setup_gufi.sh                      # once: builds the GUFI index engine (release 0.8.0)
-export KB_ROOT=/path/to/your/folder
-export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=<your key>
-indexer/reindex.sh                         # indexes the folder (or later: Settings, Indexing, Libraries, Build index)
-pnpm start                                 # then open http://localhost:4080
-```
-
-Without `KB_ROOT`, it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, including a site's AI portal; Settings, Model access takes the headers, model names and query string a portal may need, and its Test says whether the model calls tools, which chat needs to search your files. A clone on a Mac is covered in [`docs/MACOS.md`](docs/MACOS.md) too.
+Teams keep their work in files: documents, code, data and simulation output, spread over laptops, cluster file systems and object stores, often millions of files under many owners. Finding one means knowing where it is. An AI assistant can use those files only once they are copied to a service that reads them, which moves data off the systems that hold it and leaves the file system's permissions behind. The clusters and cloud systems that produce and process the files are reached through separate tools again.
 
 ## What it does
 
-- **Chat** answers from your files and links each source.
-- **Search** finds file names, the words inside files, and, where it is on, meaning: passages that say the same thing in other words.
-- **Library** browses and views documents, images, PDFs, office files, and 3D models, takes files and whole folders with their structure, and describes the folder you select: its size, contents, and labels. A library can name a second host over ssh that has its files, for an index whose own host does not. Libraries can be exported as a library list file that others import into their own Studio, in setup or in Settings, so an administrator shares one setup, including an index built as root, and each person connects as themselves and sees what their own permissions allow.
-- **Query** answers structured questions about the files, such as the largest or newest, or runs read-only SQL. Query and search results export to CSV.
-- **Stats** maps each library, here or on another system: its folders by size, and its files by what they say.
-- **Workflows**, on ACTIVATE, runs chosen platform workflows from their own forms, and opens the sessions they start.
-- **Agents** take the parts of a larger request in parallel; you can watch them, approve what they ask to do, and steer them.
-- **Sign-in**, on a Studio several people share: through the ACTIVATE session proxy, or through ACTIVATE or any other OpenID Connect provider ([`docs/DEPLOY.md`](docs/DEPLOY.md)).
-- **Other tools**, such as pw code, can search and read the same knowledge base over MCP (search, the text the index holds, and the original files) or an OpenAI-compatible endpoint.
+The Studio indexes each folder in place with [GUFI](https://github.com/mar-file-system/GUFI), the file system index from Los Alamos National Laboratory: names and metadata, the text inside files, and, where it is on, vectors for search by meaning. Queries run on the system that holds the files, as the account that reaches it, so the file system's permissions decide what is found. The assistant answers from the index with links to its sources and works with any OpenAI-compatible model or Anthropic's Messages API, including models a site runs itself.
 
-### Index depth
+| Part | What you do there |
+|---|---|
+| Search | Find files by name, by the words inside them, and by meaning, across every library at once. |
+| Library | Browse and view documents, tables, images, PDFs, office files and 3D models; add, edit, upload and download files, and send links that open only for people who may open the file. |
+| Assistant | Ask questions answered from your files with sources, have it write reports as PDF, Word or Excel files, and have it organize files, with deletes waiting for your approval. |
+| Query and Stats | Ask structured questions, such as the largest or newest files, or run read-only SQL, and map each library by size and by what its files say. |
+| Transfers | Copy, move and sync between libraries, this computer, clusters, ssh and SFTP locations, rclone remotes and CONDUIT, with a plan to confirm before each starts. |
+| Workflows | On ACTIVATE, run platform workflows from their own forms, and open the desktop and other sessions they start inside the Studio. |
+| Agents | Run pw code, the ACTIVATE coding agent, in a library folder from the chat, hand it work with a goal, and keep standing agents that wake on a schedule or when files change. |
+| Sharing | Run one Studio for several people, signed in through ACTIVATE or any OpenID Connect provider, with each person's systems read as their own account and a folder of their own. |
+| Other tools | Search and read the same index from other tools over MCP or an OpenAI-compatible endpoint. |
 
-Each library the Studio builds has an index depth, set on a scale in Settings, Indexing, Libraries, in setup, and when the library is added. Each stop adds to the one before and takes longer to index:
+The user guide, [`docs/HELP.md`](docs/HELP.md), covers each part and is also the app's Help page. Its What's new page shows [`CHANGELOG.md`](CHANGELOG.md).
+
+## How it works
+
+```mermaid
+flowchart TB
+  U["Mac, Linux or Windows app, or a browser"] --> S["Studio server, one Go program"]
+  T["Other tools"] -- "MCP or /v1" --> S
+  S --> L1[("Library on this computer")]
+  S -- "ssh or pw ssh" --> L2[("Library on a cluster or host,<br/>indexed beside its files")]
+  S -- "rclone" --> L3[("Bucket library,<br/>indexed from its listing")]
+  S --> M["Models: OpenAI-compatible,<br/>Anthropic, or a site's own"]
+  S -- "ACTIVATE" --> P["Workflows, sessions and<br/>pw code agents on HPC and cloud"]
+```
+
+The server is one Go program. The apps carry it with GUFI, tesseract for OCR and the embedding model, so they need no Node or Python installed. The interface is React, built on the [@parallelworks/ui](https://www.npmjs.com/package/@parallelworks/ui) components.
+
+A library is a GUFI index of one folder, with one SQLite database per directory. The Studio builds and refreshes an index on the computer that holds the files, over ssh or `pw ssh` for a cluster, or reads an index a site already keeps. With the GUFI format preview on, the text and vectors go in GUFI's common external databases beside each directory's database, where GUFI's own tools read them too ([`docs/EXTDB-PREVIEW.md`](docs/EXTDB-PREVIEW.md)). A search runs `gufi_query` on each library's host and merges the results. [`index-extract`](docs/EXTRACTION.md) reads the text of a site's files for an index the Studio did not build, on one machine or as a scheduler job array.
+
+Each library has an index depth. Each step adds to the one before and takes longer to build:
 
 | Depth | What the index holds |
 |---|---|
 | Names | Names, sizes, dates and owners of every file and folder. |
 | Text | The words inside files: text, code, PDFs and Office documents. |
-| Text + OCR | Text in images and scanned PDF pages, read by tesseract. |
-| Meaning on documents | Search by meaning over the first four passages of each PDF, Office, text, Markdown and image file. The default for the main folder and the libraries the Studio builds, here or on a remote system, computed last, after names and text are searchable. |
+| Text + OCR | Text in images and scanned PDF pages. |
+| Meaning on documents | Search by meaning over the first four passages of each document and image. The default for libraries the Studio builds. |
 | Meaning on all files | Search by meaning over up to twelve passages of every file with text. |
+| Meaning on whole files | Search by meaning over every passage, so a question finds a passage deep in a long file. |
 
-Many folders (code, data, simulation output) need no more than Text. Settings, Indexing, Building also sets the speed of search by meaning: **Standard** embeds the first 256 tokens of each passage, and **Faster** the first 128, in well under half the time with slightly lower ranking. Embeddings come from all-MiniLM-L6-v2 through ONNX Runtime (int8), which the macOS app and the container carry; a clone gets it from `indexer/setup_gufi.sh`, or `python3 indexer/fetch_embed.py --deps indexer/.deps --model index/models/minilm-l6`. A build on a remote system embeds with the same model, which the first build there sends with its packages for the Python there. An index connected as it is stays as it was built.
+Many folders of code, data or simulation output need no more than Text. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the index, retrieval and server in detail.
 
-The in-app Help is the user guide: [`docs/HELP.md`](docs/HELP.md), with the details in [`docs/REFERENCE.md`](docs/REFERENCE.md). Its What's new page shows [`CHANGELOG.md`](CHANGELOG.md).
+## Direction
+
+Work under way and planned:
+
+- GUFI's common external database format becomes the default when its preview ends, so indexes the Studio builds and indexes a site's own tools build are read the same way.
+- Search by meaning that embeds every passage whole at each depth, with embedding models from any OpenAI-compatible endpoint beside the built-in one.
+- Indexing and incremental refresh for trees of millions of files.
+- A terminal into clusters and hosts, from a terminal component shared with the ACTIVATE web app.
+- Work on HPC from the chat: choosing where a run starts soonest, parameter sweeps that rerun what fails, and studies that plan each round from the results of the last.
+- Readers for HPC and AI data (HDF5, NetCDF, Zarr, Parquet, safetensors, GGUF, notebooks and more) that index each file's variables, shapes, units, schema or model details from its header, for search and Query.
+- Studio editions for a domain, such as digital engineering (meshes, simulation cases, rendering next to the data), electronic design automation, and science.
+- Open-weight models built, checked and served at the site, and an install and update that work with no network.
+
+## Get started
+
+**Mac** (Apple silicon or Intel, macOS 14 or later): this installs the app in `~/Applications` with no administrator rights. The disk image on the [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos) page does the same. See [`docs/MACOS.md`](docs/MACOS.md).
+
+```
+curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/macos/install.sh | bash
+```
+
+**Linux** (x86_64, glibc 2.28 or newer: RHEL 8 and 9, Ubuntu 20.04 and later, Debian 11 and later): a per-user install with no administrator rights, or an administrator's `.deb` or `.rpm`. See [`docs/LINUX-APP.md`](docs/LINUX-APP.md).
+
+**Windows** (Windows 11, or Windows 10 22H2, on x64 or ARM64): download `ACTIVATE-Studio-Setup.exe` (or `ACTIVATE-Studio-Setup-arm64.exe`) from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows) and run it. It installs the app for one user with no administrator rights; the app updates itself from the Stable or Preview channel, and Settings, Apps removes it and keeps your documents and data. See [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Running the Linux app inside WSL2 instead is in [`docs/WINDOWS.md`](docs/WINDOWS.md).
+
+**ACTIVATE:** run the workflow in [`deploy/workflow.yaml`](deploy/workflow.yaml) on a connected resource with its "Knowledge Base Directory" set to your folder. It builds the index and opens the Studio as a session, with the platform's models and no setup. Containers and plain servers are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+**From a clone** (Linux or macOS, with git, Node 26, pnpm and Go 1.26 or newer):
+
+```
+git clone https://github.com/parallelworks/activate-studio && cd activate-studio
+pnpm install && pnpm build
+indexer/setup_gufi.sh                      # once: builds the GUFI index engine (release 0.8.1)
+export KB_ROOT=/path/to/your/folder
+export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=<your key>
+indexer/reindex.sh                         # indexes the folder (later: Settings, Indexing, Libraries, Build index)
+pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
+```
+
+On Windows, `deploy/windows/build_app.sh` builds the app folder from a clone, and the app is `ACTIVATE Studio.exe` in it; [`deploy/windows/run.ps1`](deploy/windows/run.ps1) runs the server from a folder laid out by hand (not the one `build_app.sh` makes); see [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Without `KB_ROOT` it opens a small sample folder. Any OpenAI-compatible endpoint works in place of OpenAI's, and Settings, Accounts takes an Anthropic Messages API endpoint too. `indexer/setup_gufi.sh` installs build tools with apt on Ubuntu or Debian, so it asks for sudo, and with Homebrew on macOS. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the repository layout and tests.
 
 ## Documentation
+
+The same documents, grouped by what you want to do, are listed in [`docs/README.md`](docs/README.md).
 
 | Document | Covers |
 |---|---|
@@ -66,26 +107,32 @@ The in-app Help is the user guide: [`docs/HELP.md`](docs/HELP.md), with the deta
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | the details behind the user guide, part by part |
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | running it on ACTIVATE, in a container, or as a plain server, and connecting models |
 | [`docs/CUSTOMIZATION.md`](docs/CUSTOMIZATION.md) | settings, branding, identity, and the assistant's tools |
-| [`docs/LIBRARIES.md`](docs/LIBRARIES.md) | several indexes at once, building an index of a folder here or on a remote system over ssh or pw ssh, library lists to export and import, the Library's Details card, and which parts of the app appear |
+| [`docs/LIBRARIES.md`](docs/LIBRARIES.md) | several indexes at once, building an index here or on a remote computer over ssh or pw ssh, library lists to export and import, and which parts of the app appear |
+| [`docs/TRANSFERS.md`](docs/TRANSFERS.md) | copying, moving and syncing files between libraries and locations |
 | [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) | the Workflows tab |
-| [`docs/AGENTS.md`](docs/AGENTS.md) | delegated agents |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | delegated agents, and agent instructions in AGENTS.md |
 | [`docs/ACCESS-CONTROL.md`](docs/ACCESS-CONTROL.md) | who can find what: GUFI and the file system's permissions, deploying for user and group access, and an administrator's index |
 | [`docs/MULTI-USER.md`](docs/MULTI-USER.md) | several people on one deployment |
 | [`docs/MACOS.md`](docs/MACOS.md) | the macOS app, and running from a clone on macOS |
-| [`docs/UPDATES.md`](docs/UPDATES.md) | update channels (Stable and Preview), installing another version, the state snapshot and format, and what the Go version must keep |
-| [`docs/LINUX-APP.md`](docs/LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall, the install layout |
-| [`docs/GUFI-MACOS.md`](docs/GUFI-MACOS.md) | GUFI built for macOS 14 and later: the published archive, building and checking it |
-| [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2: install, window or browser, Windows folders under `/mnt/c`, labels and sync there |
+| [`docs/LINUX-APP.md`](docs/LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall |
+| [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md) | the Windows app: setup exe, install, update and uninstall |
+| [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2 |
+| [`docs/UPDATES.md`](docs/UPDATES.md) | update channels (Stable and Preview), installing another version, and the state snapshot |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | landing a change, the Preview and Stable channels, and publishing a release |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | how the index, retrieval, and server work |
+| [`docs/EXTRACTION.md`](docs/EXTRACTION.md) | `index-extract`: reading the text of a list of files for an index, on one machine or as a scheduler job array |
+| [`docs/EXTDB-PREVIEW.md`](docs/EXTDB-PREVIEW.md) | the GUFI common external database schema preview: what it writes, turning it on and off, and its risks |
+| [`docs/GUFI-MACOS.md`](docs/GUFI-MACOS.md) | GUFI built for macOS 14 and later |
+| [`docs/GO-PORT.md`](docs/GO-PORT.md) | the port of the server from Node and Python to Go |
 
 ## Built on
 
 - [GUFI](https://github.com/mar-file-system/GUFI) (Los Alamos National Laboratory): the metadata, full-text, and vector index.
 - [sqlite-vec](https://github.com/asg017/sqlite-vec) and [sqlite-lembed](https://github.com/asg017/sqlite-lembed): vector storage, and embedding with a local model where ONNX Runtime is not installed.
 - [ONNX Runtime](https://onnxruntime.ai/), [tokenizers](https://github.com/huggingface/tokenizers) and [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2): embeddings for search by meaning.
-- [@parallelworks/ui](https://www.npmjs.com/package/@parallelworks/ui): the chat interface, the platform's workflow forms and run graph, the log viewer and code editor, and the controls throughout (buttons, fields, menus, dialogs, tabs, tables).
+- [@parallelworks/ui](https://www.npmjs.com/package/@parallelworks/ui): the chat interface, the platform's workflow forms and run graph, the log viewer and code editor, and the controls throughout.
 - [Streamdown](https://github.com/vercel/streamdown), [three.js](https://threejs.org/), [occt-import-js](https://github.com/kovacsv/occt-import-js), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Fastify](https://fastify.dev/), [React](https://react.dev/), and [Vite](https://vite.dev/).
 
 ## Contributing
 
-Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers setup, the repository layout, tests, pull requests, and releases. Report security issues through [`SECURITY.md`](SECURITY.md).
+Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers setup, the repository layout, tests and pull requests, and [`docs/RELEASING.md`](docs/RELEASING.md) how a change lands and ships. Report security issues through [`SECURITY.md`](SECURITY.md).

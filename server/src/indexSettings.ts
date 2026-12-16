@@ -5,6 +5,17 @@ import path from 'node:path'
 import { INDEX_BASE } from './config.js'
 import { KbError } from './kb.js'
 
+/** Whether the embedding endpoint preview is on: settings.json's
+ *  embedEndpointPreview, else EMBED_ENDPOINT_PREVIEW=1 (Effective in the Go
+ *  server). Off, there is no endpoint. */
+export function embedPreviewOn(): boolean {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(INDEX_BASE, 'settings.json'), 'utf8')) as { embedEndpointPreview?: unknown }
+    if (typeof v.embedEndpointPreview === 'boolean') return v.embedEndpointPreview
+  } catch { /* no saved settings */ }
+  return process.env.EMBED_ENDPOINT_PREVIEW === '1'
+}
+
 /**
  * How a library's index is built: how many threads, which readers run, and
  * how deep it goes. Kept per library in INDEX_BASE/indexing.json and
@@ -39,6 +50,11 @@ export interface IndexSettings {
    *  (the two are different models to the index; depthState.ts). Set for the main
    *  folder and followed by the libraries built of folders here. */
   meaningSpeed: MeaningSpeed
+  /** The embedding model for search by meaning: '' is the Studio's offline
+   *  MiniLM (the default), and any other name is a model served by the
+   *  OpenAI-compatible embeddings endpoint the deployment configures. A
+   *  library's vectors are named by the model that made them. */
+  embedModel: string
 }
 
 export type MeaningSpeed = 'standard' | 'faster'
@@ -52,6 +68,7 @@ export type MeaningSpeed = 'standard' | 'faster'
  *   ocr                text in images and scanned PDF pages, read by tesseract
  *   meaning-documents  search by meaning over documents and images
  *   meaning-full       search by meaning over every file with text
+ *   meaning-whole      search by meaning over every passage of every file with text
  *
  * Each stop costs more indexing time than the one before; search by meaning
  * is the slowest phase by far, and many libraries (code, data, simulation
@@ -61,8 +78,8 @@ export type MeaningSpeed = 'standard' | 'faster'
  * only. A library added before a depth was stored at creation keeps what it
  * had: ocr.
  */
-export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full'
-export const INDEX_DEPTHS: readonly IndexDepth[] = ['names', 'text', 'ocr', 'meaning-documents', 'meaning-full']
+export type IndexDepth = 'names' | 'text' | 'ocr' | 'meaning-documents' | 'meaning-full' | 'meaning-whole'
+export const INDEX_DEPTHS: readonly IndexDepth[] = ['names', 'text', 'ocr', 'meaning-documents', 'meaning-full', 'meaning-whole']
 export const isIndexDepth = (v: unknown): v is IndexDepth => INDEX_DEPTHS.includes(v as IndexDepth)
 const rank = (d: IndexDepth) => INDEX_DEPTHS.indexOf(d)
 const atLeast = (d: IndexDepth, floor: IndexDepth) => (rank(d) < rank(floor) ? floor : d)
@@ -74,17 +91,17 @@ const atMost = (d: IndexDepth, ceiling: IndexDepth) => (rank(d) > rank(ceiling) 
  * passages of documents and images (PDF, Office, text, Markdown, image
  * descriptions), which is most of what people ask about in their own words,
  * at about a third of the work. Full: up to twelve passages of every file
- * with text.
+ * with text. Whole: every passage of every file with text.
  */
-export type MeaningLevel = 'off' | 'documents' | 'full'
-export const MEANING_LEVELS: readonly MeaningLevel[] = ['off', 'documents', 'full']
+export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
+export const MEANING_LEVELS: readonly MeaningLevel[] = ['off', 'documents', 'full', 'whole']
 export const isMeaningLevel = (v: unknown): v is MeaningLevel => MEANING_LEVELS.includes(v as MeaningLevel)
 
 /** What a depth reads and makes. */
 export function depthParts(depth: IndexDepth): Pick<IndexSettings, 'depth' | 'documents' | 'ocr' | 'meaning'> {
   return {
     depth, documents: rank(depth) >= rank('text'), ocr: rank(depth) >= rank('ocr'),
-    meaning: depth === 'meaning-full' ? 'full' : depth === 'meaning-documents' ? 'documents' : 'off',
+    meaning: depth === 'meaning-whole' ? 'whole' : depth === 'meaning-full' ? 'full' : depth === 'meaning-documents' ? 'documents' : 'off',
   }
 }
 
@@ -94,10 +111,15 @@ function defaultMeaning(library: string): MeaningLevel {
   return library === 'kb' ? 'documents' : 'off'
 }
 
+/** The passage limit of meaning on whole files: more than a file's indexed
+ *  text (500,000 characters) makes, so every passage. */
+const WHOLE_CHUNKS = '1000'
+
 /** What embed.py is told for a level and a speed; null when nothing is embedded. */
 export function meaningArgs(level: MeaningLevel, speed: MeaningSpeed = 'standard'): string[] | null {
   if (level === 'off') return null
-  return [...(level === 'documents' ? ['--max-chunks', '4', '--documents-only'] : []), ...(speed === 'faster' ? ['--max-tokens', '128'] : [])]
+  const level_ = level === 'documents' ? ['--max-chunks', '4', '--documents-only'] : level === 'whole' ? ['--max-chunks', WHOLE_CHUNKS] : []
+  return [...level_, ...(speed === 'faster' ? ['--max-tokens', '128'] : [])]
 }
 
 /** What enrich.py is told for a depth, besides its usual options; null
@@ -116,7 +138,7 @@ export const NEW_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 export const NEW_REMOTE_LIBRARY_DEPTH: IndexDepth = 'meaning-documents'
 
 export const INDEX_SETTINGS_DEFAULTS: IndexSettings = {
-  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard',
+  threads: null, ...depthParts('meaning-documents'), pdfReader: 'auto', imageDescriptions: true, legacyOffice: true, meaningSpeed: 'standard', embedModel: '',
 }
 
 /** As saved. An earlier version kept no depth: a level of search by meaning
@@ -164,7 +186,7 @@ function depthOf(library: string): IndexDepth {
   const saved = load().libraries[library] ?? {}
   if (isIndexDepth(saved.depth)) return saved.depth
   const meaning = isMeaningLevel(saved.meaning) ? saved.meaning : saved.embeddings === false ? 'off' : defaultMeaning(library)
-  if (meaning !== 'off') return meaning === 'full' ? 'meaning-full' : 'meaning-documents'
+  if (meaning !== 'off') return `meaning-${meaning}`
   const main = load().libraries.kb ?? {}
   return main.documents === false ? 'names' : main.ocr === false ? 'text' : 'ocr'
 }
@@ -226,17 +248,20 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
   for (const k of ['documents', 'ocr', 'embeddings'] as const) {
     if (body[k] !== undefined && typeof body[k] !== 'boolean') throw new KbError(400, `${k}: true or false`)
   }
-  if (body.meaning !== undefined && !isMeaningLevel(body.meaning)) throw new KbError(400, 'meaning: off, documents or full')
+  if (body.meaning !== undefined && !isMeaningLevel(body.meaning)) throw new KbError(400, 'meaning: off, documents, full or whole')
   if (body.depth === undefined) {
     if (body.documents !== undefined) depth = body.documents ? atLeast(depth, 'text') : 'names'
     if (body.ocr !== undefined) depth = body.ocr ? atLeast(depth, 'ocr') : atMost(depth, 'text')
     const meaning = body.meaning ?? (body.embeddings === undefined ? undefined : body.embeddings ? 'documents' : 'off')
-    if (meaning !== undefined) depth = meaning === 'off' ? atMost(depth, 'ocr') : `meaning-${meaning as 'documents' | 'full'}`
+    if (meaning !== undefined) depth = meaning === 'off' ? atMost(depth, 'ocr') : `meaning-${meaning as 'documents' | 'full' | 'whole'}`
   }
   if (depth !== depthOf(library) || body.depth !== undefined) {
     next.depth = depth
     delete next.meaning
     delete next.embeddings
+    // A version before meaning-whole skips a depth it does not know and
+    // reads `meaning`: full is the nearest stop it has.
+    if (depth === 'meaning-whole') next.meaning = 'full'
   }
   for (const k of ['imageDescriptions', 'legacyOffice'] as const) {
     if (body[k] !== undefined) {
@@ -251,6 +276,23 @@ export async function saveIndexSettings(library: string, body: Partial<Record<ke
   if (body.meaningSpeed !== undefined) {
     if (body.meaningSpeed !== 'standard' && body.meaningSpeed !== 'faster') throw new KbError(400, 'meaningSpeed: standard or faster')
     next.meaningSpeed = body.meaningSpeed
+  }
+  if (body.embedModel !== undefined) {
+    if (body.embedModel === null) delete next.embedModel
+    else {
+      const name = String(body.embedModel).trim()
+      if (name === '' || name.toLowerCase() === 'minilm') delete next.embedModel
+      else {
+        if (name.length > 200 || /[\x00-\x1f\x7f]/.test(name)) throw new KbError(400, 'embedModel: a model name, without control characters')
+        // The search embeds its queries with the deployment's endpoint
+        // models (STUDIO_EMBED_MODELS); a model not among them would be
+        // embedded at index time and never matched, so it is refused.
+        if (!embedPreviewOn()) throw new KbError(400, 'embedModel: the embedding endpoint is a feature preview that is off')
+        const models = String(process.env.STUDIO_EMBED_MODELS ?? '').split(',').map((m) => m.trim()).filter(Boolean)
+        if (!models.includes(name)) throw new KbError(400, `embedModel: "${name}" is not one of the deployment's embedding models (STUDIO_EMBED_MODELS)`)
+        next.embedModel = name
+      }
+    }
   }
   const all = { libraries: { ...load().libraries, [library]: next } }
   await fsp.mkdir(path.dirname(FILE), { recursive: true })

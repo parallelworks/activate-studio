@@ -2,7 +2,7 @@
  "specs": [
   {
    "name": "search_kb",
-   "description": "Full-text and semantic search over the connected knowledge base. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
+   "description": "Find files in the Studio's libraries by name, by the words inside them and by meaning: full-text and semantic search over the connected knowledge base. Use this instead of find, grep or glob for library files: it answers from the index in under a second, searches the text of PDFs, Office files and images the index has read, which grep cannot, and reaches libraries on other hosts. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -36,7 +36,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library to search: an id from list_libraries, several ids separated by commas, or \"all\" for every library; default the one selected in this conversation"
+      "description": "Which library to search: an id from list_libraries, several ids separated by commas, or \"all\" for every library this conversation searches; default the libraries selected in this conversation. A conversation scoped to some libraries searches only those"
      }
     },
     "required": []
@@ -44,7 +44,7 @@
   },
   {
    "name": "read_kb_file",
-   "description": "Read the text the knowledge base holds for files, by relative path (as returned by search_kb or list_kb_dir): the text in the index, which is what search matched. That is the extracted text of an office document or PDF, the OCR or description of an image, and a plain text file's contents. It works when the original file cannot be reached. Each result says its source. It says plainly when the index holds no text for a file; for a plain text file the index has none for, the original is read. The index can lag behind a file changed since the library was last indexed, and holds at most the first 500,000 characters of a file: read_original opens the file itself. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many. To show a file to the user, use show_in_viewer.",
+   "description": "Read the text the knowledge base holds for files, by relative path (as returned by search_kb or list_kb_dir): the text in the index, which is what search matched. Use this instead of cat or a file-reading tool for library files: it returns the words of PDFs, Office files and images, and reads libraries on other hosts. That is the extracted text of an office document or PDF, the OCR or description of an image, and a plain text file's contents. It works when the original file cannot be reached. Each result says its source. It says plainly when the index holds no text for a file; for a plain text file the index has none for, the original is read. The index can lag behind a file changed since the library was last indexed, and holds at most the first 500,000 characters of a file: read_original opens the file itself. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many. To show a file to the user, use show_in_viewer.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -65,7 +65,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library: an id from list_libraries; default the one selected in this conversation"
+      "description": "Which library: an id from list_libraries; default the one selected in this conversation, or the knowledge base when it is among several selected"
      }
     }
    }
@@ -93,7 +93,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library: an id from list_libraries; default the one selected in this conversation"
+      "description": "Which library: an id from list_libraries; default the one selected in this conversation, or the knowledge base when it is among several selected"
      }
     }
    }
@@ -110,7 +110,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library: an id from list_libraries; default the one selected in this conversation"
+      "description": "Which library: an id from list_libraries; default the one selected in this conversation, or the knowledge base when it is among several selected"
      }
     },
     "required": []
@@ -118,7 +118,7 @@
   },
   {
    "name": "list_libraries",
-   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Search, read, list, and query tools take a library id; search and query also take \"all\".",
+   "description": "List the libraries this user can search and read: the knowledge base, read-only indexes on this host, and the user's own libraries on their clusters, with what each supports. Each is listed by its id and the name the user sees, and by any other name it is known by (a library renamed is still known by the name it had). Search, read, list, and query tools take a library id or one of its names; search and query also take \"all\".",
    "parameters": {
     "type": "object",
     "properties": {},
@@ -360,27 +360,42 @@
   },
   {
    "name": "agent_sites",
-   "description": "List where pw code agents can run: the user's active clusters, plus this Studio's host when it is offered. With probe, also check each named site's pw code daemon (starting it there if none runs) and report its version and host.",
+   "description": "List where pw code agents can run: the user's active clusters, plus this Studio's host when it is offered. Lists only.",
    "parameters": {
     "type": "object",
-    "properties": {
-     "probe": {
-      "type": "string",
-      "description": "Comma-separated site names to check"
-     }
-    },
+    "properties": {},
     "required": []
    }
   },
   {
+   "name": "start_agent_daemon",
+   "description": "Start pw code on a site where it is not running, and say its version and how many sessions it has. The user approves the call. start_agent starts it by itself, so use this only when the user asks whether pw code works on a site, or to start it there.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "site": {
+      "type": "string",
+      "description": "One of the user's clusters by name (from agent_sites), or local for this Studio's host when offered"
+     }
+    },
+    "required": [
+     "site"
+    ]
+   }
+  },
+  {
    "name": "agent_sessions",
-   "description": "List the pw code sessions on a site: id, name, state, workspace, and model. These include sessions the user started in pw code itself.",
+   "description": "List the pw code sessions on a site: id, state, name (or the topic pw code gave it), workspace, model, and how its first request began. These include sessions the user started in pw code itself. With find, only the sessions whose name, topic, first request or workspace hold those words, best match first; use it when the user names a session or what it was about, then pass its id to the other agent tools.",
    "parameters": {
     "type": "object",
     "properties": {
      "site": {
       "type": "string",
       "description": "Where the agent runs: one of the user's clusters by name (from agent_sites), or local for this Studio's host when offered"
+     },
+     "find": {
+      "type": "string",
+      "description": "Words from the session's name or topic, such as the report or project it was about"
      }
     },
     "required": [
@@ -390,7 +405,7 @@
   },
   {
    "name": "start_agent",
-   "description": "Start a pw code agent on a site: a session in a workspace there, given the objective. With a goal it keeps working turn after turn until an evaluator finds the goal met or max_turns is reached, without returning to you in between; use a goal for iterative work (fix until the tests pass, run until the residual converges, refine until a check succeeds) and write it as a condition that can be checked from the transcript. The agent runs as the user on that machine with their files and tools. Only start one when the user asks for an agent or remote work in this conversation. Returns the session id; follow it with agent_status.",
+   "description": "Start a pw code agent on a site: a session in a workspace there, given the objective. With a goal it keeps working turn after turn until an evaluator finds the goal met or max_turns is reached, without returning to you in between; use a goal for iterative work (fix until the tests pass, run until the residual converges, refine until a check succeeds) and write it as a condition that can be checked from the transcript. The agent runs as the user on that machine with their files and tools. Only start one when the user asks for an agent, pw code, or remote work in this conversation. pw code is a full coding agent, so hand it work that needs more than the library tools: a report or document built with code, figures or formatting the PDF and Word writers do not offer, analysis over many files, or anything run on the site. On a site that sees this Studio's library (always the local site; a cluster where the library is on the same machine or shared storage) it works in a new library folder under agents/, or in the folder you name, so what it writes appears in the Library; brief it to write its outputs there. Returns the session id; follow it with agent_status, whose wait holds until the agent finishes and which then lists and indexes the files it wrote in the library.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -412,7 +427,11 @@
      },
      "workspace": {
       "type": "string",
-      "description": "Working directory on the site: absolute, or under ~, $HOME, or $WORKDIR. Default: a new directory under ~/studio-agents"
+      "description": "Working directory on the site: absolute, or under ~, $HOME, or $WORKDIR. Default: a new library folder under agents/ when the site sees the library, else a new directory under ~/studio-agents"
+     },
+     "folder": {
+      "type": "string",
+      "description": "A library folder to work in, relative to the library's top, such as reports/site-survey; the site must see the library. Give this or workspace, not both"
      },
      "model": {
       "type": "string",
@@ -436,7 +455,7 @@
   },
   {
    "name": "agent_status",
-   "description": "Where a pw code agent stands: running or idle, its goal (active, paused) and the last goal check (turn count, met or not and why), what it waits for approval on, and the end of its transcript.",
+   "description": "Where a pw code agent stands: running or idle, its goal (active, paused) and the last goal check (turn count, met or not and why), what it waits for approval on, and the end of its transcript. When the agent works in a library folder and is not running, it also lists the files there with links, newest first, and indexes them. With wait, it first holds while the agent works (through a goal's turns too), returning as soon as it finishes or asks for approval.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -446,11 +465,15 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions"
+      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "lines": {
       "type": "number",
       "description": "Transcript lines to include, default 12"
+     },
+     "wait": {
+      "type": "number",
+      "description": "Seconds to wait for the agent to finish first, up to 600; call again to keep waiting. Default 0"
      }
     },
     "required": [
@@ -471,7 +494,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions"
+      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "text": {
       "type": "string"
@@ -503,7 +526,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions"
+      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "action": {
       "type": "string",
@@ -543,7 +566,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions"
+      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "approval": {
       "type": "string",
@@ -577,7 +600,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions"
+      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      }
     },
     "required": [
@@ -624,7 +647,7 @@
   },
   {
    "name": "query_corpus",
-   "description": "Structured statistics about the corpus from the file index: largest, newest, oldest, recent (last N days), by_extension totals, big_directories. Use for questions about corpus composition, sizes, and recent activity.",
+   "description": "Structured statistics about the corpus from the file index: largest, newest, oldest, recent (last N days), by_extension totals, big_directories. Use for questions about corpus composition, sizes, and recent activity, instead of find, du or ls: one call covers every file from the index, with its size and date, without walking the file tree, and reaches libraries on other hosts.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -653,7 +676,7 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library: an id from list_libraries, or \"all\" for every library (ranked answers re-ranked across them); default the one selected in this conversation"
+      "description": "Which library: an id from list_libraries, or \"all\" for every library this conversation searches (ranked answers re-ranked across them); default the libraries selected in this conversation. A conversation scoped to some libraries queries only those"
      }
     },
     "required": [
@@ -684,7 +707,7 @@
   },
   {
    "name": "write_kb_file",
-   "description": "Write a text file into the knowledge base and index it, for material generated in the conversation: a case file, a script, a geometry (ASCII STL), a note. Use ONLY when the user asked for something to be created or saved. Excluded and dot-directories are refused, and an existing file is only replaced with overwrite=true. After writing a viewable file (STL, markdown, case files), show_in_viewer displays it.",
+   "description": "Write a file into the knowledge base and index it, for material generated in the conversation: a report, a case file, a script, a geometry (ASCII STL), a note, a spreadsheet. Use ONLY when the user asked for something to be created or saved. Text formats are written as given. A .pdf or .docx (Word) path is made from Markdown you write as content: headings, paragraphs, bold and italic, links, bulleted and numbered lists, tables, block quotes, code blocks and images. An image, ![alt](path), is embedded from the library at its own size, scaled down to fit the page: a PNG, JPEG, GIF, WebP, BMP or TIFF, by its path relative to the new file's folder or from the library's top (spaces in the name are fine, as written) (files attached in the chat are under uploads/chat/). Web images are not fetched; the result lists any image that was not embedded. Table columns are sized so that words stay whole; a table with too many columns for the page is reported, and the fix is orientation: landscape or fewer columns. Footnotes ([^1] in the text and [^1]: the note on a line of its own) become superscript numbers, with the notes listed under a Notes heading at the end. Task list items (- [x], - [ ]) are drawn as checked and empty boxes. A character the PDF font does not have is replaced by an equivalent or a placeholder and reported; tell the user which characters were replaced. A line holding only \\newpage starts a new page. To set the layout, open the Markdown with a front matter block: a line ---, then key: value lines, then ---. The keys are cover (true makes everything before the first \\newpage a cover page: centered, with no page number, and the pages after it numbered from 1; write the title as # Title, a subtitle as ## Subtitle, then lines such as who it is for and the date, with no pipe characters), align (justify or left), leaders (italic or as-written), orientation (portrait or landscape), font (a family such as Times New Roman, Arial or Calibri, or serif or sans), size (body text in points, 8 to 16), margin (inches, 0.5 to 2), spacing (line spacing, 1 to 2), and header and footer (a short line of text, up to 120 characters, centered at the top and bottom of every page, for a document marking or a title; the footer sits on the line above the page number); for example ---\\ncover: true\\nfont: Times New Roman\\nsize: 11\\n---. The defaults are justified body text, portrait US Letter, a sans-serif font, one-inch margins, line spacing 1.15, black text, no cover; pages are numbered. A paragraph that opens with a label is set with the label in italic and a colon, then the rest in roman type (*Why now:* The contract ends in March.); a bold label or one ending in a period is set that way too, unless leaders is as-written, and a key with a short value (**Date:** 14 November 2026) keeps its form. Write the document plainly: state what a thing is, what it does and what is needed, and each fact once, in the section where a reader looks for it; prefer paragraphs to bulleted lists, keeping lists and tables for items and figures; use no em dashes or double hyphens. Separate sections with headings: a --- line between them becomes space, and no lines are drawn. Write no table of contents: Word and Google Docs make one from the headings. Captions read Figure 1. or Table 1. and sit under a figure or above a table. Where the library's conventions set rules for fonts, structure or wording, they come first. The result of a write reports what a check of the writing found (dashes, intensifiers, repeated sentences, length); weigh it, and revise where it applies. A .xlsx (Excel) path is made from rows: CSV, Markdown tables (one sheet each, named by the heading above it), or JSON {\"sheets\":[{\"name\":\"...\",\"rows\":[[\"header\",...],[...]]}]}; numbers become numbers, a value starting with = is a formula, and the first row is the header. Write each row as values: a formula that makes many rows (SEQUENCE, LET or another spilled array) shows as one row outside Excel 365 and in the library's text. The result says how many rows each sheet holds; check it against what was asked before saying the file is done. Slides (.pptx) and older formats (.doc, .xls) are not made. Excluded and dot-directories are refused, and an existing file is only replaced with overwrite=true. A large file (a spreadsheet of many rows, a long report) is written in parts with append=true, each part well under the output limit, since a request cut off at that limit does not run. For a report, write it once as a Markdown (.md) file and pass also (pdf, docx, or both): the documents are made beside it under its name in the same call, so the report is sent once, not once per format. source in place of content makes a .pdf or .docx from a Markdown file already in the library. To change a report afterwards, call edit_kb_file on the Markdown: only the changed text is sent, and the documents made from it are made again. After writing a viewable file (STL, markdown, case files), show_in_viewer displays it. On a Studio where people have libraries of their own, a path names its library the way the Library does (\"My library/notes/a.md\"). When neither the user nor the path names one, the Studio decides from this chat's files (the library they are mostly in) or asks the user; the result says which library the file went to, with a link to give the user.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -694,16 +717,100 @@
      },
      "content": {
       "type": "string",
-      "description": "The full file content (text; up to 2 MB)"
+      "description": "The full file content (text; up to 2 MB): Markdown for a .pdf or .docx, rows for a .xlsx. Leave it out when source is given."
+     },
+     "also": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "pdf",
+        "docx"
+       ]
+      },
+      "description": "With a Markdown (.md) path: also make these formats from the same content, beside it and under its name; reports/survey.md with [\"pdf\",\"docx\"] makes reports/survey.pdf and reports/survey.docx as well."
+     },
+     "source": {
+      "type": "string",
+      "description": "In place of content: a text file already in the library to make this .pdf, .docx or .xlsx from, e.g. reports/survey.md. Images it names are found from its folder."
      },
      "overwrite": {
       "type": "boolean",
       "description": "Replace an existing file (default false)"
+     },
+     "append": {
+      "type": "boolean",
+      "description": "Add content to the end of the file instead of replacing it, making the file when it is not there: text is added as given, and a .xlsx gets the rows, under the sheet of the same name (a header row that repeats the sheet's is not added again); a part is {\"sheets\":[{\"name\":\"...\",\"rows\":[[...]]}]}, or rows alone ([[...],[...]], or one row [...]) for the first sheet. overwrite=true replaces the whole workbook, with the rows added before. Write a large file this way, in parts of under about 12,000 characters each: the first call without append, then one call with append=true for each next part. A .pdf or .docx is made whole: write its Markdown in parts to a .md file, then make it with source."
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library to write in, on a Studio where people have libraries of their own: \"My library\" for the user's own, or the main library by its name. Give it only when the user named one; the path may also start with the library's name, such as \"My library/notes/a.md\". Left out, the Studio picks the library this chat works in, or asks the user."
      }
     },
     "required": [
-     "path",
-     "content"
+     "path"
+    ]
+   }
+  },
+  {
+   "name": "save_chat_to_library",
+   "description": "Save this conversation's transcript to a library as Markdown, for the user to keep. Use it only when the user asks to save, keep or remember this chat or conversation. It goes to chat-sessions/ in a library, named for the day the chat started: by default the user's own library (only they can read it), or the library they name. On a Studio people sign in to, the main library is shared and everyone who uses the Studio can read it: never choose it yourself, and name it in library only when the user asked to save the chat there; the tool refuses it otherwise. Saving the chat again replaces that copy, except in a library where the user may only add files. The transcript holds the conversation up to the user's last message. Chats are not saved anywhere unless someone asks.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "library": {
+      "type": "string",
+      "description": "The library to save to, by its id or name, when the user named one. Leave it out to save to the user's own library."
+     }
+    }
+   }
+  },
+  {
+   "name": "edit_kb_file",
+   "description": "Change part of a text file in the knowledge base in place: a report's Markdown, a note, a script, a case file. Send only the text to change, not the file again. Each edit replaces find, the text as it is in the file (enough of it to occur once), with replace; all=true replaces every place it occurs; an empty replace removes it. append adds text at the end. Either every edit applies or nothing is changed, and the result says which edit did not apply and why. A .pdf or .docx made from the file (write_kb_file with also or source) is made again from the edited text, so use this for every correction to a report after it is written. A PDF, Word or Excel file is not edited itself: edit the Markdown it was made from. Read the file first (read_kb_file) when you do not have its current text. On a Studio where people have libraries of their own, a path may start with its library's name (\"My library/notes/a.md\"); the result names the library.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "KB-relative path of the text file to edit, e.g. reports/survey.md"
+     },
+     "edits": {
+      "type": "array",
+      "description": "The changes, made in order.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "find": {
+         "type": "string",
+         "description": "The text to replace, as it is in the file."
+        },
+        "replace": {
+         "type": "string",
+         "description": "The text to put in its place; empty to remove it."
+        },
+        "all": {
+         "type": "boolean",
+         "description": "Replace every place find occurs (default false: find must occur once)"
+        }
+       },
+       "required": [
+        "find",
+        "replace"
+       ]
+      }
+     },
+     "append": {
+      "type": "string",
+      "description": "Text to add at the end of the file."
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library the files are in: \"My library\" or the main library by its name, when the user named one; the paths may also start with the library's name. Left out, the library that has the file is used."
+     }
+    },
+    "required": [
+     "path"
     ]
    }
   },
@@ -727,11 +834,281 @@
      },
      "library": {
       "type": "string",
-      "description": "Which library the paths are in: an id from list_libraries; default the one selected in this conversation, or the knowledge base when all are selected"
+      "description": "Which library the paths are in: an id from list_libraries; default the one selected in this conversation, or the knowledge base when all are selected or it is among several selected"
      }
     },
     "required": [
      "paths"
+    ]
+   }
+  },
+  {
+   "name": "move_kb_files",
+   "description": "Move or rename files and folders within the main library (the knowledge base), with the Library's own move: extracted text and previews follow, and the index is updated. Use when the user asks to move, reorganize or file things away; for renaming one item where it is, rename_kb_file is simpler. dest is the folder to move into (\"/\" for the library's top; it is created when missing); name renames a single item, in place when dest is omitted. An existing file is never replaced: a name already taken is skipped and reported. To move to another library, this computer, a cluster or another host, use transfer_files. On a Studio where people have libraries of their own, a path may start with its library's name (\"My library/notes/a.md\"); the result names the library.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Library-relative paths, e.g. [\"drafts/report-v1.md\", \"drafts/report-v2.md\"]"
+     },
+     "dest": {
+      "type": "string",
+      "description": "Folder to move into, library-relative; \"/\" is the top"
+     },
+     "name": {
+      "type": "string",
+      "description": "New name for a single item (optional)"
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library the files are in: \"My library\" or the main library by its name, when the user named one; the paths may also start with the library's name. Left out, the library that has the file is used."
+     }
+    },
+    "required": [
+     "paths"
+    ]
+   }
+  },
+  {
+   "name": "rename_kb_file",
+   "description": "Rename one file or folder in the main library (the knowledge base) where it is, with the Library's own rename: extracted text and previews follow, and the index is updated. Use when the user asks to rename something. name is the new name only, with no folder; to move it as well, use move_kb_files. A name already taken is refused and reported. On a Studio where people have libraries of their own, a path may start with its library's name (\"My library/notes/a.md\"); the result names the library.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Library-relative path, e.g. \"drafts/report-v1.md\""
+     },
+     "name": {
+      "type": "string",
+      "description": "New name, e.g. \"report-final.md\""
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library the files are in: \"My library\" or the main library by its name, when the user named one; the paths may also start with the library's name. Left out, the library that has the file is used."
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "copy_kb_files",
+   "description": "Copy files and folders within the main library into a folder (created when missing) and index the copies. A copy whose name is taken is named \"<name> copy\" (then \"copy 2\" and on), so nothing is replaced. Use when the user asks to copy or duplicate something, e.g. to keep an original before editing. To copy to another library, this computer, a cluster or another host, use transfer_files. On a Studio where people have libraries of their own, a path may start with its library's name (\"My library/notes/a.md\"); the result names the library.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Library-relative paths, e.g. [\"drafts/report-v1.md\", \"drafts/report-v2.md\"]"
+     },
+     "dest": {
+      "type": "string",
+      "description": "Folder to copy into, library-relative; \"/\" is the top"
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library the files are in: \"My library\" or the main library by its name, when the user named one; the paths may also start with the library's name. Left out, the library that has the file is used."
+     }
+    },
+    "required": [
+     "paths",
+     "dest"
+    ]
+   }
+  },
+  {
+   "name": "delete_kb_files",
+   "description": "Delete files from the main library, with their extracted text and previews, and update the index. The user approves each call in the chat before anything is deleted, and the Studio cannot undo it, so call it only when the user asked for files to be deleted or cleaned up, naming exactly the files meant (check them with list_kb_dir first). Files only; a folder is refused. One call may name up to 200 files; if the user declines, do not call it again unless they ask.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Library-relative paths, e.g. [\"drafts/report-v1.md\", \"drafts/report-v2.md\"]"
+     }
+    },
+    "required": [
+     "paths"
+    ]
+   }
+  },
+  {
+   "name": "transfer_locations",
+   "description": "List the places files can be transferred between: each library, folders on this computer, the user's clusters, saved hosts, the remotes of the user's rclone configuration (kind rclone, such as S3 buckets or cloud drives), and a CONDUIT service where one is set up. Each line gives the location id that browse_location and transfer_files take, its kind, label and where it is, whether it is writable and indexed, and whether it can be reached now, with why not. A library that is read only or not reachable says what Studio knows of where its files are (host and folder), for save_transfer_location. Call it first when the user names a place to move data to or from.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "browse_location",
+   "description": "List one folder of a transfer location: its files and folders, with sizes. Paths are relative to the location's root; with no path a cluster starts at its home folder and anything else at its top. At most 200 entries are returned. Use it to find the exact paths before transfer_files.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "location": {
+      "type": "string",
+      "description": "A location id from transfer_locations, e.g. \"library:main\", \"computer:Downloads\", \"cluster:gpu-cluster\", \"rclone:archive\""
+     },
+     "path": {
+      "type": "string",
+      "description": "Folder to list, relative to the location's root; omit for the top"
+     }
+    },
+    "required": [
+     "location"
+    ]
+   }
+  },
+  {
+   "name": "transfer_files",
+   "description": "Copy, move or sync files and folders from one transfer location to another (a library, a folder on this computer, a cluster, a saved host, an rclone remote, CONDUIT) with the Studio's data movers (rsync, rclone, studio-copy, CONDUIT). Copies and moves inside the main library are copy_kb_files and move_kb_files; this tool is for anything between locations, between libraries included. The Studio plans the transfer first: a plan that cannot run (a missing path, a path outside the location, a read-only destination, a name already at the destination without replace) comes back as the reason and nothing is asked. A valid plan is shown to the user, who approves or declines it in the chat. Once approved, the transfer runs as a job on the Transfers page and this call returns at once with its id. Do not wait for it or check on it unless the user asks: the Studio adds a note to this conversation when it ends. copy puts each path under the destination folder with its name; move copies, checks, then removes the originals; sync makes the destination folder match one source folder by sending new and changed files, and deletes files the source does not have only with deleteExtra. If the user declines, do not call it again unless they ask. When the destination is read only or not reachable and the user has ssh access to its folder, propose save_transfer_location for that host and folder, then transfer to the new location.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "copy",
+       "move",
+       "sync"
+      ],
+      "description": "copy (default), move, or sync (changes only)"
+     },
+     "source": {
+      "type": "string",
+      "description": "A location id from transfer_locations, e.g. \"library:main\", \"computer:Downloads\", \"cluster:gpu-cluster\", \"rclone:archive\""
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Files or folders to send, relative to the source's root; for sync, one folder (\"\" for the top)"
+     },
+     "destination": {
+      "type": "string",
+      "description": "The destination's location id"
+     },
+     "folder": {
+      "type": "string",
+      "description": "An existing folder at the destination the paths go into (for sync, the folder made to match), relative to its root; omit for the top"
+     },
+     "mover": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "rsync",
+       "rclone",
+       "studio-copy",
+       "conduit"
+      ],
+      "description": "Mover to use; omit for the Studio's choice"
+     },
+     "replace": {
+      "type": "boolean",
+      "description": "Replace files of the same name at the destination; only when the user asked"
+     },
+     "deleteExtra": {
+      "type": "boolean",
+      "description": "sync only: delete destination files the source does not have; only when the user asked"
+     },
+     "checksum": {
+      "type": "boolean",
+      "description": "Compare and check files by sha256 rather than size and time"
+     },
+     "preserveTimes": {
+      "type": "boolean",
+      "description": "Keep modification times (default true)"
+     },
+     "label": {
+      "type": "string",
+      "description": "Short name for the transfer in the list"
+     }
+    },
+    "required": [
+     "source",
+     "paths",
+     "destination"
+    ]
+   }
+  },
+  {
+   "name": "transfer_status",
+   "description": "Read transfers: one by id, or with no id the user's active ones (waiting for approval, queued, running, checking). Gives state, files and bytes done of the total, and the reason for a failure; nothing else.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "A transfer id, as transfer_files returned it; omit for the active ones"
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_transfer",
+   "description": "Cancel a transfer by id: one waiting for approval, queued or running. The user approves each call in the chat. A transfer that is checking what arrived ends in a moment and cannot be cancelled. Use only when the user asks to stop a transfer.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The transfer id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "save_transfer_location",
+   "description": "Propose saving a Transfers location: a folder on another computer that Studio reaches over ssh with the keys of the account it runs as, so transfers can read and write there. Use it when a destination the user wants is read only or not reachable (transfer_locations says so, often with a suggested host and folder for a library's files) and the user says they have ssh access to that folder, or when the user asks to add a location. The user approves or declines the call in the chat. On approval Studio tests the connection as Settings, Transfers does (it reaches the host, the folder exists, whether it can write there, rsync) and saves the location only when the test passes; the result gives the test's outcome and the new location's id, which transfer_files takes. Nothing is saved before approval, after a decline, or when the test fails. Offered only with sign-in off. Do not guess a host or folder: use what transfer_locations suggests or what the user says, and ask when neither gives it.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string",
+      "description": "How the location is named in the picker, e.g. \"Archive files\"; the host and folder when omitted"
+     },
+     "host": {
+      "type": "string",
+      "description": "An ssh destination: user@host, or a Host name from the ssh config"
+     },
+     "folder": {
+      "type": "string",
+      "description": "An absolute folder on the host, e.g. /srv/archive; transfers stay inside it"
+     },
+     "rsyncPath": {
+      "type": "string",
+      "description": "The rsync program on the host, when it is not the one found on PATH there"
+     },
+     "port": {
+      "type": "integer",
+      "description": "The ssh port, only when the ssh config does not give it"
+     },
+     "sshOptions": {
+      "type": "string",
+      "description": "Options passed to ssh for this location, such as \"-o IdentityFile=~/.ssh/archive_key\"; only when the user gives them"
+     }
+    },
+    "required": [
+     "host",
+     "folder"
     ]
    }
   },
@@ -746,7 +1123,7 @@
   },
   {
    "name": "studio_docs",
-   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and pw code sessions, \"multi-user\" several people on one deployment, \"macos\" running on macOS. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
+   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and pw code sessions, \"multi-user\" several people on one deployment, \"access-control\" who can find what and who may change what, \"macos\" running on macOS, \"extraction\" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array), \"extdb-preview\" the GUFI common external database schema feature preview (what it writes, pointing GUFI's tools at it, its risks). A long document comes back as its opening and the names of its sections: pass find with the question's main words for the passages that have them, or section for one section whole. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -762,10 +1139,25 @@
        "workflows",
        "agents",
        "multi-user",
+       "access-control",
        "macos",
-       "updates"
+       "updates",
+       "extraction",
+       "extdb-preview"
       ],
       "description": "Which document to read"
+     },
+     "find": {
+      "type": "string",
+      "description": "The main words of the question, such as \"share folder\" or \"add bucket\": returns the passages that have them"
+     },
+     "section": {
+      "type": "string",
+      "description": "A section by its heading, such as \"Library\" or \"Share a folder\""
+     },
+     "part": {
+      "type": "integer",
+      "description": "Which part of a section too long for one answer, from 1"
      }
     },
     "required": [
@@ -835,14 +1227,6 @@
      "cluster": {
       "type": "string",
       "description": "System name, for queues"
-     },
-     "launch": {
-      "type": "boolean",
-      "description": "Deploy a Status Monitor for this user via the configured workflow, when none is running. Only when the user asked for one."
-     },
-     "inputs": {
-      "type": "string",
-      "description": "JSON workflow inputs for the launch, when the workflow needs any"
      }
     },
     "required": [
@@ -851,48 +1235,66 @@
    }
   },
   {
-   "name": "delegate",
-   "description": "Break the current request into subtasks and have agents work them concurrently. Each agent gets its own context and writes a result file into the corpus; you get back a task id, not their output. Delegate when the work genuinely splits into independent strands that are each substantial, for example one per document, per system, or per question. Do not delegate work that is small enough to do directly, that is tightly interdependent, or where one strand needs another's answer first. Fewer, larger subtasks beat many small ones.",
+   "name": "launch_status_monitor",
+   "description": "Launch a Status Monitor for this user via the configured workflow, when hpc_status finds none running. The user approves the call. Only when the user asked for one.",
    "parameters": {
     "type": "object",
     "properties": {
-     "execution": {
+     "inputs": {
       "type": "string",
-      "enum": [
-       "local",
-       "campaign"
-      ],
-      "description": "local runs agents beside the server, bounded at 15 minutes each: right for quick parallel lookups. campaign submits each agent as a platform workflow run on a named system, hours-long and surviving restarts: right for long or many-agent work. Default local."
-     },
-     "resource": {
-      "type": "string",
-      "description": "Campaign only: the connected system to run agents on, from list_clusters. When the user does not name one, consult hpc_status placement before choosing."
-     },
-     "runtime": {
-      "type": "string",
-      "enum": [
-       "session",
-       "runner"
-      ],
-      "description": "Local only, and only when the deployment allows both: session runs each agent as a pw code session the user can watch, steer, and approve requests for on the Agents tab; runner runs a one-shot agent with no live view. Default session."
-     },
+      "description": "JSON workflow inputs for the launch, when the workflow needs any"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "delegate",
+   "description": "Hand a substantial piece of work to pw code: one session working in a library folder, with agent instructions from the library written into that folder's AGENTS.md and the goal set, so it keeps working until the goal is met or max_turns is reached. pw code splits the work itself where that helps, so give it the whole of it rather than splitting it yourself. Use it when the user asks for work to be delegated or handed to an agent, or for work too long for this reply: many documents, a report built with code, analysis run on a system. The session shows on the Code page; follow it with agent_status, whose wait holds until it finishes and which then lists and indexes the files it wrote. When it finishes the Studio indexes its folder even if you do not ask.",
+   "parameters": {
+    "type": "object",
+    "properties": {
      "objective": {
       "type": "string",
-      "description": "What the whole task is trying to achieve"
+      "description": "The work, as you would brief a colleague with no other context: inputs, what to produce, and that outputs go in its folder"
+     },
+     "goal": {
+      "type": "string",
+      "description": "The completion condition it works toward, checked after every turn, written so it can be checked from the transcript. Default: the objective is done"
+     },
+     "instructions": {
+      "type": "string",
+      "description": "Agent instructions from the library (the Agents tab) to write into the folder's AGENTS.md, by name; omit for none"
+     },
+     "folder": {
+      "type": "string",
+      "description": "A library folder to work in, relative to the library's top. Default: a new folder under agents/<instructions>/"
+     },
+     "site": {
+      "type": "string",
+      "description": "Where it runs: one of the user's clusters by name (from agent_sites), or local for this Studio's host. Default: local when offered"
+     },
+     "max_turns": {
+      "type": "number",
+      "description": "Bound on the goal loop, default 20"
+     },
+     "model": {
+      "type": "string",
+      "description": "Model id for the session; default: the chat's current model when it is a platform model, else the site's pw code default"
      },
      "subtasks": {
       "type": "array",
-      "description": "The independent strands. Give each a clear objective, a boundary, and what it should produce.",
+      "description": "Optional strands you already see; they are listed in the brief as a suggestion, and pw code decides how to split",
       "items": {
        "type": "object",
        "properties": {
-        "persona": {
-         "type": "string",
-         "description": "Optional persona name from the library"
-        },
         "objective": {
          "type": "string",
-         "description": "This subtask, stated so an agent with no other context can do it"
+         "description": "One strand"
+        },
+        "persona": {
+         "type": "string",
+         "description": "Agent instructions for the whole session, when instructions is not given"
         }
        },
        "required": [
@@ -902,14 +1304,13 @@
      }
     },
     "required": [
-     "objective",
-     "subtasks"
+     "objective"
     ]
    }
   },
   {
    "name": "task_status",
-   "description": "The state of a delegated task: each subtask, its state and lineage, and recent board messages. With no id, lists tasks.",
+   "description": "A task delegated before delegation moved to pw code sessions: its subtasks, their state, and recent board messages. With no id, lists those tasks. For work delegated now, use agent_status on its session.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -923,7 +1324,7 @@
   },
   {
    "name": "cluster_command",
-   "description": "Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request.",
+   "description": "Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request. The command line is read by the person's login shell on the cluster, which may be csh or tcsh: for sh syntax ($(...), for loops, 2>&1, VAR=value before a command), send sh -c '<script>' with no newline or ! inside the quotes.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1089,7 +1490,9 @@
   "list_kb_dir": "directory listing under the knowledge base root",
   "query_corpus": "canned gufi_query aggregations over the per-directory index databases",
   "get_labels": "reads the user.studio.tags xattr maps cached from the filesystem",
-  "write_kb_file": "fs write into the knowledge base (path-checked, excluded dirs refused) followed by an incremental reindex of the touched subtree",
+  "write_kb_file": "fs write into the knowledge base (path-checked, excluded dirs refused) followed by an incremental reindex of the touched subtree; a .pdf or .docx is rendered from Markdown (docwrite), embedding the library images it refers to; with also, the same Markdown is also rendered to the named formats beside it, and with source the content is read from a text file in the library; each document made that way is recorded with its source (made-documents.json beside the index)",
+  "save_chat_to_library": "writes the conversation's Markdown transcript to chat-sessions/ in the library the viewer chose among those they may write in, by default their own space (SpaceFiles, as them), or in the main library with the chat-session and owner labels and a reindex of the folder; the shared main library only when the user asked for it",
+  "edit_kb_file": "reads the text file in the main library, applies each find and replace (exact, then ignoring spacing) and the appended text, all or none, writes it back and re-indexes; then renders again the .pdf and .docx recorded as made from it whose bytes are still the ones written here",
   "suggest_labels": "reads the first ~1200 characters of each unlabelled file and asks the deployment model to propose labels from the existing vocabulary (proposals only, nothing applied)",
   "apply_labels": "setfattr user.studio.tags on the main library's paths plus an in-place upsert into the index databases; another library's labels are kept by the Studio",
   "list_workflows": "pw workflows ls, plus the marketplace and GitHub entries in this Studio's collection",
@@ -1102,7 +1505,8 @@
   "watch_run": "pw workflows runs view <id>, polled until the run changes or exposes a session",
   "workflow_runs": "pw workflows runs ls",
   "list_sessions": "GET /api/sessions on the platform with the user's key",
-  "agent_sites": "pw clusters ls, and each site's pw code daemon status over pw ssh",
+  "agent_sites": "pw clusters ls",
+  "start_agent_daemon": "after the user approves the call in the chat: pw ssh to the site, or pw code daemon start on this host, then GET /v1/status on its pw code daemon",
   "agent_sessions": "GET /v1/sessions on the site's pw code daemon",
   "start_agent": "pw ssh to the site, then POST /v1/sessions, a message, and /goal on its pw code daemon",
   "agent_status": "GET /v1/sessions/<id> and its state on the site's pw code daemon",
@@ -1113,21 +1517,32 @@
   "workflow_run_detail": "pw workflows runs get <id>",
   "compose_workflow": "reads each source workflow with pw workflows get, then emits a workflow that runs them as `uses:` subworkflow steps",
   "validate_workflow": "parses the YAML (inline or a knowledge base file) and validates it against the platform's /workflow.schema.json",
-  "pw_help": "pw --help / pw <command> --help",
+  "pw_help": "pw help <command>, which runs no command",
   "list_clusters": "pw cluster ls -o json",
-  "hpc_status": "GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events); launch=true instead runs the deployment-configured monitor workflow via the pw CLI",
+  "hpc_status": "GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events)",
+  "launch_status_monitor": "pw workflows run <the configured monitor workflow>, with the user's key, after the user approves the call in the chat",
   "cluster_command": "pw ssh <resource> <command> (read-only scheduler guidance; state changes only on explicit request)",
   "show_in_viewer": "no external call; returns viewer deep-link or inline-embed markdown",
   "studio_docs": "reads one of the documents under docs/ in the app installation",
   "use_skill": "loads extensions/skills/<name>.md into the conversation",
-  "delegate": "spawns concurrent pw code one-shot agents with a server-enforced ceiling and depth limit; results are written under tasks/ in the corpus",
-  "task_status": "reads the in-memory task board and its subtask tree",
+  "delegate": "starts one pw code session in a library folder with the chosen agent instructions in its AGENTS.md and the goal set; the Studio records it, watches it, and indexes the folder when it finishes",
+  "task_status": "reads past tasks from the retired task engine",
   "list_storage": "GET /api/storage on the platform with the user's key; each item reduced to its name, display name, category, type, owner, cloud, region, size, status, attachment, URI, and group",
   "start_cluster": "POST /api/organizations/<organization>/users/<user>/clusters/<name>/provision on the platform with the user's key, after the user approves the call in the chat",
   "resume_cluster": "POST /api/organizations/<organization>/users/<user>/clusters/<name>/resume on the platform with the user's key, after the user approves the call in the chat",
   "stop_cluster": "POST /api/organizations/<organization>/users/<user>/clusters/<name>/stop on the platform with the user's key, after the user approves the call (or chooses destroy_cluster instead) in the chat",
   "destroy_cluster": "POST /api/organizations/<organization>/users/<user>/clusters/<name>/destroy on the platform with the user's key, after the user approves the call (or chooses stop_cluster instead) in the chat",
-  "cancel_workflow_run": "POST /api/workflow-runs/<slug>/cancel on the platform with the user's key, after the user approves the call in the chat"
+  "cancel_workflow_run": "POST /api/workflow-runs/<slug>/cancel on the platform with the user's key, after the user approves the call in the chat",
+  "move_kb_files": "moves each path into dest within the main library (kb.Files.Move, then Rename for name), creating dest; refuses a taken name; re-indexes the roots touched",
+  "rename_kb_file": "renames path in place within the main library (move_kb_files with name and no dest: kb.Files.Rename); refuses a taken name; re-indexes the roots touched",
+  "copy_kb_files": "copies each path into dest within the main library (kb.Files.Copy, naming a taken name \"<name> copy\"), creating dest; re-indexes the roots touched",
+  "delete_kb_files": "held for the user's approval; then deletes each file and its caches in the main library (kb.Files.DeletePaths) and re-indexes the roots touched",
+  "transfer_locations": "the transfers service's locations for the viewer (internal/transfers Locations): libraries, folders on this computer, the viewer's clusters, saved hosts, CONDUIT",
+  "browse_location": "lists one folder of a location through the transfers service (Browse), as the viewer, capped at 200 entries",
+  "transfer_files": "plans the transfer (transfers Plan); a refused plan is the result. A valid one is recorded awaiting approval (Hold) and the call is held; approval queues the job (Approve) and returns its id at once, a denial cancels the record (Deny). The job runs apart from the reply, and its end adds a note to the conversation",
+  "transfer_status": "reads one transfer of the viewer's (Get), or the active ones (List): state and counts",
+  "cancel_transfer": "held for the user's approval; then cancels the viewer's transfer (transfers Cancel)",
+  "save_transfer_location": "held for the user's approval (always, with no auto-approve); then tests the location (transfers TestSettings) and, when the test passes, adds it to the saved locations (AddSavedLocation). Sign-in off only"
  },
  "groups": {
   "workflows": {
@@ -1150,6 +1565,7 @@
     "list_clusters",
     "list_storage",
     "hpc_status",
+    "launch_status_monitor",
     "cluster_command"
    ],
    "cue": "\\b(workflows?|runs?|running|launch|submit|jobs?|clusters?|hpc|slurm|pbs|partition|qos|queue|sessions?|explorer|endpoints?|serve|deploy|dry.?run|allocation|compute|nodes?|study|studies|sweep|doe|optimi[sz]|activate|account|apps?|applications?|catalog|marketplace|platform|gpus?|models? (server|endpoint)|storage|buckets?|disks?|file ?systems?|lustre|nfs)"
@@ -1166,9 +1582,10 @@
    "cue": "\\b(start|resume|restart|stop|shut ?down|destroy|tear ?down|cancel|abort|turn (on|off)|spin (up|down)|power (on|off|up|down))\\b[^.?!\\n]{0,60}\\b(clusters?|controllers?|runs?|jobs?)\\b|\\b(clusters?|runs?)\\b[^.?!\\n]{0,40}\\b(start|resume|stop|destroy|cancel)"
   },
   "agents": {
-   "summary": "pw code agents on connected systems and delegated subtasks",
+   "summary": "pw code agents on connected systems, and work delegated to pw code",
    "names": [
     "agent_sites",
+    "start_agent_daemon",
     "agent_sessions",
     "start_agent",
     "agent_status",
@@ -1179,16 +1596,34 @@
     "delegate",
     "task_status"
    ],
-   "cue": "\\b(agents?|delegat|pw code|subtasks?|steer|in parallel)"
+   "cue": "\\b(agents?|delegat|pw[ -]?code|cod(e|ing) sessions?|subtasks?|steer|in parallel)"
   },
   "editing": {
-   "summary": "writing files into the knowledge base and suggesting or applying labels",
+   "summary": "writing and editing files in the knowledge base (a report as Markdown, PDF and Word), saving this chat to a library, moving, renaming, copying and deleting them (deletes are approved by the user), and suggesting or applying labels",
    "names": [
     "write_kb_file",
+    "save_chat_to_library",
+    "edit_kb_file",
+    "move_kb_files",
+    "rename_kb_file",
+    "copy_kb_files",
+    "delete_kb_files",
     "suggest_labels",
     "apply_labels"
    ],
-   "cue": "\\b(labels?|tags?|tagging|write|save|create|draft|edit|update|append|notes?|file it|add (a|an|the) )"
+   "cue": "\\b(labels?|tags?|tagging|write|save|remember|create|draft|edit|update|append|notes?|file it|add (a|an|the) |delete|remove|clean ?up|tidy|move|rename|copy|duplicate|reorgani[sz]e|archive|organi[sz]e)"
+  },
+  "transfers": {
+   "summary": "copying, moving and syncing files between libraries, this computer, clusters and hosts as jobs on the Transfers page, reading or cancelling those jobs, and saving a location on a host; the user approves each transfer and each saved location",
+   "names": [
+    "transfer_locations",
+    "browse_location",
+    "transfer_files",
+    "transfer_status",
+    "cancel_transfer",
+    "save_transfer_location"
+   ],
+   "cue": "\\b(rsync|conduit|data ?movers?)\\b|\\btransfers? (page|list|status|progress|id)\\b|\\b(my|active|running|pending|waiting) transfers\\b|\\btransfer(ring)? (the |these |those |this |that |my |all |some )?(files?|folders?|data|datasets?|results?|outputs?)\\b|\\b(sync|syncing|synchroni[sz]e)\\b[^?!\\n]{0,60}\\b(to|with|from|onto)\\b|\\b(copy|copies|copying|move|moving|send|push|pull|download|upload|bring|fetch|mirror|transfer)\\b[^?!\\n]{0,80}\\b(to|from|onto|into|off|on)\\b[^?!\\n]{0,40}\\b(clusters?|computer|laptop|machine|workstation|desktop|downloads|documents|hosts?|servers?|remote|home (folder|directory)|scratch|(another|other|second|different) library|locations?)\\b"
   }
  },
  "platform": [

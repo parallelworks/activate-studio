@@ -8,34 +8,83 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
 
 // ---- the background sync ----
 
-// pruneCache removes cache entries whose source file no longer exists.
-func (ix *Indexer) pruneCache(cacheRoot, kind string) {
+// pruneStarted, where a test sets it, runs as a sweep's prune of the
+// whole caches starts.
+var pruneStarted func()
+
+// pruneAllEvery is how often a sync prunes the whole caches and not just
+// its folders': for temporary files an hour old, and previews of files no
+// sync covers (a folder left out of the index).
+const pruneAllEvery = time.Hour
+
+// pruneCaches prunes the extract, preview and model caches of the folder
+// rel, and of every folder below it where deep.
+func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
+	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
+}
+
+// pruneCache removes cache entries whose source file no longer exists,
+// until ctx ends.
+func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, deep bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
+		if ctx.Err() != nil {
+			return
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
 		}
+		var long map[string]bool
+		// An extract entry is kept while the file it is named for exists,
+		// one with a long name by its cut-short name (kb.ExtractName).
+		hasSource := func(entry string) bool {
+			name := strings.TrimSuffix(entry, ".txt")
+			if exists(filepath.Join(ix.P.KBRoot, rel, name)) && kb.ExtractName(name) == entry {
+				return true
+			}
+			if long == nil {
+				long = map[string]bool{}
+				files, _ := os.ReadDir(filepath.Join(ix.P.KBRoot, rel))
+				for _, f := range files {
+					if n := kb.ExtractName(f.Name()); n != f.Name()+".txt" {
+						long[n] = true
+					}
+				}
+			}
+			return long[entry]
+		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			abs := filepath.Join(dir, e.Name())
 			childRel := e.Name()
 			if rel != "" {
 				childRel = rel + "/" + e.Name()
 			}
 			if e.IsDir() {
-				walk(abs, childRel)
+				if deep {
+					walk(abs, childRel)
+				}
 				continue
 			}
 			keep := false
@@ -47,7 +96,7 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 				}
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
-				keep = exists(filepath.Join(ix.P.KBRoot, childRel[:len(childRel)-4]))
+				keep = hasSource(e.Name())
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {
@@ -64,12 +113,18 @@ func (ix *Indexer) pruneCache(cacheRoot, kind string) {
 			}
 		}
 	}
-	walk(cacheRoot, "")
+	walk(filepath.Join(cacheRoot, rel), rel)
 }
 
 // scanKbDirs is each folder's latest change, and the folders denied.
 func (ix *Indexer) scanKbDirs() Scan {
-	s := ScanLatest(ix.P.KBRoot, ExcludeDirs, nil)
+	return ix.scanKbDirsProgress(nil)
+}
+
+// scanKbDirsProgress is scanKbDirs, reporting how many folders the walk has
+// read as it goes.
+func (ix *Indexer) scanKbDirsProgress(progress func(done int)) Scan {
+	s := ScanLatestProgress(ix.P.KBRoot, ix.SkipDirs(), progress)
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -167,8 +222,9 @@ func (ix *Indexer) loadSweepState() sweepState {
 	return s
 }
 
-// sweepSnapshot is each folder's latest change, keyed as the sync records them.
-func (ix *Indexer) sweepSnapshot() sweepState {
+// sweepSnapshot is each folder's latest change, keyed as the sync records
+// them, and the scan it came from.
+func (ix *Indexer) sweepSnapshot() (sweepState, Scan) {
 	scan := ix.scanKbDirs()
 	s := sweepState{m: map[string]float64{}}
 	for _, rel := range scan.Order {
@@ -178,15 +234,18 @@ func (ix *Indexer) sweepSnapshot() sweepState {
 		}
 		s.set(k, float64(scan.Latest[rel]))
 	}
-	return s
+	return s, scan
 }
 
-func (ix *Indexer) saveSweepState(s sweepState) error {
+func (ix *Indexer) saveSweepState(s sweepState, scan Scan) error {
 	if err := os.MkdirAll(ix.P.IndexBase, 0o755); err != nil {
 		return err
 	}
 	b, _ := s.MarshalJSON()
-	return os.WriteFile(ix.P.SweepState, b, 0o644)
+	if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+		return err
+	}
+	return LoadCtimes(ix.P.SweepState).Save(scan, nil)
 }
 
 // pendingDepthChange is the depth change the next sync applies; nil when
@@ -195,16 +254,16 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		return nil
 	}
-	now := DepthRecordOf(s)
+	now := DepthRecordOf(s, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())
 	was := ReadDepthRecord(ix.P.DepthState)
 	var ch *DepthChange
 	if was != nil {
 		ch = DepthChangeOf(*was, now)
 	}
-	if was == nil || (ch != nil && !ch.Text && !ch.Meaning) {
+	if was == nil || (ch != nil && !ch.Work()) {
 		WriteDepthRecord(ix.P.DepthState, now)
 	}
-	if ch != nil && (ch.Text || ch.Meaning) {
+	if ch.Work() {
 		return ch
 	}
 	return nil
@@ -221,11 +280,23 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 	c.with(func(j *IndexJob) {
 		j.Phases = newPhases()
 		j.Label = "Applying the new index depth: " + ch.Label
+		if ch.Lists {
+			j.Label = "Applying " + ch.Label
+		}
 	})
-	c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
+	if ch.Lists {
+		c.log(fmt.Sprintf("left out: applying %s over the whole folder", ch.Label))
+	} else {
+		c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
+	}
+	if len(ch.LeftOut) > 0 {
+		if n, found := PruneLeftOut(ix.P.GufiIndex, ch.LeftOut); n > 0 {
+			c.log("left out: " + PrunedLine(n, found))
+		}
+	}
 	c.phase("names").skip("unchanged")
 	if ch.Text {
-		if err := c.documents(scope{}); err != nil {
+		if err := c.documents(scope{}, nil); err != nil {
 			return nil, err
 		}
 		if err := c.text(textScope{kbRoot: ix.P.KBRoot, index: ix.P.GufiIndex, cache: ix.P.ExtractCache}); err != nil {
@@ -236,7 +307,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		c.phase("text").skip("unchanged")
 	}
 	if ch.Meaning {
-		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}); err != nil {
+		if err := c.meaning(meaningScope{index: ix.P.GufiIndex, prune: true}, nil); err != nil {
 			return nil, err
 		}
 	} else {
@@ -246,7 +317,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		return nil, ErrCancelled
 	}
 	ix.afterChange("")
-	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings))
+	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes()))
 }
 
 func (ix *Indexer) sweepInterval() float64 {
@@ -319,7 +390,22 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}()
 	state := ix.loadSweepState()
-	scan := ix.scanKbDirs()
+	ctimes := LoadCtimes(ix.P.SweepState)
+	ix.mu.Lock()
+	ix.status.Scan = &sweepScan{Since: isoNow()}
+	ix.mu.Unlock()
+	defer func() {
+		ix.mu.Lock()
+		ix.status.Scan = nil
+		ix.mu.Unlock()
+	}()
+	scan := ix.scanKbDirsProgress(func(done int) {
+		ix.mu.Lock()
+		if ix.status.Scan != nil {
+			ix.status.Scan.Folders = done
+		}
+		ix.mu.Unlock()
+	})
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -327,7 +413,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if k == "" {
 			k = "."
 		}
-		if state.m[k] < float64(scan.Latest[rel]) {
+		if state.m[k] < float64(scan.Latest[rel]) || ctimes.Moved(scan, rel) {
 			if rel == "" {
 				rootChanged = true
 			} else {
@@ -345,24 +431,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 	}
 	sort.Strings(changed)
-	var roots []string
-	for _, rel := range changed {
-		covered := false
-		for _, o := range changed {
-			if o != rel && strings.HasPrefix(rel, o+"/") {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			roots = append(roots, rel)
-		}
+	synced := slices.Clone(changed)
+	steps := MergeSyncSteps(SyncSteps(changed, func(rel string) bool { return exists(filepath.Join(ix.P.GufiIndex, rel, "db.db")) }), scan)
+	changed = changed[:0]
+	for _, st := range steps {
+		changed = append(changed, st.Covers...)
 	}
-	changed = roots
 	depth := ix.pendingDepthChange(ix.Settings.Get("kb"))
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
+		if !ctimes.Recorded() {
+			ctimes.Save(scan, nil)
+		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
 		ix.mu.Unlock()
@@ -376,19 +457,69 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		label = "Syncing changes"
 	} else if depth != nil {
 		label = "Applying the new index depth: " + depth.Label
+		if depth.Lists {
+			label = "Applying " + depth.Label
+		}
 	}
-	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) error {
+	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
 		}
-		ix.pruneCache(ix.P.ExtractCache, ".txt")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf")
-		ix.pruneCache(filepath.Join(ix.P.IndexBase, "model-cache"), ".json")
+		// A file removed changes its folder, so the caches of the folders
+		// changed and gone hold every entry of a file gone. The whole
+		// caches are pruned hourly beside the folders, which never write
+		// what a prune removes: entries whose file is gone, and temporary
+		// files an hour old. The job ends once they are pruned.
+		if rootChanged {
+			ix.pruneCaches(c.ctx, "", false)
+		}
+		for _, rel := range append(synced, removed...) {
+			ix.pruneCaches(c.ctx, rel, false)
+		}
+		pruned := make(chan error, 1)
+		ix.mu.Lock()
+		prev := ix.prunedAll
+		all := time.Since(prev) >= pruneAllEvery
+		if all {
+			ix.prunedAll = time.Now()
+		}
+		ix.mu.Unlock()
+		if !all {
+			pruned <- nil
+		} else {
+			// A stopped job stops its prune, and the next sweep that syncs
+			// a change prunes the whole caches again.
+			go func() {
+				pruned <- safeErr(func() error {
+					if pruneStarted != nil {
+						pruneStarted()
+					}
+					ix.pruneCaches(c.ctx, "", true)
+					if c.aborted() {
+						ix.mu.Lock()
+						ix.prunedAll = prev
+						ix.mu.Unlock()
+					}
+					return nil
+				})
+			}()
+		}
+		defer func() {
+			if perr := <-pruned; err == nil {
+				err = perr
+			}
+		}()
 		var todo []string
 		if rootChanged {
 			todo = append(todo, "")
 		}
-		todo = append(todo, changed...)
+		alone := map[string]bool{}
+		covers := map[string][]string{}
+		for _, st := range steps {
+			todo = append(todo, st.Rel)
+			alone[st.Rel] = st.Alone
+			covers[st.Rel] = st.Covers
+		}
 		c.with(func(j *IndexJob) {
 			if j.Progress != nil {
 				j.Progress.Total = len(todo)
@@ -412,12 +543,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 				log("sweep: re-indexing " + rel)
 			}
 			var err error
-			if rel != "" {
-				if err = c.indexSubtree(rel); err == nil {
-					indexed = append(indexed, rel)
+			switch {
+			case rel == "":
+				if err = c.indexRootFiles(); err == nil {
+					rootIndexed = true
 				}
-			} else if err = c.indexRootFiles(); err == nil {
-				rootIndexed = true
+			case alone[rel]:
+				if err = c.indexAlone(rel); err == nil {
+					indexed = append(indexed, covers[rel]...)
+				}
+			default:
+				if err = c.indexSubtree(rel); err == nil {
+					indexed = append(indexed, covers[rel]...)
+				}
 			}
 			if err != nil {
 				if errors.Is(err, ErrCancelled) || c.aborted() {
@@ -452,17 +590,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					failed[rel] = true
 				}
 			}
+			keepOld := func(rel string) bool {
+				if rel == "" {
+					return rootChanged && !rootIndexed
+				}
+				return failed[rel]
+			}
 			next := sweepState{m: map[string]float64{}}
 			for _, rel := range scan.Order {
 				key := rel
 				if key == "" {
 					key = "."
 				}
-				keepOld := failed[rel]
-				if key == "." {
-					keepOld = rootChanged && !rootIndexed
-				}
-				if keepOld {
+				if keepOld(rel) {
 					if v, ok := state.m[key]; ok {
 						next.set(key, v)
 					}
@@ -470,8 +610,19 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					next.set(key, float64(scan.Latest[rel]))
 				}
 			}
+			// What is below a folder that cannot be listed now is kept as it
+			// was recorded, so that one gone meanwhile is removed once the
+			// folder is listed again.
+			for _, rel := range state.keys {
+				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+					next.set(rel, state.m[rel])
+				}
+			}
 			b, _ := next.MarshalJSON()
 			if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+				return err
+			}
+			if err := ctimes.Save(scan, keepOld); err != nil {
 				return err
 			}
 		}
@@ -480,7 +631,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			return err
 		}
 		if ch != nil {
-			depthApplied = string(c.settings.Depth)
+			depthApplied = "index depth: " + string(c.settings.Depth)
+			if ch.Lists {
+				depthApplied = "what is left out"
+			}
 		}
 		if tidy && TextCleanNeeded(ix.P.GufiIndex) {
 			c.with(func(j *IndexJob) { j.Label = "Tidying the indexed text" })
@@ -515,7 +669,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		lc = append(lc, r+" (removed)")
 	}
 	if depthApplied != "" && rec.pub.State == "done" {
-		lc = append(lc, "(index depth: "+depthApplied+")")
+		lc = append(lc, "("+depthApplied+")")
 	}
 	ix.status.LastChanges = lc
 	switch {
@@ -533,10 +687,154 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	return indexed
 }
 
+// SyncStep is one folder a sync indexes again: Alone, its own files only;
+// otherwise it and every folder in it. Covers are the changed folders it
+// brings up to date (MergeSyncSteps); nil means Rel alone.
+type SyncStep struct {
+	Rel    string
+	Alone  bool
+	Covers []string
+}
+
+// What a sync's jobs cost, in thousandths of a one-folder job's fixed cost
+// (its child processes, staging tree and swap, ~0.2 s): a job over a
+// subtree pays it once, and each folder and file in it a little. A file is
+// costed as a long PDF (~8 ms here), so a job takes in unchanged folders
+// only where that clearly pays. Whole numbers, so Go and dirScan.ts agree.
+const (
+	syncJobCost    = 1000
+	syncFolderCost = 50
+	syncFileCost   = 40
+)
+
+// MergeSyncSteps makes one job of a subtree whose steps one by one cost
+// more than a job over all of it, as when an untar or a checkout changed
+// every folder in it; a lone change stays a step of its own. The costs are
+// rough, so a merge must save more than a job. Either way the same folders
+// end up indexed from the same files. Never at the top, nor over a folder
+// the scan could not read, which a job over it would drop.
+func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
+	out := make([]SyncStep, 0, len(steps))
+	if len(steps) < 2 {
+		for _, st := range steps {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+		}
+		return out
+	}
+	n := len(scan.Order)
+	at := make(map[string]int, n)
+	parent := make([]int, n)
+	for i, rel := range scan.Order {
+		at[rel] = i
+		parent[i] = -1
+		if rel != "" {
+			p := ""
+			if j := strings.LastIndexByte(rel, '/'); j >= 0 {
+				p = rel[:j]
+			}
+			if pi, ok := at[p]; ok {
+				parent[i] = pi
+			}
+		}
+	}
+	stepAt := make(map[int]int, len(steps))
+	for k, st := range steps {
+		if i, ok := at[st.Rel]; ok {
+			stepAt[i] = k
+		}
+	}
+	keep := make([]bool, n)
+	for _, d := range scan.Denied {
+		for p := d; p != ""; {
+			j := strings.LastIndexByte(p, '/')
+			if j < 0 {
+				p = ""
+			} else {
+				p = p[:j]
+			}
+			if i, ok := at[p]; ok {
+				keep[i] = true
+			}
+		}
+	}
+	whole := make([]int64, n) // a job over the subtree, less its fixed cost
+	split := make([]int64, n) // the cheapest jobs for the steps in it
+	has := make([]bool, n)
+	merge := make([]bool, n)
+	for i := n - 1; i >= 0; i-- {
+		own := syncFolderCost + syncFileCost*int64(scan.Files[scan.Order[i]])
+		whole[i] += own
+		if k, ok := stepAt[i]; ok {
+			has[i] = true
+			if steps[k].Alone {
+				split[i] += syncJobCost + own
+			} else {
+				split[i] = syncJobCost + whole[i]
+			}
+		}
+		if has[i] && scan.Order[i] != "" && !keep[i] && 2*syncJobCost+whole[i] < split[i] {
+			merge[i], split[i] = true, syncJobCost+whole[i]
+		}
+		if p := parent[i]; p >= 0 {
+			whole[p] += whole[i]
+			split[p] += split[i]
+			has[p] = has[p] || has[i]
+		}
+	}
+	top := make([]int, n) // the outermost merged folder over each, or -1
+	for i := range n {
+		top[i] = -1
+		if p := parent[i]; p >= 0 && top[p] >= 0 {
+			top[i] = top[p]
+		} else if merge[i] {
+			top[i] = i
+		}
+	}
+	job := map[int]int{}
+	for _, st := range steps {
+		i, ok := at[st.Rel]
+		if !ok || top[i] < 0 {
+			st.Covers = []string{st.Rel}
+			out = append(out, st)
+			continue
+		}
+		m, seen := job[top[i]]
+		if !seen {
+			m = len(out)
+			job[top[i]] = m
+			out = append(out, SyncStep{Rel: scan.Order[top[i]]})
+		}
+		out[m].Covers = append(out[m].Covers, st.Rel)
+	}
+	return out
+}
+
+// SyncSteps is what a sync indexes again, from the folders whose own files
+// changed, sorted. A folder that has an index is indexed alone, since the
+// folders in it keep theirs and are listed themselves when they changed; a
+// folder with no index yet is indexed with everything in it.
+func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
+	var steps []SyncStep
+	var whole []string
+	for _, rel := range changed {
+		if slices.ContainsFunc(whole, func(w string) bool { return strings.HasPrefix(rel, w+"/") }) {
+			continue
+		}
+		alone := hasIndex(rel)
+		if !alone {
+			whole = append(whole, rel)
+		}
+		steps = append(steps, SyncStep{Rel: rel, Alone: alone})
+	}
+	return steps
+}
+
 // Start is startSweepTimer, run where this process holds the index lock:
-// a swap a stop cut off restored, the folder reconciled, the sync state
-// and the depth record primed, then the sync on its interval, with the
-// history snapshot after each.
+// a swap a stop cut off restored and the staging copies of the jobs it cut
+// off removed, the folder reconciled, the sync state and the depth record
+// primed, then the sync on its interval, with the history snapshot after
+// each.
 func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Context, log func(string))) {
 	ix.mu.Lock()
 	ix.sweepTimerOn = true
@@ -544,6 +842,9 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	log := ix.Log.Write
 	if back := recoverSwap(ix.P.GufiIndex, swapLeftovers(ix.P.GufiIndex)); back != "" {
 		log(fmt.Sprintf("index: restored the index from %s, a swap that a stop cut off", filepath.Base(back)))
+	}
+	if gone := ix.removeStaging(); len(gone) > 0 {
+		log(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
 	}
 	if err := ix.ReconcileFolder(nil); err != nil {
 		log("index: " + err.Error())
@@ -554,6 +855,7 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	if !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
+	ix.indexOnLaunch()
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
 	ix.status.SweepIntervalSec = ix.sweepInterval()
@@ -578,6 +880,50 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		}
 		t.Reset(wait())
 	}
+}
+
+// stagingName is a copy of the index a job builds before it swaps it in
+// (indexSubtree, indexAlone, buildWholeFolder), named by the job's id, or
+// one removeStaging set aside (".gone").
+var stagingName = regexp.MustCompile(`^(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone)?$`)
+
+// removeStaging removes the staging copies in the index folder that no job
+// queued or running here owns, and returns their names.
+func (ix *Indexer) removeStaging() []string {
+	entries, err := os.ReadDir(ix.P.IndexDir)
+	if err != nil {
+		return nil
+	}
+	var aside []string
+	// Set aside under the lock: a job that takes an id after the check
+	// builds in a copy of its own.
+	ix.mu.Lock()
+	for _, e := range entries {
+		m := stagingName.FindStringSubmatch(e.Name())
+		if m == nil || !e.IsDir() {
+			continue
+		}
+		p := filepath.Join(ix.P.IndexDir, e.Name())
+		if m[3] != "" {
+			aside = append(aside, p)
+			continue
+		}
+		id, _ := strconv.Atoi(m[1] + m[2])
+		if r := ix.recs[id]; r != nil && (r.pub.State == "queued" || r.pub.State == "running") {
+			continue
+		}
+		if os.Rename(p, p+".gone") == nil {
+			aside = append(aside, p+".gone")
+		}
+	}
+	ix.mu.Unlock()
+	var gone []string
+	for _, p := range aside {
+		if rmTree(p) == nil {
+			gone = append(gone, strings.TrimSuffix(filepath.Base(p), ".gone"))
+		}
+	}
+	return gone
 }
 
 // ---- the semantic map, by default ----
@@ -694,4 +1040,23 @@ func (ix *Indexer) logInfo(msg string) {
 	if ix.App != nil && ix.App.Log != nil {
 		ix.App.Log.Info(msg)
 	}
+}
+
+// indexOnLaunch starts a full index when the launch left LaunchMark: the
+// deployment workflow does where every request must be signed in, so it
+// cannot ask over HTTP. The file is taken once, so a restart, as after an
+// update, does not index again.
+func (ix *Indexer) indexOnLaunch() {
+	if !exists(ix.P.LaunchMark) {
+		return
+	}
+	if err := os.Remove(ix.P.LaunchMark); err != nil {
+		ix.Log.Write("index: could not take " + filepath.Base(ix.P.LaunchMark) + ", so the launch's index did not start: " + err.Error())
+		return
+	}
+	if _, err := ix.StartBuild(); err != nil {
+		ix.Log.Write("index: the full index the launch asked for did not start: " + err.Error())
+		return
+	}
+	ix.Log.Write("index: started the full index the launch asked for")
 }

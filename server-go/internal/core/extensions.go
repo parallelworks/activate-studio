@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,12 +56,45 @@ func strOr(b map[string]json.RawMessage, k, d string) string {
 	return jsval.String(b[k])
 }
 
+// mayChangeMain refuses a change in the main library's .agents folder (a
+// shared persona, its icon, a removal) to a person who may not change
+// the main library: on a Studio with sign-in, everyone but its
+// administrators. A persona kept to oneself is written outside it.
+func (c *Core) mayChangeMain(r *http.Request) error {
+	if ok, why := mainlib.AdminRequest(c.a, r); !ok {
+		return apierr.New(403, "%s", why)
+	}
+	return nil
+}
+
+// ExtensionsAdminOnly is the refusal of a new or changed skill or persona
+// to a signed-in person who does not administer the Studio.
+const ExtensionsAdminOnly = "On a Studio with sign-in, skills and personas are the Studio's for everyone: only its administrators add or change them."
+
+// mayChangeExtensions refuses a skill or persona (shared or not: both are
+// offered to everyone) to all but the Studio's administrators where people
+// sign in.
+func (c *Core) mayChangeExtensions(r *http.Request) error {
+	if c.SettingsLocked(r) != "" {
+		return apierr.New(403, "%s", ExtensionsAdminOnly)
+	}
+	return nil
+}
+
 func (c *Core) extPersonaWrite(w http.ResponseWriter, r *http.Request) error {
+	if err := c.mayChangeExtensions(r); err != nil {
+		return err
+	}
 	b, err := body(r)
 	if err != nil {
 		return err
 	}
 	shared := string(b["shared"]) != "false"
+	if shared {
+		if err := c.mayChangeMain(r); err != nil {
+			return err
+		}
+	}
 	dir := c.exts.Corpus
 	if !shared {
 		dir = filepath.Join(c.exts.Ext, "agents")
@@ -77,6 +112,9 @@ func (c *Core) extPersonaWrite(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (c *Core) extSkillWrite(w http.ResponseWriter, r *http.Request) error {
+	if err := c.mayChangeExtensions(r); err != nil {
+		return err
+	}
 	b, err := body(r)
 	if err != nil {
 		return err
@@ -134,6 +172,9 @@ func (c *Core) extSkillRead(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (c *Core) extPersonaIcon(w http.ResponseWriter, r *http.Request) error {
+	if err := c.mayChangeMain(r); err != nil {
+		return err
+	}
 	name := extensions.NormalizeName(r.URL.Query().Get("name"))
 	if name == "" {
 		return writeJSON(w, 400, map[string]string{"error": "a persona name is required"})
@@ -195,6 +236,9 @@ func (fileTooLarge) Error() string { return "request file too large" }
 var errFileTooLarge error = fileTooLarge{}
 
 func (c *Core) extPersonaDelete(w http.ResponseWriter, r *http.Request) error {
+	if err := c.mayChangeMain(r); err != nil {
+		return err
+	}
 	name := extensions.NormalizeName(r.URL.Query().Get("name"))
 	if name == "" {
 		return ok(w, map[string]bool{"ok": false})

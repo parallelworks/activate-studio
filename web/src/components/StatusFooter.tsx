@@ -1,17 +1,34 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, Skeleton, StatusDot, type BadgeVariant,
+  Button, CopyCodeBlock, DescriptionList, DescriptionListItem, Popover, PopoverClose, ProgressBar, Skeleton, StatusDot, type BadgeVariant,
 } from '@parallelworks/ui'
 import { api, IndexStatus } from '../api'
-import { onLibraryChange } from '../api'
+import { currentLibrary, onLibraryChange, withLibrary } from '../api'
+import { readNow, useWatch } from '../live'
 import { elapsed, fmtDuration, indexSummary, kickIndexStatus, useIndexStatus } from '../indexActivity'
-import { IndexJobView, IndexLogButton, IndexLogHost, jobOutcome } from './IndexActivity'
+import { IndexJobView, IndexLogButton, IndexLogHost, IndexScanView, jobOutcome } from './IndexActivity'
 import type { LibraryStats } from '../api'
 import { openAbout, openUpdates, openWhatsNew } from '../api'
 import { underWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
+import { useAfterUpdate } from '../afterUpdate'
+import { ReopenApp } from './ReopenApp'
+import { changeCount, UpdateDetails } from './UpdateDetails'
 import { UpdateProgress } from './UpdatesSection'
-import { share, syncIndex, type AiHealth } from '../statusShare'
-import { aiOn, useAppConfig } from '../config'
+import { share, syncIndex, type AiHealth, type KbStats } from '../statusShare'
+import { aiOn, mainWritable, useAppConfig } from '../config'
+import { libraryLabel, LibraryLabel } from '../libraryLabel'
+import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
+import { plural } from '../plural'
+import { steadyCount } from '../steady'
+import { embedded, signInHref } from '../signIn'
+
+/** The sync row's words: when the background sync last finished. */
+export function syncedLine(iso: string | null): string {
+  return iso ? `Synced ${ago(iso)}` : 'Sync pending'
+}
+
+/** A footer row's words start with a capital, as the rest of Studio's do. */
+const sentence = (s: string | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '')
 
 function ago(iso: string | null): string {
   // Null just means no sweep has completed since the server started.
@@ -42,17 +59,24 @@ function CloseButton() {
   return <PopoverClose render={<Button variant="secondary" size="sm" />}>Close</PopoverClose>
 }
 
-function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
+function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   trigger: ReactElement
   idx: IndexStatus | null
   gufi: boolean | null
-  stats: { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] } | null
+  stats: { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; lib?: string } | null
   onSync: () => void
   syncing: boolean
+  /** The viewer may sync the main library, and stop its jobs. */
+  canSync: boolean
 }) {
   const gb = stats?.totalBytes ? `${(stats.totalBytes / 1e9).toFixed(2)} GB` : ''
   const job = idx?.job ?? null
-  const summary = indexSummary(idx, stats?.files)
+  const { libraries: listed, signIn } = useAppConfig()
+  const libs = listed ?? []
+  // A library's name with its mark (libraryLabel.tsx); the stats' own
+  // record where the config does not list it.
+  const statLib = (l: LibraryStats) => libs.find(x => x.id === l.id) ?? { label: l.label, site: l.site }
+  const summary = indexSummary(idx, stats?.files, countedIn(libs, stats?.lib))
   const [stopping, setStopping] = useState(false)
   const stop = async () => {
     setStopping(true)
@@ -60,10 +84,11 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
   }
   const last = idx?.lastBuild?.kind === 'build' ? idx.lastBuild : null
   // A row marked in its last field is a library's, indented under the total.
-  const rows: [string, string, Dot | null, boolean?][] = [
+  const rows: [string, string, Dot | null, boolean?, ReactNode?][] = [
     ['GUFI engine', gufi === null ? 'checking…' : gufi ? 'available' : 'unavailable (search falls back to grep)', gufi === null ? 'off' : gufi ? 'ok' : 'warn'],
-    ['Indexed', stats?.files ? `${stats.files.toLocaleString()} files in ${stats.dirs?.toLocaleString()} directories, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : idx?.indexed === false ? 'not indexed yet' : 'loading…', null],
-    ...(stats?.libraries ?? []).map(l => [`${l.label}${l.site ? ` (on ${l.site})` : ''}`, l.available ? `${(l.files ?? 0).toLocaleString()} files in ${(l.dirs ?? 0).toLocaleString()} directories` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true] as [string, string, Dot | null, boolean]),
+    ['Indexed', stats?.files ? `${plural(stats.files, 'file')} in ${plural(stats.dirs ?? 0, 'directory', 'directories')}, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : idx?.indexed === false ? 'not indexed yet' : 'loading…', null],
+    ...(stats?.libraries ?? []).map(l => [libraryLabel(statLib(l), signIn), l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true,
+      <LibraryLabel library={statLib(l)} />] as [string, string, Dot | null, boolean, ReactNode]),
     ...(last ? [['Last build', `${jobOutcome(last)}${last.finishedAt ? ` ${ago(last.finishedAt)}` : ''}`, last.state === 'done' ? 'ok' : 'warn'] as [string, string, Dot | null]] : []),
     ['Sync loop', idx ? (idx.sweepIntervalSec > 0 ? `every ${idx.sweepIntervalSec}s, last ${ago(idx.lastSweepAt ?? null)}${idx.lastSweepMs != null ? ` (${fmtDuration(idx.lastSweepMs)})` : ''}` : 'paused') : 'loading…', null],
     ['Last result', summary.tone === 'warning' && summary.detail ? summary.detail : idx?.lastSweepAt || last ? 'clean' : 'no sync yet this server start', summary.tone === 'warning' ? 'warn' : idx?.lastSweepAt || last ? 'ok' : 'off'],
@@ -71,10 +96,11 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
   const busy = syncing || !!idx?.running
   return (
     <FooterPanel trigger={trigger} title="Index health">
-      {job && <IndexJobView job={job} onStop={() => void stop()} stopping={stopping} />}
+      {job ? <IndexJobView job={job} onStop={canSync ? () => void stop() : undefined} stopping={stopping} />
+        : idx?.scan ? <IndexScanView scan={idx.scan} /> : null}
       <DescriptionList variant="divided" className="identity-list">
-        {rows.map(([k, v, dot, sub]) => (
-          <DescriptionListItem key={k} label={k} className={sub ? 'identity-sub' : undefined}>
+        {rows.map(([k, v, dot, sub, label]) => (
+          <DescriptionListItem key={k} label={label ?? k} className={sub ? 'identity-sub' : undefined}>
             {dot && <StatusDot variant={DOT_TONE[dot]} size={7} className="identity-dot" />}{v}
           </DescriptionListItem>
         ))}
@@ -89,7 +115,7 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing }: {
         <span className="muted identity-src">GET /api/index/status</span>
         <span className="identity-actions">
           {!job && <IndexLogButton variant="secondary" />}
-          <Button variant="secondary" size="sm" onClick={onSync} loading={syncing} disabled={busy}>{busy ? (job ? 'indexing…' : 'syncing…') : 'Sync now'}</Button>
+          {canSync && <Button variant="secondary" size="sm" onClick={onSync} loading={syncing} disabled={busy}>{busy ? (job ? 'indexing…' : 'syncing…') : 'Sync now'}</Button>}
           <CloseButton />
         </span>
       </div>
@@ -106,6 +132,20 @@ function DetailRows({ rows }: { rows: [string, string][] }) {
   )
 }
 
+// The models count as shown, and a lower read not yet confirmed
+// (steady.ts): a model served from a session drops out of one read when
+// that session is slow to answer.
+let shownModels: number | null = null
+const modelsLow: { last: number | null; at?: number } = { last: null }
+/** The health to show: a lower models count once two reads in a row say
+ *  so, or at once when asked (`fresh`, the Re-check button). */
+export function steadyModels(h: AiHealth, fresh = false, now = Date.now()): AiHealth {
+  if (h.status !== 'ok' || fresh) { shownModels = h.status === 'ok' ? h.models : null; modelsLow.last = null; modelsLow.at = undefined; return h }
+  const models = steadyCount(shownModels, h.models, modelsLow, now)
+  shownModels = models
+  return models === h.models ? h : { ...h, models }
+}
+
 /** "1 model ready", "3 models ready". */
 export const modelsReady = (n: number) => `${n} ${n === 1 ? 'model' : 'models'} ready`
 
@@ -115,13 +155,18 @@ export const AI_LABEL: Record<AiHealth['status'], string> = {
   unreachable: 'models unreachable',
   offline: 'models offline',
   unconfigured: 'models not configured',
-  'key-required': 'add your model key',
+  'key-required': 'sign in with ACTIVATE',
   off: 'AI features off',
 }
 
-function AiPanel({ trigger, ai, onRecheck }: { trigger: ReactElement; ai: AiHealth; onRecheck: () => void }) {
+/** The footer's words for the models' state; a kept ACTIVATE sign-in that
+ *  stopped working asks to sign in again. */
+export const aiLabel = (status: AiHealth['status'], stopped?: boolean) =>
+  status === 'key-required' && stopped ? 'sign in again' : AI_LABEL[status]
+
+function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; ai: AiHealth; stopped?: boolean; onRecheck: () => void }) {
   const rows: [string, string][] = [
-    ['Status', AI_LABEL[ai.status] + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
+    ['Status', aiLabel(ai.status, stopped) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
     ['Gateway', ai.gatewayHost],
     ['Checked', new Date(ai.checkedAt).toLocaleTimeString()],
   ]
@@ -165,11 +210,12 @@ const BUILD_SOURCE: Record<Build['source'], string> = {
 }
 
 /** The Build panel's updates: up to date or a newer version, with Check now,
- *  and Update now (the app) or the commands (a clone). Not for a hosted
- *  deployment, which its operator updates. */
-function BuildUpdates({ flow }: { flow: UpdateFlow }) {
+ *  What's new, and Update now (the app) or the commands (a clone); an
+ *  install under way shows its progress. A hosted Studio shows it to those
+ *  who administer it, with why where it cannot install. */
+function BuildUpdates({ flow, onDetails }: { flow: UpdateFlow; onDetails: () => void }) {
   const { status } = flow
-  if (flow.none || !status) return null
+  if (flow.none || !status || status.adminsOnly) return null
   const checking = flow.busy === 'check' || status.state === 'checking'
   const installing = underWay(flow)
   const latest = status.available ? status.latest : null
@@ -190,6 +236,9 @@ function BuildUpdates({ flow }: { flow: UpdateFlow }) {
             {status.mode === 'app' && status.canInstall && (
               <Button variant="primary" size="sm" disabled={!!flow.busy} loading={flow.busy === 'install'} onClick={() => void updateActions.install()}>Update now</Button>
             )}
+            <PopoverClose render={<Button variant="secondary" size="sm" />} onClick={onDetails}>
+              What's new{changeCount(status) ? ` (${changeCount(status)})` : ''}
+            </PopoverClose>
             <PopoverClose render={<Button variant="secondary" size="sm" />} onClick={openUpdates}>Changes</PopoverClose>
             {check}
           </div>
@@ -217,9 +266,9 @@ function BuildUpdates({ flow }: { flow: UpdateFlow }) {
 function BuildPanel({ trigger, build, flow, open, onOpenChange }: {
   trigger: ReactElement; build: Build; flow: UpdateFlow; open?: boolean; onOpenChange?: (open: boolean) => void
 }) {
-  // A hosted deployment has no updates (flow.none); the app and a clone do,
-  // and their build comes with the app or the checkout, not a deployment.
-  const hosted = flow.none
+  // The build of a hosted Studio that does not update itself comes with its
+  // deployment; the app's and a clone's with the app or the checkout.
+  const hosted = flow.none || flow.status?.mode === 'hosted'
   const app = flow.status?.mode === 'app'
   const rows: [string, string][] = [
     ['Version', build.version],
@@ -228,10 +277,16 @@ function BuildPanel({ trigger, build, flow, open, onOpenChange }: {
     ['Server started', new Date(build.startedAt).toLocaleString()],
     ['Source', app && build.source === 'bundle' ? 'stamped when the app was built' : BUILD_SOURCE[build.source]],
   ]
+  // What the newer versions bring, in a dialog over the page. Update now in
+  // it opens the panel again, which shows the install's progress.
+  const [details, setDetails] = useState(false)
+  const install = () => { setDetails(false); onOpenChange?.(true); void updateActions.install() }
   return (
+    <>
+    {details && <UpdateDetails flow={flow} onClose={() => setDetails(false)} onInstall={install} />}
     <FooterPanel trigger={trigger} title="Build" open={open} onOpenChange={onOpenChange}>
       <DetailRows rows={rows} />
-      <BuildUpdates flow={flow} />
+      <BuildUpdates flow={flow} onDetails={() => setDetails(true)} />
       {hosted && (
         <p className="identity-note">
           Compare this against the release you deployed. A redeploy that did not take leaves
@@ -248,6 +303,7 @@ function BuildPanel({ trigger, build, flow, open, onOpenChange }: {
         </span>
       </div>
     </FooterPanel>
+    </>
   )
 }
 
@@ -268,16 +324,6 @@ interface WhoAmI {
   user: { id: string; username: string; name?: string; account?: string | null; uid?: number | null; gid?: number | null; groups?: string[] | null } | null
   token: { issuer: string | null; audience: unknown; issuedAt: string | null; expiresAt: string | null } | null
   claims: Record<string, unknown> | null
-}
-
-/** Inside the platform's embedded session view a provider's sign-in does
- *  not complete, so there it opens in a tab of its own. */
-function embedded(): boolean {
-  try { return window.self !== window.top } catch { return true }
-}
-
-export function signInHref(loginUrl: string): string {
-  return `${loginUrl}?returnTo=${encodeURIComponent(location.pathname + location.search + location.hash)}`
 }
 
 function SignInLink({ loginUrl }: { loginUrl: string }) {
@@ -343,10 +389,20 @@ function IdentityPanel({ trigger, who }: { trigger: ReactElement; who: WhoAmI })
   )
 }
 
+/** Which library the footer's file count is of, when it is not the main
+ *  library's: the count follows the library selected. */
+export function countedIn(libs: { id: string; label: string; primary: boolean }[], lib: string = currentLibrary()): string | undefined {
+  if (lib === 'all') return 'all libraries'
+  const l = libs.find(x => x.id === lib)
+  return l && !l.primary ? l.label : undefined
+}
+
 export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // With AI features off there is no model line.
   const cfg = useAppConfig()
-  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] } | null>(null)
+  // The counts and the library they are of: a count is never shown beside
+  // another library's name.
+  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; lib?: string } | null>(null)
   // The same index status the rest of the app shows (indexActivity.ts).
   const idx = useIndexStatus()
   const [syncing, setSyncing] = useState(false)
@@ -360,29 +416,42 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // whole and the footer appears once, complete; later refreshes update in
   // place, where a line changing is meaningful rather than noise.
   const [ready, setReady] = useState(false)
+  const settled = useRef(new Set<string>())
+  const done = (what: string) => {
+    settled.current.add(what)
+    if (settled.current.size === 4) setReady(true)
+  }
   // What it reads is shared with the status panel, which shows the same
   // health and counts without asking the server again.
-  const refresh = () => Promise.allSettled([
-    api.stats().then(s => { setStats(s as typeof stats); share({ stats: s }) }),
-    fetch('/api/whoami').then(r => r.json()).then((w: WhoAmI) => {
-      setWho(w); share({ authEnabled: !!w.authEnabled })
-      // A sign-in that ended while the page was open, on a Studio that
-      // requires one: go through sign-in again and come back here.
-      if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
-    }),
-    api.health().then(h => setGufi(h.gufi)).catch(() => setGufi(null)),
-    fetch('/api/ai/health').then(r => r.json()).then((h: AiHealth) => { setAi(h); share({ ai: h }) }).catch(() => { setAi(null); share({ ai: null }) }),
-  ])
+  const [lib, setLib] = useState(currentLibrary)
+  const statsPath = withLibrary('/api/kb/stats')
+  useWatch<KbStats>(statsPath, 60_000, true, s => {
+    // An answer for a library no longer selected is dropped.
+    if (lib === currentLibrary()) { setStats({ ...s, lib }); share({ stats: s }) }
+    done('stats')
+  }, () => done('stats'))
+  const takeWho = (w: WhoAmI) => {
+    setWho(w); share({ authEnabled: !!w.authEnabled })
+    // A sign-in that ended while the page was open, on a Studio that
+    // requires one: go through sign-in again and come back here.
+    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
+    done('whoami')
+  }
+  useWatch<WhoAmI>('/api/whoami', 60_000, true, takeWho, e => { if (e.body) takeWho(e.body as WhoAmI); else done('whoami') })
+  useWatch<{ gufi: boolean }>('/healthz', 60_000, true, h => { setGufi(h.gufi); done('health') }, () => { setGufi(null); done('health') })
+  useWatch<AiHealth>('/api/ai/health', 60_000, true, h => { h = steadyModels(h); setAi(h); share({ ai: h }); done('ai') }, () => { setAi(null); share({ ai: null }); done('ai') })
+  const reread = useRef(() => {})
+  reread.current = () => { for (const p of [statsPath, '/api/whoami', '/healthz', '/api/ai/health']) readNow(p).catch(() => {}) }
+  const refresh = () => reread.current()
   useEffect(() => {
-    void refresh().then(() => setReady(true))
-    const t = setInterval(() => { void refresh() }, 60_000)
     // The count follows the library selected and any change to the index.
-    const now = () => { void refresh() }
-    const off = onLibraryChange(now)
-    window.addEventListener('ade-kb-changed', now)
+    // Another library selected: its count is not known until its stats come
+    // back, so the last library's is not shown under the new name meanwhile.
+    const off = onLibraryChange(() => { setStats(null); setLib(currentLibrary()) })
+    window.addEventListener('ade-kb-changed', refresh)
     // A change in Settings, Model access changes the model line.
-    window.addEventListener('ade:model-access-changed', now)
-    return () => { clearInterval(t); off(); window.removeEventListener('ade-kb-changed', now); window.removeEventListener('ade:model-access-changed', now) }
+    window.addEventListener('ade:model-access-changed', refresh)
+    return () => { off(); window.removeEventListener('ade-kb-changed', refresh); window.removeEventListener('ade:model-access-changed', refresh) }
   }, [])
   // Switching AI features on or off changes the model line at once: the
   // configuration is read again after the switch is saved, and a change of
@@ -392,7 +461,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   const seenAi = useRef<boolean | null>(null)
   useEffect(() => {
     if (aiFlag === null) return
-    if (seenAi.current !== null && seenAi.current !== aiFlag) void refresh()
+    if (seenAi.current !== null && seenAi.current !== aiFlag) refresh()
     seenAi.current = aiFlag
   }, [aiFlag]) // eslint-disable-line react-hooks/exhaustive-deps
   // Polled: a change means a new version was rolled out under this page.
@@ -400,27 +469,33 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // the old build, so it says so and offers a reload; open conversations
   // are saved server-side and survive it.
   const [updated, setUpdated] = useState<Build | null>(null)
-  useEffect(() => {
-    let first: string | null = null
-    const check = () => fetch('/api/version').then(r => r.json()).then((b: Build) => {
-      if (first === null) { first = b.commit; setBuild(b); return }
-      if (b.commit !== first) setUpdated(b)
-    }).catch(() => { if (first === null) setBuild(null) })
-    check()
-    const t = setInterval(check, 60_000)
-    const onVis = () => { if (document.visibilityState === 'visible') check() }
-    document.addEventListener('visibilitychange', onVis)
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis) }
-  }, [])
+  // A newer build of the page waits on this device: the page opened from
+  // the copy kept there (web/shell/sw.js) after the server moved on.
+  const shellNewer = useShellUpdate()
+  const first = useRef<string | null>(null)
+  useWatch<Build>('/api/version', 60_000, true, b => {
+    if (first.current === null) { first.current = b.commit; setBuild(b); return }
+    if (b.commit !== first.current) setUpdated(b)
+  }, () => { if (first.current === null) setBuild(null) })
 
   // A newer release the Studio can tell about. The version line says so,
   // and the Build panel it opens has Update now; with none known, the line
-  // offers a check. The page's update flow reads the server's answer every
-  // two minutes and when the window is shown (the server checks every 15
-  // minutes); a hosted deployment has no updates and shows neither.
+  // offers a check. An install under way, and one that failed, show in the
+  // same place, and the panel has the progress or the error. The page's
+  // update flow reads the server's answer every two minutes and when the
+  // window is shown (the server checks every 15 minutes). Someone who may
+  // not update this Studio sees none of this.
   const flow = useUpdateFlow()
-  const updates = !flow.none && !!flow.status && flow.status.mode !== 'hosted'
+  const updates = !flow.none && !!flow.status && !flow.status.adminsOnly
   const update = updates && flow.status?.available && flow.status.latest ? flow.status.latest.version : null
+  const timedOut = !!flow.waiting?.timedOut
+  const failed = updates && (timedOut || (flow.failed && !!(flow.error || flow.status?.state === 'error')))
+  // Waiting for the app to reopen is the reopen line's to say.
+  const installing = updates && !timedOut && underWay(flow) && flow.status?.state !== 'relaunch'
+  // After an update: What's new beside the version for this page load, where
+  // the line has nothing about a newer version to say, and a line while the
+  // app's window waits to reopen.
+  const after = useAfterUpdate(flow)
   const [buildOpen, setBuildOpen] = useState(false)
   // What a check from the line found, shown for a few seconds.
   const [checked, setChecked] = useState<'up to date' | 'check failed' | null>(null)
@@ -445,17 +520,30 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   }
 
   const busy = syncing || !!idx?.running
-  const summary = indexSummary(idx, stats?.files)
+  // Where people sign in the main library is synced on its schedule and by
+  // those who may change it; the server refuses the others.
+  const canSync = cfg.loaded && mainWritable(cfg)
+  const summary = indexSummary(idx, stats?.files, countedIn(cfg.libraries ?? [], stats?.lib))
+  // The row itself is short enough for the narrowest sidebar; which
+  // libraries the count covers is in its tooltip.
+  const row = indexSummary(idx, stats?.files)
+  const railUpdate = failed ? 'The update failed' : installing ? 'Updating' : `Version ${update} is available`
   if (collapsed) {
     return (
       <div className="sidenav-footer">
-        {update && (
-          <button className="status-line footer-rail-update" title={`Version ${update} is available. Opens Settings, Updates.`}
-            aria-label={`Version ${update} is available`} onClick={openUpdates}>
-            <StatusDot variant="info" size={7} />
+        {after.reopen && (
+          <button className="status-line footer-rail-update" title="Reopen the app to finish updating. Opens Settings, Updates."
+            aria-label="Reopen to update" onClick={openUpdates}>
+            <StatusDot variant="warning" size={7} />
           </button>
         )}
-        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, sync ${ago(idx?.lastSweepAt ?? null)}`}>
+        {(update || installing || failed) && (
+          <button className="status-line footer-rail-update" title={`${railUpdate}. Opens Settings, Updates.`}
+            aria-label={railUpdate} onClick={openUpdates}>
+            <StatusDot variant={failed ? 'warning' : 'info'} pulse={installing} size={7} />
+          </button>
+        )}
+        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, ${syncedLine(idx?.lastSweepAt ?? null).toLowerCase()}`}>
           <StatusDot variant={summary.tone} pulse={summary.pulse} size={7} />
         </div>
       </div>
@@ -478,7 +566,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
             trigger={
               <button className="identity-btn">
                 <StatusDot variant={who.verified ? 'success' : 'muted'} size={7} />
-                {who.verified ? who.user?.username : 'identity not verified'}
+                <span className="identity-text">{who.verified ? who.user?.username : 'Identity not verified'}</span>
               </button>
             }
           />
@@ -490,21 +578,28 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
         <div className="status-line" title="Click for model availability details">
           <AiPanel
             ai={ai}
-            onRecheck={() => { fetch('/api/ai/health?fresh=1').then(r => r.json()).then((h: AiHealth) => { setAi(h); share({ ai: h }) }).catch(() => {}) }}
+            stopped={cfg.signInStopped}
+            onRecheck={() => { fetch('/api/ai/health?fresh=1').then(r => r.json()).then((h: AiHealth) => { h = steadyModels(h, true); setAi(h); share({ ai: h }) }).catch(() => {}) }}
             trigger={
               <button className="identity-btn">
                 <StatusDot variant={ai.status === 'ok' ? 'success' : ai.status === 'unconfigured' ? 'muted' : 'warning'} size={7} />
-                {ai.status === 'ok' ? modelsReady(ai.models) : AI_LABEL[ai.status]}
+                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped))}</span>
               </button>
             }
           />
         </div>
       )}
-      {updated && (
-        <div className="status-line" title="A new version was deployed while this page was open">
+      {(updated || (shellNewer && build)) && (
+        <div className="status-line" data-testid="footer-reload" title={`Version ${(updated ?? build)?.version} was deployed while this page was open, or since this device last loaded the page`}>
           <StatusDot variant="warning" size={7} />
-          Updated to {updated.version}
-          <Button variant="secondary" size="xs" onClick={() => location.reload()}>Reload</Button>
+          <span className="identity-text">Updated<span className="footer-long"> to {(updated ?? build)?.version}</span></span>
+          <Button variant="ghost" size="xs" className="footer-sync" onClick={() => { void reloadOntoNewest() }}>Reload</Button>
+        </div>
+      )}
+      {after.reopen && (
+        <div className="status-line" data-testid="footer-reopen" title="The update is installed and changed the app's window, which updates when the app reopens. Quit and reopen the app to finish.">
+          <StatusDot variant="warning" size={7} />
+          <ReopenApp compact />
         </div>
       )}
       {build && (
@@ -521,15 +616,31 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
               </button>
             }
           />
-          {update ? (
-            <Button variant="ghost" size="xs" className="footer-sync footer-update" title={`Version ${update} is available. Opens the Build panel, with Update now.`}
+          {installing ? (
+            <Button variant="ghost" size="xs" className="footer-sync footer-update" title="An update is being installed. Opens the Build panel, with its progress."
               onClick={() => setBuildOpen(true)}>
-              update available
+              Updating…
+            </Button>
+          ) : failed ? (
+            <Button variant="ghost" size="xs" className="footer-sync footer-update" title="The update was not installed. Opens the Build panel, which says why."
+              onClick={() => setBuildOpen(true)}>
+              Update failed
+            </Button>
+          ) : update ? (
+            <Button variant="ghost" size="xs" className="footer-sync footer-update footer-update-available" title={`Version ${update} is available. Opens the Build panel${flow.status?.canInstall ? ', with Update now' : ''}.`}
+              aria-label="Update available" onClick={() => setBuildOpen(true)}>
+              <span>Update<span className="footer-long"> available</span></span>
+            </Button>
+          ) : after.updated ? (
+            <Button variant="ghost" size="xs" className="footer-sync" title="Updated since you last opened Studio. Shows what changed."
+              onClick={() => { after.clear(); openWhatsNew() }}>
+              What&apos;s new
             </Button>
           ) : updates ? (
             <Button variant="ghost" size="xs" className="footer-sync" title={checked === 'check failed' && flow.error ? flow.error : 'Check for a newer version now'}
+              aria-label={checking || checked ? undefined : 'Check for updates'}
               loading={checking} disabled={checking || !!flow.busy} onClick={() => void checkNow()}>
-              {checking ? 'checking…' : checked ?? 'check for updates'}
+              {checking ? 'Checking…' : checked ? sentence(checked) : <span>Check<span className="footer-long"> for updates</span></span>}
             </Button>
           ) : null}
         </div>
@@ -541,21 +652,27 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           stats={stats}
           onSync={() => { void sync() }}
           syncing={syncing}
+          canSync={canSync}
           trigger={
-            <button className="identity-btn" title={summary.detail ?? undefined}>
-              <StatusDot variant={summary.tone} pulse={summary.pulse} size={7} />
-              {summary.text}
+            <button className="identity-btn" title={summary.detail ?? summary.text}>
+              <StatusDot variant={row.tone} pulse={row.pulse} size={7} />
+              <span className="identity-text">{row.text}</span>
             </button>
           }
         />
       </div>
+      {row.running && (
+        <div className="status-line footer-progress">
+          <ProgressBar aria-label={row.text} size="sm" value={row.percent} max={100} showValue="none" />
+        </div>
+      )}
       <div className="status-line muted2">
         {idx?.job
-          ? <>for {fmtDuration(elapsed(idx.job))}</>
-          : <>sync {ago(idx?.lastSweepAt ?? null)}</>}
-        <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
-          {idx?.job ? 'indexing…' : busy ? 'syncing…' : 'sync now'}
-        </Button>
+          ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>
+          : <span className="identity-text">{syncedLine(idx?.lastSweepAt ?? null)}</span>}
+        {canSync && <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
+          {idx?.job ? 'Indexing…' : busy ? 'Syncing…' : 'Sync now'}
+        </Button>}
       </div>
     </div>
   )

@@ -1,31 +1,45 @@
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { shownInterval } from '../live'
 import {
-  Button, Callout, DescriptionList, DescriptionListItem, IconButton, Loader, Modal, ProgressBar, StatusLabel, Table, toast, useConfirm,
+  ActionMenu, Button, Callout, Card, CopyButton, IconButton, Input, Loader, type MenuEntry, Modal, ProgressBar, Select, StatusBadge, toast, useConfirm,
 } from '@parallelworks/ui'
-import { AddIcon, CloseIcon } from '@parallelworks/ui/icons'
-import { api, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
+import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
+import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { reloadAppConfig, useAppConfig } from '../config'
+import { LibraryMark } from '../libraryLabel'
+import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { AccessText, libraryAccess } from './LibraryScope'
+import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { AddLibrary } from './AddLibrary'
+import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
+import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
 import { FolderPicker, errText, json, type SetupStatus } from './PrimaryFolder'
-import { IndexControls, IndexJobView, LastBuild } from './IndexActivity'
+import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, IndexScanView, LastBuild, LibraryLogButton, useIndexControls } from './IndexActivity'
+import { LibraryLeaveOut } from './LeaveOut'
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
 import { ReadThroughControl } from './ReadThroughControl'
+import { InlineLibraryName } from './RenameLibrary'
+import { bytesText } from '../transferApi'
+import { plural } from '../plural'
+import type { MachineRef } from '../machines'
+import { libraryMachine, MachineGlyph } from './MachineLabel'
+import { attachedStorage, cloudHomeFate, underCloudHome, useCloudHomes, useMovePlans, useLibrariesGone } from '../cloudHome'
 
 /** A user library as listed, with how it is reached. */
 type UserLib = UserLibrary
-interface UserList { libraries: UserLib[]; available: boolean; ssh: boolean; pw: boolean; pwOffered: boolean; workflow: boolean }
+interface UserList { libraries: UserLib[]; available: boolean; ssh: boolean; pw: boolean; pwOffered: boolean; workflow: boolean; space?: boolean; home?: string }
 
 /** The kinds of library, in the words the setup wizard's Other libraries
  *  step uses for the forms it shares with this page. */
 export type LibraryKind = 'local' | 'ssh' | 'pw' | 'cluster'
 export const KINDS: Record<LibraryKind, { label: string; description: string }> = {
   local: { label: 'A GUFI index on this machine', description: 'An index already built here. Read only.' },
-  ssh: { label: 'A GUFI index on another machine over ssh', description: 'Read with your own ssh keys. Nothing is written there.' },
-  pw: { label: 'A GUFI index on a remote system, over pw ssh', description: 'An index already on one of the systems the pw CLI reaches, read over pw ssh. Nothing is written there.' },
+  ssh: { label: 'A GUFI index on a remote computer over ssh', description: 'Read with your own ssh keys. Nothing is written there.' },
+  pw: { label: 'A GUFI index on a remote computer, over pw ssh', description: 'An index already on one of the remote computers the pw CLI reaches, read over pw ssh. Nothing is written there.' },
   cluster: { label: 'An index built on a cluster', description: 'Built on one of your clusters with your own key. Only you see it.' },
 }
 
@@ -50,6 +64,7 @@ const DEPTH_TIME: Record<IndexDepth, string> = {
   ocr: 'Reading images and scanned pages adds to the time.',
   'meaning-documents': 'Search by meaning is the slowest part of indexing, so it takes much longer than a build without it.',
   'meaning-full': 'Search by meaning is the slowest part of indexing, and on all files it takes about three times as long as on documents.',
+  'meaning-whole': 'Indexing can take much longer. If you have many long files, use Meaning on all files unless you need to search beyond the first twelve passages.',
 }
 
 /**
@@ -84,40 +99,115 @@ function DepthRebuild({ l, host, from, busy, onRebuild, onClose }: {
   )
 }
 
-/** A build's progress under its row: the phase, and folders so far. */
-function BuildLine({ progress }: { progress: BuildProgress | null | undefined }) {
+/** A build's progress under its row: the phase, how far through it where that
+ *  is `known` (done of total), and folders so far. */
+function BuildLine({ progress, known = false }: { progress: BuildProgress | null | undefined; known?: boolean }) {
+  const share = known && !!progress?.total
   return (
     <div className="lib-build">
-      <ProgressBar label={progress?.phase ?? 'Starting'} value={null} detail={progress?.current ?? undefined} />
+      <ProgressBar label={progress?.phase ?? 'Starting'} value={share ? progress.done : null} max={share ? progress.total : 1} detail={progress?.current ?? undefined} />
     </div>
   )
 }
 
 type Tone = 'success' | 'warning' | 'error' | 'info'
+/** One of a library's details: a label and its value. A path shows on one
+ *  line, cut in the middle where it is too long, whole on hover, with Copy. */
+interface Detail { label: string; value?: ReactNode; path?: string; host?: string; mono?: boolean
+  /** What its Copy copies, where "the <label> path of <library>" reads badly. */
+  what?: string }
 interface Row {
   key: string
   name: string
-  /** What it is and what the Studio may do with it, in plain words. */
+  /** What it is, in a few words. Its access and where it is stand beside its name. */
   kind: string
-  where: ReactNode
-  state: { tone: Tone; text: string; pulse?: boolean; notes: ReactNode[] }
+  /** Its access as the Library switcher names it, for a library the app's
+   *  list does not carry yet. */
+  access: string
+  /** The machine it is on, for one the app's list does not carry yet. */
+  machine?: MachineRef | null
+  /** Its state, with its counts and when it was last indexed (`facts`, on
+   *  the state's line) and anything else to know (`notes`, under it). */
+  state: { tone: Tone; text: string; pulse?: boolean; facts: ReactNode[]; notes: ReactNode[] }
+  details: (Detail | null | false | undefined)[]
   /** What the index has: its full-text tables, and vectors for search by meaning. */
   fullText: boolean
   meaning: boolean
+  /** It is still being counted, so what it has is not known yet. */
+  counting?: boolean
   /** For a library the Studio builds: its depth, which can be changed here,
    *  and when a change applies: at the sync, in the background, for one
    *  built here; at the next Rebuild for one built on a remote system. */
-  depth?: { value: IndexDepth; reload: () => Promise<unknown>; applies: 'sync' | 'rebuild'; built?: IndexDepth | null; building?: boolean }
+  depth?: { value: IndexDepth; reload: () => Promise<unknown>; applies: 'sync' | 'rebuild'; built?: IndexDepth | null; building?: boolean
+    /** Why this viewer may not set it: one of the deployment's libraries on
+     *  a shared Studio, set by its administrators. */
+    locked?: string }
+  /** The everyday actions, at the card's right: the one that keeps its
+   *  index current first in every kind (Update index, Rebuild, List again,
+   *  Check, Refresh). */
   actions: ReactNode
-  /** A line under the row across the whole table, such as a build's progress. */
+  /** What takes it away (Delete index, Remove), behind More; each asks first. */
+  more: MenuEntry[]
+  /** Under the details: a build's progress, a question about its depth. */
   detail?: ReactNode
+  /** The card's quiet last line: how the last run went, and the index log. */
+  footer?: ReactNode
 }
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '')
+
+
+/** Whether a bucket library's objects' text is read, as offered. */
+const TEXT_CHOICES: { value: 'off' | 'on'; label: string }[] = [
+  { value: 'off', label: 'Off' }, { value: 'on', label: 'After each listing' },
+]
+
+/** What reading a bucket library's text would read and cost, for the
+ *  question before it is turned on. */
+function TextEstimate({ e }: { e: BucketTextEstimate }) {
+  const { money, time } = textCost(e)
+  const left = [
+    e.over > 0 && `${plural(e.over, 'object')} over ${bytesText(e.maxBytes)} (${bytesText(e.overBytes)})`,
+    e.other > 0 && `${plural(e.other, 'object')} of kinds no reader reads, such as images and data files`,
+  ].filter(Boolean)
+  return (
+    <>
+      <p>
+        {e.objects > 0 ? <>Reads {plural(e.objects, 'object')}, {bytesText(e.bytes)}: text files and documents.</> : <>There is nothing new to read.</>}
+        {e.done > 0 && <> {plural(e.done, 'object')} read before ({bytesText(e.doneBytes)}) are not read again.</>}
+        {left.length > 0 && <> Left out: {left.join('; ')}.</>}
+      </p>
+      <p>{money}{time && <> {time}</>}</p>
+      <p>After this, each listing reads only the objects that are new or changed. Turning it off stops reading; the text read so far stays searchable.</p>
+    </>
+  )
+}
+
+/** What a bucket library's last text pass did, in the row's notes. */
+function textNotes(on: boolean, p: BucketTextPass | null | undefined): string[] {
+  if (!p) return []
+  const read = Object.values(p.read ?? {}).reduce((a, b) => a + b, 0)
+  const out = [on
+    ? `${plural(p.files, 'object')} with text; the last pass ${read ? `read ${plural(read, 'object')}, ${bytesText(p.bytes)} in ${plural(p.requests, 'request')}` : 'had nothing new to read'}, ${when(p.at)}`
+    : `${plural(p.files, 'object')} keep the text read before; reading text is off`]
+  const unread = (p.read?.failed ?? 0) + (p.read?.missing ?? 0) + (p.read?.changed ?? 0)
+  if (unread > 0) out.push(`${plural(unread, 'object')} could not be read (gone, changed since the listing, or unreadable); see the index log`)
+  if (p.stopped) out.push('the last pass was stopped; the next goes on from there')
+  for (const m of p.missing ?? []) out.push(m)
+  if (p.error) out.push(`the last pass failed: ${p.error}`)
+  return out
+}
+/** A transfer's details on the Transfers page (TransfersView's transferHash). */
+const transferHash = (id: string) => `#view=transfers?transfer=${encodeURIComponent(id)}`
 /** Why a library the deployment set has no Remove, and where it is removed. */
 const PINNED_NOTE = 'Named in the server\'s STUDIO_LIBRARIES setting; remove it there and restart the Studio.'
+const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`
+/** An index connected as it is that is still being counted (its connection
+ *  test ran past its minute): searched both ways until the count is in. */
+const COUNTING = 'counting the whole index'
+const HOLDS_COUNTING = 'Being counted; searched by words and meaning meanwhile'
 const counts = (dirs: number | null, files: number | null) =>
-  dirs != null ? `${dirs.toLocaleString()} folders, ${(files ?? 0).toLocaleString()} files` : null
+  dirs != null ? `${many(dirs, 'folder', 'folders')}, ${many(files ?? 0, 'file', 'files')}` : null
 
 /**
  * Settings > Indexing > Libraries: one list of every library the Studio searches, and
@@ -130,8 +220,10 @@ const counts = (dirs: number | null, files: number | null) =>
  * the platform (/api/user-libraries). Builds show their progress under
  * their row.
  */
-export function LibrariesSection({ pollMs = 1000, heading = true }: {
+export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   pollMs?: number
+  /** Who may change files in the main library, for those who may set it. */
+  mainFiles?: MainFiles
   /** Off where the page around it already names it, as a tab of Settings, Indexing does. */
   heading?: boolean
 }) {
@@ -140,10 +232,13 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const [loadError, setLoadError] = useState('')
   const [user, setUser] = useState<UserList>({ libraries: [], available: false, ssh: false, pw: false, pwOffered: false, workflow: false })
   const [canBuild, setCanBuild] = useState(false)
+  const [endpoints, setEndpoints] = useState<string[]>([])
+  // The viewer's ACTIVATE buckets can be added.
+  const [buckets, setBuckets] = useState(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  // Opened from the Library's + Add menu (#view=settings:libraries?add=1)
-  // with the form already showing.
+  // Opened by its address with the form already showing
+  // (#view=settings:libraries?add=1, ADD_LIBRARY_HASH).
   const [adding, setAdding] = useState(() => /^#view=settings:libraries\?(?:.*&)?add=1(?:&|$)/.test(location.hash))
   const openedByLink = useRef(adding)
   const addForm = useRef<HTMLElement | null>(null)
@@ -152,7 +247,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   // the libraries arriving.
   const openedAt = useRef(Date.now())
   const [linked, setLinked] = useState(0)
-  // The + Add menu's link while this page is already open (Settings visited
+  // That address while this page is already open (Settings visited
   // earlier, the section kept): the address changes, the page does not load.
   useEffect(() => {
     const onHash = () => {
@@ -165,6 +260,14 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+  // Add a library opens its form under the list, below the fold on a
+  // smaller window, so the form is brought into view as a link brings it.
+  const openAdd = () => {
+    openedByLink.current = true
+    openedAt.current = Date.now()
+    setAdding(true)
+    setLinked(n => n + 1)
+  }
   useEffect(() => {
     if (!openedByLink.current || libs === null || !addForm.current) return
     if (Date.now() - openedAt.current > 3000) { openedByLink.current = false; return }
@@ -182,7 +285,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const readyHere = useRef<Set<string> | null>(null)
 
   const loadLibs = () => api.libraries().then(r => {
-    setLibs(r.libraries); setCanBuild(!!r.canBuild); setLoadError('')
+    setLibs(r.libraries); setCanBuild(!!r.canBuild); setBuckets(!!r.buckets); setEndpoints(r.bucketEndpoints ?? []); setLoadError('')
     // A library built here that just finished joins the switcher.
     const now = new Set(r.libraries.filter(l => l.build && !isBuilding(l.build.state) && l.caps.index).map(l => l.id))
     if (readyHere.current && [...now].some(id => !readyHere.current!.has(id))) reloadAppConfig()
@@ -190,10 +293,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   }).catch(e => setLoadError(errText(e)))
   // The list reloads while a build runs; one toast stands for a failure
   // that repeats rather than stacking another each time.
-  const loadUser = () => api.userLibraries().then(r => {
+  const loadUser = () => Promise.all([api.userLibraries(), api.spaceStatus().then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' }))]).then(([r, { space, home }]) => {
     const list = r as Partial<UserList>
     const libraries = list.libraries ?? []
-    setUser({ libraries, available: !!list.available, ssh: !!list.ssh, pw: !!list.pw, pwOffered: !!(list.pwOffered ?? list.pw), workflow: !!list.workflow })
+    setUser({ libraries, available: !!list.available, ssh: !!list.ssh, pw: !!list.pw, pwOffered: !!(list.pwOffered ?? list.pw), workflow: !!list.workflow, space, home })
     // A library that just finished building joins the switcher.
     const now = new Set(libraries.filter(l => l.state === 'ready').map(l => l.id))
     if ([...now].some(id => !ready.current.has(id)) && ready.current.size + now.size > 0) reloadAppConfig()
@@ -222,6 +325,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     void loadLibs()
     void loadUser()
     void loadStatus()
+    // A library added elsewhere, such as the Library page's dialog, while
+    // this list stays mounted in hidden Settings.
+    return onLibrariesChanged(() => { void loadLibs(); void loadUser() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A library named in a search's or a query's "left out" line: its row is
@@ -235,7 +341,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       try { sessionStorage.removeItem(FOCUS_LIBRARY_KEY) } catch { /* none */ }
       if (!id) return
       setFocused(id)
-      window.setTimeout(() => document.querySelector(`tr[data-library="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }), 50)
+      window.setTimeout(() => document.querySelector(`[data-library="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }), 50)
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setFocused(null), 4000)
     }
@@ -249,17 +355,16 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   // Follow running builds: every few seconds for those the Studio runs
   // itself (here, or on a remote system over the session), every 15 s for
   // the platform's workflow runs.
-  const followHere = (libs ?? []).some(l => isBuilding(l.build?.state))
+  const followHere = (libs ?? []).some(l => isBuilding(l.build?.state) || l.copyOf?.looking || l.bucket?.reading)
   const followRemote = user.libraries.some(l => l.built && isBuilding(l.state))
   const followRuns = user.libraries.some(l => !l.built && isBuilding(l.state))
   useEffect(() => {
     if (!followHere && !followRemote && !followRuns) return
     const fast = followHere || followRemote
-    const t = window.setInterval(() => {
+    return shownInterval(() => {
       if (followHere) void loadLibs()
       if (followRemote || followRuns) void loadUser()
     }, fast ? Math.max(pollMs * 2, 2000) : 15_000)
-    return () => window.clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followHere, followRemote, followRuns])
 
@@ -267,6 +372,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   // the dialog an alert, only where it deletes something: the index the
   // Studio built in a folder of its own.
   const { confirm, dialog } = useConfirm()
+  // The main folder's Delete index, from its More menu.
+  const mainControls = useIndexControls()
   const askRemove = (label: string, what: ReactNode, deletes: boolean, run: () => Promise<unknown>) => void confirm({
     title: `Remove ${label}?`, description: what, confirmLabel: 'Remove', destructive: deletes, onConfirm: run,
   })
@@ -274,12 +381,22 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     setBusy(key)
     try { await fn(); if (done) toast.success(done) } catch (e) { toast.error(errText(e)) } finally { setBusy(null) }
   }
+  // Reading a bucket's text asks first, with what it would read and cost.
+  const askText = (id: string, label: string) => void act(id, async () => {
+    const e = await api.bucketTextEstimate(id)
+    confirm({
+      title: `Read the text of ${label}?`, description: <TextEstimate e={e} />,
+      confirmLabel: e.objects > 0 ? `Read ${plural(e.objects, 'object')}` : 'Turn on',
+      onConfirm: () => act(id, async () => { await api.setBucketText(id, true); await loadLibs() }, `Listing ${label}, then reading its text.`),
+    })
+  })
   const added = (message: string) => {
     toast.success(message)
     setAdding(false)
     void loadLibs()
     void loadUser()
     reloadAppConfig()
+    reloadWhenLibrariesBuilt()
   }
   // After an import the dialog stays open with each entry's result.
   const imported = (count: number) => {
@@ -287,20 +404,57 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
     void loadLibs()
     void loadUser()
     reloadAppConfig()
+    reloadWhenLibrariesBuilt()
   }
   const capsOf = (id: string) => cfg.libraries?.find(l => l.id === id)?.caps
+  // The clusters of the viewer's libraries reached over pw ssh: a cloud
+  // cluster's home is deleted with it, which their cards say.
+  const clouds = useCloudHomes(user.libraries.filter(l => l.transport !== 'ssh' && l.site).map(l => l.site))
+  // The viewer's libraries whose folder or index is gone from their system
+  // (a cloud cluster destroyed and started again, say), asked again when
+  // the list changes.
+  const gone = useLibrariesGone(user.libraries.map(l => `${l.id}:${l.builtAt ?? ''}`).join(','))
+  // A built library whose index or folder can be lost with home can be moved.
+  const plans = useMovePlans(user.libraries.filter(l => l.built && l.transport !== 'ssh' && !isBuilding(l.state)
+    && (underCloudHome(clouds[l.site], l.indexFolder) || (!l.shared && underCloudHome(clouds[l.site], l.sourceRoot)))).map(l => l.id))
   // Another host that has a library's files, where its originals are also
   // read (the assistant's read_original, and the viewer). Shown where it is
   // set, and where it can be set: the ssh keys it uses are this account's,
   // which only a Studio with sign-in off lends.
-  const throughRow = (id: string, label: string, current: ReadThrough | null | undefined, canEdit: boolean, reload: () => Promise<unknown>) =>
+  const throughRow = (id: string, label: string, current: ReadThrough | null | undefined, canEdit: boolean, reload: () => Promise<unknown>): Detail | null =>
     current || canEdit
-      ? (
-        <DescriptionListItem label="Originals via">
-          <ReadThroughControl id={id} label={label} current={current} canEdit={canEdit} onChanged={async () => { await reload() }} />
-        </DescriptionListItem>
-      )
+      ? { label: 'Originals via', value: <ReadThroughControl id={id} label={label} current={current} canEdit={canEdit} onChanged={async () => { await reload() }} /> }
       : null
+  // Remove, behind More: it asks first, and says what goes and what stays.
+  // `why` is why the viewer may not: one of the deployment's libraries, on a
+  // Studio with sign-in, for someone who does not administer it.
+  const removeEntry = (label: string, disabled: boolean, deletes: boolean, onClick: () => void, why?: string): MenuEntry => ({
+    label: 'Remove', description: deletes ? 'Deletes its index; the files are not touched' : 'Stops searching it; its index stays',
+    destructive: deletes, disabled: disabled || !!why,
+    disabledReason: why || (disabled ? 'Wait for the build or the action running now to finish.' : undefined), onClick,
+    keywords: label,
+  })
+  // A library the Studio built on a remote system: Remove keeps its index
+  // there; this deletes it too, as the viewer, and never the folder indexed.
+  const removeWithIndex = (l: UserLib, where: string): MenuEntry => ({
+    label: 'Remove and delete index', description: 'Deletes the index it built there; the files are not touched',
+    destructive: true, disabled: busy !== null || isBuilding(l.state),
+    disabledReason: isBuilding(l.state) ? 'Wait for the build to finish.' : busy !== null ? 'Wait for the action running now to finish.' : undefined,
+    keywords: l.label,
+    onClick: () => void confirm({
+      title: `Remove ${l.label} and delete its index?`,
+      description: <>{cfg.appName} stops searching it, and deletes the index it built in <code>{l.indexFolder}</code> on {where}.
+        The files in <code>{l.sourceRoot ?? l.sourceDir}</code> are not touched.</>,
+      confirmLabel: 'Remove and delete', destructive: true,
+      onConfirm: () => act(l.id, async () => {
+        const r = await api.removeUserLibrary(l.id, true)
+        await loadUser(); reloadAppConfig()
+        toast.success(r.index === 'gone' ? `Removed ${l.label}. Its index was already gone.`
+          : r.index === 'kept' ? `Removed ${l.label} and deleted its index. ${l.indexFolder} holds other files, so it stays.`
+          : `Removed ${l.label} and deleted its index.`)
+      }),
+    }),
+  })
 
   if (loadError && !libs) {
     return (
@@ -315,20 +469,27 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
 
   const standalone = status?.standalone ? status : null
   const rows: Row[] = []
+  // On a shared Studio the main library is read only for everyone but its
+  // administrators, and so is how the deployment's libraries are indexed.
+  const deploymentLocked = libs?.find(l => l.primary)?.readOnlyWhy
+    ? 'On a Studio with sign-in, the deployment\'s libraries are indexed as its administrators set them.'
+    : undefined
   for (const l of libs ?? []) {
     if (l.primary) {
       const p = standalone?.primary
+      const facts: ReactNode[] = []
       const notes: ReactNode[] = []
       const job = ix?.job ?? null
       const indexed = ix?.indexed ?? (p ? p.indexed : l.caps.index)
       let state: Row['state']
-      if (job) state = { tone: 'info', text: job.kind === 'delete' ? 'Deleting' : job.kind === 'move' ? 'Moving' : job.kind === 'build' ? 'Indexing' : 'Syncing', pulse: true, notes }
-      else if (p && !p.exists) state = { tone: 'error', text: 'Folder not found', notes }
+      if (job) state = { tone: 'info', text: job.kind === 'delete' ? 'Deleting' : job.kind === 'move' ? 'Moving' : job.kind === 'build' ? 'Indexing' : 'Syncing', pulse: true, facts, notes }
+      else if (p && !p.exists) state = { tone: 'error', text: 'Folder not found', facts, notes }
       else if (indexed) {
-        state = ix?.incomplete ? { tone: 'warning', text: 'Incomplete', notes } : { tone: 'success', text: 'Indexed', notes }
-        if (p?.files !== undefined) notes.push(`${p.files.toLocaleString()} files`)
+        // Ready, as every other library that can be searched says.
+        state = ix?.incomplete ? { tone: 'warning', text: 'Incomplete', facts, notes } : { tone: 'success', text: 'Ready', facts, notes }
+        if (p?.files !== undefined) facts.push(plural(p.files, 'file'))
       } else {
-        state = { tone: 'warning', text: 'Not indexed yet', notes }
+        state = { tone: 'warning', text: 'Not indexed yet', facts, notes }
         if (p?.earlierIndex) notes.push(`An index of this folder from ${p.earlierIndex.builtAt ? new Date(p.earlierIndex.builtAt).toLocaleDateString() : 'before'} is kept; building updates it.`)
       }
       const gufi = standalone?.gufi
@@ -336,16 +497,16 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
       // A Studio that signs people in is shared: its deployment builds this
       // index, and removing it here would take search away from everyone.
       if (!standalone) notes.push('On a Studio that signs people in, the deployment builds and deletes this index.')
+      if (l.readOnlyWhy) notes.push(l.readOnlyWhy)
+      const canDelete = !!standalone && !!indexed && !ix?.running
       rows.push({
-        key: l.id, name: l.label, kind: 'Main folder, read and write',
-        where: (
-          <DescriptionList className="lib-paths" stacked>
-            <DescriptionListItem label="Folder" mono={!!l.sourceRoot} copy={!!l.sourceRoot}>{l.sourceRoot ? <PathText path={l.sourceRoot} /> : null}</DescriptionListItem>
-            <DescriptionListItem label="Index" mono copy><PathText path={l.indexRoot} /></DescriptionListItem>
-          </DescriptionList>
-        ),
-        state, fullText: l.caps.fullText, meaning: l.caps.vectors,
-        depth: { value: l.depth ?? 'meaning-documents', reload: loadLibs, applies: 'sync' },
+        key: l.id, name: l.label, kind: l.readOnlyWhy ? 'Main folder, read only for you' : 'Main folder', access: libraryAccess(l),
+        details: [
+          { label: 'Folder', path: l.sourceRoot ?? undefined },
+          { label: 'Index', path: l.indexRoot },
+        ],
+        state, fullText: l.caps.fullText, meaning: meaningIn(l.caps),
+        depth: { value: l.depth ?? 'meaning-documents', reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <>
             {standalone && <Button variant="secondary" size="sm" disabled={indexing} onClick={() => setChanging(true)}>Change folder</Button>}
@@ -353,204 +514,342 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             <IndexControls part="primary" canDelete={!!standalone} canBuild={!!standalone && !!gufi?.found && !!p?.exists} folder={l.sourceRoot} />
           </>
         ),
-        // Under the row: the build as it runs, or how the last one went, and
-        // the index's other controls, the delete's confirmation among them.
-        detail: (
-          <div className="lib-build">
-            {job ? <IndexJobView job={job} /> : <LastBuild status={ix} />}
-            <IndexControls part="secondary" canDelete={!!standalone} folder={l.sourceRoot} />
-          </div>
+        // Delete index, on a computer of its own: never the folder's files.
+        more: standalone
+          ? [{ label: 'Delete index', description: 'The files in the folder are not touched', destructive: true, disabled: !canDelete,
+            disabledReason: !indexed ? 'There is no index to delete.' : 'Wait for indexing to finish, or stop it.', onClick: () => mainControls.setConfirming(true) }]
+          : [],
+        // The build as it runs; how the last one went, with the log, at the foot.
+        detail: job ? <IndexJobView job={job} /> : ix?.scan ? <IndexScanView scan={ix.scan} /> : undefined,
+        footer: <><LastBuild status={ix} /><IndexLogButton /></>,
+      })
+      continue
+    }
+    if (l.build && l.bucket) {
+      const b = l.build
+      const k = l.bucket
+      const from = bucketWhere(k)
+      const facts: ReactNode[] = [k.listedAt && `${k.objects.toLocaleString()} ${k.objects === 1 ? 'object' : 'objects'}, ${bytesText(k.bytes)}, listed ${when(k.listedAt)}`].filter(Boolean)
+      const pw = k.location.startsWith('pw://')
+      const notes: ReactNode[] = [
+        k.listedAt && listingCost(k),
+        k.waits && `waits for you: it is listed when you open the Studio signed in to ACTIVATE, as the Studio keeps no sign-in of yours to list it with while you are away`,
+        pw && k.route === 'pw' && k.routeWhy && `read through the pw CLI, a run for each folder: ${k.routeWhy}`,
+        k.skipped > 0 && `${k.skipped.toLocaleString()} ${k.skipped === 1 ? 'entry' : 'entries'} could not be indexed (a path longer than GUFI holds, a name that is empty, "." or "..", or one with a control character other than a tab)`,
+        k.error && !k.waits && `the last listing failed: ${k.error}`,
+        b.error && b.error !== k.error && b.error,
+        ...textNotes(k.text, k.textPass),
+      ].filter(Boolean)
+      const busyHere = busy !== null || isBuilding(b.state)
+      rows.push({
+        key: l.id, name: l.label, kind: pw ? `Index of the ACTIVATE bucket ${from}, from its listing` : `Index of ${from}, from its listing`, access: libraryAccess(l),
+        details: [
+          { label: 'Listed from', value: pw ? `${k.location}${k.path ? `/${k.path}` : ''}` : from, mono: true },
+          { label: 'Index', path: l.indexRoot },
+          { label: 'List again', value: (
+            <Select<number> aria-label={`How often ${l.label} is listed again`} size="sm" items={BUCKET_EVERY} value={k.every}
+              disabled={busy !== null}
+              onValueChange={v => void act(l.id, async () => { await api.setBucketEvery(l.id, v); await loadLibs() })} />
+          ) },
+          { label: 'Read text', value: (
+            <Select<'off' | 'on'> aria-label={`Whether the text of ${l.label}'s objects is read`} size="sm" items={TEXT_CHOICES} value={k.text ? 'on' : 'off'}
+              disabled={busy !== null}
+              onValueChange={v => v === 'on'
+                ? askText(l.id, l.label)
+                : void act(l.id, async () => { await api.setBucketText(l.id, false); await loadLibs() }, `No more text is read from ${from}; what was read stays searchable.`)} />
+          ) },
+          pw && (k.csp === 'aws' || k.csp === 'google') && (canBuild || k.endpoint || endpoints.length > 0) ? { label: 'Endpoint', value: (
+            <EndpointInput label={l.label} value={k.endpoint ?? ''} listed={canBuild ? undefined : endpoints} disabled={busy !== null}
+              onSave={v => act(l.id, async () => { try { await api.setBucketEndpoint(l.id, v) } finally { await loadLibs() } }, v ? `${l.label} is read at ${v} from now on.` : `${l.label} is read at the store's own address again.`)} />
+          ) } : null,
+        ],
+        state: b.state === 'building' ? { tone: 'info', text: 'Listing and indexing', pulse: true, facts, notes }
+          : b.state === 'updating' ? { tone: 'info', text: 'Listing again', pulse: true, facts, notes }
+          : k.reading ? { tone: 'info', text: 'Reading text', pulse: true, facts, notes }
+          : k.waits && !l.caps.index ? { tone: 'info', text: 'Waits for your sign-in', facts, notes }
+          : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
+          : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'List again makes it.'] }
+          : k.waits ? { tone: 'info', text: 'Ready; waits for your sign-in', facts, notes }
+          : k.error ? { tone: 'warning', text: 'Ready; the last listing failed', facts, notes }
+          : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
+        actions: (
+          <>
+            {k.reading && (
+              <Button variant="secondary" size="sm" disabled={busy !== null}
+                onClick={() => void act(l.id, async () => { await api.stopBucketText(l.id); await loadLibs() }, 'Stopped; the next pass goes on from there.')}>Stop reading</Button>
+            )}
+            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(b.state) || k.reading}
+              onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Listing ${from} again.`)}>List again</Button>
+          </>
         ),
+        more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,
+          <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The objects in {from} are not touched.</>,
+          true,
+          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label} and its index.`)), l.removeWhy)],
+        detail: isBuilding(b.state) || k.reading ? <BuildLine progress={b.progress} /> : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
+      })
+      continue
+    }
+    if (l.build && l.copyOf) {
+      const b = l.build
+      const c = l.copyOf
+      const from = copyWhere(c)
+      const facts: ReactNode[] = [counts(b.dirs, b.files), c.checkedAt && `looked for changes ${when(c.checkedAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [
+        c.changedAt && c.transfer && <>last brought {c.files} {c.files === 1 ? 'file' : 'files'}{c.deleted ? ` and removed ${c.deleted}` : ''} <a href={transferHash(c.transfer)}>{when(c.changedAt)}</a></>,
+        c.error && `the last look failed: ${c.error}`,
+        b.error,
+      ].filter(Boolean)
+      const looking = c.looking || !!c.running
+      const busyHere = busy !== null || isBuilding(b.state) || looking
+      rows.push({
+        key: l.id, name: l.label, kind: `Copy of ${from}, kept in step with it`, access: libraryAccess(l),
+        details: [
+          // The folder at the location, as a path like Folder and Index: from the location's top.
+          { label: 'Copied from', host: c.label || c.location, path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from` },
+          { label: 'Copy', path: l.sourceRoot ?? undefined },
+          { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
+          { label: 'Look for changes', value: (
+            <Select<number> aria-label={`How often ${l.label} looks for changes`} size="sm" items={COPY_EVERY} value={c.every}
+              disabled={busy !== null}
+              onValueChange={v => void act(l.id, async () => { await api.setCopyEvery(l.id, v); await loadLibs() })} />
+          ) },
+        ],
+        state: b.state === 'building' ? { tone: 'info', text: 'Copying and indexing', pulse: true, facts, notes }
+          : b.state === 'updating' || c.running ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : looking ? { tone: 'info', text: 'Looking for changes', pulse: true, facts, notes }
+          : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
+          : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
+          : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
+          : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
+        depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
+        actions: (
+          <>
+            <Button variant="secondary" size="sm" disabled={busyHere}
+              onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
+            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
+              onClick={() => void act(l.id, async () => { await api.updateCopy(l.id); await loadLibs() }, `Looking for changes at ${from}.`)}>Update now</Button>
+          </>
+        ),
+        more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,
+          <>Its copy and its index, which {cfg.appName} keeps in a folder of its own, are deleted. The files at {from} are not touched.</>,
+          true,
+          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }, `Removed ${l.label}, its copy and its index.`)), l.removeWhy)],
+        detail: isBuilding(b.state) ? <BuildLine progress={b.progress} />
+          : c.running ? <p className="muted">Bringing changes from {from}. <a href={transferHash(c.running)}>Open the transfer</a></p>
+          : looking ? <p className="muted">Looking for changes at {from}.</p>
+          : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
       })
       continue
     }
     if (l.build) {
       const b = l.build
-      const notes: ReactNode[] = [counts(b.dirs, b.files), b.builtAt && `indexed ${when(b.builtAt)}`, b.error].filter(Boolean)
+      const facts: ReactNode[] = [counts(b.dirs, b.files), b.builtAt && `indexed ${when(b.builtAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [b.error, ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
+      const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
-        key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it, read only',
-        where: (
-          <DescriptionList className="lib-paths" stacked>
-            <DescriptionListItem label="Folder" mono copy>{l.sourceRoot ? <PathText path={l.sourceRoot} /> : null}</DescriptionListItem>
-            <DescriptionListItem label="Index" mono copy><PathText path={l.indexRoot} /></DescriptionListItem>
-          </DescriptionList>
-        ),
-        state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, notes }
-          : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, notes }
-          : b.state === 'failed' ? { tone: 'error', text: 'Failed', notes }
+        key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it', access: libraryAccess(l),
+        details: [
+          { label: 'Folder', path: l.sourceRoot ?? undefined },
+          { label: 'Index', path: l.indexRoot },
+          { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
+        ],
+        state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
+          : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
-          : !l.caps.index ? { tone: 'error', text: 'Index not found', notes: [...notes, 'Rebuild makes it again.'] }
-          : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', notes }
-          : { tone: 'success', text: 'Ready', notes },
-        fullText: l.caps.fullText, meaning: l.caps.vectors,
-        depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync' },
+          : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
+          : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
+          : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: l.caps.fullText, meaning: meaningIn(l.caps),
+        depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
-          <>
-            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(b.state)}
-              onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
-            <Button variant={b.managed ? 'danger-outline' : 'secondary'} size="sm" aria-label={`Remove ${l.label}`} disabled={busy !== null || isBuilding(b.state)}
-              onClick={() => askRemove(l.label, b.managed
-                ? <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>
-                : <>{cfg.appName} stops searching it. Its index stays in <code>{b.indexDir}</code>, and the files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>,
-                b.managed,
-                () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() },
-                  b.managed ? `Removed ${l.label} and its index.` : `Removed ${l.label}. Its index stays in ${b.indexDir}.`))}>Remove</Button>
-          </>
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
+            onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
         ),
+        more: [removeEntry(l.label, busyHere, b.managed, () => askRemove(l.label, b.managed
+          ? <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>
+          : <>{cfg.appName} stops searching it. Its index stays in <code>{b.indexDir}</code>, and the files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>,
+          b.managed,
+          () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() },
+            b.managed ? `Removed ${l.label} and its index.` : `Removed ${l.label}. Its index stays in ${b.indexDir}.`)), l.removeWhy)],
         detail: isBuilding(b.state) ? <BuildLine progress={b.progress} /> : undefined,
+        footer: <LibraryLogButton id={l.id} label={l.label} />,
       })
       continue
     }
     rows.push({
-      key: l.id, name: l.label, kind: `GUFI index on this machine, read only${l.pinned ? ', set by the deployment' : ''}`,
-      where: (
-        <DescriptionList className="lib-paths" stacked>
-          <DescriptionListItem label="Index" mono copy><PathText path={l.indexRoot} /></DescriptionListItem>
-          {l.sourceRoot
-            ? <DescriptionListItem label="Files" mono copy><PathText path={l.sourceRoot} /></DescriptionListItem>
-            : <DescriptionListItem label="Holds">{holds(l.caps.fullText, l.caps.vectors)}</DescriptionListItem>}
-          {throughRow(l.id, l.label, l.readThrough, user.ssh && !l.pinned, loadLibs)}
-        </DescriptionList>
-      ),
+      key: l.id, name: l.label, kind: `GUFI index on this machine, connected as it is${l.pinned ? ', set by the deployment' : ''}`, access: libraryAccess(l),
+      details: [
+        { label: 'Index', path: l.indexRoot },
+        l.sourceRoot ? { label: 'Files', path: l.sourceRoot } : { label: 'Holds', value: holds(l.caps.fullText, meaningIn(l.caps)) },
+        throughRow(l.id, l.label, l.readThrough, user.ssh && !l.pinned, loadLibs),
+      ],
       state: l.caps.index
-        ? { tone: 'success', text: 'Ready', notes: l.pinned ? [PINNED_NOTE] : [] }
-        : { tone: 'error', text: 'Index not found', notes: ['There is no db.db at the index directory.', ...(l.pinned ? [PINNED_NOTE] : [])] },
-      fullText: l.caps.fullText, meaning: l.caps.vectors,
-      actions: !l.pinned && (
-        <Button variant="secondary" size="sm" aria-label={`Remove ${l.label}`} disabled={busy !== null}
-          onClick={() => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, in <code>{l.indexRoot}</code>.</>, false,
-            () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() }))}>Remove</Button>
-      ),
+        ? { tone: 'success', text: 'Ready', facts: [], notes: l.pinned ? [PINNED_NOTE] : [] }
+        : { tone: 'error', text: 'Index not found', facts: [], notes: ['There is no db.db at the index directory.', ...(l.pinned ? [PINNED_NOTE] : [])] },
+      fullText: l.caps.fullText, meaning: meaningIn(l.caps),
+      actions: null,
+      more: l.pinned ? [] : [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, in <code>{l.indexRoot}</code>.</>, false,
+        () => act(l.id, async () => { await api.removeLibrary(l.id); await loadLibs(); reloadAppConfig() })), l.removeWhy)],
     })
   }
   for (const l of user.libraries) {
     const caps = capsOf(l.id)
-    const remove = (
-      <Button variant="secondary" size="sm" aria-label={`Remove ${l.label}`} disabled={busy !== null}
-        onClick={() => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is, on {l.transport === 'ssh' ? (l.reached ?? l.destination ?? l.site) : l.site}.</>, false,
-          () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() }))}>Remove</Button>
-    )
+    const where = userMachine(l)
+    const remove = [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is{l.indexFolder ? <>, in <code>{l.indexFolder}</code></> : null} on {where}, and so do the files.</>, false,
+      () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() }, `Removed ${l.label}. Its index stays on ${where}.`))),
+    ...(l.indexFolder ? [removeWithIndex(l, where)] : [])]
+    // Its folder (My library's) or its index under home on a cloud cluster.
+    const cloud = l.transport === 'ssh' ? undefined : clouds[l.site]
+    const homeFolder = (!!l.space || (!!l.built && !l.shared)) && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
+    const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
+    const lost = gone[l.id]
+    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : 'Index gone' } : null
+    const cloudNote = lost ? lost.line : l.moving ? null : (homeFolder || homeIndex) && cloud
+      ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
+      : null
+    const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
+    const machine = l.transport === 'ssh' ? { name: where, kind: 'ssh' } : { name: l.site }
     const contents = counts(l.directories, l.files)
+    const sshDetails: Detail[] = [
+      ...(l.port ? [{ label: 'Port', value: String(l.port), mono: true }] : []),
+      ...(l.sshOptions ? [{ label: 'SSH options', value: l.sshOptions, mono: true }] : []),
+    ]
     if (l.built) {
-      const host = l.transport === 'ssh' ? (l.reached ?? l.destination ?? l.site) : l.site
-      const notes: ReactNode[] = [contents, l.builtAt && `indexed ${when(l.builtAt)}`, l.error, depthNote(l), ...(l.gaps ?? [])].filter(Boolean)
+      const host = where
+      const facts: ReactNode[] = [contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
+      const others = l.othersWrite && `${l.othersWrite} The Library writes in it as you, and a write cannot be sent outside it.`
+      const plan = plans[l.id]
+      const move = plan?.index && !isBuilding(l.state) && (
+        <span>
+          {plan.folder
+            ? <>It can be kept in /shared: its files in <code>{plan.folder}</code> and its index in <code>{plan.index}</code>.</>
+            : <>Its index can be kept in <code>{plan.index}</code>.</>}{' '}
+          {plan.why ?? (
+            <Button variant="outline" size="sm" disabled={busy !== null}
+              onClick={() => void act(l.id, async () => { await api.moveUserLibrary(l.id); await loadUser(); setAsked(null) }, `Moving ${l.label} to /shared on ${host}.`)}>Move to /shared</Button>
+          )}
+        </span>
+      )
+      const going = l.moving && l.indexFolder && (
+        <span>
+          {l.movingTo
+            ? <>Moving its files to <code>{l.movingTo}</code> and its index to <code>{l.indexFolder}</code>. It is searched where it is until the copies are checked, and its files cannot be changed until then.</>
+            : <>Moving its index to <code>{l.indexFolder}</code>. It is searched where it is until the copy is checked.</>}
+        </span>
+      )
+      const left = l.oldFolder && !isBuilding(l.state) && (
+        <span>
+          Its files were copied here. The folder they were in, <code>{l.oldFolder}</code>, still holds them, and can be deleted.{' '}
+          <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act(l.id, async () => { await api.forgetOldFolder(l.id); await loadUser() })}>Dismiss</Button>
+        </span>
+      )
+      const notes: ReactNode[] = [l.error, l.readOnlyWhy, others, depthNote(l), ...(l.gaps ?? []), cloudNote, move, going, left].filter(Boolean)
       const choice = asked?.id === l.id && (
         <DepthRebuild l={l} host={host} from={asked.from} busy={busy === l.id} onClose={() => setAsked(null)}
           onRebuild={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)} />
       )
       rows.push({
-        key: l.id, name: l.label, kind: `Index built on ${host} over ${l.transport === 'ssh' ? 'ssh' : 'pw ssh'}, read only`,
-        where: (
-          <DescriptionList className="lib-paths" stacked>
-            <DescriptionListItem label="Folder" mono copy><HostPath host={host} path={l.sourceRoot ?? l.sourceDir} /></DescriptionListItem>
-            <DescriptionListItem label="Index" mono copy><HostPath host={host} path={l.indexRoot ?? l.indexDir ?? ''} /></DescriptionListItem>
-            {l.port ? <DescriptionListItem label="Port" mono>{String(l.port)}</DescriptionListItem> : null}
-            {l.sshOptions ? <DescriptionListItem label="SSH options" mono>{l.sshOptions}</DescriptionListItem> : null}
-            {throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser)}
-          </DescriptionList>
-        ),
-        state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, notes }
-          : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, notes }
-          : l.state === 'failed' ? { tone: 'error', text: 'Failed', notes }
-          : l.error ? { tone: 'warning', text: 'Ready; the last build failed', notes }
-          : l.gaps?.length ? { tone: 'warning', text: 'Ready; some files were not read', notes }
-          : { tone: 'success', text: 'Ready', notes },
+        key: l.id, name: l.label, access, machine,
+        // Its access and its system are beside its name; this says what it is and whose account reads it.
+        kind: l.space ? `${cfg.signIn ? 'My library' : 'Your folder'}, as ${l.space.account}, read and written as you`
+          : l.shared ? `Shared by ${l.shared.from}, ${l.shared.access === 'write' ? 'read and written' : 'read'} as you`
+          : `Index built there over ${l.transport === 'ssh' ? 'ssh' : 'pw ssh'}${l.mine ? ', read and written as you' : ''}`,
+        details: [
+          { label: 'Folder', host, path: l.sourceRoot ?? l.sourceDir },
+          { label: 'Index', host, path: l.indexRoot ?? l.indexDir ?? '' },
+          ...sshDetails,
+          throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+        ],
+        state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
+          : l.state === 'updating' ? { tone: 'info', text: l.moving ? 'Moving' : 'Updating', pulse: true, facts, notes }
+          : goneState ? { ...goneState, facts, notes }
+          : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
+          : l.error ? { tone: 'warning', text: l.error.startsWith('Not moved: ') ? 'Ready; not moved' : 'Ready; the last build failed', facts, notes }
+          : l.gaps?.length ? { tone: 'warning', text: 'Ready; some files were not read', facts, notes }
+          : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!l.fullText, meaning: !!l.vectors,
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadUser, applies: 'rebuild', built: l.builtDepth, building: isBuilding(l.state) },
         actions: (
-          <>
-            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(l.state)}
-              onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)}>Rebuild</Button>
-            {remove}
-          </>
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(l.state)}
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)}>Rebuild</Button>
         ),
+        more: remove,
         detail: isBuilding(l.state) || choice
-          ? <>{isBuilding(l.state) && <BuildLine progress={l.progress} />}{choice && <div className="lib-build">{choice}</div>}</>
+          ? <>{isBuilding(l.state) && <BuildLine progress={l.progress} known={!!l.moving} />}{choice && <div className="lib-build">{choice}</div>}</>
           : undefined,
       })
       continue
     }
     if (l.transport === 'ssh') {
-      const dest = l.reached ?? l.destination ?? l.site
-      const notes: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`, l.error].filter(Boolean)
+      const dest = where
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [l.error, lost?.line].filter(Boolean)
       rows.push({
-        key: l.id, name: l.label, kind: 'GUFI index over ssh, read only',
-        where: (
-          <DescriptionList className="lib-paths" stacked>
-            <DescriptionListItem label="Index" mono copy><HostPath host={dest} path={l.indexRoot ?? ''} /></DescriptionListItem>
-            {l.port ? <DescriptionListItem label="Port" mono>{String(l.port)}</DescriptionListItem> : null}
-            {l.sshOptions ? <DescriptionListItem label="SSH options" mono>{l.sshOptions}</DescriptionListItem> : null}
-            {l.sourceRoot
-              ? <DescriptionListItem label="Files" mono copy><HostPath host={dest} path={l.sourceRoot} /></DescriptionListItem>
-              : <DescriptionListItem label="Holds">{holds(!!caps?.fullText, !!caps?.vectors)}</DescriptionListItem>}
-            {throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser)}
-          </DescriptionList>
-        ),
-        state: l.error ? { tone: 'warning', text: 'Check failed', notes } : { tone: 'success', text: 'Ready', notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
+        details: [
+          { label: 'Index', host: dest, path: l.indexRoot ?? '' },
+          l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
+          ...sshDetails,
+          throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+        ],
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
-          <>
-            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
-              onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
-            {remove}
-          </>
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
         ),
+        more: remove,
       })
       continue
     }
     if (l.existing) {
-      const notes: ReactNode[] = [contents, l.builtAt && `index written ${when(l.builtAt)}`, l.error].filter(Boolean)
+      const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
+      const notes: ReactNode[] = [l.error, cloudNote].filter(Boolean)
       rows.push({
-        key: l.id, name: l.label, kind: 'GUFI index on a cluster over pw ssh, read only',
-        where: (
-          <DescriptionList className="lib-paths" stacked>
-            <DescriptionListItem label="Index" mono copy><HostPath host={l.site} path={l.indexRoot ?? ''} /></DescriptionListItem>
-            {l.sourceRoot
-              ? <DescriptionListItem label="Files" mono copy><HostPath host={l.site} path={l.sourceRoot} /></DescriptionListItem>
-              : <DescriptionListItem label="Holds">{holds(!!caps?.fullText, !!caps?.vectors)}</DescriptionListItem>}
-            {throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser)}
-          </DescriptionList>
-        ),
-        state: l.error ? { tone: 'warning', text: 'Check failed', notes } : { tone: 'success', text: 'Ready', notes },
-        fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+        key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
+        details: [
+          { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
+          l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
+          throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+        ],
+        state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
+        fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
-          <>
-            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
-              onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
-            {remove}
-          </>
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
         ),
+        more: remove,
       })
       continue
     }
     const building = l.state === 'building' || l.state === 'updating'
-    const notes: ReactNode[] = [
-      building && l.run ? `run ${l.run.slug}` : null, l.error, contents, l.builtAt && `indexed ${when(l.builtAt)}`,
-    ].filter(Boolean)
+    const facts: ReactNode[] = [building && l.run ? `run ${l.run.slug}` : null, contents, l.builtAt && `indexed ${when(l.builtAt)}`].filter(Boolean)
+    const notes: ReactNode[] = [l.error, cloudNote].filter(Boolean)
     rows.push({
-      key: l.id, name: l.label, kind: 'Index built on a cluster, read only, yours alone',
-      where: (
-        <DescriptionList className="lib-paths" stacked>
-          <DescriptionListItem label="Index" mono={!!l.indexRoot} copy={!!l.indexRoot}>
-            {l.indexRoot ? <HostPath host={l.site} path={l.indexRoot} /> : <span className="muted">being built</span>}
-          </DescriptionListItem>
-          <DescriptionListItem label="Files" mono copy><HostPath host={l.site} path={l.sourceRoot ?? l.sourceDir} /></DescriptionListItem>
-          {throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser)}
-        </DescriptionList>
-      ),
-      state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, notes }
-        : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, notes }
-        : l.state === 'failed' ? { tone: 'error', text: 'Failed', notes }
-        : l.error ? { tone: 'warning', text: 'Ready; the last update failed', notes }
-        : { tone: 'success', text: 'Ready', notes },
-      fullText: !!caps?.fullText, meaning: !!caps?.vectors,
+      key: l.id, name: l.label, kind: 'Index built on a cluster by a workflow job, yours alone', access, machine,
+      details: [
+        l.indexRoot ? { label: 'Index', host: l.site, path: l.indexRoot } : { label: 'Index', value: <span className="muted">being built</span> },
+        { label: 'Files', host: l.site, path: l.sourceRoot ?? l.sourceDir },
+        throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+      ],
+      state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
+        : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+        : goneState ? { ...goneState, facts, notes }
+        : l.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
+        : l.error ? { tone: 'warning', text: 'Ready; the last update failed', facts, notes }
+        : { tone: 'success', text: 'Ready', facts, notes },
+      fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
-        <>
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
-            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
-          {remove}
-        </>
+        <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
+          onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
       ),
+      more: remove,
     })
   }
 
@@ -565,77 +864,132 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
   const primary = libs?.find(l => l.primary)
   const primaryPath = standalone?.primary?.path ?? primary?.sourceRoot ?? null
   // pw ssh is a choice wherever it is offered; the form says why when it cannot be used yet.
-  const options = { buildHere: canBuild, ssh: user.ssh, pw: user.pwOffered, workflow: user.workflow && !!cfg.platform && user.available }
+  const options = addOptions(canBuild, user, !!cfg.platform, buckets)
 
   return (
     <>
       {dialog}
       {heading && <h1>Libraries</h1>}
       <p className="muted view-sub">
-        Every library searched here. The main folder is the only one written to; the others are indexes read where
-        they are, built here or connected as they are.
+        Every library searched here. {cfg.signIn
+          ? <>{cfg.kbLabel} is written here, unless its card says it is read only for you. My library and the
+            libraries you index on your remote computers are written as your account there, where it may write.</>
+          : <>{cfg.kbLabel}, your folder on this computer, is written here. The libraries you index on your remote
+            computers are written as your account there, where it may write.</>}
+        {' '}The others are read only: folders indexed on this computer, indexes connected as they
+        are, buckets, and kept copies.
       </p>
       {!libs ? <Loader inline size={16} label="Loading…" /> : (
-        <Table density="compact" className="libraries-table" wrapperClassName="rag-calls-wrap libraries-wrap">
-          <Table.Header>Library</Table.Header>
-          <Table.Header>State</Table.Header>
-          <Table.Header>Depth</Table.Header>
-          <Table.Header />
-          {rows.map(r => (
-            <Fragment key={r.key}>
-              <tr className={[r.detail ? 'lib-has-detail' : '', focused === r.key ? 'lib-focus' : ''].filter(Boolean).join(' ') || undefined} data-library={r.key}>
-                <Table.Item wrap>
-                  <div className="lib-name">{r.name}</div>
-                  <div className="lib-id">{r.kind}</div>
-                  {r.where}
-                </Table.Item>
-                <Table.Item wrap>
-                  <StatusLabel variant={r.state.tone} pulse={r.state.pulse}>{r.state.text}</StatusLabel>
-                  {r.state.notes.map((n, i) => <div key={i} className="lib-id">{n}</div>)}
-                </Table.Item>
-                <Table.Item className="lib-cap" data-label="Depth">
-                  {r.depth
-                    ? <IndexDepthSelect library={r.name} value={r.depth.value} disabled={busy !== null}
-                        onChange={v => {
-                          const d = r.depth!
-                          // Back at the depth its index has, there is nothing to rebuild.
-                          const from = d.built ?? (asked?.id === r.key ? asked.from : d.value)
-                          const same = from === v && !d.building
-                          void act(r.key, async () => {
-                            await api.setLibraryDepth(r.key, v); await d.reload(); reloadAppConfig()
-                            if (d.applies === 'rebuild') setAsked(same ? null : { id: r.key, from })
-                          }, d.applies === 'sync' ? `${r.name}: ${depthLabel(v)}. It is applied in the background now.`
-                            : same ? `${r.name}: ${depthLabel(v)}, the depth its index has.` : undefined)
-                        }} />
-                    : <AsBuilt fullText={r.fullText} meaning={r.meaning} />}
-                </Table.Item>
-                <Table.Item className="lib-actions">{r.actions}</Table.Item>
-              </tr>
-              {r.detail && <tr className="lib-detail"><Table.Item colSpan={4} wrap>{r.detail}</Table.Item></tr>}
-            </Fragment>
-          ))}
-        </Table>
+        <div className="lib-cards">
+          {rows.map(r => {
+            // Its access, as the Library switcher names it.
+            const listed = cfg.libraries?.find(x => x.id === r.key)
+            const access = listed ? libraryAccess(listed) : r.access
+            const machine = r.machine ?? (listed ? libraryMachine(listed) : null)
+            const details = r.details.filter((d): d is Detail => !!d)
+            // Its name as the person sees it, renamed in place by the pencil
+            // beside it.
+            const name = r.name
+            const more = r.more
+            const main = libs.find(x => x.id === r.key)
+            const own = user.libraries.find(x => x.id === r.key)
+            const who = (main ?? own)?.access?.who
+            return (
+              <Card key={r.key} size="fill" padding="none" interactive={false}
+                className={['lib-card', focused === r.key ? 'lib-focus' : ''].filter(Boolean).join(' ')}
+                render={<section aria-label={name} data-library={r.key} />}>
+                <div className="lib-card-head">
+                  <div className="lib-card-title">
+                    <h2 className="lib-name">{listed ? <InlineLibraryName library={{ ...listed, label: name }} signIn={!!cfg.signIn} onRenamed={() => { void loadLibs(); void loadUser() }} /> : r.name}{listed && <LibraryMark library={listed} machine={false} />}<span className="lib-access"> · <AccessText text={access} machine={machine} /></span></h2>
+                    <div className="lib-kind">{r.kind}</div>
+                    <div className="lib-state">
+                      <StatusBadge variant={r.state.tone} dot={!r.state.pulse} pulse={r.state.pulse} size="sm">{r.state.text}</StatusBadge>
+                      {r.state.facts.length > 0 && (
+                        <span className="lib-facts">{r.state.facts.map((f, i) => <span key={i}>{i > 0 && ' · '}{f}</span>)}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="lib-card-actions">
+                    {r.actions}
+                    {more.length > 0 && (
+                      <ActionMenu label={`More actions for ${name}`} align="end" items={more}>
+                        <MoreIcon />
+                      </ActionMenu>
+                    )}
+                  </div>
+                </div>
+                {r.state.notes.length > 0 && (
+                  <ul className="lib-notes">{r.state.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+                )}
+                <dl className="lib-fields">
+                  {who && (
+                    <div className="lib-field lib-field-path lib-field-who">
+                      <dt>Access</dt>
+                      <dd>
+                        <LibraryAccessSection id={r.key} name={name} who={who} files={main?.primary ? mainFiles : undefined}
+                          shares={!!own && own.transport !== 'ssh' && !!(own.space || own.own)}
+                          onChanged={() => { void loadLibs(); void loadUser(); reloadAppConfig() }} />
+                      </dd>
+                    </div>
+                  )}
+                  {details.map(d => (
+                    <div key={d.label} className={d.path !== undefined ? 'lib-field lib-field-path' : 'lib-field'}>
+                      <dt>{d.label}</dt>
+                      <dd>{d.path !== undefined
+                        ? (d.path ? <PathLine host={d.host} machine={machine} path={d.path} what={d.what ?? `${d.label.toLowerCase()} path of ${r.name}`} /> : <span className="muted">none</span>)
+                        : d.mono ? <code>{d.value}</code> : d.value}</dd>
+                    </div>
+                  ))}
+                  <div className="lib-field">
+                    <dt>Depth</dt>
+                    <dd>
+                      {r.depth
+                        ? r.depth.locked
+                          ? <div className="lib-depth-locked" title={r.depth.locked}><span>{depthLabel(r.depth.value)}</span><div className="muted">{r.depth.locked}</div></div>
+                          : <IndexDepthSelect library={r.name} value={r.depth.value} disabled={busy !== null}
+                            onChange={v => {
+                              const d = r.depth!
+                              // Back at the depth its index has, there is nothing to rebuild.
+                              const from = d.built ?? (asked?.id === r.key ? asked.from : d.value)
+                              const same = from === v && !d.building
+                              void act(r.key, async () => {
+                                await api.setLibraryDepth(r.key, v); await d.reload(); reloadAppConfig()
+                                if (d.applies === 'rebuild') setAsked(same ? null : { id: r.key, from })
+                              }, d.applies === 'sync' ? `${r.name}: ${depthLabel(v)}. It is applied in the background now.`
+                                : same ? `${r.name}: ${depthLabel(v)}, the depth its index has.` : undefined)
+                            }} />
+                        : <AsBuilt fullText={r.fullText} meaning={r.meaning} counting={r.counting} />}
+                    </dd>
+                  </div>
+                </dl>
+                {r.detail && <div className="lib-card-detail">{r.detail}</div>}
+                {r.footer && <div className="lib-card-foot">{r.footer}</div>}
+              </Card>
+            )
+          })}
+        </div>
       )}
+      {standalone && <DeleteIndexDialog controls={mainControls} folder={primary?.sourceRoot} />}
       {libs && (
         <p className="muted lib-depth-note">
           Depth is how far an index goes, each stop adding to the one before: Names; Text, the words inside files; Text + OCR,
           text in images and scanned pages; Meaning on documents, search by meaning over documents and images; and Meaning on
           all files, about three times the indexing time of Meaning on documents. For a library {cfg.appName} builds it is a
-          choice: one built here applies a new depth in the background at once. One built on a remote system applies it when
-          it is rebuilt, which is offered as the depth changes, and its row says so until then. An index connected as it is
+          choice: one built here applies a new depth in the background at once. One built on a remote computer applies it when
+          it is rebuilt, which is offered as the depth changes, and its card says so until then. An index connected as it is
           stays as it was built.
         </p>
       )}
 
       {!adding && (
         <div className="query-actions lib-add">
-          <Button variant="primary" icon={<AddIcon />} onClick={() => setAdding(true)}>Add a library</Button>
+          <Button variant="primary" icon={<AddIcon />} onClick={openAdd}>Add a library</Button>
           <Button variant="secondary" onClick={() => setImporting(true)}>Import…</Button>
           {libs && <Button variant="secondary" onClick={() => setExporting(true)}>Export…</Button>}
         </div>
       )}
       <Modal open={importing} onClose={() => setImporting(false)} size="lg" title="Import libraries"
-        description="A library list exported from another Studio, such as one your administrator shares. Each library is checked and added as the Add a library form adds it."
+        description={IMPORT_ABOUT}
         footer={<Button variant="secondary" onClick={() => setImporting(false)}>Close</Button>}>
         {importing && <LibraryImport onDone={imported} />}
       </Modal>
@@ -649,10 +1003,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             <IconButton icon={<CloseIcon />} label="Close" size="sm" onClick={() => setAdding(false)} />
           </div>
           <AddLibrary options={options} browse={!!standalone} onImported={imported}
-            onAdded={(lib, started, here) => added(!started ? `Added ${lib.label}. It is in the Library switcher.`
-              : here ? `Building ${lib.label}. Its progress shows in the list. It is searchable by name once its folders are indexed; text and meaning, where its depth has them, follow in that order.`
-              : `Building ${lib.label}. Its progress shows in the list; it is searchable once the build is done.`)}
-            onStarted={() => added('Building the index on the cluster. It appears in the Library switcher when it is ready.')} />
+            onAdded={(lib, started, here, count) => added(addedMessage(lib, started, here, count))}
+            onStarted={() => added(CLUSTER_STARTED)} />
         </section>
       )}
 
@@ -677,43 +1029,62 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
 }
 
 /** What an index with no files reachable from here can be searched by. */
+/** Whether search by meaning reads a library: the Studio's own vectors, or
+ *  those in GUFI's external databases. */
+function meaningIn(caps?: { vectors: boolean; extVectors?: boolean }): boolean {
+  return !!(caps?.vectors || caps?.extVectors)
+}
+
 function holds(fullText: boolean, vectors: boolean): string {
   return vectors ? 'Names, metadata, text and meaning' : fullText ? 'Names, metadata and text' : 'Names and metadata'
 }
 
-/** host:path for an index on another system: the host wraps after its dots
- *  and the path after its slashes, never inside a name, so a long host or
- *  path does not squeeze to a few characters a line. */
-function HostPath({ host, path }: { host: string; path: string }) {
-  const parts = host.split('.')
+/**
+ * A path on one line: cut in the middle where it is too long, so its start
+ * and its last folders both show, whole on hover and to a screen reader,
+ * with Copy beside it. `host` prefixes host: for a path on another system, whose icon stands
+ * before it.
+ */
+function PathLine({ host, machine, path, what }: { host?: string; machine?: MachineRef | null; path: string; what: string }) {
+  const full = host ? `${host}:${path}` : path
+  // The tail kept whole: the last two names where they are short, or the last one.
+  const parts = full.split('/')
+  const keep = parts.length > 2 && parts.slice(-2).join('/').length <= 28 ? 2 : 1
+  const tail = parts.length > 1 ? `/${parts.slice(-keep).join('/')}` : ''
+  const head = parts.length > 1 ? parts.slice(0, -keep).join('/') : full
   return (
-    <code title={`${host}:${path}`}>
-      {parts.map((p, i) => <Fragment key={i}>{i > 0 && <>.<wbr /></>}<span className="lib-seg">{p}</span></Fragment>)}
-      :<wbr />
-      {path.split('/').map((seg, i) => <Fragment key={`p${i}`}>{i > 0 && <>/<wbr /></>}<span className="lib-seg">{seg}</span></Fragment>)}
-    </code>
+    <span className="lib-path">
+      {host && machine && <MachineGlyph machine={machine} />}
+      <code className="lib-path-text" title={full} aria-label={full}>
+        <span className="lib-path-head" aria-hidden="true">{head}</span>
+        <span className="lib-path-tail" aria-hidden="true">{tail}</span>
+      </code>
+      <CopyButton text={full} label={`the ${what}`} size="xs" quiet={false} />
+    </span>
   )
 }
 
-/** A path that wraps only after a slash, never inside a directory name
- *  (a hyphenated name would otherwise break at its hyphen). The break
- *  points add no characters, so a selected path copies as written. */
-function PathText({ path }: { path: string }) {
+/** Another address an ACTIVATE bucket's store is asked at: typed, and saved
+ *  when left, or chosen from the administrator's list (listed). */
+function EndpointInput({ label, value, listed, disabled, onSave }: { label: string; value: string; listed?: string[]; disabled: boolean; onSave: (v: string) => Promise<unknown> }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  if (listed) {
+    return <Select<string> aria-label={`Endpoint of ${label}`} size="sm" items={endpointItems(listed, value)} value={value} disabled={disabled} onValueChange={v => { if ((v ?? '') !== value) void onSave(v ?? '') }} />
+  }
+  const save = () => {
+    const v = (typed ?? value).trim()
+    setTyped(null)
+    if (v !== value) void onSave(v)
+  }
   return (
-    <code title={path}>
-      {path.split('/').map((seg, i) => (
-        <Fragment key={i}>{i > 0 && <>/<wbr /></>}<span className="lib-seg">{seg}</span></Fragment>
-      ))}
-    </code>
+    <Input size="sm" mono spellCheck={false} autoComplete="off" aria-label={`Endpoint of ${label}`} placeholder="the store's own" disabled={disabled}
+      value={typed ?? value} onChange={e => setTyped(e.target.value)} onBlur={save}
+      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setTyped(null) }} />
   )
 }
 
 /** What an index connected as it is has, in the depth's words. */
-function AsBuilt({ fullText, meaning }: { fullText: boolean; meaning: boolean }) {
-  return (
-    <>
-      <span className="lib-yes">{meaning ? 'Text and meaning' : fullText ? 'Text' : 'Names'}</span>
-      <div className="lib-id">as built</div>
-    </>
-  )
+function AsBuilt({ fullText, meaning, counting }: { fullText: boolean; meaning: boolean; counting?: boolean }) {
+  if (counting) return <span>Being counted</span>
+  return <span>{meaning ? 'Text and meaning' : fullText ? 'Text' : 'Names'} <span className="muted">as built</span></span>
 }

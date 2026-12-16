@@ -43,11 +43,11 @@ const controlArgs = (indexBase, env = {}) => {
   for (const k of Object.keys(all)) if (all[k] === '') delete all[k]
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
     `const R = await import(${JSON.stringify(dist('remoteExec.js'))}); process.stdout.write(JSON.stringify(R.controlArgs({ destination: 'me@host', port: 2222 })))`],
-  { env: all }).toString())
+  { env: all, timeout: 120_000 }).toString())
 }
 const socketOf = args => args[3].slice('ControlPath="'.length, -1)
 /** The socket ssh would use with these arguments, with %C expanded. */
-const socketFor = (args, dest, port) => execFileSync('ssh', ['-G', ...args, '-p', String(port), dest], { stdio: ['ignore', 'pipe', 'ignore'] })
+const socketFor = (args, dest, port) => execFileSync('ssh', ['-G', ...args, '-p', String(port), dest], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 })
   .toString().split('\n').find(l => l.startsWith('controlpath ')).slice('controlpath '.length)
 // A data folder too long for a socket, as under a long macOS user name:
 // /Users/<name>/Library/Application Support/ACTIVATE Studio/index.
@@ -58,7 +58,7 @@ const uid = process.getuid()
 const tmpSockets = `/tmp/activate-studio-${uid}`
 if (!fs.existsSync(tmpSockets)) test.after(() => { try { fs.rmdirSync(tmpSockets) } catch { /* in use */ } })
 
-const haveSsh = (() => { try { execFileSync('ssh', ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
+const haveSsh = (() => { try { execFileSync('ssh', ['-V'], { stdio: 'ignore', timeout: 30_000 }); return true } catch { return false } })()
 
 test('the socket goes in the runtime folder, quoted for a folder with spaces, however long the data folder', { skip: !haveSsh && 'no ssh' }, () => {
   assert.ok(Buffer.byteLength(path.join(longBase, 'ssh', 'x'.repeat(12))) > 90)
@@ -72,7 +72,7 @@ test('the socket goes in the runtime folder, quoted for a folder with spaces, ho
   assert.match(path.basename(sock), /^(?:%C|[0-9a-f]{12})$/)
   assert.equal(fs.lstatSync(path.dirname(sock)).mode & 0o777, 0o700, 'the socket folder is the user\'s alone')
   // ssh reads the options as given: -G prints its configuration and stops.
-  const conf = execFileSync('ssh', ['-G', ...args, '-p', '2222', 'me@host'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+  const conf = execFileSync('ssh', ['-G', ...args, '-p', '2222', 'me@host'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }).toString()
   assert.match(conf, /^controlmaster auto$/m)
   const expanded = path.basename(sock) === '%C' ? new RegExp(`^controlpath ${path.dirname(sock).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[0-9a-f]{40}$`, 'm') : null
   if (expanded) assert.match(conf, expanded)
@@ -118,17 +118,17 @@ test('a socket left by a master that died is cleared by the next ssh, which conn
   // The socket as ssh names it for this destination (%C expanded).
   const sock = socketFor(args, 'me@127.0.0.1', port)
   // A master killed outright leaves its socket with nothing listening.
-  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, 'SIGKILL'))`])
+  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, 'SIGKILL'))`], { timeout: 30_000 })
   assert.ok(fs.lstatSync(sock).isSocket())
-  const r = spawnSync('ssh', ['-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...args, '-p', String(port), 'me@127.0.0.1', 'true'], { encoding: 'utf8' })
+  const r = spawnSync('ssh', ['-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...args, '-p', String(port), 'me@127.0.0.1', 'true'], { encoding: 'utf8', timeout: 30_000 })
   assert.equal(r.status, 255)
   assert.match(r.stderr, /Connection refused/)
   assert.doesNotMatch(r.stderr, /control ?socket|controlpath/i)
   assert.equal(fs.existsSync(sock), false)
 })
 
-test('the sweep finds each folder\'s latest change, passing over dot names and excluded folders', async () => {
-  const { scanLatest } = await import(dist('dirScan.js'))
+test('the sweep finds each folder\'s latest change, dot names too, passing over excluded folders', async () => {
+  const { scanLatest, scanLatestDetail } = await import(dist('dirScan.js'))
   const root = path.join(dir, 'tree')
   const at = s => new Date(Date.UTC(2026, 0, 1, 0, 0, s))
   const file = (rel, s) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, rel); fs.utimesSync(f, at(s), at(s)) }
@@ -140,10 +140,14 @@ test('the sweep finds each folder\'s latest change, passing over dot names and e
   file('node_modules/y.txt', 99)
   fs.mkdirSync(path.join(root, 'empty'))
   // Folder times last, deepest first: making a child changes its parent.
-  for (const [rel, s] of [['a/b', 20], ['a', 1], ['empty', 30], ['', 2]]) fs.utimesSync(path.join(root, rel), at(s), at(s))
+  for (const [rel, s] of [['a/b', 20], ['.hidden', 3], ['a', 1], ['empty', 30], ['', 2]]) fs.utimesSync(path.join(root, rel), at(s), at(s))
   const got = await scanLatest(root, ['node_modules'])
-  const want = { '': at(10), a: at(40), 'a/b': at(20), empty: at(30) }
+  const want = { '': at(10), '.hidden': at(90), a: at(95), 'a/b': at(20), empty: at(30) }
   assert.deepEqual(Object.fromEntries([...got].sort()), Object.fromEntries(Object.entries(want).map(([k, d]) => [k, d.getTime()]).sort()))
+  // The build's skip file names the dot folders it does not index; the scan
+  // passes them over too, so their writes do not move a folder's time.
+  const skipped = await scanLatestDetail(root, ['node_modules'], ['.hidden'])
+  assert.equal(skipped.latest.has('.hidden'), false)
   assert.deepEqual([...(await scanLatest(path.join(dir, 'missing'), []))], [])
 })
 
@@ -154,7 +158,7 @@ test('a name search over many folders brings back only the rows it keeps', { ski
   fs.writeFileSync(path.join(src, 'd7', 'lonely.txt'), 'x')
   const ix = path.join(dir, 'srcix')
   fs.mkdirSync(ix)
-  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore' })
+  execFileSync(path.join(realGufi, 'gufi_dir2index'), ['-x', src, ix], { stdio: 'ignore', timeout: 120_000 })
   const G = await import(dist('gufi.js'))
   const root = path.join(ix, 'src')
   const hits = await G.searchNames('match', 7, root)

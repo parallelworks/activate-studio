@@ -4,6 +4,7 @@ import { blendHits, searchFts, searchVector, searchWordsAndNames } from './gufi.
 import { annotateHits } from './tags.js'
 import { readFileContent } from './kb.js'
 import { gatewayKey, listModels, modelHeaders, streamTurn, withQuery, WireMessage } from './chat/gateway.js'
+import { modelFetch } from './chat/anthropic.js'
 import { resolveUserCred, type EndpointOptions } from './credentials.js'
 import { executeTool, unattendedToolSpecs } from './chat/tools.js'
 import { systemPrompt } from './chat/context.js'
@@ -216,7 +217,7 @@ async function agenticCompletion(
       null, cb, signal, auth.key, auth.baseUrl, auth.endpoint,
     )
     if (turn.finishReason === 'tool_calls' && turn.toolCalls.length > 0) {
-      messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls })
+      messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls, ...(turn.thinking ? { thinking_blocks: turn.thinking } : {}) })
       for (const tc of turn.toolCalls) {
         const cacheKey = `${tc.function.name}:${tc.function.arguments}`
         let result = toolCache.get(cacheKey)
@@ -421,9 +422,9 @@ export async function ragProxyRoutes(app: FastifyInstance): Promise<void> {
     const headers: Record<string, string> = { ...modelHeaders(auth.key, auth.endpoint), 'Content-Type': 'application/json' }
     const allocation = String(req.headers['x-allocation'] ?? '')
     if (allocation) headers['X-Allocation'] = allocation
-    const upstream = await fetch(withQuery(`${auth.baseUrl || GATEWAY_BASE}/chat/completions`, auth.endpoint), {
+    const upstream = await modelFetch(withQuery(`${auth.baseUrl || GATEWAY_BASE}/chat/completions`, auth.endpoint), {
       method: 'POST', headers, body: JSON.stringify({ ...body, model: underlying, messages }),
-    })
+    }, auth.baseUrl ? auth.endpoint : null)
     rec.status = upstream.ok ? 'ok' : 'error'
     if (!upstream.ok) rec.detail = `upstream ${upstream.status}`
     rec.durationMs = Date.now() - started

@@ -140,7 +140,7 @@ func goGolden(t *testing.T) []byte {
 			t.Fatal(err)
 		}
 		job, _ := get(jsonv.Obj(x), "job").(float64)
-		public = append(public, m.public(&d, int(job)))
+		public = append(public, m.public("single", &d, int(job)))
 	}
 	out.Set("keyValues", kvs).Set("statuses", statuses).Set("vectorsMade", made).Set("gaps", gaps).Set("dests", dests).Set("sshSpecs", specs)
 	out.Set("pwSpecs", pws).Set("advice", advice).Set("indexDirs", dirs).Set("manifestFrom", manifests).Set("public", public)
@@ -174,6 +174,23 @@ func TestMatchesNodeGolden(t *testing.T) {
 	delete(w, "embed")
 	delete(w, "readers")
 	w["scripts"] = map[string]any{"build_status": w["scripts"].(map[string]any)["build_status"]}
+	// Go's builds there also write GUFI's common external database format
+	// (extdb.go), a phase Node's never had.
+	if ph, ok := g["phases"].(map[string]any); ok {
+		delete(ph, "extdb")
+	}
+	// Go writes in a library the person built on their system (mine), says
+	// what each library is (access), and names the folder of an index it
+	// built, which Remove can delete (indexFolder), which Node never did.
+	if pub, ok := g["public"].([]any); ok {
+		for _, p := range pub {
+			if o, ok := p.(map[string]any); ok {
+				delete(o, "mine")
+				delete(o, "access")
+				delete(o, "indexFolder")
+			}
+		}
+	}
 	for k := range w {
 		if !reflect.DeepEqual(g[k], w[k]) {
 			gl, wl := g[k], w[k]

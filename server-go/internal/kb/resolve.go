@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // Resolver is the libraries track's view of what a request can read
@@ -53,10 +57,11 @@ func (m *Module) libByID(r *http.Request, id string) (Library, error) {
 		return Library{}, err
 	}
 	if ok {
-		return lib, nil
+		return ForRequest(r, lib), nil
 	}
 	if LibraryResolver != nil {
-		return LibraryResolver.Library(r, id)
+		lib, err := LibraryResolver.Library(r, id)
+		return ForRequest(r, lib), err
 	}
 	return Library{}, Error(404, "no library named %s", trimmedOr(id, PrimaryID))
 }
@@ -70,10 +75,53 @@ func trimmedOr(id, def string) string {
 
 // allLibs is scopeLibraries('all') for the viewer.
 func (m *Module) allLibs(r *http.Request) ([]Library, error) {
+	var libs []Library
+	var err error
 	if LibraryResolver != nil {
-		return LibraryResolver.All(r)
+		libs, err = LibraryResolver.All(r)
+	} else {
+		libs = m.Libs.ScopeAll()
 	}
-	return m.Libs.ScopeAll(), nil
+	for i := range libs {
+		libs[i] = ForRequest(r, libs[i])
+	}
+	return libs, err
+}
+
+// MainWriter says whether the person in a request may change the main
+// library's files, and why not (mainlib.Request); nil lets everyone, as on a
+// Studio without sign-in.
+var MainWriter func(r *http.Request) (bool, string)
+
+// MainAdmin says whether the person in a request administers the Studio
+// (mainlib.AdminRequest): how the main library is indexed is theirs to
+// set. nil lets everyone, as on a Studio without sign-in.
+var MainAdmin func(r *http.Request) (bool, string)
+
+// MainAdder says whether the person in a request may add new files and
+// folders to the main library though they may not change it, and why the
+// rest is refused (mainlib.Access); nil adds nothing to MainWriter.
+var MainAdder func(r *http.Request) (bool, string)
+
+// ForRequest is lib as the person in r may use it: the main library is
+// read only for one who may not change it, and takes only new files and
+// folders (AddOnly) from one who may add to it.
+func ForRequest(r *http.Request, lib Library) Library {
+	if lib.Primary && lib.Writable && MainWriter != nil && r != nil {
+		if ok, why := MainWriter(r); !ok {
+			lib.Writable = false
+			lib.ReadOnlyWhy = why
+			if MainAdder != nil {
+				if add, rest := MainAdder(r); add {
+					lib.AddOnly = true
+					if rest != "" {
+						lib.ReadOnlyWhy = rest
+					}
+				}
+			}
+		}
+	}
+	return lib
 }
 
 // remotePrefix starts the index root of a library on another system.
@@ -249,20 +297,28 @@ func (c corpusJSON) corpus() corpus {
 // remoteTree is a folder of a library on another system, from its index
 // there (which holds dot entries too), with the labels the Studio keeps.
 func (m *Module) remoteTree(r *http.Request, lib Library, rel string, showHidden bool) ([]Entry, error) {
-	if LibraryResolver == nil {
+	var list []Entry
+	var err error
+	switch {
+	case lib.AsViewer() && SpaceFiles != nil:
+		// A space lists as its folder is now, so a file just written shows
+		// before the index catches up.
+		list, err = SpaceFiles.List(r, lib, rel)
+	case LibraryResolver == nil:
 		return []Entry{}, nil
+	default:
+		list, err = LibraryResolver.Tree(r, lib, rel)
 	}
-	list, err := LibraryResolver.Tree(r, lib, rel)
 	if err != nil {
 		return nil, err
 	}
 	out := []Entry{}
 	for _, e := range list {
-		if showHidden || !HiddenName(e.Name) {
+		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && (showHidden || !m.ownInSpace(r, lib, e)) {
 			out = append(out, e)
 		}
 	}
-	kept := m.Tags.Library.Map(lib.ID)
+	kept := m.Tags.Library.Map(lib.StateKey())
 	if len(kept) == 0 {
 		return out, nil
 	}
@@ -272,6 +328,35 @@ func (m *Module) remoteTree(r *http.Request, lib Library, rel string, showHidden
 		}
 	}
 	return out, nil
+}
+
+// ownInSpace reports whether e, an entry of a space listed as it is now, is
+// the Studio's own AGENTS.md (internal/ownfile), read there once for each
+// change of it. Any other library on another system lists from its index,
+// which does not hold it.
+func (m *Module) ownInSpace(r *http.Request, lib Library, e Entry) bool {
+	if e.Name != ownfile.Name || e.Type != "file" || e.Size > ownfile.Max || !lib.AsViewer() || SpaceFiles == nil {
+		return false
+	}
+	k := fmt.Sprint(lib.IndexRoot, "\x00", e.Path, "\x00", e.Size, "\x00", e.Mtime)
+	m.ownMu.Lock()
+	is, known := m.own[k]
+	m.ownMu.Unlock()
+	if known {
+		return is
+	}
+	b, err := SpaceFiles.Get(r, lib, e.Path, ownfile.Max)
+	if err != nil {
+		return false
+	}
+	is = ownfile.Is(b)
+	m.ownMu.Lock()
+	defer m.ownMu.Unlock()
+	if m.own == nil || len(m.own) >= 2000 {
+		m.own = map[string]bool{}
+	}
+	m.own[k] = is
+	return is
 }
 
 // remoteFile is a file of a library on another system, or read through

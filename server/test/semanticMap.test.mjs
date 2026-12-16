@@ -18,7 +18,7 @@ fs.mkdirSync(process.env.KB_ROOT, { recursive: true })
 const INDEX = path.join(process.env.INDEX_BASE, 'gufi', 'kb')
 const python = process.env.PYTHON_BIN || 'python3'
 const hasNumpy = (() => {
-  try { execFileSync(python, ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer', '.deps'))}); import numpy`], { stdio: 'ignore' }); return true } catch { return false }
+  try { execFileSync(python, ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer', '.deps'))}); import numpy`], { stdio: 'ignore', timeout: 30_000 }); return true } catch { return false }
 })()
 // Through the Go front (test/front.mjs) the Go server owns the maps: it makes
 // them in process, and its semantic-map subcommand stands in for the script,
@@ -110,7 +110,7 @@ const vecDb = (dir, rows, { model, entries } = {}) => {
   const rowid = c.prepare('INSERT INTO gvec_rowids (rowid, chunk_id, chunk_offset) VALUES (?, 1, ?)')
   rows.forEach((r, i) => {
     const cid = i + 1
-    chunk.run(cid, '1', r.fname, r.seq, r.text, `h${cid}`)
+    chunk.run(cid, '1', r.fname, r.seq, r.text, r.h ?? `w800.680:h${cid}`)
     rowid.run(cid, i)
     r.v.forEach((x, k) => blob.writeFloatLE(x, (i * D + k) * 4))
     if (r.valid !== false) valid[i >> 3] |= 1 << (i & 7)
@@ -152,11 +152,12 @@ await app.ready()
 // (server-go/cmd/semantic-map), which takes the same arguments; through the
 // front, the Go server's own semantic-map subcommand does.
 const mapBin = process.env.STUDIO_SEMANTIC_MAP_BIN
-const runMap = (args, opts) => mapBin
-  ? execFileSync(mapBin, args, opts)
-  : goFront
-    ? execFileSync(goFront, ['semantic-map', ...args], opts)
-    : execFileSync(python, [path.join(root, 'indexer', 'semantic_map.py'), ...args], opts)
+const runMap = (args, opts) => {
+  const o = { timeout: 120_000, ...opts }
+  return mapBin ? execFileSync(mapBin, args, o)
+    : goFront ? execFileSync(goFront, ['semantic-map', ...args], o)
+    : execFileSync(python, [path.join(root, 'indexer', 'semantic_map.py'), ...args], o)
+}
 const get = async url => { const r = await app.inject({ method: 'GET', url }); return { status: r.statusCode, body: r.json() } }
 const runScript = (...extra) => JSON.parse(runMap(['--index', INDEX, '--out', config.SEMANTIC_MAP_DIR, ...extra], { encoding: 'utf8' }).trim())
 
@@ -214,11 +215,12 @@ test('a library of a few files maps too: fewer files than the dimensions cluster
   assert.equal(overview.points.length, 5)
 })
 
-// embed.py's chunk(): windows of 1000 characters every 880, kept when
-// mostly letters and spaces, so a window's ends fall inside words.
+// embed.py's chunk(): windows of 1000 characters every 680, the model's
+// window (800 characters less the 120 overlap), kept when mostly letters
+// and spaces, so a window's ends fall inside words.
 const embedChunks = (text, cap) => {
   const out = []
-  for (let i = 0; i < text.length && out.length < cap; i += 1000 - 120) {
+  for (let i = 0; i < text.length && out.length < cap; i += 680) {
     const c = text.slice(i, i + 1000)
     if ([...c].filter(ch => /[A-Za-z\s]/.test(ch)).length / Math.max(c.length, 1) > 0.6) out.push(c)
   }
@@ -230,7 +232,7 @@ const py = code => JSON.parse(execFileSync(python, ['-c', `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(root, 'indexer'))})
 import semantic_map as sm
-${code}`], { encoding: 'utf8' }).trim())
+${code}`], { encoding: 'utf8', timeout: 60_000 }).trim())
 
 test('clusters are named by their distinctive words: TF-IDF against the whole map, unique, short', { skip: noMap }, () => {
   // Words, stop words, short words and digit runs (the script's own
@@ -331,7 +333,7 @@ for n in range(400):
         words[len(words) // 2:len(words) // 2] = ['4096 0x1f 77 3.14 === 12 34'] * 30
     parts = embed.chunk(' '.join(words), 12)
     cut |= {w for w in ' '.join(parts).split() if w.isalpha() and w not in vocab}
-    bad |= {w for w in sm.whole_words(parts).split() if w.isalpha() and w not in vocab}
+    bad |= {w for w in sm.whole_words(parts, 680).split() if w.isalpha() and w not in vocab}
 print(json.dumps([sorted(bad), len(cut)]))`)
     assert.deepEqual(left[0], [], `fragments: ${left[0]}`)
     assert.ok(left[1] > 20, 'the passages as cut do split words')
@@ -364,7 +366,7 @@ print(json.dumps([sorted(bad), len(cut)]))`)
 // own sqlite3, which carries the extension.
 const sqlite3Bin = path.join(config.GUFI_BIN, 'gufi_sqlite3')
 const hasVec = (() => {
-  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8' }).trim().length > 0 } catch { return false }
+  try { return execFileSync(sqlite3Bin, [], { input: 'SELECT vec_version();', encoding: 'utf8', timeout: 30_000 }).trim().length > 0 } catch { return false }
 })()
 // Unit vectors mostly along `axis`, leaning toward `toward` by `lean`.
 const vecHex = (axis, toward = axis, lean = 0) => {
@@ -389,7 +391,7 @@ const vecFolder = (folder, model, files) => {
     cid++
     sql.push(`INSERT INTO gchunks VALUES (${cid}, '1', '${fname}', ${cid}, 'text of ${fname}', 'h${cid}');`, `INSERT INTO gvec (cid, fp384) VALUES (${cid}, ${hex});`)
   }
-  execFileSync(sqlite3Bin, [path.join(d, 'db.db')], { input: sql.join('\n') })
+  execFileSync(sqlite3Bin, [path.join(d, 'db.db')], { input: sql.join('\n'), timeout: 120_000 })
 }
 
 test('a file\'s nearest files by meaning: the mean of its passages, across folders, one model, with their places', { skip: !hasVec ? 'needs GUFI\'s sqlite3 with sqlite-vec' : noMap }, async () => {

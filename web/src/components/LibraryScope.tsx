@@ -3,15 +3,52 @@ import { Checkbox, Popover, Radio, RadioGroup, cx, fieldBox } from '@parallelwor
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import type { PublicLibrary } from '../api'
 import type { Scope } from '../scope'
+import { libraryMachine, MachineLabel } from './MachineLabel'
+import type { MachineRef } from '../machines'
+import { libraryLabel, LibraryLabel } from '../libraryLabel'
+import { useAppConfig } from '../config'
 
 /** A library's name as the pickers show it, with where it is or that it is
  *  read only. */
-export const libraryName = (l: PublicLibrary) => `${l.label}${l.site ? ` (on ${l.site})` : l.writable ? '' : ' (read only)'}`
+/** A library as the switcher names it: where it is, a remote system's or the
+ *  cluster the Studio runs beside, else whether it is read only. */
+type Named = Pick<PublicLibrary, 'label' | 'site' | 'host' | 'writable'> & Partial<Pick<PublicLibrary, 'access' | 'sharedFrom' | 'primary' | 'fromBucket'>>
+
+/** What the viewer may do in a library and where it is: Read/write, Read
+ *  only or Shared, then "(on <system>)" for one on a cluster or host. */
+export const libraryAccess = (l: Named) => {
+  const a = l.access
+  const kind = (a?.sharedFrom ?? l.sharedFrom) ? 'Shared' : (a?.write ?? l.writable) ? 'Read/write' : 'Read only'
+  const on = a?.where === 'system' ? (a.system || l.site) : a?.where === 'bucket' ? null : (l.site || l.host)
+  return `${kind}${on ? ` (on ${on})` : ''}`
+}
+
+/** What libraryAccess says of a library, with its machine as a label. */
+export function LibraryAccessText({ library }: { library: Named }) {
+  return <AccessText text={libraryAccess(library)} machine={libraryMachine(library)} />
+}
+
+/** An access with the machine it says it is on, as a label. */
+export function AccessText({ text, machine }: { text: string; machine: MachineRef | null }) {
+  const at = text.indexOf(' (on ')
+  if (!machine || at < 0) return <>{text}</>
+  return <>{text.slice(0, at)} (on <MachineLabel machine={machine} />)</>
+}
+
+/** A library as pickers name it: its name with its mark, and its access,
+ *  which says where it is. */
+export const libraryName = (l: Named, signIn?: boolean) => `${libraryLabel(l, signIn, { machine: false })} · ${libraryAccess(l)}`
+
+/** A library's name in a picker's list, pointed at: who can open it too. */
+const libraryHint = (l: Named, signIn?: boolean) => [libraryName(l, signIn), l.access?.who].filter(Boolean).join('. ')
 
 /** What the picker's button says: all, the one, or how many. */
-export function scopeLabel(libraries: PublicLibrary[], s: Scope): string {
+export function scopeLabel(libraries: PublicLibrary[], s: Scope, signIn?: boolean): string {
   if (s === 'all') return 'All libraries'
-  if (s.length === 1) return libraries.find(l => l.id === s[0])?.label ?? s[0]
+  if (s.length === 1) {
+    const l = libraries.find(x => x.id === s[0])
+    return l ? libraryLabel(l, signIn) : s[0]
+  }
   return `${s.length} libraries`
 }
 
@@ -29,8 +66,40 @@ export function LibraryScope({ libraries, value, onChange, hint, single = false 
   hint: string
   single?: boolean
 }) {
+  const signIn = useAppConfig().signIn
   if (libraries.length < 2) return null
   if (single) return <OneLibrary libraries={libraries} value={value === 'all' ? libraries[0].id : value[0]} onChange={id => onChange([id])} hint={hint} />
+  const names = value === 'all' ? 'every library' : libraries.filter(l => value.includes(l.id)).map(l => libraryLabel(l, signIn)).join(', ')
+  return (
+    <Popover
+      title="Libraries"
+      align="start"
+      className="library-scope-panel"
+      trigger={
+        <button type="button" title={`${hint}: ${names}`} aria-label={`Libraries: ${scopeLabel(libraries, value, signIn)}`}
+          className={cx(fieldBox({ size: 'sm' }), 'flex cursor-pointer items-center justify-between gap-2 pr-1.5 text-left', 'library-switch library-scope')}>
+          <span className="truncate">{scopeLabel(libraries, value, signIn)}</span>
+          <ChevronDownIcon aria-hidden="true" className="shrink-0 text-(--theme-muted-text-color)" />
+        </button>
+      }
+    >
+      <LibraryTicks libraries={libraries} value={value} onChange={onChange} />
+    </Popover>
+  )
+}
+
+/**
+ * The picker's list: All libraries, then a tick for each library. Ticking
+ * every one is All; the last one ticked cannot be unticked. The chat's Scope
+ * menu shows the same list.
+ */
+export function LibraryTicks({ libraries, value, onChange, className }: {
+  libraries: PublicLibrary[]
+  value: Scope
+  onChange: (s: Scope) => void
+  className?: string
+}) {
+  const signIn = useAppConfig().signIn
   const ticked = (id: string) => value === 'all' || value.includes(id)
   const count = value === 'all' ? libraries.length : value.length
   const toggle = (id: string, on: boolean) => {
@@ -39,42 +108,28 @@ export function LibraryScope({ libraries, value, onChange, hint, single = false 
     if (!next.length) return
     onChange(next.length === libraries.length ? 'all' : libraries.map(l => l.id).filter(x => next.includes(x)))
   }
-  const names = value === 'all' ? 'every library' : libraries.filter(l => value.includes(l.id)).map(l => l.label).join(', ')
   return (
-    <Popover
-      title="Libraries"
-      align="start"
-      className="library-scope-panel"
-      trigger={
-        <button type="button" title={`${hint}: ${names}`} aria-label={`Libraries: ${scopeLabel(libraries, value)}`}
-          className={cx(fieldBox({ size: 'sm' }), 'flex cursor-pointer items-center justify-between gap-2 pr-1.5 text-left', 'library-switch library-scope')}>
-          <span className="truncate">{scopeLabel(libraries, value)}</span>
-          <ChevronDownIcon aria-hidden="true" className="shrink-0 text-(--theme-muted-text-color)" />
-        </button>
-      }
-    >
-      <div className="library-scope-list" role="group" aria-label="Libraries to include">
-        <label className="library-scope-row library-scope-all">
-          <Checkbox
-            aria-label="All libraries"
-            checked={value === 'all'}
-            indeterminate={value !== 'all' && count > 0}
-            onCheckedChange={on => { if (on) onChange('all') }}
-          />
-          <span>All libraries</span>
-        </label>
-        {libraries.map(l => {
-          const on = ticked(l.id)
-          const last = on && count === 1
-          return (
-            <label key={l.id} className="library-scope-row" title={last ? 'At least one library stays ticked' : undefined}>
-              <Checkbox aria-label={libraryName(l)} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
-              <span className="truncate">{libraryName(l)}</span>
-            </label>
-          )
-        })}
-      </div>
-    </Popover>
+    <div className={cx('library-scope-list', className)} role="group" aria-label="Libraries to include">
+      <label className="library-scope-row library-scope-all">
+        <Checkbox
+          aria-label="All libraries"
+          checked={value === 'all'}
+          indeterminate={value !== 'all' && count > 0}
+          onCheckedChange={on => { if (on) onChange('all') }}
+        />
+        <span>All libraries</span>
+      </label>
+      {libraries.map(l => {
+        const on = ticked(l.id)
+        const last = on && count === 1
+        return (
+          <label key={l.id} className="library-scope-row" title={last ? 'At least one library stays ticked' : undefined}>
+            <Checkbox aria-label={libraryName(l, signIn)} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
+            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
+          </label>
+        )
+      })}
+    </div>
   )
 }
 
@@ -86,7 +141,9 @@ function OneLibrary({ libraries, value, onChange, hint }: {
   onChange: (id: string) => void
   hint: string
 }) {
+  const signIn = useAppConfig().signIn
   const current = libraries.find(l => l.id === value) ?? libraries[0]
+  const named = libraryLabel(current, signIn)
   // One pick is the whole choice, so it closes the list.
   const [open, setOpen] = useState(false)
   return (
@@ -97,9 +154,9 @@ function OneLibrary({ libraries, value, onChange, hint }: {
       align="start"
       className="library-scope-panel"
       trigger={
-        <button type="button" title={`${hint}: ${current.label}`} aria-label={`Library: ${current.label}`}
+        <button type="button" title={`${hint}: ${named}`} aria-label={`Library: ${named}`}
           className={cx(fieldBox({ size: 'sm' }), 'flex cursor-pointer items-center justify-between gap-2 pr-1.5 text-left', 'library-switch library-scope')}>
-          <span className="truncate">{current.label}</span>
+          <span className="truncate">{named}</span>
           <ChevronDownIcon aria-hidden="true" className="shrink-0 text-(--theme-muted-text-color)" />
         </button>
       }
@@ -107,8 +164,8 @@ function OneLibrary({ libraries, value, onChange, hint }: {
       <RadioGroup className="library-scope-list" aria-label="Library to show" value={current.id} onValueChange={v => { setOpen(false); onChange(String(v)) }}>
         {libraries.map(l => (
           <label key={l.id} className="library-scope-row">
-            <Radio value={l.id} aria-label={libraryName(l)} />
-            <span className="truncate">{libraryName(l)}</span>
+            <Radio value={l.id} aria-label={libraryName(l, signIn)} />
+            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
           </label>
         ))}
       </RadioGroup>

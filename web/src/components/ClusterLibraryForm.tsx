@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Button, Callout, Checkbox, Field, Input, Select } from '@parallelworks/ui'
 import { api, type UserLibrary } from '../api'
+import { MachineGlyph } from './MachineLabel'
 
 /**
  * Builds a GUFI index of a directory on one of the user's clusters, with
  * their own key, through the platform's index workflow (POST
- * /api/user-libraries). Offered only where the Studio reaches a platform.
+ * /api/user-libraries). Offered where that is the one way to build (Add a library).
  * The library is ready, for this user alone, when the run finishes.
  */
-export function ClusterLibraryForm({ onStarted, compact = false }: { onStarted?: (lib: UserLibrary) => void; compact?: boolean }) {
+export function ClusterLibraryForm({ onStarted, compact = false }: {
+  onStarted?: (lib: UserLibrary) => void
+  compact?: boolean
+}) {
   const [sites, setSites] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -44,7 +48,7 @@ export function ClusterLibraryForm({ onStarted, compact = false }: { onStarted?:
       )}
       <div className="settings-grid">
         <Field label="Cluster">
-          <Select items={(sites ?? []).map(s => ({ value: s, label: s }))} value={form.site || null}
+          <Select items={(sites ?? []).map(s => ({ value: s, label: s, icon: <MachineGlyph machine={{ name: s }} /> }))} value={form.site || null}
             placeholder={sites === null ? 'Loading…' : 'No active clusters'} disabled={!sites?.length}
             onValueChange={v => v && setForm({ ...form, site: v })} />
         </Field>

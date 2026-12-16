@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,16 +29,47 @@ type ScopedHit struct {
 type HitLibrary struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// key is what the Studio keeps the library's labels under
+	// (kb.StateKey); "" for the id.
+	key string
+}
+
+// StateKey is the hit's library's kb.StateKey.
+func (h HitLibrary) StateKey() string {
+	if h.key != "" {
+		return h.key
+	}
+	return h.ID
 }
 
 // ScopeOpts is searchScope's options.
 type ScopeOpts struct {
 	Semantic   bool
 	NameLimit  int // 0: the default
-	DeadlineMs int // 0: SEARCH_DEADLINE_MS
+	DeadlineMs int // 0: the search time limit (TimeLimitMs); below 0, none
 	Slow       *[]string
 	Omitted    *libraries.Omissions
 	Refine     *gufi.RefineSpec
+}
+
+// TimeLimitMs is how long each library's search runs before it is
+// stopped and left out, 0 for no limit: o.DeadlineMs when set, else
+// Settings, Indexing, Sync and search, "Search time limit", else
+// STUDIO_SEARCH_DEADLINE_MS or 20 s.
+func (e *Engine) TimeLimitMs(o ScopeOpts) int {
+	switch {
+	case o.DeadlineMs < 0:
+		return 0
+	case o.DeadlineMs > 0:
+		return o.DeadlineMs
+	case e.TimeLimitSec != nil:
+		s := e.TimeLimitSec()
+		if s <= 0 || math.IsNaN(s) {
+			return 0
+		}
+		return int(math.Round(min(s, 86400) * 1000))
+	}
+	return DeadlineMs()
 }
 
 // DeadlineMs is SEARCH_DEADLINE_MS.
@@ -51,17 +83,8 @@ func DeadlineMs() int {
 // StackLocal is STACK_LOCAL.
 func StackLocal() bool { return os.Getenv("STUDIO_STACK_LOCAL") == "1" }
 
-// ExternalPattern is EXTERNAL_DB_PATTERN || null.
-func ExternalPattern() *string {
-	v, ok := os.LookupEnv("STUDIO_EXTERNAL_DB_PATTERN")
-	if !ok {
-		v = `\.db$`
-	}
-	if v == "" {
-		return nil
-	}
-	return &v
-}
+// ExternalPattern is EXTERNAL_DB_PATTERN || null (gufi.ExternalPattern).
+func ExternalPattern() *string { return gufi.ExternalPattern() }
 
 var (
 	reNear   = regexp.MustCompile(`\bNEAR\s*\(`)
@@ -207,7 +230,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
-	if refine == nil && len(libs) > 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	// The gufi_vt setting reads the Studio's own tables alone: a library
+	// with text or vectors in GUFI's external databases is searched by the
+	// walk, which reads them.
+	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
+		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
+	})
+	if refine == nil && len(libs) > 1 && !extOnly && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -232,6 +261,23 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + libraries.FailureReason(l, err), Partial: partial})
 	}
 	wantVec := func(l libraries.Library) bool { return o.Semantic && e.Reg.MeaningSearched(l) }
+	// ownVec: the walk reads the Studio's own vectors (gvec) too, except
+	// where a library's vectors are only in its external databases
+	// (ext_vectors), whose folders have no gvec to read.
+	ownVec := func(l libraries.Library) bool {
+		return !l.ExtVectorsOnly && !(l.Caps.ExtVectors && !l.Primary && e.Reg.LacksOwnVectors(l))
+	}
+	// ownWords: likewise the Studio's own words table, except where a
+	// library's text is only in its external databases (ext_bm25).
+	ownWords := func(l libraries.Library) bool { return !l.ExtText }
+	// guard: a tree with external databases that is not known to have its
+	// text (or vectors) there alone may mix both formats from folder to
+	// folder: the walk reads the Studio's tables only in the folders that
+	// have them (WalkLimits.Guard). So may a tree on another system still
+	// being counted (ExtCounting), whatever its top levels showed.
+	guard := func(l libraries.Library) bool {
+		return (l.Caps.ExtText && !l.ExtText) || (l.Caps.ExtVectors && !l.ExtVectorsOnly) || l.ExtCounting
+	}
 	external := ExternalPattern()
 	var vectors []gufi.QueryVector
 	if o.Semantic && phrase != "" {
@@ -243,13 +289,19 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			vectors = e.QueryVectors(ctx, phrase)
 		}
 	}
-	limitsFor := func(words, vec bool) gufi.WalkLimits {
+	// commonOnly: its external databases are in GUFI's common schema
+	// alone, so the walk sends nothing for the Studio's earlier one; not
+	// known of a tree still being counted.
+	commonOnly := func(l libraries.Library) bool {
+		return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy && !l.ExtCounting
+	}
+	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
 			v = vecLimit
 		}
 		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external}
+			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -290,20 +342,18 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		key := "one\x00" + l.ID
 		if shared {
-			key = fmt.Sprintf("%s\x00%v\x00%v", host, words, vec)
+			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v", host, words, vec, ownVec(l), ownWords(l), guard(l), commonOnly(l))
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
 		}
 		groups[key] = append(groups[key], l)
 	}
-	deadline := 0
-	if len(libs) > 1 {
-		deadline = o.DeadlineMs
-		if deadline == 0 {
-			deadline = DeadlineMs()
-		}
-	}
+	// Each library's search runs until the time limit, then is stopped
+	// (its gufi_query ends, here or on its host) and left out. A search
+	// stopped as a whole (ctx) stops them all.
+	deadline := e.TimeLimitMs(o)
+	ctx = withBudget(ctx, deadline)
 	var slowMu sync.Mutex
 	late := func(ls []libraries.Library) {
 		for _, l := range ls {
@@ -312,7 +362,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				*o.Slow = append(*o.Slow, l.Label)
 				slowMu.Unlock()
 			}
-			o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), Partial: false})
+			o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
 		}
 	}
 	results := make([][]gufi.WalkRow, len(order))
@@ -324,7 +374,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			defer wg.Done()
 			words, vec := e.Reg.WordsSearched(members[0]), wantVec(members[0]) && len(vectors) > 0
 			done := make(chan []gufi.WalkRow, 1)
-			wctx := ctx
+			wctx, stop := context.WithCancel(ctx)
+			defer stop()
 			go func() {
 				var roots []string
 				byRoot := map[string][]libraries.Library{}
@@ -338,11 +389,14 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words, vec), roots, vs, refine)
+				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0]), members), roots, vs, refine)
 				var rows []gufi.WalkRow
 				if err != nil {
-					for _, l := range members {
-						failed(l, err, false, "")
+					// Stopped: at the time limit it is left out as late.
+					if wctx.Err() == nil {
+						for _, l := range members {
+							failed(l, err, false, "")
+						}
 					}
 				} else {
 					for _, r := range raw {
@@ -355,13 +409,15 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				}
 				// Meaning for a library whose walk could not carry it.
 				for _, l := range members {
-					if !wantVec(l) || l.Remote() {
+					// gvec only: none to read where the vectors are in
+					// external databases alone.
+					if !wantVec(l) || l.Remote() || !ownVec(l) {
 						continue
 					}
 					if vec {
 						has := false
 						for _, r := range rows {
-							if r.Kind == "vector" && strings.HasPrefix(r.Path, l.ID+sep) {
+							if gufi.IsVectorKind(r.Kind) && strings.HasPrefix(r.Path, l.ID+sep) {
 								has = true
 								break
 							}
@@ -372,7 +428,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 					}
 					hits, err := e.SearchVector(wctx, phrase, vecLimit, l.IndexRoot)
 					if err != nil {
-						failed(l, err, true, "not searched by meaning: ")
+						if wctx.Err() == nil {
+							failed(l, err, true, "not searched by meaning: ")
+						}
 						continue
 					}
 					for _, h := range hits {
@@ -394,6 +452,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				results[gi] = r
 			case <-t.C:
 				late(members)
+				stop()
+			case <-ctx.Done():
 			}
 		}(gi, members)
 	}
@@ -404,7 +464,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	found := func(kind, id string) bool {
 		for _, r := range rows {
-			if r.Kind == kind && strings.HasPrefix(r.Path, id+sep) {
+			if (r.Kind == kind || (kind == "vector" && gufi.IsVectorKind(r.Kind))) && strings.HasPrefix(r.Path, id+sep) {
 				return true
 			}
 		}
@@ -439,7 +499,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
-		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label}})
+		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot)}})
 	}
 	return out
 }
@@ -476,7 +536,7 @@ func (e *Engine) Annotate(ctx context.Context, hits []ScopedHit, filter []string
 	}
 	pathOf := func(h ScopedHit) string { return h.Path }
 	prim = kb.AnnotateHits(ctx, e.Tags, prim, pathOf, with, filter)
-	other = kb.AnnotateLibraryHits(e.Tags, other, func(h ScopedHit) string { return h.Library.ID }, pathOf,
+	other = kb.AnnotateLibraryHits(e.Tags, other, func(h ScopedHit) string { return h.Library.StateKey() }, pathOf,
 		func(h ScopedHit) []string {
 			if h.Tags == nil {
 				return nil

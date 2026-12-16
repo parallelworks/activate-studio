@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -240,6 +241,9 @@ func stageList(s gufi.Stages) [][2]string {
 
 // VtEligible is vtEligible: whether a plan can run as a gufi_vt location.
 func VtEligible(p gufi.Plan) bool {
+	if len(p.Stages.X) > 0 {
+		return false
+	}
 	for _, s := range stageList(p.Stages) {
 		if s[1] != "" {
 			if _, ok := VtStage(s[1]); !ok {
@@ -329,7 +333,7 @@ func (e *Engine) probeVt(ctx context.Context) bool {
 		}
 	}
 	cmd := vtCommand()
-	if nothing == "" || e.Local == nil || !exists(filepath.Join(e.GufiBin, gufi.ToolSQLite3)) || len(cmd) == 0 {
+	if nothing == "" || e.Local == nil || !config.HasTool(e.GufiBin, gufi.ToolSQLite3) || len(cmd) == 0 {
 		return false
 	}
 	for _, w := range cmd {
@@ -361,7 +365,7 @@ func (e *Engine) noteLocal(ctx context.Context, argv []string, t0 time.Time, res
 }
 
 // vtRemote is a remote location's command inputs.
-type vtRemote struct{ token, site, gufiBin string }
+type vtRemote struct{ token, site, key, gufiBin string }
 
 // vtLoc is one gufi_vt table: its index or indexes, and its plan.
 type vtLoc struct {
@@ -381,7 +385,7 @@ func viaStudio(r vtRemote) []string { return append(append([]string{}, vtCommand
 // terminal, over ssh or pw ssh, with the host's GUFI on the PATH there.
 func (e *Engine) viaShell(r vtRemote) []string {
 	out := append([]string{}, remote.ShellFor(r.site)...)
-	if r.gufiBin != "" && !e.Pool.IsDirect(r.site) {
+	if r.gufiBin != "" && !e.Pool.IsDirect(r.site, r.key) {
 		out = append(out, "env", "PATH="+r.gufiBin+":$PATH")
 	}
 	return out
@@ -599,7 +603,7 @@ func (e *Engine) RunAcross(ctx context.Context, items []VtItem, order *VtOrder) 
 				id = "stack" + strconv.Itoa(stacks)
 				stacks++
 			}
-			locs = append(locs, vtLoc{id: id, label: label, indexes: indexes, plan: g.plan, members: answering, remote: &vtRemote{token, g.site, g.gufiBin}})
+			locs = append(locs, vtLoc{id: id, label: label, indexes: indexes, plan: g.plan, members: answering, remote: &vtRemote{token, g.site, g.key, g.gufiBin}})
 			mu.Unlock()
 		}(g)
 	}

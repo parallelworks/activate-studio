@@ -71,14 +71,14 @@ if [ "$STATIC" = 1 ]; then
     node/bin/node models/minilm-l6/model.onnx models/minilm-l6/tokenizer.json
     app/build-info.json app/package.json app/server/dist/main.js
     app/web/dist/index.html app/docs/HELP.md app/CHANGELOG.md app/deploy/gufi-index.yaml
-    gufi/bin/gufi_query gufi/bin/gufi_dir2index gufi/bin/gufi_sqlite3 gufi/lib/gufi_vt.so gufi/lib/vec0.so
+    gufi/bin/gufi_query gufi/bin/gufi_dir2index gufi/bin/gufi_trace2index gufi/bin/gufi_sqlite3 gufi/lib/gufi_vt.so gufi/lib/vec0.so
     gufi/lib/libgomp.so.1 gufi/lib/libpcre2-8.so.0 gufi/licenses/GUFI-LICENSE.txt gufi/manifest.json
     ocr/bin/tesseract ocr/lib/libleptonica.so.6 ocr/share/tessdata/eng.traineddata ocr/share/tessdata/configs/tsv
     ocr/licenses/tesseract-LICENSE.txt ocr/licenses/leptonica-LICENSE.txt ocr/manifest.json"
   [ "$SERVER" = go-only ] || LAYOUT="$LAYOUT node/lib/libatomic.so.1 node/LICENSE python/bin/python3 models/minilm384.gguf
     app/server/node_modules/fastify/package.json app/indexer/enrich.py app/indexer/embed.py app/indexer/embed_onnx.py
     app/indexer/embed_query.py app/indexer/semantic_map.py app/indexer/reindex.sh gufi/lib/lembed0.so"
-  [ "$SERVER" = node ] || LAYOUT="$LAYOUT app/bin/studio-server app/bin/semantic-map
+  [ "$SERVER" = node ] || LAYOUT="$LAYOUT app/bin/studio-server app/bin/semantic-map app/bin/index-extract
     app/lib/libonnxruntime.so.1 licenses/onnxruntime-LICENSE.txt app/occt/occt-import-js.wasm app/occt/occt-import-js.noeh.wasm
     licenses/occt-import-js-LICENSE.txt licenses/occt-LICENSE.txt"
   [ "$SERVER" != go-only ] || LAYOUT="$LAYOUT node/PLACEHOLDER"
@@ -100,6 +100,9 @@ if [ "$STATIC" = 1 ]; then
     # further platform holding the same file.
     check "studio-remote for linux-amd64, linux-arm64, darwin-arm64 and any platform added beside them" sh -c 'd="$1/app/bin/remote"; for p in linux-amd64 linux-arm64 darwin-arm64; do [ -x "$d/$p/studio-remote" ] || exit 1; done; for p in "$d"/*; do [ -x "$p/studio-remote" ] || exit 1; done' sh "$APP"
     check "the linux-amd64 helper is x86-64 and needs no glibc newer than $MAX_GLIBC" "$PY" -I "$HERE/elf_check.py" --root "$APP" --no-libs --max-glibc "$MAX_GLIBC" "$APP/app/bin/remote/linux-amd64/studio-remote"
+    # The helper every write in a library on another system runs through.
+    check "studio-write for linux-amd64 and linux-arm64" sh -c 'for p in linux-amd64 linux-arm64; do [ -x "$1/app/bin/remote/$p/studio-write" ] || exit 1; done' sh "$APP"
+    check "the linux-amd64 write helper needs no library and runs" sh -c '! readelf -d "$1" 2>/dev/null | grep -q "Shared library" && { [ "$(uname -sm)" != "Linux x86_64" ] || [ "$("$1" version)" = "studio-write linux-amd64" ]; }' sh "$APP/app/bin/remote/linux-amd64/studio-write"
   fi
   check "update-signing.pub is an Ed25519 public key" "$PY" -I - "$APP/update-signing.pub" <<'PY'
 import base64, sys
@@ -232,6 +235,11 @@ if [ "$RUN" = 1 ]; then
   # Through /bin/sh, as gufi_vt and scripts start the tools.
   check "gufi_dir2index indexes a folder" clean /bin/sh -c "'$G/bin/gufi_dir2index' -x '$T/corpus' '$T/idx'"
   check "gufi_query reads the index" clean /bin/sh -c "'$G/bin/gufi_query' -d ' ' -E 'SELECT name FROM vrpentries;' '$T/idx/corpus' | grep -q cake.txt"
+  if [ "$SERVER" != node ]; then
+    # The list gufi_query prints, piped to the extractor as a cluster job would.
+    LIST_SQL="SELECT inode, mtime, size, rpath(sname, sroll)||'/'||name FROM vrpentries WHERE type = 'f';"
+    check "index-extract reads the files gufi_query lists" clean /bin/sh -c '"$1/bin/gufi_query" -E "$4" "$2/idx/corpus" | "$3" files --out "$2/extract.db" --root "$2/corpus" --strip "$2/idx/corpus" --no-ocr | grep -q "\"text\":[1-9]"' sh "$G" "$T" "$APP/app/bin/index-extract" "$LIST_SQL"
+  fi
   if [ "$SERVER" = go-only ]; then
     # No sqlite-lembed in the Go version: the vectors come from the Go
     # server's ONNX embedder, and GUFI stores and searches them (sqlite-vec).
@@ -427,6 +435,15 @@ PY
   echo "  note  update status: $("$PY" -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print({k: d.get(k) for k in ("mode", "available", "canInstall", "reason", "state")})' "$T/updcheck.json" 2>/dev/null)"
   check "installing is refused (409), not attempted" sh -c "! '$PY' -I '$HERE/api.py' POST 'http://127.0.0.1:$PORT/api/updates/install' '{}' >/dev/null 2>&1"
   api -m 5 GET "http://127.0.0.1:$PORT/api/index/extractors" >/dev/null 2>&1 || true
+
+  # The terminal over its WebSocket, as the window's page opens one: a
+  # shell on this computer that answers and is told it is drawn by
+  # xterm.js, and one opened in the main library, which starts in its
+  # folder. The typed line holds only the format, so only the answers match.
+  check "the terminal opens a shell on this computer, which answers" \
+    "$PY" -I "$HERE/terminal_check.py" "$PORT" "kind=local" "printf 'STUDIO_%s_OK\\n' terminal" STUDIO_terminal_OK
+  check "a shell opened in a library starts in its folder" \
+    "$PY" -I "$HERE/terminal_check.py" "$PORT" "kind=library&library=kb" "printf 'DIR=%s\\n' \"\$(pwd -P)\"" "DIR=$(cd "$T/corpus" && pwd -P)"
 
   # Stopping it: a TERM to the run loop ends the server and the loop.
   kill -TERM "$SERVER_LOOP"

@@ -1,10 +1,8 @@
 package chat
 
 import (
-	"os"
-	"path/filepath"
-
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
@@ -23,12 +21,11 @@ func newCorpus(a *app.App) *Corpus {
 
 // gufiInstalled is config.ts's gufiInstalled: gufi_query in GUFI_BIN.
 func (m *Module) gufiInstalled() bool {
-	_, err := os.Stat(filepath.Join(m.A.Cfg.GufiBin, "gufi_query"))
-	return err == nil
+	return config.HasTool(m.A.Cfg.GufiBin, "gufi_query")
 }
 
 // primaryLabel is listLibraries' default: the main folder's name.
-func (m *Module) primaryLabel() string { return filepath.Base(m.A.Cfg.KBRoot) }
+func (m *Module) primaryLabel() string { return m.A.Settings.Effective().KbLabel }
 
 // viewerOfCtx is the tool call's viewer for the registry (toolContext's
 // userId).

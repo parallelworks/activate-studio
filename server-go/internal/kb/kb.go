@@ -11,12 +11,16 @@
 package kb
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // Roots are the directories the KB lives in, as config.ts names them.
@@ -37,18 +41,72 @@ func RootsFrom(c config.Config) Roots {
 func (r Roots) ExtractCache() string { return filepath.Join(r.IndexDir, "extract") }
 
 // ExtractPath is the extracted-text cache file of a KB-relative path.
-func (r Roots) ExtractPath(rel string) string { return filepath.Join(r.ExtractCache(), rel+".txt") }
+func (r Roots) ExtractPath(rel string) string {
+	return filepath.Join(r.ExtractCache(), ExtractRel(rel))
+}
 
-// PDFCache is where office documents rendered as PDF are kept. Node keeps
-// it under INDEX_BASE, not the index folder (preview.ts).
-func (r Roots) PDFCache() string { return filepath.Join(r.IndexBase, "pdf-preview") }
+// ExtractRel is a KB-relative path's extract cache entry, relative to the
+// cache: its folders as they are, and its name made by ExtractName.
+func ExtractRel(rel string) string {
+	i := strings.LastIndexAny(rel, "/"+string(filepath.Separator))
+	return rel[:i+1] + ExtractName(rel[i+1:])
+}
 
-// PDFPages is where PDF pages rendered as PNG are kept (INDEX_BASE too).
-func (r Roots) PDFPages() string { return filepath.Join(r.IndexBase, "pdf-pages") }
+// nameMax is the longest name a directory entry takes, in bytes, on APFS,
+// ext4 and most other file systems.
+const nameMax = 255
 
-// ModelCachePath is model.ts's cache file of a 3D model.
-func (r Roots) ModelCachePath(rel string) string {
-	return filepath.Join(r.IndexBase, "model-cache", rel+".mdl")
+// ExtractName is the name of a file's extract cache entry: <name>.txt, or,
+// where that would not fit a directory entry, the name cut short with a
+// hash of the whole of it.
+func ExtractName(name string) string {
+	if len(name)+len(".txt") <= nameMax {
+		return name + ".txt"
+	}
+	sum := sha256.Sum256([]byte(name))
+	tail := "~" + hex.EncodeToString(sum[:8]) + ".txt"
+	cut := nameMax - len(tail)
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + tail
+}
+
+// DropExtract removes a KB-relative path's extract cache entry.
+func (r Roots) DropExtract(rel string) {
+	os.Remove(r.ExtractPath(rel))
+}
+
+// Renderings is where what a library's files are shown as is kept: office
+// documents as PDF (pdf), PDF pages as PNG (pages), meshed 3D models
+// (models), each by the file's path. lib is the library's StateKey, and ""
+// the main library, whose folder is beside the others' and not above them,
+// so no path in one library leads to what is kept for another.
+func (r Roots) Renderings(lib string) string {
+	if lib == "" {
+		return filepath.Join(r.IndexBase, renderingsDir, "main")
+	}
+	return filepath.Join(r.IndexBase, renderingsDir, "libraries", lib)
+}
+
+// renderingKinds are the folders of a library's renderings, one a kind.
+var renderingKinds = []string{"pdf", "pages", "models"}
+
+// rendering is where one kind is kept of the file or folder at rel in lib.
+// A rel that climbs stays in the folder.
+func (r Roots) rendering(lib, kind, rel string) string {
+	return filepath.Join(r.Renderings(lib), kind, filepath.Clean("/"+filepath.ToSlash(rel)))
+}
+
+// ModelCachePath is the mesh kept of a 3D model at rel in lib.
+func (r Roots) ModelCachePath(lib, rel string) string { return r.rendering(lib, "models", rel+".mdl") }
+
+// RemoveFolderRenderings drops what is kept of everything in a folder of
+// the main library.
+func (r Roots) RemoveFolderRenderings(rel string) {
+	for _, kind := range renderingKinds {
+		os.RemoveAll(r.rendering("", kind, rel))
+	}
 }
 
 // Error is a KbError: a status and a message the client sees.
@@ -58,7 +116,8 @@ func Error(status int, format string, a ...any) error { return apierr.New(status
 var (
 	ExcludeDirs = set(".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
 		".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints")
-	ExcludeFileSuffixes = []string{".sif", ".pyc", ".so", ".o", ".zip", ".tar", ".gz", ".tgz"}
+	// ExcludeFileSuffixes are what compilers leave beside the sources.
+	ExcludeFileSuffixes = []string{".pyc", ".so", ".o"}
 	TextSuffixes        = set(".md", ".txt", ".py", ".sh", ".yaml", ".yml", ".json", ".csv", ".tsv", ".xml",
 		".html", ".css", ".js", ".ts", ".tsx", ".svg", ".toml", ".cfg", ".ini", ".def", ".mjs", ".sql",
 		".log", ".conf", ".env", ".service")
@@ -75,6 +134,16 @@ const MaxPreviewBytes = 512 * 1024
 // ProvenancePrefix opens extracted text that downmark converted
 // (preextract.ts).
 const ProvenancePrefix = "<!-- extracted by downmark "
+
+// StampPrefix opens the line an extract cache entry carries, naming the
+// size, mtime, ctime and SHA-256 its source had when the entry was read.
+// A downmark entry carries it after the provenance line; another entry
+// carries it as its first line. It is metadata, not content: the readers
+// skip it and a rewritten entry carries exactly one.
+const StampPrefix = "<!-- studio source "
+
+// StampEnd closes the stamp line.
+const StampEnd = " -->"
 
 func set(v ...string) map[string]bool {
 	m := make(map[string]bool, len(v))
@@ -148,8 +217,12 @@ func Classify(name string, isDir bool) string {
 	return KindBinary
 }
 
-// Excluded is kb.ts's excluded: machinery directories and opaque binaries.
+// Excluded is kb.ts's excluded: machinery directories and build outputs,
+// and what is still arriving.
 func Excluded(name string, isDir bool) bool {
+	if staging.Name(name) {
+		return true
+	}
 	if isDir {
 		return ExcludeDirs[name]
 	}
@@ -178,7 +251,20 @@ func Resolve(rel, base string) (string, error) {
 	if abs != base && !strings.HasPrefix(abs, base+string(filepath.Separator)) {
 		return "", Error(400, "path escapes the knowledge base root")
 	}
+	// A file still arriving has no name here yet.
+	if staging.In(filepath.ToSlash(abs[len(base):])) {
+		return "", Error(404, "not found")
+	}
 	return abs, nil
+}
+
+// InRoot is abs, a path Resolve answered, by its path in base; rel where
+// that cannot be said.
+func InRoot(abs, base, rel string) string {
+	if in, err := filepath.Rel(jsResolve(base, ""), abs); err == nil && filepath.IsLocal(in) {
+		return filepath.ToSlash(in)
+	}
+	return rel
 }
 
 // jsResolve is path.resolve(base, rel) for an absolute base: rel joined

@@ -170,7 +170,7 @@ test('Test reaches a portal that wants an api-key header, a header of its own an
 test('saved, the options are encrypted with the key, the browser sees header names only, and every request carries them', async () => {
   const saved = await j('POST', '/api/me/model-key', { key: KEY, baseUrl: `${origin}/portal/v1`, endpoint: portalOptions, persist: true })
   assert.equal(saved.status, 200)
-  assert.deepEqual(saved.body.endpoint, { auth: 'api-key', headers: ['X-Tenant'], models: [], query: QUERY })
+  assert.deepEqual(saved.body.endpoint, { auth: 'api-key', headers: ['X-Tenant'], models: [], query: QUERY, protocol: 'openai' })
   const vault = fs.readFileSync(path.join(IX, 'user-credentials.json'), 'utf8')
   assert.doesNotMatch(vault, new RegExp(TENANT), 'the header value is encrypted')
   assert.doesNotMatch(vault, /X-Tenant/, 'and so is the rest of the options')
@@ -262,7 +262,7 @@ test('a key sealed into the browser cookie keeps its endpoint options', () => {
   C.clearUserKey(sub)
   C.hydrateFromCookie(sub, sealed.map((c, i) => `ade_mk${i}=${c}`).join('; '))
   assert.deepEqual(C.resolveUserCred(sub).endpoint, { auth: 'api-key', headers: [{ name: 'X-Tenant', value: TENANT }], query: QUERY })
-  assert.deepEqual(C.getUserKeyStatus(sub).endpoint, { auth: 'api-key', headers: ['X-Tenant'], models: [], query: QUERY })
+  assert.deepEqual(C.getUserKeyStatus(sub).endpoint, { auth: 'api-key', headers: ['X-Tenant'], models: [], query: QUERY, protocol: 'openai' })
   // A platform key carries no endpoint options.
   C.setUserKey(sub, KEY, false, null, portalOptions)
   assert.equal(C.resolveUserCred(sub).endpoint, undefined)

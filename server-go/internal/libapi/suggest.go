@@ -21,7 +21,9 @@ import (
 // Suggested folders: the places on this computer people most often want
 // searched, offered as libraries in one click where a library is added and
 // in setup. Documents, Desktop and Downloads everywhere (on Linux where the
-// XDG user directories put them), and on macOS Apple Mail's folder. A
+// XDG user directories put them), and on macOS Apple Mail's folder and the
+// folders of cloud storage providers (OneDrive, Google Drive, Dropbox, Box)
+// in ~/Library/CloudStorage. A
 // folder is offered when it exists and is neither the main folder nor the
 // source of a library already. Only a single-user install offers them.
 
@@ -49,6 +51,47 @@ type candidate struct {
 
 const iCloudNote = "If iCloud Drive keeps your Desktop and Documents, files kept only in iCloud are downloaded as they are read."
 
+// cloudNote is said of a cloud storage provider's folder.
+const cloudNote = "Every file is indexed by name. Text is read from the files already on this Mac; files kept online only are not downloaded unless you choose to."
+
+// cloudProviders name the folders macOS's cloud storage providers keep in
+// ~/Library/CloudStorage, <Provider>-<account>, by their prefix.
+var cloudProviders = []struct{ prefix, name string }{
+	{"OneDrive", "OneDrive"}, {"GoogleDrive", "Google Drive"}, {"Dropbox", "Dropbox"}, {"Box", "Box"},
+}
+
+// cloudCandidates are the folders of the cloud storage providers in
+// ~/Library/CloudStorage (OneDrive, Google Drive, Dropbox, Box), in the
+// order they are listed. Only the names are read: not what is inside.
+func cloudCandidates(home string) []candidate {
+	entries, err := os.ReadDir(filepath.Join(home, "Library", "CloudStorage"))
+	if err != nil {
+		return nil
+	}
+	var out []candidate
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || !e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		label := name
+		for _, p := range cloudProviders {
+			rest, ok := strings.CutPrefix(name, p.prefix)
+			if !ok || rest != "" && rest[0] != '-' {
+				continue
+			}
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, "-"))
+			label = p.name
+			if rest != "" && rest != p.prefix {
+				label += " (" + rest + ")"
+			}
+			break
+		}
+		out = append(out, candidate{id: "cloud-" + strings.ToLower(name), label: label, path: filepath.Join(home, "Library", "CloudStorage", name), note: cloudNote})
+	}
+	return out
+}
+
 // suggestionCandidates are the folders for this system and home.
 func suggestionCandidates(goos, home string, xdg map[string]string) []candidate {
 	dir := func(key, fallback string) string {
@@ -58,13 +101,13 @@ func suggestionCandidates(goos, home string, xdg map[string]string) []candidate 
 		return filepath.Join(home, fallback)
 	}
 	if goos == "darwin" {
-		return []candidate{
+		return append([]candidate{
 			{id: "documents", label: "Documents", path: filepath.Join(home, "Documents"), note: iCloudNote},
 			{id: "desktop", label: "Desktop", path: filepath.Join(home, "Desktop"), note: iCloudNote},
 			{id: "downloads", label: "Downloads", path: filepath.Join(home, "Downloads")},
 			{id: "mail", label: "Apple Mail", path: filepath.Join(home, "Library", "Mail"), probe: true,
 				note: "Your Apple Mail messages and their attachments, as Mail keeps them on this Mac."},
-		}
+		}, cloudCandidates(home)...)
 	}
 	return []candidate{
 		{id: "documents", label: "Documents", path: dir("XDG_DOCUMENTS_DIR", "Documents")},

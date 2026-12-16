@@ -20,6 +20,6 @@ func jsLess(a, b string) bool {
 	return len(ua) < len(ub)
 }
 
-var wordsRe = regexp.MustCompile(`(?i)\bwords\b|\bwordf\b`)
+var wordsRe = regexp.MustCompile(`(?i)\bwords\b|\bwordf\b|\bext_bm25\b`)
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }

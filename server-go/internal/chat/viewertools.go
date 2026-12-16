@@ -14,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -47,19 +48,26 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 	add, remove := csvList(args, "add"), csvList(args, "remove")
 	named := jsTrim(argString(args, "library"))
 	want := named
-	if want == "" {
-		scoped := deref(ctx.Library)
-		if strings.ToLower(scoped) == "all" {
-			scoped = "kb"
+	if want == "" && len(ctx.Library) > 0 {
+		// The chat's one library, or the main one among all or several.
+		scoped, err := defaultLibrary(ctx)
+		if err != nil {
+			return nil, err
 		}
 		want = scoped
 	}
 	if strings.ToLower(jsTrim(want)) == "all" {
-		return nil, &toolError{`name one library (an id from list_libraries) to read or list; "all" is for search and query`}
+		return nil, &toolError{errOneLibrary}
 	}
 	rels := make([]string, len(paths))
 	for i, p := range paths {
 		rels[i] = edgeSlashes.ReplaceAllString(p, "")
+	}
+	if id := strings.ToLower(jsTrim(want)); id == "" || id == kb.PrimaryID {
+		// Labels in the main library are a change to it (mainLibraryWritable).
+		if err := mainLibraryWritable(r); err != nil {
+			return nil, err
+		}
 	}
 	keys, updated, stored, label, known, err := kb.Default.ApplyLabelsIn(r.Context(), want, rels, add, remove)
 	if !known && err == nil {
@@ -73,6 +81,9 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 	}
 	if err != nil {
 		return nil, &toolError{err.Error()}
+	}
+	if stored == "files" {
+		mainlib.Changed(m.A.Log, r, "label", keys...)
 	}
 	lines := make([]string, len(keys))
 	for i, k := range keys {
@@ -112,7 +123,7 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	base := target[strings.LastIndex(target, "/")+1:]
 	label := "Open the " + target + " DAG in the Library"
 	if kind == "file" {
-		label = "Open " + base + " in the Library"
+		label = openIn(base, "the Library")
 	}
 	suffix := strings.ToLower(suffixRe.FindString(target))
 	link := "[" + label + "](" + href + ")"
@@ -133,7 +144,7 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 /* ---- the pw CLI for tools ---- */
 
 const noCLIMessage = "The Studio cannot find the pw CLI, so platform actions (workflows, clusters, status) cannot run from here. " +
-	"Install it, or choose where it is under Settings, Model access, pw CLI; in a container, bind the CLI and its credentials in, or set PW_CLI to its path."
+	"Install it, or choose where it is under Settings, Accounts, pw CLI; in a container, bind the CLI and its credentials in, or set PW_CLI to its path."
 
 var (
 	upgradeNoise = regexp.MustCompile(`(?i)new version of the PW CLI|pw upgrade`)
@@ -166,13 +177,13 @@ func cliAuthFailure(stdout, stderr string, personal bool) string {
 		return ""
 	}
 	if personal {
-		return "The platform refused the user's own key for this command (unauthorized). It may have expired or been revoked; ask the user to add a current ACTIVATE API key under Settings, Model access. This is a credential problem, not a problem with the command or its inputs."
+		return "The platform refused the user's own key for this command (unauthorized). It may have expired or been revoked; ask the user to add a current ACTIVATE API key under Settings, Accounts. This is a credential problem, not a problem with the command or its inputs."
 	}
 	state := "missing"
 	if refused {
 		state = "refused by the platform"
 	}
-	return "No usable platform credential for this command: the user has no personal ACTIVATE key in this Studio, and the deployment's own credential was " + state + ". Ask the user to add their ACTIVATE API key under Settings, Model access. This is a credential problem, not a problem with the command or its inputs."
+	return "No usable platform credential for this command: the user has no personal ACTIVATE key in this Studio, and the deployment's own credential was " + state + ". Ask the user to add their ACTIVATE API key under Settings, Accounts. This is a credential problem, not a problem with the command or its inputs."
 }
 
 // jsonFromCli is the first JSON value in the CLI's output.
@@ -243,10 +254,11 @@ func (m *Module) pwToolCLI(ctx context.Context, args []string, timeout time.Dura
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.Plat.CLI(), args...)
-	cmd.Env = os.Environ()
+	var set map[string]string
 	if userKey != "" {
-		cmd.Env = append(cmd.Env, "PW_API_KEY="+userKey)
+		set = map[string]string{"PW_API_KEY": userKey}
 	}
+	cmd.Env = m.Plat.EnvironAsDeployment(set)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &limitBuf{&stdout, customMaxBuffer}, &limitBuf{&stderr, customMaxBuffer}
 	err := cmd.Run()

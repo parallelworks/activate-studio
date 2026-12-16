@@ -30,7 +30,7 @@ type IndexSettings interface {
 }
 
 // Depths, in order.
-var IndexDepths = []string{"names", "text", "ocr", "meaning-documents", "meaning-full"}
+var IndexDepths = []string{"names", "text", "ocr", "meaning-documents", "meaning-full", "meaning-whole"}
 
 // NewLibraryDepth is NEW_LIBRARY_DEPTH and NEW_REMOTE_LIBRARY_DEPTH.
 const NewLibraryDepth = "meaning-documents"
@@ -40,6 +40,8 @@ func depthRank(d string) int { return slices.Index(IndexDepths, d) }
 // MeaningOfDepth is depthParts(depth).meaning.
 func MeaningOfDepth(d string) string {
 	switch d {
+	case "meaning-whole":
+		return "whole"
 	case "meaning-full":
 		return "full"
 	case "meaning-documents":
@@ -58,8 +60,11 @@ func MeaningArgs(level, speed string) []string {
 		return nil
 	}
 	out := []string{}
-	if level == "documents" {
+	switch level {
+	case "documents":
 		out = append(out, "--max-chunks", "4", "--documents-only")
+	case "whole":
+		out = append(out, "--max-chunks", index.WholeChunks)
 	}
 	if speed == "faster" {
 		out = append(out, "--max-tokens", "128")
@@ -151,16 +156,13 @@ func (s *FileIndexSettings) depthLocked(library string) string {
 	if library == "kb" {
 		meaning = "documents"
 	}
-	if m, ok := str(saved, "meaning"); ok && (m == "off" || m == "documents" || m == "full") {
+	if m, ok := str(saved, "meaning"); ok && (m == "off" || m == "documents" || m == "full" || m == "whole") {
 		meaning = m
 	} else if e, ok := boolean(saved, "embeddings"); ok && !e {
 		meaning = "off"
 	}
 	if meaning != "off" {
-		if meaning == "full" {
-			return "meaning-full"
-		}
-		return "meaning-documents"
+		return "meaning-" + meaning
 	}
 	main := s.data["kb"]
 	if d, ok := boolean(main, "documents"); ok && !d {
@@ -185,6 +187,22 @@ func (s *FileIndexSettings) Depth(library string) string {
 
 // Meaning is indexSettings(library).meaning.
 func (s *FileIndexSettings) Meaning(library string) string { return MeaningOfDepth(s.Depth(library)) }
+
+// EmbedModel is indexSettings(library).embedModel: the endpoint model the
+// library's vectors are made with, "" for the Studio's own. A library
+// built here takes the main folder's, as index.SettingsStore.Built does.
+func (s *FileIndexSettings) EmbedModel(library string) string {
+	if s.Store != nil {
+		return s.Store.Built(library).EmbedModel
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	if v, ok := str(s.data["kb"], "embedModel"); ok && !index.IsMiniLM(v) {
+		return v
+	}
+	return ""
+}
 
 // MeaningSpeed is indexSettings(library).meaningSpeed.
 func (s *FileIndexSettings) MeaningSpeed(library string) string {
@@ -286,8 +304,8 @@ func (s *FileIndexSettings) Save(library string, body map[string]any) error {
 		}
 	}
 	if v, ok := body["meaning"]; ok {
-		if m, _ := v.(string); m != "off" && m != "documents" && m != "full" {
-			return apierr.New(400, "meaning: off, documents or full")
+		if m, _ := v.(string); m != "off" && m != "documents" && m != "full" && m != "whole" {
+			return apierr.New(400, "meaning: off, documents, full or whole")
 		}
 	}
 	atLeast := func(d, floor string) string {
@@ -337,6 +355,11 @@ func (s *FileIndexSettings) Save(library string, body map[string]any) error {
 		set("depth", depth)
 		delete(next, "meaning")
 		delete(next, "embeddings")
+		if depth == "meaning-whole" {
+			// A version before meaning-whole skips a depth it does not know
+			// and reads "meaning": full is the nearest stop it has.
+			set("meaning", "full")
+		}
 	}
 	for _, k := range []string{"imageDescriptions", "legacyOffice"} {
 		if v, ok := body[k]; ok {

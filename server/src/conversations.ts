@@ -75,6 +75,33 @@ async function exportToKb(c: StoredConversation): Promise<void> {
   } catch { /* export is best-effort; the JSON store is the source of truth */ }
 }
 
+/** A folder listing a tool call returned; the model gets it as text.
+ *  Entries stop at LISTED_MAX. */
+export interface FolderListing {
+  /** Absent for the main folder. */
+  library?: string
+  total: number
+  entries: { path: string; dir?: true; size?: number }[]
+}
+
+export const LISTED_MAX = 200
+
+/** The files a search call found, for its row to show; the model gets
+ *  them as text. */
+export interface SearchHits {
+  entries: {
+    path: string
+    /** Absent for the main folder. */
+    library?: string
+    /** What matched: name, path, fts, vector. */
+    kinds?: string[]
+    snippet?: string
+  }[]
+}
+
+/** The most characters of a hit's snippet the row keeps. */
+export const HIT_SNIPPET_MAX = 300
+
 /** Tool call made during the turn, in ai-chat's ToolCallPart shape; the
  *  package renders these as tool blocks above the message content. A call
  *  held for the user's approval is 'waiting' until it is answered, and then
@@ -90,6 +117,10 @@ export interface StoredToolCallPart {
   /** The files the call returned, which a later reply's citations may
    *  link to (chat/citations.ts). */
   files?: { path: string; library: string | null }[]
+  /** The folder listing the call returned, for its row to show. */
+  listing?: FolderListing
+  /** The files a search call found, for its row to show. */
+  hits?: SearchHits
   /** The GUFI commands the call ran, and the viewer whose request ran
    *  them: only that viewer is shown them (withOwnCommands). */
   gufi?: GufiCommand[]
@@ -326,13 +357,15 @@ export function withHolders(c: StoredConversation, viewerId: string | null): Sto
  * off there is one viewer. Computed on read, never stored.
  */
 export function withOwnCommands(c: StoredConversation, viewerId: string | null): StoredConversation {
-  const ran = (m: StoredMessage) => !!m.parts?.some(p => p.kind === 'tool_call' && p.gufi)
+  const kept = (p: StoredPart): p is StoredToolCallPart => p.kind === 'tool_call' && !!(p.gufi || p.listing || p.hits)
+  const ran = (m: StoredMessage) => !!m.parts?.some(kept)
   if (!c.messages.some(ran)) return c
   const own = (p: StoredToolCallPart) => !authEnabled() || (!!p.gufiViewer && p.gufiViewer === viewerId)
   return {
     ...c,
     messages: c.messages.map(m => !ran(m) ? m : {
-      ...m, parts: m.parts!.map(p => p.kind !== 'tool_call' || !p.gufi ? p : { ...p, gufi: own(p) ? p.gufi : undefined, gufiViewer: undefined }),
+      ...m, parts: m.parts!.map(p => !kept(p) ? p : own(p) ? { ...p, gufiViewer: undefined }
+        : { ...p, gufi: undefined, listing: undefined, hits: undefined, gufiViewer: undefined }),
     }),
   }
 }

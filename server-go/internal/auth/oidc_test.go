@@ -518,7 +518,9 @@ func TestFullSignIn(t *testing.T) {
 		t.Fatalf("token call %v", call)
 	}
 	hb, _ := json.Marshal(res.header)
-	if regexp.MustCompile(`pwoa_|eyJ`).Match(hb) {
+	// The provider's tokens by their shape: an access token, or a JWT (an id
+	// token), whose dots a random cookie value in base64url never has.
+	if regexp.MustCompile(`pwoa_[0-9a-f]{8}|eyJ[\w-]+\.[\w-]+\.`).Match(hb) {
 		t.Fatal("a token reached the browser")
 	}
 }
@@ -763,6 +765,16 @@ func TestSignInRequired(t *testing.T) {
 	if s.do("GET", "/assets/index-abcdef12.js", nil).status != 200 || s.do("GET", "/healthz", nil).status == 401 || s.do("GET", LoginPath, nil).status != 302 {
 		t.Fatal("asset, health or login gated")
 	}
+	// The app's icon, the mark or the deployment's own, answers a browser
+	// that asks without cookies as it installs the Studio.
+	for _, u := range []string{"/icon-512.png?v=0", "/manifest.webmanifest", "/api/brand-icon?v=0", "/api/favicon?variant=dark&v=0"} {
+		if st := s.do("GET", u, nil).status; st == 401 || st == 302 {
+			t.Errorf("%s: %d", u, st)
+		}
+	}
+	if s.do("POST", "/api/brand-icon", nil).status != 401 || s.do("GET", "/api/brand-icon/x", nil).status != 401 {
+		t.Error("more than the brand images is open")
+	}
 	if s.do("POST", "/v1/chat/completions", nil).status == 401 {
 		t.Fatal("the RAG endpoint keeps its own key check")
 	}
@@ -783,6 +795,37 @@ func TestMissionBearerGoesOnToNode(t *testing.T) {
 	}
 	if res := s.do("POST", "/api/mcp", nil); res.status != 401 {
 		t.Fatalf("unsigned %d", res.status)
+	}
+}
+
+// An outside harness's model calls come with the Studio's own key and no
+// sign-in: the front lets them on to the relay, and nothing near it.
+func TestAHarnessRelayGoesPastTheFront(t *testing.T) {
+	f := NewFront(newProvider(t).cfg(opts{required: true}), nil, nil, nil)
+	key := map[string]string{"Authorization": "Bearer k"}
+	for _, c := range []struct {
+		method, path string
+		hdr          map[string]string
+		want         bool
+	}{
+		{"POST", "/api/harness/0b1c-9/v1/chat/completions", key, true},
+		{"POST", "/api/harness/0b1c-9/v1/chat/completions", nil, false},
+		{"GET", "/api/harness/0b1c-9/v1/chat/completions", key, false},
+		{"POST", "/api/harness/ursa/check", key, false},
+		{"POST", "/api/harness/../v1/chat/completions", key, false},
+		{"POST", "/api/harness/a/b/v1/chat/completions", key, false},
+		{"POST", "/api/harness/a%2Fb/v1/chat/completions", key, false},
+		{"POST", "/api/harness/a/v1/chat/completions/x", key, false},
+		{"POST", "/api/x/api/harness/a/v1/chat/completions", key, false},
+	} {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		if got := f.Gate(w, r) != nil; got != c.want || !got && w.Code != 401 {
+			t.Errorf("%s %s %v: let on %v, %d", c.method, c.path, c.hdr, got, w.Code)
+		}
 	}
 }
 
@@ -883,5 +926,15 @@ func TestHandoffTokenIsWhatNodeReads(t *testing.T) {
 	forged, _ := other.Token(&User{ID: "x", Username: "x"})
 	if _, err := Verify(forged, func(alg, kid string) ([]cryptoKey, error) { return set.Keys(context.Background(), alg, kid) }, VerifyOptions{}); err == nil {
 		t.Fatal("accepted another key's token")
+	}
+}
+
+// The platform's session proxy names the person in sub alone, as
+// user:<username>; a platform administrator impersonating someone is that
+// person there, with nothing that says otherwise.
+func TestTheSessionProxyNamesThePersonInSub(t *testing.T) {
+	u := proxyUser(Claims{"iss": "pw-session-proxy", "sub": "user:Dana.Smith", "aud": []any{"session:abc", "session:Dana.Smith/studio"}, "groups": []any{}}, config.Auth{})
+	if u.Username != "Dana.Smith" || u.ID != "user:Dana.Smith" {
+		t.Fatalf("%+v", u)
 	}
 }

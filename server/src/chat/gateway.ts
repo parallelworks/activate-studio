@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { GATEWAY_BASE, PW_API_KEY, SIDECAR_BASE, SIDECAR_KEY } from '../config.js'
 import { resolveSharedKey, type EndpointOptions } from '../credentials.js'
+import { ANTHROPIC_VERSION, isAnthropic, modelFetch } from './anthropic.js'
 import { cliCredential } from '../access.js'
 import { connectionProblem, isLoopbackHost, networkFailure, unreachableMessage } from '../net.js'
 
@@ -36,6 +37,7 @@ export function modelHeaders(key: string, endpoint?: EndpointOptions | null): Re
     case 'x-api-key': h['x-api-key'] = key; break
     case 'none': break
   }
+  if (isAnthropic(endpoint) && !Object.keys(h).some(k => k.toLowerCase() === 'anthropic-version')) h['anthropic-version'] = ANTHROPIC_VERSION
   return h
 }
 
@@ -47,9 +49,9 @@ export function withQuery(url: string, endpoint?: EndpointOptions | null): strin
 
 /** A fetch whose network failure reads as a sentence about the host. Other
  *  failures (a stop the person asked for, an AbortError) pass through. */
-async function reach(url: string, init: RequestInit): Promise<Response> {
+async function reach(url: string, init: RequestInit, endpoint?: EndpointOptions | null): Promise<Response> {
   try {
-    return await fetch(url, init)
+    return await modelFetch(url, init, endpoint)
   } catch (e) {
     const conn = connectionProblem(e, hostOf(url))
     if (conn) throw new GatewayUnreachable(conn)
@@ -77,6 +79,8 @@ export interface WireMessage {
   tool_call_id?: string
   tool_calls?: WireToolCall[]
   name?: string
+  /** An Anthropic endpoint's thinking blocks, sent back as they came. */
+  thinking_blocks?: unknown[]
 }
 
 export interface StreamCallbacks {
@@ -93,6 +97,9 @@ export interface TurnResult {
   model: string | null
   /** Token counts when the stream carried a usage chunk; absent otherwise. */
   usage?: TokenUsage
+  /** An Anthropic endpoint's thinking blocks, for the assistant message
+   *  that carries this turn back. */
+  thinking?: unknown[]
 }
 
 export function gatewayConfigured(): boolean {
@@ -210,7 +217,7 @@ export async function listModels(key?: string | null, baseUrl?: string | null, e
   const res = await reach(withQuery(modelsUrl(baseUrl || GATEWAY_BASE), baseUrl ? endpoint : null), {
     headers: modelHeaders(key || gatewayKey(), baseUrl ? endpoint : null),
     signal: AbortSignal.timeout(10_000),
-  })
+  }, baseUrl ? endpoint : null)
   if (!res.ok) throw gatewayError(res.status, await res.text(), '/models')
   return asListing(await res.json())
 }
@@ -407,19 +414,19 @@ export async function probeProvider(prefix: string, sampleModelId: string, key?:
  */
 const completionPings = new Map<string, { at: number; status: number; text: string }>()
 
-async function pingCompletion(url: string, headers: Record<string, string>, model: string, cacheKey: string): Promise<{ status: number; text: string }> {
+async function pingCompletion(url: string, headers: Record<string, string>, endpoint: EndpointOptions | null, model: string, cacheKey: string): Promise<{ status: number; text: string }> {
   const hit = completionPings.get(cacheKey)
   if (hit && Date.now() - hit.at < PROBE_TTL_MS) return hit
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 8000)
   try {
     // Streamed and read to its first frame, uncapped, as probeProvider does.
-    const res = await fetch(url, {
+    const res = await modelFetch(url, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], stream: true }),
       signal: ctl.signal,
-    })
+    }, endpoint)
     const text = await firstFrame(res, ctl)
     const v = { at: Date.now(), status: res.ok && /^\s*\{"error"/.test(text) ? 500 : res.status, text: text.slice(0, 4000) }
     completionPings.set(cacheKey, v)
@@ -448,11 +455,11 @@ export async function aiHealth(key?: string | null, baseUrl?: string | null, opt
     if (typed.length) {
       // Keyed by a digest, so the cache holds no key or header value.
       const cacheKey = createHash('sha256').update(JSON.stringify([apiBase, key ?? '', endpoint])).digest('hex')
-      const ping = await pingCompletion(tried, headers, typed[0], cacheKey)
+      const ping = await pingCompletion(tried, headers, endpoint, typed[0], cacheKey)
       status = ping.status
       text = ping.text
     } else {
-      const res = await fetch(tried, { headers, signal: AbortSignal.timeout(8000) })
+      const res = await modelFetch(tried, { headers, signal: AbortSignal.timeout(8000) }, endpoint)
       status = res.status
       text = await res.text()
     }
@@ -539,14 +546,14 @@ export async function probeToolCalling(model: string, o: {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), TOOL_CHECK_MS)
     try {
-      const res = await fetch(url, {
+      const res = await modelFetch(url, {
         method: 'POST', headers, signal: ctl.signal,
         body: JSON.stringify({
           model, stream, ...(cap ? { max_tokens: 256 } : {}), ...o.extra,
           messages: [{ role: 'user', content: 'What time is it in UTC right now? Call the get_utc_time tool to find out.' }],
           tools: [TIME_TOOL], tool_choice: 'auto',
         }),
-      })
+      }, target)
       if (!res.ok || !res.body) return { status: res.status, text: (await res.text()).slice(0, 4000), called: false, content: '' }
       if (!stream || !/event-stream/.test(res.headers.get('content-type') ?? 'text/event-stream')) {
         const full = await res.json() as { error?: { message?: string }; choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: unknown[] } }[] }
@@ -641,7 +648,7 @@ export async function streamTurn(
     headers,
     body: JSON.stringify({ ...body, stream: streaming }),
     signal,
-  })
+  }, target)
   if (!res.ok || !res.body) {
     const text = await res.text()
     const err = gatewayError(res.status, text, 'chat')
@@ -679,6 +686,7 @@ export async function streamTurn(
       finishReason: choice.finish_reason ?? null,
       model: full.model ?? null,
       ...(full.usage && typeof full.usage === 'object' ? { usage: full.usage as TokenUsage } : {}),
+      ...(Array.isArray(msg.thinking_blocks) && msg.thinking_blocks.length ? { thinking: msg.thinking_blocks } : {}),
     }
   }
 
@@ -687,6 +695,7 @@ export async function streamTurn(
   let finishReason: string | null = null
   let usage: TokenUsage | undefined
   let model: string | null = null
+  let thinking: unknown[] | undefined
   const toolCalls = new Map<number, WireToolCall>()
 
   const reader = res.body.getReader()
@@ -740,6 +749,7 @@ export async function streamTurn(
         reasoning += delta.reasoning_content
         cb.onReasoning?.(delta.reasoning_content)
       }
+      if (Array.isArray(delta.thinking_blocks) && delta.thinking_blocks.length) thinking = delta.thinking_blocks
       for (const tc of delta.tool_calls ?? []) {
         const idx = tc.index ?? 0
         const cur = toolCalls.get(idx) ?? { index: idx, id: tc.id, type: tc.type ?? 'function', function: { name: '', arguments: '' } }
@@ -751,5 +761,5 @@ export async function streamTurn(
       if (choice.finish_reason) finishReason = choice.finish_reason
     }
   }
-  return { content, reasoning, toolCalls: [...toolCalls.values()], finishReason, model, ...(usage ? { usage } : {}) }
+  return { content, reasoning, toolCalls: [...toolCalls.values()], finishReason, model, ...(usage ? { usage } : {}), ...(thinking ? { thinking } : {}) }
 }

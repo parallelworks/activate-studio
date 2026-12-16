@@ -207,6 +207,9 @@ func buildGaps(m *jsonv.Object) []string {
 			out = append(out, plural(empty, "PDF")+" no text: "+why)
 		}
 	}
+	if g := extGap(m); g != "" {
+		out = append(out, g)
+	}
 	if strings.HasPrefix(depth, "meaning-") {
 		embed := jsonv.Obj(get(m, "embed"))
 		missing := orZero(get(m, "pdfWords")) - orZero(get(m, "pdfVectors"))
@@ -238,5 +241,26 @@ func buildGaps(m *jsonv.Object) []string {
 // phaseLabel is what a phase reads as, for the progress line.
 var phaseLabel = map[string]string{
 	"prepare": "Preparing", "index": "Indexing folders", "extract": "Extracting text",
-	"embed": "Computing search by meaning", "count": "Counting", "done": "Done",
+	"embed": "Computing search by meaning", "extdb": "Writing GUFI's format", "count": "Counting", "done": "Done",
+}
+
+// movePhase is phaseLabel for move_run.sh's.
+var movePhase = map[string]string{
+	"copyindex": "Copying the index", "copyfolder": "Copying the folder", "check": "Checking the copy",
+}
+
+// phaseText is what a phase as a run wrote it reads as, and how far it is
+// where the run says, -1 where it does not: "copyindex 40" is "Copying the
+// index", 40.
+func phaseText(phase string) (string, int, bool) {
+	name, pct, at := strings.Cut(phase, " ")
+	if text, ok := movePhase[name]; ok {
+		n, err := strconv.Atoi(pct)
+		if !at || err != nil || n < 0 || n > 100 {
+			n = -1
+		}
+		return text, n, true
+	}
+	text, ok := phaseLabel[phase]
+	return text, -1, ok
 }

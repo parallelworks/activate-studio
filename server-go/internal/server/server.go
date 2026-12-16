@@ -6,6 +6,7 @@ package server
 
 import (
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/people"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -18,6 +19,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/live"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // nodeOnly are the Node server's routes outside /api/. They are passed to
@@ -31,13 +34,15 @@ type Server struct {
 	cfg    config.Config
 	log    *slog.Logger
 	ported *http.ServeMux
-	node   *httputil.ReverseProxy // nil without a Node server
+	node   http.Handler // a nodeProxy; nil without a Node server
 	static *compressCache
 	// front verifies identity and hands it to Node (docs/GO-PORT.md,
 	// Stage 1); nil passes identity headers through to Node unchanged.
 	front *auth.Front
 	// App is the process every module shares (internal/app).
 	App *app.App
+	// live sends open pages what they show as it changes.
+	live *live.Service
 	// unported answers 501 for a Node route no Go package serves, in
 	// Node-free mode (cfg.NodeOff).
 	unported *http.ServeMux
@@ -90,6 +95,25 @@ func (s *Server) routes() {
 		s.front.Routes(s.ported)
 	}
 	registerTracks(s.ported, s.App)
+	s.live = live.New(s.read)
+	s.live.Routes(s.ported)
+	// A write to a library reads again at once what the pages show of
+	// its files (the open file, its folder).
+	mainlib.Touched = s.live.Poke
+}
+
+// read answers one read of the live socket (internal/live) as the same
+// request on its own is, and returns the request as the sign-in gate passed
+// it, nil when refused.
+func (s *Server) read(w http.ResponseWriter, r *http.Request) *http.Request {
+	if s.front != nil {
+		if r = s.front.Gate(w, r); r == nil {
+			return nil
+		}
+		people.Of(s.App).Seen(auth.UserOf(r))
+	}
+	s.dispatch(w, r)
+	return r
 }
 
 // Unported is every Node route no Go package serves, as "METHOD pattern".
@@ -209,8 +233,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r = gated
+		// Who has signed in here: the grounded model at /v1 answers them.
+		people.Of(s.App).Seen(auth.UserOf(r))
 	}
 	via = s.dispatch(rec, r)
+	// New cookies (a sign-in, a key added or removed): the person's open
+	// sockets still read with the old ones, so their pages open others.
+	if len(rec.Header().Values("Set-Cookie")) > 0 {
+		if u := auth.UserOf(r); u != nil {
+			s.live.Drop(u.ID)
+		}
+	}
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
@@ -247,7 +280,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return "none"
 	}
-	if serveStatic(w, r, s.cfg.WebDist, s.static) {
+	if serveStatic(w, r, s.cfg.WebDist, s.static, s.App.PageFilter) {
 		return "static"
 	}
 	// Without a built web app Node answers as it would (Fastify's 404).
@@ -259,8 +292,33 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
 	return "none"
 }
 
-func newProxy(target *url.URL, log *slog.Logger, front *auth.Front) *httputil.ReverseProxy {
-	return &httputil.ReverseProxy{
+// nodeProxy hands a request to Node in full duplex, so that the request
+// body and the answer can be in flight together.
+//
+// The proxy's transport sends the request body to Node from its own
+// goroutine, and after the body's last byte it reads once more to see the
+// end. net/http's default (half duplex) closes an unread request body when
+// the answer's header is written. For a POST whose answer streams
+// (/api/chat/stream), Node can answer between those two reads; the header
+// then went out, the body was closed, the transport's last read failed with
+// "read after close", and the transport dropped its connection to Node,
+// cutting the stream after its first event (seen as the occasional
+// TestStreamsAreNotBuffered failure in CI). Full duplex leaves the body to
+// the transport, and the server still drains or closes what is left when
+// the handler returns.
+type nodeProxy struct{ rp *httputil.ReverseProxy }
+
+func (p nodeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 {
+		// Reaches the connection through recorder.Unwrap. A writer that
+		// cannot (httptest.ResponseRecorder) keeps the default.
+		_ = http.NewResponseController(w).EnableFullDuplex()
+	}
+	p.rp.ServeHTTP(w, r)
+}
+
+func newProxy(target *url.URL, log *slog.Logger, front *auth.Front) http.Handler {
+	return nodeProxy{rp: &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			// Node sees the host the browser asked for, as it does today.
@@ -292,7 +350,7 @@ func newProxy(target *url.URL, log *slog.Logger, front *auth.Front) *httputil.Re
 			log.Warn("node unreachable", "path", r.URL.Path, "err", err.Error())
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the Node server is not answering"})
 		},
-	}
+	}}
 }
 
 // nodeTransport is how the proxy reaches Node. http.DefaultTransport keeps

@@ -14,6 +14,7 @@ package ort
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -37,6 +38,7 @@ const (
 	fnSetSessionGraphOptimizationLvl = 23
 	fnSetIntraOpNumThreads           = 24
 	fnSetInterOpNumThreads           = 25
+	fnAddSessionConfigEntry          = 130
 	fnSessionGetInputCount           = 30
 	fnSessionGetOutputCount          = 31
 	fnSessionGetInputName            = 36
@@ -54,7 +56,7 @@ const (
 	fnReleaseValue                   = 96
 	fnReleaseTensorTypeAndShapeInfo  = 99
 	fnReleaseSessionOptions          = 100
-	tableSize                        = 101
+	tableSize                        = 131
 	loggingLevelError                = 3
 	graphOptimizationAll             = 99
 	tensorInt64                      = 7
@@ -74,6 +76,17 @@ var (
 	loadMu sync.Mutex
 	loaded = map[string]*Runtime{}
 )
+
+// TelemetryEnv is the variable that keeps ONNX Runtime from sending usage
+// telemetry to Microsoft. The library carries a telemetry client (1.31.0
+// on Linux looks up mobile.events.data.microsoft.com while sessions run),
+// and DisableTelemetryEvents, which Load calls, does not stop it; the
+// variable does. It is set when the program starts, before any
+// library loads, and stays in the environment the program's children get,
+// so the Python embedder (indexer/embed_onnx.py) inherits it too.
+const TelemetryEnv = "ORT_DISABLE_TELEMETRY"
+
+func init() { _ = os.Setenv(TelemetryEnv, "1") }
 
 // Load opens the library at path (once per path; later calls return the
 // same Runtime) and creates its environment.
@@ -159,10 +172,12 @@ type Session struct {
 	closed  bool
 }
 
-// SessionOptions are a session's thread counts. Zero means 1.
+// SessionOptions are a session's thread counts (zero means 1) and whether
+// its intra-op threads wait for work without spinning.
 type SessionOptions struct {
 	IntraOpThreads int
 	InterOpThreads int
+	NoSpinning     bool
 }
 
 // NewSession loads the model file at path.
@@ -179,6 +194,15 @@ func (r *Runtime) NewSession(model string, o SessionOptions) (*Session, error) {
 		r.call(fnSetSessionGraphOptimizationLvl, opts, graphOptimizationAll),
 	} {
 		if err := r.status(st); err != nil {
+			return nil, err
+		}
+	}
+	if o.NoSpinning {
+		k, v := cString("session.intra_op.allow_spinning"), cString("0")
+		err := r.status(r.call(fnAddSessionConfigEntry, opts, uintptr(unsafe.Pointer(&k[0])), uintptr(unsafe.Pointer(&v[0]))))
+		runtime.KeepAlive(k)
+		runtime.KeepAlive(v)
+		if err != nil {
 			return nil, err
 		}
 	}

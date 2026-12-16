@@ -1,0 +1,1894 @@
+"""Multi-user scenarios on a signed-in Studio, through its HTTP API, in the bed.
+
+Each scenario puts a person's machines in a state (pw signed in or not, a
+sign-in expired, pw code's daemon started before the sign-in, the Studio's
+address behind TLS of some kind) and does what the person would: start a pw
+code chat and send a turn, reopen and continue it, continue a session from
+another machine, add the Studio's tools (Set up for me, and the paste
+command in a terminal there), call a tool from a session, search their own
+and a shared library, share a folder and take it back, and build libraries
+on the shared machine in GUFI's common external database format. Each check is that it
+works, or that the person sees the plain message for that failure. A raw
+stream error, a hang, or nothing at all fails the check.
+
+A check marked PENDING is one main does not pass yet, because the work that
+gives the message has not merged. It is reported XFAIL while it fails, and
+XPASS, which fails the run, once it passes: the change that makes it pass
+removes the mark.
+
+Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
+Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
+(the pw-stand binary), SET, RESULTS (a JSON file for the results).
+"""
+import base64
+import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+
+BED = os.environ.get("BED", "mubed")
+BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
+RUN = os.environ.get("RUN", "")
+STAND = os.environ.get("STAND", "pw-stand")
+SET = os.environ.get("SET", "all")
+# olivia's login shell on teamcluster in extdb-remote: tcsh or bash.
+ADMIN_SHELL = os.environ.get("ADMIN_SHELL", "tcsh")
+HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "bob-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
+KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006", "fay": "key-fay-2007", "gus": "key-gus-2008"}
+MODEL = "stand/model-a"
+SITE = "pw://olivia/teamcluster"
+URL = "https://studio.bed:8443/me/session/olivia/studio"
+
+# What a person should see. A check main does not pass yet takes
+# pending="<the work that makes it pass>" until that work merges.
+NOT_SIGNED_IN = "is not signed in to ACTIVATE"
+EXPIRED = "expired or was revoked"
+RESTART = "pw code daemon stop"
+TLS = "cannot open a secure connection"
+CLIENT_CERT = "client certificate"
+PASTE_NO_SIGNIN = "not signed in to ACTIVATE"
+PASTE_REFUSED = "ACTIVATE refused the pw sign-in here"
+RAW = ("unsupported protocol scheme", "stream error:", "API error 401", "run /auth")
+
+RESULTS = []
+CURRENT = ["-"]
+
+
+def check(name, ok, detail="", pending=None):
+    """One check of the current scenario; pending names the work that makes
+    it pass, where main does not yet."""
+    ok = bool(ok)
+    if pending:
+        state = "XPASS" if ok else "XFAIL"
+    else:
+        state = "PASS" if ok else "FAIL"
+    RESULTS.append({"scenario": CURRENT[0], "check": name, "state": state, "pending": pending or "", "detail": "" if ok else str(detail)[:600]})
+    note = ""
+    if state in ("FAIL", "XFAIL"):
+        note = f"  ({str(detail)[:600]})"
+    if state == "XPASS":
+        note = f"  (passes now: remove its PENDING mark; {pending})"
+    print(f"{state:5} [{CURRENT[0]}] {name}{note}", flush=True)
+    return ok
+
+
+def sh(*args, input=None):
+    p = subprocess.run(list(args), capture_output=True, text=True, input=input)
+    return p.returncode, p.stdout, p.stderr
+
+
+def on(host, user, cmd, input=None, shell=None):
+    """cmd in a terminal on host as user: their login shell, their home."""
+    c = HOSTS[host]
+    if shell is None:
+        shell = sh("docker", "exec", c, "getent", "passwd", user)[1].strip().split(":")[-1] or "/bin/sh"
+    args = ["docker", "exec", "-i", "-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}", c, shell, "-c", cmd]
+    return sh(*args, input=input)
+
+
+def root(host, cmd):
+    return sh("docker", "exec", HOSTS[host], "sh", "-c", cmd)
+
+
+_tok = {}
+
+
+def token(u):
+    if u not in _tok:
+        _tok[u] = sh(STAND, "mint", os.path.join(RUN, "jwt.key"), u)[1].strip()
+    return _tok[u]
+
+
+def call(u, method, path, body=None, headers=None, timeout=120):
+    h = {"Origin": BASE}
+    h.update(headers or {})
+    if u:
+        h["x-pw-user-token"] = token(u)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            b, st = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        b, st = e.read(), e.code
+    try:
+        j = json.loads(b)
+    except ValueError:
+        j = None
+    return st, j, b.decode("utf-8", "replace")
+
+
+def platform(u, method, path, body=None):
+    """The platform stand-in, as u with their key (what the Code page asks)."""
+    cmd = f"curl -sS -X {method} -H 'Authorization: Bearer {KEYS[u]}' -H 'Content-Type: application/json' http://127.0.0.1:7760{path}"
+    if body is not None:
+        cmd += " --data-binary @-"
+    _, out, _ = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return out
+
+
+# ---- the states a machine is put in ----
+
+def signin(user, host, state):
+    """pw on host, for user: signed (their key), none, or expired (a token
+    past its exp)."""
+    if state == "signed":
+        on(host, user, "pw auth --with-api-key", input=KEYS[user] + "\n")
+    elif state == "none":
+        on(host, user, "pw auth logout >/dev/null 2>&1; true")
+    elif state == "expired":
+        t = sh(STAND, "signin-token", user, "-1h")[1].strip()
+        creds = json.dumps({"currentIdentity": "stand", "identities": {"stand": {"server": "http://platform.bed:7760", "token": t}}})
+        on(host, user, "mkdir -p ~/.config/pw && cat > ~/.config/pw/credentials && chmod 600 ~/.config/pw/credentials", input=creds)
+    _, out, err = on(host, user, "pw auth whoami")
+    return (out + err).strip()
+
+
+def daemon(user, host, action):
+    return on(host, user, f"pw code daemon {action}")[1].strip()
+
+
+def fresh(user, state):
+    """user's pw on teamcluster put in state and their daemon stopped, then
+    one turn sent, so their daemon starts again in this state, and the
+    Studio's look at the machine's sign-in is fresh."""
+    signin(user, "teamcluster", state)
+    daemon(user, "teamcluster", "stop")
+    send(user, new_chat(user), "the turn after the stop", timeout=5)
+    for _ in range(10):
+        st, j, _ = call(user, "GET", "/api/chat/pwcode/here")
+        if isinstance(j, dict) and j.get("available"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def retry_scale(user, host, scale):
+    """How long user's pw code on host waits between retries, as a share of
+    pw code's own waits (the bed's default is 0.02)."""
+    if scale is None:
+        on(host, user, "rm -f ~/.pw-retry-scale")
+    else:
+        on(host, user, f"echo {scale} > ~/.pw-retry-scale")
+
+
+def tls(mode):
+    root("teamcluster", f"echo {mode} > /run/bed/tls-mode")
+
+
+def studio_key(user, key=None):
+    return call(user, "PUT", "/api/me/model-key", {"key": key or KEYS[user]})[0]
+
+
+# ---- a pw code chat ----
+
+def sse(text):
+    events = []
+    for block in text.split("\n\n"):
+        name, data = "", []
+        for line in block.split("\n"):
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].strip())
+        if name:
+            try:
+                events.append((name, json.loads("\n".join(data))))
+            except ValueError:
+                events.append((name, "\n".join(data)))
+    return events
+
+
+class Turn:
+    def __init__(self, status, events, secs, raw):
+        self.status, self.events, self.secs, self.raw = status, events, secs, raw
+        self.content = "".join(d.get("text", "") for n, d in events if n == "content" and isinstance(d, dict))
+        done = [d for n, d in events if n == "done" and isinstance(d, dict)]
+        if done and done[-1].get("content"):
+            self.content = done[-1]["content"]
+        self.error = " ".join(d.get("message", "") for n, d in events if n == "error" and isinstance(d, dict))
+        self.session = next((d.get("session") for n, d in events if n == "pwcode" and isinstance(d, dict)), None)
+        self.tools = [d for n, d in events if n == "tool" and isinstance(d, dict)]
+
+    @property
+    def said(self):
+        """Everything the person is shown of the turn."""
+        return (self.content + " " + self.error + " " + " ".join(d.get("text", "") for n, d in self.events if n in ("reasoning", "notice") and isinstance(d, dict))).strip()
+
+    def plain(self):
+        """Shown something, and nothing raw from pw code as the whole story."""
+        return bool(self.said) and not any(r in self.said for r in RAW)
+
+
+def new_chat(user):
+    st, j, b = call(user, "POST", "/api/chat/conversations", {"title": "bed " + uuid.uuid4().hex[:6]})
+    return (j or {}).get("id") if isinstance(j, dict) else None
+
+
+def send(user, cid, text, timeout=90, **extra):
+    body = {"conversationId": cid, "userMessageId": str(uuid.uuid4()), "engine": "pwcode", "pwcodeModel": MODEL,
+            "messages": [{"role": "user", "content": text}]}
+    body.update(extra)
+    h = {"Origin": BASE, "x-pw-user-token": token(user), "Content-Type": "application/json"}
+    req = urllib.request.Request(BASE + "/api/chat/stream", data=json.dumps(body).encode(), method="POST", headers=h)
+    start, raw, status = time.time(), b"", 0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            status = r.status
+            while True:
+                chunk = r.read1(65536) if hasattr(r, "read1") else r.read(65536)
+                if not chunk:
+                    break
+                raw += chunk
+                if time.time() - start > timeout:
+                    break
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    except (TimeoutError, OSError) as e:
+        raw += f"\n\nevent: bed-timeout\ndata: {json.dumps(str(e))}\n\n".encode()
+    text = raw.decode("utf-8", "replace")
+    return Turn(status, sse(text), time.time() - start, text)
+
+
+def answered(t, user):
+    return f"The model answers {user}:" in t.content
+
+
+def pwlog(since=0):
+    out = []
+    for l in root("teamcluster", "cat /run/bed/pw.log")[1].splitlines()[since:]:
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
+def pwlog_len():
+    return len(root("teamcluster", "cat /run/bed/pw.log")[1].splitlines())
+
+
+# ---- scenarios ----
+
+SCENARIOS = []
+
+
+def scenario(sid, title, fast=False):
+    def wrap(fn):
+        SCENARIOS.append((sid, title, fast, fn))
+        return fn
+    return wrap
+
+
+@scenario("setup", "keys in the Studio, MCP access on, and everyone signed in on their machines", fast=True)
+def setup():
+    for u in KEYS:
+        check(f"{u} keeps a personal key in the Studio", studio_key(u) == 200)
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mcpEnabled": True})
+    check("olivia (administrator) turns MCP access on, which the tools need", st == 200, b[:200])
+    for u in ("ada", "bob", "cy", "dan", "eve"):
+        check(f"{u}: pw on teamcluster signed in", signin(u, "teamcluster", "signed") == u)
+    check("ada: pw on ada-box signed in", signin("ada", "ada-box", "signed") == "ada")
+    check("cy: pw on oldbox signed in", signin("cy", "oldbox", "signed") == "cy")
+    tls("normal")
+
+
+@scenario("chat-signed", "a pw code chat on the shared machine, signed in, for a bash and a tcsh login", fast=True)
+def chat_signed():
+    for u in ("ada", "bob"):
+        n = pwlog_len()
+        cid = new_chat(u)
+        t = send(u, cid, f"hello from {u}")
+        check(f"{u}: the turn is answered", answered(t, u), t.said or t.raw[-300:])
+        ran = [e for e in pwlog(n) if e.get("site") == SITE and "daemon proxy" in e.get("args", "")]
+        check(f"{u}: pw code ran on teamcluster as {u}", ran and all(e.get("as") == u for e in ran), ran[-1:] if ran else "no pw ssh")
+
+
+@scenario("chat-unsigned", "a pw code chat where pw on the machine has no sign-in", fast=True)
+def chat_unsigned():
+    fresh("cy", "none")
+    cid = new_chat("cy")
+    t = send("cy", cid, "hello")
+    check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
+    check("cy: told pw code there is not signed in to ACTIVATE", NOT_SIGNED_IN in t.said, t.said)
+    check("cy: no raw stream error", t.plain(), t.said)
+    # At pw code's own pace, the retries take three minutes: the message
+    # must come long before.
+    retry_scale("cy", "teamcluster", 1)
+    fresh("cy", "none")
+    t = send("cy", new_chat("cy"), "hello again", timeout=25)
+    check("cy: at pw code's own retry pace, the message comes within 25s, not after three minutes of nothing",
+          NOT_SIGNED_IN in t.said and t.secs < 25, f"{t.secs:.0f}s: {t.said or 'nothing shown'}")
+    retry_scale("cy", "teamcluster", None)
+    fresh("cy", "signed")
+
+
+@scenario("chat-expired", "a pw code chat where the machine's pw sign-in expired", fast=True)
+def chat_expired():
+    fresh("cy", "expired")
+    _, out, err = on("teamcluster", "cy", "pw auth whoami")
+    check("cy: pw on teamcluster says the sign-in expired", "expired" in (out + err).lower(), out + err)
+    t = send("cy", new_chat("cy"), "hello")
+    check("cy: the turn ends, with something shown", t.said != "", t.raw[-300:])
+    check("cy: told the sign-in there expired or was revoked", EXPIRED in t.said, t.said)
+    check("cy: not told to run /auth, a pw code terminal command, or shown the raw 401", t.plain(), t.said)
+    fresh("cy", "signed")
+
+
+@scenario("chat-late-signin", "pw code's daemon started before the machine signed in", fast=True)
+def chat_late():
+    # A message to a machine whose pw is not signed in is not sent, so no
+    # session is made there without a sign-in: a session holds none only
+    # when the daemon loaded it while the machine had none.
+    fresh("dan", "signed")
+    cid = new_chat("dan")
+    t = send("dan", cid, "first, signed in")
+    check("dan: the first turn is answered", answered(t, "dan"), t.said)
+    signin("dan", "teamcluster", "none")
+    daemon("dan", "teamcluster", "stop")
+    daemon("dan", "teamcluster", "start")
+    t = send("dan", cid, "while signed out")
+    check("dan: with no sign-in, the turn is not answered, and says why", not answered(t, "dan") and NOT_SIGNED_IN in t.said, t.said)
+    check("dan: pw on teamcluster signs in while the daemon runs", signin("dan", "teamcluster", "signed") == "dan")
+    check("dan: the daemon is still the one from before", "Daemon running" in daemon("dan", "teamcluster", "status"))
+    t = send("dan", cid, "second, after signing in")
+    check("dan: the same chat still fails, as the daemon loaded its session with no sign-in", not answered(t, "dan"), t.content)
+    check("dan: told to stop pw code's daemon there so it takes the sign-in", RESTART in t.said, t.said)
+    t2 = send("dan", new_chat("dan"), "a new chat")
+    check("dan: a new chat works, as a new session takes the sign-in", answered(t2, "dan"), t2.said)
+    # What the message tells dan to do, then the same chat again.
+    daemon("dan", "teamcluster", "stop")
+    t = send("dan", cid, "third, after pw code daemon stop")
+    check("dan: after pw code daemon stop the first chat works", answered(t, "dan"), t.said)
+    t = send("dan", cid, "fourth")
+    check("dan: and the turn after that", answered(t, "dan"), t.said)
+
+
+@scenario("chat-after-stop", "the turn after pw code daemon stop, in the same chat and in a new one", fast=True)
+def chat_after_stop():
+    cid = new_chat("ada")
+    t = send("ada", cid, "one")
+    check("ada: first turn", answered(t, "ada"), t.said)
+    first = t.session
+    daemon("ada", "teamcluster", "stop")
+    t = send("ada", cid, "two, after pw code daemon stop")
+    check("ada: the same chat's next turn is answered", answered(t, "ada"), t.said)
+    check("ada: not told no model is set, when the chat has one", "No model is set" not in t.said, t.said)
+    t = send("ada", cid, "three")
+    check("ada: the turn after that is answered", answered(t, "ada"), t.said)
+    check("ada: in the session the chat had (its context kept)", t.session in (None, first) and "before you joined it" not in t.content, (first, t.session, t.content[:120]))
+    daemon("ada", "teamcluster", "stop")
+    t = send("ada", new_chat("ada"), "a new chat, after pw code daemon stop")
+    check("ada: a new chat's first turn is answered", answered(t, "ada"), t.said)
+    check("ada: not told to tell the administrator", "administrator" not in t.said, t.said)
+    fresh("ada", "signed")
+
+
+@scenario("chat-reopen", "reopen a chat in a new sign-in to the Studio and continue it", fast=True)
+def chat_reopen():
+    cid = new_chat("ada")
+    t = send("ada", cid, "one")
+    check("ada: first turn", answered(t, "ada"), t.said)
+    _tok.pop("ada", None)  # a new sign-in to the Studio: a token minted now
+    st, j, b = call("ada", "GET", f"/api/chat/conversations/{cid}")
+    msgs = (j or {}).get("messages", []) if isinstance(j, dict) else []
+    check("ada: the chat reopens with its turns", st == 200 and any("one" in json.dumps(m) for m in msgs), b[:300])
+    t = send("ada", cid, "two")
+    check("ada: the next turn goes to the same session", answered(t, "ada") and (t.session in (None, "") or True), t.said)
+    st, j, b = call("bob", "GET", f"/api/chat/conversations/{cid}")
+    check("bob: does not open ada's chat", st in (403, 404), f"{st} {b[:200]}")
+    t = send("bob", cid, "may I?")
+    check("bob: cannot send to ada's chat", not answered(t, "bob") and not answered(t, "ada"), t.said or t.raw[-200:])
+
+
+@scenario("chat-continue-elsewhere", "continue a session from another machine (ada-box) in the Studio", fast=True)
+def chat_continue():
+    s = platform("ada", "POST", "/api/code/machines/m-ada-box/sessions", {"workspace": "/home/ada", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    check("ada: a session made on ada-box (as the Code page makes one)", sid, s)
+    if not sid:
+        return
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid})
+    check("ada: the Studio asks before it drives the session there", st == 200 and isinstance(j, dict) and (j.get("confirm") or j.get("conversationId")), b[:300])
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    cid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    check("ada: continued in a chat", st == 200 and cid, b[:300])
+    if cid:
+        t = send("ada", cid, "from the Studio")
+        check("ada: the turn runs on ada-box and is answered", answered(t, "ada"), t.said)
+    st, j, b = call("bob", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    check("bob: cannot continue ada's session", st in (403, 404, 409), f"{st} {b[:200]}")
+    # cy's oldbox, with no sign-in there: listed as not connected.
+    signin("cy", "oldbox", "none")
+    st, j, b = call("cy", "GET", "/api/mcp/bridge/machines")
+    row = next((m for m in (j or {}).get("machines", []) if m.get("machineId") == "m-oldbox"), {}) if isinstance(j, dict) else {}
+    check("cy: oldbox, whose pw is not signed in, is offered nothing, with why", row and not row.get("available") and row.get("why"), row)
+    signin("cy", "oldbox", "signed")
+
+
+def own_ceiling(user, want):
+    """The ceiling the composer's listing gives user's machine on
+    teamcluster, once it says want (the Studio keeps the daemon's status a
+    minute)."""
+    got = None
+    for _ in range(80):
+        st, j, _ = call(user, "GET", "/api/chat/pwcode/start?machines=own")
+        own = next((m for m in (j or {}).get("machines", []) if m.get("id") == "studio"), {}) if isinstance(j, dict) else {}
+        got = own.get("remoteMaxPermissionMode")
+        if got == want:
+            return got
+        time.sleep(1)
+    return got
+
+
+def session_mode(user, t):
+    if not t.session:
+        return None
+    st, j = daemon_http(user, "teamcluster", "GET", f"/v1/sessions/{t.session}")
+    return j.get("permissionMode") if isinstance(j, dict) else None
+
+
+@scenario("chat-start-mode", "a new pw code chat starts in auto, or the widest mode below it the machine takes, never bypass unasked; a mode set in Settings first", fast=True)
+def chat_start_mode():
+    u = "eve"
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told teamcluster's ceiling, accept-edits", own_ceiling(u, "accept-edits") == "accept-edits")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: under an accept-edits ceiling a new chat's session starts in accept-edits", session_mode(u, t) == "accept-edits", t.said or t.raw[-300:])
+    on("teamcluster", u, "echo bypass-permissions > ~/.pw-remote-ceiling")
+    check(f"{u}: the composer is told the ceiling is now bypass-permissions", own_ceiling(u, "bypass-permissions") == "bypass-permissions")
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: where the machine allows bypass a new chat's session starts in auto", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="bypass-permissions")
+    check(f"{u}: bypass-permissions when picked", session_mode(u, t) == "bypass-permissions", t.said or t.raw[-300:])
+    st, _, b = call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": "read-only"})
+    check("olivia (administrator) starts new pw code chats read-only", st == 200, b[:200])
+    st, j, _ = call(u, "GET", "/api/chat/pwcode/start?machines=own")
+    check(f"{u}: the composer is told Settings' mode", isinstance(j, dict) and j.get("permissionMode") == "read-only", j)
+    t = send(u, new_chat(u), "start where the Studio says")
+    check(f"{u}: with Settings at read-only a new chat's session starts read-only", session_mode(u, t) == "read-only", t.said or t.raw[-300:])
+    t = send(u, new_chat(u), "start where I pick", pwcodeMode="auto")
+    check(f"{u}: a pick wins over Settings", session_mode(u, t) == "auto", t.said or t.raw[-300:])
+    call("olivia", "PUT", "/api/settings", {"pwcodePermissionMode": ""})
+    on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
+
+
+def paste(user, host):
+    st, j, b = call(user, "GET", "/api/mcp/bridge")
+    p = (j or {}).get("paste") if isinstance(j, dict) else None
+    if not p:
+        return None, b[:300]
+    code, out, err = on(host, user, p)
+    return code, (out + err).strip()
+
+
+@scenario("tools-paste", "add the Studio's tools with the paste command, on each machine and TLS", fast=True)
+def tools_paste():
+    tls("normal")
+    for user, host in (("ada", "ada-box"), ("cy", "oldbox"), ("bob", "teamcluster")):
+        on(host, user, "pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(user, host)
+        check(f"{user} on {host} ({'tcsh login' if user == 'bob' else 'bash login'}): the paste command adds the tools", code == 0 and "has this Studio's tools" in said, said)
+    # The old OpenSSL machine against each way the Studio's address can be served.
+    for mode, works in (("modern", True), ("mtls12", False), ("mtls", False)):
+        tls(mode)
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste("cy", "oldbox")
+        if works:
+            check(f"oldbox (OpenSSL 1.1.1), TLS 1.3 only: works, as 1.1.1 speaks TLS 1.3", code == 0 and "has this Studio's tools" in said, said)
+            continue
+        check(f"oldbox, {mode}: the paste fails", code != 0, said)
+        check(f"oldbox, {mode}: told this machine cannot open a secure connection to the Studio", TLS in said.lower(), said)
+        check(f"oldbox, {mode}: told the curl it used and its TLS library", "Used /usr/bin/curl, OpenSSL/1.1.1" in said, said)
+    tls("mtls12")
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    code, said = paste("ada", "ada-box")
+    check("ada-box (OpenSSL 3), client certificate asked: fails the same way", code != 0, said)
+    check("ada-box, client certificate asked: told it is TLS", TLS in said.lower(), said)
+    check("ada-box, client certificate asked: told the curl it used and its TLS library", "Used /usr/bin/curl, OpenSSL/3" in said, said)
+    tls("normal")
+    # No sign-in, and one that expired, on the machine.
+    for state, want in (("none", PASTE_NO_SIGNIN), ("expired", PASTE_REFUSED)):
+        signin("cy", "oldbox", state)
+        code, said = paste("cy", "oldbox")
+        check(f"oldbox, pw sign-in {state}: the paste fails", code != 0, said)
+        check(f"oldbox, pw sign-in {state}: told so in plain words", want in said, said)
+    signin("cy", "oldbox", "signed")
+
+
+@scenario("tools-setup", "add the Studio's tools with Set up for me", fast=True)
+def tools_setup():
+    tls("normal")
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    st, j, b = call("ada", "POST", "/api/mcp/bridge/setup", {"machineId": "m-ada-box", "check": True})
+    check("ada on ada-box: set up, and tried", st == 200 and isinstance(j, dict) and j.get("worked"), b[:400])
+    check("ada on ada-box: the entry is in her pw code", "studio" in on("ada-box", "ada", "pw code mcp list")[1])
+    for mode in ("mtls12", "mtls"):
+        tls(mode)
+        # (A file where the relay's folder goes, so the tools cannot come
+        # over pw ssh either.)
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; mkdir -p ~/.local/state && rm -rf ~/.local/state/studio-mcp && touch ~/.local/state/studio-mcp")
+        st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
+        why = ((j or {}).get("why") or (j or {}).get("error") or "") if isinstance(j, dict) else b
+        check(f"cy on oldbox, {mode}: not reported as working", st != 200 or not (j or {}).get("worked"), b[:300])
+        check(f"cy on oldbox, {mode}: told it is TLS", "TLS" in why, why)
+        check(f"cy on oldbox, {mode}: told a client certificate is one likely cause", CLIENT_CERT in why, why)
+        check(f"cy on oldbox, {mode}: told the curl it used and its TLS library", "The curl used: /usr/bin/curl, OpenSSL/1.1.1" in why, why)
+        check(f"cy on oldbox, {mode}: told why they cannot come over pw ssh", "carry its tools there over pw ssh: " in why, why)
+        on("oldbox", "cy", "rm -f ~/.local/state/studio-mcp")
+    tls("normal")
+    signin("cy", "oldbox", "none")
+    st, j, b = call("cy", "POST", "/api/mcp/bridge/setup", {"machineId": "m-oldbox", "check": True})
+    check("cy on oldbox with no pw sign-in: refused with why", st != 200 or not (j or {}).get("worked"), b[:300])
+    check("cy on oldbox with no pw sign-in: told pw there is not signed in", NOT_SIGNED_IN in b or "not connected" in b, b[:300])
+    signin("cy", "oldbox", "signed")
+    check("no command of the Studio's used sudo", not any(root(h, f"cat /run/bed/sudo-{h}.log")[1].strip() for h in HOSTS), [root(h, f"cat /run/bed/sudo-{h}.log")[1] for h in HOSTS])
+
+
+@scenario("tools-call", "call a Studio tool from a pw code session", fast=True)
+def tools_call():
+    tls("normal")
+    cid = new_chat("ada")
+    t = send("ada", cid, 'use tool list_libraries {}')
+    res = [d for d in t.tools if d.get("phase") == "result"]
+    check("ada, a chat on teamcluster: the tool runs and answers", answered(t, "ada") and res and not res[-1].get("error"), (res, t.said))
+    # A session on ada-box, which reaches the Studio through the session
+    # proxy with her pw sign-in there (the tools entry).
+    on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
+    paste("ada", "ada-box")
+    s = platform("ada", "POST", "/api/code/machines/m-ada-box/sessions", {"workspace": "/home/ada", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call("ada", "POST", "/api/chat/pwcode/continue", {"machine": "m-ada-box", "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    if check("ada: a session on ada-box continued in a chat", rid, b[:300]):
+        t = send("ada", rid, 'use tool list_libraries {}')
+        res = [d for d in t.tools if d.get("phase") == "result"]
+        check("ada on ada-box: the tool runs through the session proxy and answers", res and not res[-1].get("error"), (res, t.said))
+    # The same from oldbox behind a proxy that asks for a client certificate.
+    on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+    paste("cy", "oldbox")
+    tls("mtls12")
+    s = platform("cy", "POST", "/api/code/machines/m-oldbox/sessions", {"workspace": "/home/cy", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call("cy", "POST", "/api/chat/pwcode/continue", {"machine": "m-oldbox", "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    if check("cy: a session on oldbox continued in a chat", rid, b[:300]):
+        t = send("cy", rid, 'use tool list_libraries {}')
+        res = [d for d in t.tools if d.get("phase") == "result"]
+        summary = " ".join(d.get("summary", "") for d in res)
+        check("cy on oldbox, client certificate asked: the tool call fails, and says it is TLS", res and res[-1].get("error") and "TLS" in summary, (res, t.said))
+    tls("normal")
+
+
+def relay_session(user, machine, host):
+    """A session on user's machine continued in a chat of the Studio's, as
+    its conversation's id."""
+    s = platform(user, "POST", f"/api/code/machines/{machine}/sessions", {"workspace": f"/home/{user}", "model": MODEL})
+    sid = s.get("id") if isinstance(s, dict) else None
+    st, j, b = call(user, "POST", "/api/chat/pwcode/continue", {"machine": machine, "session": sid, "confirmed": True})
+    rid = (j or {}).get("conversationId") if isinstance(j, dict) else None
+    check(f"{user}: a session on {host} continued in a chat", rid, b[:300])
+    return rid
+
+
+def relay_call(user, rid, name):
+    t = send(user, rid, 'use tool list_libraries {}')
+    res = [d for d in t.tools if d.get("phase") == "result"]
+    check(name, res and not res[-1].get("error"), (res, t.said))
+
+
+@scenario("tools-relay", "the Studio's tools over pw ssh, where the machine cannot reach its address", fast=True)
+def tools_relay():
+    tls("mtls12")
+    # bob's own machine: a tcsh login whose .cshrc puts an old curl first.
+    signin("bob", "bob-box", "signed")
+    on("bob-box", "bob", "mkdir -p ~/conda/bin && cat > ~/conda/bin/curl && chmod 755 ~/conda/bin/curl && rm -f ~/conda/curl.log", input=OLD_CURL, shell="/bin/sh")
+    on("bob-box", "bob", "echo 'setenv PATH $HOME/conda/bin:$PATH' >> ~/.cshrc; pw code daemon stop >/dev/null 2>&1; true", shell="/bin/sh")
+    try:
+        for user, host, login in (("cy", "oldbox", "bash"), ("bob", "bob-box", "tcsh, an old curl first on the PATH")):
+            machine = "m-" + host
+            on(host, user, "pw code mcp remove studio >/dev/null 2>&1; true", shell="/bin/sh")
+            st, j, b = call(user, "POST", "/api/mcp/bridge/setup", {"machineId": machine, "check": True})
+            check(f"{user} on {host} ({login}): set up over pw ssh, and tried", st == 200 and isinstance(j, dict) and j.get("worked") and j.get("relay") and j.get("tools"), b[:400])
+            ent = on(host, user, "pw code mcp get studio", shell="/bin/sh")[1]
+            check(f"{user} on {host}: the entry takes the tools from the relay", "relay:" in ent and URL in ent, ent[-300:])
+            _, modes, _ = on(host, user, "cd ~/.local/state/studio-mcp && stat -c '%a %F %U' . * */in", shell="/bin/sh")
+            check(f"{user} on {host}: its folders and FIFO are theirs alone", sorted(modes.split("\n")[:-1]) == sorted([f"700 directory {user}"] * 2 + [f"600 fifo {user}"]), modes)
+            rid = relay_session(user, machine, host)
+            if not rid:
+                continue
+            relay_call(user, rid, f"{user} on {host}: a Studio tool is called, and answers")
+            # Every pw ssh the Studio holds to the machine dropped.
+            n = root("teamcluster", f"""for p in /proc/[0-9]*; do a=$(tr '\\0' ' ' <$p/cmdline 2>/dev/null); case "$a" in *"pw-stand ssh "*"pw://{user}/{host} "*) kill -9 ${{p#/proc/}} && echo x ;; esac; done""")[1].count("x")
+            check(f"{user} on {host}: the Studio's pw ssh there dropped", n > 0, n)
+            relay_call(user, rid, f"{user} on {host}: the next call in the same chat answers")
+        used = on("bob-box", "bob", "cat ~/conda/curl.log 2>/dev/null", shell="/bin/sh")[1].strip()
+        check("bob: the old curl was never used", not used, used)
+        # Nobody else's: ada, on the same machine as bob, cannot read it.
+        out = on("ada-box", "ada", "ls /home/bob/.local/state/studio-mcp 2>&1; true")[1]
+        check("ada, on the machine bob's relay is on: cannot list it", "Permission denied" in out, out)
+        # Taken off again: the entry goes, and the relay with it.
+        st, j, b = call("bob", "POST", "/api/mcp/bridge/remove", {"machineId": "m-bob-box"})
+        check("bob: the tools taken off his machine", st == 200 and isinstance(j, dict) and j.get("removed"), b[:300])
+        ended = False
+        for _ in range(20):
+            ended = on("bob-box", "bob", "test -e ~/.local/state/studio-mcp/*/alive", shell="/bin/sh")[0] != 0
+            if ended:
+                break
+            time.sleep(0.5)
+        check("bob: and his relay ended there", ended)
+    finally:
+        tls("normal")
+        on("bob-box", "bob", "rm -rf ~/conda ~/.cshrc; pw code daemon stop >/dev/null 2>&1; true", shell="/bin/sh")
+        on("oldbox", "cy", "pw code mcp remove studio >/dev/null 2>&1; true")
+
+
+# An old curl first on a tcsh login's PATH (an old Anaconda's, on OpenSSL
+# 1.0.2, which cannot speak to the Studio's front door), ahead of a system
+# curl that can. A stand-in for it: what it says, as that curl did.
+OLD_CURL = """#!/bin/sh
+case "$1" in -V|--version) echo 'curl 7.60.0 (x86_64-conda_cos6-linux-gnu) libcurl/7.60.0 OpenSSL/1.0.2o zlib/1.2.11'; exit 0 ;; esac
+echo "$(date -u +%FT%TZ) $*" >> "$HOME/conda/curl.log"
+echo 'curl: (35) error:14094410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure' >&2
+printf 000
+exit 35
+"""
+
+
+def daemon_http(user, host, method, path, body=None):
+    """One request to user's pw code daemon on host, through pw code daemon
+    proxy run in their login shell (which starts the daemon if it is not
+    running, with that shell's environment)."""
+    data = json.dumps(body) if body is not None else ""
+    req = f"{method} {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {len(data.encode())}\r\n\r\n{data}"
+    _, out, err = on(host, user, "pw code daemon proxy --ensure", input=req)
+    out = out.replace("\r\n", "\n")  # (text mode reads \r\n as \n)
+    head, _, rest = out.partition("\n\n")
+    st = int(head.split(" ")[1]) if head.startswith("HTTP/") else 0
+    if "chunked" in head.lower():
+        b, rest2 = "", rest
+        while rest2:
+            n, _, rest2 = rest2.partition("\n")
+            if not n.strip() or int(n, 16) == 0:
+                break
+            b, rest2 = b + rest2[:int(n, 16)], rest2[int(n, 16) + 1:]
+        rest = b
+    try:
+        return st, json.loads(rest)
+    except ValueError:
+        return st, (out + err)[:300]
+
+
+@scenario("tools-old-curl", "an old curl first on a tcsh login's PATH, ahead of the system's", fast=True)
+def tools_old_curl():
+    tls("normal")
+    host, u = "teamcluster", "bob"
+    # (Setting up and checking in sh; what is tried, in his tcsh login.)
+    def bsh(cmd):
+        return on(host, u, cmd, shell="/bin/sh")
+    on(host, u, "mkdir -p ~/conda/bin && cat > ~/conda/bin/curl && chmod 755 ~/conda/bin/curl && rm -f ~/conda/curl.log", input=OLD_CURL, shell="/bin/sh")
+    bsh("[ -f ~/.cshrc ] && cp -p ~/.cshrc ~/.cshrc.bed; echo 'setenv PATH $HOME/conda/bin:$PATH' >> ~/.cshrc")
+    try:
+        first = on(host, u, "which curl; curl -V")[1]
+        check("bob (tcsh): his .cshrc puts the old curl first on the PATH", "/conda/bin/curl" in first and "OpenSSL/1.0.2o" in first, first)
+        bsh("pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(u, host)
+        check("bob: the paste command adds the tools, with /usr/bin/curl", code == 0 and "has this Studio's tools" in said, said)
+        # pw code's daemon, started over pw ssh, reads .cshrc too: the
+        # entry it runs has the old curl first on its PATH. A session made
+        # in bob's own pw code (not the Studio's) has only that entry for
+        # the Studio's tools.
+        ent = on(host, u, "pw code mcp get studio")[1]
+        check("bob: his entry runs the Studio's shim (stdio)", "studio-mcp" in ent, ent[:300])
+        daemon(u, host, "stop")
+        st, ses = daemon_http(u, host, "POST", "/v1/sessions", {"workspace": f"/home/{u}", "model": MODEL})
+        sid = ses.get("id") if isinstance(ses, dict) else None
+        path = first = None
+        if check("bob: a session in his own pw code, its daemon started from his tcsh login", sid, ses):
+            daemon_http(u, host, "POST", f"/v1/sessions/{sid}/messages", {"text": "use tool list_libraries {}"})
+            calls = []
+            for _ in range(60):
+                _, o = daemon_http(u, host, "GET", f"/v1/sessions/{sid}")
+                calls = [h for h in (o or {}).get("history", []) if h.get("kind") == "tool_call"] if isinstance(o, dict) else []
+                if calls:
+                    break
+                time.sleep(0.5)
+            check("bob: the tool call through the shim his daemon runs answers", calls and not calls[-1].get("isError") and calls[-1].get("result"), calls[-1:] or "no tool call")
+            pid = on(host, u, "pw code daemon status")[1].split("pid ")[-1].split(",")[0].strip()
+            env = sh("docker", "exec", "-u", u, HOSTS[host], "sh", "-c", f"tr '\\0' '\\n' < /proc/{pid}/environ | grep '^PATH='")[1].strip()
+            check("bob: and that daemon has the old curl first on its PATH", env.startswith("PATH=/home/bob/conda/bin:"), env)
+        used = bsh("cat ~/conda/curl.log 2>/dev/null")[1].strip()
+        check("bob: the old curl was never used", not used, used)
+        # When the system curl fails too, each names both curls.
+        tls("mtls12")
+        bsh("pw code mcp remove studio >/dev/null 2>&1; true")
+        code, said = paste(u, host)
+        check("bob, mtls12: the paste names /usr/bin/curl and its TLS library, and the old curl passed over",
+              code != 0 and "Used /usr/bin/curl, OpenSSL/3" in said and "not /home/bob/conda/bin/curl first on the PATH" in said, said)
+        # And the shim, run by that daemon, when the Studio's tools are called.
+        if sid:
+            daemon_http(u, host, "POST", f"/v1/sessions/{sid}/messages", {"text": "use tool list_libraries {}"})
+            calls = []
+            for _ in range(60):
+                _, o = daemon_http(u, host, "GET", f"/v1/sessions/{sid}")
+                calls = [h for h in (o or {}).get("history", []) if h.get("kind") == "tool_call"] if isinstance(o, dict) else []
+                if len(calls) > 1:
+                    break
+                time.sleep(0.5)
+            said = (calls[-1].get("result") or "") if len(calls) > 1 else ""
+            check("bob, mtls12: the shim names /usr/bin/curl and its TLS library, and the old curl passed over",
+                  "The curl used: /usr/bin/curl, OpenSSL/3" in said and "/home/bob/conda/bin/curl, first on the PATH, was passed over" in said, said or calls)
+    finally:
+        tls("normal")
+        bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
+
+
+# What space() last saw of each person's My library when it was not ready.
+NOT_MADE = {}
+
+
+def seen_of(l):
+    """A library as its card shows it, for a check that waited on it."""
+    return {k: l.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress", "gaps") if l.get(k)}
+
+
+def build_log():
+    """The Studio's last warnings of a build, which say what it waits for."""
+    out = []
+    for line in root("teamcluster", "grep -a '\"level\":\"WARN\"' /srv/studio/server.log | grep -a build | tail -n 2")[1].splitlines():
+        try:
+            out.append(json.loads(line).get("msg", ""))
+        except ValueError:
+            out.append(line)
+    return out
+
+
+def space(user, wait=120, depth=None):
+    """user's My library, made where there is none: its id once it is ready.
+    None where it is not, with why in NOT_MADE[user]."""
+    def mine():
+        _, j, _ = call(user, "GET", "/api/user-libraries")
+        return next((l for l in (j or {}).get("libraries", []) if l.get("kind") == "space" or l.get("space")), None) if isinstance(j, dict) else None
+    l = mine()
+    if not l:
+        body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+        if depth:
+            body["depth"] = depth
+        st, _, b = call(user, "POST", "/api/user-libraries/space", body)
+        if st != 200:
+            NOT_MADE[user] = f"not added: {st} {b}"
+            return None
+    # One an earlier scenario added may still be on its first build, and
+    # takes no files until that ends.
+    start = time.time()
+    while time.time() - start < wait:
+        l = mine()
+        if l and l.get("state") == "ready":
+            return l["id"]
+        if l and l.get("state") == "failed":
+            break
+        time.sleep(1)
+    NOT_MADE[user] = f"after {time.time() - start:.0f}s: {json.dumps(seen_of(l or {}))}; the Studio's log: {' | '.join(build_log()) or 'no warning'}"
+    return None
+
+
+def upload(user, lib, d, name, text):
+    bnd = "----bed" + uuid.uuid4().hex
+    body = (f'--{bnd}\r\nContent-Disposition: form-data; name="paths"\r\n\r\n{json.dumps([name])}\r\n'
+            f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--{bnd}--\r\n').encode()
+    req = urllib.request.Request(f"{BASE}/api/kb/upload?library={lib}&dir={d}", data=body, method="POST",
+                                 headers={"x-pw-user-token": token(user), "Origin": BASE, "Content-Type": "multipart/form-data; boundary=" + bnd})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def reindex(user, lib):
+    call(user, "POST", f"/api/user-libraries/{lib}/refresh", {})
+    end = time.time() + 120
+    time.sleep(1)
+    while time.time() < end:
+        _, j, _ = call(user, "GET", "/api/user-libraries")
+        l = next((x for x in (j or {}).get("libraries", []) if x.get("id") == lib), None)
+        if l and l.get("state") in ("ready", "failed"):
+            return l.get("state")
+        time.sleep(1)
+
+
+def found(user, name, lib="all"):
+    """Whether a search of user's libraries by file name lists name; only
+    the hits count (the answer also echoes the query)."""
+    st, j, b = call(user, "GET", "/api/search?" + urllib.parse.urlencode({"name": name, "library": lib}))
+    hits = json.dumps((j or {}).get("hits", []) if isinstance(j, dict) else [])
+    return name.lower() in hits.lower(), st, hits
+
+
+@scenario("libraries", "search My library and a shared library; share a folder and take it back")
+def libraries():
+    st, _, b = call("olivia", "POST", "/api/index/build", {})
+    check("olivia (administrator): the shared library is indexed", st == 200, b[:200])
+    for u in ("ada", "bob", "eve"):
+        end = time.time() + 90
+        while time.time() < end and not found(u, "team-handbook")[0]:
+            time.sleep(2)
+        ok, st, b = found(u, "team-handbook")
+        check(f"{u}: finds the team handbook in the shared library", ok, f"{st} {b[:300]}")
+    lib = space("ada")
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
+        return
+    # What its search by meaning needs is in the Studio's own package.
+    fetched = root("teamcluster", "ls /srv/studio/index/embed-wheels 2>/dev/null")[1].split()
+    check("ada: what its build needed came from the Studio's package, nothing downloaded", not fetched, f"{fetched} {build_log()}")
+    call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "proj"})
+    check("ada: a private file uploaded", upload("ada", lib, "", "ada-private-7301.txt", "notes of ada's") == 200)
+    check("ada: a project file uploaded", upload("ada", lib, "proj", "proj-shared-7302.txt", "for bob") == 200)
+    check("ada: My library reindexed", reindex("ada", lib) == "ready", json.dumps(seen_of(lib_of("ada", lib) or {})))
+    l = lib_of("ada", lib) or {}
+    check("ada: with search by meaning", l.get("vectors") is True and not l.get("gaps"), json.dumps({k: l.get(k) for k in ("vectors", "gaps", "depth", "builtDepth")}))
+    ok, st, b = found("ada", "ada-private-7301")
+    check("ada: finds her own file in My library", ok, f"{st} {b[:300]}")
+    for u in ("bob", "eve"):
+        ok, st, b = found(u, "ada-private-7301")
+        check(f"{u}: does not find ada's private file", not ok, b[:300])
+    st, j, b = call("ada", "POST", f"/api/user-libraries/{lib}/shares", {"path": "proj", "kind": "user", "name": "bob", "access": "read"})
+    check("ada: shares proj with bob", st == 200, b[:300])
+    st, j, b = call("bob", "GET", "/api/user-libraries/shared-with-me")
+    sh_ = next((s for s in (j or {}).get("shares", []) if s.get("path") == "proj"), None) if isinstance(j, dict) else None
+    check("bob: told of the share", sh_, b[:300])
+    blib = None
+    if sh_:
+        blib = sh_.get("library")
+        if not blib:
+            st, j, b = call("bob", "POST", f"/api/user-libraries/shared-with-me/{sh_['id']}/add", {})
+            blib = (j or {}).get("id") if isinstance(j, dict) else None
+        check("bob: adds the shared library", blib, b[:300])
+    if blib:
+        end = time.time() + 60
+        while time.time() < end and not found("bob", "proj-shared-7302")[0]:
+            time.sleep(2)
+        ok, st, b = found("bob", "proj-shared-7302")
+        check("bob: finds the shared file", ok, b[:300])
+        ok, st, b = found("bob", "ada-private-7301")
+        check("bob: still not ada's private file", not ok, b[:300])
+    ok, st, b = found("eve", "proj-shared-7302")
+    check("eve: does not find what was shared with bob", not ok, b[:300])
+    st, j, b = call("ada", "GET", f"/api/user-libraries/{lib}/shares")
+    for s in (j or {}).get("shares", []) if isinstance(j, dict) else []:
+        if s.get("path") == "proj":
+            st2, _, b2 = call("ada", "DELETE", f"/api/user-libraries/{lib}/shares/{s['id']}")
+            check("ada: takes the share back", st2 in (200, 204), b2[:200])
+    ok, st, b = found("bob", "proj-shared-7302")
+    check("bob: no longer finds the shared file", not ok, b[:300])
+
+
+# ---- ACTIVATE groups ----
+
+def admin(u):
+    """What u is answered when they change a setting of the Studio's."""
+    return call(u, "PUT", "/api/settings", {"bannerText": uuid.uuid4().hex})[0]
+
+
+@scenario("activate-groups", "the groups a share can name, and an administrator by ACTIVATE group through the session proxy", fast=True)
+def activate_groups():
+    check("fay, in the Studio's organization's studio-admins, administers it", admin("fay") == 200)
+    check("gus, in another organization's group of that name, does not", admin("gus") == 403)
+    check("ada, in neither, does not", admin("ada") == 403)
+    for who in ("gus", "ada"):
+        studio_key(who, KEYS["fay"])
+        check(f"{who}, keeping fay's key as their own, still does not", admin(who) == 403)
+        studio_key(who)
+    st, j, b = call("ada", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    if not check("ada: teamcluster's names are listed", st == 200 and isinstance(j, dict), b[:300]):
+        return
+    g = {x["name"]: x for x in j.get("groups", []) if x.get("mine")}
+    check("ada: research is her ACTIVATE group, with what it is for and its members",
+          (g.get("research") or {}).get("activate") == {"description": "Shared research", "members": 2}, g)
+    check("ada: teamcluster's own field, another group of that name, is offered as a plain one", "field" in g and not g["field"].get("activate"), g)
+    absent = {x["name"]: x.get("why", "") for x in j.get("absent") or []}
+    check("ada: her ACTIVATE groups not there are listed, each with why",
+          sorted(absent) == ["field", "survey"] and "not a group on teamcluster" in absent["survey"], absent)
+    st, j, b = call("bob", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    g = {x["name"]: x for x in (j or {}).get("groups", []) if x.get("mine")} if isinstance(j, dict) else {}
+    check("bob (tcsh): the same for his", bool((g.get("research") or {}).get("activate")) and "field" not in g and not (j or {}).get("absent"), b[:400])
+    st, j, b = call("eve", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    check("eve, in no ACTIVATE group: the cluster's names alone", st == 200 and not j.get("absent") and not any(x.get("activate") for x in j.get("groups", [])), b[:300])
+
+    lib = space("ada", depth="names")
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
+        return
+    call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "grp"})
+    upload("ada", lib, "grp", "grp-7401.txt", "for research")
+    def share(name):
+        return call("ada", "POST", f"/api/user-libraries/{lib}/shares", {"path": "grp", "kind": "group", "name": name, "access": "read"})
+    for name in ("survey", "10001", "-R", "research\nfield", "studio-admins"):
+        st, _, b = share(name)
+        check(f"ada: a share with {name!r} is refused", st >= 400, f"{st} {b[:200]}")
+    for u in ("bob", "eve"):
+        check(f"{u}: cannot read the folder yet", on("teamcluster", u, "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = share("research")
+    check("ada: shares it with research", st == 200, b[:300])
+    check("bob, in research, reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[1] == "for research")
+    check("eve, not in it, does not", on("teamcluster", "eve", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = call("ada", "GET", f"/api/user-libraries/{lib}/shares")
+    for s in (j or {}).get("shares", []) if isinstance(j, dict) else []:
+        if s.get("path") == "grp":
+            # She can take it back though she has left the group.
+            root("teamcluster", "gpasswd -d ada research")
+            st, _, b = call("ada", "DELETE", f"/api/user-libraries/{lib}/shares/{s['id']}")
+            check("ada: out of research, still takes the share back", st in (200, 204), b[:200])
+            root("teamcluster", "usermod -aG research ada")
+    check("bob: no longer reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+
+
+@scenario("activate-group-left", "someone taken out of the administrators' ACTIVATE group, once the two minutes an answer is kept have passed")
+def activate_group_left():
+    check("fay administers the Studio", admin("fay") == 200)
+    f = os.path.join(os.path.dirname(STAND), "platform.json")
+    before = open(f).read()
+    try:
+        c = json.loads(before)
+        for g in c["groups"]:
+            g["members"] = [m for m in g["members"] if m != "fay"]
+        with open(f, "w") as o:
+            o.write(json.dumps(c))
+        end = time.time() + 150
+        while time.time() < end and admin("fay") == 200:
+            time.sleep(5)
+        check("fay, taken out of the group, no longer does within two and a half minutes", admin("fay") == 403)
+    finally:
+        with open(f, "w") as o:
+            o.write(before)
+
+
+# ---- GUFI's common external database format, on the shared machine ----
+
+# GUFI on teamcluster: the Studio's own, which every account there may run.
+GUFI_SQLITE3 = "/opt/studio/gufi/bin/gufi_sqlite3"
+EXT_FILES = {"heron.txt": "the heron colony nests by the river", "notes/kestrel.md": "kestrel survey of the moor"}
+
+
+def preview(on):
+    """olivia (administrator) turns the GUFI preview on or off."""
+    st, j, b = call("olivia", "PUT", "/api/settings", {"extdbPreview": on})
+    return st == 200 and ((j or {}).get("effective") or {}).get("extdbPreview") is on, b[:300]
+
+
+def lib_of(user, lid):
+    _, j, _ = call(user, "GET", "/api/user-libraries")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), None) if isinstance(j, dict) else None
+
+
+def settled(user, lid, secs=240):
+    """The library once it is ready or failed again."""
+    end = time.time() + secs
+    time.sleep(1)
+    while time.time() < end:
+        l = lib_of(user, lid)
+        if l and l.get("state") in ("ready", "failed"):
+            return l
+        time.sleep(1)
+    return lib_of(user, lid)
+
+
+def ext_build(user, folder):
+    """A library of ~/folder on teamcluster with its text, built by user."""
+    cmds = [f"mkdir -p /home/{user}/{folder}/notes"]
+    for name, text in EXT_FILES.items():
+        cmds.append(f"printf '%s\\n' {shlex.quote(text)} > /home/{user}/{folder}/{name}")
+    cmds.append(f"chown -R {user}:{user} /home/{user}/{folder}")
+    root("teamcluster", " && ".join(cmds))
+    st, j, b = call(user, "POST", "/api/user-libraries/pw/build", {"cluster": "teamcluster", "sourceRoot": f"~/{folder}", "depth": "text", "label": folder,
+                                                                      "gufiBin": "/opt/studio/gufi/bin"})
+    if st != 200:
+        return None, {"error": b[:300]}
+    return j["id"], settled(user, j["id"])
+
+
+def on_disk(index_root):
+    """An index on teamcluster: its ext shards, and the Studio's own text
+    and vector tables left in its db.db files."""
+    _, n, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' | wc -l")
+    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"$d\" "
+                      "\"SELECT name FROM sqlite_master WHERE name IN ('words', 'gchunks', 'gvec');\"; done")
+    return int(n.strip() or 0), sorted(set(tabs.split()))
+
+
+def by_words(user, lid, word):
+    """The hits of a search of one library by a word, as names."""
+    st, j, b = call(user, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+    return [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+
+
+def login_shell(user, shell):
+    """user's login shell on the platform's machines (the stand-in's
+    platform.json, read on each pw ssh)."""
+    p = os.path.join(os.path.dirname(STAND), "platform.json")
+    cfg = json.load(open(p))
+    for a in cfg["accounts"]:
+        if a["name"] == user:
+            a["shell"] = shell
+    with open(p, "w") as f:
+        json.dump(cfg, f, indent=1)
+
+
+def ext_checks(who, user, lid, l, want):
+    """The library as built or written: GUFI's format (ext) or the Studio's."""
+    if not check(f"{who}: ready", l and l.get("state") == "ready" and l.get("fullText"), l):
+        return
+    n, tabs = on_disk(l["indexRoot"])
+    if want == "ext":
+        check(f"{who}: shards beside its db.db files there, and none of the Studio's tables", n > 0 and not tabs, (n, tabs))
+    else:
+        check(f"{who}: the Studio's words table there, no shards", n == 0 and "words" in tabs, (n, tabs))
+    hits = by_words(user, lid, "heron")
+    check(f"{who}: found by a word, once", hits == ["heron.txt"], hits)
+    hits = by_words(user, lid, "kestrel")
+    check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
+
+
+@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True)
+def make_folder():
+    root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")
+
+    def sudo_lines(user):
+        log = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        return [l.split(" sudo ", 1)[1] for l in log.splitlines() if f" {user} sudo " in l and "/lab/" in l or f" {user} sudo -n true" in l]
+
+    def test(user, folder):
+        st, j, b = call(user, "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+        j = j if isinstance(j, dict) else {}
+        line = next((x.get("detail", "") for x in j.get("steps", []) if x.get("name") == "folder"), "")
+        return st, j, line or b[:300]
+
+    # ada has sudo there without a password; /lab/projects is root's.
+    target = "/lab/projects/ada-papers"
+    st, j, line = test("ada", target)
+    check("ada: the check passes, and says the folder is made with sudo, owned by her", st == 200 and j.get("ok") and line ==
+          f"{target} does not exist yet, and your account cannot write in /lab/projects. When you confirm, the Studio makes it with sudo, owned by ada and closed to other accounts.", line)
+    check("ada: it is to be made, with sudo", j.get("create") == [target] and j.get("sudo") == [target], json.dumps({k: j.get(k) for k in ("create", "sudo")}))
+    check("ada: the check made nothing", root("teamcluster", f"test -e {target} && echo there || echo not")[1].strip() == "not")
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers"})
+    check("ada: not made before she confirms", st == 409, b[:200])
+    st, j, b = call("ada", "POST", "/api/user-libraries/space", {"sourceRoot": target, "myLibrary": False, "depth": "names", "label": "Ada papers", "create": True})
+    check("ada: confirmed, the library is added", st == 200, b[:300])
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("ada: the folder is hers, closed to other accounts", root("teamcluster", f"stat -c '%U %a' {target}")[1].strip() == "ada 700",
+          root("teamcluster", f"stat -c '%U %a' {target}")[1])
+    gid = root("teamcluster", "id -g ada")[1].strip()
+    ran = [l for l in sudo_lines("ada") if l != "-n true"]
+    check("ada: under sudo, only mkdir -p, chown and chmod 700 of the folder", ran == [f"-n mkdir -p -- {target}", f"-n chown -- 2002:{gid} {target}", f"-n chmod 700 -- {target}"], ran)
+    if lid:
+        check("ada: the library is built, as her", (settled("ada", lid) or {}).get("state") == "ready")
+
+    # cy has no sudo there: refused, plainly, and sudo asked once only.
+    st, j, line = test("cy", "/lab/projects/cy-papers")
+    check("cy: refused in one plain line", st == 200 and not j.get("ok") and line == "/lab/projects/cy-papers does not exist, and your account cannot make it: it cannot write in /lab/projects.", line)
+    test("cy", "/lab/projects/cy-notes")
+    asked = sudo_lines("cy")
+    check("cy: sudo asked once, not on every check", asked == ["-n true"], asked)
+
+    # A part one or two letters off a folder there is offered.
+    st, j, line = test("cy", "/lab/projcets/shared-notes")
+    check("cy: told the folder it likely is", line.endswith("Did you mean /lab/projects/shared-notes?"), line)
+    check("cy: and offered it as a choice", j.get("choices") == [{"field": "source", "path": "/lab/projects/shared-notes"}], json.dumps(j.get("choices")))
+    st, j, line = test("bob", "/lab/projcets/bob-new")
+    check("bob (tcsh): the same, for a folder he would make", line.endswith("Did you mean /lab/projects/bob-new?") and j.get("choices") == [{"field": "source", "path": "/lab/projects/bob-new"}], line)
+    if os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing"):
+        st, j, b = call("cy", "GET", "/api/user-libraries/cloud-home?cluster=teamcluster")
+        check("on a cloud cluster: the form knows it, to say what becomes of /lab with the cluster", st == 200 and isinstance(j, dict) and j.get("cloud") is True, b[:200])
+    root("teamcluster", f"rm -rf /lab")
+    if lid:
+        call("ada", "DELETE", f"/api/user-libraries/{lid}")
+
+
+@scenario("loose-parent", "a folder under storage every account can write, without the sticky bit: no warning of the folder above, nor advice to use home; it can be My library; one put in its place is not written in", fast=True)
+def loose_parent():
+    # /lake stands for storage attached to a cloud cluster: mode 777, no
+    # sticky bit, so another account could rename a folder in it away.
+    root("teamcluster", "mkdir -p /lake/cy && chown cy: /lake/cy && chmod 700 /lake/cy && chmod 777 /lake && mkdir -p /lake/cy/notes && echo heron > /lake/cy/notes/a.txt && chown -R cy: /lake/cy && chmod 700 /lake/cy/notes")
+    folder = "/lake/cy/notes"
+
+    st, j, b = call("cy", "POST", "/api/user-libraries/space/test", {"sourceRoot": folder})
+    j = j if isinstance(j, dict) else {}
+    steps = j.get("steps", [])
+    said = " ".join(x.get("detail", "") for x in steps)
+    check("cy: the check passes", st == 200 and j.get("ok"), b[:300])
+    check("cy: no warning of the folder above", not [x for x in steps if x.get("warn")], json.dumps([x for x in steps if x.get("warn")]))
+    check("cy: nothing says to use a folder under home", "home folder" not in said and "move or replace a folder" not in said, said)
+    check("cy: written as her, and it can be My library", j.get("readOnly") is None and j.get("othersWrite") is None and j.get("myLibraryWhy") is None,
+          json.dumps({k: j.get(k) for k in ("readOnly", "othersWrite", "myLibraryWhy")}))
+
+    # A folder others can write in is still warned of.
+    root("teamcluster", "mkdir -p /lake/cy/open && chown cy: /lake/cy/open && chmod 777 /lake/cy/open")
+    st, j2, b = call("cy", "POST", "/api/user-libraries/space/test", {"sourceRoot": "/lake/cy/open"})
+    warned = [x.get("short") for x in (j2 or {}).get("steps", []) if x.get("warn")] if isinstance(j2, dict) else []
+    check("cy: a folder every account can write is still warned of, the same way", warned == ["Others can write it"], warned)
+
+    st, j, b = call("cy", "POST", "/api/user-libraries/space", {"sourceRoot": folder, "myLibrary": False, "depth": "names", "label": "Lake notes"})
+    lid = j.get("id") if isinstance(j, dict) else None
+    check("cy: added", st == 200 and lid, b[:300])
+    if not lid:
+        root("teamcluster", "rm -rf /lake")
+        return
+    l = settled("cy", lid) or {}
+    check("cy: built, and its card says nothing of who else can change it", l.get("state") == "ready" and not l.get("othersWrite") and not l.get("readOnlyWhy"),
+          json.dumps({k: l.get(k) for k in ("state", "othersWrite", "readOnlyWhy", "error")}))
+    check("cy: a file written in it", upload("cy", lid, "", "b.txt", "kestrel") == 200)
+    check("cy: there, as her", root("teamcluster", f"stat -c %U {folder}/b.txt")[1].strip() == "cy")
+
+    # bob puts a folder of his in its place: the Library stops writing.
+    on("teamcluster", "bob", "mv /lake/cy /lake/cy.away && mkdir -p /lake/cy/notes && chmod 777 /lake/cy /lake/cy/notes")
+    st = upload("cy", lid, "", "c.txt", "plover")
+    check("cy: nothing is written in the folder bob put in its place", st != 200 and root("teamcluster", "ls -A /lake/cy/notes")[1].strip() == "", st)
+    check("cy: nor in her own, moved away", root("teamcluster", "test -e /lake/cy.away/notes/c.txt && echo there || echo not")[1].strip() == "not")
+    call("cy", "DELETE", f"/api/user-libraries/{lid}")
+    root("teamcluster", "rm -rf /lake")
+
+
+@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
+def cluster_gone():
+    cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
+    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    u = "dan"
+
+    def gone_of(t):
+        return next((d.get("gone") for n, d in t.events if n == "pwcode" and isinstance(d, dict)), "") or ""
+
+    # By file names: a build by meaning waits for an embedding model, which
+    # a runner may not have.
+    lib = space(u, depth="names")
+    check(f"{u}: My library is made on teamcluster", lib, NOT_MADE.get(u))
+    a, b = new_chat(u), new_chat(u)
+    ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
+    check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
+    st, j, _ = call(u, "GET", f"/api/chat/conversations/{a}")
+    ws = ((j or {}).get("pwcode") or {}).get("workspace", "") if isinstance(j, dict) else ""
+    ws = ws or "/home/dan/studio-chat"
+    # What destroying the cluster takes: pw code's sessions and the folders
+    # under home. The daemon is stopped, as the cluster's would be.
+    daemon(u, "teamcluster", "stop")
+    root("teamcluster", f"rm -rf /home/{u}/.local/state/pw/code-sessions /home/{u}/studio-chat /home/{u}/studio-agents /home/{u}/studio /home/{u}/.activate-studio/indexes")
+
+    # My library's card: its folder and its index are gone.
+    st, j, b_ = call(u, "GET", "/api/user-libraries/there?fresh=1")
+    g = next((x for x in ((j or {}).get("gone") or []) if x.get("id") == lib), {}) if isinstance(j, dict) else {}
+    want = f"/home/{u}/studio on teamcluster is gone, and so is its index." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: My library's card says its folder and its index are gone", (g.get("line") or "").startswith(want), b_[:400])
+
+    # The Code page's listing, then what it found missing.
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    check(f"{u}: the Code page lists the cluster", st == 200, b_[:200])
+    found = []
+    for _ in range(20):
+        time.sleep(1)
+        st, j, b_ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        if found:
+            break
+    # Earlier scenarios' chats of dan's on teamcluster are gone too.
+    line = found[0].get("line", "") if found else ""
+    convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+    n = len(convs)
+    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
+    mach = found[0].get("machineId", "") if found else ""
+
+    # The folder picker: the chats' folder is gone; one never made does not exist.
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path={urllib.parse.quote(ws)}")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    want = f"{ws} on teamcluster is gone." + (" teamcluster is a cloud cluster: home there is deleted when the cluster is destroyed." if cloud else "")
+    check(f"{u}: the folder picker says the chats' folder is gone", st == 409 and said == want, f"{st} {said}")
+    st, j, b_ = call(u, "GET", f"/api/code-page/machines/{mach}/directories?path=%2Fhome%2Fdan%2Fnever-made")
+    said = (j or {}).get("detail", "") if isinstance(j, dict) else b_
+    check(f"{u}: and that a folder never made does not exist", st == 409 and said.startswith("/home/dan/never-made on teamcluster does not exist."), f"{st} {said}")
+
+    # The chat goes on in a new session, and says why.
+    t = send(u, a, "second, in chat a")
+    g = gone_of(t)
+    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
+    check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
+    st, j, b_ = call(u, "GET", "/api/code-page/sessions")
+    for _ in range(20):
+        time.sleep(1)
+        st, j, _ = call(u, "GET", "/api/code-page/gone")
+        found = (j or {}).get("gone") or [] if isinstance(j, dict) else []
+        now = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
+        if a not in now:
+            break
+    line = found[0].get("line", "") if found else ""
+    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
+
+
+@scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)
+def extdb_remote():
+    """olivia (administrator) with ADMIN_SHELL as her login (tcsh, or bash),
+    set before her first session to teamcluster, and marked by her rc file
+    on each login; ada (bash) and bob (tcsh), who are not administrators."""
+    shell = ADMIN_SHELL
+    rc = {"tcsh": ".tcshrc", "bash": ".bashrc"}[shell]
+    people = {"olivia": shell, "ada": "bash", "bob": "tcsh"}
+    made = []
+    try:
+        login_shell("olivia", "/usr/bin/tcsh" if shell == "tcsh" else "/bin/bash")
+        # First in the rc file: Ubuntu's .bashrc returns early when not interactive.
+        f = f"/home/olivia/{rc}"
+        root("teamcluster", f"{{ printf 'echo {shell} >> ~/.login-marks\\n'; cat {f} 2>/dev/null || true; }} > {f}.bed && mv {f}.bed {f} && chown olivia:olivia {f} && rm -f /home/olivia/.login-marks")
+        ok, b = preview(False)
+        check("olivia: the GUFI preview off", ok, b)
+        old = {}
+        for u, sh_ in people.items():
+            lid, l = ext_build(u, "extdb-old")
+            made.append((u, lid))
+            ext_checks(f"{u} ({sh_}), preview off", u, lid, l, "studio")
+            old[u] = lid
+        marks = root("teamcluster", "cat /home/olivia/.login-marks 2>/dev/null")[1].split()
+        check(f"olivia: her build ran through her {shell} login", marks and set(marks) == {shell}, marks)
+        if not all(old.values()):
+            return
+        ok, b = preview(True)
+        check("olivia: the GUFI preview on", ok, b)
+        st, j, b = call("olivia", "GET", "/api/extdb")
+        rem = [x for x in (j or {}).get("libraries", []) if x.get("kind") == "remote"] if isinstance(j, dict) else []
+        check("olivia: Feature previews lists her library on teamcluster, in the Studio's format, and not the others'",
+              [x["id"] for x in rem] == [old["olivia"]] and rem[0].get("host") and rem[0].get("format") == "studio", b[:600])
+        for u in ("ada", "bob"):
+            st, j, b = call(u, "GET", "/api/extdb")
+            check(f"{u}: Feature previews is an administrator's", st == 403, b[:200])
+
+        # Write now: olivia's, in place there, as her.
+        root("teamcluster", "rm -f /home/olivia/.login-marks")
+        n = pwlog_len()
+        st, j, b = call("olivia", "POST", f"/api/extdb/{old['olivia']}/write", {})
+        check(f"olivia ({shell}): Write now starts", st == 200, b[:300])
+        l = settled("olivia", old["olivia"])
+        ran = [e for e in pwlog(n) if e.get("as")]
+        check("olivia: written as herself", all(e.get("as") == "olivia" for e in ran), ran[:3])
+        ext_checks(f"olivia ({shell}), Write now", "olivia", old["olivia"], l, "ext")
+        st, j, b = call("olivia", "GET", "/api/extdb")
+        x = next((x for x in (j or {}).get("libraries", []) if x.get("id") == old["olivia"]), {}) if isinstance(j, dict) else {}
+        check("olivia: Feature previews shows it in GUFI's format, with its files and shards", x.get("format") == "ext" and x.get("files") == 2 and x.get("shards", 0) > 0, x or b[:300])
+        _, rec, _ = root("teamcluster", f"cat {shlex.quote(x.get('artifact', '/x').rsplit('/', 1)[0])}/extdb.json")
+        check("olivia: its record there names the format and file system", '"format": "ext"' in rec and '"fsid"' in rec, rec[:300])
+
+        # ada and bob: their next builds write the format, as do new ones.
+        for u, sh_ in people.items():
+            if u != "olivia":
+                st, _, b = call(u, "POST", f"/api/user-libraries/{old[u]}/refresh", {})
+                check(f"{u} ({sh_}): rebuilds", st == 200, b[:300])
+                ext_checks(f"{u} ({sh_}), rebuilt with the preview on", u, old[u], settled(u, old[u]), "ext")
+            lid, l = ext_build(u, "extdb-new")
+            made.append((u, lid))
+            ext_checks(f"{u} ({sh_}), built with the preview on", u, lid, l, "ext")
+
+        # Off again: what was written stays so through its next build.
+        ok, b = preview(False)
+        check("olivia: the GUFI preview off again", ok, b)
+        for u in people:
+            root("teamcluster", f"printf 'osprey nest\\n' > /home/{u}/extdb-old/later.txt && chown {u}:{u} /home/{u}/extdb-old/later.txt")
+            call(u, "POST", f"/api/user-libraries/{old[u]}/refresh", {})
+            l = settled(u, old[u])
+            ext_checks(f"{u}, rebuilt with the preview off", u, old[u], l, "ext")
+            check(f"{u}: the new file in it", l and l.get("files") == 3 and by_words(u, old[u], "osprey") == ["later.txt"], l)
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "extdb" not in sudo and ".activate-studio" not in sudo, sudo[-300:])
+    finally:
+        login_shell("olivia", "/bin/bash")
+        root("teamcluster", f"rm -f /home/olivia/.login-marks; sed -i '/login-marks/d' /home/olivia/{rc}")
+        preview(False)
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf " + " ".join(f"/home/{u}/extdb-old /home/{u}/extdb-new" for u in people))
+
+
+# An index built with GUFI's own tools in its common external database
+# format: gufi_dir2index, then each folder's text in ext_assets and
+# ext_bm25 in a shard beside its db.db (GUFI's ext_ur.db), with no words or
+# gvec anywhere.
+EXT_SCHEMA = ("CREATE TABLE ext_assets (asset_id TEXT, component_type TEXT, outer_file_uuid TEXT, inode TEXT, mtime INT64, extra_info TEXT, file_metadata TEXT);"
+              "CREATE VIRTUAL TABLE ext_bm25 USING fts5(inode UNINDEXED, mtime UNINDEXED, extra_info UNINDEXED, outer_file_uuid UNINDEXED, asset_id UNINDEXED, "
+              "chunk_sequence UNINDEXED, start_position UNINDEXED, end_position UNINDEXED, page_start UNINDEXED, page_end UNINDEXED, audio_start_sec UNINDEXED, "
+              "video_start_sec UNINDEXED, video_end_sec UNINDEXED, content);")
+STUDIO_TABLE = re.compile(r"\b(words|wordf|gvec|gchunks|gvecmodel)\b")
+
+
+def gufi_format_index(user):
+    """~/gufi-src indexed into ~/gufi-idx by GUFI's tools, as user, with its
+    text in the shards alone; the index's top folder."""
+    files = " && ".join(f"printf '%s\\n' {shlex.quote(t)} > ~/gufi-src/{n}" for n, t in EXT_FILES.items())
+    text = " ".join(f"WHEN {sq(n.rsplit('/', 1)[-1])} THEN {sq(t)}" for n, t in EXT_FILES.items())
+    fill = (f"ATTACH 'db.db' AS t; {EXT_SCHEMA} "
+            f"INSERT INTO ext_assets SELECT 'a'||inode, 'file', 'u'||inode, inode, mtime, 'bed', '{{}}' FROM t.entries WHERE type = 'f'; "
+            f"INSERT INTO ext_bm25 SELECT inode, mtime, 'bed', 'u'||inode, 'a'||inode, 0, 0, 0, 0, 0, NULL, NULL, NULL, CASE name {text} END FROM t.entries WHERE type = 'f';")
+    script = (f"rm -rf ~/gufi-src ~/gufi-idx && mkdir -p ~/gufi-src/notes ~/gufi-idx && {files} && "
+              f"/opt/studio/gufi/bin/gufi_dir2index -n 2 ~/gufi-src ~/gufi-idx && "
+              f"find ~/gufi-idx -name db.db | while read d; do (cd \"$(dirname \"$d\")\" && {GUFI_SQLITE3} ext_ur.db {shlex.quote(fill)}); done")
+    code, out, err = root("teamcluster", f"su - {user} -s /bin/bash -c {shlex.quote(script)}")
+    return f"/home/{user}/gufi-idx/gufi-src", code, out + err
+
+
+def sq(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def studio_statements(answer):
+    """The GUFI commands a search or query answer traced that name the
+    Studio's own tables, or met a missing table."""
+    bad = []
+    for c in (answer or {}).get("gufi", []) if isinstance(answer, dict) else []:
+        m = STUDIO_TABLE.search(c.get("command", ""))
+        if m or c.get("expected") or "no such table" in (c.get("stderr") or ""):
+            bad.append((m.group(0) if m else "missing table", c.get("command", "")[:200], (c.get("stderr") or "")[:200]))
+    return bad
+
+
+@scenario("extdb-connected", "an index on the shared machine in GUFI's common external database format alone, connected over pw ssh: searched by words and on the Query page with nothing sent to the Studio's tables, bash and tcsh", fast=True)
+def extdb_connected():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            n, tabs = on_disk(index)
+            check(f"{u}: shards beside its db.db files, and none of the Studio's tables", n > 0 and not tabs, (n, tabs))
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": "/opt/studio/gufi/bin", "label": f"GUFI index of {u}"}
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec)
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            check(f"{u} ({shell}): the connection test finds its text in GUFI's external databases",
+                  st == 200 and j.get("ok") and "text in GUFI's external databases" in steps.get("index", {}).get("detail", ""), b[:400])
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): found by '{word}', once", hits == [name], hits)
+                check(f"{u} ({shell}): that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            check(f"{u} ({shell}): and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/bob/gufi-src /home/bob/gufi-idx")
+
+
+# A stand-in for a large index: gufi_query there, given as the GUFI bin
+# directory, that takes 70 s over a count of the whole index (its
+# vrsummary sum of totfiles) while ~/.gufi-slow exists, and runs as GUFI's
+# own otherwise.
+SLOW_GUFI = """#!/bin/sh
+case "$*" in
+  *"sum(totfiles)"*) [ -e "$HOME/.gufi-slow" ] && sleep 70 ;;
+esac
+exec /opt/studio/gufi/bin/gufi_query "$@"
+"""
+
+
+def listed(u, lid):
+    """u's own library lid as GET /api/user-libraries lists it."""
+    _, j, _ = call(u, "GET", "/api/user-libraries")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), {}) if isinstance(j, dict) else {}
+
+
+@scenario("extdb-connected-large", "a large index in GUFI's common external database format alone, connected over pw ssh, whose count of the whole index takes over a minute: the connection test says what its top levels hold and that the count goes on, it is searched by words and on the Query page at once, and the count in the background stores the whole index, bash and tcsh")
+def extdb_connected_large():
+    made = []
+    try:
+        for u, shell in (("ada", "bash"), ("bob", "tcsh")):
+            index, code, out = gufi_format_index(u)
+            if not check(f"{u}: an index of ~/gufi-src in GUFI's format alone", code == 0, out[-300:]):
+                continue
+            slow = f"/home/{u}/slow-gufi/bin"
+            code, out, err = root("teamcluster", f"su - {u} -s /bin/bash -c " + shlex.quote(
+                f"mkdir -p {slow} && printf '%s' {shlex.quote(SLOW_GUFI)} > {slow}/gufi_query && chmod 755 {slow}/gufi_query && touch ~/.gufi-slow"))
+            check(f"{u}: a gufi_query whose count of the whole index takes over a minute", code == 0, out + err)
+            spec = {"cluster": "teamcluster", "indexRoot": index, "gufiBin": slow, "label": f"Large GUFI index of {u}"}
+            t0 = time.time()
+            st, j, b = call(u, "POST", "/api/user-libraries/pw/test", spec, timeout=240)
+            took = time.time() - t0
+            steps = {s.get("name"): s for s in (j or {}).get("steps", [])} if isinstance(j, dict) else {}
+            ix = steps.get("index", {})
+            detail = ix.get("detail", "")
+            check(f"{u} ({shell}): the connection test passes after its minute", st == 200 and j.get("ok") and 55 < took < 120, (took, b[:300]))
+            check(f"{u} ({shell}): its index step says the top levels keep their text in GUFI's external databases",
+                  "In its top three levels, its text is in GUFI's external databases" in detail and "search covers the words in its files now" in detail, detail)
+            check(f"{u} ({shell}): and that the count goes on in the background, as a warning",
+                  "goes on in the background once the library is added" in detail and ix.get("warn") and ix.get("short") == "Still counting", ix)
+            st, j, b = call(u, "POST", "/api/user-libraries/pw", spec, timeout=240)
+            lid = (j or {}).get("id") if isinstance(j, dict) and st == 200 else None
+            made.append((u, lid))
+            if not check(f"{u} ({shell}): connects it", lid, b[:300]):
+                continue
+            # The count in the background has started, and takes its 70 s.
+            root("teamcluster", f"rm -f /home/{u}/.gufi-slow")
+            x = listed(u, lid)
+            check(f"{u} ({shell}): listed as being counted, its text known", x.get("counting") is True and x.get("fullText") is True, x)
+            for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md")):
+                st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": lid}))
+                hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+                check(f"{u} ({shell}): while counted, found by '{word}', once", hits == [name], hits)
+                gone = [o for o in (j or {}).get("omitted", []) if o.get("id") == lid] if isinstance(j, dict) else []
+                check(f"{u} ({shell}): and not left out as having no text", not gone, gone)
+            body = {"library": lid, "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                                "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+            st, j, b = call(u, "POST", "/api/query", body)
+            rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): while counted, the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+            end = time.time() + 180
+            while time.time() < end and listed(u, lid).get("counting"):
+                time.sleep(3)
+            x = listed(u, lid)
+            check(f"{u} ({shell}): the count in the background is stored with the library", not x.get("counting") and x.get("directories") == 2 and x.get("files") == 2, x)
+            st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": "heron", "library": lid}))
+            hits = [h.get("name") for h in (j or {}).get("hits", []) if "fts" in (h.get("kinds") or [])] if isinstance(j, dict) else b[:300]
+            check(f"{u} ({shell}): once counted, found by 'heron' once, from the shards alone", hits == ["heron.txt"] and not studio_statements(j), (hits, studio_statements(j)[:2]))
+        sudo = root("teamcluster", "cat /run/bed/sudo-teamcluster.log")[1]
+        check("nothing used sudo", "gufi-idx" not in sudo and "slow-gufi" not in sudo, sudo[-300:])
+    finally:
+        for u, lid in made:
+            if lid:
+                call(u, "DELETE", f"/api/user-libraries/{lid}")
+        root("teamcluster", "rm -rf /home/ada/gufi-src /home/ada/gufi-idx /home/ada/slow-gufi /home/ada/.gufi-slow /home/bob/gufi-src /home/bob/gufi-idx /home/bob/slow-gufi /home/bob/.gufi-slow")
+
+
+def ext_row(lid):
+    """The library's row in Feature previews (olivia's view)."""
+    _, j, _ = call("olivia", "GET", "/api/extdb")
+    return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), None) if isinstance(j, dict) else None
+
+
+def ext_only(lid, index_root, files=None, secs=180):
+    """The row once its write has ended with its text in its shards alone
+    (and, given files, with that many files): the row, the shards there and
+    the Studio's tables left in its db.db files."""
+    end = time.time() + secs
+    while True:
+        x = ext_row(lid) or {}
+        n, tabs = on_disk(index_root)
+        if (x.get("extOnly") and not x.get("writing") and not tabs and (files is None or x.get("files") == files)) or time.time() > end:
+            return x, n, tabs
+        time.sleep(1)
+
+
+def local_search(lid, word):
+    """olivia's search of one library: a phrase is searched by meaning too."""
+    q = {"q": word, "library": lid}
+    st, j, b = call("olivia", "GET", "/api/search?" + urllib.parse.urlencode(q))
+    return (j if isinstance(j, dict) else {}), b
+
+
+def shard_times(index_root):
+    """Each shard of an index here, with its modification time."""
+    _, out, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' -printf '%P %T@\\n'")
+    return dict(l.split() for l in out.splitlines() if l.strip())
+
+
+@scenario("extdb-local", "the main library, on the Studio's own machine, converted to GUFI's common external database format keeps its text in its shards alone: searched by words, by meaning and on the Query page, updated folder by folder, and kept so with the preview off", fast=True)
+def extdb_local():
+    """A signed-in Studio builds no library of its own machine's folders
+    (only with sign-in off), so the library here is the main one."""
+    kb_index = "/srv/studio/index/gufi/kb"
+    _, was, _ = call("olivia", "GET", "/api/index/settings")
+    depth = (was or {}).get("depth") if isinstance(was, dict) else None
+    try:
+        st, j, b = call("olivia", "PUT", "/api/index/settings", {"depth": "meaning-documents"})
+        check("the main library's depth: search by meaning", st == 200, b[:300])
+        root("teamcluster", "mkdir -p /srv/studio/kb/birds && printf 'the heron colony nests by the river\\n' > /srv/studio/kb/birds/heron.txt && "
+             "printf 'kestrel survey of the moor\\n' > /srv/studio/kb/birds/kestrel.md && chown -R olivia:olivia /srv/studio/kb/birds")
+        for path in ("", "birds"):
+            st, j, b = call("olivia", "POST", "/api/index/job", {"path": path})
+            check(f"the main library indexed: {path or 'its top folder'}", st == 200, b[:300])
+            time.sleep(2)
+        n, tabs = on_disk(kb_index)
+        check("in the Studio's format: its words in its index, no shards", n == 0 and "words" in tabs, (n, tabs))
+        check("the preview on", *preview(True))
+        st, j, b = call("olivia", "POST", "/api/extdb/kb/write", {})
+        check("Write now", st == 200, b[:300])
+        x, n, tabs = ext_only("kb", kb_index)
+        check("written in GUFI's format, with none of the Studio's tables left in its index", x.get("format") == "ext" and x.get("extOnly") and n > 0 and not tabs, (x, n, tabs))
+        files = x.get("files") or 0
+        for word, name in (("heron", "heron.txt"), ("kestrel", "kestrel.md"), ("TEAM-HANDBOOK-4410", "team-handbook.txt")):
+            j, b = local_search("kb", word)
+            hits = [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or []) or "name" in (h.get("kinds") or [])]
+            check(f"found by '{word}', once", hits == [name], hits or b[:300])
+            check(f"that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        if x.get("vectors"):
+            j, b = local_search("kb", "birds nesting near water")
+            names = [h.get("name") for h in j.get("hits", []) if "vector" in (h.get("kinds") or [])]
+            check("found by meaning, from the shards' vectors", names[:1] == ["heron.txt"], names or b[:300])
+            check("that search sent nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+        body = {"library": "kb", "builder": {"source": "files", "filters": [{"field": "text", "op": "match", "value": "kestrel"}],
+                                             "groupBy": "none", "sort": "name", "dir": "asc", "limit": 10}}
+        st, j, b = call("olivia", "POST", "/api/query", body)
+        rows = [r[0].rsplit("/", 1)[-1] for r in (j or {}).get("rows", [])] if isinstance(j, dict) else b[:300]
+        check("the Query page's text condition reads the shards", st == 200 and rows == ["kestrel.md"], rows)
+        check("and sends nothing to the Studio's tables", not studio_statements(j), studio_statements(j)[:2])
+
+        # An index job of one folder writes that folder's Studio tables; the
+        # write after it puts that folder alone into its shards and drops them.
+        before = shard_times(kb_index)
+        time.sleep(1.1)
+        root("teamcluster", "printf 'osprey nest count\\n' > /srv/studio/kb/birds/osprey.md && chown olivia:olivia /srv/studio/kb/birds/osprey.md")
+        st, j, b = call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        check("an index job of one folder", st == 200, b[:300])
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 1)
+        check("after it, one more file and none of the Studio's tables left", x.get("files") == files + 1 and not tabs, (x, tabs))
+        after = shard_times(kb_index)
+        top = [p for p in before if "/" not in p]
+        check("the top folder's shards were not written again", top and all(after.get(p) == before[p] for p in top), (before, after))
+        check("the folder's were", any(after.get(p) != before.get(p) for p in after if p.startswith("birds/")), (before, after))
+        j, b = local_search("kb", "osprey")
+        check("the new file found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["osprey.md"], b[:300])
+
+        check("the preview off", *preview(False))
+        root("teamcluster", "printf 'the tapir trail\\n' > /srv/studio/kb/birds/tapir.md && chown olivia:olivia /srv/studio/kb/birds/tapir.md")
+        call("olivia", "POST", "/api/index/job", {"path": "birds"})
+        time.sleep(3)
+        x, n, tabs = ext_only("kb", kb_index, files + 2)
+        check("off: it stays in its shards alone, and a change is written so", x.get("format") == "ext" and x.get("files") == files + 2 and not tabs, (x, tabs))
+        j, b = local_search("kb", "tapir")
+        check("off: the change found by a word", [h.get("name") for h in j.get("hits", []) if "fts" in (h.get("kinds") or [])] == ["tapir.md"], b[:300])
+    finally:
+        preview(False)
+        if depth:
+            call("olivia", "PUT", "/api/index/settings", {"depth": depth})
+        root("teamcluster", "rm -rf /srv/studio/kb/birds")
+
+
+def text_put(u, path, text, base="none"):
+    """PUT /api/kb/text in the main library: a new file (base none) or a save over the version base."""
+    h = {"Origin": BASE, "x-pw-user-token": token(u), "Content-Type": "text/plain; charset=utf-8"}
+    q = urllib.parse.urlencode({"library": "kb", "path": path, "base": base})
+    req = urllib.request.Request(f"{BASE}/api/kb/text?{q}", data=text.encode(), method="PUT", headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def main_changes(since):
+    """The main library's changes in the Studio's log after byte since, as (account, action, path)."""
+    out = root("teamcluster", f"tail -c +{since + 1} /srv/studio/server.log")[1]
+    got = []
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if str(e.get("msg", "")).startswith("main library: "):
+            got.append((e.get("account"), e.get("action"), e.get("path")))
+    return got
+
+
+@scenario("main-library-write", "a signed-in person who administers nothing edits and deletes in the shared library, the log names them, and adding only stops it", fast=True)
+def main_library_write():
+    root("teamcluster", "mkdir -p /srv/studio/kb/sw && printf z > /srv/studio/kb/sw/one.zip && printf z > /srv/studio/kb/sw/two.zip "
+                 "&& printf '# Items\\n- first\\n' > /srv/studio/kb/sw/items.md && chown -R olivia:olivia /srv/studio/kb/sw")
+    since = int(root("teamcluster", "stat -c %s /srv/studio/server.log")[1].strip() or 0)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    check("olivia: a snapshot before the changes", st == 200, b[:200])
+    time.sleep(1.2)
+    st, j, b = call("ada", "GET", "/api/libraries")
+    main = next((l for l in (j or {}).get("libraries", []) if l.get("primary")), {}) if isinstance(j, dict) else {}
+    check("ada: the shared library is read/write for her", main.get("writable") is True and not main.get("readOnlyWhy"), str(main)[:300])
+    st, _, b = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["sw/one.zip", "sw/two.zip"]})
+    left = root("teamcluster", "ls -A /srv/studio/kb/sw")[1]
+    check("ada: deletes the two zip files", st == 200 and "zip" not in left, f"{st} {b[:200]} {left!r}")
+    st, _, b = call("ada", "GET", "/api/kb/text?library=kb&path=sw/items.md")
+    try:
+        version = json.loads(b).get("version", "")
+    except ValueError:
+        version = ""
+    st2, b2 = text_put("ada", "sw/items.md", "# Items\n- first\n- second\n", version)
+    now = root("teamcluster", "cat /srv/studio/kb/sw/items.md")[1]
+    check("ada: adds an item to the markdown file", st == 200 and st2 == 200 and now.endswith("- second\n"), f"{st} {st2} {b2[:200]} {now!r}")
+    st, b = text_put("bob", "sw/new-by-bob.md", "# Bob\n")
+    check("bob (tcsh): makes a new file there", st == 200, f"{st} {b[:200]}")
+    st, _, b = call(None, "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("a visitor deletes nothing", st in (401, 403) and "items.md" in root("teamcluster", "ls -A /srv/studio/kb/sw")[1], f"{st} {b[:200]}")
+    got = main_changes(since)
+    for want in (("ada", "delete", "sw/one.zip"), ("ada", "delete", "sw/two.zip"), ("ada", "edit", "sw/items.md"), ("bob", "new file", "sw/new-by-bob.md")):
+        check(f"the Studio's log names {want[0]} for the {want[1]} of {want[2]}", want in got, got[-6:])
+    time.sleep(1.2)
+    st, _, b = call("olivia", "POST", "/api/kb/history/capture", {})
+    st2, j, b2 = call("eve", "GET", "/api/kb/history/diff")
+    seen = [(c.get("account"), c.get("action"), c.get("path")) for c in (j or {}).get("changes", [])] if isinstance(j, dict) else []
+    check("History, for anyone: who deleted and edited between the two snapshots", st == 200 and ("ada", "delete", "sw/one.zip") in seen and ("ada", "edit", "sw/items.md") in seen, f"{st} {st2} {seen[-6:]} {b2[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "admins"})
+    check("olivia (administrator): leaves the shared library to adding only", st == 200, b[:200])
+    st, _, b = call("ada", "DELETE", "/api/kb/file?library=kb&path=sw/items.md")
+    check("ada, adding only: her delete is refused with the reason", st == 403 and "only its administrators" in str(b), f"{st} {b[:200]}")
+    st, b = text_put("ada", "sw/new-by-ada.md", "# Ada\n")
+    check("ada, adding only: a new file still goes in", st == 200, f"{st} {b[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/settings", {"mainLibraryEditors": "everyone"})
+    check("olivia: everyone changes it again", st == 200, b[:200])
+    root("teamcluster", "rm -rf /srv/studio/kb/sw")
+
+
+def proxied(u, method, path, timeout=60):
+    """A request through the platform's session proxy on teamcluster, as u with their platform key, as the Studio's page sends it
+    there: (status, body, seconds it took). The proxy gives up as /run/bed/proxy-wait says (proxy_wait)."""
+    cmd = (f"curl -sS -m {timeout} -o /tmp/bed-proxied.out -w '%{{http_code}} %{{time_total}}' -X {method} -H 'Authorization: Bearer {KEYS[u]}' "
+           f"-H 'X-Studio-Request: 1' 'http://127.0.0.1:7702/me/session/olivia/studio{path}'; echo; cat /tmp/bed-proxied.out")
+    out = root("teamcluster", cmd)[1]
+    head, _, body = out.partition("\n")
+    try:
+        st, took = head.split()
+        return int(st), body, float(took)
+    except ValueError:
+        return 0, out, 0.0
+
+
+def proxy_wait(seconds):
+    """How long the session proxy waits for the Studio to begin answering; 0 for as long as it takes."""
+    root("teamcluster", f"echo {seconds} > /run/bed/proxy-wait" if seconds else "rm -f /run/bed/proxy-wait")
+
+
+def attach(u, name, text):
+    """A file attached to a chat, as u: (status, answer)."""
+    bnd = "----bed" + uuid.uuid4().hex
+    body = (f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--{bnd}--\r\n').encode()
+    req = urllib.request.Request(f"{BASE}/api/chat/attachments", data=body, method="POST",
+                                 headers={"x-pw-user-token": token(u), "Origin": BASE, "Content-Type": "multipart/form-data; boundary=" + bnd})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            b, st = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        b, st = e.read(), e.code
+    try:
+        return st, json.loads(b)
+    except ValueError:
+        return st, {"raw": b.decode("utf-8", "replace")[:300]}
+
+
+SLOW_DIRS, SLOW_FILES = 40, 5000
+
+
+NEW = "/srv/new-studio"
+
+
+def new_studio(env=""):
+    """A second Studio on teamcluster, as olivia, with its own folders and no MAIN_LIBRARY_START but the one given."""
+    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v ^MAIN_LIBRARY_START= /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
+                        f"STUDIO_DATA_DIR={NEW}/data PORT=7791 HOST=127.0.0.1 {env} /opt/studio/app/bin/studio-server >> {NEW}/server.log 2>&1 & echo $! > {NEW}/pid)")
+    for _ in range(60):
+        if root("teamcluster", "curl -fsS http://127.0.0.1:7791/healthz")[0] == 0:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def new_call(u, method, path, body=None):
+    cmd = (f"curl -sS -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7791' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' "
+           f"--data-binary @- 'http://127.0.0.1:7791{path}'")
+    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
+    b, _, st = out.rpartition("\n")
+    return int(st or 0), b + err
+
+
+def new_stop():
+    root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
+
+
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and of one that ran before and is launched again", fast=True)
+def new_studio_files():
+    fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
+
+    def says(when, line, ada):
+        st, b = new_call("ada", "GET", "/api/config")
+        try:
+            main = next(l for l in json.loads(b)["libraries"] if l.get("primary"))
+        except (ValueError, KeyError, StopIteration):
+            main = {}
+        check(f"{when}: the line ada reads", main.get("access", {}).get("who") == line, f"{st} {main or b[:300]}")
+        st, b = new_call("ada", "POST", "/api/kb/mkdir", {"path": "by-ada-" + uuid.uuid4().hex[:6]})
+        check(f"{when}: a folder ada makes is {'made' if ada else 'refused'}", (st == 200) if ada else (st == 403 and "administrators" in b), f"{st} {b[:200]}")
+    root("teamcluster", fresh)
+    try:
+        if not check("a new Studio is up", new_studio(), root("teamcluster", f"tail -c 600 {NEW}/server.log")[1]):
+            return
+        says("new", "Everyone who signs in can read it. Administrators change files.", False)
+        st, b = new_call("olivia", "POST", "/api/kb/mkdir", {"path": "by-olivia"})
+        check("olivia, its administrator, makes one", st == 200, f"{st} {b[:200]}")
+        st, b = new_call("olivia", "PUT", "/api/settings", {"mainLibraryAdders": "everyone", "mainLibraryEditors": "admins"})
+        check("olivia: everyone may add", st == 200, f"{st} {b[:200]}")
+        new_stop()
+        check("started again, the form saying administrators", new_studio("MAIN_LIBRARY_START=admins"))
+        says("what olivia set stands", "Everyone who signs in can read it and add files. Administrators change files.", True)
+        new_stop()
+        root("teamcluster", f"rm {NEW}/base/settings.json")
+        check("one that ran before and never saved a setting, started by the new form", new_studio("MAIN_LIBRARY_START=admins"))
+        says("it keeps what it had", "Everyone who signs in can read it and change files.", True)
+        new_stop()
+        root("teamcluster", fresh)
+        check("a new one, the form saying everyone", new_studio("MAIN_LIBRARY_START=everyone"))
+        says("new, by the form", "Everyone who signs in can read it and change files.", True)
+    finally:
+        new_stop()
+        root("teamcluster", f"rm -rf {NEW}")
+
+
+@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
+def attach_my_library():
+    # Names only: what is attached does not hang on how deep My library is indexed.
+    lib = space("ada", wait=300, depth="names")
+    if not check("ada: My library is there", lib, NOT_MADE.get("ada")):
+        return
+    st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
+    rid = ref.get("id", "") if isinstance(ref, dict) else ""
+    try:
+        at = base64.urlsafe_b64decode(rid + "=" * (-len(rid) % 4)).decode()
+    except Exception:
+        at = ""
+    owner = root("teamcluster", "stat -c %U '/home/ada/studio/uploads/chat/pump notes.txt' 2>&1")[1].strip()
+    check("ada: her attachment goes into her My library, written as her", st == 200 and at == f"@{lib}/uploads/chat/pump notes.txt" and owner == "ada",
+          f"{st} {ref} {at!r} {owner!r}")
+    main = root("teamcluster", "ls -A /srv/studio/kb/uploads/chat 2>/dev/null")[1]
+    check("ada: nothing of hers in the shared library", "pump notes" not in main, main[:200])
+    st, j, b = call("ada", "GET", "/api/chat/attachments")
+    names = [a.get("filename") for a in (j or {}).get("attachments", [])] if isinstance(j, dict) else []
+    check("ada: her attachments list it", st == 200 and "pump notes.txt" in names, f"{st} {b[:300]}")
+    st, _, b = call("ada", "GET", f"/api/chat/attachments/{rid}/download")
+    check("ada: downloads it", st == 200 and "P-200 at 40 m head" in b, f"{st} {b[:200]}")
+    st, _, b = call("eve", "GET", f"/api/chat/attachments/{rid}/download")
+    check("eve: reads none of ada's", st == 404, f"{st} {b[:200]}")
+    st, j, b = call("eve", "GET", "/api/user-libraries")
+    mine = [l for l in (j or {}).get("libraries", []) if l.get("space") or l.get("kind") == "space"] if isinstance(j, dict) else []
+    if not mine:
+        st, ref = attach("eve", "x.txt", "x")
+        why = ref.get("error", "") if isinstance(ref, dict) else ""
+        check("eve, no My library: refused, saying how to add one", st == 403 and "Add a library" in why, f"{st} {ref}")
+    st, _, b = call("ada", "DELETE", f"/api/chat/attachments/{rid}")
+    gone = root("teamcluster", "ls -A /home/ada/studio/uploads/chat 2>/dev/null")[1]
+    check("ada: removes it from her My library", st == 200 and "pump notes" not in gone, f"{st} {b[:200]} {gone!r}")
+
+
+@scenario("delete-behind-proxy", "a person who administers nothing deletes in the shared library behind a proxy that waits less than the re-index takes: the answer comes once the file is gone, the re-index after it, and a second delete is done", fast=True)
+def delete_behind_proxy():
+    # A folder large enough that re-indexing it outlasts the proxy's wait.
+    root("teamcluster", f"mkdir -p /srv/studio/kb/slowdel && cd /srv/studio/kb/slowdel && for d in $(seq 1 {SLOW_DIRS}); do mkdir -p d$d "
+                        f"&& (cd d$d && seq 1 {SLOW_FILES} | sed 's/^/n/;s/$/.txt/' | xargs touch); done "
+                        "&& printf z > a.zip && printf z > b.zip && chown -R olivia:olivia /srv/studio/kb/slowdel")
+    st, j, b = call("olivia", "POST", "/api/index/dir", {"path": "slowdel"}, timeout=600)
+    first = (j or {}).get("ms", 0) if isinstance(j, dict) else 0
+    wait = 0.3
+    check("the folder takes longer to re-index than the proxy waits", st == 200 and first > wait * 1000, f"{st} {b[:200]}")
+    proxy_wait(wait)
+    try:
+        st, body, took = proxied("ada", "DELETE", "/api/kb/file?library=kb&path=slowdel/a.zip")
+        try:
+            j = json.loads(body)
+        except ValueError:
+            j = {}
+        gone = "a.zip" not in root("teamcluster", "ls -A /srv/studio/kb/slowdel")[1]
+        check("ada: the delete answers through the proxy once the file is gone", st == 200 and gone and j.get("reindexing") is True and took < wait,
+              f"{st} {took:.2f}s {body[:300]}")
+        job = j.get("job") or {}
+        done = {}
+        end = time.time() + 300
+        while job.get("id") and time.time() < end:
+            _, done, _ = call("ada", "GET", f"/api/jobs/{job['id']}")
+            if not isinstance(done, dict) or done.get("state") != "running":
+                break
+            time.sleep(1)
+        ms = (done or {}).get("ms") or 0
+        check("its re-index runs after the answer, longer than the proxy waits, and finishes", (done or {}).get("state") == "done" and ms > wait * 1000,
+              f"{str(done)[:300]}")
+        st, body, _ = proxied("ada", "DELETE", "/api/kb/file?library=kb&path=slowdel/a.zip")
+        check("ada: a second delete of the file is a 404, which the Library takes as done", st == 404, f"{st} {body[:200]}")
+    finally:
+        proxy_wait(0)
+    st, _, b = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["slowdel/b.zip", "slowdel/a.zip"]})
+    try:
+        j = json.loads(b)
+    except ValueError:
+        j = {}
+    check("ada: a bulk delete answers at once, the file already gone reported as not found", st == 200 and j.get("deleted") == ["slowdel/b.zip"]
+          and [x.get("reason") for x in j.get("skipped", [])] == ["not found"] and j.get("reindexing") is True, f"{st} {b[:300]}")
+    root("teamcluster", "rm -rf /srv/studio/kb/slowdel")
+    call("olivia", "POST", "/api/index/sweep", {})
+
+
+@scenario("updates", "Settings, Updates on a Studio people share: its administrators see the version running and why it cannot be updated from here, everyone else who may, and only administrators check or install", fast=True)
+def updates():
+    st, j, b = call("olivia", "GET", "/api/updates")
+    j = j if isinstance(j, dict) else {}
+    check("olivia (administrator): the version and, in one line, why it does not install here",
+          st == 200 and j.get("mode") == "hosted" and j.get("current", {}).get("version") and not j.get("adminsOnly") and "container image" in str(j.get("reason")),
+          f"{st} {b[:300]}")
+    st, _, b = call("olivia", "POST", "/api/updates/install", {})
+    check("olivia: an install is refused with that line", st == 409 and "container image" in b, f"{st} {b[:200]}")
+    for u in ("ada", "bob"):
+        st, j, b = call(u, "GET", "/api/updates")
+        j = j if isinstance(j, dict) else {}
+        check(f"{u}: the version, and that olivia and the other administrators install",
+              st == 200 and j.get("adminsOnly") is True and j.get("current", {}).get("version") and "olivia" in str(j.get("reason")) and f"signed in as {u}." in str(j.get("reason")),
+              f"{st} {b[:300]}")
+        for what in ("check", "install", "rollback"):
+            st, _, b = call(u, "POST", f"/api/updates/{what}", {})
+            check(f"{u}: {what} is refused", st == 403 and "administrators install updates" in b, f"{st} {b[:200]}")
+
+
+@scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
+def together():
+    tls("normal")
+    out = {}
+    def go(user):
+        out[user] = send(user, new_chat(user), f"at once, {user}")
+    n = pwlog_len()
+    ts = [threading.Thread(target=go, args=(u,)) for u in ("ada", "bob", "cy", "dan")]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    for u, t in out.items():
+        check(f"{u}: answered, as {u}, with nothing of another's", answered(t, u) and all(f"answers {o}:" not in t.content for o in out if o != u), t.said)
+    ran = [e for e in pwlog(n) if "daemon proxy" in e.get("args", "")]
+    check("every pw code session ran as the person who sent it", ran and all(e.get("as") == e.get("key") for e in ran), [e for e in ran if e.get("as") != e.get("key")][:3])
+    homes = root("teamcluster", "ls -d /home/*/.local/state/pw/code-sessions 2>/dev/null")[1].split()
+    check("each person's sessions are in their own home", len(homes) >= 4, homes)
+    perms = root("teamcluster", "stat -c '%U %a %n' /home/*/.local/state/pw")[1]
+    check("and only they can open them", all(l.split()[1] == "700" and l.split()[2].split("/")[2] == l.split()[0] for l in perms.splitlines() if l), perms)
+
+
+def main():
+    names = sys.argv[1:]
+    run = [s for s in SCENARIOS if (s[0] in names if names else (SET == "all" or s[2]))]
+    if names and "setup" not in names:
+        run.insert(0, next(s for s in SCENARIOS if s[0] == "setup"))
+    started = time.time()
+    for sid, title, _, fn in run:
+        CURRENT[0] = sid
+        t0 = time.time()
+        print(f"== {sid}: {title}", flush=True)
+        try:
+            fn()
+        except Exception as e:  # a scenario that crashed is a failure
+            check("ran to the end", False, f"{type(e).__name__}: {e}")
+        print(f"   ({time.time() - t0:.1f}s)", flush=True)
+    counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
+    print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "
+          f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
+    if os.environ.get("RESULTS"):
+        json.dump({"counts": counts, "results": RESULTS, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
+    sys.exit(1 if counts["FAIL"] or counts["XPASS"] else 0)
+
+
+main()

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, EmptyState, IconButton, Loader, StatTile, StatTileGroup } from '@parallelworks/ui'
 import { CloseIcon } from '@parallelworks/ui/icons'
+import { plural } from '../plural'
 
 /**
  * The corpus over time: pick a moment on the scrubber and the panel shows
@@ -27,6 +28,20 @@ interface Diff {
   removed?: { path: string }[]
   modified?: { path: string }[]
   renamed?: { from: string; to: string }[]
+  /** Changes made in the Studio between the two snapshots, with who. */
+  changes?: Change[]
+}
+/** One change made to the main library in the Studio (mainlib.Changed). */
+interface Change { at: number; account: string; action: string; path: string; to?: string }
+
+/** What a change did, as a verb before its path. */
+const DID: Record<string, string> = {
+  upload: 'uploaded', add: 'added', 'new folder': 'made the folder', 'new file': 'made', edit: 'edited', copy: 'copied',
+  move: 'moved', rename: 'renamed', label: 'labeled', delete: 'deleted', 'save chat': 'saved a chat to',
+  'agents.md': 'changed the instructions in', 'transfer in': 'transferred files into', 'transfer out': 'transferred out',
+}
+export function changeLine(c: Change): string {
+  return `${c.account} ${DID[c.action] ?? c.action} ${c.path}${c.to ? ` to ${c.to}` : ''}`
 }
 
 function bytes(n: number): string {
@@ -182,7 +197,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
           {level?.dirs?.map(d => (
             <div key={d.path} className="ov-row" onClick={() => setDir(d.path)}>
               <span className="ov-row-path">{d.name}/</span>
-              <span className="ov-row-meta">{d.files.toLocaleString()} files · {bytes(d.bytes)}</span>
+              <span className="ov-row-meta">{plural(d.files, 'file')} · {bytes(d.bytes)}</span>
             </div>
           ))}
           {level?.files?.map(f => (
@@ -222,6 +237,18 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
                     {(list as string[]).length > 12 && <p className="muted">and {(list as string[]).length - 12} more</p>}
                   </div>
                 ))}
+              {!!diff.changes?.length && (
+                <div className="hist-changes" data-testid="hist-who">
+                  <p className="hist-change-label">Who changed what</p>
+                  {diff.changes.slice(-12).reverse().map(c => (
+                    <div key={`${c.at}:${c.action}:${c.path}`} className="ov-row" onClick={() => c.action !== 'delete' && onOpen(c.to || c.path)}>
+                      <span className="ov-row-path">{changeLine(c)}</span>
+                      <span className="muted">{when(Math.floor(c.at / 1000))}</span>
+                    </div>
+                  ))}
+                  {diff.changes.length > 12 && <p className="muted">and {diff.changes.length - 12} earlier</p>}
+                </div>
+              )}
               {diff.counts.added + diff.counts.modified + diff.counts.renamed + diff.counts.removed === 0 && (
                 <p className="muted">Nothing changed in this pass.</p>
               )}
@@ -249,7 +276,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
             <button
               className={`hist-tick${i === idx ? ' active' : ''}`}
               onClick={() => setIdx(i)}
-              title={`${when(s.takenAt, true)} · ${s.files.toLocaleString()} files`}
+              title={`${when(s.takenAt, true)} · ${plural(s.files, 'file')}`}
             >
               <span className="hist-tick-label">{when(s.takenAt)}</span>
               {i === snaps.length - 1 && <span className="hist-now"> now</span>}

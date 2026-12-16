@@ -13,12 +13,13 @@
 // starts of a new version: the run loop puts the previous copy back if the
 // new one keeps stopping, and the server clears the mark once it has been up
 // for a minute. A clone is told the version and how to update; a hosted
-// Studio never checks. The files on disk (state.json, pending.json,
+// Studio is deployment.go's. The files on disk (state.json, pending.json,
 // rolled-back.json, swap.json, reopen, relaunch.json, the snapshots) are
 // the Node server's, so Node and Go versions read each other's.
 package updates
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -56,6 +57,8 @@ const (
 	repo          = "parallelworks/activate-studio"
 	appName       = "ACTIVATE Studio.app"
 	linuxTop      = "activate-studio"
+	windowsTop    = "ACTIVATE Studio"
+	windowsExe    = "ACTIVATE Studio.exe"
 	installKind   = "install-kind"
 	defaultPkg    = "activate-studio"
 	bundleID      = "com.parallelworks.activate-studio"
@@ -114,6 +117,16 @@ type Options struct {
 	// InUse, when set, stands for the processes running from a folder
 	// (tests); else read from /proc on Linux and lsof on macOS.
 	InUse func(dir string) []int
+	// SelfExe, when set, stands for this server's own program (tests); else
+	// os.Executable, which names the path the program has now.
+	SelfExe func() string
+	// Administers: the person behind a request administers the Studio, as
+	// for its settings (mainlib.AdminRequest). Nil: nobody does.
+	Administers func(*http.Request) bool
+	// Getppid, when set, stands for the parent process's id (tests).
+	Getppid func() int
+	// Container, when set, stands for whether this is a container (tests).
+	Container func() bool
 	// LastNodeRelease is the newest release that runs the Node server
 	// (versions.go's LastNodeRelease unless set here or, for tests that run
 	// the server as a process, in STUDIO_LAST_NODE_RELEASE). Install a
@@ -144,6 +157,10 @@ type Updater struct {
 	stop       chan struct{}
 	idleStop   chan struct{}
 	changelogs changelogCache
+
+	// ownCopyNoted: the log has said once that this server runs from the
+	// copy kept beside the app, so it is kept.
+	ownCopyNoted bool
 
 	sysOnce sync.Once
 	sysVer  string
@@ -336,8 +353,19 @@ func (k kit) resources(root string) string {
 	return root
 }
 
-var macosKit = kit{flavor: "macos", asset: "activate-studio-macos-arm64.tar.gz", manifest: "activate-studio-macos-arm64.manifest.json",
-	signature: "activate-studio-macos-arm64.manifest.json.sig", top: appName, label: "macOS app"}
+func newKit(flavor, asset, top, label string) kit {
+	m := strings.TrimSuffix(asset, ".tar.gz") + ".manifest.json"
+	return kit{flavor: flavor, asset: asset, manifest: m, signature: m + ".sig", top: top, label: label}
+}
+
+// MacAsset is the macOS app archive's name for this computer.
+func (u *Updater) MacAsset() string {
+	arch := u.o.GOARCH
+	if arch == "amd64" {
+		arch = "x86_64"
+	}
+	return "activate-studio-macos-" + arch + ".tar.gz"
+}
 
 // LinuxAsset is the Linux archive's name for this computer.
 func (u *Updater) LinuxAsset() string {
@@ -352,9 +380,23 @@ func (u *Updater) LinuxAsset() string {
 }
 
 func (u *Updater) linuxKit() kit {
-	a := u.LinuxAsset()
-	m := strings.TrimSuffix(a, ".tar.gz") + ".manifest.json"
-	return kit{flavor: "linux", asset: a, manifest: m, signature: m + ".sig", top: linuxTop, label: "Linux app"}
+	return newKit("linux", u.LinuxAsset(), linuxTop, "Linux app")
+}
+
+// WindowsAsset is the Windows archive's name for this computer: the app is
+// built for x64 and for ARM64.
+func (u *Updater) WindowsAsset() string {
+	arch := "x64"
+	if u.o.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	return "activate-studio-windows-" + arch + ".zip"
+}
+
+func (u *Updater) windowsKit() kit {
+	a := u.WindowsAsset()
+	m := strings.TrimSuffix(a, ".zip") + ".manifest.json"
+	return kit{flavor: "windows", asset: a, manifest: m, signature: m + ".sig", top: windowsTop, label: "Windows app"}
 }
 
 type payloadInfo struct {
@@ -371,10 +413,20 @@ type payloadInfo struct {
 func (u *Updater) payloadRoot() string {
 	root := u.env("STUDIO_PAYLOAD_ROOT")
 	if root == "" {
-		if u.o.GOOS != "linux" || filepath.Base(u.o.ProjectRoot) != "app" {
+		if filepath.Base(u.o.ProjectRoot) != "app" {
 			return ""
 		}
-		root = filepath.Dir(u.o.ProjectRoot)
+		parent := filepath.Dir(u.o.ProjectRoot)
+		// The Linux payload starts through a run loop; the Windows one is a
+		// folder with the window's program in it, which the shell names.
+		if u.o.GOOS == "windows" {
+			if !isFile(filepath.Join(parent, windowsExe)) {
+				return ""
+			}
+		} else if u.o.GOOS != "linux" {
+			return ""
+		}
+		root = parent
 	}
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -383,8 +435,10 @@ func (u *Updater) payloadRoot() string {
 	root = real
 	// A payload that replaced this one with no run loop (requiresRelaunch)
 	// starts through bin/activate-studio; until the app reopens, this server
-	// runs from the copy moved aside and still counts as the app.
-	started := isFile(filepath.Join(root, "studio-run.sh")) || isFile(filepath.Join(root, "bin", "activate-studio"))
+	// runs from the copy moved aside and still counts as the app. A Windows
+	// tree has the window's own program instead.
+	started := isFile(filepath.Join(root, "studio-run.sh")) || isFile(filepath.Join(root, "bin", "activate-studio")) ||
+		isFile(filepath.Join(root, windowsExe))
 	if started && isFile(filepath.Join(root, "app", "build-info.json")) {
 		return root
 	}
@@ -469,10 +523,11 @@ func (u *Updater) payload() *payloadInfo {
 	return &payloadInfo{root: root, marker: mk, packageName: name, kind: kind}
 }
 
-// Mode is app, clone, hosted or package.
+// Mode is app, clone, hosted or package. A hosted Studio that updates
+// itself (deployment.go) is app.
 func (u *Updater) Mode() string {
 	if u.hosted() {
-		return "hosted"
+		return u.hostedMode()
 	}
 	if u.appBundle() != "" {
 		if u.bundleWritable() {
@@ -492,10 +547,14 @@ func (u *Updater) Mode() string {
 
 func (u *Updater) kit() *kit {
 	if u.appBundle() != "" {
-		k := macosKit
+		k := newKit("macos", u.MacAsset(), appName, "macOS app")
 		return &k
 	}
-	if u.payload() != nil {
+	if p := u.payload(); p != nil {
+		if isFile(filepath.Join(p.root, windowsExe)) {
+			k := u.windowsKit()
+			return &k
+		}
 		k := u.linuxKit()
 		return &k
 	}
@@ -819,7 +878,17 @@ func (u *Updater) hasApp(r release) bool {
 	return a && m && s
 }
 
-func (u *Updater) needsBuild() bool { m := u.Mode(); return m == "app" || m == "package" }
+// needsBuild: the latest release is the newest with this copy's build, which
+// a hosted Studio that does not update itself also runs, unless it has none.
+func (u *Updater) needsBuild() bool {
+	switch u.Mode() {
+	case "app", "package":
+		return true
+	case "hosted":
+		return u.kit() != nil
+	}
+	return false
+}
 
 func (u *Updater) latestRelease(channel string, needsApp bool) *release {
 	var best *release
@@ -912,7 +981,7 @@ func (u *Updater) packageMessage(info PackageInfo, available bool) string {
 func (u *Updater) refusal(mode string, rel *release, available bool) *string {
 	switch mode {
 	case "hosted":
-		return strp("This Studio is updated by its deployment.")
+		return strp(u.hostedReason())
 	case "package":
 		if info := u.packageInfo(); info != nil {
 			return strp(u.packageMessage(*info, available))
@@ -1017,25 +1086,30 @@ type latest struct {
 
 // Status is GET /api/updates, its keys in updates.ts's order.
 type Status struct {
-	Mode         string                `json:"mode"`
-	Current      current               `json:"current"`
-	Policy       settings.UpdatePolicy `json:"policy"`
-	Latest       *latest               `json:"latest"`
-	Releases     []UpdateRelease       `json:"releases"`
-	Available    bool                  `json:"available"`
-	CanInstall   bool                  `json:"canInstall"`
-	Reason       *string               `json:"reason"`
-	Command      *string               `json:"command"`
-	CommandNote  *string               `json:"commandNote"`
-	Package      *PackageInfo          `json:"package"`
-	State        string                `json:"state"`
-	Progress     *Progress             `json:"progress"`
-	Error        *string               `json:"error"`
-	CheckedAt    *string               `json:"checkedAt"`
-	Offline      bool                  `json:"offline"`
-	Previous     any                   `json:"previous"`
-	Reopen       bool                  `json:"reopen"`
-	Versions     []UpdateVersion       `json:"versions"`
+	Mode        string                `json:"mode"`
+	Current     current               `json:"current"`
+	Policy      settings.UpdatePolicy `json:"policy"`
+	Latest      *latest               `json:"latest"`
+	Releases    []UpdateRelease       `json:"releases"`
+	Available   bool                  `json:"available"`
+	CanInstall  bool                  `json:"canInstall"`
+	Reason      *string               `json:"reason"`
+	Command     *string               `json:"command"`
+	CommandNote *string               `json:"commandNote"`
+	Package     *PackageInfo          `json:"package"`
+	State       string                `json:"state"`
+	Progress    *Progress             `json:"progress"`
+	Error       *string               `json:"error"`
+	CheckedAt   *string               `json:"checkedAt"`
+	Offline     bool                  `json:"offline"`
+	Previous    any                   `json:"previous"`
+	Reopen      bool                  `json:"reopen"`
+	// Deployment: a hosted deployment that updates itself (deployment.go).
+	Deployment bool `json:"deployment,omitempty"`
+	// AdminsOnly: the person asking may not update this Studio; Reason says
+	// who may, and only the version running is given.
+	AdminsOnly   bool            `json:"adminsOnly,omitempty"`
+	Versions     []UpdateVersion `json:"versions"`
 	MoveToStable *struct {
 		Version string `json:"version"`
 	} `json:"moveToStable"`
@@ -1054,10 +1128,7 @@ func (u *Updater) status() Status {
 	mode := u.Mode()
 	pol := u.policy()
 	cur := u.running()
-	var rel *release
-	if mode != "hosted" {
-		rel = u.latestRelease(pol.Channel, u.needsBuild())
-	}
+	rel := u.latestRelease(pol.Channel, u.needsBuild())
 	available := rel != nil && IsNewer(rel.Tag, cur.Version)
 	reason := u.refusal(mode, rel, available)
 	var pkg *PackageInfo
@@ -1097,7 +1168,8 @@ func (u *Updater) status() Status {
 		s.Previous = p
 	}
 	if mode == "app" {
-		s.Reopen = u.reopenWanted(cur.Version)
+		s.Deployment = u.deployment()
+		s.Reopen = !s.Deployment && u.reopenWanted(cur.Version)
 		if r := u.stableBehind(pol, cur.Version); r != nil {
 			s.MoveToStable = &struct {
 				Version string `json:"version"`
@@ -1560,9 +1632,27 @@ func orText(v, d string) string {
 	return v
 }
 
+// checkWindows: the unpacked Windows app is this app, complete, and the
+// version the manifest says. The window's program, the server it starts and
+// the key a later update is verified with are all there.
+func (u *Updater) checkWindows(dir, version string) error {
+	for _, f := range []string{windowsExe, filepath.Join("app", "bin", "studio-server.exe"), "update-signing.pub", "manifest.json"} {
+		if !isFile(filepath.Join(dir, f)) {
+			return refuse("The new app has no %s.", f)
+		}
+	}
+	if v := u.versionOf(dir); v == "" || !sameVersion(v, version) {
+		return refuse("The new app is %s, not %s.", orText(v, "of no known version"), version)
+	}
+	return nil
+}
+
 func (u *Updater) checkBundle(dir, version string, relaunch bool) error {
-	if u.kit().flavor == "linux" {
+	switch u.kit().flavor {
+	case "linux":
 		return u.checkPayload(dir, version, relaunch)
+	case "windows":
+		return u.checkWindows(dir, version)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "Contents", "Info.plist"))
 	if err != nil {
@@ -1611,7 +1701,7 @@ func fileSHA(p string) string {
 // shellHash is the window's program: for the Linux payload the file
 // manifest.json's shell names, for the macOS app its executable.
 func (u *Updater) shellHash(bundle string) string {
-	if u.kit().flavor == "linux" {
+	if f := u.kit().flavor; f == "linux" || f == "windows" {
 		var m map[string]any
 		if !readJSON(filepath.Join(bundle, "manifest.json"), &m) {
 			return ""
@@ -1641,9 +1731,77 @@ func containsDotDot(rel string) bool {
 	return false
 }
 
+// unpackZip checks every entry is under the one app folder and unpacks the
+// zip beside the app as .<name>.new. Windows' tar reads a zip too, but not
+// every Windows the app runs on has it; Go's zip reader always is.
+func (u *Updater) unpackZip(archive string) (string, error) {
+	top := u.kit().top
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return "", refuse("The download is not a zip archive.")
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		e := strings.TrimPrefix(f.Name, "./")
+		if e == top || e == top+"/" {
+			continue
+		}
+		if !strings.HasPrefix(e, top+"/") || containsDotDot(e) || strings.Contains(e, `\`) ||
+			strings.HasPrefix(e, "/") || filepath.IsAbs(e) || f.Mode()&os.ModeSymlink != 0 {
+			return "", refuse("The archive holds %s, outside %s.", f.Name, top)
+		}
+	}
+	work, next := u.beside("unpack"), u.beside("new")
+	if err := rmTree(work); err != nil {
+		return "", err
+	}
+	if err := rmTree(next); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(work, 0o755); err != nil {
+		return "", err
+	}
+	for _, f := range zr.File {
+		e := strings.TrimPrefix(f.Name, "./")
+		dst := filepath.Join(work, filepath.FromSlash(e))
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(dst, 0o755); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
+		r, err := f.Open()
+		if err != nil {
+			return "", err
+		}
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err == nil {
+			_, err = io.Copy(out, r)
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+		}
+		r.Close()
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := os.Rename(filepath.Join(work, top), next); err != nil {
+		return "", err
+	}
+	_ = rmTree(work)
+	return next, nil
+}
+
 // unpack checks every entry is under the one app folder and unpacks it
 // beside the app as .<name>.new.
 func (u *Updater) unpack(archive string) (string, error) {
+	if u.kit().flavor == "windows" {
+		return u.unpackZip(archive)
+	}
 	top := u.kit().top
 	out, err := exec.Command("tar", "-tzf", archive).Output()
 	if err != nil {
@@ -1806,16 +1964,28 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 		return nil, err
 	}
 	os.Remove(archive)
-	if err := u.checkBundle(next, man.Version, man.RequiresRelaunch); err != nil {
+	// A deployment has no window: its run loop starts whatever payload is
+	// in place, so every release restarts the server, and the window's
+	// files are left out as the deployment leaves them out.
+	// A Windows app is one folder with the window's program in it, which
+	// cannot be replaced while it runs: every update there waits for the app
+	// to close and relaunches it.
+	relaunch := (man.RequiresRelaunch || k.flavor == "windows") && !u.deployment()
+	if err := u.checkBundle(next, man.Version, relaunch); err != nil {
 		return nil, err
+	}
+	if u.deployment() {
+		if err := withoutWindow(next, u.installRoot()); err != nil {
+			return nil, err
+		}
 	}
 	if k.flavor == "linux" {
 		if err := u.markUser(next); err != nil {
 			return nil, err
 		}
 	}
-	return &prepared{Version: man.Version, From: from, ShellChanged: u.shellHash(next) != u.shellHash(u.installRoot()),
-		StateFormat: man.StateFormat, Relaunch: man.RequiresRelaunch, Older: CompareVersions(man.Version, from) < 0}, nil
+	return &prepared{Version: man.Version, From: from, ShellChanged: !u.deployment() && u.shellHash(next) != u.shellHash(u.installRoot()),
+		StateFormat: man.StateFormat, Relaunch: relaunch, Older: CompareVersions(man.Version, from) < 0}, nil
 }
 
 // markUser: the new payload says it was installed per user, as the one it
@@ -1838,6 +2008,17 @@ func (u *Updater) restart() {
 	failed := func() {
 		u.st.State = "error"
 		u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Quit and reopen the app.")
+		if u.deployment() {
+			u.st.Error = strp("The new version is in place, but the Studio could not restart itself. Start it again as it was started (launched by its workflow: launch the workflow again).")
+		}
+	}
+	if k := u.kit(); k != nil && k.flavor == "windows" {
+		// The window quits with the server, and the helper the install
+		// started swaps the folder and opens the new app.
+		if !u.o.Restart(RelaunchExitCode) {
+			failed()
+		}
+		return
 	}
 	if k := u.kit(); (k != nil && k.flavor == "linux") || u.env("STUDIO_SUPERVISOR") == "detached" {
 		if !u.o.Restart(RelaunchExitCode) {
@@ -1897,12 +2078,32 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 	if !readable && (!restoreState || snap == nil) {
 		return refuse("%s cannot read the state here, and no snapshot it reads was chosen.", p.Version)
 	}
+	// A server whose restart after an earlier update has not happened yet
+	// still runs from that copy; removing it would remove its own program.
+	if u.runsFrom(prev) {
+		return refuse("This server still runs from the copy an earlier update replaced, so nothing was changed. Restart the Studio, then install again.")
+	}
 	reason := "before an update"
 	if p.Older {
 		reason = "before installing an older version"
 	}
 	if _, err := u.state.TakeSnapshot(state.SnapshotOpts{From: p.From, To: strp(p.Version), Reason: reason}); err != nil {
 		return refuse("The state could not be saved before the change, so nothing was changed: %s.", err.Error())
+	}
+	if u.kit().flavor == "windows" {
+		// The app's folder holds the program that is running, so it cannot
+		// be renamed from inside it: a helper outside it waits for this
+		// app to end, moves the old folder aside and the new one in, and
+		// starts it again. The server then exits with RelaunchExitCode,
+		// which quits the window too.
+		if err := u.swapWindows(p); err != nil {
+			return err
+		}
+		if err := writeJSON(u.inUpdates("pending.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())}); err != nil {
+			return err
+		}
+		_ = writeJSON(u.inUpdates("relaunch.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())})
+		return nil
 	}
 	if err := rmTree(prev); err != nil {
 		return err
@@ -2033,7 +2234,7 @@ func (u *Updater) install(rel release, o installOpts) {
 			Noted  bool    `json:"noted"`
 		}{p.From, &to, state.ISO(time.Now()), "rolled back from Settings", true})
 	}
-	if p.Relaunch {
+	if p.Relaunch && u.kit().flavor != "windows" {
 		// The new copy replaces the whole app: this server keeps running
 		// from the old copy until the app is reopened, and never restarts
 		// into it.
@@ -2225,7 +2426,7 @@ func (u *Updater) waitAfterCheck() time.Duration {
 // checkDue: that long since the last check started or succeeded, whichever
 // is later, time asleep included (the caller holds the lock).
 func (u *Updater) checkDue(now time.Time) bool {
-	if !u.policy().Check || u.Mode() == "hosted" || u.op != nil || u.inProgress() {
+	if !u.policy().Check || u.op != nil || u.inProgress() {
 		return false
 	}
 	last := u.lastTry
@@ -2239,11 +2440,14 @@ func (u *Updater) checkDue(now time.Time) bool {
 
 // Start does the bookkeeping after an update and schedules the checks: a
 // minute after start, then whenever Interval has passed by the clock,
-// looked at every Poll and when the window asks for the status.
+// looked at every Poll and when the window asks for the status. A hosted
+// Studio that does not update itself has nothing to install, so it checks
+// only when an administrator's page asks for the status.
 func (u *Updater) Start() {
 	u.mu.Lock()
 	mode := u.Mode()
 	if mode == "hosted" {
+		u.scheduled = true
 		u.mu.Unlock()
 		return
 	}
@@ -2270,7 +2474,7 @@ func (u *Updater) Start() {
 			_ = setKey(u.inUpdates("rolled-back.json"), "noted", true)
 		}
 		// Up for a minute after an update: the run loop no longer rolls back.
-		if exists(u.inUpdates("pending.json")) {
+		if mark, err := os.ReadFile(u.inUpdates("pending.json")); err == nil {
 			healthy := u.o.Timings.Healthy
 			u.spawn(func() {
 				select {
@@ -2278,8 +2482,15 @@ func (u *Updater) Start() {
 					return
 				case <-time.After(healthy):
 				}
+				// Only the mark this start found is cleared. One an update
+				// installed since wrote is that version's, cleared by its own
+				// first clean start; cleared here, the copy this server runs
+				// from would count as no longer needed.
+				if now, err := os.ReadFile(u.inUpdates("pending.json")); err == nil && !bytes.Equal(now, mark) {
+					return
+				}
 				var p struct{ From, To string }
-				readJSON(u.inUpdates("pending.json"), &p)
+				_ = json.Unmarshal(mark, &p)
 				os.Remove(u.inUpdates("pending.json"))
 				// Roll back offers no Node release, so the line names one
 				// only when the version before was a Go release.
@@ -2304,7 +2515,7 @@ func (u *Updater) Start() {
 		case <-time.After(t.FirstCheck):
 		}
 		u.mu.Lock()
-		first := u.policy().Check && u.Mode() != "hosted" && (u.lastTry.IsZero() || u.checkDue(time.Now()))
+		first := u.policy().Check && (u.lastTry.IsZero() || u.checkDue(time.Now()))
 		u.mu.Unlock()
 		if first {
 			u.Check()

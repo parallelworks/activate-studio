@@ -3,8 +3,6 @@ package kb
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -40,11 +38,11 @@ func (m *Module) LibraryListing(r *http.Request, lib Library, rel string) ([]Ent
 func (m *Module) LibraryFileText(r *http.Request, lib Library, rel string) string {
 	var o *Obj
 	var err error
-	if lib.ReadThrough || lib.Site != "" {
+	if lib.Elsewhere() {
 		o, err = m.remoteFile(r, lib, rel)
 	} else {
-		if b, rerr := os.ReadFile(filepath.Join(m.cacheRoot(lib), rel+".txt")); rerr == nil && JSTrim(string(b)) != "" {
-			return string(b)
+		if content, _, _, ok := CachedText(rel, m.cacheRoot(lib)); ok {
+			return content
 		}
 		var root string
 		if root, err = m.source(lib); err == nil {
@@ -67,7 +65,7 @@ func (m *Module) LibraryLabelled(ctx context.Context, lib Library, rel string) b
 	if lib.ID == PrimaryID {
 		eff = m.Tags.Effective(ctx, rel)
 	} else {
-		eff = m.Tags.Library.Effective(lib.ID, rel)
+		eff = m.Tags.Library.Effective(lib.StateKey(), rel)
 	}
 	own, _ := eff.Get("own")
 	inh, _ := eff.Get("inherited")

@@ -556,6 +556,9 @@ type diffOut struct {
 	Modified  []modified   `json:"modified"`
 	Renamed   []renamed    `json:"renamed"`
 	Counts    diffCounts   `json:"counts"`
+	// Changes are the changes made in the Studio between the two, with
+	// who made each (Change), the last 500.
+	Changes []Change `json:"changes"`
 }
 
 func capList[T any](xs []T) []T {
@@ -627,7 +630,7 @@ func (h *History) diff(fromID, toID string) (diffOut, error) {
 		return m
 	}
 	return diffOut{Available: true, From: meta(a), To: meta(b), Added: capList(added), Removed: capList(removed), Modified: capList(mods), Renamed: capList(ren),
-		Counts: diffCounts{len(added), len(removed), len(mods), len(ren)}}, nil
+		Counts: diffCounts{len(added), len(removed), len(mods), len(ren)}, Changes: h.changesBetween(a.TakenAt, b.TakenAt, 500)}, nil
 }
 
 func storedBytes(s []SnapshotMeta) int64 {
@@ -640,7 +643,7 @@ func storedBytes(s []SnapshotMeta) int64 {
 
 var digits = regexp.MustCompile(`^\d+$`)
 
-func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc) {
+func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc, change func(*http.Request) error) {
 	mux.HandleFunc("GET /api/kb/history", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		h.CaptureIfStale(r.Context())
 		snaps := h.List()
@@ -657,6 +660,9 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		}{h.available(), snaps, h.keep, storedBytes(snaps), checks})
 	}))
 	mux.HandleFunc("DELETE /api/kb/history/snapshot", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if err := change(r); err != nil {
+			return err
+		}
 		id := r.URL.Query().Get("id")
 		if !digits.MatchString(id) {
 			return apierr.New(400, "snapshot id required")
@@ -669,6 +675,9 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		}{snaps, storedBytes(snaps)})
 	}))
 	mux.HandleFunc("POST /api/kb/history/prune", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if err := change(r); err != nil {
+			return err
+		}
 		body := readBody(r)
 		n := 10
 		if k, ok := body["keep"]; ok {
@@ -689,6 +698,9 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		}{snaps, len(all) - len(snaps), storedBytes(snaps)})
 	}))
 	mux.HandleFunc("POST /api/kb/history/capture", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if err := change(r); err != nil {
+			return err
+		}
 		snap, err := h.Capture(r.Context())
 		if err != nil {
 			return err

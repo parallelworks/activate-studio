@@ -74,9 +74,23 @@ func lastN(s string, n int) string {
 	return string(u[len(u)-n:])
 }
 
+// callKey is the key a turn on model calls with for a person with cred,
+// as streamChat chooses it: the sidecar's for a sidecar model, else their
+// own, else "" (the gateway's). A model's last failure is remembered per
+// key (llm.ModelFailure), so it is looked up with this.
+func (m *Module) callKey(cred *modelkeys.Cred, model string) string {
+	if m.LLM.IsSidecarModel(model) {
+		return m.LLM.SidecarKey
+	}
+	if cred != nil {
+		return cred.Key
+	}
+	return ""
+}
+
 func (m *Module) listingKey(cred *modelkeys.Cred, viewer string) string {
 	if cred == nil {
-		return viewer + "|" + lastN(m.GatewayKey(), 8) + "|" + m.gatewayBase()
+		return viewer + "|" + lastN(m.deploymentModelsKey(), 8) + "|" + m.gatewayBase()
 	}
 	return viewer + "|" + lastN(cred.Key, 8) + "|" + cred.Base()
 }
@@ -131,7 +145,7 @@ func labelled(mo *jsonobj.Object, provider, engine string) *jsonobj.Object {
 func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *http.Request) (*listing, error) {
 	sidecar := m.LLM.SidecarModels(ctx)
 	var wire *llm.Listing
-	if m.GatewayKey() != "" || cred != nil {
+	if m.deploymentModelsKey() != "" || cred != nil {
 		var err error
 		key, base := "", ""
 		var ep *modelkeys.Endpoint
@@ -323,7 +337,7 @@ func objs(xs []*jsonobj.Object) []*jsonobj.Object {
 }
 
 func (m *Module) personalRequired(cred *modelkeys.Cred) bool {
-	return m.eff().RequirePersonalKey && m.A.Cfg.AuthEnabled() && !m.Keys.Disabled() && cred == nil && !m.Keys.Shared("").Active
+	return m.eff().RequirePersonalKey && m.A.Cfg.AuthEnabled() && !m.Keys.Disabled() && cred == nil
 }
 
 func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
@@ -336,12 +350,13 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 	}
 	m.refreshAccess(r, 8000)
 	cred := m.cred(r)
-	if m.GatewayKey() == "" && cred == nil && !m.LLM.SidecarConfigured() {
-		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", "no gateway credential: set PW_API_KEY or authenticate the pw CLI"))
+	if m.deploymentModelsKey() == "" && cred == nil && !m.LLM.SidecarConfigured() {
+		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", m.noCredential(r), "kind", "credential"))
 	}
-	forConfig := r.URL.Query().Get("config") == "1"
-	if !forConfig && m.personalRequired(cred) {
-		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", "This deployment requires your own model credential: add your API key or platform token in Settings, Model access."))
+	// Settings' pickers (?config=1) too: a listing is a call to the
+	// gateway, and probes the providers with a call to each.
+	if m.personalRequired(cred) {
+		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", m.signInFirstFor(r), "kind", "credential"))
 	}
 	viewer := ""
 	if u := user(r); u != nil {
@@ -397,7 +412,7 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 	}
 	models := make([]*jsonobj.Object, len(l.models))
 	for i, mo := range l.models {
-		if f, has := m.LLM.ModelFailure(objStr(mo, "id")); has {
+		if f, has := m.LLM.ModelFailure(m.callKey(cred, objStr(mo, "id")), objStr(mo, "id")); has {
 			c := mo.Clone()
 			_ = c.SetValue("callable", false)
 			_ = c.SetValue("last_error", reqbody.O("at", f.At, "auth", f.Auth, "status", f.Status))
@@ -425,7 +440,8 @@ func (m *Module) retryChoices(r *http.Request, failed string) []choice {
 	if u := user(r); u != nil {
 		viewer = strings.ToLower(u.Username)
 	}
-	key := m.listingKey(m.Keys.Resolve(userID(r)), viewer)
+	cred := m.Keys.ResolveOrSignIn(userID(r))
+	key := m.listingKey(cred, viewer)
 	m.listings.mu.Lock()
 	hit, ok := m.listings.hits[key]
 	m.listings.mu.Unlock()
@@ -438,7 +454,7 @@ func (m *Module) retryChoices(r *http.Request, failed string) []choice {
 		if id == "" || id == failed {
 			continue
 		}
-		if f, has := m.LLM.ModelFailure(id); has {
+		if f, has := m.LLM.ModelFailure(m.callKey(cred, id), id); has {
 			if t, ok := parseDate(f.At); ok && time.Since(t) < 10*time.Minute {
 				continue
 			}
@@ -465,7 +481,7 @@ func (m *Module) health(w http.ResponseWriter, r *http.Request) error {
 	cred := m.cred(r)
 	if m.personalRequired(cred) {
 		return reqbody.OK(w, reqbody.O("ok", false, "status", "key-required", "models", 0, "gatewayHost", "",
-			"message", "This deployment requires your own model credential; add it in Settings, Model access.", "lastCallFailure", nil, "checkedAt", now))
+			"message", m.signInFirstFor(r), "lastCallFailure", nil, "checkedAt", now))
 	}
 	if r.URL.Query().Get("fresh") == "1" {
 		m.LLM.InvalidateProbes()
@@ -515,11 +531,23 @@ func putStatus(o *jsonobj.Object, st modelkeys.Status) {
 	}
 }
 
+// putKeyStatus adds "activate": the person's ACTIVATE key alone, beside
+// the fields that describe the key chat uses (their endpoint, else that
+// key).
+func (m *Module) putKeyStatus(o *jsonobj.Object, sub string) {
+	a := jsonobj.New()
+	putStatus(a, m.Keys.KeyStatus(sub))
+	reqbody.Put(o, "activate", a)
+}
+
 func (m *Module) keyStatusPayload(sub string) *jsonobj.Object {
 	o := reqbody.O("authEnabled", true, "verified", true, "gatewayHost", m.gatewayHostName())
 	putStatus(o, m.Keys.Status(sub))
+	m.putKeyStatus(o, sub)
 	reqbody.Put(o, "shared", m.Keys.Shared(sub))
-	reqbody.Put(o, "sharingAllowed", m.eff().AllowKeySharing)
+	// A key is no longer shared with the deployment: no one acts with
+	// another person's credential (Settings, Accounts).
+	reqbody.Put(o, "sharingAllowed", false)
 	return o
 }
 
@@ -539,19 +567,22 @@ func (m *Module) statusFor(r *http.Request, owner string) *jsonobj.Object {
 	}
 	o := reqbody.O("authEnabled", false, "verified", true, "single", true, "gatewayHost", m.gatewayHostName())
 	putStatus(o, m.Keys.Status(owner))
+	m.putKeyStatus(o, owner)
 	reqbody.Put(o, "shared", reqbody.O("active", false))
 	reqbody.Put(o, "sharingAllowed", false)
 	return o
 }
 
+// setKeyCookies writes what the person keeps in their browser: ade_mk
+// and, beside an ACTIVATE key, ade_me (cleared when there is nothing).
 func (m *Module) setKeyCookies(w http.ResponseWriter, sub string) {
-	for _, c := range KeyCookieJar(m.Keys.Seal(sub)) {
+	for _, c := range append(KeyCookieJar(m.Keys.Seal(sub)), EndpointCookieJar(m.Keys.SealEndpoint(sub))...) {
 		w.Header().Add("Set-Cookie", c)
 	}
 }
 
 func clearKeyCookies(w http.ResponseWriter) {
-	for _, c := range KeyCookieJar(nil) {
+	for _, c := range append(KeyCookieJar(nil), EndpointCookieJar(nil)...) {
 		w.Header().Add("Set-Cookie", c)
 	}
 }
@@ -624,17 +655,27 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				return err
 			}
 			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
+			// Kept in the person's browser unless they said not to.
+			persist := true
+			if p, has := b.M()["persist"]; has && p == false {
+				persist = false
+			}
+			// A key with no base URL is the person's ACTIVATE key, one with
+			// a base URL their endpoint; saving one leaves the other.
 			if put {
 				key := jsTrim(b.Str("key"))
 				if key == "" {
 					return apierr.New(400, "key required")
 				}
-				if err := m.Keys.Set(owner, key, nil, nil); err != nil {
+				if err := m.Keys.SetPersist(owner, key, nil, nil, persist); err != nil {
 					return apierr.New(400, "%s", err.Error())
 				}
 			} else {
 				baseURL := modelkeys.NormalizeBaseURL(b.Get("baseUrl"))
-				stored := m.Keys.Resolve(owner)
+				var stored *modelkeys.Cred
+				if baseURL != nil {
+					stored = m.Keys.ResolveEndpoint(owner)
+				}
 				key := jsTrim(b.Str("key"))
 				if key == "" && baseURL != nil && stored != nil && stored.BaseURL != nil && *stored.BaseURL == *baseURL {
 					key = stored.Key
@@ -644,7 +685,7 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				}
 				opts, err := optionsFor(b, baseURL, stored)
 				if err == nil {
-					err = m.Keys.Set(owner, key, baseURL, opts)
+					err = m.Keys.SetPersist(owner, key, baseURL, opts, persist)
 				}
 				if err != nil {
 					return apierr.New(400, "%s", err.Error())
@@ -652,12 +693,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				m.LLM.InvalidateProbes()
 				m.listings.clear()
 			}
+			m.A.Providers.ForgetCredential(owner)
 			if user(r) != nil {
-				if p, has := b.M()["persist"]; has && p == false {
-					clearKeyCookies(w)
-				} else {
-					m.setKeyCookies(w, owner)
-				}
+				m.setKeyCookies(w, owner)
 			}
 			return reqbody.OK(w, m.statusFor(r, owner))
 		})
@@ -669,9 +707,36 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if owner == "" {
 			return apierr.New(403, "not verified")
 		}
-		m.Keys.Clear(owner)
+		// which: "endpoint" or "activate" removes that one and leaves the
+		// other; without it, both go, as before.
+		which := r.URL.Query().Get("which")
+		if r.Body != nil && r.ContentLength != 0 {
+			b, err := reqbody.Read(r)
+			if err != nil {
+				return err
+			}
+			if s, ok := b.Get("which").(string); ok && s != "" {
+				which = s
+			}
+		}
+		switch which {
+		case "":
+			m.Keys.Clear(owner)
+		case "endpoint", "activate":
+			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
+			m.Keys.ClearOne(owner, which == "endpoint")
+		default:
+			return apierr.New(400, "which is endpoint or activate")
+		}
+		m.LLM.InvalidateProbes()
+		m.listings.clear()
+		m.A.Providers.ForgetCredential(owner)
 		if user(r) != nil {
-			clearKeyCookies(w)
+			if which == "" {
+				clearKeyCookies(w)
+			} else {
+				m.setKeyCookies(w, owner)
+			}
 		}
 		return reqbody.OK(w, m.statusFor(r, owner))
 	})
@@ -682,14 +747,7 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if u == nil {
 			return apierr.New(403, "not verified")
 		}
-		if !m.eff().AllowKeySharing {
-			return apierr.New(403, "this deployment does not allow sharing a personal key")
-		}
-		m.Keys.Hydrate(u.ID, r.Header.Get("Cookie"))
-		if err := m.Keys.Share(u.ID, orStr(u.Name, u.Username)); err != nil {
-			return apierr.New(400, "%s", err.Error())
-		}
-		return reqbody.OK(w, m.keyStatusPayload(u.ID))
+		return apierr.New(403, "A key is no longer shared with everyone here: each person uses their own ACTIVATE sign-in or key, under Settings, Accounts.")
 	}))
 	h("POST /api/me/model-key/unshare", guard(func(w http.ResponseWriter, r *http.Request) error {
 		u := user(r)
@@ -711,9 +769,14 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 			return err
 		}
 		m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
-		stored := m.Keys.Resolve(owner)
 		typed := jsTrim(b.Str("key"))
 		baseURL := modelkeys.NormalizeBaseURL(b.Get("baseUrl"))
+		// With a base URL the stored key is the person's endpoint's;
+		// without one, the key chat uses.
+		stored := m.Keys.Resolve(owner)
+		if baseURL != nil {
+			stored = m.Keys.ResolveEndpoint(owner)
+		}
 		if baseURL == nil && stored != nil {
 			baseURL = stored.BaseURL
 		}
@@ -781,13 +844,12 @@ func (m *Module) suggestions(w http.ResponseWriter, r *http.Request) error {
 	id := r.URL.Query().Get("conversation")
 	var c *conversations.Conversation
 	if id != "" {
-		c = m.Conv.Get(id)
+		// What to say next is for the one who may: another person's chat is
+		// answered as one that is not there.
+		c, _ = m.ownChat(r, id)
 	}
 	if c == nil {
 		return reqbody.OK(w, reqbody.O("after", nil, "suggestions", []any{}))
-	}
-	if uid := userID(r); c.OwnerName() != "" && uid != "" && c.OwnerName() != uid && !m.eff().ChatSharedHistory {
-		return apierr.New(403, "not your conversation")
 	}
 	return reqbody.OK(w, SuggestNext(c))
 }

@@ -32,6 +32,8 @@ WebKitGTK gives a page nothing of a drop from a file manager, and its file choos
 
 The window's context menu offers copy and paste over text and fields. Elsewhere it is off, as Back and Reload mean nothing in an app window.
 
+Ctrl+= and Ctrl+- zoom the window in and out, in steps from 50% to 300%, and Ctrl+0 returns it to actual size. The zoom is WebKitGTK's own zoom level on the web view, as in a browser (`desktop/wails/zoom.go`), and is kept in `run/window-zoom` in the data folder for the next launch.
+
 ## The window's title bar
 
 The window draws its own title bar (a GTK header bar), which takes the color the page names in its `theme-color` tag, as the macOS window's does: the classification banner's when one is shown, so the bar and the banner read as one strip, otherwise the page's ground in its light or dark theme, following changes while the window is open. The title and the window controls switch to light or dark to read on it. A bar the window manager draws cannot take the page's color, and `GTK_CSD=1` is not used for this because GTK ignores it where no compositor runs, as in many remote desktop sessions. The last color is kept in `run/bar-color` in the data folder, so the next launch opens with it. Dialogs such as the folder chooser keep the desktop's theme.
@@ -69,6 +71,10 @@ The `.deb` carries the WebKitGTK 4.1 window shell and depends on `libwebkit2gtk-
 | `activate-studio --version` | the version, and which window shell would be used |
 
 `STUDIO_NO_BROWSER=1` starts the background server and opens nothing. In the browser mode the server keeps running after the browser closes, until `--stop`.
+
+In v1.221 and earlier, `activate-studio` typed in a terminal could leave the window waiting for the server and then, after 90 seconds, show "The Studio's server stopped (exit status -1)". **Try Again** could fail the same way. Run `activate-studio --stop` with the same `STUDIO_DATA_DIR` as the hung launch, then open the app from the applications menu or with `setsid -f activate-studio`. If you must end a stuck process by hand, first verify its PID belongs to that launch; other Studio windows under your account may still be working.
+
+The window now starts the server without a controlling terminal. The login-shell probe also detaches when util-linux `setsid` is available. Without it, when the run loop has no terminal, a small watchdog in a process group of its own runs the probe and ends that group when the probe finishes or the run loop dies, so a program the login files started in the background does not outlive the server (where `/proc` cannot be read, the watchdog notices the run loop's end at the probe's five-second limit). A launch that keeps a terminal and has no `setsid` can only end the probe's shell, not a program those files started; that program can outlive the server until it exits or the terminal session ends. A browser-only launch run as a background job in a terminal without `setsid` can still hang; start it from the applications menu or install util-linux. The login probe uses Bourne-style syntax; a fish login shell may not supply its `PATH` or Kerberos cache to the server.
 
 Settings are read from `studio.env` in the data folder (`~/.local/share/activate-studio-data`, or `STUDIO_DATA_DIR`) before every start: `PORT`, `KB_ROOT`, and the others the Studio's Settings pages write. Logs are in `logs/studio.log` there. Without `PORT` the window uses the port it used last, or 4180, or a free one.
 
@@ -128,7 +134,7 @@ An atomic exchange (`renameat2` with `RENAME_EXCHANGE`) or a symlink flip would 
 
 ### What a package install shows
 
-A `deb` copy shows, under the **Version … is available** notice and in Settings, Updates: "This copy was installed from a .deb package, so it does not update itself" with `sudo apt update` and `sudo apt install --only-upgrade activate-studio` to copy, and says to quit and reopen ACTIVATE Studio afterward. An `rpm` copy says the same with `sudo dnf upgrade --refresh activate-studio`. There is no **Update now**, no automatic install and no rollback, and the install and rollback requests are refused with the same sentence.
+A `deb` copy shows, in the **What's new** dialog of the footer's Build panel and in Settings, Updates: "This copy was installed from a .deb package, so it does not update itself" with `sudo apt update` and `sudo apt install --only-upgrade activate-studio` to copy, and says to quit and reopen ACTIVATE Studio afterward. An `rpm` copy says the same with `sudo dnf upgrade --refresh activate-studio`. There is no **Update now**, no automatic install and no rollback, and the install and rollback requests are refused with the same sentence.
 
 ## Uninstall
 
@@ -152,7 +158,7 @@ activate-studio/
 |---|---|
 | `node/` | stand-ins only: `node/bin/node` and `app/server/dist/main.js` are what the v1.187 and v1.188 updaters check for before they install, marked by `node/PLACEHOLDER` |
 | `app/` | `bin/` (`studio-server`, `semantic-map`), `lib/libonnxruntime.so.1`, `occt/` (the STEP preview's modules), the built web app, `docs/`, `CHANGELOG.md`, `build-info.json` |
-| `gufi/` | GUFI 0.8.0, the lean build (sqlite-vec, no llama.cpp), with PCRE2 and `libgomp.so.1` |
+| `gufi/` | GUFI 0.8.1, the lean build (sqlite-vec, no llama.cpp), with PCRE2 and `libgomp.so.1` |
 | `ocr/` | tesseract and leptonica with the English model |
 | `models/` | the ONNX embedding model (MiniLM) and its tokenizer |
 | `licenses/` | the licenses of ONNX Runtime and the STEP modules (LGPL) |
@@ -160,7 +166,7 @@ activate-studio/
 | `studio-recover.sh` | finishes or undoes an update cut off between its two moves (see Updates) |
 | `manifest.json` | what it was built from and the system libraries it needs |
 
-The window shell is a small Go program (Wails v2, `desktop/wails`) that links to the computer's GTK and WebKitGTK. It starts the server through `studio-run.sh --once`, waits for `/api/version`, and shows the Studio through a reverse proxy it serves on 127.0.0.1, which gives the page the same bridge the macOS window gives (folder chooser, following the server to another port, relaunch after an update, downloads into `~/Downloads`, links that leave the Studio opening in the browser). It starts the server again after exit 75 or 76, shows an error with **Try Again** after any other exit, and ends the server and everything it started when the window closes, on TERM, and when the shell itself is killed (a guard process does that).
+The window shell is a small Go program (Wails v2, `desktop/wails`) that links to the computer's GTK and WebKitGTK. It starts the server through `studio-run.sh --once`, waits for `/api/version`, and shows the Studio through a reverse proxy it serves on 127.0.0.1 (which passes WebSockets and tells the server, in `X-Forwarded-Host`, the address the page was loaded from), which gives the page the same bridge the macOS window gives (folder chooser, following the server to another port, relaunch after an update, downloads into `~/Downloads`, links that leave the Studio opening in the browser). It starts the server again after exit 75 or 76, shows an error with **Try Again** after any other exit, and ends the server and everything it started when the window closes, on TERM, and when the shell itself is killed (a guard process does that).
 
 This is the Go version, the default of `deploy/linux/build_app.sh` (`STUDIO_SERVER=go-only`, docs/UPDATES.md "The Go version"). The payload of v1.188 and earlier (`STUDIO_SERVER=node`) has instead Node 26 in `node/` with `libatomic.so.1`, python-build-standalone 3.12 in `python/` with pypdf, xlrd, olefile, onnxruntime, tokenizers and numpy, the Node server with its production `node_modules` and the indexer in `app/`, GUFI with sqlite-lembed, and the GGUF model. The window shell reads the tree at each start of the server: `"server": "go"` in `manifest.json` (or `STUDIO_GO_SERVER=1`) starts the Go server through `studio-run.sh`, and a rollback to a Node payload under a running window starts Node.
 

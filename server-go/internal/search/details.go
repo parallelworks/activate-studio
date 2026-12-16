@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
@@ -87,11 +88,15 @@ var counts = struct {
 	order []string
 }{m: map[string]*countEntry{}}
 
-// InvalidateCounts is the count cache's part of invalidateDbList.
+// InvalidateCounts is the count cache's part of invalidateDbList. It
+// drops the details kept for a moment too, which hold counts.
 func InvalidateCounts() {
 	counts.Lock()
 	counts.m, counts.order = map[string]*countEntry{}, nil
 	counts.Unlock()
+	detailsCache.Lock()
+	detailsCache.m, detailsCache.order = map[string]detailsEntry{}, nil
+	detailsCache.Unlock()
 }
 
 func (e *Engine) countStamp(root string) (string, bool) {
@@ -165,8 +170,24 @@ func (e *Engine) TreeStats(ctx context.Context, root, sub string) (TreeStats, er
 	}
 }
 
+// treeStatsNow is the counts summed from each index folder's rows, kept
+// while its db.db is unchanged, for an index here; else a walk.
 func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats, error) {
-	ext := `lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '' END)`
+	if e.Tags != nil && !strings.HasPrefix(root, libraries.RemotePrefix) && e.gufiInstalled() {
+		at := root
+		if at == "" {
+			at = e.GufiIndex
+		}
+		if rows, labels, ok := e.Tags.CountRows(ctx, at, sub, true); ok {
+			return treeStatsOf(rows, labels), nil
+		}
+	}
+	return e.treeStatsWalk(ctx, root, sub)
+}
+
+// treeStatsWalk is the counts by two gufi_query walks of root/sub.
+func (e *Engine) treeStatsWalk(ctx context.Context, root, sub string) (TreeStats, error) {
+	ext := kb.ExtSQL
 	type res struct {
 		rows [][]string
 		err  error
@@ -197,6 +218,15 @@ func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats,
 	if err != nil {
 		return TreeStats{}, err
 	}
+	if tr.err != nil {
+		tr.rows = nil
+	}
+	return treeStatsOf(rows, tr.rows), nil
+}
+
+// treeStatsOf is the counts from the walks' rows: sizes by type with the
+// \x01 totals, and label counts.
+func treeStatsOf(rows, labelRows [][]string) TreeStats {
 	st := TreeStats{ByExt: []TypeCount{}, Labels: []LabelCount{}}
 	at := func(r []string, i int) string {
 		if i < len(r) {
@@ -230,17 +260,15 @@ func (e *Engine) treeStatsNow(ctx context.Context, root, sub string) (TreeStats,
 		st.ByExt = st.ByExt[:8]
 	}
 	lc := &labelCounts{m: map[string]float64{}}
-	if tr.err == nil {
-		for _, r := range tr.rows {
-			for _, t := range strings.Split(at(r, 0), ",") {
-				if t = strings.TrimSpace(t); t != "" {
-					lc.add(t, numOrZero(at(r, 1)))
-				}
+	for _, r := range labelRows {
+		for _, t := range strings.Split(at(r, 0), ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				lc.add(t, numOrZero(at(r, 1)))
 			}
 		}
 	}
 	st.Labels = lc.top(12)
-	return st, nil
+	return st
 }
 
 type labelCounts struct {
@@ -351,12 +379,32 @@ func (e *Engine) kindOf(l libraries.Library, viewer libraries.Viewer) string {
 	switch {
 	case l.Primary:
 		return "Main folder"
+	case l.Bucket != nil:
+		where := l.Bucket.Label
+		if where == "" {
+			where = strings.TrimPrefix(l.Bucket.Location, "rclone:")
+		}
+		if l.Bucket.Path != "" {
+			where += ", " + l.Bucket.Path
+		}
+		if l.Bucket.PW() {
+			return "Indexed from a listing of the ACTIVATE bucket " + where
+		}
+		return "Indexed from a listing of " + where
 	case l.Build != nil:
 		return "Built from a folder on this computer"
 	case l.Site == "":
 		return "GUFI index on this computer"
 	}
 	d := e.userDef(viewer, l.ID)
+	// The card adds whether it is read only, so these say whose account
+	// reads it.
+	if d != nil && d.Space != nil {
+		return "Your library on " + remote.ShortName(l.Site) + ", as " + d.Space.Account
+	}
+	if d != nil && d.Shared != nil {
+		return "Shared by " + d.Shared.From + " on " + remote.ShortName(l.Site) + ", as " + d.Shared.Account
+	}
 	if d != nil && d.Build != nil {
 		over := "pw ssh"
 		if d.IsSSH() {
@@ -595,7 +643,7 @@ func (e *Engine) withKeptLabels(l libraries.Library, sub string, v Details) Deta
 	if l.Primary || e.Tags == nil {
 		return v
 	}
-	ents := e.Tags.Library.Entries(l.ID)
+	ents := e.Tags.Library.Entries(kb.StateKey(l.ID, l.IndexRoot))
 	m := entriesMap(ents)
 	key := strings.Trim(sub, "/")
 	own := uniqStr(append(append([]string{}, v.Labels.Own...), m[key]...))

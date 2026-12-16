@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The multi-user bed walk's Playwright (walk.mjs), installed outside the workspace",
+  "dependencies": {
+    "playwright": "1.62.1"
+  }
+}

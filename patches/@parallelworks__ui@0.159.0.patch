@@ -1,0 +1,1150 @@
+diff --git a/dist/ai/components/ChatMessageList.js b/dist/ai/components/ChatMessageList.js
+index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b71f94be9a 100644
+--- a/dist/ai/components/ChatMessageList.js
++++ b/dist/ai/components/ChatMessageList.js
+@@ -7,6 +7,7 @@ import { CheckIcon } from "../../icons/CheckIcon.js";
+ import { ClockIcon } from "../../icons/ClockIcon.js";
+ import { useChat, useChatStream } from "../core/ChatProvider.js";
+ import { useChatConfig } from "../core/config.js";
++import { onScreen } from "../core/onScreen.js";
+ import { ReaderHoldContext } from "../core/readerHold.js";
+ import { laterSlice, replyOf, sliceReplies } from "../core/replySlices.js";
+ import { RowMemoryContext, createRowMemory, useExpandAll } from "../core/rowMemory.js";
+@@ -76,6 +77,9 @@ function heldRows(content) {
+ 	return rows.filter((row) => row !== null);
+ }
+ var READ_PARTS = 50;
++/** How often a hidden list, whose rows' text can't be read, looks whether it
++*  shows again. */
++var HIDDEN_WAIT_MS = 500;
+ /** The next messages to read for a search: those the list doesn't draw and
+ *  hasn't read, about READ_PARTS parts of them, nearest the window first. With a
+ *  query, only those whose stored text holds it. */
+@@ -95,12 +99,51 @@ function unread(messages, start, end, index, query) {
+ 	}
+ 	return picked.sort((a, b) => a - b).flatMap((i) => messages[i] ?? []);
+ }
++var NO_STREAM = {
++	isThinking: false,
++	streamingContent: "",
++	streamingReasoning: "",
++	streamingParts: [],
++	thinkingStartTime: null
++};
++/** A finger on the thread. It reads back when it moves down the screen, as a
++*  wheel turned up does, and the list lets go of the latest turn then, if
++*  there is anything above to read. A finger moving up reads on and keeps it.
++*  iPadOS fires touchmove for any drag, including one at the end of a thread
++*  that cannot move, and no scroll followed to take the list back, so "Jump
++*  to latest" stayed up at the latest turn: a touch that moved nothing gives
++*  the list back to the end. */
++var TOUCH_SLOP = 4;
++function releaseTouch(el, { release, repin }) {
++	let low = null;
++	let top = 0;
++	return {
++		start(e) {
++			low = e.touches?.[0]?.clientY ?? null;
++			top = el.scrollTop;
++		},
++		move(e) {
++			const y = e.touches?.[0]?.clientY;
++			if (y === void 0 || low === null) {
++				release();
++				return;
++			}
++			if (y - low > TOUCH_SLOP && el.scrollTop > 0) release();
++			low = Math.min(low, y);
++		},
++		end() {
++			low = null;
++			if (Math.abs(el.scrollTop - top) < 1 && el.scrollHeight - el.scrollTop - el.clientHeight < 24) repin();
++		}
++	};
++}
+ var jumpClasses = "chat-composer chat-jump rounded-full px-3 py-1.5 text-xs font-medium theme-text transition-colors";
+ var pinFrameClasses = "relative flex min-h-0 flex-1 flex-col";
+ function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, queuedMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
+ 	const messages = useMemo(() => sliceReplies(given), [given]);
+ 	const { adapter, isStreaming: providerStreaming } = useChat();
+-	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = useChatStream();
++	const providerStream = useChatStream();
++	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 ? providerStream : NO_STREAM;
+ 	const isStreaming = isStreamingProp ?? providerStreaming;
+ 	const conversationId = messages[0]?.conversationId;
+ 	const textInParts = streamingParts.some((part) => part.kind === "text");
+@@ -219,10 +262,16 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	const readerRef = useRef(null);
+ 	useEffect(() => {
+ 		if (!indexing || !textIndex || reading.length > 0) return;
+-		const timer = setTimeout(() => {
++		let timer;
++		const read = () => {
++			if (!onScreen(readerRef.current)) {
++				timer = setTimeout(read, HIDDEN_WAIT_MS);
++				return;
++			}
+ 			const next = unread(messages, start, end, textIndex, readsStored);
+ 			if (next.length > 0) setReading(next);
+-		}, 0);
++		};
++		timer = setTimeout(read, 0);
+ 		return () => clearTimeout(timer);
+ 	}, [
+ 		indexing,
+@@ -237,7 +286,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	useLayoutEffect(() => {
+ 		if (reading.length === 0 || !textIndex) return;
+ 		const rows = [...readerRef.current?.children ?? []];
+-		for (const message of reading) {
++		if (onScreen(readerRef.current)) for (const message of reading) {
+ 			const row = rows.find((r) => r instanceof HTMLElement && r.dataset["row"] === message.id);
+ 			textIndex.set(message, row ? visibleText(row) : "");
+ 		}
+@@ -289,7 +338,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		const lowest = keep.length > 0 ? Math.min(...keep) : indexOfRow(rows.at(-1));
+ 		const highest = keep.length > 0 ? Math.max(...keep) : indexOfRow(rows[0]);
+ 		const remember = (gone) => {
+-			const index = windowRef.current.textIndex;
++			const index = onScreen(content) ? windowRef.current.textIndex : void 0;
+ 			for (const row of index ? rows : []) {
+ 				const message = all[indexOfRow(row)];
+ 				if (message && gone(indexOfRow(row))) index?.set(message, visibleText(row));
+@@ -309,6 +358,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	}, []);
+ 	const isNearBottomRef = useRef(true);
+ 	const lastScrollTopRef = useRef(0);
++	const dockHeightRef = useRef(null);
+ 	const [pinned, setPinned] = useState(true);
+ 	const touchedAtRef = useRef(Number.NEGATIVE_INFINITY);
+ 	const releaseReaderHold = useCallback(() => {
+@@ -317,7 +367,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	const handleScroll = useCallback(() => {
+ 		if (!containerRef.current) return;
+ 		const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
+-		const scrolledDown = scrollTop >= lastScrollTopRef.current;
++		const dockHeight = dockRef.current?.offsetHeight ?? 0;
++		const lastDockHeight = dockHeightRef.current ?? dockHeight;
++		const clamped = isNearBottomRef.current && dockHeight !== lastDockHeight && lastScrollTopRef.current - scrollTop < Math.max(dockHeight, lastDockHeight);
++		dockHeightRef.current = dockHeight;
++		const scrolledDown = clamped || scrollTop >= lastScrollTopRef.current;
+ 		lastScrollTopRef.current = scrollTop;
+ 		const { messages: all, end: last } = windowRef.current;
+ 		if (scrollHeight - scrollTop - clientHeight < 24) {
+@@ -326,15 +380,21 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		setPinned(isNearBottomRef.current);
+ 		fitWindow();
+ 	}, [fitWindow]);
++	const raiseFloor = useCallback(() => {
++		const floor = floorRef.current;
++		const height = contentRef.current?.offsetHeight ?? 0;
++		if (floor && height > (Number.parseFloat(floor.style.minHeight) || 0)) floor.style.minHeight = `${height}px`;
++	}, []);
+ 	const followBottom = useCallback(() => {
+ 		const el = containerRef.current;
+ 		if (!el || !isNearBottomRef.current) return;
+ 		handleScroll();
+ 		if (isNearBottomRef.current) {
++			raiseFloor();
+ 			el.scrollTop = el.scrollHeight;
+ 			lastScrollTopRef.current = el.scrollTop;
+ 		}
+-	}, [handleScroll]);
++	}, [handleScroll, raiseFloor]);
+ 	const jumpToLatest = useCallback(() => {
+ 		const el = containerRef.current;
+ 		if (el) {
+@@ -398,23 +458,35 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	useEffect(() => {
+ 		const container = containerRef.current;
+ 		if (!container) return;
+-		const releaseOnWheelUp = (e) => {
+-			if (e.deltaY < 0) {
+-				isNearBottomRef.current = false;
+-				setPinned(false);
+-			}
+-		};
+-		const releaseOnTouch = () => {
++		const release = () => {
+ 			isNearBottomRef.current = false;
+ 			setPinned(false);
+ 		};
++		const releaseOnWheelUp = (e) => {
++			if (e.deltaY < 0 && container.scrollTop > 0) release();
++		};
++		const touch = releaseTouch(container, {
++			release,
++			repin: () => {
++				const { messages: all, end: last } = windowRef.current;
++				if (last !== all.length) return;
++				isNearBottomRef.current = true;
++				setPinned(true);
++			}
++		});
+ 		container.addEventListener("scroll", handleScroll);
+ 		container.addEventListener("wheel", releaseOnWheelUp, { passive: true });
+-		container.addEventListener("touchmove", releaseOnTouch, { passive: true });
++		container.addEventListener("touchstart", touch.start, { passive: true });
++		container.addEventListener("touchmove", touch.move, { passive: true });
++		container.addEventListener("touchend", touch.end, { passive: true });
++		container.addEventListener("touchcancel", touch.end, { passive: true });
+ 		return () => {
+ 			container.removeEventListener("scroll", handleScroll);
+ 			container.removeEventListener("wheel", releaseOnWheelUp);
+-			container.removeEventListener("touchmove", releaseOnTouch);
++			container.removeEventListener("touchstart", touch.start);
++			container.removeEventListener("touchmove", touch.move);
++			container.removeEventListener("touchend", touch.end);
++			container.removeEventListener("touchcancel", touch.end);
+ 		};
+ 	}, [handleScroll, hasContent]);
+ 	const [anchor, setAnchor] = useState(null);
+@@ -502,6 +574,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		} else if (el && kept?.row.isConnected) {
+ 			const moved = kept.row.getBoundingClientRect().top - kept.top;
+ 			if (Math.abs(moved) >= 1) {
++				raiseFloor();
+ 				el.scrollTop += moved;
+ 				lastScrollTopRef.current = el.scrollTop;
+ 			}
+@@ -513,7 +586,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		end,
+ 		loadingRow,
+ 		asksForEarlier,
+-		fitWindow
++		fitWindow,
++		raiseFloor
+ 	]);
+ 	useEffect(() => {
+ 		if (messageCount === 0) {
+@@ -552,6 +626,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		});
+ 		observer.observe(content);
+ 		if (dock) observer.observe(dock);
++		if (containerRef.current) observer.observe(containerRef.current);
+ 		return () => {
+ 			observer.disconnect();
+ 			content.removeEventListener("click", touched, true);
+diff --git a/dist/ai/components/TranscriptFind.js b/dist/ai/components/TranscriptFind.js
+index 04f83620e1074b82887f53bac24aa0a7662501cb..71e624e054766add46730fb466851c314c1cd642 100644
+--- a/dist/ai/components/TranscriptFind.js
++++ b/dist/ai/components/TranscriptFind.js
+@@ -13,6 +13,9 @@ import { isMac } from "../utils.js";
+ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { jsx, jsxs } from "react/jsx-runtime";
+ // src/ai/components/TranscriptFind.tsx
++/** How often a hidden transcript that changed, in which nothing can be found,
++*  looks whether it shows again. */
++var HIDDEN_WAIT_MS = 500;
+ var MATCHES = "transcript-find";
+ var CURRENT = "transcript-find-current";
+ var NONE = {
+@@ -465,7 +468,11 @@ function useTranscriptFind(root, enabled, source) {
+ 		let timer;
+ 		const again = () => {
+ 			if (timer) return;
+-			timer = setTimeout(() => {
++			timer = setTimeout(function find() {
++				if (!onScreen(target)) {
++					timer = setTimeout(find, HIDDEN_WAIT_MS);
++					return;
++				}
+ 				timer = void 0;
+ 				run();
+ 			}, 200);
+diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
+index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a2a1b38a3 100644
+--- a/dist/ai/core/ChatProvider.js
++++ b/dist/ai/core/ChatProvider.js
+@@ -70,6 +70,7 @@ function historyMessages(messages, selectedProvider) {
+ 	});
+ }
+ var NO_TOOLS = [];
++var NEW_CONVERSATION = "new";
+ var WATCH_POLL_MS = 1e3;
+ var ChatContext = createContext(void 0);
+ var ChatStreamContext = createContext(void 0);
+@@ -108,7 +109,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	const [streamOwner] = useState(() => ({}));
+ 	const followingRef = useRef(null);
+ 	const watchingRef = useRef(null);
+-	const { onStreamingChunk, startStreaming, stopAnimationLoop, drainReveal, afterReveal, resetAnimationRefs, targetStreamContentRef, streamActiveRef, streamingConversationIdRef, backgroundStreamsRef, abortControllerRef } = useSSEStream(dispatch);
++	const { onStreamingChunk, startStreaming, stopAnimationLoop, drainReveal, afterReveal, resetAnimationRefs, targetStreamContentRef, revealedLengthRef, streamActiveRef, streamingConversationIdRef, backgroundStreamsRef, abortControllerRef } = useSSEStream(dispatch);
+ 	const currentConversationIdRef = useRef(null);
+ 	const inputFocusPendingRef = useRef(null);
+ 	const consumeInputFocus = useCallback((conversationId) => {
+@@ -148,8 +149,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		selectedProviderRef.current = state.selectedProvider;
+ 	}, [state.selectedProvider]);
+ 	const isSelectedModelAvailable = !!state.selectedProvider && (!state.hasLoadedModels || state.models.some((m) => m.id === state.selectedProvider));
+-	const isSendingRef = useRef(false);
+-	const pendingQueueRef = useRef([]);
++	const sendingRef = useRef(/* @__PURE__ */ new Set());
++	const queuesRef = useRef(/* @__PURE__ */ new Map());
++	const queueDueRef = useRef(/* @__PURE__ */ new Set());
+ 	const sendMessageRef = useRef(null);
+ 	const loadConversations = useCallback(async () => {
+ 		if (!hasLoadedConversationsRef.current) dispatch({
+@@ -172,36 +174,56 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			});
+ 		}
+ 	}, [adapter]);
++	const queuedMessage = useCallback((held) => ({
++		id: held.id,
++		role: "user",
++		content: held.content,
++		timestamp: held.timestamp,
++		author: currentUser,
++		attachments: attachmentRefs(held.attachmentIds, held.attachmentMeta)
++	}), [currentUser]);
+ 	const streamingToConversationRef = useRef(null);
+ 	const loadSequenceRef = useRef(0);
+-	const releaseSends = useCallback((sent) => {
+-		const next = sent ? heldSendArgs(pendingQueueRef.current) : null;
+-		if (next) {
+-			pendingQueueRef.current = [];
+-			dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
++	const takeQueue = useCallback((id) => {
++		const held = queuesRef.current.get(id) ?? [];
++		queuesRef.current.delete(id);
++		queueDueRef.current.delete(id);
++		if (held.length && currentConversationIdRef.current === id) dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
++		return held;
++	}, []);
++	const sendQueue = useCallback((id) => {
++		if (sendingRef.current.has(id)) return;
++		if (currentConversationIdRef.current !== id) {
++			if (queuesRef.current.get(id)?.length) queueDueRef.current.add(id);
++			return;
+ 		}
++		const next = heldSendArgs(takeQueue(id));
++		if (next) sendMessageRef.current?.(...next);
++	}, [takeQueue]);
++	const releaseSends = useCallback((id, sent) => {
+ 		setTimeout(() => {
+-			isSendingRef.current = false;
+-			if (next) sendMessageRef.current?.(...next);
++			sendingRef.current.delete(id);
++			if (sent) sendQueue(id);
+ 		}, 0);
+-	}, []);
++	}, [sendQueue]);
+ 	const followReply = useCallback((id, live) => {
+ 		followingRef.current = live;
+-		isSendingRef.current = true;
++		sendingRef.current.add(id);
+ 		abortControllerRef.current = live.controller;
++		const drawn = () => streamingConversationIdRef.current === id;
+ 		live.follower = {
+-			onContent: onStreamingChunk,
+-			onReasoning: (reasoning) => dispatch({
++			onContent: (chunk) => onStreamingChunk(id, chunk),
++			onReasoning: (reasoning) => drawn() && dispatch({
+ 				type: "APPEND_STREAMING_REASONING",
+ 				reasoning,
+ 				conversationId: id
+ 			}),
+-			onPart: (delta) => afterReveal(() => dispatch({
++			onPart: (delta) => drawn() && afterReveal(() => dispatch({
+ 				type: "APPLY_STREAMING_PART",
+ 				delta,
+ 				conversationId: id
+ 			})),
+-			onUsage: (usage) => dispatch({
++			onUsage: (usage) => drawn() && dispatch({
+ 				type: "SET_STREAMING_USAGE",
+ 				usage,
+ 				conversationId: id
+@@ -227,9 +249,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					type: "CLEAR_STREAMING_CONTENT",
+ 					conversationId: id
+ 				});
+-				if (followingRef.current !== live) return;
+-				followingRef.current = null;
+-				releaseSends(!!message);
++				if (followingRef.current === live) followingRef.current = null;
++				releaseSends(id, !!message);
+ 			}
+ 		};
+ 	}, [
+@@ -247,7 +268,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			reply
+ 		};
+ 		watchingRef.current = watch;
+-		isSendingRef.current = true;
++		sendingRef.current.add(id);
+ 		streamingConversationIdRef.current = id;
+ 		targetStreamContentRef.current = reply.content;
+ 		streamActiveRef.current = true;
+@@ -267,7 +288,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			if (next === void 0 || next?.messageId === watch.reply.messageId) {
+ 				if (next) {
+ 					const text = next.content.slice(watch.reply.content.length);
+-					if (text) onStreamingChunk(text);
++					if (text) onStreamingChunk(id, text);
+ 					const reasoning = next.reasoning.slice(watch.reply.reasoning.length);
+ 					if (reasoning) dispatch({
+ 						type: "APPEND_STREAMING_REASONING",
+@@ -303,7 +324,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				type: "SET_CURRENT_CONVERSATION",
+ 				conversation
+ 			});
+-			releaseSends(true);
++			releaseSends(id, true);
+ 		};
+ 		setTimeout(poll, WATCH_POLL_MS);
+ 	}, [
+@@ -321,21 +342,41 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		watchingRef.current = null;
+ 	}, []);
+ 	const loadConversation = useCallback(async (id) => {
+-		if (streamingToConversationRef.current === id && currentConversationIdRef.current === id) return;
++		const sequence = ++loadSequenceRef.current;
++		if (streamingToConversationRef.current === id && currentConversationIdRef.current === id && (streamingConversationIdRef.current === id || !backgroundStreamsRef.current.get(id)?.isActive)) {
++			dispatch({
++				type: "SET_LOADING_CONVERSATION",
++				isLoadingConversation: false
++			});
++			return;
++		}
+ 		if (watchingRef.current && watchingRef.current.id !== id) {
++			sendingRef.current.delete(watchingRef.current.id);
+ 			watchingRef.current = null;
+-			isSendingRef.current = false;
+ 		}
+-		if (streamingConversationIdRef.current && streamingConversationIdRef.current !== id) resetAnimationRefs();
+-		const bgStream = backgroundStreamsRef.current.get(id);
++		if (streamingConversationIdRef.current && streamingConversationIdRef.current !== id) {
++			const left = streamingConversationIdRef.current;
++			resetAnimationRefs();
++			streamingConversationIdRef.current = null;
++			dispatch({
++				type: "SET_STREAMING",
++				isStreaming: false,
++				conversationId: left
++			});
++			dispatch({
++				type: "CLEAR_STREAMING_CONTENT",
++				conversationId: left
++			});
++		}
+ 		dispatch({
+ 			type: "SET_LOADING_CONVERSATION",
+ 			isLoadingConversation: true
+ 		});
+-		const sequence = ++loadSequenceRef.current;
++		const wasLive = !!backgroundStreamsRef.current.get(id)?.isActive;
+ 		let conversation;
+ 		try {
+ 			conversation = await adapter.conversations.get(id);
++			if (wasLive && !conversation.generating && !backgroundStreamsRef.current.has(id)) conversation = await adapter.conversations.get(id);
+ 		} catch (error) {
+ 			if (loadSequenceRef.current !== sequence) return;
+ 			dispatch({
+@@ -343,6 +384,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				isLoadingConversation: false
+ 			});
+ 			toast.error(errorText(error));
++			streamingConversationIdRef.current = null;
+ 			currentConversationIdRef.current = null;
+ 			dispatch({
+ 				type: "SET_CURRENT_CONVERSATION",
+@@ -355,26 +397,43 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			type: "SET_LOADING_CONVERSATION",
+ 			isLoadingConversation: false
+ 		});
++		const returned = currentConversationIdRef.current !== id;
+ 		currentConversationIdRef.current = id;
+ 		dispatch({
+ 			type: "SET_CURRENT_CONVERSATION",
+ 			conversation
+ 		});
++		if (returned) {
++			for (const held of queuesRef.current.get(id) ?? []) dispatch({
++				type: "ADD_QUEUED_MESSAGE",
++				message: queuedMessage(held),
++				conversationId: id
++			});
++			if (queueDueRef.current.has(id)) setTimeout(() => sendQueue(id), 0);
++		}
++		const bgStream = backgroundStreamsRef.current.get(id);
+ 		if (bgStream?.isActive) {
++			resetAnimationRefs();
+ 			streamingConversationIdRef.current = id;
+ 			targetStreamContentRef.current = bgStream.content;
++			revealedLengthRef.current = bgStream.content.length;
+ 			streamActiveRef.current = true;
++			const inParts = bgStream.parts.reduce((n, part) => part.kind === "text" ? n + part.text.length : n, 0);
+ 			dispatch({
+ 				type: "RESTORE_BACKGROUND_STREAM",
+-				content: "",
++				content: bgStream.content,
+ 				reasoning: bgStream.reasoning,
+-				parts: bgStream.parts
++				parts: bgStream.parts.length && inParts < bgStream.content.length ? applyPartDelta(bgStream.parts, {
++					type: "text",
++					text: bgStream.content.slice(inParts)
++				}) : bgStream.parts
+ 			});
+ 			startStreaming(id);
+ 			if (bgStream.owner !== streamOwner) followReply(id, bgStream);
+ 		} else if (conversation.generating) watchReply(id, conversation.generating);
+ 	}, [
+ 		adapter,
++		sendQueue,
+ 		streamOwner,
+ 		followReply,
+ 		watchReply,
+@@ -477,6 +536,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			toast.error(errorText(error));
+ 			return false;
+ 		}
++		queuesRef.current.delete(id);
+ 		dispatch({
+ 			type: "REMOVE_CONVERSATION",
+ 			conversationId: id
+@@ -508,6 +568,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			follower: null
+ 		};
+ 		backgroundStreamsRef.current.set(targetConversationId, live);
++		const drawn = () => streamingConversationIdRef.current === targetConversationId;
++		const superseded = () => {
++			const now = backgroundStreamsRef.current.get(targetConversationId);
++			return !!now && now !== live;
++		};
+ 		let finished = null;
+ 		dispatch({
+ 			type: "SET_STREAMING",
+@@ -538,13 +603,13 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 						text: chunk
+ 					});
+ 					live.content += chunk;
+-					onStreamingChunk(chunk);
++					onStreamingChunk(targetConversationId, chunk);
+ 					live.follower?.onContent(chunk);
+ 				},
+ 				onReasoning: (reasoning) => {
+ 					markStreamStart();
+ 					thinkingEnd = Date.now();
+-					dispatch({
++					if (drawn()) dispatch({
+ 						type: "APPEND_STREAMING_REASONING",
+ 						reasoning,
+ 						conversationId: targetConversationId
+@@ -553,7 +618,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					live.follower?.onReasoning(reasoning);
+ 				},
+ 				onUsage: (usage) => {
+-					dispatch({
++					if (drawn()) dispatch({
+ 						type: "SET_STREAMING_USAGE",
+ 						usage,
+ 						conversationId: targetConversationId
+@@ -571,7 +636,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 						kind: "text",
+ 						text: liveText
+ 					}], delta);
+-					afterReveal(() => dispatch({
++					if (drawn()) afterReveal(() => dispatch({
+ 						type: "APPLY_STREAMING_PART",
+ 						delta,
+ 						conversationId: targetConversationId
+@@ -580,7 +645,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					live.follower?.onPart(delta);
+ 				}
+ 			}, controller.signal);
+-			await drainReveal();
++			if (drawn()) await drainReveal();
+ 			const thinkingDuration = assistantReasoning && thinkingStart !== null ? (thinkingEnd ?? Date.now()) - thinkingStart : null;
+ 			const assistantMessage = {
+ 				id: assistantMessageId || crypto.randomUUID(),
+@@ -609,28 +674,32 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			onFailure(replyFailure(error));
+ 			return "failed";
+ 		} finally {
+-			abortControllerRef.current = null;
+-			const { unrevealed } = stopAnimationLoop();
+-			if (unrevealed) dispatch({
+-				type: "APPEND_STREAMING_CONTENT",
+-				content: unrevealed,
+-				conversationId: targetConversationId
+-			});
+-			streamingConversationIdRef.current = null;
+-			if (backgroundStreamsRef.current.get(targetConversationId) === live) backgroundStreamsRef.current.delete(targetConversationId);
++			if (abortControllerRef.current === controller) abortControllerRef.current = null;
++			if (!superseded()) {
++				if (drawn()) {
++					const { unrevealed } = stopAnimationLoop();
++					if (unrevealed) dispatch({
++						type: "APPEND_STREAMING_CONTENT",
++						content: unrevealed,
++						conversationId: targetConversationId
++					});
++					streamingConversationIdRef.current = null;
++				}
++				backgroundStreamsRef.current.delete(targetConversationId);
++				setTimeout(() => {
++					if (streamingToConversationRef.current === targetConversationId && !backgroundStreamsRef.current.has(targetConversationId)) streamingToConversationRef.current = null;
++				}, 500);
++				dispatch({
++					type: "SET_STREAMING",
++					isStreaming: false,
++					conversationId: targetConversationId
++				});
++				dispatch({
++					type: "CLEAR_STREAMING_CONTENT",
++					conversationId: targetConversationId
++				});
++			}
+ 			live.follower?.onFinish(finished);
+-			setTimeout(() => {
+-				streamingToConversationRef.current = null;
+-			}, 500);
+-			dispatch({
+-				type: "SET_STREAMING",
+-				isStreaming: false,
+-				conversationId: targetConversationId
+-			});
+-			dispatch({
+-				type: "CLEAR_STREAMING_CONTENT",
+-				conversationId: targetConversationId
+-			});
+ 		}
+ 	}, [
+ 		adapter,
+@@ -645,31 +714,26 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		streamOwner
+ 	]);
+ 	const sendMessage = useCallback(async (content, attachmentIds, parentId, attachmentMeta, precedingMessages) => {
+-		if (isSendingRef.current) {
++		if (sendingRef.current.has(currentConversationIdRef.current ?? NEW_CONVERSATION)) {
+ 			const convId = currentConversationIdRef.current;
+ 			if (!convId) return false;
+ 			const MAX_QUEUED_MESSAGES = 10;
+-			if (pendingQueueRef.current.length >= MAX_QUEUED_MESSAGES) {
++			const queue = queuesRef.current.get(convId) ?? [];
++			if (queue.length >= MAX_QUEUED_MESSAGES) {
+ 				toast.error(`You can queue up to ${MAX_QUEUED_MESSAGES} messages while waiting for a response`);
+ 				return false;
+ 			}
+-			const queuedId = crypto.randomUUID();
+-			pendingQueueRef.current.push({
+-				id: queuedId,
++			const held = {
++				id: crypto.randomUUID(),
+ 				content,
+ 				attachmentIds: attachmentIds ? [...attachmentIds] : [],
+-				attachmentMeta: attachmentMeta ? { ...attachmentMeta } : {}
+-			});
++				attachmentMeta: attachmentMeta ? { ...attachmentMeta } : {},
++				timestamp: DateTime.now().toISO()
++			};
++			queuesRef.current.set(convId, [...queue, held]);
+ 			dispatch({
+ 				type: "ADD_QUEUED_MESSAGE",
+-				message: {
+-					id: queuedId,
+-					role: "user",
+-					content,
+-					timestamp: DateTime.now().toISO(),
+-					author: currentUser,
+-					attachments: attachmentRefs(attachmentIds, attachmentMeta)
+-				},
++				message: queuedMessage(held),
+ 				conversationId: convId
+ 			});
+ 			return true;
+@@ -679,21 +743,16 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
+ 			return false;
+ 		}
+-		isSendingRef.current = true;
+-		if (pendingQueueRef.current.length > 0) {
+-			const held = pendingQueueRef.current;
+-			pendingQueueRef.current = [];
+-			dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-			precedingMessages = [...held.map(({ id: _id, ...rest }) => rest), ...precedingMessages ?? []];
+-		}
+ 		let conversationId = currentConversationIdRef.current;
++		sendingRef.current.add(conversationId ?? NEW_CONVERSATION);
++		const held = conversationId ? takeQueue(conversationId) : [];
++		if (held.length > 0) precedingMessages = [...held.map(({ id: _id, ...rest }) => rest), ...precedingMessages ?? []];
+ 		let isNewConversation = false;
+ 		if (!conversationId) {
+ 			const newId = await createConversation();
+-			if (!newId) {
+-				isSendingRef.current = false;
+-				return false;
+-			}
++			sendingRef.current.delete(NEW_CONVERSATION);
++			if (!newId) return false;
++			sendingRef.current.add(newId);
+ 			conversationId = newId;
+ 			isNewConversation = true;
+ 			currentConversationIdRef.current = newId;
+@@ -792,16 +851,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			if (outcome === "sent" && isNewConversation) loadConversations();
+ 			return outcome === "sent";
+ 		} finally {
+-			if (outcome === "sent") {
+-				const next = heldSendArgs(pendingQueueRef.current);
+-				pendingQueueRef.current = [];
+-				dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-				if (next) setTimeout(() => {
+-					isSendingRef.current = false;
+-					sendMessageRef.current?.(...next);
+-				}, 0);
+-				else isSendingRef.current = false;
+-			} else isSendingRef.current = false;
++			if (outcome === "sent") releaseSends(targetConversationId, true);
++			else sendingRef.current.delete(targetConversationId);
+ 		}
+ 	}, [
+ 		adapter,
+@@ -817,8 +868,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		createConversation,
+ 		loadConversations,
+ 		navigation,
++		queuedMessage,
++		releaseSends,
+ 		startStreaming,
+-		streamReply
++		streamReply,
++		takeQueue
+ 	]);
+ 	useEffect(() => {
+ 		sendMessageRef.current = sendMessage;
+@@ -826,12 +880,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	const answerToolApproval = useCallback(async (approvalId, answer) => {
+ 		const conversation = state.currentConversation;
+ 		const modelString = state.selectedProvider;
+-		if (answer.kind !== "confirm" || !conversation || !modelString || isSendingRef.current) return;
++		if (answer.kind !== "confirm" || !conversation || !modelString || sendingRef.current.has(conversation.id)) return;
+ 		const pausedAt = conversation.messages.findIndex((m) => m.role === "assistant" && m.parts?.some((p) => p.kind === "approval" && p.id === approvalId && !p.resolved));
+ 		const paused = conversation.messages[pausedAt];
+ 		if (!paused) return;
+-		isSendingRef.current = true;
+ 		const targetConversationId = conversation.id;
++		sendingRef.current.add(targetConversationId);
+ 		const t = resolvedConfig.strings.agentTranscript;
+ 		const askedParts = paused.parts ?? [];
+ 		let pausedParts = askedParts;
+@@ -904,7 +958,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				updatePaused({ parts: askedParts });
+ 			}
+ 		} finally {
+-			isSendingRef.current = false;
++			sendingRef.current.delete(targetConversationId);
+ 		}
+ 	}, [
+ 		resolvedConfig,
+@@ -995,17 +1049,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		if (bgStream) bgStream.follower = null;
+ 		if (bgStream && followingRef.current === bgStream) {
+ 			followingRef.current = null;
+-			isSendingRef.current = false;
++			sendingRef.current.delete(conversationId);
+ 		}
+ 		const watched = watchingRef.current?.id === conversationId ? watchingRef.current : null;
+ 		if (watched) {
+ 			watchingRef.current = null;
+-			isSendingRef.current = false;
++			sendingRef.current.delete(conversationId);
+ 		}
+ 		const stopped = conversationId ? adapter.conversations.stop?.(conversationId) : void 0;
+-		if (abortControllerRef.current) {
+-			abortControllerRef.current.abort();
+-			abortControllerRef.current = null;
++		if (bgStream) {
++			bgStream.controller.abort();
++			if (abortControllerRef.current === bgStream.controller) abortControllerRef.current = null;
+ 		}
+ 		const stoppedContent = bgStream?.content || watched?.reply.content || "";
+ 		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
+@@ -1089,28 +1143,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		});
+ 	}, [state.currentConversation]);
+ 	const removeQueuedMessage = useCallback((id) => {
+-		pendingQueueRef.current = pendingQueueRef.current.filter((m) => m.id !== id);
++		for (const [conversationId, queue] of queuesRef.current) queuesRef.current.set(conversationId, queue.filter((m) => m.id !== id));
+ 		dispatch({
+ 			type: "REMOVE_QUEUED_MESSAGE",
+ 			id
+ 		});
+ 	}, []);
+ 	const flushQueuedMessages = useCallback(() => {
+-		if (isSendingRef.current) return;
+-		const next = heldSendArgs(pendingQueueRef.current);
+-		if (!next) return;
+-		pendingQueueRef.current = [];
+-		dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-		sendMessageRef.current?.(...next);
+-	}, []);
++		const id = currentConversationIdRef.current;
++		if (id) sendQueue(id);
++	}, [sendQueue]);
+ 	const clearCurrentConversation = useCallback(() => {
+ 		currentConversationIdRef.current = null;
+ 		loadSequenceRef.current++;
+ 		streamingConversationIdRef.current = null;
+ 		resetAnimationRefs();
+-		pendingQueueRef.current = [];
+-		isSendingRef.current = false;
++		sendingRef.current.delete(NEW_CONVERSATION);
+ 		followingRef.current = null;
++		if (watchingRef.current) sendingRef.current.delete(watchingRef.current.id);
+ 		watchingRef.current = null;
+ 		inputFocusPendingRef.current = null;
+ 		dispatch({
+diff --git a/dist/ai/core/useSSEStream.js b/dist/ai/core/useSSEStream.js
+index d53aa5cca238d66203867a0711dafe73003c9d43..0c5710fcf67a7864d91c59bbee0f0ee20f115178 100644
+--- a/dist/ai/core/useSSEStream.js
++++ b/dist/ai/core/useSSEStream.js
+@@ -70,8 +70,8 @@ function useSSEStream(dispatch) {
+ 		settleDrain,
+ 		runPending
+ 	]);
+-	const onStreamingChunk = useCallback((chunk) => {
+-		if (!streamActiveRef.current) return;
++	const onStreamingChunk = useCallback((conversationId, chunk) => {
++		if (!streamActiveRef.current || streamingConversationIdRef.current !== conversationId) return;
+ 		targetStreamContentRef.current += chunk;
+ 		if (streamRafRef.current === null) streamRafRef.current = requestAnimationFrame(animateStreamContent);
+ 	}, [animateStreamContent]);
+@@ -127,6 +127,7 @@ function useSSEStream(dispatch) {
+ 		afterReveal,
+ 		resetAnimationRefs,
+ 		targetStreamContentRef,
++		revealedLengthRef,
+ 		streamActiveRef,
+ 		streamingConversationIdRef,
+ 		backgroundStreamsRef,
+diff --git a/dist/components/MarkdownImpl.js b/dist/components/MarkdownImpl.js
+index cb7e2f411606ed4a3c3823740664f0674582bc55..40d184de8147fdd0cb99e764e86654afbf65d9b4 100644
+--- a/dist/components/MarkdownImpl.js
++++ b/dist/components/MarkdownImpl.js
+@@ -4,6 +4,7 @@ import { CODE_THEMES } from "./codeTheme.js";
+ import { ExternalLink } from "./ExternalLink.js";
+ import { rehypeHttpsImagesOnly } from "./httpsImages.js";
+ import { rehypeCodeBreaks } from "./markdownCodeBreaks.js";
++import { normalizeMath } from "./mathDelimiters.js";
+ import { readIsDark } from "./useCssIsDark.js";
+ import { createContext, useContext, useEffect, useMemo, useState } from "react";
+ import { jsx } from "react/jsx-runtime";
+@@ -168,6 +169,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+ 		a: MarkdownLink,
+ 		...components
+ 	}), [components]);
++	const text = useMemo(() => normalizeMath(children || ""), [children]);
+ 	return /* @__PURE__ */ jsx(CodeContext, {
+ 		value: codeConfig,
+ 		children: /* @__PURE__ */ jsx("div", {
+@@ -186,7 +188,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+ 				rehypePlugins: httpsImagesOnly ? httpsImagesRehypePlugins : rehypePlugins,
+ 				shikiTheme: CODE_THEMES,
+ 				components: renderers,
+-				children: (isStreaming ? withoutUnfinishedTable(children || "") : children) || ""
++				children: isStreaming ? withoutUnfinishedTable(text) : text
+ 			})
+ 		})
+ 	});
+diff --git a/dist/components/mathDelimiters.js b/dist/components/mathDelimiters.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99f962010d
+--- /dev/null
++++ b/dist/components/mathDelimiters.js
+@@ -0,0 +1,294 @@
++// src/components/mathDelimiters.ts
++/**
++* Math as models write it, rewritten as the markdown renderer reads it.
++*
++* Models write \( \) and \[ \] around math, and often single dollars. The
++* math plugin (remark-math, single-dollar math off) reads only double
++* dollars: CommonMark reads \( as an escaped parenthesis, so the formula
++* showed as text with its backslashes gone. Single-dollar math stays off
++* there because a price is not math; here a single-dollar span counts as
++* math only when it is shaped like math ($x$, not $5 and $10, $HOME/$USER).
++*
++* Each span becomes $$...$$: inline where it was inline, and a display
++* block ($$ on lines of its own) for \[ \]. Code, escaped characters and
++* double-dollar math pass through as written. A formula KaTeX cannot read
++* is shown as its source by rehype-katex, never dropped.
++*/
++var BLANK = /^[ \t>]*\r?$/;
++var PREFIX = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
++var FENCE = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})(.*)$/;
++var FENCE_CLOSE = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})[ \t]*\r?$/;
++var ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
++var WORD = /[\p{L}\p{N}]/u;
++function lineEnd(text, from) {
++	const at = text.indexOf("\n", from);
++	return at < 0 ? text.length : at;
++}
++/** Where the line after the newline at `nl` is blank. */
++function blankAfter(text, nl) {
++	return BLANK.test(text.slice(nl + 1, lineEnd(text, nl + 1)));
++}
++/** The end of a fenced code block opening at `start`, through its closing
++*  fence's line; the end of the text when it is still open. */
++function fencedEnd(text, start, fence) {
++	let at = lineEnd(text, start);
++	while (at < text.length) {
++		const next = lineEnd(text, at + 1);
++		const run = text.slice(at + 1, next).match(FENCE_CLOSE)?.[1] ?? "";
++		if (run[0] === fence[0] && run.length >= fence.length) return next;
++		at = next;
++	}
++	return text.length;
++}
++/** The index of `close` (a backslash and one character) after `from`, with
++*  escaped characters stepped over, before any blank line; -1 if none. */
++function closeOf(text, from, close) {
++	for (let j = from; j < text.length; j++) {
++		const c = text[j];
++		if (c === "\\") {
++			if (text[j + 1] === close) return j;
++			j++;
++		} else if (c === "\n" && blankAfter(text, j)) return -1;
++	}
++	return -1;
++}
++/** A code span opening with the run of `run` backticks at `start` ends
++*  here (after its closing run), or -1 when it does not close before a
++*  blank line, and the backticks are then text. */
++function codeSpanEnd(text, start, run) {
++	let j = start + run;
++	while (j < text.length) {
++		const c = text[j];
++		if (c === "`") {
++			let k = j;
++			while (text[k] === "`") k++;
++			if (k - j === run) return k;
++			j = k;
++		} else {
++			if (c === "\n" && blankAfter(text, j)) return -1;
++			j++;
++		}
++	}
++	return -1;
++}
++/** Where a single-dollar span opening at `start` closes, or -1 when it is
++*  not math: the first dollar after it must close it, with no space before
++*  it and no letter or digit after it, so prices and shell variables stay. */
++function dollarClose(text, start) {
++	for (let j = start + 1; j < text.length; j++) {
++		const c = text[j];
++		if (c === "\\") j++;
++		else if (c === "\n") {
++			if (blankAfter(text, j)) return -1;
++		} else if (c === "$") {
++			if (text[j + 1] === "$" || /\s/.test(text[j - 1] ?? "") || WORD.test(text[j + 1] ?? "")) return -1;
++			return j;
++		}
++	}
++	return -1;
++}
++/** The next run of exactly `run` dollars from `from`, or -1. */
++function runAt(text, from, run) {
++	for (let j = text.indexOf("$", from); j >= 0; j = text.indexOf("$", j)) {
++		let k = j;
++		while (text[k] === "$") k++;
++		if (k - j === run) return j;
++		j = k;
++	}
++	return -1;
++}
++/** A math span inline: double dollars, more where the formula itself holds
++*  a run of dollars, on one line (a line opening with $$ and more after it
++*  would be read as the start of a display block), or on the lines it had
++*  when they are kept. */
++function inline(body, keepLines = false) {
++	const flat = keepLines ? body : body.replace(/[ \t]*\r?\n[ \t]*/g, " ");
++	const longest = Math.max(0, ...(flat.match(/\$+/g) ?? []).map((run) => run.length));
++	const fence = "$".repeat(Math.max(2, longest + 1));
++	const pad = flat.startsWith("$") || flat.endsWith("$") ? " " : "";
++	return fence + pad + flat + pad + fence;
++}
++/** The prefix that keeps a line inside the same blockquote and list item. */
++function continuation(line) {
++	const m = line.match(PREFIX);
++	return (m?.[1] ?? "") + " ".repeat(m?.[2]?.length ?? 0);
++}
++/** Whether a span opening at `start` can keep its lines: not when it opens
++*  its line, where $$ and more would start a display block. */
++function keepsLines(text, start, body) {
++	if (!body.includes("\n")) return true;
++	const lead = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
++	return PREFIX.exec(lead)?.[0].length !== lead.length;
++}
++/** Rewrites \( \), \[ \] and math-shaped single-dollar spans as the double
++*  dollar math the markdown renderer reads. */
++function normalizeMath(text, { keepLines = false } = {}) {
++	if (!text || !/\\[([]|\$/.test(text)) return text;
++	let out = "";
++	let i = 0;
++	let trimNext = false;
++	while (i < text.length) {
++		const c = text[i];
++		if (trimNext) {
++			trimNext = false;
++			if (c === " " || c === "	") {
++				i++;
++				trimNext = true;
++				continue;
++			}
++		}
++		if (i === 0 || text[i - 1] === "\n") {
++			const fence = text.slice(i, lineEnd(text, i)).match(FENCE);
++			const run = fence?.[1] ?? "";
++			if (run && !(run[0] === "`" && fence?.[2]?.includes("`"))) {
++				const end = fencedEnd(text, i, run);
++				out += text.slice(i, end);
++				i = end;
++				continue;
++			}
++		}
++		if (c === "`") {
++			let k = i;
++			while (text[k] === "`") k++;
++			const end = codeSpanEnd(text, i, k - i);
++			out += text.slice(i, end < 0 ? k : end);
++			i = end < 0 ? k : end;
++			continue;
++		}
++		if (c === "\\") {
++			const next = text[i + 1] ?? "";
++			if (next === "(") {
++				const close = closeOf(text, i + 2, ")");
++				const body = close < 0 ? "" : text.slice(i + 2, close);
++				if (body.trim() && (!keepLines || keepsLines(text, i, body))) {
++					out += inline(body, keepLines);
++					i = close + 2;
++					continue;
++				}
++			} else if (next === "[") {
++				const done = keepLines ? displayInPlace(text, i) : display(text, i);
++				if (done) {
++					out = out.replace(/[ \t]+$/, done.split ? "" : "$&") + done.out;
++					i = done.end;
++					trimNext = done.trim;
++					continue;
++				}
++			}
++			const take = ASCII_PUNCTUATION.test(next) ? 2 : 1;
++			out += text.slice(i, i + take);
++			i += take;
++			continue;
++		}
++		if (c === "$") {
++			let k = i;
++			while (text[k] === "$") k++;
++			const run = k - i;
++			if (run >= 2) {
++				const close = runAt(text, k, run);
++				const lead = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
++				const end = close >= 0 ? close + run : BLANK.test(lead) && run === 2 ? text.length : k;
++				out += text.slice(i, end);
++				i = end;
++				continue;
++			}
++			const prev = text[i - 1] ?? "";
++			const next = text[i + 1] ?? "";
++			const close = !!next && !/\s/.test(next) && !WORD.test(prev) ? dollarClose(text, i) : -1;
++			const body = close > i + 1 ? text.slice(i + 1, close) : "";
++			if (body && (!keepLines || keepsLines(text, i, body))) {
++				out += inline(body, keepLines);
++				i = close + 1;
++				continue;
++			}
++			out += c;
++			i++;
++			continue;
++		}
++		out += c;
++		i++;
++	}
++	return out;
++}
++/** \[ \] at `start` as a display block: its own $$ lines, kept inside the
++*  blockquote or list item it is in. Inline in a table row or a heading,
++*  whose line it cannot leave. Null when it is not math (no closing \]
++*  before a blank line, except a block still arriving at the end). */
++function display(text, start) {
++	const begin = text.lastIndexOf("\n", start - 1) + 1;
++	const line = text.slice(begin, lineEnd(text, start));
++	const lead = text.slice(begin, start);
++	const cont = continuation(line);
++	const atBlock = PREFIX.exec(lead)?.[0].length === lead.length;
++	const close = closeOf(text, start + 2, "]");
++	if (close < 0) {
++		const rest = text.slice(start + 2);
++		if (!atBlock || /\\\]/.test(rest) || /\n[ \t>]*\r?\n/.test(rest)) return null;
++		const first = rest.length - rest.replace(/^[ \t]*/, "").length;
++		return {
++			out: "$$" + (rest[first] === "\n" || first === rest.length ? rest.slice(first) : `\n${cont}${rest.slice(first)}`),
++			end: text.length,
++			split: false,
++			trim: false
++		};
++	}
++	let body = text.slice(start + 2, close);
++	if (!body.trim() || !atBlock && !/[\\^_=+<>{}|]/.test(body)) return null;
++	if (/^[ \t]*(?:>[ \t]*)*(?:\||#{1,6}[ \t])/.test(line)) return {
++		out: inline(body),
++		end: close + 2,
++		split: false,
++		trim: false
++	};
++	let end = close + 2;
++	const after = text.slice(end, lineEnd(text, end));
++	const stop = after.match(/^[ \t]*([.,;:]+)[ \t]*\r?$/);
++	if (stop) {
++		body = body.replace(/[ \t]+$/, "") + stop[1];
++		end += after.length - (after.endsWith("\r") ? 1 : 0);
++	}
++	const lines = body.split("\n");
++	const first = lines[0] ?? "";
++	let out = atBlock ? "$$" : `\n${cont}$$`;
++	if (lines.length === 1) out += `\n${cont}${first.trim()}\n${cont}$$`;
++	else {
++		if (first.trim()) out += `\n${cont}${first.trim()}`;
++		for (const middle of lines.slice(1, -1)) out += `\n${middle}`;
++		const last = lines[lines.length - 1] ?? "";
++		out += BLANK.test(last) ? `\n${last}$$` : `\n${last.replace(/[ \t]+$/, "")}\n${cont}$$`;
++	}
++	const restOfLine = text.slice(end, lineEnd(text, end));
++	const more = !BLANK.test(restOfLine);
++	if (more) out += `\n${cont}`;
++	return {
++		out,
++		end,
++		split: !atBlock,
++		trim: more
++	};
++}
++/** \[ \] at `start` with every line kept: $$ in place of \[ and \] where
++*  each has a line of its own, inline where the block is on one line. */
++function displayInPlace(text, start) {
++	const begin = text.lastIndexOf("\n", start - 1) + 1;
++	const lead = text.slice(begin, start);
++	const atBlock = PREFIX.exec(lead)?.[0].length === lead.length;
++	const close = closeOf(text, start + 2, "]");
++	if (close < 0) return null;
++	const body = text.slice(start + 2, close);
++	if (!body.trim() || !atBlock && !/[\\^_=+<>{}|]/.test(body)) return null;
++	const end = close + 2;
++	if (!body.includes("\n")) return {
++		out: inline(body),
++		end,
++		split: false,
++		trim: false
++	};
++	const lines = body.split("\n");
++	return atBlock && !(lines[0] ?? "").trim() && BLANK.test(lines[lines.length - 1] ?? "") && BLANK.test(text.slice(end, lineEnd(text, end))) ? {
++		out: `$$${body}$$`,
++		end,
++		split: false,
++		trim: false
++	} : null;
++}
++export { normalizeMath };

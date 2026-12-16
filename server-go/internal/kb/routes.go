@@ -8,15 +8,20 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // Module is the files track's state: one per server.
@@ -26,13 +31,25 @@ type Module struct {
 	Libs     *Libraries
 	Previews *Previews
 	Office   *Office
+	Grid     *Grid
 	Files    *Files
 	Tags     *Tags
 	Jobs     *Jobs
 	// Fetch is the client /api/kb/upload-url fetches with.
 	Fetch *http.Client
+	// sel holds selections listed for a download (selectionzip.go).
+	sel selections
+
+	// Links is the IDs Copy link gives, and Audit who made and opened them.
+	Links *links.Store
+	Audit *links.Audit
 
 	stats statsCache
+	up    uploads
+
+	// own is which AGENTS.md files of spaces are the Studio's (ownInSpace).
+	ownMu sync.Mutex
+	own   map[string]bool
 }
 
 // forgetting drops the module's counts whenever the index changes.
@@ -57,12 +74,25 @@ func (f forgetting) Changed(ctx context.Context, what ...string) {
 // New is the module for a.
 func New(a *app.App) *Module {
 	roots := RootsFrom(a.Cfg)
-	m := &Module{A: a, Roots: roots, Office: &Office{}, Jobs: &Jobs{}, Fetch: &http.Client{}}
+	m := &Module{A: a, Roots: roots, Office: &Office{}, Grid: &Grid{}, Jobs: &Jobs{}, Fetch: &http.Client{}}
 	ix := forgetting{ProviderIndexer{A: a}, m}
+	// Any change to the index drops the counts Stats shows, including one
+	// not made through this module, such as a sweep's.
+	changed := a.Providers.Changed
+	a.Providers.Changed = func(ctx context.Context, what ...string) {
+		if slices.Contains(what, "dbList") {
+			m.stats.forget()
+		}
+		if changed != nil {
+			changed(ctx, what...)
+		}
+	}
 	m.Libs = &Libraries{Roots: roots, Pinned: os.Getenv("STUDIO_LIBRARIES"), AuthEnabled: a.Cfg.AuthEnabled(),
 		Label: func() string { return a.Settings.Effective().KbLabel }}
 	m.Previews = &Previews{Roots: roots}
-	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix}
+	m.Links, m.Audit = links.New(roots.IndexBase), links.NewAudit(roots.IndexBase)
+	m.Links.Warn = func(msg string, args ...any) { a.Log.Warn(msg, args...) }
+	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links}
 	runner := a.Gufi
 	if runner == nil {
 		runner = gufi.NewRunner(gufi.NewLocal(a.Cfg.GufiBin), a.Log, gufi.OptionsFrom(a.Cfg.Gufi))
@@ -87,6 +117,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 		return err
 	}
 	a.AddBusy(m.Jobs.Running)
+	a.AddBusy(m.up.active)
+	a.OnStop("files: end uploads", func() int { m.stopUploads(); return 0 })
+	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
 	// server, Node's own timer does it (tags.ts).
@@ -111,30 +144,42 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	}
 	h("GET /api/kb/tree", m.tree)
 	h("GET /api/kb/file", m.file)
+	h("GET /api/kb/stat", m.stat)
+	h("GET /api/kb/text", m.openText)
+	h("PUT /api/kb/text", m.saveText)
 	h("GET /api/kb/download", m.download)
+	h("POST /api/kb/download-items", m.downloadItems)
+	h("GET /api/kb/download-items/{id}", m.downloadSelection)
 	h("GET /api/kb/raw", m.raw)
 	h("GET /api/kb/html", m.html)
 	h("GET /api/kb/pdf", m.pdf)
 	h("GET /api/kb/pdf-info", m.pdfInfo)
 	h("GET /api/kb/pdf-page", m.pdfPage)
 	h("GET /api/kb/office-preview", m.officePreview)
+	h("GET /api/kb/sheet", m.sheetGrid)
 	h("GET /api/kb/office-media", m.officeMedia)
 	h("GET /api/kb/dirs", m.dirs)
 	h("GET /api/kb/stats", m.statsRoute)
-	h("POST /api/kb/move", m.move)
-	h("POST /api/kb/copy", m.copy)
-	h("POST /api/kb/rename", m.rename)
-	h("POST /api/kb/delete", m.bulkDelete)
-	h("DELETE /api/kb/dir", m.deleteDir)
-	h("DELETE /api/kb/file", m.deleteFile)
-	h("POST /api/kb/mkdir", m.mkdir)
-	h("POST /api/kb/upload", m.upload)
-	h("POST /api/kb/upload-url", m.uploadURL)
+	h("POST /api/kb/move", m.spaceAware("move", m.move))
+	h("POST /api/kb/copy", added(m.spaceAware("copy", m.copy)))
+	h("POST /api/kb/rename", m.spaceAware("rename", m.rename))
+	h("POST /api/kb/delete", m.spaceAware("delete", m.bulkDelete))
+	h("DELETE /api/kb/dir", m.spaceAware("dir", m.deleteDir))
+	h("DELETE /api/kb/file", m.spaceAware("file", m.deleteFile))
+	h("POST /api/kb/mkdir", m.spaceAware("mkdir", m.mkdir))
+	h("POST /api/kb/upload", added(m.spaceAware("upload", m.upload)))
+	h("POST /api/kb/upload-parts", m.startParts)
+	h("PUT /api/kb/upload-parts/{id}/{n}", m.putPart)
+	h("POST /api/kb/upload-parts/{id}/finish", added(m.finishParts))
+	h("DELETE /api/kb/upload-parts/{id}", m.dropParts)
+	h("POST /api/kb/upload-url", added(m.spaceAware("upload-url", m.uploadURL)))
 	h("GET /api/tags", m.vocabulary)
 	h("GET /api/kb/tags", m.getTags)
 	h("POST /api/kb/tags", m.postTags)
 	h("POST /api/kb/tags/recover", m.recoverTags)
 	h("GET /api/jobs/{id}", m.job)
+	h("POST /api/links", m.makeLink)
+	h("GET /api/links/{id}", m.openLink)
 }
 
 /* ---- requests ---- */
@@ -327,7 +372,7 @@ func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
 			for _, l := range libs {
 				name := l.Label
 				if l.Site != "" {
-					name = l.Label + " (on " + l.Site + ")"
+					name = l.Label + " (on " + remote.ShortName(l.Site) + ")"
 				}
 				entries = append(entries, Entry{Name: name, Path: l.ID, Type: "dir", Kind: "dir"})
 			}
@@ -339,7 +384,7 @@ func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		labeled := []Entry{}
-		if lib.Site != "" {
+		if lib.Site != "" || lib.Bucket {
 			list, err := m.remoteTree(r, lib, sub, showHidden)
 			if err != nil {
 				return err
@@ -362,8 +407,9 @@ func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// A user's library on another system lists from its index there.
-	if lib.Site != "" {
+	// A user's library on another system lists from its index there, and
+	// a bucket library from its index here.
+	if lib.Site != "" || lib.Bucket {
 		list, err := m.remoteTree(r, lib, rel, showHidden)
 		if err != nil {
 			return err
@@ -398,7 +444,7 @@ func (m *Module) withLocalLabels(lib Library, root string, entries []Entry) []En
 		}
 	}
 	if !lib.Primary {
-		kept := m.Tags.Library.Map(lib.ID)
+		kept := m.Tags.Library.Map(lib.StateKey())
 		for i := range entries {
 			if k := kept[entries[i].Path]; len(k) > 0 {
 				entries[i].Tags = uniq(append(append([]string{}, entries[i].Tags...), k...))
@@ -415,7 +461,7 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if lib.ReadThrough || lib.Site != "" {
+		if lib.Elsewhere() {
 			out, err := m.remoteFile(r, lib, sub)
 			if err != nil {
 				return err
@@ -430,6 +476,9 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if note := localIndexNote(lib, sub, out); note != nil {
+			out.Set("index", note)
+		}
 		writeJSON(w, 200, out.Set("path", rel))
 		return nil
 	}
@@ -437,7 +486,7 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if lib.ReadThrough || lib.Site != "" {
+	if lib.Elsewhere() {
 		out, err := m.remoteFile(r, lib, rel)
 		if err != nil {
 			return err
@@ -452,6 +501,9 @@ func (m *Module) file(w http.ResponseWriter, r *http.Request) error {
 	out, err := ReadFileContent(rel, root, m.cacheRoot(lib))
 	if err != nil {
 		return err
+	}
+	if note := localIndexNote(lib, rel, out); note != nil {
+		out.Set("index", note)
 	}
 	writeJSON(w, 200, out)
 	return nil
@@ -499,20 +551,21 @@ func contentDisposition(name string) string {
 }
 
 // sendFile streams a file as Node's reply.send(createReadStream) does: the
-// whole file with a 200 (no ranges), and a file that cannot be opened is a
-// 500 with the headers already set left off.
+// whole file with a 200 (no ranges). A file that is no longer there is a
+// 404 and a directory a 400, where Node answered a 500; any other file
+// that cannot be opened is a 500 with the headers already set left off.
 func sendFile(w http.ResponseWriter, abs string, headers map[string]string) error {
 	f, err := os.Open(abs)
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	if st.IsDir() {
-		return &os.PathError{Op: "read", Path: abs, Err: errors.New("is a directory")}
+		return Error(400, "path is a directory")
 	}
 	for k, v := range headers {
 		w.Header().Set(k, v)
@@ -535,9 +588,19 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request) error {
 	} else if lib, err = m.lib(r, body{}); err != nil {
 		return err
 	}
-	if lib.ReadThrough || lib.Site != "" {
+	if lib.Elsewhere() {
 		if LibraryResolver == nil {
 			return Error(409, "%s has no files on this host", lib.Label)
+		}
+		// A folder, which the Library names with folder=1, comes down as a
+		// zip of its files, each read as a download of it is.
+		if qs(r, "folder") == "1" {
+			name := zipName(lib, sub)
+			files, err := m.remoteFolderFiles(r, lib, sub, name)
+			if err != nil {
+				return err
+			}
+			return m.zipOrSize(w, r, lib, name, files)
 		}
 		name, data, err := LibraryResolver.Download(r, lib, sub)
 		if err != nil {
@@ -562,6 +625,16 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// A folder comes down as a zip when the Library names it a folder;
+	// otherwise a folder is not a file to download.
+	if st, err := os.Lstat(abs); err == nil && st.IsDir() && qs(r, "folder") == "1" {
+		name := zipName(lib, sub)
+		files, err := localFolderFiles(abs, name)
+		if err != nil {
+			return err
+		}
+		return m.zipOrSize(w, r, lib, name, files)
+	}
 	return sendFile(w, abs, map[string]string{"Content-Type": MimeFor(abs), "Content-Disposition": contentDisposition(filepath.Base(abs))})
 }
 
@@ -577,15 +650,31 @@ func (m *Module) sourceFile(r *http.Request) (Library, string, string, error) {
 	}
 	rel := qs(r, "path")
 	abs, err := Resolve(rel, root)
-	return lib, rel, abs, err
+	if err != nil {
+		return lib, rel, abs, err
+	}
+	// What is kept of the file is kept by its path as resolved, whatever
+	// way the request wrote it.
+	rel = InRoot(abs, root, rel)
+	// A file open in the viewer may be renamed or deleted under it: the
+	// routes that draw it answer 404 then, which the viewer shows as a
+	// moved or deleted file, not a fault.
+	st, err := os.Stat(abs)
+	if err != nil {
+		return lib, rel, abs, notFound(err)
+	}
+	if st.IsDir() {
+		return lib, rel, abs, Error(400, "path is a directory")
+	}
+	return lib, rel, abs, nil
 }
 
-// SourceFile is the library, path and file on this host that a request's
-// library and path name, for routes outside this package (the 3D model
-// preview).
+// SourceFile is the library (its StateKey, "" for the main library), path
+// and file on this host that a request's library and path name, for routes
+// outside this package (the 3D model preview).
 func (m *Module) SourceFile(r *http.Request) (lib, rel, abs string, err error) {
 	l, rel, abs, err := m.previewSource(r, true)
-	return l.ID, rel, abs, err
+	return renderingsOf(l), rel, abs, err
 }
 
 func (m *Module) raw(w http.ResponseWriter, r *http.Request) error {
@@ -593,7 +682,27 @@ func (m *Module) raw(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	return sendFile(w, abs, map[string]string{"Content-Type": MimeFor(abs), "Content-Disposition": "inline"})
+	return sendFile(w, abs, rawHeaders(MimeFor(abs)))
+}
+
+// rawHeaders serves a library file inline as its own type, never sniffed.
+// A file that a browser runs when opened as a page (HTML, SVG) gets a
+// sandbox with no scripts, so a script in a library, uploaded or written
+// file never runs on the Studio's origin with the user's session. The
+// header binds only a page: as an <img>, or fetched for pdf.js, a file
+// shows as before. /api/kb/html is the route that runs a page's scripts,
+// in a sandbox of its own.
+func rawHeaders(mime string) map[string]string {
+	h := map[string]string{"Content-Type": mime, "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"}
+	if activeMIME(mime) {
+		h["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+	}
+	return h
+}
+
+func activeMIME(mime string) bool {
+	t := strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	return t == "text/html" || t == "image/svg+xml" || t == "application/xhtml+xml" || strings.HasSuffix(t, "/xml")
 }
 
 var htmlFile = func(p string) bool {
@@ -601,8 +710,19 @@ var htmlFile = func(p string) bool {
 	return strings.HasSuffix(low, ".html") || strings.HasSuffix(low, ".htm")
 }
 
-// html serves corpus HTML under a hard sandbox: inline script and style
-// run, nothing loads, and the page has no origin.
+// htmlCSP is the sandbox corpus HTML runs in: inline script and style
+// run, nothing loads, and the page has no origin. Modals are allowed so
+// a page's own print button (and print=1) can open the print dialog.
+const htmlCSP = "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+
+// printScript opens the print dialog once the page has drawn, for the
+// viewer's Print button (?print=1), which opens the page in a tab of its
+// own: a page framed in the Studio cannot be printed by the Studio, as
+// the sandbox gives it no origin.
+const printScript = "\n<script>addEventListener('load',function(){setTimeout(function(){print()},250)})</script>\n"
+
+// html serves corpus HTML under htmlCSP, with printScript added after it
+// when print=1.
 func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, true)
 	if err != nil {
@@ -611,31 +731,46 @@ func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 	if !htmlFile(abs) {
 		return Error(415, "not an html file")
 	}
-	return sendFile(w, abs, map[string]string{"Content-Type": "text/html; charset=utf-8",
-		"Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"})
+	headers := map[string]string{"Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": htmlCSP}
+	if r.URL.Query().Get("print") != "1" {
+		return sendFile(w, abs, headers)
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return notFound(err)
+	}
+	for k, v := range headers {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(200)
+	w.Write(data)
+	io.WriteString(w, printScript)
+	return nil
 }
 
 func (m *Module) pdf(w http.ResponseWriter, r *http.Request) error {
-	_, rel, abs, err := m.previewSource(r, true)
+	lib, rel, abs, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
 	if !Convertible[strings.ToLower(ExtName(abs))] {
 		return Error(415, "no PDF preview for this file type")
 	}
-	out, err := m.Previews.OfficeToPDF(r.Context(), abs, rel)
+	out, err := m.Previews.OfficeToPDF(r.Context(), abs, renderingsOf(lib), rel)
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	return sendFile(w, out, map[string]string{"Content-Type": "application/pdf", "Content-Disposition": "inline"})
 }
 
-// previewKey: another library's pages are cached under its id.
-func previewKey(lib Library, rel string) string {
+// renderingsOf names a library's renderings: "" for the main library, and
+// its StateKey for another.
+func renderingsOf(lib Library) string {
 	if lib.Primary {
-		return rel
+		return ""
 	}
-	return filepath.Join(".libraries", lib.ID, rel)
+	return lib.StateKey()
 }
 
 func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
@@ -643,13 +778,13 @@ func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, previewKey(lib, rel))
+	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, renderingsOf(lib), rel)
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	n, err := m.Previews.PageCount(r.Context(), pdf)
 	if err != nil {
-		return err
+		return missingSince(pdf, err)
 	}
 	writeJSON(w, 200, O("pages", n))
 	return nil
@@ -668,11 +803,56 @@ func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
 	if f := jsNumberOr(page, 1); f >= 1 {
 		n = int(f)
 	}
-	png, err := m.Previews.PagePNG(r.Context(), abs, previewKey(lib, rel), n)
-	if err != nil {
-		return err
+	// dpi: the Viewer asks for a finer image of a page it has zoomed in.
+	dpi := PageDPIs[0]
+	if f := jsNumberOr(qs(r, "dpi"), 0); f > 0 {
+		dpi = PageDPI(f)
 	}
-	return sendFile(w, png, map[string]string{"Content-Type": "image/png", "Cache-Control": "public, max-age=300"})
+	part := "p" + strconv.Itoa(n)
+	if dpi != PageDPIs[0] {
+		part += "@" + strconv.Itoa(dpi)
+	}
+	if fresh(w, r, abs, part) {
+		return nil
+	}
+	png, err := m.Previews.PagePNG(r.Context(), abs, renderingsOf(lib), rel, n, dpi)
+	if err != nil {
+		// The tag belongs to a page image, not to an error.
+		w.Header().Del("ETag")
+		w.Header().Del("Cache-Control")
+		var past *PastLastPage
+		if errors.As(err, &past) {
+			// A PDF rewritten shorter while it is open: the answer carries
+			// the page count, so the viewer shows the pages there are.
+			w.Header().Set("X-Page-Count", strconv.Itoa(past.Pages))
+			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, O("error", past.Error(), "page", past.Page, "pages", past.Pages))
+			return nil
+		}
+		return missingSince(abs, err)
+	}
+	return sendFile(w, png, map[string]string{"Content-Type": "image/png"})
+}
+
+// fresh tags a preview made from the file at abs (a page image, a
+// picture inside an Office file) with that file's size and modification
+// time, and answers 304 when the browser already holds that version. A
+// browser asks again on every view (no-cache), so a file rewritten under
+// the same name shows its new pages at once; a fixed max-age kept the old
+// ones for minutes.
+func fresh(w http.ResponseWriter, r *http.Request, abs, part string) bool {
+	st, err := os.Stat(abs)
+	if err != nil {
+		return false
+	}
+	tag := fmt.Sprintf(`"%x-%x-%s"`, st.ModTime().UnixNano(), st.Size(), url.PathEscape(part))
+	h := w.Header()
+	h.Set("ETag", tag)
+	h.Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
 }
 
 func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
@@ -682,7 +862,7 @@ func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
 	}
 	out, err := m.Office.Outline(abs)
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	writeJSON(w, 200, out)
 	return nil
@@ -693,15 +873,19 @@ func (m *Module) officeMedia(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return m.handled(w, r, err)
 	}
+	if fresh(w, r, abs, "m"+qs(r, "name")) {
+		return nil
+	}
 	b, typ, err := m.Office.Media(abs, qs(r, "name"))
 	if err != nil {
-		return err
+		w.Header().Del("ETag")
+		w.Header().Del("Cache-Control")
+		return notFound(err)
 	}
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Type", typ)
-	h.Set("Cache-Control", "private, max-age=300")
 	h.Set("Content-Length", strconv.Itoa(len(b)))
 	w.WriteHeader(200)
 	w.Write(b)
@@ -723,6 +907,31 @@ func (m *Module) writableLib(r *http.Request, b body) error {
 	return RequireWritable(lib)
 }
 
+// addableLib is the library of a request that only adds new files or
+// folders, checked as RequireAddable checks it.
+func (m *Module) addableLib(r *http.Request, b body) (Library, error) {
+	lib, err := m.lib(r, b)
+	if err != nil {
+		return lib, err
+	}
+	return lib, RequireAddable(lib)
+}
+
+// addition is mutation for a request that only adds new files or folders:
+// a person who may only add to the library is let through, and fn is told
+// so (noReplace), so nothing there is written over.
+func (m *Module) addition(w http.ResponseWriter, r *http.Request, fn func(b body, noReplace bool) error) error {
+	b, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	lib, err := m.addableLib(r, b)
+	if err != nil {
+		return m.handled(w, r, err)
+	}
+	return fn(b, lib.AddOnly)
+}
+
 // mutation reads the body and checks the library is writable.
 func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body) error) error {
 	b, err := readBody(r)
@@ -737,6 +946,30 @@ func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body
 
 func capPaths(p []string) []string { return p[:min(len(p), 500)] }
 
+// indexAfter is a write's answer, given once the files have changed: what
+// result says with an indexMs of 0, reindexing, and the job that re-indexes
+// roots (and the root's db) after it, which the panel below the tree
+// watches (GET /api/jobs/<id>) and whose result is result's with the time
+// it took. In a large library the re-index can outlast a proxy in front of
+// the Studio, which would answer for it with an error though the change
+// was made. Where nothing needs a re-index, result's alone.
+func (m *Module) indexAfter(r *http.Request, kind string, roots []string, rootDB bool, result func(ms int64) *Obj) *Obj {
+	out := result(0)
+	if len(roots) == 0 && !rootDB {
+		return out
+	}
+	first := func(h *JobHandle) { h.Progress("indexing", 1, "") }
+	job := m.Jobs.Start(context.WithoutCancel(r.Context()), kind, 1, first, func(ctx context.Context, h *JobHandle) (any, error) {
+		ms, err := ReindexRoots(ctx, m.Files.Indexer, roots, rootDB)
+		if err != nil {
+			m.A.Log.Warn("files: re-index after a "+kind+" failed", "err", err.Error())
+			return nil, err
+		}
+		return result(ms), nil
+	})
+	return out.Set("reindexing", true).Set("job", job)
+}
+
 func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 	return m.mutation(w, r, func(b body) error {
 		if err := b.need(); err != nil {
@@ -750,6 +983,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "move", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -765,17 +999,18 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		m.changedMoves(r, "move", o.Moved)
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("moved", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
 
 func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	// A copy never writes over a file: it is named "<name> copy" where the
+	// name is taken, so a person who may only add to the library copies.
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -787,6 +1022,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return nil, err
 				}
+				m.changedMoves(r, "copy", o.Moved)
 				h.Progress("indexing", len(paths), "")
 				ms, err := ReindexRoots(ctx, m.Files.Indexer, o.Roots, o.RootDB)
 				o.IndexMS = ms
@@ -802,11 +1038,10 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms))
+		m.changedMoves(r, "copy", o.Moved)
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("copied", o.Moved, "skipped", o.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -822,15 +1057,14 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexRoots(r.Context(), m.Files.Indexer, o.Roots, o.RootDB)
-		if err != nil {
-			return err
-		}
+		m.changedMoves(r, "rename", o.Moved)
 		var renamed any
 		if len(o.Moved) > 0 {
 			renamed = o.Moved[0]
 		}
-		writeJSON(w, 200, O("renamed", renamed, "indexMs", ms))
+		writeJSON(w, 200, m.indexAfter(r, "move", o.Roots, o.RootDB, func(ms int64) *Obj {
+			return O("renamed", renamed, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -851,6 +1085,7 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			first := func(h *JobHandle) { h.Progress("deleting", 0, trimSlashes(paths[0])) }
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", len(paths), first, func(ctx context.Context, h *JobHandle) (any, error) {
 				d := m.Files.DeletePaths(paths, func(done int, cur string) { h.Progress("deleting", done, cur) })
+				m.changed(r, "delete", d.Deleted...)
 				h.Progress("indexing", len(paths), "")
 				ms, err := reindex(ctx, d)
 				if err != nil {
@@ -862,11 +1097,10 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		d := m.Files.DeletePaths(paths, nil)
-		ms, err := reindex(r.Context(), d)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms))
+		m.changed(r, "delete", d.Deleted...)
+		writeJSON(w, 200, m.indexAfter(r, "delete", d.Roots, d.RootDB, func(ms int64) *Obj {
+			return O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -899,6 +1133,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 			if err := m.Files.DeleteDir(ctx, cleaned, abs); err != nil {
 				return nil, err
 			}
+			m.changed(r, "delete", cleaned)
 			return O("deleted", []string{cleaned}, "skipped", []Skipped{}), nil
 		})
 		writeJSON(w, 200, job)
@@ -907,6 +1142,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if err := m.Files.DeleteDir(r.Context(), cleaned, abs); err != nil {
 		return err
 	}
+	m.changed(r, "delete", cleaned)
 	writeJSON(w, 200, O("deleted", cleaned))
 	return nil
 }
@@ -952,18 +1188,22 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
 	}
-	ms, err := m.Files.DeleteFile(r.Context(), rel, abs)
-	if err != nil {
+	if err := m.Files.DeleteFile(rel, abs); err != nil {
 		return err
 	}
-	writeJSON(w, 200, O("deleted", rel, "indexMs", ms))
+	m.changed(r, "delete", rel)
+	o := newOutcome()
+	o.touch(rel)
+	writeJSON(w, 200, m.indexAfter(r, "delete", o.Roots, o.RootDB, func(ms int64) *Obj {
+		return O("deleted", rel, "indexMs", ms)
+	}))
 	return nil
 }
 
 /* ---- uploads ---- */
 
 func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, _ bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -980,23 +1220,26 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.changed(r, "new folder", cleaned)
 		writeJSON(w, 200, O("created", cleaned))
 		return nil
 	})
 }
 
 func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
-	if err := m.writableLib(r, body{}); err != nil {
+	lib, err := m.addableLib(r, body{})
+	if err != nil {
 		return m.handled(w, r, err)
 	}
 	dir := "uploads"
 	if v, ok := q(r, "dir"); ok {
 		dir = v
 	}
-	saved, rel, err := m.Files.Upload(r, dir)
+	saved, rel, err := m.Files.upload(r, dir, lib.AddOnly)
 	if err != nil {
 		return err
 	}
+	m.changed(r, "upload", saved...)
 	if len(saved) == 0 {
 		return Error(400, "no files in request")
 	}
@@ -1017,7 +1260,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
-	return m.mutation(w, r, func(b body) error {
+	return m.addition(w, r, func(b body, noReplace bool) error {
 		if err := b.need(); err != nil {
 			return err
 		}
@@ -1026,15 +1269,15 @@ func (m *Module) uploadURL(w http.ResponseWriter, r *http.Request) error {
 		if v, ok := b.str("dir"); ok {
 			dir = v
 		}
-		saved, rel, err := m.Files.FetchURL(r.Context(), u, dir, m.Fetch)
+		saved, rel, err := m.Files.fetchURL(r.Context(), u, dir, m.Fetch, noReplace)
 		if err != nil {
 			return err
 		}
-		ms, err := ReindexForDir(r.Context(), m.Files.Indexer, rel)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, O("saved", []string{saved}, "indexed", true, "indexMs", ms))
+		m.changed(r, "upload", saved)
+		roots, rootDB := dirRoots(rel)
+		writeJSON(w, 200, m.indexAfter(r, "upload", roots, rootDB, func(ms int64) *Obj {
+			return O("saved", []string{saved}, "indexed", true, "indexMs", ms)
+		}))
 		return nil
 	})
 }
@@ -1098,7 +1341,7 @@ func (m *Module) getTags(w http.ResponseWriter, r *http.Request) error {
 	if lib.ID == PrimaryID {
 		out = m.Tags.Effective(r.Context(), rel)
 	} else {
-		out = m.Tags.Library.Effective(lib.ID, rel)
+		out = m.Tags.Library.Effective(lib.StateKey(), rel)
 	}
 	writeJSON(w, 200, out.Set("stored", stored(lib)))
 	return nil
@@ -1123,7 +1366,7 @@ func (m *Module) applyLibraryLabels(lib Library, rels, addRaw, removeRaw []strin
 			return nil, Error(404, "no such file: %s", rel)
 		}
 		var next []string
-		for _, t := range m.Tags.Library.Of(lib.ID, rel) {
+		for _, t := range m.Tags.Library.Of(lib.StateKey(), rel) {
 			if !removeSet[t] {
 				next = append(next, t)
 			}
@@ -1157,6 +1400,13 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return m.handled(w, r, err)
 		}
+		// Labels in the main library change it for everyone: only those who
+		// may change it set them (ForRequest).
+		if lib.ID == PrimaryID {
+			if l := ForRequest(r, lib); l.ReadOnlyWhy != "" {
+				return Error(403, "%s", l.ReadOnlyWhy)
+			}
+		}
 		g := groups[lib.ID]
 		if g == nil {
 			g = &group{lib: lib}
@@ -1179,6 +1429,7 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
+			m.changed(r, "label", g.rels...)
 			for _, k := range o.keys {
 				got[k] = o.vals[k].([]string)
 			}
@@ -1199,6 +1450,12 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) recoverTags(w http.ResponseWriter, r *http.Request) error {
+	// Taking labels back from the index is upkeep: the administrators'.
+	if MainAdmin != nil {
+		if ok, why := MainAdmin(r); !ok {
+			return Error(403, "%s", why)
+		}
+	}
 	writeJSON(w, 200, O("adopted", m.Tags.Recover(r.Context())))
 	return nil
 }
@@ -1211,7 +1468,11 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	n := jsNumberOr(id, -1)
 	if n >= JobIDBase {
-		if j := m.Jobs.Get(int(n)); j != nil {
+		viewer := ""
+		if JobOwner != nil {
+			viewer = JobOwner(r)
+		}
+		if j := m.Jobs.GetFor(int(n), viewer); j != nil {
 			writeJSON(w, 200, j)
 			return nil
 		}

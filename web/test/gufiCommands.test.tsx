@@ -20,31 +20,32 @@ describe('a GUFI command\'s record', () => {
     expect(commandMeta({ engine: 'gufi_query', command: 'x' })).toBe('on the Studio host')
   })
 
-  it('counts its error output, the expected lines apart', () => {
+  it('counts its error output, less the expected lines', () => {
     expect(errorsLabel(ran)).toBeNull()
-    expect(errorsLabel({ ...ran, expected: 12 })).toBe('Error output: 12 expected lines')
-    expect(errorsLabel({ ...ran, stderr: 'Error: a\nError: b', expected: 1 })).toBe('Error output: 2 lines, 1 expected')
+    expect(errorsLabel({ ...ran, expected: 12 })).toBeNull()
+    expect(errorsLabel({ ...ran, stderr: 'Error: a\nError: b', expected: 1 })).toBe('Error output: 2 lines')
     expect(errorsLabel({ ...ran, stderr: 'Error: a' })).toBe('Error output: 1 line')
   })
 })
 
 describe('the GUFI commands panel', () => {
-  it('shows each command, and its error output a click away: the rest as it came, the expected lines named', () => {
+  it('shows each command, and its error output a click away, less the expected lines', () => {
     render(<GufiCommands commands={[
-      { ...ran, stderr: 'Error: disk I/O error: /ix/a/db.db', stderrCut: true, expected: 3, expectedExample: 'Error: no such table: words: /ix/b/db.db' },
+      { ...ran, stderr: 'Error: disk I/O error: /ix/a/db.db', stderrCut: true, expected: 3 },
       { ...ran, command: 'gufi_query /ix/c', exit: undefined, failed: 'the ssh session ended (255)', stderr: undefined, site: 'cluster-a' },
       { ...ran, command: 'gufi_query /ix/d' },
+      { ...ran, command: 'gufi_query /ix/e', expected: 140 },
     ]} />)
-    fireEvent.click(screen.getByRole('button', { name: /GUFI commands \(3\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /GUFI commands \(4\)/ }))
     expect(screen.getByText("gufi_query -E 'SELECT 1;' /ix")).toBeInTheDocument()
     expect(screen.getByText('Its error output is not kept.')).toBeInTheDocument()
     expect(screen.getByText('No error output.')).toBeInTheDocument()
+    expect(screen.getByText('No errors.')).toBeInTheDocument()
     expect(screen.getByText(/on cluster-a, after pw ssh cluster-a, .*the ssh session ended \(255\)/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Error output: 1 line, 3 expected/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Error output: 1 line' }))
     expect(screen.getByText('Error: disk I/O error: /ix/a/db.db')).toBeInTheDocument()
     expect(screen.getByText('Only the end of its error output is kept.')).toBeInTheDocument()
-    expect(screen.getByText(/3 lines say .no such table. for the text or vector tables. That is expected/)).toBeInTheDocument()
-    expect(screen.getByText('Error: no such table: words: /ix/b/db.db')).toBeInTheDocument()
+    expect(screen.queryByText(/no such table/)).toBeNull()
   })
 })
 
@@ -108,6 +109,81 @@ describe('in the chat', () => {
     await act(async () => { fireEvent.click(row) })
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /GUFI command/ })) })
     await waitFor(() => expect(screen.getByText('gufi_query /stored')).toBeInTheDocument())
+  })
+
+  const mail = 'papers, code and data/slow/mail'
+  const months = Array.from({ length: 12 }, (_, i) => ({ path: `${mail}/2025-${String(i + 1).padStart(2, '0')}`, dir: true as const }))
+
+  it('a stored listing call shows the folder\'s entries inside its row', async () => {
+    thread(stored([call('call_1', 'list_kb_dir', `{"path":"${mail}"}`, { result: '12 entries', listing: { total: 12, entries: months } })]))
+    const row = await screen.findByRole('button', { name: new RegExp(`Listed ${mail}`) }, { timeout: 5000 })
+    expect(screen.queryByText('2025-01/')).toBeNull()
+    await act(async () => { fireEvent.click(row) })
+    await waitFor(() => expect(screen.getByText('2025-01/')).toBeInTheDocument())
+    expect(screen.getByText('2025-12/')).toBeInTheDocument()
+    expect(screen.getByText('2025-01/').closest('li')).toHaveAttribute('title', `${mail}/2025-01`)
+  })
+
+  it('the adapter keeps a listing for its block: files open in the viewer, and a long folder says how many more', async () => {
+    const dir = `${mail}/2025-03`
+    const listing = {
+      library: 'archive', total: 214,
+      entries: [{ path: `${dir}/attachments`, dir: true }, { path: `${dir}/2025-03-04 pump service.eml`, size: 2150 }],
+    }
+    const sse = [
+      `event: tool\ndata: ${JSON.stringify({ phase: 'call', id: 'call_7', name: 'list_kb_dir', args: JSON.stringify({ path: dir, library: 'archive' }) })}`,
+      `event: tool\ndata: ${JSON.stringify({ phase: 'result', id: 'call_7', name: 'list_kb_dir', summary: '214 entries', error: false, listing })}`,
+      `event: done\ndata: ${JSON.stringify({ finishReason: 'stop', messageId: 'srv-7' })}`,
+    ].join('\n\n') + '\n\n'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(sse, { status: 200 }))
+    await createStudioAdapter().streamCompletion({ model: 'm', messages: [], conversationId: 'c1', userMessageId: 'u7' }, { onContent: () => {}, onPart: () => {} })
+    const part = { kind: 'tool_call' as const, id: 'call_7', name: 'list_kb_dir', args: JSON.stringify({ path: dir }), status: 'ok' as const, result: '214 entries' }
+    const message = { id: 'srv-7', role: 'assistant' as const, content: '', parentId: null, timestamp: at, parts: [part] }
+    render(<ChatProvider adapter={adapterWith(null)} currentUser={user} navigation={nav}><GufiToolCommands part={part} message={message as never} /></ChatProvider>)
+    expect(screen.getByText('attachments/')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '2025-03-04 pump service.eml' })).toHaveAttribute('href', '#open=file:papers%2C%20code%20and%20data/slow/mail/2025-03/2025-03-04%20pump%20service.eml&lib=archive')
+    expect(screen.getByText('2.1 KB', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('and 212 more')).toBeInTheDocument()
+  })
+
+  const pumpHits = {
+    entries: [
+      { path: 'plant/notes/2025-03-04 pump service.md', kinds: ['fts', 'vector'], snippet: 'The [pump] on line 2 was serviced on March 4.' },
+      { path: 'reports/site survey.docx', library: 'shelf', kinds: ['vector'], snippet: 'The pump house floods in spring.' },
+      { path: 'pump.md', kinds: ['name'] },
+    ],
+  }
+
+  it('a stored search call shows the files it found inside its row: where each is, how it was found and what matched', async () => {
+    thread(stored([call('call_1', 'search_kb', '{"query":"pump"}', { hits: pumpHits })]))
+    const row = await screen.findByRole('button', { name: /Searched for pump/ }, { timeout: 5000 })
+    expect(screen.queryByText('2025-03-04 pump service.md')).toBeNull()
+    await act(async () => { fireEvent.click(row) })
+    const first = await screen.findByRole('link', { name: '2025-03-04 pump service.md' })
+    // Found by its words, so the viewer opens with them in its find bar.
+    expect(first).toHaveAttribute('href', '#open=file:plant/notes/2025-03-04%20pump%20service.md&q=pump')
+    expect(screen.getByText('· words, meaning')).toHaveAttribute('title', 'Found by its words and its meaning')
+    expect(screen.getByText('plant/notes')).toBeInTheDocument()
+    expect(screen.getByText('The [pump] on line 2 was serviced on March 4.')).toBeInTheDocument()
+    // Found by its meaning only, in another library: no find bar.
+    expect(screen.getByRole('link', { name: 'site survey.docx' })).toHaveAttribute('href', '#open=file:reports/site%20survey.docx&lib=shelf')
+    expect(screen.getByText('shelf: reports')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'pump.md' })).toHaveAttribute('href', '#open=file:pump.md')
+  })
+
+  it('the adapter keeps a search\'s hits for its block', async () => {
+    const sse = [
+      `event: tool\ndata: ${JSON.stringify({ phase: 'call', id: 'call_8', name: 'search_kb', args: '{"query":"pump"}' })}`,
+      `event: tool\ndata: ${JSON.stringify({ phase: 'result', id: 'call_8', name: 'search_kb', summary: '3 hits', error: false, hits: pumpHits })}`,
+      `event: done\ndata: ${JSON.stringify({ finishReason: 'stop', messageId: 'srv-8' })}`,
+    ].join('\n\n') + '\n\n'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(sse, { status: 200 }))
+    await createStudioAdapter().streamCompletion({ model: 'm', messages: [], conversationId: 'c1', userMessageId: 'u8' }, { onContent: () => {}, onPart: () => {} })
+    const part = { kind: 'tool_call' as const, id: 'call_8', name: 'search_kb', args: '{"query":"pump"}', status: 'ok' as const, result: '3 hits' }
+    const message = { id: 'srv-8', role: 'assistant' as const, content: '', parentId: null, timestamp: at, parts: [part] }
+    render(<ChatProvider adapter={adapterWith(null)} currentUser={user} navigation={nav}><GufiToolCommands part={part} message={message as never} /></ChatProvider>)
+    expect(screen.getByRole('link', { name: 'site survey.docx' })).toBeInTheDocument()
+    expect(screen.getByText('The pump house floods in spring.')).toBeInTheDocument()
   })
 
   it('a reply\'s finished calls fold into one row, GUFI tools with the rest, and their commands stay reachable', async () => {

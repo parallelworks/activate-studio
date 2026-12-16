@@ -42,15 +42,17 @@ type Viewer struct {
 
 // Begin is what the route works out before the first model turn.
 type Begin struct {
-	History  []llm.Message `json:"history"`
-	Listing  *string       `json:"listing"`
-	Viewer   *Viewer       `json:"viewer"`
-	Changes  Changes       `json:"changes"`
-	Platform bool          `json:"platform"`
-	Groups   []string      `json:"groups"`
-	Persona  *string       `json:"persona"`
-	System   string        `json:"system"`
-	Meta     Meta          `json:"meta"`
+	History []llm.Message `json:"history"`
+	Listing *string       `json:"listing"`
+	Viewer  *Viewer       `json:"viewer"`
+	Changes Changes       `json:"changes"`
+	// KBChanges is whether a library change can be asked for here.
+	KBChanges Changes  `json:"kbChanges"`
+	Platform  bool     `json:"platform"`
+	Groups    []string `json:"groups"`
+	Persona   *string  `json:"persona"`
+	System    string   `json:"system"`
+	Meta      Meta     `json:"meta"`
 }
 
 // Specs are a round's tools: those offered, and those sent.
@@ -69,21 +71,33 @@ type Names struct {
 
 // Outcome is a tool's result.
 type Outcome struct {
-	Result  string               `json:"result"`
-	Summary string               `json:"summary"`
-	Failed  bool                 `json:"failed,omitempty"`
-	Gufi    json.RawMessage      `json:"gufi,omitempty"`
-	Files   []conversations.File `json:"files,omitempty"`
+	Result  string                 `json:"result"`
+	Summary string                 `json:"summary"`
+	Failed  bool                   `json:"failed,omitempty"`
+	Gufi    json.RawMessage        `json:"gufi,omitempty"`
+	Files   []conversations.File   `json:"files,omitempty"`
+	Listing *conversations.Listing `json:"listing,omitempty"`
+	Hits    *conversations.Hits    `json:"hits,omitempty"`
+	// cite is the files a pw code session may cite of the result, where they
+	// are not Files.
+	cite []conversations.File
 }
 
 // ToolCtx is executeTool's ctx.
 type ToolCtx struct {
-	LabelScope     []string `json:"labelScope"`
-	Library        *string  `json:"library"`
+	LabelScope []string `json:"labelScope"`
+	// Library is the libraries the chat searches (libscope.go): nil for
+	// the main one, ["all"] for every library, else their ids.
+	Library        []string `json:"library"`
 	UserKey        *string  `json:"userKey"`
 	Model          *string  `json:"model"`
 	ConversationID *string  `json:"conversationId"`
 	UserID         *string  `json:"userId"`
+	// RowsAsked is the count of rows the user's message asks a new
+	// workbook to hold, 0 for none; RowsFile is the file it names, "" for
+	// any (rowCap). A workbook write holds no more than that.
+	RowsAsked int    `json:"rowsAsked,omitempty"`
+	RowsFile  string `json:"rowsFile,omitempty"`
 }
 
 // Prepared is prepareArgs's answer.

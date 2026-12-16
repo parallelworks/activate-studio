@@ -187,3 +187,29 @@ func TestFilteredStream(t *testing.T) {
 		t.Errorf("flate content = %q", got)
 	}
 }
+
+// TestDetachedResolvesThroughItsOwnReader: a detached value reads the same
+// objects without touching the Reader it came from, which another
+// goroutine may be using.
+func TestDetachedResolvesThroughItsOwnReader(t *testing.T) {
+	doc := pdftest.Build(1,
+		pdftest.Catalog(2),
+		pdftest.Pages(3),
+		pdftest.Page(2, 4, "<< >>"),
+		pdftest.Stream("", ""),
+	)
+	r, err := NewReader(bytes.NewReader(doc), int64(len(doc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.Object(1).Detached()
+	if got := v.Key("Pages").Key("Type").Name(); got != "Pages" {
+		t.Errorf("detached catalog's /Pages /Type = %q, want Pages", got)
+	}
+	if len(r.cache) != 0 || len(r.resolving) != 0 {
+		t.Errorf("resolving a detached value used the original Reader: cache %v", r.cache)
+	}
+	if (Value{}).Detached() != (Value{}) {
+		t.Error("detaching null is not null")
+	}
+}

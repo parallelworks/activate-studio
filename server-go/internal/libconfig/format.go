@@ -334,7 +334,7 @@ func depthOf(m map[string]any) (string, error) {
 			return s, nil
 		}
 	}
-	return "", errors.New("depth: names, text, ocr, meaning-documents or meaning-full")
+	return "", errors.New("depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole")
 }
 
 // sshOf is a host over ssh as an entry gives it: user@host or host (or an
@@ -577,6 +577,22 @@ func Export(src Source, o Options) (File, []Skipped) {
 			continue
 		}
 		if !picked(l.ID) {
+			continue
+		}
+		// A copy's source is a location of this Studio's Transfers, which
+		// another Studio does not have, and its folder is in this Studio's
+		// own data.
+		if l.CopyOf != nil {
+			skipped = append(skipped, Skipped{l.ID, l.Label, "It is a copy of a location in this Studio's Transfers; in another Studio, save that location in Transfers and add the copy from it."})
+			continue
+		}
+		// A bucket's remote is in this computer's rclone configuration.
+		if l.Bucket.PW() {
+			skipped = append(skipped, Skipped{l.ID, l.Label, "It is an index of an ACTIVATE bucket, read with the sign-in of the person who added it; in another Studio, add the bucket in Add a library."})
+			continue
+		}
+		if l.Bucket != nil {
+			skipped = append(skipped, Skipped{l.ID, l.Label, "It is an index of a bucket listed with this computer's rclone configuration; in another Studio, set up that remote in rclone and add the bucket from it."})
 			continue
 		}
 		if l.Build != nil && o.ShareBuilt && l.IndexRoot != "" {

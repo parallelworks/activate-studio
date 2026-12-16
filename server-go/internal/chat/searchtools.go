@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,28 +51,54 @@ func fileIn(path, library string) conversations.File {
 	return conversations.File{Path: path, Library: &library}
 }
 
-// scopeParam is String(name ?? ”).trim() || the conversation's library.
+// scopeParam is the libraries a call names (ids or names, separated by
+// commas, or "all"), else the conversation's libraries.
 func scopeParam(v any, ctx ToolCtx) []string {
-	if s := jsTrim(jsString(v)); s != "" {
-		return []string{s}
+	if s := libraryArg(v); len(s) > 0 && jsTrim(strings.Join(s, "")) != "" {
+		if all, ids := libraries.ScopeIDs(s); all {
+			return []string{libraries.All}
+		} else if len(ids) > 0 {
+			return ids
+		}
 	}
-	if ctx.Library != nil && *ctx.Library != "" {
-		return []string{*ctx.Library}
+	return ctx.Library
+}
+
+// queryLibrary is a query body's library: one id as it is, several as a
+// list, nil for none.
+func queryLibrary(scope []string) any {
+	switch len(scope) {
+	case 0:
+		return nil
+	case 1:
+		return scope[0]
 	}
-	return nil
+	return scope
 }
 
 // namedLibrary is the library a read or a listing names, else the
-// conversation's; "all" is for search and query only.
+// conversation's one (defaultLibrary); "all" is for search and query only.
 func (m *Module) namedLibrary(v any, ctx ToolCtx) (libraries.Library, error) {
 	want := jsTrim(jsString(v))
-	if want == "" && ctx.Library != nil {
-		want = *ctx.Library
+	if want == "" {
+		d, err := defaultLibrary(ctx)
+		if err != nil {
+			return libraries.Library{}, err
+		}
+		want = d
 	}
 	if strings.ToLower(want) == "all" {
-		return libraries.Library{}, &toolError{`name one library (an id from list_libraries) to read or list; "all" is for search and query`}
+		return libraries.Library{}, &toolError{errOneLibrary}
 	}
-	return m.Corpus.Reg.Get(want, m.primaryLabel(), viewerOfCtx(ctx))
+	l, err := m.Corpus.Reg.Find(want, m.primaryLabel(), viewerOfCtx(ctx))
+	if err != nil {
+		// A library named as the person sees it, as a message's @[name:path]
+		// names it: one name, one library.
+		if id, _, ok := namedIn(want+":", m.libraryNames(ctx)); ok {
+			return m.Corpus.Reg.Get(id, m.primaryLabel(), viewerOfCtx(ctx))
+		}
+	}
+	return l, err
 }
 
 // sliceEnd is the length of Array.prototype.slice(0, end) over n items.
@@ -171,17 +198,37 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		}
 	}
 	reg := m.Corpus.Reg
-	libs, omittedList, err := reg.Scope(scopeParam(args["library"], ctx), viewerOfCtx(ctx), m.primaryLabel())
+	scope := scopeParam(args["library"], ctx)
+	both := false
+	if len(scope) == 0 {
+		// With a space of their own, a person's search covers it and the
+		// main library, and each hit says which.
+		if own, ok := ownSpaceLib(r); ok {
+			scope, both = []string{libraries.PrimaryID, own.ID}, true
+		}
+	}
+	libs, omittedList, err := reg.Scope(scope, viewerOfCtx(ctx), m.primaryLabel())
+	if err != nil && both {
+		libs, omittedList, err = reg.Scope(nil, viewerOfCtx(ctx), m.primaryLabel())
+	}
 	if err != nil {
 		return nil, err
 	}
-	remoteLib := false
+	remoteLib, mainLib := false, false
 	for _, l := range libs {
 		if l.Site != "" {
 			remoteLib = true
 		}
+		if l.ID == libraries.PrimaryID {
+			mainLib = true
+		}
 	}
 	if !m.gufiInstalled() && !remoteLib {
+		// Without GUFI only the main library's files can be read, by grep;
+		// the chat's libraries may leave it out.
+		if !mainLib {
+			return &Outcome{Result: "No matches. GUFI is not installed here, so only the main library can be searched, and this chat does not search it.", Summary: "0 hits in " + strconv.Itoa(len(libs)) + " " + map[bool]string{true: "library", false: "libraries"}[len(libs) == 1]}, nil
+		}
 		return traced(r, func(c context.Context) (*Outcome, error) {
 			q := query
 			if ref != nil {
@@ -195,7 +242,11 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for i, p := range rels {
 				files[i] = conversations.File{Path: p}
 			}
-			return &Outcome{Result: orStr(strings.Join(rels, "\n"), "No matches."), Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files)}, nil
+			found := make([]conversations.Hit, len(rels))
+			for i, p := range rels {
+				found[i] = conversations.Hit{Path: p}
+			}
+			return &Outcome{Result: orStr(strings.Join(rels, "\n"), "No matches."), Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files), Hits: rowHits(found)}, nil
 		})
 	}
 	return traced(r, func(c context.Context) (*Outcome, error) {
@@ -212,10 +263,10 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		late := ""
 		if items := om.Items(); len(items) > 0 {
 			late = "\n" + libraries.OmissionsText(items)
-			if len(slow) == 1 {
-				late += " Search one that did not answer in time on its own to wait for it."
-			} else if len(slow) > 1 {
-				late += " Search one of those that did not answer in time on its own to wait for it."
+			// Stopped at the search time limit, which searching again does
+			// not lift: the user sets it.
+			if len(slow) > 0 {
+				late += " A library that passes the search time limit is stopped. The user can raise the limit in Settings, Indexing, Sync and search; tell them so rather than searching it again."
 			}
 		}
 		if len(libs) > 1 || libs[0].ID != libraries.PrimaryID {
@@ -241,12 +292,14 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			hits = hits[:sliceEnd(len(hits), limit)]
 			var b strings.Builder
 			files := []conversations.File{}
+			found := []conversations.Hit{}
 			for i, h := range hits {
 				if i > 0 {
 					b.WriteString("\n")
 				}
 				b.WriteString("[library " + h.Library.ID + "] " + h.Path + "\n  " + orStr(h.Snippet, "(filename match)"))
 				files = append(files, fileIn(h.Path, h.Library.ID))
+				found = append(found, rowHit(h, h.Library.ID))
 			}
 			result := "No matches."
 			if len(hits) > 0 {
@@ -256,7 +309,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			if len(libs) == 1 {
 				noun = "library"
 			}
-			return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits in " + strconv.Itoa(len(libs)) + " " + noun, Files: citedFiles(files)}, nil
+			return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits in " + strconv.Itoa(len(libs)) + " " + noun, Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
 		// The conversation's label scope holds whatever the model asked
 		// for; the model's tags narrow it only within the scope.
@@ -284,6 +337,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		hits := eng.Annotate(c, scoped, filter)
 		var b strings.Builder
 		files := []conversations.File{}
+		found := []conversations.Hit{}
 		for i, h := range hits {
 			if i > 0 {
 				b.WriteString("\n")
@@ -294,13 +348,38 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			}
 			b.WriteString("\n  " + orStr(h.Snippet, "(filename match)"))
 			files = append(files, fileIn(h.Path, libs[0].ID))
+			found = append(found, rowHit(h, libs[0].ID))
 		}
 		result := "No matches."
 		if len(hits) > 0 {
 			result = b.String()
 		}
-		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files)}, nil
+		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
+}
+
+// rowHit is a hit as the call's row shows it: its snippet on one line,
+// cut to HitSnippetMax characters.
+func rowHit(h search.ScopedHit, library string) conversations.Hit {
+	if library == libraries.PrimaryID {
+		library = ""
+	}
+	snippet := strings.Join(strings.Fields(h.Snippet), " ")
+	if r := []rune(snippet); len(r) > conversations.HitSnippetMax {
+		snippet = string(r[:conversations.HitSnippetMax]) + "…"
+	}
+	kinds := h.Kinds
+	if len(kinds) == 0 && h.Mode != "" {
+		kinds = []string{h.Mode}
+	}
+	return conversations.Hit{Path: h.Path, Library: library, Kinds: kinds, Snippet: snippet}
+}
+
+func rowHits(found []conversations.Hit) *conversations.Hits {
+	if len(found) == 0 {
+		return nil
+	}
+	return &conversations.Hits{Entries: found}
 }
 
 func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -335,18 +414,32 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 	}
 	var b strings.Builder
 	files := []conversations.File{}
+	listing := &conversations.Listing{Total: len(entries), Entries: []conversations.ListEntry{}}
+	if lib.ID != "kb" {
+		listing.Library = lib.ID
+	}
 	for i, e := range entries {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		if e.Type == "dir" {
+		row := conversations.ListEntry{Path: e.Path, Dir: e.Type == "dir"}
+		if row.Dir {
 			b.WriteString("d " + e.Path + "/")
 		} else {
 			b.WriteString("- " + e.Path + " (" + jsval.NumberString(float64(e.Size)) + "b)")
 			files = append(files, fileIn(e.Path, lib.ID))
+			size := e.Size
+			row.Size = &size
+		}
+		if i < conversations.ListedMax {
+			listing.Entries = append(listing.Entries, row)
 		}
 	}
-	return &Outcome{Result: orStr(b.String(), "(empty)"), Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}, nil
+	o := &Outcome{Result: orStr(b.String(), "(empty)"), Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}
+	if len(entries) > 0 {
+		o.Listing = listing
+	}
+	return o, nil
 }
 
 func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -355,16 +448,56 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	}
 	reg := m.Corpus.Reg
 	libs := reg.List(m.primaryLabel(), viewerOfCtx(ctx))
+	// A chat the person scoped to some libraries is told only of those.
+	head := ""
+	if scopeChosen(ctx.Library) {
+		var in []libraries.Library
+		for _, l := range libs {
+			if inScope(l.ID, ctx.Library) {
+				in = append(in, l)
+			}
+		}
+		if hidden := len(libs) - len(in); hidden > 0 {
+			head = "This chat is scoped to these libraries, chosen by the person in the chat's Scope menu; the tools search and read only these.\n"
+		}
+		libs = in
+	}
 	lines := make([]string, len(libs))
+	// On a Studio with spaces, what the person may do in each library.
+	own, spaces := ownSpaceLib(r)
+	writes := map[string]bool{}
+	if spaces {
+		if all, err := kb.LibraryResolver.All(r); err == nil {
+			for _, l := range all {
+				if l.WrittenThrough() && l.Writable {
+					writes[l.ID] = true
+				}
+			}
+		}
+	}
 	for i, l := range libs {
 		kind := " (read only)"
 		switch {
+		case spaces && l.Primary && mainLibraryWritable(r) == nil:
+			kind = " (the shared library, read and write)"
+		case spaces && l.Primary:
+			kind = " (the shared library, read only for you: only its administrators change it)"
 		case l.Primary:
 			kind = " (the knowledge base, read and write)"
+		case spaces && l.ID == own.ID:
+			kind = " (My library, your own: read and write, written as you; name it My library in a path)"
+		case writes[l.ID]:
+			kind = " (your library on " + l.Site + ", read and write)"
 		case l.Site != "":
 			kind = " (your library on " + l.Site + ", read only)"
 		}
-		s := l.ID + ": " + l.Label + kind + "; search: names"
+		s := l.ID + ": " + l.Label + kind
+		// The other names it answers to: the one everyone else sees, and the
+		// one it had before it was renamed.
+		if names := l.Names(); len(names) > 1 {
+			s += "; also called " + strings.Join(names[1:], ", ")
+		}
+		s += "; search: names"
 		if reg.WordsSearched(l) {
 			s += ", full text"
 		}
@@ -377,7 +510,7 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	if len(libs) == 1 {
 		noun = "library"
 	}
-	return &Outcome{Result: orStr(strings.Join(lines, "\n"), "No libraries."), Summary: strconv.Itoa(len(libs)) + " " + noun}, nil
+	return &Outcome{Result: head + orStr(strings.Join(lines, "\n"), "No libraries."), Summary: strconv.Itoa(len(libs)) + " " + noun}, nil
 }
 
 func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -392,8 +525,8 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 	if jsTruthy(args["subtree"]) {
 		body["subtree"] = jsString(args["subtree"])
 	}
-	if lib := scopeParam(args["library"], ctx); lib != nil {
-		body["library"] = lib[0]
+	if lib := queryLibrary(scopeParam(args["library"], ctx)); lib != nil {
+		body["library"] = lib
 	}
 	raw, err := jsonv.Marshal(body)
 	if err != nil {
@@ -409,8 +542,44 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 			lines = append(lines, strings.Join(row, " | "))
 		}
 		return &Outcome{Result: jsval.Slice(strings.Join(lines, "\n"), toolOutputCap),
-			Summary: strconv.Itoa(len(res.Rows)) + " rows in " + strconv.FormatInt(res.ElapsedMS, 10) + " ms"}, nil
+			Summary: strconv.Itoa(len(res.Rows)) + " rows in " + strconv.FormatInt(res.ElapsedMS, 10) + " ms",
+			cite:    m.queryFiles(res, scopeParam(args["library"], ctx), viewerOfCtx(ctx))}, nil
 	})
+}
+
+// queryFiles is the files of a query's rows, where its rows are files: in
+// the library each row names, else the one it was asked of.
+func (m *Module) queryFiles(res *search.QueryResult, scope []string, v libraries.Viewer) []conversations.File {
+	at := slices.Index(res.Columns, "path")
+	if at < 0 || (len(res.RowLibraries) > 0 && len(res.RowLibraries) != len(res.Rows)) {
+		return nil
+	}
+	lib := libraries.PrimaryID
+	if len(res.RowLibraries) == 0 {
+		switch len(scope) {
+		case 0:
+		case 1:
+			l, err := m.Corpus.Reg.Get(scope[0], m.primaryLabel(), v)
+			if err != nil {
+				return nil
+			}
+			lib = l.ID
+		default:
+			return nil
+		}
+	}
+	var out []conversations.File
+	for i, row := range res.Rows {
+		if at >= len(row) || row[at] == "" {
+			continue
+		}
+		id := lib
+		if len(res.RowLibraries) > 0 {
+			id = res.RowLibraries[i]
+		}
+		out = append(out, fileIn(row[at], id))
+	}
+	return citedFiles(out)
 }
 
 /* ---- the RAG proxy's retrieval (ragProxy.ts buildContext) ---- */

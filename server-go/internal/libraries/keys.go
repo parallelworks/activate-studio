@@ -1,10 +1,14 @@
 package libraries
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/pwstop"
+
 	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
 // Keys is the platform key a library's owner acts with (userLibraries.ts
@@ -24,13 +28,16 @@ type Keys interface {
 type DeploymentKeys struct {
 	Getenv      func(string) string
 	AuthEnabled bool
+	// IndexBase is where Stop using the pw CLI is kept (pwstop); ""
+	// is INDEX_BASE's.
+	IndexBase string
 }
 
 // KeyOf is keyOf without personal keys.
 func (k DeploymentKeys) KeyOf(owner string) string {
 	// Only the one user of a Studio without sign-in ("single") acts with
 	// the deployment's key; a signed-in owner needs their own.
-	if k.AuthEnabled || owner != "single" {
+	if k.AuthEnabled || owner != "single" || pwstop.In(k.IndexBase) {
 		return ""
 	}
 	get := k.Getenv
@@ -52,12 +59,14 @@ func (k DeploymentKeys) KeyOf(owner string) string {
 // token about to expire.
 // TODO(access track): replace with the access package's, which renews.
 func CLICredential(get func(string) string) string {
-	dir := get("PW_CREDENTIALS_DIR")
-	if dir == "" {
+	file := ""
+	if dir := get("PW_CREDENTIALS_DIR"); dir != "" {
+		file = platform.CredentialsIn(dir)
+	} else {
 		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".config", "pw")
+		file = filepath.Join(home, ".config", "pw", "credentials")
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "credentials"))
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return ""
 	}

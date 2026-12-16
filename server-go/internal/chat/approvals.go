@@ -1,14 +1,16 @@
 package chat
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
@@ -37,6 +39,9 @@ type HeldCall struct {
 	Instead        json.RawMessage   `json:"instead"`
 	HeldAt         string            `json:"heldAt"`
 	ExpiresAt      string            `json:"expiresAt"`
+	// Where is the places a held write offered the person (where.go);
+	// the answer runs the write with the one they chose.
+	Where []whereOption `json:"where,omitempty"`
 }
 
 func approvalTTL() time.Duration {
@@ -174,7 +179,7 @@ func (m *Module) changesAvailable(viewer *Viewer, key *string, owner, username *
 	}
 	if key == nil || *key == "" {
 		if m.A.Cfg.AuthEnabled() {
-			return Changes{Why: "changes run only with your own platform key, which you can add under Settings, Model access"}
+			return Changes{Why: "changes run only with your own platform key, which you can add under Settings, Accounts"}
 		}
 		return Changes{Why: "no platform credential is configured"}
 	}
@@ -235,6 +240,7 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 	}
 	if t, ok := parseISO(rec.ExpiresAt); !ok || !t.After(now) {
 		m.held.release(rec)
+		m.dropHeldTransfer(rec, "its approval expired")
 		return nil, "", "This request expired before it was answered; nothing ran. Ask again to run it."
 	}
 	if a.MessageID != rec.MessageID {
@@ -242,9 +248,15 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 	}
 	if toolHash(rec.Tool) != rec.Hash {
 		m.held.release(rec)
+		m.dropHeldTransfer(rec, "the tool changed")
 		return nil, "", "The " + rec.Tool + " tool changed after this was asked; nothing ran. Ask again to run it."
 	}
-	if a.Args != nil {
+	if len(rec.Where) > 0 {
+		// A choice of place: the answer's call must be one offered.
+		if a.Allowed && (a.Args == nil || pickedWhere(rec.Where, *a.Args) == nil) {
+			return nil, "", "Choose one of the places offered; nothing was written."
+		}
+	} else if a.Args != nil {
 		held := map[string]json.RawMessage{}
 		_ = json.Unmarshal([]byte(rec.Args), &held)
 		var sent any
@@ -298,18 +310,20 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 
 var doneVerb = map[string]string{
 	"start_cluster": "started", "resume_cluster": "resumed", "stop_cluster": "stopped", "destroy_cluster": "destroyed", "cancel_workflow_run": "cancelled",
+	launchMonitorTool: "launched", startDaemonTool: "started pw code on",
 }
 
 // answerHeld settles an answer: refuses it, records a denial, or runs the
 // held call (or the alternative chosen) with the viewer's key.
-func (m *Module) answerHeld(ctx context.Context, a answer, viewer *Viewer, key *string, enabled func(string) bool) *Answered {
+func (m *Module) answerHeld(r *http.Request, a answer, viewer *Viewer, key *string, enabled func(string) bool) *Answered {
+	ctx := r.Context()
 	if pending := m.held.get(a.ConversationID, a.ToolCallID); a.Allowed && pending != nil && viewer != nil && viewer.ID == pending.Viewer {
 		tool := pending.Tool
 		if a.Tool != "" && a.Tool != pending.Tool {
 			tool = a.Tool
 		}
-		if key == nil || *key == "" {
-			return &Answered{Why: "Running this needs your own platform key, which you can add under Settings, Model access; nothing ran."}
+		if (key == nil || *key == "") && !localAsksFirst(tool) && len(pending.Where) == 0 {
+			return &Answered{Why: "Running this needs your own platform key, which you can add under Settings, Accounts; nothing ran."}
 		}
 		if !enabled(tool) {
 			return &Answered{Why: tool + " is turned off for this deployment; nothing ran."}
@@ -325,15 +339,34 @@ func (m *Module) answerHeld(ctx context.Context, a answer, viewer *Viewer, key *
 		if f := jsTrim(a.Feedback); f != "" {
 			said = " They said: " + f
 		}
+		if isTransferAsksFirst(rec.Tool) {
+			m.answerTransfer(r, rec, false)
+		}
 		return &Answered{OK: true, Rec: hr, Tool: rec.Tool, Result: "The user declined this call, so it did not run. Do not call it again unless the user asks." + said, Summary: "declined"}
+	}
+	if isTransferAsksFirst(tool) {
+		out, summary, failed := m.answerTransfer(r, rec, true)
+		return &Answered{OK: true, Rec: hr, Tool: tool, Result: out, Summary: summary, Failed: failed}
+	}
+	if len(rec.Where) > 0 {
+		out, summary, failed := m.answerWhere(r, rec, *a.Args)
+		return &Answered{OK: true, Rec: hr, Tool: tool, Result: out, Summary: summary, Failed: failed}
 	}
 	args, err := jsonobj.Parse([]byte(rec.Args))
 	if err != nil || args == nil {
 		args = jsonobj.New()
 	}
-	out, failed := m.runPlatformTool(ctx, tool, args, *key)
+	var out string
+	var failed bool
+	if isKBAsksFirst(tool) {
+		out, failed = m.runKBTool(r, tool, args)
+	} else if isActionAsksFirst(tool) {
+		out, failed = m.runAction(r, tool, args, deref(key))
+	} else {
+		out, failed = m.runPlatformTool(ctx, tool, args, deref(key))
+	}
 	target := ""
-	for _, k := range []string{"clusterName", "slug"} {
+	for _, k := range []string{"clusterName", "slug", "site"} {
 		if args.Has(k) && !jsonobj.IsNullish(args.Get(k)) {
 			target = jsText(args.Get(k))
 			break
@@ -349,6 +382,9 @@ func (m *Module) answerHeld(ctx context.Context, a answer, viewer *Viewer, key *
 		summary = "failed: " + jsval.Slice(out, 160)
 	} else {
 		verb := doneVerb[tool]
+		if isKBAsksFirst(tool) {
+			verb = "deleted " + countOf(len(kbPaths(args)), "file", "files")
+		}
 		if verb == "" {
 			verb = "ran"
 		}
@@ -388,14 +424,18 @@ const attachContextCap = 6000
 
 // attachmentContext is attachments.ts's: each attached file's text for the
 // prompt, up to eight files.
-func (m *Module) attachmentContext(ids []string) string {
+func (m *Module) attachmentContext(r *http.Request, ids []string) string {
 	if len(ids) > 8 {
 		ids = ids[:8]
 	}
 	var blocks []string
 	for _, id := range ids {
-		rel, err := decodeAttachID(id)
+		lib, rel, err := decodeAttachID(id)
 		if err != nil {
+			continue
+		}
+		if lib != "" {
+			blocks = append(blocks, m.spaceAttachmentContext(r, id, lib, rel))
 			continue
 		}
 		fc, err := readFileContent(m, rel)
@@ -420,4 +460,27 @@ func (m *Module) attachmentContext(ids []string) string {
 
 func readFileContent(m *Module, rel string) (*kb.Obj, error) {
 	return kb.ReadFileContent(rel, m.A.Cfg.KBRoot, kb.RootsFrom(m.A.Cfg).ExtractCache())
+}
+
+// spaceAttachmentContext is an attachment in the person's space for the
+// prompt: where it is, and its text where it is text. Its library reads
+// anything else (read_kb_file, read_original).
+func (m *Module) spaceAttachmentContext(r *http.Request, id, lib, rel string) string {
+	l, err := spaceNamed(r, lib)
+	b := m.attachmentBytes(r, lib, rel, attachContextCap*4)
+	if err != nil || b == nil {
+		return "[Attachment not found: " + id + "]"
+	}
+	head := "[Attached file: " + filepath.Base(rel) + "; stored in " + l.Label + " at " + rel + "]"
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return head + "\n(Not text; use read_kb_file or read_original on that path in " + l.Label + " if needed.)"
+	}
+	text := string(b)
+	if jsTrim(text) == "" {
+		return head + "\n(Empty.)"
+	}
+	if jsval.Len(text) > attachContextCap {
+		text = jsval.Slice(text, attachContextCap) + "\n…(truncated; read_kb_file can fetch more)"
+	}
+	return head + "\n" + text
 }

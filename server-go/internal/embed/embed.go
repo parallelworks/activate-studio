@@ -32,10 +32,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed/ort"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed/wordpiece"
@@ -48,9 +46,6 @@ const (
 	MaxTokens = 256
 	// Dims is the vector length.
 	Dims = 384
-	// Batch is how many texts go through the model at once (embed_onnx.py:
-	// as fast as 32, with about 60 percent of the memory).
-	Batch = 16
 )
 
 // ModelIDFor is the id an index's vectors are marked with for a cut of
@@ -98,6 +93,8 @@ type Options struct {
 	MaxTokens int
 	// Library is the ONNX Runtime library; FindLibrary() when empty.
 	Library string
+	// SideBySide is set when other sessions embed at the same time.
+	SideBySide bool
 }
 
 // Embedder is one loaded model. Embed is safe for concurrent use; calls
@@ -144,7 +141,10 @@ func New(dir string, o Options) (*Embedder, error) {
 	if err != nil {
 		return nil, err
 	}
-	sess, err := rt.NewSession(filepath.Join(dir, "model.onnx"), ort.SessionOptions{IntraOpThreads: max(o.Threads, 1), InterOpThreads: 1})
+	// Beside other sessions, workers spinning between ops take CPU (a
+	// hyperthread's sibling) for no wall time; alone, they cost little and
+	// start each op sooner.
+	sess, err := rt.NewSession(filepath.Join(dir, "model.onnx"), ort.SessionOptions{IntraOpThreads: max(o.Threads, 1), InterOpThreads: 1, NoSpinning: o.SideBySide})
 	if err != nil {
 		return nil, err
 	}
@@ -168,34 +168,21 @@ func New(dir string, o Options) (*Embedder, error) {
 // Close releases the model.
 func (e *Embedder) Close() { e.sess.Close() }
 
-// Embed returns one blob per text, in order. Texts of like length share
-// a batch, so little of it is padding; an empty text is embedded as one
-// space, as embed_onnx.py does.
+// Embed returns one blob per text, in order. Each text goes through the
+// model alone. Int8 dynamic quantization scales a run's activations
+// together, so in a batch a passage's vector would depend on its
+// batch-mates and their padding, and differ from the same text embedded
+// alone, as a query always is. Alone is faster too: a batch's attention
+// outgrows the CPU's caches (16 texts of 256 tokens: ~50 MB of scores). An
+// empty text is embedded as one space, as embed_onnx.py does.
 func (e *Embedder) Embed(texts []string) ([][]byte, error) {
-	order := make([]int, len(texts))
-	for i := range order {
-		order[i] = i
-	}
-	// Python's sort by len(text), stable: code points.
-	lens := make([]int, len(texts))
-	for i, t := range texts {
-		lens[i] = utf8.RuneCountInString(t)
-	}
-	sort.SliceStable(order, func(a, b int) bool { return lens[order[a]] < lens[order[b]] })
 	out := make([][]byte, len(texts))
-	for start := 0; start < len(order); start += Batch {
-		idx := order[start:min(start+Batch, len(order))]
-		batch := make([]string, len(idx))
-		for i, j := range idx {
-			batch[i] = texts[j]
-		}
-		vecs, err := e.batch(batch)
+	for i, t := range texts {
+		v, err := e.batch([]string{t})
 		if err != nil {
 			return nil, err
 		}
-		for i, j := range idx {
-			out[j] = vecs[i]
-		}
+		out[i] = v[0]
 	}
 	return out, nil
 }

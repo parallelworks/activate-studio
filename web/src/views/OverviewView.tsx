@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { shownInterval } from '../live'
 import { Callout, Loader, RefreshButton, StatTile, StatTileGroup, Table } from '@parallelworks/ui'
 import { api, type FormatReadiness } from '../api'
 import { useLabelVocabulary } from '../labelVocabulary'
 import { indexSummary, phaseLine, useIndexStatus } from '../indexActivity'
 import { useShared } from '../statusShare'
-import { IndexControls, IndexJobView, IndexRuns, LastBuild, useIndexControls } from '../components/IndexActivity'
+import { IndexControls, IndexJobView, IndexRuns, IndexScanView, LastBuild, useIndexControls } from '../components/IndexActivity'
 import { SemanticMap, TopologyMap } from '../components/CorpusMaps'
 import { currentLibrary, onLibraryChange } from '../api'
 import type { LibraryStats } from '../api'
 import { LibrarySwitch } from '../components/LibrarySwitch'
 import { aiOn, useAppConfig } from '../config'
+import { plural } from '../plural'
+import { MachineLabel } from '../components/MachineLabel'
 
 interface ExtRow { ext: string; count: number; bytes: number }
 interface QueryResult { columns: string[]; rows: string[][]; rowLibraries?: string[] }
@@ -34,11 +37,13 @@ export function fileRows(r: QueryResult): { key: string; path: string; bytes: nu
   })
 }
 
-function fmtBytes(n: number): string {
+export function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+  if (n < 1024 ** 4) return `${(n / 1024 ** 3).toFixed(2)} GB`
+  if (n < 1024 ** 5) return `${(n / 1024 ** 4).toFixed(2)} TB`
+  return `${(n / 1024 ** 5).toFixed(2)} PB`
 }
 
 function ago(iso: string | null): string {
@@ -58,7 +63,7 @@ function jumpToQuery(filters: { field: string; op: string; value: string }[], so
   location.hash = '#view=query'
 }
 
-export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
+export function OverviewView({ active = true, onOpen }: { active?: boolean; onOpen: (path: string) => void }) {
   const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; byExt?: ExtRow[]; libraries?: LibraryStats[] } | null>(null)
   const cfg = useAppConfig()
   // The index status every view shows; the page follows a running job.
@@ -75,9 +80,12 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
   // Loaded again when the library changes or the index does (a sync, a
   // delete, an upload), so the page never shows a stale count.
   const [epoch, setEpoch] = useState(0)
+  // The library the page shows, which the maps follow and which decides
+  // whether the main library's index runs belong here.
+  const [pageLib, setPageLib] = useState(currentLibrary)
   useEffect(() => {
     const bump = () => setEpoch(e => e + 1)
-    const off = onLibraryChange(bump)
+    const off = onLibraryChange(() => { setPageLib(currentLibrary()); bump() })
     window.addEventListener('ade-kb-changed', bump)
     return () => { off(); window.removeEventListener('ade-kb-changed', bump) }
   }, [])
@@ -141,12 +149,11 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
   // page grows with the index; the whole page reloads when the job ends.
   const running = !!idx?.running
   useEffect(() => {
-    if (!running) return
-    const t = window.setInterval(() => {
+    if (!running || !active) return
+    return shownInterval(() => {
       api.stats().then(s => { setStats(s); setUpdatedAt(Date.now()) }).catch(() => {})
     }, 5000)
-    return () => window.clearInterval(t)
-  }, [running])
+  }, [running, active])
   // Resolves once the counts are back, so the button spins until then.
   const refresh = () => new Promise<void>(resolve => { waiters.current.push(resolve); setEpoch(e => e + 1) })
   const ix = indexSummary(idx, stats?.files)
@@ -166,9 +173,11 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
         {loading && <Loader inline size={14} label="Counting…" />}
         <span className="ov-refresh"><RefreshButton onRefresh={refresh} updatedAt={updatedAt ?? undefined} size="sm" /></span>
       </div>
-      {idx?.job && (
+      {(idx?.job || idx?.scan) && (
         <section className="card ov-index-job" aria-label="Indexing">
-          <IndexJobView job={idx.job} onStop={() => void controls.stop()} stopping={controls.busy === 'stop'} />
+          {idx.job
+            ? <IndexJobView job={idx.job} onStop={() => void controls.stop()} stopping={controls.busy === 'stop'} />
+            : idx.scan && <IndexScanView scan={idx.scan} />}
         </section>
       )}
       <StatTileGroup>
@@ -190,7 +199,7 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
           <Table.Header>Size</Table.Header>
           {stats.libraries.map(l => (
             <tr key={l.id}>
-              <Table.Item>{l.label}{l.site ? <span className="muted"> on {l.site}</span> : null}</Table.Item>
+              <Table.Item>{l.label}{l.site ? <span className="muted"> on <MachineLabel machine={{ name: l.site }} /></span> : null}</Table.Item>
               {l.available
                 ? <><Table.Item>{(l.files ?? 0).toLocaleString()}</Table.Item><Table.Item>{(l.dirs ?? 0).toLocaleString()}</Table.Item><Table.Item>{fmtBytes(l.totalBytes ?? 0)}</Table.Item></>
                 : <Table.Item colSpan={3} wrap className="muted">{l.error ?? 'not available'}</Table.Item>}
@@ -219,13 +228,13 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
           <div className="ov-bars">
             {byExt.map(e => (
               <div className="ov-bar-row ov-click" key={e.ext}
-                title={`${e.ext}: ${fmtBytes(e.bytes)} across ${e.count.toLocaleString()} files. Click to list them in Query.`}
+                title={`${e.ext}: ${fmtBytes(e.bytes)} across ${plural(e.count, 'file')}. Click to list them in Query.`}
                 onClick={() => jumpToQuery([{ field: 'extension', op: 'eq', value: e.ext }])}>
                 <span className="ov-bar-label">.{e.ext}</span>
                 <div className="ov-bar-track">
                   <div className="ov-bar-fill" style={{ width: `${Math.max((e.bytes / maxBytes) * 100, 1)}%` }} />
                 </div>
-                <span className="ov-bar-value">{fmtBytes(e.bytes)} · {e.count.toLocaleString()} files</span>
+                <span className="ov-bar-value">{fmtBytes(e.bytes)} · {plural(e.count, 'file')}</span>
               </div>
             ))}
           </div>
@@ -269,11 +278,11 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
         {aiEnabled && <section className="card ov-list">
           <h3>Studio activity</h3>
           <div className="ov-row ov-click" onClick={() => { location.hash = '' }}>
-            <span className="ov-row-path">Chat conversations{activity?.latest ? `, latest: ${activity.latest.slice(0, 48)}` : ''}</span>
+            <span className="ov-row-path">Assistant conversations{activity?.latest ? `, latest: ${activity.latest.slice(0, 48)}` : ''}</span>
             <span className="ov-row-meta">{activity?.conversations ?? '…'}</span>
           </div>
           <div className="ov-row ov-click" onClick={() => jumpToQuery([{ field: 'label', op: 'eq', value: 'chat-session' }], 'modified')}>
-            <span className="ov-row-path">Exported session transcripts, searchable in the corpus</span>
+            <span className="ov-row-path">Chats saved to the library, searchable in the corpus</span>
             <span className="ov-row-meta">{activity?.transcripts ?? '…'}</span>
           </div>
           <div className="ov-row">
@@ -283,20 +292,34 @@ export function OverviewView({ onOpen }: { onOpen: (path: string) => void }) {
         </section>}
       </div>
 
-      <section className="card ov-list ov-runs">
-        <div className="ov-runs-head">
-          <h3>Index runs</h3>
-          {/* Building is for a single-user install; a deployment that signs
-              users in builds its own index. The log is for everyone. */}
-          <IndexControls canDelete={false} canBuild={authEnabled === false} />
-        </div>
-        <LastBuild status={idx} />
-        <IndexRuns runs={idx?.runs ?? []} />
-      </section>
+      {pageLib === 'kb' || pageLib === 'all'
+        ? (
+          <section className="card ov-list ov-runs">
+            <div className="ov-runs-head">
+              <h3>Index runs</h3>
+              {/* Building is for a single-user install; a deployment that signs
+                  users in builds its own index. The log is for everyone. */}
+              <IndexControls canDelete={false} canBuild={authEnabled === false} />
+            </div>
+            <LastBuild status={idx} />
+            <IndexRuns runs={idx?.runs ?? []} />
+          </section>
+        )
+        : (
+          // The runs listed here are the main library's jobs; another
+          // library's index is built and kept apart from them.
+          <section className="card ov-list ov-runs">
+            <div className="ov-runs-head"><h3>Index runs</h3></div>
+            <p className="muted">
+              The index runs listed here are the main library&apos;s. {cfg.libraries?.find(l => l.id === pageLib)?.label ?? 'This library'} has its own index,
+              whose state and last build are under <a href="#view=settings:libraries">Settings, Indexing, Libraries</a>.
+            </p>
+          </section>
+        )}
 
       <div className="ov-grid ov-maps">
-        <TopologyMap libraries={cfg.libraries ?? []} />
-        <SemanticMap onOpen={onOpen} libraries={cfg.libraries ?? []} />
+        <TopologyMap libraries={cfg.libraries ?? []} follow={pageLib} />
+        <SemanticMap active={active} onOpen={onOpen} libraries={cfg.libraries ?? []} follow={pageLib} />
       </div>
     </div>
   )

@@ -88,6 +88,7 @@ var noNetwork = []string{"https_proxy=http://127.0.0.1:9", "HTTPS_PROXY=http://1
 func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
 	dir := t.TempDir()
+	noShared(t, dir)
 	h := &harness{t: t, dir: dir, homes: map[string]string{}, failing: map[string]string{}, failCode: 255, path: map[string]string{}}
 	h.env = map[string]string{
 		"PW_GATEWAY_URL":     "https://platform.test/api/openai/v1",
@@ -321,7 +322,9 @@ func TestSSHConnectionTestStepByStep(t *testing.T) {
 	eq(t, r.Body["directories"], 2.0, "directories")
 	eq(t, r.Body["shell"], true, "shell")
 	match(t, stepDetail(r, "index"), `2 directories and 3 files`, "index step")
-	eq(t, len(r.Body), 7, "the test's fields")
+	eq(t, r.Body["vectors"], false, "no vector tables")
+	eq(t, r.Body["fullText"], false, "no words tables")
+	eq(t, len(r.Body), 9, "the test's fields")
 	if !h.sawSession("ssh://me@linux-box:2222", "") {
 		t.Error("the session is the user's own ssh, on the port given")
 	}
@@ -554,7 +557,7 @@ func TestPwSystemsListAndWhy(t *testing.T) {
 echo "$PW_API_KEY $*" >> `+log+`
 if [ -f `+fail+` ]; then echo "Error: unauthorized: the token has expired" >&2; exit 1; fi
 case "$*" in
-  "clusters ls"*) echo "checking for updates"; echo '[{"name":"beta","displayName":"Beta","status":"off","type":"aws-slurm"},{"name":"alpha","status":"active","type":"existing"},{"name":"bad name!","status":"active"},{"name":"gamma","displayName":"Gamma cluster","status":"active"}]' ;;
+  "clusters ls"*) echo "checking for updates"; echo '[{"name":"beta","displayName":"Beta","status":"off","type":"aws-slurm"},{"name":"alpha","status":"active","type":"existing","user":"alex"},{"name":"bad name!","status":"active"},{"name":"gamma","displayName":"Gamma cluster","status":"active","user":{"username":"robin"}}]' ;;
 esac
 `)
 	r = h.listing()
@@ -571,12 +574,14 @@ esac
 	s = h.do(http.MethodGet, "/api/user-libraries/pw/systems", nil).Body
 	eq(t, []any{s["usable"], s["error"]}, []any{true, nil}, "signed in")
 	eq(t, s["systems"], []any{
-		map[string]any{"name": "alpha", "label": "alpha", "status": "active", "running": true, "type": "existing"},
-		map[string]any{"name": "gamma", "label": "Gamma cluster", "status": "active", "running": true, "type": nil},
+		map[string]any{"name": "alpha", "label": "alpha", "status": "active", "running": true, "type": "existing", "owner": "alex"},
+		map[string]any{"name": "gamma", "label": "Gamma cluster", "status": "active", "running": true, "type": nil, "owner": "robin"},
 		map[string]any{"name": "beta", "label": "Beta", "status": "off", "running": false, "type": "aws-slurm"},
 	}, "systems")
 	b, _ := os.ReadFile(log)
-	eq(t, strings.TrimSpace(string(b)), "cli-key clusters ls -o json --platform-host platform.test", "the CLI's arguments")
+	// whoami names the key's own account, so another's cluster is listed
+	// by its full name.
+	eq(t, strings.TrimSpace(string(b)), "cli-key clusters ls -o json --platform-host platform.test\ncli-key auth whoami --platform-host platform.test", "the CLI's arguments")
 
 	write(t, fail, "")
 	s = h.do(http.MethodGet, "/api/user-libraries/pw/systems", nil).Body
@@ -671,6 +676,9 @@ func TestRemoteBuildCheckAndBuild(t *testing.T) {
 	eq(t, refused.Status, 409, "confirm")
 	match(t, refused.Body["error"], `do not exist yet: .*/indexes/project\. Confirm to create them`, "confirm")
 
+	// What is still arriving there is not indexed.
+	write(t, filepath.Join(box, "project", ".studio-upload-1", "data"), "arriving")
+	write(t, filepath.Join(box, "project", ".studio-transfer-1", "sub", "x.md"), "arriving")
 	b := h.post("/api/user-libraries/ssh/build", map[string]any{"destination": "me@linux-box:2222", "sourceRoot": "~/project", "label": "Project", "depth": "text"})
 	if b.Status != 200 {
 		t.Fatalf("%v", b.Body)
@@ -691,6 +699,9 @@ func TestRemoteBuildCheckAndBuild(t *testing.T) {
 	eq(t, []any{got["directories"], got["files"], got["fullText"], got["progress"], got["sourceRoot"], got["builtDepth"], got["buildingDepth"], got["depth"]},
 		[]any{3, 3, true, nil, filepath.Join(box, "project"), "text", nil, "text"}, "ready")
 	match(t, got["indexRoot"], `\.activate-studio/indexes/project-[0-9a-f]{8}/project$`, "index root")
+	if left, _ := filepath.Glob(filepath.Join(got["indexRoot"].(string), ".studio-*")); len(left) > 0 {
+		t.Errorf("indexed %v", left)
+	}
 	states, _ := os.ReadDir(filepath.Join(box, ".activate-studio", "builds"))
 	eq(t, len(states), 1, "one build there")
 
@@ -759,7 +770,7 @@ func TestQueryOnlyHost(t *testing.T) {
 	match(t, stepDetail(r, "gufi"), `on the login's PATH\.$`, "gufi")
 	eq(t, []any{r.Body["shell"], r.Body["gufiBin"], r.Body["directories"]}, []any{false, "", 1}, "query only")
 	tilde := h.post("/api/user-libraries/ssh/test", map[string]any{"destination": "me@locked", "indexRoot": "~/idx/proj"})
-	match(t, stepDetail(tilde, "index"), `runs no shell, so ~ cannot be resolved there`, "tilde")
+	match(t, stepDetail(tilde, "index"), `runs only gufi_query, so ~ cannot be read there\. Type the absolute path of the index\.$`, "tilde")
 	added := h.post("/api/user-libraries/ssh", map[string]any{"destination": "me@locked", "indexRoot": index})
 	eq(t, added.Status, 200, "added")
 	defs := h.m.Users.Load("single")
@@ -826,4 +837,35 @@ esac
 	}
 	upd := h.post("/api/user-libraries/u-cluster-a-workdir/refresh", nil)
 	eq(t, []any{upd.Status, upd.Body["state"], upd.Body["run"].(map[string]any)["mode"]}, []any{200, "updating", "update"}, "update")
+
+	// Add a library offers no workflow beside pw ssh; what it built before is
+	// still refreshed, read and removed.
+	defs = h.m.Users.Load("single")
+	defs[0].Run.CheckedAt = ""
+	h.m.Users.Save("single", defs)
+	got = h.library("u-cluster-a-workdir")
+	eq(t, []any{got["state"], got["sourceDir"], got["files"]}, []any{"ready", "$WORKDIR", 9}, "ready after its update")
+	del := h.do(http.MethodDelete, "/api/user-libraries/u-cluster-a-workdir", nil)
+	eq(t, del.Status, 200, "removed")
+	if left := h.m.Users.Load("single"); len(left) != 0 {
+		t.Errorf("still listed: %v", left)
+	}
+}
+
+// noShared keeps this computer's own /shared out of a test: the stand-in
+// hosts' is dir/shared, which a test makes to have one.
+func noShared(t *testing.T, dir string) string {
+	was := sharedTop
+	sharedTop = filepath.Join(dir, "shared")
+	t.Cleanup(func() { sharedTop = was })
+	return sharedTop
+}
+
+func accountHere(t *testing.T) string {
+	t.Helper()
+	b, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
 }

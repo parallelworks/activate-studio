@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -26,9 +27,14 @@ func stubborn(t *testing.T, dir string) (bin, pids string) {
 	}
 	pids = filepath.Join(dir, "pids")
 	bin = filepath.Join(dir, "helper")
-	script := "#!/bin/sh\nsleep 300 &\necho $$ $! > " + pids + "\nsleep 300\n"
+	script := "#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\nsleep 300 &\necho $$ $! > " + pids + "\nsleep 300\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	// A new file's first exec can wait on a malware scan (macOS XProtect:
+	// 0.6-2 s seen), past the timeouts these tests set.
+	if out, err := exec.Command(bin, "--warm").CombinedOutput(); err != nil {
+		t.Fatalf("the helper: %v %s", err, out)
 	}
 	return bin, pids
 }

@@ -54,6 +54,257 @@ type UserDef struct {
 	BuiltDepth  *string       `json:"builtDepth,omitempty"`
 	Gaps        []string      `json:"gaps,omitempty"`
 	ReadThrough *ReadThrough  `json:"readThrough,omitempty"`
+	// Space marks a person's own space on the Studio's cluster, read and
+	// written as that person (docs/MULTI-USER.md, Personal spaces); nil for
+	// every other library.
+	Space *SpaceInfo `json:"space,omitempty"`
+	// Shared marks a folder another person shared with this library's
+	// owner, indexed and read as the owner; nil for every other library.
+	Shared *SharedInfo `json:"shared,omitempty"`
+	// Writer is the account a library its owner built on one of their
+	// systems is written as, read from their session the first time they
+	// write in it; nil until then and for every other library.
+	Writer *WriterInfo `json:"writer,omitempty"`
+	// Own is what the check found about a library of the owner's own (Mine)
+	// whose folder their account owns, so they can share it; nil where
+	// another account owns the folder, and for every other library.
+	Own *SpaceInfo `json:"own,omitempty"`
+	// Guard: the folder was checked when the library was added or since.
+	Guard bool `json:"guard,omitempty"`
+	// Loose is who else can change what is in its folder, in words for its
+	// owner; nil where nobody can. The check sets
+	// it when the library is added and each time it is refreshed. Writes go
+	// through the write helper (transfers.WriteTool), which nobody can send
+	// elsewhere.
+	Loose *string `json:"loose,omitempty"`
+	// ReadOnly is why the Library does not write in a library that its
+	// owner otherwise could: another account could change its folder or put
+	// another in its place, and the write helper cannot run on its system.
+	ReadOnly *string `json:"writesOff,omitempty"`
+	// Pin is the folder the library was added for, as INODE:UID, which the
+	// write helper compares with the one it opens. The inode is 0 for a
+	// folder someone shared, which they may make again.
+	Pin string `json:"pin,omitempty"`
+	// OldFolder is the folder a move copied the library's files from, which
+	// still holds them until the owner deletes it.
+	OldFolder string `json:"oldFolder,omitempty"`
+	// Before is the reason a library was read only before the write helper
+	// (v1.203.35); Load turns it into Loose.
+	Before *string `json:"readOnly,omitempty"`
+	// Ext is how a library the Studio built on another system keeps its
+	// text and vectors in GUFI's common external database schema
+	// (docs/EXTDB-PREVIEW.md), as its last build or conversion there left
+	// them; nil for one never written so.
+	Ext *RemoteExt `json:"ext,omitempty"`
+	// ExtFound is what the connection test found of GUFI's common external
+	// databases beside the db.db files of an index there (the shards
+	// gufi_query --external-copy attaches): nil where it found none, or the
+	// GUFI there cannot look (docs/EXTDB-PREVIEW.md, Indexes the Studio
+	// only reads).
+	ExtFound *ExtFound `json:"extFound,omitempty"`
+}
+
+// ExtFound counts, over a whole index, the folders whose external
+// databases hold text (ext_bm25) and vectors (ext_vectors) in GUFI's common
+// schema, and those with the Studio's own words and gvec tables.
+type ExtFound struct {
+	Text bool `json:"text"`
+	// Legacy: some hold text in the Studio's earlier schema
+	// (ext_bm25_by_file) too.
+	Legacy  bool  `json:"legacy,omitempty"`
+	Vectors bool  `json:"vectors"`
+	Words   int64 `json:"words"`
+	Gvec    int64 `json:"gvec"`
+	// Partial: a walk of the whole index ran past the connection test's
+	// limit, so these are from its top levels alone, and the whole index is
+	// being counted in the background. Until that count replaces them, the
+	// index is read both ways (Library.ExtCounting) and is never taken to
+	// have no text or vectors.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// TextOnly: its text is in the external databases alone; no folder has a
+// words table. Never so from a sample.
+func (f *ExtFound) TextOnly() bool { return f != nil && !f.Partial && f.Text && f.Words == 0 }
+
+// VectorsOnly: its vectors likewise, with no gvec in any folder.
+func (f *ExtFound) VectorsOnly() bool { return f != nil && !f.Partial && f.Vectors && f.Gvec == 0 }
+
+// Counting: the whole index is still being counted (Partial).
+func (f *ExtFound) Counting() bool { return f != nil && f.Partial }
+
+// RemoteExt is a library built on another system in GUFI's common external
+// database schema: its shards beside each db.db of its index there, and its
+// spread tree, artifact and record (extdb.json) in Dir on that system.
+type RemoteExt struct {
+	// Format is that of its index there now: "ext" with its text (and,
+	// unless VectorsKept, its vectors) in the shards alone and none of the
+	// Studio's tables for them in any db.db, "studio" with them there.
+	Format string `json:"format"`
+	// Converted: it was written in GUFI's format once, so each build there
+	// writes it so, also with the preview off.
+	Converted bool `json:"converted,omitempty"`
+	// VectorsKept: written without vectors (EXTDB_VECTORS=0), its vectors
+	// stay in the Studio's tables (gvec) beside text in the shards.
+	VectorsKept bool   `json:"vectorsKept,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	Fsid        string `json:"fsid,omitempty"`
+	WrittenAt   string `json:"writtenAt,omitempty"`
+	Files       int    `json:"files"`
+	Shards      int    `json:"shards"`
+	// Vectors counts the shards with ext_vectors, Chunks the vectors.
+	Vectors int `json:"vectors"`
+	Chunks  int `json:"chunks"`
+	// Why is why its last build or conversion kept the Studio's format,
+	// or what went wrong after the shards were written, in one line.
+	Why string `json:"why,omitempty"`
+}
+
+// ExtText: its index has no words table; its text is in the shards.
+func (e *RemoteExt) ExtText() bool { return e != nil && e.Format == "ext" }
+
+// ExtVectorsOnly: its vectors are in the shards alone (no gvec).
+func (e *RemoteExt) ExtVectorsOnly() bool { return e.ExtText() && !e.VectorsKept && e.Chunks > 0 }
+
+// Earlier versions warned of a folder above a library's that another
+// account could change, in Loose and ReadOnly, with advice to use a folder
+// under home, which is deleted with a cloud cluster.
+const (
+	aboveOld    = ", so another account could move or replace a folder under it."
+	aboveOldRO  = ", so another account could move or replace a folder under it, so it is read only here: another account could send what the Studio writes there elsewhere. "
+	aboveOldFix = " To avoid that, use a folder under your home folder."
+)
+
+// AboveReadOnly is why a library is read only where a folder above it
+// another account could change (said: "/shared can be written by every
+// account") and the write helper cannot run there (noHelper says why).
+func AboveReadOnly(said, noHelper string) string {
+	return "The Library does not write in it here: " + said + ", so another account could put a folder in its place. " + noHelper
+}
+
+// dropAbove is loose without the sentence on a folder above it, the last
+// one it holds; nil where nothing else is said.
+func dropAbove(loose *string) *string {
+	if loose == nil || !strings.HasSuffix(*loose, aboveOld) {
+		return loose
+	}
+	rest := strings.TrimSuffix(*loose, aboveOld)
+	i := strings.LastIndex(rest, ". ")
+	if i < 0 {
+		return nil
+	}
+	kept := rest[:i+1]
+	return &kept
+}
+
+// migrate reads a definition an earlier version kept.
+func (d *UserDef) migrate() {
+	if d.Before != nil {
+		if found, _, _ := strings.Cut(*d.Before, ", so it is read only here"); d.Loose == nil && found != "" {
+			found += "."
+			d.Loose = &found
+		}
+		d.Before = nil
+	}
+	d.Loose = dropAbove(d.Loose)
+	if d.ReadOnly != nil {
+		if dir, rest, ok := strings.Cut(*d.ReadOnly, aboveOldRO); ok {
+			said := AboveReadOnly(dir, strings.TrimSuffix(rest, aboveOldFix))
+			d.ReadOnly = &said
+		}
+	}
+}
+
+// WriterInfo is the account and uid on the system a library is written as.
+type WriterInfo struct {
+	Account string `json:"account"`
+	UID     int    `json:"uid"`
+}
+
+// Mine: a library its owner added on one of their systems and the Studio
+// built there, from a folder it knows, which the Library writes in as the
+// owner, as it does a space: not a space, nor a folder shared with them,
+// nor an index connected as it is.
+func (d *UserDef) Mine() bool {
+	if d.Space != nil || d.Shared != nil || d.Build == nil || d.ReadThrough != nil {
+		return false
+	}
+	root := d.Build.SourceRoot
+	if d.SourceRoot != nil && *d.SourceRoot != "" {
+		root = *d.SourceRoot
+	}
+	return strings.HasPrefix(root, "/")
+}
+
+// SharedInfo is a library made from someone else's share.
+type SharedInfo struct {
+	ShareID string `json:"shareId"`
+	// From is the sharer's account on the cluster.
+	From string `json:"from"`
+	// Access is read or write; written as the library's owner.
+	Access string `json:"access"`
+	// Account and UID are the owner's on the cluster, as for a space.
+	Account string `json:"account"`
+	UID     int    `json:"uid"`
+}
+
+// WritableBy: the Library writes in it as owner, the viewer it is listed
+// for. Over plain ssh, only on a Studio one person uses with sign-in off,
+// whose ssh keys are theirs.
+func (d *UserDef) WritableBy(owner string, authEnabled bool) bool {
+	return d.WrittenAsOwner() && (!d.IsSSH() || (owner == "single" && !authEnabled))
+}
+
+// WrittenAsOwner: the Library writes in it as its owner (a space, a
+// folder shared with them for writing, or a library of theirs, Mine).
+func (d *UserDef) WrittenAsOwner() bool {
+	return d.ReadOnly == nil && d.Writes()
+}
+
+// Writes: the Library writes in it as its owner, wherever a write there
+// cannot be sent elsewhere.
+func (d *UserDef) Writes() bool {
+	return d.Space != nil || (d.Shared != nil && d.Shared.Access == "write") || d.Mine()
+}
+
+// Shareable is what the check found about a folder its owner can share: a
+// space, or a library of theirs over a folder their account owns; nil for
+// any other.
+func (d *UserDef) Shareable() *SpaceInfo {
+	if d.Space != nil {
+		return d.Space
+	}
+	if d.Own != nil && d.Mine() {
+		return d.Own
+	}
+	return nil
+}
+
+// Account is the cluster account and uid a space, a shared library or a
+// folder of the owner's own was made for; ok false for any other library.
+func (d *UserDef) Account() (account string, uid int, ok bool) {
+	switch {
+	case d.Space != nil:
+		return d.Space.Account, d.Space.UID, true
+	case d.Shared != nil:
+		return d.Shared.Account, d.Shared.UID, true
+	case d.Own != nil && d.Mine():
+		return d.Own.Account, d.Own.UID, true
+	case d.Writer != nil && d.Mine():
+		return d.Writer.Account, d.Writer.UID, true
+	}
+	return "", 0, false
+}
+
+// SpaceInfo is what the check found about a space's folder when it was made.
+type SpaceInfo struct {
+	// Account is the login the person's session reaches, and UID its uid.
+	Account string `json:"account"`
+	UID     int    `json:"uid"`
+	// ACL: the folder's file system takes POSIX ACLs (setfacl).
+	ACL bool `json:"acl"`
+	// FS is the file system type, as stat -f names it.
+	FS string `json:"fs,omitempty"`
 }
 
 // WorkflowRun is the index workflow's run for a library.
@@ -83,6 +334,17 @@ type RemoteBuild struct {
 	StartedAt  string         `json:"startedAt"`
 	Depth      string         `json:"depth,omitempty"`
 	Progress   *BuildProgress `json:"progress,omitempty"`
+	// Convert: this run writes the index there in GUFI's format in place
+	// (Write now in Feature previews), not a build.
+	Convert bool `json:"convert,omitempty"`
+	// MovedFrom: this build puts the index in IndexDir in place of the one
+	// in this folder, which is searched until then and deleted after.
+	MovedFrom string `json:"movedFrom,omitempty"`
+	// Move: it is the index there copied, not a build.
+	Move bool `json:"move,omitempty"`
+	// FolderFrom: the move takes the library's folder, this one, to
+	// SourceRoot too.
+	FolderFrom string `json:"folderFrom,omitempty"`
 }
 
 // IsSSH is transport ssh.
@@ -92,6 +354,9 @@ func ownerHash(owner string) string {
 	s := sha256.Sum256([]byte(owner))
 	return hex.EncodeToString(s[:])[:16]
 }
+
+// OwnerHash names an owner's folder under INDEX_BASE/users.
+func OwnerHash(owner string) string { return ownerHash(owner) }
 
 // Users keeps each owner's libraries (INDEX_BASE/users/<hash>/libraries.json).
 // Node reads the file afresh at every use, so it has no cache to fall out
@@ -133,19 +398,34 @@ func (u *Users) Load(owner string) []UserDef {
 	for _, r := range raw {
 		var d UserDef
 		if json.Unmarshal(r, &d) == nil && userIDRe.MatchString(d.ID) {
+			d.migrate()
 			out = append(out, d)
 		}
 	}
 	return out
 }
 
+// PrivateDir makes dir, and keeps it, open to this account alone: what
+// the Studio keeps for one person (their libraries, maps with text from
+// their files, their platform sign-in) must not be readable through an
+// INDEX_BASE that is open to a group.
+func PrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
+}
+
 // Save is saveUserLibraries.
 func (u *Users) Save(owner string, defs []UserDef) error {
 	f := u.fileFor(owner)
-	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+	if err := PrivateDir(filepath.Join(u.IndexBase, "users")); err != nil {
 		return err
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(f), "owner"), []byte(owner), 0o644)
+	if err := PrivateDir(filepath.Dir(f)); err != nil {
+		return err
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(f), "owner"), []byte(owner), 0o600)
 	if defs == nil {
 		defs = []UserDef{}
 	}
@@ -153,7 +433,10 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(f, b)
+	if err := writeAtomic(f, b); err != nil {
+		return err
+	}
+	return os.Chmod(f, 0o600)
 }
 
 // Update is updateDef: patch applied to one library under the lock.
@@ -299,7 +582,12 @@ func (u *Users) Target(root string, keys Keys, sshSite SiteFn) (*Target, error) 
 		return nil, apierr.New(409, "this library is not built yet")
 	}
 	t := &Target{Owner: owner, Def: *d, GufiBin: *d.GufiBin, IndexRoot: *d.IndexRoot, Site: d.Site}
-	if d.SourceRoot != nil {
+	// The folder the files are in: as recorded at the last build, else
+	// the one the build was asked for (as a space's writes take it).
+	if d.Build != nil {
+		t.SourceRoot = d.Build.SourceRoot
+	}
+	if d.SourceRoot != nil && *d.SourceRoot != "" {
 		t.SourceRoot = *d.SourceRoot
 	}
 	if d.BuiltAt != nil {
@@ -326,8 +614,42 @@ func (u *Users) Target(root string, keys Keys, sshSite SiteFn) (*Target, error) 
 	} else {
 		t.Key = keys.KeyOf(owner)
 		if t.Key == "" {
-			return nil, apierr.New(409, "This library is read with your own platform key: add your ACTIVATE API key under Settings, Model access.")
+			return nil, apierr.New(409, "This library is read with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 		}
 	}
 	return t, nil
+}
+
+// SpaceLabel is the name a person's own folder on a system was given when
+// they did not name it, on a Studio where people sign in.
+const SpaceLabel = "My library"
+
+// ShownLabel is the name a library is shown by. On a Studio nobody signs in
+// to, the main library is the person's library, so a folder of their own on
+// a system is not called My library as well: one made before this rule,
+// under that name, is shown by its folder's name instead. Nothing stored
+// changes.
+func (d *UserDef) ShownLabel(signIn bool) string {
+	if signIn || d.Shared != nil || d.Label != SpaceLabel {
+		return d.Label
+	}
+	// Without sign-in, My library is the main library: a library of one's
+	// own given that name, a space or any other, is shown by its folder.
+	dir := d.SourceDir
+	if dir == "" && d.SourceRoot != nil {
+		dir = *d.SourceRoot
+	}
+	if dir == "" && d.IndexRoot != nil {
+		dir = *d.IndexRoot
+	}
+	return FolderLabel(dir)
+}
+
+// FolderLabel is a library's name from its folder: the folder's own name.
+func FolderLabel(dir string) string {
+	name := path.Base(strings.TrimRight(dir, "/"))
+	if name == "" || name == "." || name == "/" || name == "~" {
+		return "Home folder"
+	}
+	return name
 }

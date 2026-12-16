@@ -47,10 +47,12 @@ var stateDirs = map[string]bool{"users": true, "tasks": true, "fleet": true, "ex
 // Top-level files of INDEX_BASE that are caches, locks or logs.
 var skipFiles = map[string]bool{".studio-instance": true, "embed-cache.db": true, "embed-cache.db-wal": true, "embed-cache.db-shm": true, "semantic-map.json": true, "runs.jsonl": true}
 
-// Below users/<id>/ the semantic maps are caches, and below tasks/<id>/ the
+// Below users/<id>/ the semantic maps are caches and the indexes of the
+// person's bucket libraries are made again by a listing (their list,
+// buckets.json, is state), and below tasks/<id>/ the
 // agents' workspaces (work/) are scratch, not state (docs/UPDATES.md).
 // Index history (INDEX_BASE/history) is not a state directory at all.
-var skipBelow = map[string]map[string]bool{"users": {"maps": true}, "tasks": {"work": true}}
+var skipBelow = map[string]map[string]bool{"users": {"maps": true, "buckets": true}, "tasks": {"work": true}}
 
 // topOf is the first element of a relative path.
 func topOf(rel string) string {
@@ -137,6 +139,28 @@ func (d Dir) configFile() string {
 		return filepath.Join(v, "studio.env")
 	}
 	return ""
+}
+
+// beforeFirstStart are what a launch puts in INDEX_BASE before the server's
+// first start: the model for search by meaning, and the mark that asks for
+// an index.
+var beforeFirstStart = map[string]bool{"models": true, "index-on-launch": true}
+
+// New reports whether no Studio has run on this state: INDEX_BASE is not
+// there, or holds only what a launch puts there. Anything else, a folder
+// that cannot be read and a kept snapshot included, is a Studio's.
+func (d Dir) New() bool {
+	entries, err := os.ReadDir(d.Base)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	for _, e := range entries {
+		if !beforeFirstStart[e.Name()] {
+			return false
+		}
+	}
+	_, err = os.Lstat(d.SnapshotsDir())
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // StateFormat is the format the state is in: the marker's, or 1 for state

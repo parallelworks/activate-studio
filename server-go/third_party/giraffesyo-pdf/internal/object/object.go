@@ -83,6 +83,19 @@ type Value struct {
 	owner ref // object this value was parsed from, for decryption context
 }
 
+// Detached returns v rooted in a fresh clone of its Reader, which no
+// other goroutine uses. Cloning reads only a Reader's immutable state, so
+// Detached may be called from any goroutine: work done on behalf of
+// several — parsing a shared font's program on first use — cannot touch a
+// Reader another goroutine is using.
+func (v Value) Detached() Value {
+	if v.r == nil {
+		return v
+	}
+	v.r = v.r.Clone()
+	return v
+}
+
 // ObjectNumber returns the indirect object number represented by v. Direct
 // values have no object number.
 func (v Value) ObjectNumber() (int, bool) {

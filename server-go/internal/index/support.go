@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,15 +14,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // ---- dirScan.ts ----
-
-// ExcludeDirs are config.ts's EXCLUDE_DIRS.
-var ExcludeDirs = []string{".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".cache", ".pytest_cache", "screenshots", ".ipynb_checkpoints"}
 
 // Scan is scanLatestDetail's answer.
 type Scan struct {
@@ -29,71 +33,196 @@ type Scan struct {
 	// time and the newest of the files directly in it), by its path below
 	// the root ("" for the root), in walk order.
 	Latest map[string]int64
-	Order  []string
+	// Ctime is each folder's newest ctime, its own and its files', in
+	// whole milliseconds (Ctimes).
+	Ctime map[string]int64
+	// Ino is each folder's inode, 0 where the platform has none (Ctimes).
+	Ino map[string]uint64
+	// Files is how many files each folder holds directly.
+	Files map[string]int
+	Order []string
 	// Denied are the folders that could not be listed for want of
 	// permission.
 	Denied []string
 	Locked []Locked
 }
 
-// ScanLatest is dirScan.ts's scanLatestDetail: names starting with a dot
-// are passed over, and so are the folders exclude names.
-func ScanLatest(root string, exclude, skip []string) Scan {
-	ex := map[string]bool{}
-	for _, e := range exclude {
-		ex[e] = true
+// finderFiles are the files Finder writes in a folder it shows. Their times
+// do not move their folder's: opening a folder in Finder is no change to
+// its files, and would have the next sync read it again.
+var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
+
+// ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
+// indexes: the folders the skip file names (and the defaults skipfile.Set
+// adds) are passed over, and every other folder and file is taken, dot
+// names too, so a hidden folder or file changed is synced as the build
+// indexed it. Finder's own files (finderFiles) are counted, not timed.
+func ScanLatest(root string, skip []string) Scan {
+	return ScanLatestProgress(root, skip, nil)
+}
+
+// ScanLatestProgress is ScanLatest, calling progress about every half
+// second with the number of folders read so far: a scan of a big tree on a
+// slow file system can run for hours, and this is what tells it is moving.
+// progress runs on a goroutine of its own and returns before ScanLatestProgress
+// does.
+func ScanLatestProgress(root string, skip []string, progress func(done int)) Scan {
+	passOver := skipfile.Set(skip)
+	// Folders are listed and their files stat'd side by side, since on a
+	// cluster or network filesystem each stat waits on a server; the
+	// result is put together in the order a walk one folder at a time
+	// gives.
+	type folder struct {
+		rel    string
+		listed bool
+		denied bool
+		latest float64
+		ctime  int64
+		ino    uint64
+		files  int
+		locked *Locked
+		kids   []*folder
 	}
-	passOver := map[string]bool{}
-	for _, e := range append(append([]string{}, exclude...), skip...) {
-		passOver[e] = true
+	slots := make(sideBySide, scanWorkers())
+	var read atomic.Int64
+	stop := make(chan struct{})
+	if progress != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					progress(int(read.Load()))
+				}
+			}
+		}()
 	}
-	s := Scan{Latest: map[string]int64{}, Denied: []string{}}
-	var visit func(abs, rel string)
-	visit = func(abs, rel string) {
+	var visit func(abs, rel string) *folder
+	visit = func(abs, rel string) *folder {
+		read.Add(1)
+		if scanVisit != nil {
+			scanVisit()
+		}
+		f := &folder{rel: rel}
 		entries, err := os.ReadDir(abs)
 		if err != nil {
-			if errors.Is(err, fs.ErrPermission) {
-				s.Denied = append(s.Denied, rel)
-			}
-			return
+			f.denied = errors.Is(err, fs.ErrPermission)
+			return f
 		}
-		var latest float64
+		f.listed = true
 		if st, err := os.Stat(abs); err == nil {
-			latest = msOf(st)
-			if l := lockedEntry(abs, rel, st.Mode(), entries, passOver); l != nil {
-				s.Locked = append(s.Locked, *l)
-			}
+			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(abs, st)
+			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
 		}
-		var dirs []string
+		var dirs, files []string
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
 			if e.IsDir() {
-				if !ex[e.Name()] {
+				// The Studio's own in-progress folders are not listed, read
+				// or indexed (staging.Name).
+				if !passOver[e.Name()] && !staging.Name(e.Name()) {
 					dirs = append(dirs, e.Name())
 				}
 				continue
 			}
-			if st, err := os.Stat(filepath.Join(abs, e.Name())); err == nil {
-				if m := msOf(st); m > latest {
-					latest = m
-				}
-			}
+			files = append(files, e.Name())
 		}
-		s.Latest[rel] = int64(latest)
-		s.Order = append(s.Order, rel)
-		for _, d := range dirs {
+		f.files = len(files)
+		var wg sync.WaitGroup
+		parts := (len(files) + scanFilesPerPart - 1) / scanFilesPerPart
+		latest, ctime := make([]float64, parts), make([]int64, parts)
+		for p := range parts {
+			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
+			slots.run(&wg, func() {
+				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
+					if finderFiles[name] {
+						continue
+					}
+					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {
+						latest[p] = max(latest[p], msOf(st))
+						ctime[p] = max(ctime[p], ctimeMs(st))
+					}
+				}
+			})
+		}
+		f.kids = make([]*folder, len(dirs))
+		for i, d := range dirs {
 			r := d
 			if rel != "" {
 				r = rel + "/" + d
 			}
-			visit(filepath.Join(abs, d), r)
+			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
+		}
+		wg.Wait()
+		for p := range parts {
+			f.latest, f.ctime = max(f.latest, latest[p]), max(f.ctime, ctime[p])
+		}
+		return f
+	}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
+	var add func(f *folder)
+	add = func(f *folder) {
+		if !f.listed {
+			if f.denied {
+				s.Denied = append(s.Denied, f.rel)
+			}
+			return
+		}
+		if f.locked != nil {
+			s.Locked = append(s.Locked, *f.locked)
+		}
+		s.Latest[f.rel] = int64(f.latest)
+		s.Ctime[f.rel] = f.ctime
+		s.Ino[f.rel] = f.ino
+		s.Files[f.rel] = f.files
+		s.Order = append(s.Order, f.rel)
+		for _, k := range f.kids {
+			add(k)
 		}
 	}
-	visit(root, "")
+	add(visit(root, ""))
+	close(stop)
+	if progress != nil {
+		progress(int(read.Load()))
+	}
 	return s
 }
+
+// scanFilesPerPart is how many of a folder's files one goroutine stats.
+const scanFilesPerPart = 256
+
+// scanWorkers is how many folders, or parts of a folder's files, a scan
+// reads at once besides its own. The time goes to waiting on the file
+// system, not to the CPUs: over NFS with a 2 ms round trip, 64 at once
+// read 150,000 folders 3.8 times as fast as 8, and on a local disk as fast.
+func scanWorkers() int { return 64 }
+
+// sideBySide holds the slots of a walk's goroutines besides the caller's.
+// Each goroutine blocked in a file system call holds an OS thread, and Go
+// stops a program at 10,000 threads; so a walk of a big tree on a slow
+// file system starts no more than its slots.
+type sideBySide chan struct{}
+
+// run runs fn on another goroutine when a slot is free, else here.
+func (s sideBySide) run(wg *sync.WaitGroup, fn func()) {
+	select {
+	case s <- struct{}{}:
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-s }()
+			fn()
+		}()
+	default:
+		fn()
+	}
+}
+
+// scanVisit, where a test sets it, runs as ScanLatest or surveyDirs enters
+// a folder.
+var scanVisit func()
 
 // msOf is a file's mtimeMs.
 func msOf(st os.FileInfo) float64 { return float64(st.ModTime().UnixNano()) / 1e6 }
@@ -105,12 +234,106 @@ type DepthRecord struct {
 	Depth        Depth  `json:"depth"`
 	OCR          bool   `json:"ocr"`
 	MeaningSpeed string `json:"meaningSpeed"`
+	// SkipTypes are the file types its files were not read for
+	// (skipfile.Types): a change of them reads the text again.
+	SkipTypes []string `json:"skipTypes,omitempty"`
+	// SkipDirs are the folder names it left out (its skip file). A record
+	// written before they were kept has none, so every name listed now
+	// counts as newly left out once: an index built before .snapshot was
+	// listed holds every snapshot, which the first sync after the upgrade
+	// takes out.
+	SkipDirs []string `json:"skipDirs,omitempty"`
+	// EmbedModel is the endpoint model the passages were embedded with
+	// (Settings.EmbedModel, "" for the offline one). A change re-runs the
+	// meaning pass over the whole folder, which writes the new model's
+	// vectors beside gvec.
+	EmbedModel string `json:"embedModel,omitempty"`
+	// EmbedEndpoint is the base URL of the endpoint EmbedModel was embedded
+	// with. A change of endpoint with the same model name re-runs the pass
+	// too: two providers' vectors of one model name are different spaces,
+	// and comparing them would rank by the wrong distances.
+	EmbedEndpoint string `json:"embedEndpoint,omitempty"`
+	// EmbedChars is the input window the endpoint model's passages were
+	// cut at: the limit its server reports, the one set in Settings, the
+	// one a pass learned, or the default. A change re-cuts and re-embeds,
+	// since a passage's stored hash names its cut.
+	EmbedChars int `json:"embedChars,omitempty"`
+}
+
+// With is r for an index that leaves out the folders named dirs and does
+// not read the files of types.
+func (r DepthRecord) With(dirs, types []string) DepthRecord {
+	r.SkipDirs, r.SkipTypes = nil, nil
+	if len(dirs) > 0 {
+		r.SkipDirs = slices.Clone(dirs)
+	}
+	if len(types) > 0 {
+		r.SkipTypes = slices.Clone(types)
+	}
+	return r
+}
+
+// PruneLeftOut removes from the index tree at root each folder named in
+// names, wherever it is, with what is under it: folders an earlier build
+// indexed that a list of what is left out now names. It is how many, and
+// the names it found.
+func PruneLeftOut(root string, names []string) (int, []string) {
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[n] = true
+	}
+	n := 0
+	var found []string
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			abs := filepath.Join(dir, e.Name())
+			if set[e.Name()] {
+				RmTree(abs)
+				n++
+				if !slices.Contains(found, e.Name()) {
+					found = append(found, e.Name())
+				}
+				continue
+			}
+			walk(abs)
+		}
+	}
+	walk(root)
+	slices.Sort(found)
+	return n, found
+}
+
+// PrunedLine is what the log says of PruneLeftOut's n folders named found.
+func PrunedLine(n int, found []string) string {
+	what := "1 folder"
+	if n != 1 {
+		what = fmt.Sprintf("%d folders", n)
+	}
+	return fmt.Sprintf("took %s named %s out of the index, as they are left out now", what, strings.Join(found, ", "))
 }
 
 // DepthChange is what applying a new depth runs over the whole library.
 type DepthChange struct {
 	Text, Meaning bool
 	Label         string
+	// LeftOut are the folder names now left out that were not before:
+	// their folders are taken out of the index (PruneLeftOut).
+	LeftOut []string
+	// Lists: only what is left out changed, not the depth.
+	Lists bool
+}
+
+// Work is whether the change has anything to run.
+func (ch *DepthChange) Work() bool {
+	return ch != nil && (ch.Text || ch.Meaning || len(ch.LeftOut) > 0)
 }
 
 var (
@@ -124,12 +347,35 @@ func TesseractAvailable() bool {
 	return tessFound
 }
 
-// DepthRecordOf is the record for settings an index was built with now.
-func DepthRecordOf(s Settings) DepthRecord {
-	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed}
+// DepthRecordOf is the record for settings an index was built with now. A
+// model the deployment does not serve is left out: the pass cannot write
+// its vectors, so the index is not at it.
+func DepthRecordOf(s Settings, indexBase string) DepthRecord {
+	model, endpoint, chars := s.EmbedModel, "", 0
+	if model != "" {
+		e := embedendpoint.Of(indexBase)
+		c := e.Resolve()
+		if c.BaseURL == "" || !e.Listed(model) {
+			model = ""
+		} else {
+			endpoint = c.BaseURL
+			// The window in force without asking the server: the one set in
+			// Settings, else the one a pass resolved or learned and kept.
+			chars = c.MaxChars
+			if chars == 0 {
+				chars = embed.ReadWindow(filepath.Join(indexBase, embed.WindowFile), endpoint, model)
+			}
+			if chars == 0 {
+				chars = embed.DefaultEndpointChars
+			}
+		}
+	}
+	return DepthRecord{Depth: s.Depth, OCR: s.OCR && TesseractAvailable(), MeaningSpeed: s.MeaningSpeed, EmbedModel: model, EmbedEndpoint: endpoint, EmbedChars: chars}
 }
 
-// ReadDepthRecord reads a record; nil when there is none.
+// ReadDepthRecord reads a record; nil when there is none. A record from
+// before embedModel was kept has none, which reads as the offline model:
+// a library set to an endpoint model then re-embeds on its next sync.
 func ReadDepthRecord(file string) *DepthRecord {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -142,6 +388,24 @@ func ReadDepthRecord(file string) *DepthRecord {
 	out := &DepthRecord{Depth: Depth(r["depth"].(string)), OCR: r["ocr"] == true, MeaningSpeed: "standard"}
 	if r["meaningSpeed"] == "faster" {
 		out.MeaningSpeed = "faster"
+	}
+	for k, to := range map[string]*[]string{"skipTypes": &out.SkipTypes, "skipDirs": &out.SkipDirs} {
+		if l, ok := r[k].([]any); ok {
+			for _, t := range l {
+				if t, ok := t.(string); ok {
+					*to = append(*to, t)
+				}
+			}
+		}
+	}
+	if v, ok := r["embedModel"].(string); ok {
+		out.EmbedModel = v
+	}
+	if v, ok := r["embedEndpoint"].(string); ok {
+		out.EmbedEndpoint = v
+	}
+	if v, ok := r["embedChars"].(float64); ok && v > 0 {
+		out.EmbedChars = int(v)
 	}
 	return out
 }
@@ -159,19 +423,34 @@ func WriteDepthRecord(file string, r DepthRecord) error {
 	return os.Rename(tmp, file)
 }
 
-// DepthChangeOf is depthChange: nil when the records are the same.
+// DepthChangeOf is depthChange: nil when the records are the same. A
+// change of the endpoint model is a change of what search by meaning
+// reads, so it runs the meaning pass over the whole folder even where the
+// depth and its speed are unchanged.
 func DepthChangeOf(was, now DepthRecord) *DepthChange {
-	if was == now {
+	types := !slices.Equal(was.SkipTypes, now.SkipTypes)
+	dirs := !slices.Equal(was.SkipDirs, now.SkipDirs)
+	same := was.Depth == now.Depth && was.OCR == now.OCR && was.MeaningSpeed == now.MeaningSpeed && was.EmbedModel == now.EmbedModel && was.EmbedEndpoint == now.EmbedEndpoint && was.EmbedChars == now.EmbedChars
+	if same && !types && !dirs {
 		return nil
+	}
+	var leftOut []string
+	for _, n := range now.SkipDirs {
+		if !slices.Contains(was.SkipDirs, n) {
+			leftOut = append(leftOut, n)
+		}
 	}
 	newText := rank(was.Depth) < rank(DepthText) && rank(now.Depth) >= rank(DepthText)
 	newOCR := now.OCR && !was.OCR
-	text := newText || newOCR
+	// Files of a type now left out lose their text, and those of one no
+	// longer left out are read.
+	types = types && rank(now.Depth) >= rank(DepthText)
+	text := newText || newOCR || types
 	_, _, m0 := DepthParts(was.Depth)
 	_, _, m1 := DepthParts(now.Depth)
-	meaning := m1 != "off" && (m0 == "off" || (m0 == "documents" && m1 == "full") || was.MeaningSpeed != now.MeaningSpeed || text)
+	meaning := m1 != "off" && (slices.Index(MeaningLevels, string(m1)) > slices.Index(MeaningLevels, string(m0)) || was.MeaningSpeed != now.MeaningSpeed || was.EmbedModel != now.EmbedModel || was.EmbedEndpoint != now.EmbedEndpoint || was.EmbedChars != now.EmbedChars || text)
 	var parts []string
-	if text {
+	if newText || newOCR {
 		switch {
 		case newText && newOCR:
 			parts = append(parts, "text and OCR")
@@ -181,10 +460,16 @@ func DepthChangeOf(was, now DepthRecord) *DepthChange {
 			parts = append(parts, "OCR")
 		}
 	}
+	if len(leftOut) > 0 {
+		parts = append(parts, "the folders left out")
+	}
+	if types {
+		parts = append(parts, "the file types left out")
+	}
 	if meaning {
 		parts = append(parts, "search by meaning")
 	}
-	return &DepthChange{Text: text, Meaning: meaning, Label: strings.Join(parts, " and ")}
+	return &DepthChange{Text: text, Meaning: meaning, Label: strings.Join(parts, " and "), LeftOut: leftOut, Lists: same}
 }
 
 // ---- omissions.ts, the index's part ----
@@ -343,7 +628,7 @@ func CleanIndexedText(indexRoot string, stop func() bool) (dbs, rows int, err er
 			return dbs, rows, ErrCancelled
 		}
 		func() {
-			db, err := sql.Open("sqlite", "file:"+f+"?_pragma=busy_timeout(30000)")
+			db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(30000)"))
 			if err != nil {
 				return
 			}

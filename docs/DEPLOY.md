@@ -1,6 +1,6 @@
 # Deploying
 
-Three ways to run the Studio, how people sign in to a shared one, then how it reaches a model. Settings and branding are in [`CUSTOMIZATION.md`](CUSTOMIZATION.md).
+Three ways to run the Studio, how people sign in to a shared one and what its administrators set, then how it reaches a model. Settings and branding are in [`CUSTOMIZATION.md`](CUSTOMIZATION.md).
 
 ## On ACTIVATE
 
@@ -12,11 +12,69 @@ Three ways to run the Studio, how people sign in to a shared one, then how it re
 | Bundle | the same file from a bucket, or pre-staged at `<workdir>/bundle-prestage.tar.gz`, for systems without outbound network. `deploy/make_bundle.sh` downloads a release's file and checks it, ready to upload |
 | Container | runs the Apptainer image built from the same Linux app (`deploy/app-go.def`, below) |
 
-A relaunch from the same release or bundle file keeps the app in place unless Load Latest Bundle is set. The index, settings and credentials live in the Index Directory, by default `<workdir>/data/index`. A deployment that kept them in `<workdir>/app/index` under v1.188 or earlier has them moved there on its first launch of the Go version, so its index, labels, conversations and settings carry over. With Index on Launch set, the workflow starts a full index once the server answers, and the Studio serves while it builds.
+A relaunch from the same release or bundle file keeps the app in place unless Load Latest Bundle is set.
 
-The session method `web` serves the Studio through a platform session that outlives the workflow, `e2e` starts it, checks `/healthz`, and stops it, and `cleanup` stops what an earlier launch left running. In `web` mode a watchdog checks the server every two minutes. A server that stops answering is restarted on the same port, so the session keeps its address; if the session's endpoint process is gone, the watchdog relaunches the whole deployment. The server writes `app.log` in the workdir; a launch moves the previous server's log to `app.log.prev`. The workflow can also run everything, the model server included, as one batch job on a compute node under Slurm or PBS: [`deploy/COMPUTE.md`](../deploy/COMPUTE.md).
+A deployment updates itself from Settings, General, Updates, as the Linux app does: the same check, the signed and checksummed download from the GitHub release, Roll back, and the Stable or Preview channel. This holds for a GitHub release and for a bundle, since it depends on how the Studio runs and not on what launched it (below, Updates). The Studio's administrators install updates: the person who launched the workflow and those named in `STUDIO_ADMINS`, or in `STUDIO_UPDATE_OWNERS` besides. Anyone else sees the version there and who installs. A deployment without sign-in (the `single` posture) is one person's, and that person updates it. The workflow runs the server under a run loop, `studio-serve.sh` in the workdir: after an install the server exits with status 76 and the loop starts the new copy at once, so the page reloads onto it within seconds and the session keeps its address. The previous copy is kept as `.payload.previous`, and a new version that stops three times within two minutes of starting is replaced by it, as on the desktop. A relaunch that follows Stable keeps a copy updated this way while it is not older than the Stable release; a relaunch pinned to a release tag keeps it while the tag is unchanged, and Load Latest Bundle replaces it. A relaunch from the same bundle file keeps an updated copy too. A container deployment does not update itself; it is updated by relaunching with a new image. The index, settings and credentials live in the Index Directory, by default `<workdir>/data/index`. A deployment that kept them in `<workdir>/app/index` under v1.188 or earlier has them moved there on its first launch of the Go version, so its index, labels, conversations and settings carry over. With Index on Launch set, the workflow starts a full index once the server answers, and the Studio serves while it builds.
+
+The session method `web` serves the Studio through a platform session that outlives the workflow, `e2e` starts it, checks `/healthz`, and stops it, and `cleanup` stops the Studio of its session and no other. In `web` mode a watchdog checks the server every two minutes, and again 30 seconds later before it acts, so a restart after an update is not taken for a failure. A server that stops answering is restarted on the same port, so the session keeps its address; if the session's endpoint process is gone, the watchdog relaunches the whole deployment. The server writes `app.log` in the workdir; a launch moves the previous server's log to `app.log.prev`. The workflow can also run everything, the model server included, as one batch job on a compute node under Slurm or PBS: [`deploy/COMPUTE.md`](../deploy/COMPUTE.md).
 
 On the platform, the assistant gains workflow tools (the account's catalog, a preview of each workflow's steps, dry-run validation, runs on request, and run monitoring) from the pw CLI. They are hidden where the CLI is absent; the knowledge base tools work everywhere.
+
+### How the workflow runs
+
+ACTIVATE refuses to run a workflow file over 100 KB (102,400 bytes): `workflow YAML exceeds 100KB limit`. A test keeps `deploy/workflow.yaml` under 95,000 bytes, so its comments stay a line or two and the longer reasons are here.
+
+On the login node the jobs run in this order: `setup` and `get_ports`, `pull_software`, `build_gufi`, `index_kb`, `run_app`, `expose_session`. `build_gufi` and `index_kb` only report, since GUFI ships in the app and the server indexes once it answers. With **Submit as a Scheduler Job** on, `stage_compute` and `submit_compute` run after `setup` instead ([`deploy/COMPUTE.md`](../deploy/COMPUTE.md)).
+
+- **A relaunch** stops the old deployment only in `run_app`, after the download has succeeded, so a failed download leaves the previous version serving. It stops the watchdog first, which would otherwise start what the relaunch stops, and only the Studio of the same work directory or session name, so other Studios of the account keep running. A process id an earlier launch recorded may since be another program's: it is stopped only when it started when the record says, or, in a record from before 10 December 2026, when its command line is a Studio's and it is no newer than the record. Cleanup stops by the same rules, and leaves the Studio in the work directory alone when that one is another session's.
+- **An earlier deployment's folders** are kept. Those of the Node version (`app`, `node-runtime`, `GUFI` and others) are used no more, and the log names them so that you can delete them.
+- **The platform key.** The platform revokes a run's own `PW_API_KEY` when the run completes, which for an endpoint is as soon as the page is up. With no key in the form, the Studio is started without it and uses the host's pw CLI sign-in.
+- **The endpoint** is started without `--keep`: a session that outlived its server would be an address that leads nowhere and would hide that the deployment is down. Once the run has ended its credential cannot register an endpoint again, so the watchdog restarts a failed server alone and leaves the endpoint's process running. It checks that process by the id the launch recorded.
+- **The first index.** Where sign-in is required the launch cannot ask for it over HTTP, so it leaves `index-on-launch` in the Index Directory, which the server takes once as it starts.
+- **The run loop** clears the mark of an update (`updates/pending.json`) when a server that has been up a minute stops, except when it stopped with 76: the mark then belongs to the version it just installed, and the rollback needs it.
+- **A container** has no pw CLI or sign-in, so the host's `pw` is bound into it and it is given the platform host. A login node whose kernel cannot mount the image (no squashfs) runs it from a sandbox folder, expanded once for each image.
+
+In a scheduler job:
+
+- **Images.** A bucket image is cached by its destination, so a changed image in the bucket is taken only with **Load Latest Bundle** on. Several sources separated by semicolons are tried in order, so one form works on systems with and without a shared copy.
+- **The endpoint's process owns the Studio's**, so deleting the session ends the job and frees the node. `pw endpoints run` joins the command it is given into one string, which breaks a value with a space in it, so it is given only `launch-studio.sh`, which reads its values from `job.env`.
+- **A crash** restarts the Studio, until its fifth, because ending it would end the job and the model served beside it. A clean exit ends the job.
+- **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
+- **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
+
+### Where the Studio keeps its data
+
+Where the resource has `/shared`, `setup` puts what is left at its default in the launching account's folder there, made if it is missing:
+
+| Input | Default | Where there is `/shared` |
+|---|---|---|
+| Work Directory | `${HOME}/studio-work` | `/shared/<you>/studio-work` |
+| Knowledge Base Directory | `${HOME}/knowledge-base` | `/shared/<you>/knowledge-base` |
+
+- Without `/shared`, or where that folder cannot be made or written, the default is under home. The folders made under `/shared` are closed to other accounts.
+- An input that is filled in is used as given. One set to the default's own text counts as left alone.
+- A folder that already holds files under home stays in use, so a relaunch never splits a deployment. A work directory that stays keeps its knowledge base under home too.
+
+Home on a cloud cluster the platform provisions is on the cluster's own disks. It can be lost when the cluster's nodes are replaced, as for maintenance, and when the cluster is destroyed, and the Studio's data under it goes with it. A launch that uses such a home says so in the run's log, and names the folder to move to.
+
+To move a Studio that is under home, which Settings, Indexing, **Storage and logs** also explains with the paths filled in:
+
+1. Stop it: run the workflow with the same Session Name, and Session Method set to Cleanup.
+2. Copy the work directory to your folder on shared storage, and the knowledge base if it is under home: `mkdir -p -m 700 /shared/$USER/studio-work && cp -a ~/studio-work/. /shared/$USER/studio-work/`.
+3. Launch it with Work Directory, and Knowledge Base Directory, set to the copies. Delete the old folders once it runs from there: a launch that leaves the inputs at their defaults would use them again.
+
+### Updates
+
+Settings, General, Updates always shows a hosted Studio's administrators the version running and the newest on its channel. **Update now** is there when both of these hold:
+
+- The server runs under a run loop, which starts the new version and puts the previous one back when it keeps stopping. The payload's own `studio-run.sh` is one, and the workflow's `studio-serve.sh` is another. Each tells the server it is there by setting `STUDIO_RUN_LOOP` to its process id.
+- The account the Studio runs as can write to the folder that holds the payload, where the new copy is unpacked and the previous one kept.
+
+Where either is missing, Updates says which in one line. A Studio started directly as `app/bin/studio-server` gains updates by being started with `studio-run.sh DATA_DIR` from its payload, with its settings in `DATA_DIR/studio.env` (docs/LINUX-APP.md).
+
+A workflow record keeps the workflow file it was made with. One made before 11 November 2026 starts the server with no run loop, however often it is launched, so its Studio says to launch it again from the current copy of the workflow.
+
+A Studio on a release from before this needs one update from outside to get it: launch its workflow again (the current copy, for updates from Settings afterwards), or replace its payload folder with the new release and start it again.
 
 ## In a container
 
@@ -53,9 +111,9 @@ The README's quick start is the whole procedure. Values that differ per deployme
 A Studio serves one person unless it is told how to tell people apart. Two ways, which can be used together:
 
 - **Behind the ACTIVATE session proxy:** set `AUTH_JWKS_URL` to `https://<platform host>/api/platform/keys`. The proxy forwards a short-lived JWT naming the user with each request ([`CUSTOMIZATION.md`](CUSTOMIZATION.md)).
-- **Through an OpenID Connect provider:** ACTIVATE (a feature preview) or any provider with a discovery document, such as Keycloak, Entra ID or Okta. People sign in once and the Studio keeps a session for them. Sign-in is handled by the Go server, which starts Node behind it (`server-go`, `STUDIO_NODE_SPAWN=1`; [`GO-PORT.md`](GO-PORT.md)); the Node server started on its own does not offer it.
+- **Through an OpenID Connect provider:** ACTIVATE (a feature preview) or any provider with a discovery document, such as Keycloak, Entra ID or Okta. People sign in once and the Studio keeps a session for them. The releases and the deployment workflow run the Go server, which handles sign-in; the Node server a clone starts does not.
 
-A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-in session decides. Either way the Studio runs in shared mode: setup, the pw CLI's sign-in and other deployment-level controls are closed, and each person brings their own model and platform key under Settings, Model access.
+A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-in session decides. Either way the Studio runs in shared mode: setup, the pw CLI's sign-in and other deployment-level controls are closed, and each person brings their own model and platform key under Settings, Accounts.
 
 | Variable | Meaning |
 |---|---|
@@ -69,17 +127,55 @@ A request that carries a valid proxy JWT is that JWT's user; otherwise the sign-
 | `AUTH_ACCOUNT_CLAIM`, `AUTH_UID_CLAIM`, `AUTH_GID_CLAIM` | claims carrying a host account name and a numeric uid and gid, where the provider releases them (for example `uidNumber` and `gidNumber` from a directory). Recorded on the signed-in user for later use; nothing acts on them yet |
 | `OIDC_END_SESSION` | `1`: sign-out also ends the provider's session (its `end_session_endpoint`). By default sign-out ends the Studio's session only |
 | `OIDC_SESSION_MAX_AGE_SEC` | how long a sign-in lasts, default 43200 (12 hours) |
-| `OIDC_REQUIRED` or `AUTH_REQUIRED` | `1`: API requests need a signed-in user, and a page load without one goes to sign-in. `/healthz`, the app's script and style files, and a mission worker's token on `/api/mcp` stay open |
+| `STUDIO_ADMINS` | who changes the main library and the Studio's settings, and installs its updates, on a Studio with sign-in, besides the deployment's owner (`PW_USER`): user names, ids, e-mail addresses or `group:NAME`, separated by commas or spaces. `group:NAME` is an ACTIVATE group of the Studio's organization (`group:ORGANIZATION/NAME` for another's), and through the session proxy it needs the person's own ACTIVATE sign-in or key in the Studio ([`ACCESS-CONTROL.md`](ACCESS-CONTROL.md)) |
+| `MAIN_LIBRARY_START` | who may change files in the main library of a new Studio with sign-in: `admins` (the default), `add` (everyone adds, administrators change) or `everyone`. Read at the first start alone; afterwards Settings, Indexing, Libraries, **Access** has it ([`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see)) |
+| `STUDIO_CUSTOM_TOOLS` | `0`: custom tools are off. Settings hides them, the server refuses a change to them, and no tool, saved or from a tool file, is offered or run; saved ones are kept. On by default. A custom tool runs a command as the Studio's account, which reads everyone's chats and kept sign-ins ([`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see)), so a deployment holding CUI should set it unless it needs them |
+| `REQUIRE_PERSONAL_KEY` | `1`: chat, models and **Suggest labels…** refuse the administrator's endpoint and the model served beside the Studio, so each person uses their own sign-in or key; a person's own bucket library describes its images with theirs. `DISABLE_PERSONAL_KEYS=1` is its opposite, and wins when both are set |
+| `CHAT_SHARED_HISTORY` | `1`: everyone signed in can open and read everyone's chats, under **All chats**. Off by default with sign-in, and an administrator's choice in Settings, General, AI features comes first. Answers can quote files from people's own libraries |
+| `OIDC_REQUIRED` or `AUTH_REQUIRED` | `1`: API requests need a signed-in user, and a page load without one goes to sign-in. `/healthz`, the app's script, style and icon files, the brand image (`APP_ICON`, `APP_FAVICON`), and a mission worker's token on `/api/mcp` stay open |
+
+**The strict posture** is `AUTH_REQUIRED=1` and `REQUIRE_PERSONAL_KEY=1`: every request is a signed-in person's, and each person's chat runs on their own credential. The deployment workflow's **Multi-user, personal keys required** sets both and takes the platform host from the form. With it, name the administrators in `STUDIO_ADMINS`, list the bucket endpoints below, and give the Studio a fixed address. Where it holds CUI, also set `STUDIO_CUSTOM_TOOLS=0` unless it needs custom tools. The form's **Sign-in and Sharing** group sets the first two as **Administrators** and **Bucket Endpoints**, `CHAT_SHARED_HISTORY=1` as **Shared Chat History**, `STUDIO_CUSTOM_TOOLS=0` as **Custom tools** turned off, and sign-in through ACTIVATE as below; **Public Studio URL**, under App & Bundle, is the fixed address. Who can see what is in [`MULTI-USER.md`](MULTI-USER.md#what-administrators-set-and-see).
 
 The username from the provider is not assumed to be an account on any host. ACTIVATE releases `sub`, `name`, `preferred_username`, `email` and `groups`, and no uid or gid; its username can differ from a person's login on a cluster. Name `AUTH_ACCOUNT_CLAIM` only for a provider whose claim is the host account.
 
-The provider's tokens stay on the server and identify the person; they are never used to call the platform or a model. Running workflows, sessions and platform models as the person still needs their own platform key under Model access. Sessions are kept across restarts, encrypted, in `INDEX_BASE/oidc-sessions.enc`; the key is `INDEX_BASE/.oidc-session-key`, written 0600, and deleting it ends every sign-in. Signing in again does not ask for a password while the provider's own session lasts. With `offline_access`, the Studio refreshes the provider's tokens as they expire, and a person the provider no longer admits is signed out within the access token's lifetime (an hour on ACTIVATE).
+The provider's tokens stay on the server and identify the person; they are never used to call the platform or a model. Running workflows, sessions and platform models as the person still needs their own platform key under Settings, Accounts. Sessions are kept across restarts, encrypted, in `INDEX_BASE/oidc-sessions.enc`; the key is `INDEX_BASE/.oidc-session-key`, written 0600, and deleting it ends every sign-in. Signing in again does not ask for a password while the provider's own session lasts. With `offline_access`, the Studio refreshes the provider's tokens as they expire, and a person the provider no longer admits is signed out within the access token's lifetime (an hour on ACTIVATE).
+
+### ACTIVATE buckets on a Studio people sign in to
+
+Each person can add their own ACTIVATE buckets as libraries, with nothing to set per person (Preview; [`LIBRARIES.md`](LIBRARIES.md#activate-buckets)). It is on when:
+
+- the gateway is the platform's (`PW_GATEWAY_URL` or `OPENAI_BASE_URL`, such as `https://platform.example.com/api/openai/v1`), a Government platform the same as a commercial one;
+- the `pw` CLI is on the host (`PW_CLI` names another);
+- GUFI has `gufi_trace2index`, which the packages ship.
+
+Each person signs in to ACTIVATE under Settings, Accounts (the device code, or an API key of their own) and then chooses their buckets in **Add a library**. Without one the menu says so; the deployment's credential is never used for it, with or without `REQUIRE_PERSONAL_KEY=1`. A person who keeps their sign-in has their buckets listed on schedule while they are away; one who does not has them listed when they open the Studio.
+
+| Variable | Meaning |
+|---|---|
+| `AWS_USE_FIPS_ENDPOINT` | `false`: ask the regular S3 endpoints. By default FIPS endpoints are asked in GovCloud and in the US and Canada regions, as the pw CLI asks them |
+| `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` | an address every S3 bucket is asked at, such as one VPC endpoint. One that is not an address is an error in the log as the Studio starts, and AWS buckets are not read until it is corrected |
+| `STUDIO_BUCKET_ENDPOINTS` | the only hosts, separated by commas, that people may choose as a bucket's endpoint, such as `bucket.vpce-0example.s3.us-gov-west-1.vpce.amazonaws.com` or `s3.storage.example.com:9443`. A host is taken at the port it is listed with, 443 where none is given. Without the list nobody chooses one. Where sign-in is off, the store's own private endpoints (S3 VPC endpoints, Google Private Service Connect) are taken besides |
+| `STUDIO_SELF_URL` | the Studio's own address (`http://studio.example.com`). Set it, or `OIDC_REDIRECT_URI`, where the Studio is served over plain http through a proxy that rewrites `Host` and sets no `X-Forwarded-Host`: without it a download or picture of a file in an ACTIVATE bucket looks like another site's there and is refused (403), and so is adding, changing or rebuilding a library if the proxy drops the page's `X-Studio-Request` header |
+| `HTTPS_PROXY`, `NO_PROXY` | as for the Studio's other outbound requests; the pw CLI is run with them too. Put the stores' hosts in `NO_PROXY` (`.amazonaws.com`) if they are reached without it |
+| `SSL_CERT_FILE` | a bundle with the network's own certificate authority, for the Studio and the pw CLI |
+
+The host asks the platform and the store itself, so both have to be reachable from it: directly, through the proxy, or through a VPC endpoint. When one cannot be, the person is told so and the Studio's log says why. The pw CLI is run without the host's own cloud credentials (`AWS_*`, `GOOGLE_*`, `AZURE_*`, `CLOUDSDK_*`, and instance metadata on AWS). The indexes are in `INDEX_BASE/users`, about what the same number of files would take.
+
+### Links that last
+
+Copy link makes addresses that start with the Studio's own, so they stop working when it changes. The address is the first of these that applies:
+
+1. `STUDIO_SELF_URL`, where it is https and not loopback (the deployment form's **Public Studio URL**).
+2. `OIDC_REDIRECT_URI` without `/api/auth/callback`.
+3. The address the page is open at.
+
+Set the first to the Studio's fixed subdomain (`pw subdomains reserve <label>` gives one), or launch again under the same session name, which keeps the subdomain. The link log in `INDEX_BASE/link-log`, one file a month, has who made and opened links and when, with the ID of the item and no path; keep it with the audit logs, since nothing removes it. `INDEX_BASE/links.json` maps an ID to its path and is as sensitive as a file listing. See [`REFERENCE.md`](REFERENCE.md#links-to-items).
 
 ### Registering the Studio with ACTIVATE
 
 An organization administrator registers the application once; this changes platform settings and is not done by the Studio.
 
-1. Pick the Studio's address. The application is registered for one exact redirect URI, so the address has to be fixed: reserve a subdomain (`pw subdomains reserve <label>`) and serve the Studio's session on it, giving `https://<label>.<sessions domain>`.
+1. Pick the Studio's address. The application is registered for one exact redirect URI, so the address has to be fixed: reserve a subdomain (`pw subdomains reserve <label>`) and serve the Studio's session on it, giving `https://<label>.<sessions domain>`. Links to items (Copy link) start with this address, so they last as long as it does; a Studio without its own sign-in keeps its links over a relaunch under the same session name, whose subdomain is the same.
 2. Turn on the *OIDC Applications* preview in your account settings, open Organization, Settings, Applications, and add a **web** application with redirect URI `https://<label>.<sessions domain>/api/auth/callback` and post-logout redirect URI `https://<label>.<sessions domain>/`. Allow the scopes `openid`, `profile`, `email` and `groups`, and `offline_access` if sessions should refresh. Create a client secret; it is shown once. The same through the API:
 
    ```bash
@@ -93,7 +189,7 @@ An organization administrator registers the application once; this changes platf
    ```
 
    `subjectType` `username` makes `sub` name the user, as the session proxy's JWT does, so a person keeps the same conversations and keys whichever way they arrive; check the subject the footer's identity panel shows after the first sign-in. **Allowed groups** restricts who may sign in, and **Require two-step verification** admits only sessions that completed it.
-3. Start the Studio with:
+3. In the deployment form, give **Public Studio URL** (`https://<label>.<sessions domain>`), **Platform Host** under Models, and **ACTIVATE Sign-in Client ID** and **Client Secret** under **Sign-in and Sharing**; the form sets the rest. Started another way, set:
 
    ```
    OIDC_ISSUER=https://<platform host>/api/oidc
@@ -111,6 +207,6 @@ An organization administrator registers the application once; this changes platf
 The chat works with any OpenAI-compatible endpoint that serves `/models` and streaming `/chat/completions`, with tool calling for the assistant's tools.
 
 - **Anywhere:** set `OPENAI_BASE_URL` to the endpoint's `/v1` address and `OPENAI_API_KEY` to its key. OpenAI, vLLM, the llama.cpp server, and Ollama all work.
-- **A site's AI portal:** add it per person under Settings, Model access, OpenAI-compatible endpoint, with its base URL (usually ending in `/v1`) and key. **Advanced** there takes a portal that wants the key in another header, extra headers, a query string, or typed model names when it does not serve `/models`; **Test** says whether the chosen model calls tools.
-- **On ACTIVATE:** with a signed-in pw CLI on the host, nothing needs setting; the Studio uses the CLI's credential for the platform's AI gateway, and every model the account can reach appears in the model list. Otherwise set `PW_API_KEY`. The CLI's current context is used (`PW_CONTEXT` names another); on a single-user install, Settings, Model access lists the contexts, picks one, and signs the CLI in to another platform with its device code. `PW_ALLOCATION` turns on organization-provided models.
+- **A site's AI portal:** add it per person under Settings, Accounts, OpenAI-compatible endpoint, with its base URL (usually ending in `/v1`) and key. **Advanced** there takes a portal that wants the key in another header, extra headers, a query string, or typed model names when it does not serve `/models`; **Test** says whether the chosen model calls tools.
+- **On ACTIVATE:** with a signed-in pw CLI on the host, nothing needs setting; the Studio uses the CLI's credential for the platform's AI gateway, and every model the account can reach appears in the model list. Otherwise set `PW_API_KEY`. The CLI's current context is used (`PW_CONTEXT` names another); on a single-user install, Settings, Accounts lists the contexts, picks one, and signs the CLI in to another platform with its device code. `PW_ALLOCATION` turns on organization-provided models.
 - **Image descriptions:** `ADE_VISION_MODEL` names a vision model, which makes images findable by what they show.

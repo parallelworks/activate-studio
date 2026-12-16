@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdatesStatus } from '../src/api'
 import { StatusFooter } from '../src/components/StatusFooter'
 import { CLONE_UPDATE_COMMAND, UpdatesSection } from '../src/components/UpdatesSection'
+import { CHECK_EVENT } from '../src/updateFlow'
 
 // A switch forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -195,22 +196,68 @@ describe('the Updates section', () => {
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   })
 
-  it('renders nothing for a hosted deployment, refused or reported', async () => {
+  it('renders nothing where an older server refuses', async () => {
     const refused = server({ code: 403 })
     stubServer(refused)
-    const first = render(<UpdatesSection />)
+    const { container } = render(<UpdatesSection />)
     await waitFor(() => expect(refused.calls.length).toBe(1))
     await act(async () => {})
-    expect(first.container).toBeEmptyDOMElement()
-    first.unmount()
-    vi.unstubAllGlobals()
+    expect(container).toBeEmptyDOMElement()
+  })
 
-    const reported = server({ updates: status({ mode: 'hosted', available: false, latest: null }) })
-    stubServer(reported)
-    const second = render(<UpdatesSection />)
-    await waitFor(() => expect(reported.calls.length).toBe(1))
+  it('a hosted Studio that cannot replace itself: the version, the newest on its channel and why, with nothing to install', async () => {
+    const reason = 'This Studio was launched from an older copy of its workflow, which does not install updates from here; launch it again from the current copy.'
+    const s = server({ updates: status({ mode: 'hosted', canInstall: false, reason }) })
+    stubServer(s)
+    render(<UpdatesSection />)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.getByText('Version v1.140')).toBeInTheDocument()
+    expect(screen.getByText('Version v1.141 is available (Stable)')).toBeInTheDocument()
+    expect(screen.getByText('Every 15 minutes while one of its administrators has the Studio open.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
+    expect(screen.queryByText('Install updates automatically when idle')).toBeNull()
+    expect(screen.queryByText('Install a version')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }))
+    await waitFor(() => expect(s.calls.some(c => c.url === '/api/updates/check' && c.method === 'POST')).toBe(true))
+  })
+
+  it('a hosted Studio on its newest version still says why it cannot install', async () => {
+    const reason = 'This Studio was started without its run loop, which restarts it on a new version.'
+    stubServer(server({ updates: status({ mode: 'hosted', available: false, latest: null, canInstall: false, reason }) }))
+    render(<UpdatesSection />)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.getByText('This is the latest version.')).toBeInTheDocument()
+  })
+
+  it('a hosted Studio that replaces itself installs', async () => {
+    stubServer(server({ updates: status({ deployment: true }) }))
+    render(<UpdatesSection />)
+    expect(await screen.findByRole('button', { name: 'Update now' })).toBeEnabled()
+    expect(screen.queryByText('Updates cannot be installed from here')).toBeNull()
+  })
+
+  it('someone who does not administer the Studio: the version and who does, and no controls', async () => {
+    const reason = 'Only dana, who runs this Studio, and its other administrators install updates; you are signed in as bob.'
+    const s = server({ updates: status({ mode: 'hosted', adminsOnly: true, available: false, latest: null, canInstall: false, reason, checkedAt: null }) })
+    stubServer(s)
+    render(<UpdatesSection locked />)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.getByText('Version v1.140')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: "What's new" })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
+    // The app menu's Check for Updates asks nothing of the server either.
+    act(() => { window.dispatchEvent(new Event(CHECK_EVENT)) })
     await act(async () => {})
-    expect(second.container).toBeEmptyDOMElement()
+    expect(s.calls.every(c => c.method === 'GET')).toBe(true)
+  })
+
+  it('someone named to install who does not change settings: Update now works, the policy is read only', async () => {
+    stubServer(server({ updates: status({ deployment: true }) }))
+    render(<UpdatesSection locked />)
+    expect(await screen.findByRole('button', { name: 'Update now' })).toBeEnabled()
+    for (const sw of screen.getAllByRole('switch')) expect(sw).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('combobox', { name: 'Channel' })).toBeDisabled()
   })
 
   it('saves the policy through the settings route', async () => {
@@ -353,7 +400,7 @@ describe('the footer version line', () => {
     const s = server()
     stubServer(s)
     render(<StatusFooter />)
-    fireEvent.click(await screen.findByRole('button', { name: 'update available' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update available' }))
     const panel = await screen.findByTestId('build-updates')
     expect(panel.textContent).toContain('Version v1.141 is available')
     expect(screen.getByRole('button', { name: 'Update now' })).toBeEnabled()
@@ -369,22 +416,22 @@ describe('the footer version line', () => {
     const s = server({ updates: status({ available: false, latest: null }) })
     stubServer(s)
     render(<StatusFooter />)
-    const check = await screen.findByRole('button', { name: 'check for updates' })
+    const check = await screen.findByRole('button', { name: 'Check for updates' })
     fireEvent.click(check)
     await waitFor(() => expect(s.calls.some(c => c.url === '/api/updates/check' && c.method === 'POST')).toBe(true))
-    expect(await screen.findByRole('button', { name: 'up to date' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Up to date' })).toBeInTheDocument()
     // A later check finds one.
     s.onPost = (url, srv) => { if (url === '/api/updates/check') srv.updates = status() }
-    fireEvent.click(screen.getByRole('button', { name: 'up to date' }))
-    expect(await screen.findByRole('button', { name: 'update available' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /check for updates|up to date/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Up to date' }))
+    expect(await screen.findByRole('button', { name: 'Update available' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /check for updates|up to date/i })).toBeNull()
   })
 
   it('the Build panel when up to date: when it was checked, and Check now', async () => {
     const s = server({ updates: status({ available: false, latest: null, checkedAt: new Date(Date.now() - 5 * 60_000).toISOString() }) })
     stubServer(s)
     render(<StatusFooter />)
-    await screen.findByRole('button', { name: 'check for updates' })
+    await screen.findByRole('button', { name: 'Check for updates' })
     fireEvent.click(versionButton())
     const panel = await screen.findByTestId('build-updates')
     expect(panel.textContent).toContain('Up to date')
@@ -407,14 +454,26 @@ describe('the footer version line', () => {
     expect(screen.getByRole('alert').textContent).toContain('GitHub answered HTTP 500')
   })
 
-  it('a hosted deployment: no update controls, and the deployment note stays', async () => {
+  it('a hosted Studio that cannot install, to who administers it: the newer version and why, with the deployment note', async () => {
+    const reason = 'This Studio runs from a container image, so it is updated by starting it again with a newer image.'
+    stubServer(server({ updates: status({ mode: 'hosted', canInstall: false, reason }) }))
+    render(<StatusFooter />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Update available' }))
+    const panel = await screen.findByTestId('build-updates')
+    expect(panel.textContent).toContain('Version v1.141 is available')
+    expect(panel.textContent).toContain(reason)
+    expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
+    expect(screen.getByText(/Compare this against the release you deployed/)).toBeInTheDocument()
+  })
+
+  it('an older hosted Studio, which refuses: no update controls, and the deployment note stays', async () => {
     const hosted = server({ code: 403 })
     stubServer(hosted)
     render(<StatusFooter />)
     expect(await screen.findByText('v1.140')).toBeInTheDocument()
     await waitFor(() => expect(hosted.calls.some(c => c.url === '/api/updates')).toBe(true))
     await act(async () => {})
-    expect(screen.queryByRole('button', { name: /update available|check for updates/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /update available|check for updates/i })).toBeNull()
     fireEvent.click(versionButton())
     expect(await screen.findByText(/Compare this against the release you deployed/)).toBeInTheDocument()
     expect(screen.getByText('GET /api/version')).toBeInTheDocument()

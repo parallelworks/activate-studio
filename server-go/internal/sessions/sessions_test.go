@@ -36,9 +36,13 @@ type fixture struct {
 	studio   *httptest.Server
 	routes   *Routes
 	cliLog   string
+	p        *platform.Platform
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureWith(t, false) }
+
+// newFixtureWith is newFixture on a Studio several people use when auth.
+func newFixtureWith(t *testing.T, auth bool) *fixture {
 	t.Helper()
 	ResetCache()
 	f := &fixture{t: t, runs: map[string]any{}}
@@ -78,7 +82,9 @@ func newFixture(t *testing.T) *fixture {
 		"PW_CLI":             cli,
 		"PW_CREDENTIALS_DIR": filepath.Join(dir, "creds"),
 	}
-	p := platform.New(platform.Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+	p := platform.New(platform.Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		AuthEnabled: func() bool { return auth }})
+	f.p = p
 	a := &app.App{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	mux := http.NewServeMux()
 	f.routes = Register(mux, a, p)
@@ -115,13 +121,13 @@ func TestRowShape(t *testing.T) {
 	b, _ := json.Marshal(raw)
 	v, _ := decode(b)
 	got := string(must(json.Marshal(Row(v, plat))))
-	want := `{"name":"s1","user":"alex","type":"tunnel","status":"running","healthy":true,"url":"https://s1.sessions.example.com/","ownHost":true,"platformUrl":"https://platform.example.com/sessions/alex/s1","run":{"slug":"r7","workflow":"Study","number":3,"status":"running"},"resource":"gpu","createdAt":"2026-01-02T00:00:00Z"}`
+	want := `{"name":"s1","user":"alex","type":"tunnel","status":"running","healthy":true,"url":"https://s1.sessions.example.com/","ownHost":true,"desktop":false,"platformUrl":"https://platform.example.com/sessions/alex/s1","run":{"slug":"r7","workflow":"Study","number":3,"status":"running"},"resource":"gpu","createdAt":"2026-01-02T00:00:00Z"}`
 	if got != want {
 		t.Fatalf("\n%s\n%s", got, want)
 	}
 	v, _ = decode([]byte(`{"name":"x","externalHref":"/me/session/x/","internalHref":"/sessions/x?y"}`))
 	got = string(must(json.Marshal(Row(v, plat))))
-	if got != `{"name":"x","user":"","type":"","status":"","healthy":null,"url":"https://platform.example.com/me/session/x/","ownHost":false,"platformUrl":null,"run":null,"resource":null,"createdAt":null}` {
+	if got != `{"name":"x","user":"","type":"","status":"","healthy":null,"url":"https://platform.example.com/me/session/x/","ownHost":false,"desktop":false,"platformUrl":null,"run":null,"resource":null,"createdAt":null}` {
 		t.Fatal(got)
 	}
 	if v, _ := decode([]byte(`{"user":"a"}`)); Row(v, plat) != nil {
@@ -197,6 +203,17 @@ func TestListRefused(t *testing.T) {
 	f.platform.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
 	if f.get("/api/sessions", &body) != 502 {
 		t.Fatal(body)
+	}
+	f.platform.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>") })
+	if f.get("/api/sessions", &body) != 502 || body["error"] != "The platform's answer was not a session list." {
+		t.Fatal(body)
+	}
+	// A platform that is not there is said to be, not a fault of the Studio's.
+	f.platform.Close()
+	for _, path := range []string{"/api/sessions", "/api/sessions?run=r1", "/api/sessions/item?user=alex&name=desk"} {
+		if code := f.get(path, &body); code != 502 || body["error"] != "The platform did not answer." {
+			t.Fatal(path, code, body)
+		}
 	}
 }
 
@@ -495,5 +512,26 @@ func TestRelayUpgradeIsAPlainGet(t *testing.T) {
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 100))
 	if res.StatusCode != 426 || string(b) != "upgrade required" || upgrade != "" {
 		t.Fatal(res.Status, string(b), upgrade)
+	}
+}
+
+// The page draws a session as a desktop only when the row says so, which
+// is when the relay would open it: type desktop with software vnc.
+func TestRowSaysWhichDesktopsTheStudioDraws(t *testing.T) {
+	plat := "https://platform.example.com"
+	for _, c := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"name":"d","type":"desktop","software":{"type":"vnc"}}`, true},
+		{`{"name":"d","type":"desktop","software":{"type":"other"}}`, false},
+		{`{"name":"d","type":"desktop"}`, false},
+		{`{"name":"d","type":"endpoint","software":{"type":"vnc"}}`, false},
+	} {
+		v, _ := decode([]byte(c.raw))
+		got := string(must(json.Marshal(Row(v, plat))))
+		if !strings.Contains(got, fmt.Sprintf(`"desktop":%v`, c.want)) {
+			t.Errorf("%s: %s", c.raw, got)
+		}
 	}
 }

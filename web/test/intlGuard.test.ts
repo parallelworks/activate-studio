@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LANGUAGES } from '../src/codeLanguage'
 import { breakIntl, breakNumberFormat, breakPluralAndList, nativeIntl, restoreIntl, runGuard } from './intlEngine'
 
 const nativeNumberFormat = nativeIntl.NumberFormat
@@ -116,11 +117,19 @@ describe('number formatting guard in index.html', () => {
         await expect(import(/* @vite-ignore */ pkg)).resolves.toBeTruthy()
       }, 60_000)
 
-    it('loads the code editor', async () => {
+    it('loads the workflow editor', async () => {
       breakIntl()
       runGuard()
       vi.resetModules()
       await expect(import('monaco-editor')).resolves.toBeTruthy()
+    }, 60_000)
+
+    it('loads the text editor and each language it highlights', async () => {
+      breakIntl()
+      runGuard()
+      vi.resetModules()
+      const { languageSupport } = await import('../src/codeEditor')
+      for (const lang of LANGUAGES) await expect(languageSupport(lang)).resolves.toBeTruthy()
     }, 60_000)
   })
 })

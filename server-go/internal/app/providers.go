@@ -7,6 +7,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
+	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
 // Providers are the values the core routes (/api/config, /api/settings,
@@ -29,6 +32,32 @@ type Providers struct {
 	// PlatformAvailable is workflowsTab.ts's platformAvailable(viewer).
 	// Owner: platform track. Node: /api/config's platform. Node-free: false.
 	PlatformAvailable func(r *http.Request, viewer string) bool
+	// LocalCode is whether the Code page lists this host's own pw code
+	// sessions: the platform not available to the viewer, and the host
+	// offered as an agent site.
+	// Owner: codesessions. Unset: false.
+	LocalCode func(r *http.Request) bool
+	// Accounts is whether the viewer can set up accounts of their own here
+	// (Settings, Accounts: an ACTIVATE sign-in, key or pw CLI context, and
+	// model endpoints): false where the deployment keeps no personal
+	// credentials. Pages that need ACTIVATE then show, asking to sign in,
+	// instead of hiding. Owner: chat track. Unset: false.
+	Accounts func(r *http.Request) bool
+	// OwnSessions are the pw code sessions the Studio started for the
+	// viewer of r, one source for each part that starts them: chats
+	// (chat), delegations (delegation) and standing agents (fleet). With
+	// sign-in on, the Code page shows and answers only these on this
+	// host's daemon, where every session runs as the Studio's account.
+	// Unset: none.
+	OwnSessions []func(r *http.Request) []string
+	// AgentModel is the model a new agent session (delegated, or a
+	// standing agent's) moves to from current, the model it was made on,
+	// for the person of r: "" to stay. chosen is the model asked for, if
+	// any. why says what the move was, for a note. The chat's rule for
+	// its own pw code session: a platform model the person's AI
+	// connection does not offer, or whose call just failed, moves to
+	// chosen when offered, else the first model offered.
+	AgentModel func(r *http.Request, current, chosen string) (pick, why string)
 	// GatewayConfigured is chat/gateway.ts's gatewayConfigured(): a
 	// deployment credential exists. Owner: chat track. Node: /api/settings's
 	// deploymentCredential. Node-free: PW_API_KEY or OPENAI_API_KEY is set.
@@ -44,6 +73,44 @@ type Providers struct {
 	// cookieHeader rehydrates the session first, as main.ts's onRequest hook
 	// does. Owner: chat track. Default: nil, none known.
 	PersonalCred func(sub, cookieHeader string) (key, baseURL string, ok bool)
+	// SignInKey is the access token of the person's own pw CLI sign-in,
+	// made through the Studio (internal/personal), "" for none. Work on the
+	// person's clusters and their model calls prefer it to a pasted key; an
+	// endpoint they chose still serves models. Owner: personal. Default:
+	// nil, none.
+	SignInKey func(sub string) string
+	// SignInOwner is whose sign-in issued key, "" for a key no sign-in
+	// issued (internal/personal).
+	SignInOwner func(key string) string
+	// SignInStopped is why the person's kept sign-in stopped working (the
+	// pw CLI could not renew it, or the platform refused its token), ""
+	// while it works or with none (internal/personal).
+	SignInStopped func(sub string) string
+	// SpaceFolder is owner's own space, My library: the site it is on
+	// and its folder there; "" and "" for none.
+	SpaceFolder func(owner string) (site, folder string)
+	// CloudWhere is what is known of the cluster site for key's owner:
+	// whether it is a cloud cluster, their home there, and a folder of
+	// theirs on storage that outlives it (userlibs, cloud-home); nil where
+	// nothing is known.
+	CloudWhere func(ctx context.Context, site, key string) *cloudhome.Where
+	// WriteShares is who the library at an index root is shared with for
+	// writing, as ACL entries name them (user:bob, group:team).
+	WriteShares func(indexRoot string) []string
+	// LibraryWriter is the write helper for the library at an index root,
+	// on the system site over a session of key's, sent there when it is not
+	// yet (userlibs.writeTool).
+	LibraryWriter func(ctx context.Context, indexRoot, site, key string) writehelper.Tool
+	// SpaceChanged queues the index build of a person's space (a library
+	// written as them, named by its index root) after a transfer changed
+	// its files, as a write from the Library does. viewer is the signed-in
+	// user ("" with sign-in off) and key the platform key the transfer
+	// reached the space with. Owner: libraries track. Default: nil.
+	SpaceChanged func(viewer string, authOn bool, key, indexRoot string)
+	// SpaceAccount refuses a key that reaches another cluster account than
+	// the one the space was made for, as a write from the Library is
+	// refused. Owner: libraries track. Default: nil, no check.
+	SpaceAccount func(ctx context.Context, viewer string, authOn bool, key, indexRoot string) error
 	// InvalidateMCP is mcpClient.ts's invalidateRemote(), after a settings
 	// write. Owner: chat track. Node rereads its MCP status when the
 	// settings file changes (mcpClient.ts), so the default does nothing.
@@ -53,16 +120,6 @@ type Providers struct {
 	// conversation is not stored. Owner: chat track. Default: nothing is
 	// stored, false.
 	ConversationNote func(conversationID, content string) bool
-	// TaskBoard is tasks.ts's task board for a task token's MCP calls
-	// (mcp.ts's taskByToken and runBoardTool): tool "" asks whether the
-	// token names a task; otherwise the board tool runs on args and out is
-	// its answer. Owner: platform track (tasks). Default nil: the tokens
-	// are Node's, and /api/mcp hands a request with a bearer to Node.
-	TaskBoard func(token, agent, tool string, args json.RawMessage) (found bool, out json.RawMessage)
-	// TaskToolNames is mcp.ts's taskToolNames(): the tools a task agent's
-	// pw code session pre-approves. Owner: chat track. Default nil (ask
-	// Node).
-	TaskToolNames func() []string
 	// StopRagEndpoint is ragEndpoint.ts's stopRagEndpoint(), when the RAG
 	// proxy is turned off. Owner: platform track. Node: POST
 	// /api/rag/endpoint/stop. Node-free: nothing runs, so nothing.
@@ -105,6 +162,18 @@ type Providers struct {
 	// "tagMaps" (tags.ts's invalidateTagMaps). Owners: the libraries
 	// (gufi), chat and files tracks. Node: the bridge. Node-free: nothing.
 	Changed func(ctx context.Context, what ...string)
+	// CredentialChanged says a person signed out of the platform, or set
+	// or cleared their own key, so what was kept from reading as them goes
+	// (the Library's listings of their own libraries). Owner: the libraries
+	// track; nil for none.
+	CredentialChanged func(owner string)
+}
+
+// ForgetCredential calls CredentialChanged when it is set.
+func (p *Providers) ForgetCredential(owner string) {
+	if p.CredentialChanged != nil && owner != "" {
+		p.CredentialChanged(owner)
+	}
 }
 
 // SetupIndex is the index state /api/setup/status shows.
@@ -337,4 +406,18 @@ func LogDir(indexBase string) string {
 		return filepath.Join(d, "logs")
 	}
 	return filepath.Join(indexBase, "logs")
+}
+
+// SessionsOf is the set of pw code sessions the Studio started for the
+// viewer of r (OwnSessions).
+func (p *Providers) SessionsOf(r *http.Request) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range p.OwnSessions {
+		for _, id := range f(r) {
+			if id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }

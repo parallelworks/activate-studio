@@ -18,12 +18,20 @@ import (
 )
 
 func setup(t *testing.T, env map[string]string, settings string) (*http.ServeMux, *Endpoint, string) {
+	return setupWith(t, env, settings, nil)
+}
+
+// setupWith is setup with more of the server's configuration (cfgEnv).
+func setupWith(t *testing.T, env map[string]string, settings string, cfgEnv map[string]string) (*http.ServeMux, *Endpoint, string) {
 	t.Helper()
 	ix, kb := t.TempDir(), t.TempDir()
 	if settings != "" {
 		os.WriteFile(filepath.Join(ix, "settings.json"), []byte(settings), 0o644)
 	}
 	cfg, err := config.Load(func(k string) string {
+		if v, ok := cfgEnv[k]; ok {
+			return v
+		}
 		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "PORT": "5999", "STUDIO_NODE": "off"}[k]
 	})
 	if err != nil {
@@ -185,5 +193,59 @@ func TestForwarder(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 502 || len(b) != 0 {
 		t.Fatal(res.StatusCode, string(b))
+	}
+}
+
+// TestNotRegisteredWhereSignInIs: where people sign in, /v1 answers only
+// people of this Studio with their own key, and the platform calls a
+// registered model with none, so the model is not registered there at all:
+// Start, and the start at launch, run nothing and say why. A Studio of one
+// registers it as before, its forwarder adding the deployment's key.
+func TestNotRegisteredWhereSignInIs(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		settings string
+		cfg      map[string]string
+		want     string
+	}{
+		{"required", `{"requirePersonalKey":true,"ragEndpointAutoStart":true}`, map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/jwks"}, ""},
+		{"not required", `{"ragEndpointAutoStart":true}`, map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/jwks"}, ""},
+		{"personal keys off", `{"requirePersonalKey":true,"ragEndpointAutoStart":true}`, map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/jwks", "DISABLE_PERSONAL_KEYS": "1"}, ""},
+		{"sign-in off", `{"requirePersonalKey":true,"ragEndpointAutoStart":true}`, nil, "5999 deploykey ctx1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			envf := filepath.Join(dir, "env")
+			cli := filepath.Join(dir, "pw")
+			os.WriteFile(cli, []byte("#!/bin/sh\necho \"$STUDIO_TARGET_PORT $STUDIO_INJECT_KEY $PW_CONTEXT\" > "+envf+".new && mv "+envf+".new "+envf+"\nexec sleep 30\n"), 0o755)
+			_, e, _ := setupWith(t, map[string]string{"PW_API_KEY": "deploykey", "PW_CONTEXT": "ctx1", "PW_CLI": cli}, c.settings, c.cfg)
+			e.Self = []string{"/bin/self", Subcommand}
+			if c.want == "" {
+				if st := e.Status(); st.State != "stopped" || st.Detail != NotWhereSignIn {
+					t.Fatalf("before: %+v", st)
+				}
+				var said []string
+				e.MaybeAutoStart(func(s string) { said = append(said, s) })
+				st := e.Start()
+				time.Sleep(200 * time.Millisecond)
+				if _, err := os.Stat(envf); err == nil || st.State != "error" || st.Detail != NotWhereSignIn || len(said) != 1 || !strings.Contains(said[0], NotWhereSignIn) {
+					t.Fatalf("registered: %+v %v (%v)", st, said, err)
+				}
+				return
+			}
+			if st := e.Start(); st.State != "starting" {
+				t.Fatalf("%+v", st)
+			}
+			t.Cleanup(func() { e.Stop() })
+			var b []byte
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if b, _ = os.ReadFile(envf); len(b) > 0 {
+					break
+				}
+			}
+			if got := strings.TrimRight(string(b), "\n"); got != c.want {
+				t.Fatalf("%q", got)
+			}
+		})
 	}
 }

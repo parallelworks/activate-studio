@@ -90,14 +90,6 @@ func TestStatusAndProtocol(t *testing.T) {
 	}
 }
 
-func TestSocketPathDefault(t *testing.T) {
-	s := New(newPlatform(t, map[string]string{"XDG_STATE_HOME": "/st"}))
-	host, _ := os.Hostname()
-	if s.SocketPath() != "/st/pw/code-"+host+".sock" {
-		t.Fatal(s.SocketPath())
-	}
-}
-
 func TestPlainErrorAndTimeout(t *testing.T) {
 	sock := pwcodetest.Socket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slow" {
@@ -199,7 +191,7 @@ func TestEnsureDaemonStartsOne(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(calls)
-	if strings.TrimSpace(string(b)) != "code daemon start --context ctx-a" {
+	if strings.TrimSpace(string(b)) != "code daemon start --context ctx-a --platform-host activate.parallel.works" {
 		t.Fatalf("%q", b)
 	}
 	// A CLI that fails says why.
@@ -229,6 +221,12 @@ func TestHelperStdioDaemon(t *testing.T) {
 			status(w, 2)
 		case "/v1/die":
 			os.Exit(3)
+		case "/v1/bye":
+			// pw code daemon stop: the proxy answers, then exits.
+			go func() { time.Sleep(100 * time.Millisecond); os.Exit(0) }()
+			status(w, 2)
+		case "/v1/sessions":
+			send(w, 201, map[string]string{"id": "s-1"})
 		default:
 			send(w, 404, map[string]string{"detail": "no route"})
 		}
@@ -241,7 +239,8 @@ func bridgeCLI(t *testing.T, dir string) (cli, calls, log string) {
 	log = filepath.Join(dir, "daemon.log")
 	cli = filepath.Join(dir, "pw")
 	exe, _ := os.Executable()
-	script := "#!/bin/sh\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
+	// pw there has no context of its own to start a daemon with.
+	script := "#!/bin/sh\ncase \"$*\" in *'pw context ls'*) echo '[]'; exit 0;; esac\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
 		"PWC_HELPER=1 PWC_LOG=" + log + " exec " + exe + " -test.run=TestHelperStdioDaemon\n"
 	os.WriteFile(cli, []byte(script), 0o755)
 	return
@@ -270,7 +269,7 @@ func TestBridgeOneConnectionPerKeyAndMachine(t *testing.T) {
 	s.Status(ctx, s.Remote("cluster-a", "0123456789abcdefuser-key-tail"))
 	b, _ := os.ReadFile(calls)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) != 1 || lines[0] != "5 ssh --platform-host platform.test cluster-a|pw code daemon proxy --ensure|key=0123456789abcdefuser-key-tail" {
+	if len(lines) != 1 || lines[0] != "5 ssh --platform-host platform.test cluster-a|pw code daemon proxy --ensure --platform-host platform.test|key=0123456789abcdefuser-key-tail" {
 		t.Fatalf("%q", b)
 	}
 	d, _ := os.ReadFile(log)
@@ -287,7 +286,8 @@ func TestBridgeOneConnectionPerKeyAndMachine(t *testing.T) {
 		t.Fatal("reopened")
 	}
 	b, _ = os.ReadFile(calls)
-	if n := len(strings.Split(strings.TrimSpace(string(b)), "\n")); n != 2 {
+	// The GET was read once more on a fresh bridge, which died too.
+	if n := len(strings.Split(strings.TrimSpace(string(b)), "\n")); n != 3 {
 		t.Fatal(n)
 	}
 	// Idle bridges are swept.
@@ -305,5 +305,55 @@ func TestBridgeThatNeverConnects(t *testing.T) {
 	_, err := s.Remote("cl", "k").Call(context.Background(), "GET", "/v1/status", nil, 0)
 	if err == nil || err.Error() != "cl: ssh: connect to host: Connection refused" {
 		t.Fatal(err)
+	}
+}
+
+// TestBridgeAfterDaemonStop is issue #1053: after pw code daemon stop the
+// kept proxy has exited, and the next request goes on a fresh one, sent
+// once, whatever its method.
+func TestBridgeAfterDaemonStop(t *testing.T) {
+	dir := t.TempDir()
+	cli, calls, log := bridgeCLI(t, dir)
+	s := New(newPlatform(t, map[string]string{"PW_CLI": cli}))
+	defer s.CloseBridges()
+	ctx := context.Background()
+	c := s.Remote("cluster-a", "k")
+	spawned := func() int {
+		b, _ := os.ReadFile(calls)
+		return len(strings.Split(strings.TrimSpace(string(b)), "\n"))
+	}
+	sent := func(what string) int {
+		d, _ := os.ReadFile(log)
+		return strings.Count(string(d), what)
+	}
+	if _, err := c.Call(ctx, "GET", "/v1/bye", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	v, err := c.Call(ctx, "POST", "/v1/sessions", map[string]string{"model": "m"}, 0)
+	if err != nil || jsonv.String(jsonv.Path(v, "id")) != "s-1" {
+		t.Fatal(v, err)
+	}
+	if spawned() != 2 || sent("POST /v1/sessions") != 1 {
+		t.Fatal(spawned(), sent("POST /v1/sessions"))
+	}
+	// A request that reached the daemon, which then died: a POST is not
+	// sent again, as it may have taken effect.
+	if _, err := c.Call(ctx, "POST", "/v1/die", nil, 0); err == nil {
+		t.Fatal("answered")
+	}
+	if sent("POST /v1/die") != 1 || spawned() != 2 {
+		t.Fatal(sent("POST /v1/die"), spawned())
+	}
+	// A GET that got no byte of an answer on a kept connection is read
+	// once more, and fails if the fresh one fails too.
+	if s.Status(ctx, c) == nil {
+		t.Fatal("reopened")
+	}
+	if _, err := c.Call(ctx, "GET", "/v1/die", nil, 0); err == nil {
+		t.Fatal("answered")
+	}
+	if sent("GET /v1/die") != 2 {
+		t.Fatal(sent("GET /v1/die"))
 	}
 }

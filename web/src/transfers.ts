@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { api, type Job } from './api'
+import { api, libraryOf, type Job } from './api'
+import { statusOf } from './requestErrors'
 import { uploadBatched, type UploadItem, type UploadProgress } from './upload'
+import { libraryWritten } from './libraryCatchUp'
 
 /**
  * Every upload, move, copy and delete under way in the library, each with
@@ -12,8 +14,13 @@ import { uploadBatched, type UploadItem, type UploadProgress } from './upload'
  * folder from starving the one queued behind it; one upload's indexing runs
  * while the next one sends.
  */
-export interface Transfer extends UploadProgress {
+export interface Transfer extends Omit<UploadProgress, 'kind'> {
   id: number
+  /** 'text': a text file made or saved here, at `dir`, and its library's
+   *  index catching up with it. */
+  kind?: UploadProgress['kind'] | 'text'
+  /** A text file just made. */
+  created?: boolean
   /** Stops an upload; the files already sent stay. */
   cancel?: () => void
 }
@@ -41,7 +48,7 @@ export function dismissTransfer(id: number): void {
   publish(transfers.filter(t => t.id !== id))
 }
 
-function finish(id: number, p: UploadProgress): void {
+function finish(id: number, p: Partial<Transfer> & Pick<Transfer, 'failed' | 'indexError'>): void {
   update(id, { ...p, phase: 'done', finished: true, cancel: undefined })
   if (!p.failed.length && !p.indexError) setTimeout(() => dismissTransfer(id), STAYS_MS)
 }
@@ -53,8 +60,11 @@ export function useTransfers(): readonly Transfer[] {
   )
 }
 
-/** The files have moved: the tree shows it now, not after indexing. */
-const treeChanged = () => window.dispatchEvent(new CustomEvent('ade-kb-changed'))
+/** The files have moved in lib, the library written to (in All mode the
+ *  one the folder's path names): the tree shows it now, not after
+ *  indexing, and lib's index is watched even if another library is
+ *  selected by the time it lands. */
+const changedIn = (lib: string) => () => libraryWritten(lib)
 
 let lastTurn: Promise<unknown> = Promise.resolve()
 
@@ -70,6 +80,7 @@ function takeTurn(signal: AbortSignal): Promise<() => void> {
 
 export async function startUpload(items: UploadItem[], dir: string): Promise<UploadProgress> {
   const id = ++lastId
+  const treeChanged = changedIn(libraryOf(dir))
   const abort = new AbortController()
   publish([...transfers, {
     id, kind: 'upload', phase: 'queued', total: items.length, done: 0, bytes: 0,
@@ -93,14 +104,45 @@ export async function startPathJob(
   start: (paths: string[]) => Promise<Job>,
 ): Promise<UploadProgress> {
   const id = ++lastId
+  const treeChanged = changedIn(libraryOf(dir || paths[0] || ''))
   const p: UploadProgress = {
     kind, phase: 'uploading', total: paths.length, done: 0, bytes: 0, totalBytes: 0,
     current: paths[0] ?? '', failed: [], indexMs: 0, finished: false, dir,
   }
   publish([...transfers, { ...p, id }])
+  // A path a delete finds gone already is done: an earlier delete, answered
+  // too late for (NoAnswer), took it.
+  const missed = (skipped: { path: string; reason: string }[]) =>
+    kind === 'delete' ? skipped.filter(x => x.reason !== 'not found') : skipped
   try {
     for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
-      const job = await start(paths.slice(i, i + PATHS_PER_JOB))
+      let job: Job
+      try {
+        job = await start(paths.slice(i, i + PATHS_PER_JOB))
+      } catch (e) {
+        if (kind !== 'delete' || statusOf(e) !== 404) throw e
+        p.done = Math.min(paths.length, i + PATHS_PER_JOB)
+        update(id, p)
+        continue
+      }
+      // A server that did the work at once answers what it did, not a job
+      // to watch (an older Studio's for a person's space): taken as done.
+      // An answer that is neither says why, rather than a poll of a job
+      // that never started.
+      if (typeof job?.id !== 'number') {
+        const r = job as unknown as { skipped?: { path: string; reason: string }[]; moved?: unknown; copied?: unknown; deleted?: unknown; indexMs?: number; error?: string } | null
+        if (!r || (r.moved === undefined && r.copied === undefined && r.deleted === undefined)) {
+          throw new Error(r?.error ?? `the ${kind} did not start`)
+        }
+        const skipped = missed(r.skipped ?? [])
+        const n = Math.min(PATHS_PER_JOB, paths.length - i)
+        p.failed.push(...skipped.map(x => ({ name: x.path, error: x.reason })))
+        p.done = i + n - skipped.length
+        p.indexMs += r.indexMs ?? 0
+        treeChanged()
+        update(id, p)
+        continue
+      }
       let landed = false
       for (;;) {
         await new Promise(r => setTimeout(r, 500))
@@ -111,7 +153,7 @@ export async function startPathJob(
         if (p.phase === 'indexing' && !landed) { landed = true; treeChanged() }
         if (s.state === 'done') {
           const r = s.result as { skipped?: { path: string; reason: string }[]; indexMs?: number } | null
-          const skipped = r?.skipped ?? []
+          const skipped = missed(r?.skipped ?? [])
           p.failed.push(...skipped.map(x => ({ name: x.path, error: x.reason })))
           p.done = i + s.total - skipped.length
           p.indexMs += r?.indexMs ?? 0
@@ -127,4 +169,53 @@ export async function startPathJob(
   finish(id, p)
   treeChanged()
   return p
+}
+
+/** A delete the server has done, its index catching up in job: a row for
+ *  it as for any delete, which says when search has caught up. */
+export function watchDeleted(path: string, job: Job): Promise<UploadProgress> {
+  return startPathJob('delete', [path], '', () => Promise.resolve(job))
+}
+
+/** A text file was made or saved: its library is told, its index catches up
+ *  as after an upload, and a row says so, one for a file however often it is
+ *  saved. */
+export async function indexText(path: string, { created, reindexing }: { created?: boolean; reindexing?: boolean }): Promise<void> {
+  const id = ++lastId
+  const treeChanged = changedIn(libraryOf(path))
+  const row: Transfer = {
+    id, kind: 'text', phase: 'indexing', total: 1, done: 1, bytes: 0, totalBytes: 0, current: '', failed: [],
+    indexMs: 0, finished: false, dir: path, created, reindexing,
+  }
+  publish([...transfers.filter(t => t.kind !== 'text' || t.dir !== path), row])
+  treeChanged()
+  if (reindexing) { finish(id, row); return }
+  const dir = path.split('/').slice(0, -1).join('/')
+  try {
+    const job = await api.startIndexJob(dir)
+    const t0 = Date.now()
+    for (;;) {
+      await new Promise(r => setTimeout(r, 500))
+      const s = await api.indexJob(job.id)
+      if (s.state === 'done') { row.indexMs = s.ms ?? Date.now() - t0; break }
+      if (s.state === 'error') { row.indexError = s.error ?? 'indexing failed'; break }
+      if (s.state === 'cancelled') { row.indexError = 'indexing was stopped; the next sync picks it up'; break }
+    }
+  } catch (e) {
+    row.indexError = String((e as Error).message ?? e)
+  }
+  finish(id, row)
+  treeChanged()
+}
+
+/** Tests wait for a saved file's indexing to finish before their page goes. */
+export const textIndexingForTests = (): boolean => transfers.some(t => t.kind === 'text' && t.phase === 'indexing')
+
+/** A text file's row in words. */
+export function textTitle(t: Transfer): string {
+  const did = t.created ? 'Made' : 'Saved'
+  if (t.indexError) return `${did}, but indexing failed, so search does not have it as it is now: ${t.indexError}`
+  if (t.phase !== 'done') return `${did}. Indexing…`
+  if (t.reindexing) return `${did}; search finds it once the library's index catches up`
+  return `${did}, indexed in ${(t.indexMs / 1000).toFixed(1)}s`
 }

@@ -17,7 +17,7 @@ import { CitationStream, type CitationContext, type CitedFile } from './citation
 import { attachmentContext } from '../attachments.js'
 import { effectiveSettings } from '../settings.js'
 import { agentPrompt } from '../extensions.js'
-import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn } from '../conversations.js'
+import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn, type FolderListing, type SearchHits } from '../conversations.js'
 import { clearSharedKey, clearUserKey, getSharedKeyStatus, getUserKeyStatus, KEY_COOKIE, KEY_COOKIE_P, normalizeBaseUrl, normalizeEndpointOptions, personalKeysDisabled, resolveUserCred, resolveUserKey, sealKeyCookie, setUserKey, shareUserKey, SINGLE_OWNER, type EndpointOptions, type UserCred } from '../credentials.js'
 import { authEnabled } from '../auth.js'
 
@@ -789,10 +789,10 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     await ensureFreshAccess(5_000)
     const health = await aiHealth(cred?.key, cred?.baseUrl, { endpoint: cred?.endpoint })
     // Whether the credential also reaches the platform API, which is what
-    // the workflow tools and the DAG viewer use. Two different products
-    // both sell "API keys": an AI gateway key answers the model routes and
-    // nothing else, and a user who pasted one sees models work while every
-    // workflow surface fails 502, with nothing connecting the two. A
+    // the workflow tools and the DAG viewer use. A key the model routes
+    // accept can still be refused there (a platform that still issues
+    // separate AI gateway keys, or one limited to models), and the user
+    // would see models work while every workflow surface fails 502. A
     // provider key with a base URL is never sent to the platform, so it is
     // reported as no-access rather than probed.
     let platformAccess: boolean | null = null
@@ -1524,7 +1524,7 @@ ${ctx}` : ctx
         finalModel = turn.model ?? finalModel
         if (turn.finishReason === 'tool_calls' && turn.toolCalls.length > 0) {
           usedTools = true
-          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls })
+          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls, ...(turn.thinking ? { thinking_blocks: turn.thinking } : {}) })
           const calls = turn.toolCalls as WireToolCall[]
           // A model answering a broad question asks for many files at once
           // (a question about every in-process proposal asked for nine), and
@@ -1577,7 +1577,7 @@ ${ctx}` : ctx
             }
             held = { i, tool: name, args: prepared.args, canonical: prepared.canonical }
           }
-          const outcomes: { result: string; summary: string; failed?: boolean; gufi?: Awaited<ReturnType<typeof executeTool>>['gufi']; files?: CitedFile[] }[] = new Array(calls.length)
+          const outcomes: { result: string; summary: string; failed?: boolean; gufi?: Awaited<ReturnType<typeof executeTool>>['gufi']; files?: CitedFile[]; listing?: FolderListing; hits?: SearchHits }[] = new Array(calls.length)
           const toolStart = Date.now()
           timing.toolCalls += calls.length
           let cursor = 0
@@ -1648,7 +1648,7 @@ ${ctx}` : ctx
           calls.forEach((tc, i) => {
             // The held call has no result yet; its row waits for the answer.
             if (held?.i === i) { iterParts[i].status = 'waiting'; return }
-            const { result, summary, failed, gufi, files } = outcomes[i]
+            const { result, summary, failed, gufi, files, listing, hits } = outcomes[i]
             // The tool block shows the summary line and the GUFI commands
             // the tool ran, kept for the viewer who asked; the model gets
             // the result only.
@@ -1659,7 +1659,11 @@ ${ctx}` : ctx
               iterParts[i].files = files
               for (const f of files) cited.known.set(f.path, f.library)
             }
-            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}) })
+            if (listing) iterParts[i].listing = listing
+            if (hits) iterParts[i].hits = hits
+            // The listing and the hits, like the commands, are the asker's to see (withOwnCommands).
+            if (listing || hits) iterParts[i].gufiViewer = viewer?.id
+            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}), ...(listing ? { listing } : {}), ...(hits ? { hits } : {}) })
             messages.push({ role: 'tool', tool_call_id: tc.id ?? `${tc.function.name}-${iter}`, content: result })
           })
           if (held && viewer && body.conversationId) {
@@ -1688,7 +1692,9 @@ ${ctx}` : ctx
         // its own content and break to the forced-answer turn rather than
         // finishing on narration or silence. After tool use, a few words of
         // chatter ("Open one to see content.") is not an answer either.
-        if (!turn.content.trim() || (usedTools && turn.content.trim().length < 200)) {
+        // A reply that embeds something (a session card, a document page)
+        // shows what was asked for, and stands however short its words are.
+        if (!turn.content.trim() || (usedTools && !/!\[[^\]]*\]\(\/\?embed=/.test(turn.content) && turn.content.trim().length < 200)) {
           req.log.warn({ iter }, 'empty turn with no tool calls; forcing final answer')
           hitLimit = false
           break

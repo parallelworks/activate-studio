@@ -44,6 +44,8 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
 // Paths are the files and folders the index lives in (config.ts).
@@ -51,8 +53,13 @@ type Paths struct {
 	KBRoot, IndexBase, IndexDir, GufiIndex, GufiBin, ProjectRoot string
 	ExtractCache, EmbedCache, SemanticMapDir                     string
 	SkipFile, SweepState, DepthState, EmbedModel, RunsFile       string
-	RootMark, OldRootMark, Stash                                 string
-	LogDir                                                       string
+	// SkipTypesFile names the file types left out of documents, text
+	// and meaning (skipfile.Types), beside SkipFile.
+	SkipTypesFile string
+	// LaunchMark asks for a full index as the server starts.
+	LaunchMark                   string
+	RootMark, OldRootMark, Stash string
+	LogDir                       string
 }
 
 // PathsOf are the paths for a configuration.
@@ -61,8 +68,10 @@ func PathsOf(c config.Config) Paths {
 	p.ExtractCache = filepath.Join(c.IndexDir, "extract")
 	p.EmbedCache = filepath.Join(c.IndexDir, "embed-cache.db")
 	p.SemanticMapDir = filepath.Join(c.IndexDir, "semantic-map")
-	p.SkipFile = filepath.Join(c.IndexBase, "skip-dirs.txt")
+	p.SkipFile = filepath.Join(c.IndexBase, skipfile.DirsFile)
+	p.SkipTypesFile = filepath.Join(c.IndexBase, skipfile.TypesFile)
 	p.SweepState = filepath.Join(c.IndexBase, "sweep-state.json")
+	p.LaunchMark = filepath.Join(c.IndexBase, "index-on-launch")
 	p.DepthState = filepath.Join(c.IndexBase, "index-depth.json")
 	p.EmbedModel = filepath.Join(c.IndexBase, "models", "minilm384.gguf")
 	p.RunsFile = filepath.Join(c.IndexBase, "index-runs.json")
@@ -80,6 +89,12 @@ type Hooks struct {
 	// the main folder's, or not writable (libraries.ts: getLibrary and
 	// requireWritable). The default allows the main folder only.
 	RequireWritable func(r *http.Request, library string) error
+	// RequireAddable is RequireWritable for indexing what was just added:
+	// it also lets through a person who may only add to the library (the
+	// main library where Settings lets everyone who signs in add to it),
+	// whose upload indexes the files it adds. Nil, RequireWritable is
+	// asked.
+	RequireAddable func(r *http.Request, library string) error
 	// ScheduleMapRebuild asks for the semantic map to be rebuilt after
 	// delay (semanticMap.ts). The default builds the main folder's map in
 	// this process.
@@ -92,6 +107,9 @@ type Hooks struct {
 	// InvalidateContext drops the assistant's cached view of the folder
 	// (chat/context.ts), when a first build's text is in.
 	InvalidateContext func()
+	// JobAllowed is whether a request may see the job over dir: a job of a
+	// person's own library is theirs alone. Nil allows every job.
+	JobAllowed func(r *http.Request, dir string) bool
 }
 
 // Indexer is the main folder's index jobs and sync.
@@ -102,6 +120,9 @@ type Indexer struct {
 	Log      *Log
 	Hooks    Hooks
 	History  *History
+	// library is the id of the library a LibraryWork's indexer builds,
+	// "" for the main folder's: its log lines carry it (LibraryTag).
+	library string
 
 	mu           sync.Mutex
 	seq          int
@@ -117,9 +138,15 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// prunedAll is when a sync last pruned the whole caches.
+	prunedAll time.Time
 
 	changeMu sync.Mutex
 	onChange []func(rel string)
+	// changes counts the changes to the index (afterChange), shown in the
+	// status: a page that sees it grow reads the index again, whether the
+	// change came from a job, a transfer, an upload or a sweep.
+	changes int64
 
 	reconcileMu sync.Mutex
 	mapState    mapState
@@ -134,12 +161,21 @@ type Indexer struct {
 	holdFile string
 }
 
+// sweepScan is the sync's walk of the folder, while it runs: how many
+// folders it has read. Its count is what shows the walk is moving; the
+// total is not known until it ends.
+type sweepScan struct {
+	Folders int    `json:"folders"`
+	Since   string `json:"since"`
+}
+
 type sweepStatus struct {
-	LastSweepAt      *string  `json:"lastSweepAt"`
-	LastSweepMs      *int64   `json:"lastSweepMs"`
-	LastChanges      []string `json:"lastChanges"`
-	LastError        *string  `json:"lastError"`
-	SweepIntervalSec float64  `json:"sweepIntervalSec"`
+	Scan             *sweepScan `json:"scan"`
+	LastSweepAt      *string    `json:"lastSweepAt"`
+	LastSweepMs      *int64     `json:"lastSweepMs"`
+	LastChanges      []string   `json:"lastChanges"`
+	LastError        *string    `json:"lastError"`
+	SweepIntervalSec float64    `json:"sweepIntervalSec"`
 }
 
 var (
@@ -203,8 +239,17 @@ func (ix *Indexer) OnChange(fn func(rel string)) {
 	ix.changeMu.Unlock()
 }
 
+// Changes is how many times the index has changed since the server
+// started; the status shows it.
+func (ix *Indexer) Changes() int64 {
+	ix.changeMu.Lock()
+	defer ix.changeMu.Unlock()
+	return ix.changes
+}
+
 func (ix *Indexer) afterChange(rel string) {
 	ix.changeMu.Lock()
+	ix.changes++
 	fns := make([]func(string), len(ix.onChange))
 	copy(fns, ix.onChange)
 	ix.changeMu.Unlock()
@@ -242,22 +287,29 @@ type Progress struct {
 
 // IndexJob is an index job as the API shows it.
 type IndexJob struct {
-	ID           int       `json:"id"`
-	Kind         string    `json:"kind"`
-	Dir          string    `json:"dir"`
-	Label        string    `json:"label"`
-	State        string    `json:"state"`
-	StartedAt    string    `json:"startedAt"`
-	RunningAt    *string   `json:"runningAt"`
-	FinishedAt   *string   `json:"finishedAt"`
-	MS           *int64    `json:"ms"`
-	Error        *string   `json:"error"`
-	Threads      int       `json:"threads"`
-	Phases       []*Phase  `json:"phases"`
-	SearchableAt *string   `json:"searchableAt"`
-	Warnings     []string  `json:"warnings"`
-	WarningCount int       `json:"warningCount"`
-	Progress     *Progress `json:"progress,omitempty"`
+	ID           int      `json:"id"`
+	Kind         string   `json:"kind"`
+	Dir          string   `json:"dir"`
+	Label        string   `json:"label"`
+	State        string   `json:"state"`
+	StartedAt    string   `json:"startedAt"`
+	RunningAt    *string  `json:"runningAt"`
+	FinishedAt   *string  `json:"finishedAt"`
+	MS           *int64   `json:"ms"`
+	Error        *string  `json:"error"`
+	Threads      int      `json:"threads"`
+	Phases       []*Phase `json:"phases"`
+	SearchableAt *string  `json:"searchableAt"`
+	Warnings     []string `json:"warnings"`
+	WarningCount int      `json:"warningCount"`
+	// UnreadCount counts the files no reader could read; Unread names the
+	// first extract.UnreadMax of them, with why.
+	UnreadCount int              `json:"unreadCount"`
+	Unread      []extract.Unread `json:"unread,omitempty"`
+	// NotIndexed counts the documents that were read but whose text is not
+	// in the index (WordsResult.Missing); the index log names them.
+	NotIndexed int       `json:"notIndexed,omitempty"`
+	Progress   *Progress `json:"progress,omitempty"`
 }
 
 // clone is a deep copy, for reading outside the lock.
@@ -269,6 +321,7 @@ func (j *IndexJob) clone() IndexJob {
 		c.Phases[i] = &x
 	}
 	c.Warnings = append([]string{}, j.Warnings...)
+	c.Unread = append([]extract.Unread(nil), j.Unread...)
 	if j.Progress != nil {
 		p := *j.Progress
 		p.Failed = append([]string{}, j.Progress.Failed...)
@@ -282,6 +335,15 @@ var phaseDefs = []struct{ id, label, unit string }{
 	{"documents", "Documents (PDF, Word, PowerPoint, Excel)", "documents"},
 	{"text", "Text, images and full-text search", "items"},
 	{"meaning", "Search by meaning", "passages"},
+}
+
+// meaningUnit is what a step of the meaning phase counts: the passages it
+// embeds, then the folders whose vectors it writes.
+func meaningUnit(step string) string {
+	if step == "write" {
+		return "folders"
+	}
+	return "passages"
 }
 
 func newPhases() []*Phase {
@@ -312,12 +374,34 @@ type jobCtx struct {
 	ctx      context.Context
 	threads  int
 	settings Settings
+	// visionKey: LibraryWorkOptions.VisionKey.
+	visionKey func() (key, why string, ok bool)
+	// phaseSeen: LibraryWorkOptions.Phase.
+	phaseSeen func(Phase)
+	// download: LibraryWorkOptions.Download.
+	download bool
+	// read: what the last documents pass of a LibraryWork said.
+	read *DocumentsRead
+}
+
+// seen hands a copy of the phase to phaseSeen, outside the lock.
+func (h *phaseH) seen() {
+	if h.c.phaseSeen == nil {
+		return
+	}
+	h.c.ix.mu.Lock()
+	p := *h.p
+	h.c.ix.mu.Unlock()
+	h.c.phaseSeen(p)
 }
 
 func (c *jobCtx) log(msg string) {
 	c.ix.mu.Lock()
 	id, kind := c.rec.pub.ID, c.rec.pub.Kind
 	c.ix.mu.Unlock()
+	if c.ix.library != "" {
+		kind += " " + LibraryTag(c.ix.library)
+	}
 	c.ix.Log.Write(fmt.Sprintf("[%d %s] %s", id, kind, msg))
 }
 
@@ -326,6 +410,31 @@ func (c *jobCtx) with(fn func(j *IndexJob)) {
 	c.ix.mu.Lock()
 	fn(c.rec.pub)
 	c.ix.mu.Unlock()
+}
+
+// addUnread adds files that could not be read, count of them named in
+// list, to the job and to the documents pass's DocumentsRead.
+func (c *jobCtx) addUnread(count int, list []extract.Unread) {
+	if count == 0 {
+		return
+	}
+	add := func(to []extract.Unread) []extract.Unread {
+		for _, u := range list {
+			if len(to) >= extract.UnreadMax {
+				break
+			}
+			to = append(to, u)
+		}
+		return to
+	}
+	c.with(func(j *IndexJob) {
+		j.UnreadCount += count
+		j.Unread = add(j.Unread)
+		if c.read != nil {
+			c.read.Failed += count
+			c.read.Unread = add(c.read.Unread)
+		}
+	})
 }
 
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
@@ -352,7 +461,7 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.seq++
 	phases := newPhases()
-	if kind == "delete" || kind == "move" {
+	if kind == "delete" || kind == "move" || kind == KindExtdb {
 		phases = []*Phase{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -399,6 +508,11 @@ func (ix *Indexer) pump() {
 	t0 := time.Now()
 	c.log(fmt.Sprintf("%s: started on %d threads", label, c.threads))
 	go func() {
+		// A meaning phase that cannot run is skipped now, not at the end, so
+		// the progress bar does not count it as work still to come.
+		if why := c.meaningSkip(); why != "" {
+			c.phase("meaning").skip(why)
+		}
 		err := safeErr(func() error { return rec.run(c) })
 		if err == nil && rec.ctx.Err() != nil {
 			err = ErrCancelled
@@ -560,8 +674,12 @@ func (h *phaseH) start(total int) error {
 	h.c.with(func(*IndexJob) {
 		h.t0 = time.Now()
 		h.p.State, h.p.Done, h.p.Total, h.p.Step, h.p.MS, h.p.Note = "running", 0, total, nil, nil, nil
+		if h.p.ID == "meaning" {
+			h.p.Unit = meaningUnit("")
+		}
 		h.sync()
 	})
+	h.seen()
 	return nil
 }
 
@@ -575,9 +693,13 @@ func (h *phaseH) progress(done, total int, step *string) {
 				s := *step
 				h.p.Step = &s
 			}
+			if h.p.ID == "meaning" {
+				h.p.Unit = meaningUnit(*step)
+			}
 		}
 		h.sync()
 	})
+	h.seen()
 }
 
 func (h *phaseH) finish(note string) {
@@ -594,6 +716,12 @@ func (h *phaseH) finish(note string) {
 		}
 		h.sync()
 	})
+	h.seen()
+	// The log keeps what each phase did ("3 converted", "12 files with
+	// text"): what a build read can be told from it afterwards.
+	if note != "" {
+		h.c.log(h.p.ID + ": " + note)
+	}
 }
 
 func (h *phaseH) skip(note string) {
@@ -618,6 +746,15 @@ func (ix *Indexer) Running() bool {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.current != nil || len(ix.queue) > 0
+}
+
+// Indexing says whether the folder's index is changing or about to: a job
+// runs or waits, a sync is reading the folder, or one asked for is
+// waiting to start.
+func (ix *Indexer) Indexing() bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
 }
 
 // Cancel is cancelIndexJob.
@@ -811,13 +948,16 @@ func (ix *Indexer) Status() map[string]any {
 	st.LastChanges = append([]string{}, st.LastChanges...)
 	running := ix.current != nil || len(ix.queue) > 0
 	ix.mu.Unlock()
+	changes := ix.Changes()
 	_, err := os.Stat(filepath.Join(ix.P.GufiIndex, "db.db"))
 	return ordered{
+		{"scan", st.Scan},
 		{"lastSweepAt", st.LastSweepAt}, {"lastSweepMs", st.LastSweepMs}, {"lastChanges", st.LastChanges},
 		{"lastError", st.LastError}, {"sweepIntervalSec", st.SweepIntervalSec},
 		{"running", running}, {"job", job}, {"queued", queued}, {"last", last}, {"lastBuild", lastBuild}, {"runs", runs},
 		{"indexed", err == nil}, {"incomplete", string(lastBuild) != "null" && lb.Kind == "build" && lb.State != "done"},
 		{"threads", ix.Settings.Threads("kb")}, {"folder", ix.P.KBRoot}, {"indexDir", ix.P.IndexDir},
+		{"changes", changes},
 	}.Map()
 }
 

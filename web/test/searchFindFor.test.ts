@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findFor } from '../src/views/SearchView'
+import { findFor } from '../src/foundBy'
 
 describe('the find bar of a file opened from a search', () => {
   it('starts with the words searched for when the file was found by its words', () => {

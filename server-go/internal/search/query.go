@@ -67,7 +67,22 @@ type QueryCommand struct {
 }
 
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
+	if ext := ExternalPattern(); ext != nil {
+		switch {
+		case l.ExtText:
+			p.ExtText, p.External = true, *ext
+		case l.Caps.ExtText && l.Caps.FullText:
+			// Text in its shards and the Studio's words in some folders.
+			p.ExtMixed, p.External = true, *ext
+		case l.ExtCounting && !l.Caps.FullText:
+			// Still being counted, with no text in its top levels: read as
+			// mixed, the shards in every folder and the words where a
+			// folder has them. (With words alone at the top, it is read as
+			// the Studio's until the count says otherwise.)
+			p.ExtMixed, p.External = true, *ext
+		}
+	}
 	if l.Remote() {
 		t, err := e.Target(l.IndexRoot)
 		if err != nil {
@@ -234,21 +249,8 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	if err != nil {
 		return "", "", err
 	}
-	argv := append(append([]string{}, args...), scope)
-	t0 := time.Now()
-	res, rerr := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: argv, Timeout: 60 * time.Second})
-	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
-	if res.Signal != "" {
-		o.Signal = res.Signal
-	} else if rerr != nil && res.Elapsed == 0 {
-		o.Error = rerr.Error()
-	} else {
-		c := res.ExitCode
-		o.Code = &c
-	}
+	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), scope), 60*time.Second)
 	se := res.Stderr
-	o.Stderr, o.Cut = &se, res.StderrCut
-	gufitrace.Note(ctx, append([]string{filepath.Join(e.GufiBin, "gufi_query")}, argv...), o)
 	so := string(res.Stdout)
 	failed := rerr != nil || res.ExitCode != 0 || res.Signal != ""
 	if failed && so == "" {
@@ -268,10 +270,40 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	return so, se, nil
 }
 
+// runTraced runs gufi_query here with argv, noted in the request's trace.
+func (e *Engine) runTraced(ctx context.Context, argv []string, timeout time.Duration) (gufi.Result, error) {
+	t0 := time.Now()
+	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: argv, Timeout: timeout})
+	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
+	if res.Signal != "" {
+		o.Signal = res.Signal
+	} else if err != nil && res.Elapsed == 0 {
+		o.Error = err.Error()
+	} else {
+		c := res.ExitCode
+		o.Code = &c
+	}
+	se := res.Stderr
+	o.Stderr, o.Cut = &se, res.StderrCut
+	gufitrace.Note(ctx, append([]string{filepath.Join(e.GufiBin, "gufi_query")}, argv...), o)
+	return res, err
+}
+
 // RunPlan is runPlan.
 func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Library, plan gufi.Plan) (QueryResult, error) {
 	t0 := time.Now()
+	kept, stamp, ok := e.keptAnswer(ctx, l, plan)
+	if ok {
+		kept.ElapsedMS = time.Since(t0).Milliseconds()
+		return kept, nil
+	}
 	so, se, err := e.run(ctx, l, plan.Args(), plan.Subtree)
+	if len(plan.Stages.C) > 0 && ((err != nil && unknownOptionRe.MatchString(err.Error())) || unknownOptionRe.MatchString(se)) {
+		// A GUFI without --internal-copy, which prints its usage on stdout
+		// and the option on stderr: the shards' text alone.
+		plan.Stages.C = nil
+		so, se, err = e.run(ctx, l, plan.Args(), plan.Subtree)
+	}
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -281,11 +313,19 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 		}
 	}
 	r := p.Rows(plan, so)
-	return QueryResult{Columns: r.Columns, Rows: r.Rows, ElapsedMS: time.Since(t0).Milliseconds(), Truncated: r.Truncated}, nil
+	res := QueryResult{Columns: r.Columns, Rows: r.Rows, ElapsedMS: time.Since(t0).Milliseconds(), Truncated: r.Truncated}
+	if se == "" {
+		e.keep(ctx, l, plan, stamp, res)
+	}
+	return res, nil
 }
 
 func readsWords(plan gufi.Plan) bool {
-	for _, s := range []string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G} {
+	stmts := append([]string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G}, plan.Stages.X...)
+	for _, c := range plan.Stages.C {
+		stmts = append(stmts, c[1])
+	}
+	for _, s := range stmts {
 		if wordsRe.MatchString(s) {
 			return true
 		}

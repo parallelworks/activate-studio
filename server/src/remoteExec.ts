@@ -49,23 +49,35 @@ const STDERR_TAIL = 4000
 // It runs on Linux and on macOS or BSD: base64 there has no -w (its output
 // is unwrapped here with tr), and older macOS decodes with -D only.
 // macOS also drops DYLD_* variables on the way into any system program,
-// so a GUFI tool there, which finds its libraries through
-// DYLD_LIBRARY_PATH, is started through env(1) with <prefix>/lib set, the
-// prefix being the one its own bin directory is in.
+// so a GUFI tool there is started through env(1) with <prefix>/lib (the
+// prefix its own bin directory is in) on DYLD_FALLBACK_LIBRARY_PATH:
+// DYLD_LIBRARY_PATH would make every start about 40 ms slower.
+// Requests reach the loop through a fifo. When the session ends, its input
+// closes: the reader stops the command that is running and the loop, so
+// nothing it started runs on after it. The reader is given the input on
+// fd 3, since a background job without job control reads /dev/null unless
+// told otherwise.
 const LOOP = [
   'set -f',
   'd=-d; [ "$(printf eA== | base64 -d 2>/dev/null)" = x ] || d=-D',
   'os=$(uname -s 2>/dev/null)',
+  't=$(mktemp -d 2>/dev/null) || { t="${TMPDIR:-/tmp}/studio-loop.$$"; mkdir -p "$t"; }',
+  'if mkfifo "$t/q" 2>/dev/null; then',
+  '  exec 3<&0',
+  '  (while IFS= read -r l; do printf \'%s\\n\' "$l"; done; p=$(cat "$t/p" 2>/dev/null); [ -z "$p" ] || kill "$p" 2>/dev/null; kill $$ 2>/dev/null; rm -rf "$t") <&3 >"$t/q" &',
+  '  exec 3<&- <"$t/q"',
+  'fi',
+  // Said once the loop runs, before any request (the Go server waits for it).
+  'echo studio-loop-ready',
   'while IFS= read -r line; do',
   '  args=(); for a in $line; do args+=("$(printf %s "${a#x}" | base64 $d)"); done',
   '  if [ "$os" = Darwin ]; then',
-  '    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_LIBRARY_PATH=${args[0]%/*/*}/lib" "${args[@]}") ;; esac ;; esac',
+  '    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac',
   '  fi',
-  '  o=$(mktemp); e=$(mktemp)',
-  '  "${args[@]}" </dev/null >"$o" 2>"$e"; rc=$?',
-  `  printf '%s o%s e%s\\n' "$rc" "$(base64 <"$o" | tr -d '\\n')" "$(tail -c ${STDERR_TAIL} "$e" | base64 | tr -d '\\n')"`,
-  '  rm -f "$o" "$e"',
+  '  "${args[@]}" </dev/null >"$t/o" 2>"$t/e" & echo $! >"$t/p"; wait $!; rc=$?; : >"$t/p"',
+  `  printf '%s o%s e%s\\n' "$rc" "$(base64 <"$t/o" | tr -d '\\n')" "$(tail -c ${STDERR_TAIL} "$t/e" | base64 | tr -d '\\n')"`,
   'done',
+  'rm -rf "$t"',
 ].join('\n')
 
 export interface RemoteResult {
@@ -454,17 +466,22 @@ export function setRemoteSpawn(fn: Spawn): void { spawnSsh = fn }
  *  only; GNU base64 refuses -D at once, before reading its input. */
 export function bootstrapCommand(site: string): string {
   const b64 = Buffer.from(LOOP).toString('base64')
-  if (site.startsWith(SSH_SCHEME)) return `bash -c "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"`
-  return `bash -c "$(echo ${b64} | base64 -d)"`
+  // All in single quotes, so the login shell expands nothing: csh and tcsh
+  // refuse $( with "Illegal variable name".
+  if (site.startsWith(SSH_SCHEME)) return `bash -c 'eval "$(echo ${b64} | base64 -D 2>/dev/null || echo ${b64} | base64 -d)"'`
+  return `bash -c 'eval "$(echo ${b64} | base64 -d)"'`
 }
 
 // ---- hosts that run only gufi_query ----
 
 /** Sites whose login runs nothing but gufi_query, learned when the loop
  *  could not start there or from a library's last connection test. */
+// By the key's account and the site: it is an account's login that runs
+// only gufi_query (a forced command), so one person's mark is not another's.
 const directSites = new Set<string>()
-export function setDirect(site: string, on: boolean): void { if (on) directSites.add(site); else directSites.delete(site) }
-export function isDirect(site: string): boolean { return directSites.has(site) }
+const directId = (site: string, key: string) => `${(key || '').slice(-16)}|${site}`
+export function setDirect(site: string, key: string, on: boolean): void { if (on) directSites.add(directId(site, key)); else directSites.delete(directId(site, key)) }
+export function isDirect(site: string, key: string): boolean { return directSites.has(directId(site, key)) }
 
 /** What may run on such a host: GUFI's query tools, by name or by path. */
 const QUERY_TOOL = /(?:^|\/)gufi_(?:query|sqlite3)$/
@@ -482,8 +499,26 @@ export function shellWord(a: string): string {
   return `'${a.replace(/'/g, `'\\''`)}'`
 }
 
-/** The command line a direct call sends: each argument a shell word. */
-export function directCommand(argv: string[]): string { return argv.map(shellWord).join(' ') }
+/** The command line a direct call sends: each argument a shell word. A
+ *  login shell of csh or tcsh refuses a newline inside quotes, expands !
+ *  even there, and with backslash_quote set reads a backslash there, so a
+ *  line whose words hold any of them is sent encoded, as the bootstrap is,
+ *  for sh to read; a query tool's line is sent as it is. Every line sent to
+ *  a login shell, or shown to paste in one, is made here or by shCommand(). */
+export function directCommand(argv: string[]): string {
+  const line = argv.map(shellWord).join(' ')
+  if (!argv.length || QUERY_TOOL.test(argv[0]) || !argv.some(a => /[\n!\\]/.test(a))) return line
+  // The encoding goes as words of its own, which sh joins: BSD csh refuses
+  // any word of 8 KB or more ("Word too long.").
+  const words = Buffer.from(line).toString('base64').match(/.{1,2048}/g) ?? ['']
+  return `sh -c 'eval "$(printf %s "$@" | base64 -D 2>/dev/null || printf %s "$@" | base64 -d)"' sh ${words.join(' ')}`
+}
+
+/** script run by sh on a host, with args as $1 and on, as the one command
+ *  line the host's login shell is given (directCommand). */
+export function shCommand(script: string, ...args: string[]): string {
+  return directCommand(['sh', '-c', script, 'studio', ...args])
+}
 
 /** ssh's own notices on stderr that are not errors: OpenSSH's warnings
  *  (the post-quantum key exchange note starts "** "), a host key added to
@@ -563,7 +598,7 @@ function open(id: string, site: string, key: string): Channel {
     // The login would not start the loop: the host runs only gufi_query.
     // Its query commands go again as direct calls; anything else cannot run.
     if (!ch.started && refusedLoop(site, code, ch.stderr)) {
-      setDirect(site, true)
+      setDirect(site, key, true)
       for (const p of waiting) {
         clearTimeout(p.timer)
         if (QUERY_TOOL.test(p.argv[0])) remoteRunOnce(site, key, p.argv, p.timeoutMs).then(p.resolve, p.reject)
@@ -613,7 +648,7 @@ function open(id: string, site: string, key: string): Channel {
  *  tool runs as its own call and anything else is refused. */
 export function remoteRun(site: string, key: string, argv: string[], timeoutMs = 120_000): Promise<RemoteResult> {
   if (!argv.length) return Promise.reject(new KbError(400, 'no command'))
-  if (directSites.has(site)) {
+  if (isDirect(site, key)) {
     return QUERY_TOOL.test(argv[0]) ? remoteRunOnce(site, key, argv, timeoutMs) : Promise.reject(new KbError(409, noShell(site)))
   }
   const id = `${key.slice(-16)}|${site}`
@@ -670,7 +705,7 @@ export function closeRemoteChannels(): void {
  *  where none of them may run. */
 const cpus = new Map<string, Promise<number>>()
 export function remoteCpus(site: string, key: string): Promise<number> {
-  if (directSites.has(site)) return Promise.resolve(4)
+  if (isDirect(site, key)) return Promise.resolve(4)
   const id = `${key.slice(-16)}|${site}`
   let p = cpus.get(id)
   if (!p) {

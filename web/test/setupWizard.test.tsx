@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SECTION_SWITCHES, sectionAllowed, sectionsSetting, shownView } from '../src/config'
+import { LIBRARIES_CHANGED_EVENT } from '../src/libraryWatch'
 import { onThemeChoice } from '../src/theme'
+import { resetTransfersProbe } from '../src/transferApi'
 import { SetupWizard, SidebarSwitches, buildSummary, keyTestProblem } from '../src/views/SetupWizard'
+import { MOCK_LOCATIONS, mockSettings } from './transfersMock'
 
 // The ssh and cluster forms have their own tests; here each adds a library
 // the way it reports one.
@@ -28,7 +31,16 @@ const ORDER = ['chat', 'library', 'search', 'query', 'overview', 'agents', 'work
 
 describe('sidebar sections', () => {
   it('shows every page when nothing is saved, and Settings and Help always', () => {
-    expect(SECTION_SWITCHES.every(s => s.id === 'workflows' || sectionAllowed(s.id, {}))).toBe(true)
+    expect(SECTION_SWITCHES.every(s => s.id === 'workflows' || s.id === 'code' || sectionAllowed(s.id, {}))).toBe(true)
+    // Workflows and Code need ACTIVATE. Workflows shows where Accounts can
+    // sign in to it too, and then asks to; Code shows only to a person who
+    // has it, however many pages the Studio shows.
+    expect(sectionAllowed('workflows', {})).toBe(false)
+    expect(sectionAllowed('workflows', { accounts: true })).toBe(true)
+    expect(sectionAllowed('code', { accounts: true })).toBe(false)
+    expect(sectionAllowed('code', { accounts: true, sections: ['chat', 'code'] })).toBe(false)
+    expect(sectionAllowed('code', { localCode: true })).toBe(true)
+    expect(sectionAllowed('workflows', { platform: true })).toBe(true)
     const cfg = { sections: ['library', 'search', 'settings', 'help'] }
     expect(sectionAllowed('chat', cfg)).toBe(false)
     expect(sectionAllowed('agents', cfg)).toBe(false)
@@ -38,7 +50,9 @@ describe('sidebar sections', () => {
     // Workflows lists platform workflows, so it needs a platform as well.
     expect(sectionAllowed('workflows', {})).toBe(false)
     expect(sectionAllowed('workflows', { platform: true })).toBe(true)
-    // Chat and Agents call a model, so they need AI features on.
+    expect(sectionAllowed('code', {})).toBe(false)
+    expect(sectionAllowed('code', { platform: true })).toBe(true)
+    // Assistant and Agents call a model, so they need AI features on.
     expect(sectionAllowed('chat', { aiEnabled: false })).toBe(false)
     expect(sectionAllowed('agents', { aiEnabled: false })).toBe(false)
     expect(sectionAllowed('query', { aiEnabled: false })).toBe(true)
@@ -63,18 +77,18 @@ describe('sidebar sections', () => {
   it('switches reflect the saved list and report the new one', () => {
     const onChange = vi.fn()
     render(<SidebarSwitches value={['library', 'search', 'settings', 'help']} platform={false} onChange={onChange} />)
-    expect(screen.getByRole('switch', { name: 'Chat' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('switch', { name: 'Assistant' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('switch', { name: 'Library' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText('(needs a platform login)')).toBeInTheDocument()
+    expect(screen.getAllByText('(needs ACTIVATE)')).toHaveLength(2)
     fireEvent.click(screen.getByRole('switch', { name: 'Library' }))
     expect(onChange).toHaveBeenLastCalledWith(['search', 'settings', 'help'])
     fireEvent.click(screen.getByRole('switch', { name: 'Agents' }))
     expect(onChange).toHaveBeenLastCalledWith(['search', 'agents', 'settings', 'help'])
   })
 
-  it('with AI features off, Chat and Agents are not offered', () => {
+  it('with AI features off, Assistant and Agents are not offered', () => {
     render(<SidebarSwitches value={undefined} platform aiEnabled={false} onChange={() => {}} />)
-    for (const name of ['Chat', 'Agents']) expect(screen.queryByRole('switch', { name })).toBeNull()
+    for (const name of ['Assistant', 'Agents']) expect(screen.queryByRole('switch', { name })).toBeNull()
     expect(screen.getByRole('switch', { name: 'Query' })).toHaveAttribute('aria-checked', 'true')
   })
 })
@@ -125,6 +139,10 @@ interface Server {
   branding: { light: string | null; dark: string | null }
   pw: boolean
   settings: Record<string, unknown>
+  /** The server has the transfers API. */
+  transfers?: boolean
+  /** Models the Studio reaches with no key saved here (the pw CLI login). */
+  health?: { status: string; models: number; gatewayHost: string }
   calls: { method: string; url: string; body: unknown }[]
 }
 
@@ -183,6 +201,7 @@ function stubServer(s: Server) {
       const p = new URL(url, 'http://x').searchParams.get('path') ?? ''
       return LISTINGS[p] ? reply(LISTINGS[p]) : reply({ error: `no such folder: ${p}` }, 404)
     }
+    if (url === '/api/ai/health' && s.health) return reply({ ok: s.health.status === 'ok', message: null, lastCallFailure: null, checkedAt: 'now', ...s.health })
     if (url === '/api/me/model-key' && method === 'GET') return reply({ authEnabled: false, verified: true, single: true, ...s.key })
     if (url === '/api/me/model-key/test') {
       const { key } = body as { key: string }
@@ -219,6 +238,8 @@ function stubServer(s: Server) {
       return reply({ id: 7, state: 'done', ms: 2500, error: null, progress: { phase: 'done', done: 3, total: 3, current: null, failed: [] } })
     }
     if (url === '/api/setup/complete') return reply({ setupDone: true })
+    if (s.transfers && url === '/api/transfers/locations') return reply({ locations: MOCK_LOCATIONS })
+    if (s.transfers && url === '/api/transfers/settings') return reply(mockSettings())
     return reply({ error: 'not found' }, 404)
   }))
 }
@@ -236,7 +257,7 @@ function open(s: Server, onClose = vi.fn()) {
 }
 
 describe('the setup wizard', () => {
-  afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
+  afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); resetTransfersProbe() })
 
   it('walks every step: name, icon, theme, accent, an AI endpoint, sidebar, a new folder, other libraries, done', async () => {
     const s = server()
@@ -244,6 +265,9 @@ describe('the setup wizard', () => {
 
     heading('Welcome')
     expect(screen.getByText('Step 1 of 8')).toBeInTheDocument()
+    // The places it searches are named as Add a library names them (phase 4, M).
+    expect(screen.getByText(/on this computer and on your remote computers\./)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/other machines|another machine/)
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Finish later' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Skip setup' })).toBeNull()
@@ -321,12 +345,12 @@ describe('the setup wizard', () => {
 
     heading('Sidebar')
     expect(screen.getByRole('link', { name: /Meridian/ })).toHaveAttribute('href', 'https://github.com/parallelworks/meridian')
-    expect(screen.getByRole('switch', { name: 'Chat' })).not.toHaveAttribute('data-disabled')
+    expect(screen.getByRole('switch', { name: 'Assistant' })).not.toHaveAttribute('data-disabled')
     fireEvent.click(screen.getByRole('switch', { name: 'History' }))
-    await waitFor(() => expect(s.sections).toEqual(['chat', 'library', 'search', 'query', 'overview', 'workflows', 'agents', 'settings', 'help']))
+    await waitFor(() => expect(s.sections).toEqual(['chat', 'library', 'transfers', 'search', 'query', 'overview', 'workflows', 'agents', 'code', 'terminal', 'settings', 'help']))
     next()
 
-    heading('Your folder')
+    heading('My library')
     expect(await screen.findByText('/home/u/Notes')).toBeInTheDocument()
     expect(screen.getByText('Not indexed yet.')).toBeInTheDocument()
     // The folder in use cannot be chosen again; its parent lists the others.
@@ -361,8 +385,8 @@ describe('the setup wizard', () => {
     expect(screen.getByRole('button', { name: 'Meaning on documents' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText(/^Search by meaning is the slowest part of indexing, so it runs last/)).toBeInTheDocument()
     expect(screen.queryByLabelText('Identifier')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Over SSH' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Other kinds: an existing GUFI index, or one on another machine' }))
+    expect(screen.queryByRole('button', { name: 'Remote computer over ssh' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Other kinds: an existing GUFI index, or one on a remote computer' }))
     fireEvent.click(screen.getByRole('button', { name: 'Browse for the index…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Research' }, { timeout: 4000 }))
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/u/Research'))
@@ -372,9 +396,15 @@ describe('the setup wizard', () => {
     expect(await screen.findByText('Research')).toBeInTheDocument()
     expect(sent(s, 'POST', '/api/libraries')).toEqual([{ id: '', indexRoot: '/home/u/Research' }])
     fireEvent.click(await screen.findByRole('button', { name: 'On ACTIVATE (pw ssh)' }))
+    // As wherever a library is added, every list of libraries is told,
+    // now and again as its build finishes (libraryWatch).
+    const listsTold = vi.fn()
+    window.addEventListener(LIBRARIES_CHANGED_EVENT, listsTold)
     fireEvent.click(screen.getByRole('button', { name: 'Add test index over pw' }))
     expect(screen.getByText('Cluster index')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Over SSH' }))
+    expect(listsTold).toHaveBeenCalled()
+    window.removeEventListener(LIBRARIES_CHANGED_EVENT, listsTold)
+    fireEvent.click(screen.getByRole('button', { name: 'Remote computer over ssh' }))
     expect(screen.getByRole('button', { name: 'Add test index over ssh' })).toBeInTheDocument()
     next()
 
@@ -384,13 +414,15 @@ describe('the setup wizard', () => {
     expect(screen.getByText('AI features: on, through models.example, default model small-model')).toBeInTheDocument()
     expect(screen.getByText('Folder: /home/u/Research. Indexed: 12 files.')).toBeInTheDocument()
     expect(screen.getByText('Other libraries: Research, Cluster index')).toBeInTheDocument()
-    expect(screen.getByText(/^Sidebar: Chat, Library, Search/)).not.toHaveTextContent('History')
+    expect(screen.getByText(/^Sidebar: Assistant, Library, Transfers, Search/)).not.toHaveTextContent('History')
+    // This server has no transfers, so the step does not mention them.
+    expect(screen.queryByText(/^Transfers:/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
     expect(s.calls.some(c => c.url === '/api/setup/complete' && c.method === 'POST')).toBe(true)
   })
 
-  it('with AI features off, Chat and Agents leave the sidebar, and it says they can come back; Back returns to the step', async () => {
+  it('with AI features off, Assistant and Agents leave the sidebar, and it says they can come back; Back returns to the step', async () => {
     const s = server({ indexed: true, pw: false })
     open(s)
     next()
@@ -400,15 +432,15 @@ describe('the setup wizard', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'AI features' })).toHaveAttribute('aria-checked', 'true'))
     fireEvent.click(screen.getByRole('switch', { name: 'AI features' }))
     await waitFor(() => expect(s.aiEnabled).toBe(false))
-    expect(sent(s, 'PUT', '/api/settings').at(-1)).toEqual({ aiEnabled: false, sections: ['library', 'search', 'query', 'overview', 'history', 'workflows', 'settings', 'help'] })
-    expect(await screen.findByText(/^Off: Chat and Agents leave the sidebar/)).toHaveTextContent('can be turned back on at any time in Settings, General, AI features')
+    expect(sent(s, 'PUT', '/api/settings').at(-1)).toEqual({ aiEnabled: false, sections: ['library', 'transfers', 'search', 'query', 'overview', 'history', 'workflows', 'code', 'terminal', 'settings', 'help'] })
+    expect(await screen.findByText(/^Off: Assistant and Agents leave the sidebar/)).toHaveTextContent('can be turned back on at any time in Settings, General, AI features')
     expect(screen.queryByLabelText('Base URL')).toBeNull()
     // Off is a choice made, so there is nothing to skip.
     expect(screen.queryByRole('button', { name: 'Skip this step' })).toBeNull()
     next()
 
     heading('Sidebar')
-    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Chat' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Assistant' })).toBeNull())
     expect(screen.queryByRole('switch', { name: 'Agents' })).toBeNull()
     expect(screen.getByRole('switch', { name: 'Library' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
@@ -419,13 +451,35 @@ describe('the setup wizard', () => {
 
     // Without a signed-in pw CLI there is no cluster choice.
     heading('Other libraries')
-    fireEvent.click(screen.getByRole('button', { name: 'Other kinds: an existing GUFI index, or one on another machine' }))
-    expect(screen.getByRole('button', { name: 'Over SSH' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Other kinds: an existing GUFI index, or one on a remote computer' }))
+    expect(screen.getByRole('button', { name: 'Remote computer over ssh' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'On ACTIVATE (pw ssh)' })).toBeNull()
     next()
     heading('Done')
     expect(screen.getByText('AI features: off')).toBeInTheDocument()
-    expect(screen.getByText(/^Sidebar: Library, Search/)).not.toHaveTextContent('Chat')
+    expect(screen.getByText(/^Sidebar: Library, Transfers, Search/)).not.toHaveTextContent('Assistant')
+  })
+
+  it('takes Anthropic\'s API, with the Anthropic switch on for its address', async () => {
+    const s = server()
+    open(s)
+    next()
+    next()
+    next()
+    heading('AI features')
+    const anthropic = () => screen.getByRole('switch', { name: 'Anthropic Messages API' })
+    const url = await screen.findByLabelText('Base URL')
+    expect(anthropic()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.change(url, { target: { value: 'https://api.anthropic.com/v1' } })
+    expect(anthropic()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-api03-k7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    expect(await screen.findByText('2 models offered by models.example')).toBeInTheDocument()
+    const endpoint = { auth: 'x-api-key', headers: [], models: [], query: '', protocol: 'anthropic' }
+    expect(sent(s, 'POST', '/api/me/model-key/test').at(-1)).toEqual({ key: 'sk-ant-api03-k7', baseUrl: 'https://api.anthropic.com/v1', endpoint })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved. The Studio uses small-model through api.anthropic.com.')).toBeInTheDocument()
+    expect(sent(s, 'POST', '/api/me/model-key')).toEqual([{ key: 'sk-ant-api03-k7', baseUrl: 'https://api.anthropic.com/v1', persist: true, endpoint }])
   })
 
   it('takes an endpoint with no key, such as a local model server', async () => {
@@ -449,9 +503,12 @@ describe('the setup wizard', () => {
     const s = server({ indexed: true, restartOnSave: false })
     const onClose = open(s)
     for (let i = 0; i < 5; i++) next()
-    heading('Your folder')
+    heading('My library')
     expect(await screen.findByText('Indexed: 12 files.')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Rebuild the index' })).toBeInTheDocument()
+    // Up stays disabled until the folder's listing has come; a click before
+    // then does nothing, which a slow runner showed.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Up' })).toBeEnabled(), { timeout: 4000 })
     fireEvent.click(screen.getByRole('button', { name: 'Up' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Research' }, { timeout: 4000 }))
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/u/Research'))
@@ -466,7 +523,7 @@ describe('the setup wizard', () => {
     const s = server({
       appName: 'Lab Studio', accent: 'teal', theme: 'dark', indexed: true, sections: ['chat', 'library', 'search', 'settings', 'help'],
       branding: { light: '/api/brand-icon?v=1', dark: null }, key: { mode: 'stored', last4: 'abcd', baseUrl: 'https://models.example/v1' },
-      others: [{ id: 'lab', label: 'Lab index' }],
+      others: [{ id: 'lab', label: 'Lab index' }], transfers: true,
     })
     const onClose = open(s)
     const writes = () => s.calls.filter(c => c.method !== 'GET')
@@ -486,10 +543,10 @@ describe('the setup wizard', () => {
     expect(screen.queryByRole('button', { name: 'Skip this step' })).toBeNull()
     next()
     heading('Sidebar')
-    expect(screen.getByRole('switch', { name: 'Chat' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Assistant' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('switch', { name: 'Query' })).toHaveAttribute('aria-checked', 'false')
     next()
-    heading('Your folder')
+    heading('My library')
     expect(await screen.findByText('Indexed: 12 files.')).toBeInTheDocument()
     expect(screen.getByText('/home/u/Notes')).toBeInTheDocument()
     next()
@@ -500,14 +557,43 @@ describe('the setup wizard', () => {
     expect(screen.getByText('Name: Lab Studio')).toBeInTheDocument()
     expect(screen.getByText('Theme: Dark, accent Teal')).toBeInTheDocument()
     expect(screen.getByText('AI features: on, through models.example')).toBeInTheDocument()
-    expect(screen.getByText('Sidebar: Chat, Library, Search')).toBeInTheDocument()
+    expect(screen.getByText('Sidebar: Assistant, Library, Search')).toBeInTheDocument()
     expect(screen.getByText('Other libraries: Lab index')).toBeInTheDocument()
+    // Where the server has transfers, the places they can use now.
+    expect(await screen.findByText(/^Transfers: 8 places ready\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings, Transfers' })).toHaveAttribute('href', '#view=settings:transfers')
     // Walking through saved nothing; Finish only records setup as done.
     expect(writes()).toEqual([])
     expect(localStorage.getItem('ade-theme')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(false))
     expect(writes().map(c => `${c.method} ${c.url}`)).toEqual(['POST /api/setup/complete'])
+  })
+
+  it('counts a model reached through the pw CLI login as set up (report I)', async () => {
+    const s = server({ health: { status: 'ok', models: 24, gatewayHost: 'cloud.example' } })
+    open(s)
+    next(); next(); next()
+    heading('AI features')
+    expect(await screen.findByText('Connected: 24 models ready through cloud.example. Assistant can use them now; set up an endpoint below only to use it instead.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Skip this step' })).toBeNull()
+    next(); next(); next(); next()
+    heading('Done')
+    expect(screen.getByText('AI features: on, 24 models ready through cloud.example')).toBeInTheDocument()
+    expect(screen.queryByText(/Assistant needs a model/)).toBeNull()
+  })
+
+  it('with no model reached, still says chat needs one', async () => {
+    const s = server({ health: { status: 'unconfigured', models: 0, gatewayHost: '' } })
+    open(s)
+    next(); next(); next()
+    heading('AI features')
+    await waitFor(() => expect(s.calls.some(c => c.url === '/api/ai/health')).toBe(true))
+    expect(screen.getByRole('button', { name: 'Skip this step' })).toBeInTheDocument()
+    next(); next(); next(); next()
+    heading('Done')
+    expect(screen.getByText('AI features: on, no model set up yet')).toBeInTheDocument()
+    expect(screen.getByText(/Assistant needs a model/)).toBeInTheDocument()
   })
 
   it('left partway, keeps what was saved before leaving', async () => {
@@ -527,7 +613,7 @@ describe('the setup wizard', () => {
     expect(s.calls.some(c => c.url === '/api/setup/complete')).toBe(true)
   })
 
-  it('Skip this step moves on and saves nothing; the Model access link closes setup and opens it', async () => {
+  it('Skip this step moves on and saves nothing; the Accounts link closes setup and opens it', async () => {
     const s = server()
     const onClose = open(s)
     next()
@@ -539,10 +625,10 @@ describe('the setup wizard', () => {
     expect(sent(s, 'POST', '/api/me/model-key')).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     heading('AI features')
-    fireEvent.click(screen.getAllByRole('link', { name: 'Settings, Model access' })[0])
+    fireEvent.click(screen.getAllByRole('link', { name: 'Settings, Accounts' })[0])
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(false))
     expect(s.calls.some(c => c.url === '/api/setup/complete')).toBe(true)
-    expect(location.hash).toBe('#view=settings:access')
+    expect(location.hash).toBe('#view=settings:accounts')
     history.replaceState(null, '', location.pathname)
   })
 
@@ -553,7 +639,7 @@ describe('the setup wizard', () => {
     const s = server()
     open(s)
     for (let i = 0; i < 5; i++) next()
-    heading('Your folder')
+    heading('My library')
     expect(await screen.findByText('/home/u/Notes')).toBeInTheDocument()
     // No folder list in the page: the system chooser, opened beside the folder in use.
     expect(screen.queryByRole('button', { name: 'Up' })).toBeNull()
@@ -573,5 +659,18 @@ describe('the setup wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose another folder…' }))
     expect(await screen.findByRole('button', { name: 'Use this folder' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Choose another folder…' })).toBeNull()
+  })
+
+  it('Done names no accent color for the default, not an accent called None', async () => {
+    const s = server({ accent: 'none', theme: 'light' })
+    open(s)
+    next()
+    next()
+    heading('Appearance')
+    fireEvent.click(screen.getByRole('button', { name: 'None' }))
+    for (let i = 0; i < 5; i++) next()
+    heading('Done')
+    expect([...document.querySelectorAll('li')].map(l => l.textContent).join(' | ')).toContain('Theme: System, no accent color')
+    expect(screen.queryByText(/accent None/)).toBeNull()
   })
 })

@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -47,16 +49,31 @@ type Engine struct {
 	Pool      *remote.Pool
 	Remote    *remote.Runners
 	Embed     Embedder
+	// QueryModels are the OpenAI-compatible embedding models a library may
+	// have embedded with (search.QueryModel). The query is embedded with
+	// each, and its walk adds that model's vector rank.
+	QueryModels []QueryModel
+	// QueryModelsFor, when set, is read on every search in place of
+	// QueryModels: the endpoint set up in Settings can change without a
+	// restart.
+	QueryModelsFor func() []QueryModel
 	// Tags are the files track's labels (internal/kb), beside each hit.
 	Tags   *kb.Tags
 	Getenv func(string) string
 	// SearchEngine is Settings, General, "Search across libraries":
 	// "gufi_vt" or the default.
 	SearchEngine func() string
+	// TimeLimitSec is Settings, Indexing, Sync and search, "Search time
+	// limit": how long a library's search runs before it is stopped, in
+	// seconds, 0 for no limit. Nil: STUDIO_SEARCH_DEADLINE_MS or 20 s.
+	TimeLimitSec func() float64
 	Log          *slog.Logger
 	// VtURL is where gufi_vt's remote command reaches this server
 	// (/internal/gufi-vt).
 	VtURL func() string
+
+	keptState keptState
+	walkLists walkLists
 }
 
 func (e *Engine) env(k string) string {
@@ -88,8 +105,13 @@ func lastLine(s string) string {
 // trace. A nonzero exit with rows is rows, unless its error says an
 // option is unknown.
 func (e *Engine) runLocal(ctx context.Context, args []string, timeout time.Duration) (string, error) {
+	return e.runLocalIn(ctx, args, nil, timeout)
+}
+
+// runLocalIn is runLocal with stdin.
+func (e *Engine) runLocalIn(ctx context.Context, args []string, stdin []byte, timeout time.Duration) (string, error) {
 	t0 := time.Now()
-	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: timeout})
+	res, err := e.Local.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Stdin: stdin, Timeout: budget(ctx, timeout)})
 	argv := append([]string{filepath.Join(e.GufiBin, "gufi_query")}, args...)
 	o := gufitrace.Run{Start: t0, Elapsed: res.Elapsed}
 	if res.Signal != "" {
@@ -138,7 +160,7 @@ func (e *Engine) Target(root string) (*libraries.Target, error) {
 		return t, err
 	}
 	if t.Def.Shell != nil && !*t.Def.Shell {
-		e.Pool.SetDirect(t.Site, true)
+		e.Pool.SetDirect(t.Site, t.Key, true)
 	}
 	return t, nil
 }
@@ -148,6 +170,9 @@ type GufiOpts struct {
 	Timeout time.Duration
 	Hide    bool
 	Source  string
+	// To, when set, takes the command's output as it arrives instead of
+	// keeping it: for a file too large to hold whole here.
+	To io.Writer
 }
 
 // RemoteGufi is remoteGufi: a GUFI command on another system, through that
@@ -163,6 +188,7 @@ func (e *Engine) RemoteGufi(ctx context.Context, site, key string, argv []string
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
+	timeout = budget(ctx, timeout)
 	// The tool's directory and name: the runner's executor puts them back together.
 	bin, tool := path.Split(argv[0])
 	bin = strings.TrimSuffix(bin, "/")
@@ -172,7 +198,11 @@ func (e *Engine) RemoteGufi(ctx context.Context, site, key string, argv []string
 		res, err = e.Remote.For(site, key, bin).Run(ctx, gufi.Command{Tool: tool, Args: argv[1:], Timeout: timeout})
 	} else {
 		var r remote.Result
-		r, err = e.Pool.Run(ctx, site, key, argv, timeout)
+		if o.To != nil {
+			r, err = e.Pool.RunTo(ctx, site, key, argv, timeout, o.To)
+		} else {
+			r, err = e.Pool.Run(ctx, site, key, argv, timeout)
+		}
 		res = gufi.Result{Stdout: r.Raw, Stderr: r.Stderr, StderrCut: r.StderrCut, ExitCode: r.Code}
 	}
 	if err != nil {
@@ -236,10 +266,15 @@ func (e *Engine) RemoteQuery(ctx context.Context, root string, args []string, su
 	if err != nil {
 		return "", err
 	}
-	if r.Code != 0 && r.Stdout == "" {
+	// A GUFI that does not know an option prints its usage on stdout:
+	// that is no answer, so its caller can ask again without it.
+	if r.Code != 0 && (r.Stdout == "" || unknownOptionRe.MatchString(r.Stderr)) {
 		why := lastLine(r.Stderr)
 		if why == "" {
 			why = strconv.Itoa(r.Code)
+		}
+		if unknownOptionRe.MatchString(r.Stderr) {
+			return "", &errUnknownOption{fmt.Sprintf("gufi_query on %s failed: %s", remote.SiteName(t.Site), why)}
 		}
 		return "", apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
 	}
@@ -368,8 +403,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, stages []string, indexRoot,
 
 // gufiInstalled is gufiInstalled.
 func (e *Engine) gufiInstalled() bool {
-	_, err := os.Stat(filepath.Join(e.GufiBin, "gufi_query"))
-	return err == nil
+	return config.HasTool(e.GufiBin, "gufi_query")
 }
 
 // toKbRel is toKbRel: a printed path relative to the index root.
@@ -421,4 +455,27 @@ func (e *Engine) CheckFTS(ctx context.Context, expr string) string {
 	// gufi_sqlite3 writes "Error: SQL error: <sqlite's message>".
 	line = strings.TrimPrefix(line, "Error: ")
 	return strings.TrimPrefix(line, "SQL error: ")
+}
+
+type budgetKey struct{}
+
+// withBudget marks ctx as a search's whose libraries each run until
+// limitMs (0: no limit), so the GUFI commands it runs are not cut short by
+// their own timeouts first.
+func withBudget(ctx context.Context, limitMs int) context.Context {
+	return context.WithValue(ctx, budgetKey{}, limitMs)
+}
+
+// budget is the timeout of a GUFI command run under ctx: d, or longer
+// under a search whose time limit is longer, which stops it itself (a day
+// with no limit, as a last bound).
+func budget(ctx context.Context, d time.Duration) time.Duration {
+	ms, ok := ctx.Value(budgetKey{}).(int)
+	if !ok {
+		return d
+	}
+	if ms <= 0 {
+		return max(d, 24*time.Hour)
+	}
+	return max(d, time.Duration(ms)*time.Millisecond+10*time.Second)
 }

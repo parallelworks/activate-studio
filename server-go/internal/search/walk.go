@@ -16,9 +16,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 func marshalJS(v any) ([]byte, error) {
@@ -41,22 +44,80 @@ func IsONNXModel(id string) bool { return id == ONNXModelID || strings.HasPrefix
 
 const legacyModel = "minilm384"
 
+// QueryModel is one OpenAI-compatible embedding model a library may have
+// embedded with: its name as vector_model_name holds it, the endpoint
+// client, and the K its vector rank keeps per directory. The query is
+// embedded with it as well as the offline model, and the walk fuses the
+// two by rank, never by distance.
+type QueryModel struct {
+	Name   string
+	Client *embed.OpenAI
+	K      int
+}
+
 // QueryVectors is queryVectors: the query's embedding for the walk, for
 // the Studio's model and the external databases that name it.
 func (e *Engine) QueryVectors(ctx context.Context, text string) []gufi.QueryVector {
-	if e.Embed == nil || !e.Embed.Present() {
-		return nil
+	var out []gufi.QueryVector
+	// The offline model's vector, for the Studio's gvec and the external
+	// databases that name it, when the model is here.
+	if e.Embed != nil && e.Embed.Present() {
+		vecs, err := e.Embed.Embed(ctx, []string{jsSlice(text, 500)})
+		if err != nil {
+			e.Log.Warn("search by meaning: " + err.Error())
+		} else if len(vecs) > 0 && len(vecs[0]) == 384*4 {
+			h := hex.EncodeToString(vecs[0])
+			out = append(out, gufi.QueryVector{Pattern: ONNXModelID, Hex: h}, gufi.QueryVector{Pattern: ONNXModelID + "-t%", Hex: h}, gufi.QueryVector{Pattern: "%all-MiniLM-L6-v2", Hex: h})
+		}
 	}
-	vecs, err := e.Embed.Embed(ctx, []string{jsSlice(text, 500)})
-	if err != nil {
-		e.Log.Warn("search by meaning: " + err.Error())
-		return nil
+	// The endpoint models, each its own rank with its own K. The query is
+	// short, so one vector per model serves every passage of it, and a
+	// library that holds no such vectors simply matches nothing. These do
+	// not need the offline model, so they are added whether it is here or
+	// not. They are embedded together, so a slow endpoint costs a search
+	// one timeout, not one per model.
+	type embedded struct {
+		qv gufi.QueryVector
+		ok bool
 	}
-	if len(vecs) == 0 || len(vecs[0]) != 384*4 {
-		return nil
+	models := e.QueryModels
+	if e.QueryModelsFor != nil {
+		models = e.QueryModelsFor()
 	}
-	h := hex.EncodeToString(vecs[0])
-	return []gufi.QueryVector{{Pattern: ONNXModelID, Hex: h}, {Pattern: ONNXModelID + "-t%", Hex: h}, {Pattern: "%all-MiniLM-L6-v2", Hex: h}}
+	got := make([]embedded, len(models))
+	var wg sync.WaitGroup
+	for i, m := range models {
+		if m.Client == nil || m.Name == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, m QueryModel) {
+			defer wg.Done()
+			c := *m.Client
+			c.Model = m.Name
+			c.Dims = 0
+			res, err := c.EmbedTexts(ctx, []string{jsSlice(text, 2000)})
+			if err != nil {
+				e.Log.Warn("search by meaning with " + m.Name + ": " + err.Error())
+				return
+			}
+			if len(res.Vectors) != 1 {
+				return
+			}
+			k := m.K
+			if k <= 0 {
+				k = embed.DefaultK(m.Name)
+			}
+			got[i] = embedded{gufi.QueryVector{Pattern: m.Name, Hex: hex.EncodeToString(res.Vectors[0]), K: k}, true}
+		}(i, m)
+	}
+	wg.Wait()
+	for _, g := range got {
+		if g.ok {
+			out = append(out, g.qv)
+		}
+	}
+	return out
 }
 
 // jsSlice is s.slice(0, n) in UTF-16 units.
@@ -91,14 +152,67 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if stages == nil {
 		return nil, nil
 	}
-	exec := func(current bool) (string, error) {
+	var dirs []string
+	listed := false
+	if !isRemote && len(printed) == 1 {
+		dirs, listed = e.walkList(printed[0], stages)
+	}
+	// A GUFI before 0.8.1 has no --internal-copy: a guarded walk reads the
+	// Studio's tables in -E there, where a folder without them fails that
+	// statement alone (gufitrace counts it as expected).
+	if lim.Guard {
+		out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+		var uo *errUnknownOption
+		if !errors.As(err, &uo) {
+			if err != nil {
+				return nil, err
+			}
+			return gufi.WalkRows(out, printed, roots), nil
+		}
+		lim.Guard = false
+		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
+		dirs, listed = nil, false
+		if !isRemote && len(printed) == 1 {
+			dirs, listed = e.walkList(printed[0], stages)
+		}
+	}
+	out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+	var uo *errUnknownOption
+	if errors.As(err, &uo) {
+		out, err = e.walkOnce(ctx, stages, roots, printed, isRemote, false, dirs, listed)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gufi.WalkRows(out, printed, roots), nil
+}
+
+// walkOnce runs a walk's stages; current false is for a GUFI before
+// --external-copy and --no-print-sql-on-err. A listed walk visits only the
+// folders in dirs, read from stdin (walkList).
+func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, isRemote, current bool, dirs []string, list bool) (string, error) {
+	threads := localThreads()
+	if !isRemote && !list {
+		threads = walkThreads(printed)
+	}
+	exec := func(current, list bool) (string, error) {
 		s := stages
 		if !current {
 			if i := slices.Index(s, "--external-copy"); i >= 0 {
 				s = append(append([]string{}, s[:i]...), s[i+3:]...)
 			}
 		}
-		args := []string{"-n", strconv.Itoa(localThreads()), "-d", Delim, "-a", "1"}
+		t := threads
+		var stdin []byte
+		args := []string{"-d", Delim}
+		if list {
+			s = gufi.Ungated(s)
+			t = listThreads(len(dirs))
+			var la []string
+			la, stdin = listArgs(dirs)
+			args = append(args, la...)
+		}
+		args = append([]string{"-n", strconv.Itoa(t)}, args...)
 		if current {
 			args = append(args, "--no-print-sql-on-err")
 		}
@@ -106,17 +220,14 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		if isRemote {
 			return e.RemoteQueryMany(ctx, roots, args)
 		}
-		return e.runLocal(ctx, append(args, printed...), 60*time.Second)
+		return e.runLocalIn(ctx, append(args, printed...), stdin, 60*time.Second)
 	}
-	out, err := exec(true)
+	out, err := exec(current, list)
 	var uo *errUnknownOption
-	if errors.As(err, &uo) {
-		out, err = exec(false)
+	if list && errors.As(err, &uo) {
+		out, err = exec(current, false)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return out, err
 }
 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of
@@ -167,6 +278,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		rank := num(r[1])
 		row := r[2:]
 		h := gufi.SearchHit{Path: e.toKbRel(row[0], indexRoot), Name: row[1], Size: num(row[2]), Mtime: num(row[3]), Rank: &rank}
+		if staging.In(h.Path) {
+			continue
+		}
 		if r[0] == "f" {
 			h.Snippet, h.Score, h.Mode = gufi.WithoutProvenance(row[4]), 1, gufi.KindFTS
 			fts = append(fts, h)
@@ -287,7 +401,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	}
 	var lines []string
 	for _, db := range all {
-		lines = append(lines, "ATTACH "+q(db)+" AS c;",
+		lines = append(lines, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;",
 			"SELECT 'HASVEC' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || name FROM c.sqlite_master WHERE type IN ('table','view') AND name IN ('gvec', 'gvecmodel');",
 			"DETACH c;")
 	}
@@ -315,7 +429,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	if len(withModel) > 0 {
 		var ml []string
 		for _, db := range withModel {
-			ml = append(ml, "ATTACH "+q(db)+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
+			ml = append(ml, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
 		}
 		out, _ := e.sqliteScript(ctx, ml)
 		for _, l := range strings.Split(out, "\n") {
@@ -403,10 +517,11 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		}
 		any = true
 		rel, _ := filepath.Rel(idx, filepath.Dir(v.db))
+		rel = filepath.ToSlash(rel)
 		if rel == "." {
 			rel = ""
 		}
-		script = append(script, "ATTACH "+q(v.db)+" AS d;",
+		script = append(script, "ATTACH "+q(sqliteuri.Reader(v.db))+" AS d;",
 			"SELECT 'VROW' || "+q(Delim)+" || "+q(rel)+" || "+q(Delim)+" || g.fname || "+q(Delim)+" || k.distance || "+q(Delim)+" || "+
 				gufi.ChunkSnippet()+" "+
 				"FROM (SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM "+t+") ORDER BY distance ASC LIMIT 3) k "+
@@ -433,6 +548,9 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		pth := p[2]
 		if p[1] != "." && p[1] != "" {
 			pth = p[1] + "/" + p[2]
+		}
+		if staging.In(pth) {
+			continue
 		}
 		hits = append(hits, gufi.SearchHit{Path: pth, Name: p[2], Snippet: gufi.WithoutProvenance(gufi.PassageSnippet(strings.Join(p[4:], " "))), Score: dist, Mode: gufi.KindVector})
 	}

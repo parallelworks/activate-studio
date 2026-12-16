@@ -2,11 +2,12 @@
 # Check a built "ACTIVATE Studio.app".
 #
 # On any host: the bundle's layout and Info.plist, the scripts' syntax
-# (and shellcheck where installed), that every native file is an arm64
-# Mach-O with an intact signature whose libraries resolve inside the app or
+# (and shellcheck where installed), that every native file is a Mach-O for
+# the app's architecture (LSArchitecturePriority: arm64, or x86_64 for
+# Intel) with an intact signature whose libraries resolve inside the app or
 # the system, that nothing built for Linux slipped in, and the size.
 #
-# On a Mac, --run also runs what was bundled: Node, Python, the app's
+# On a Mac of that architecture, --run also runs what was bundled: Node, Python, the app's
 # executable, and GUFI indexing and querying a small folder, embedding with
 # the model, tesseract reading text in pictures and a scanned PDF, the
 # indexer scripts, and the server itself from the app's own run loop on a
@@ -57,6 +58,8 @@ ENGINES='("gufi_vt",)'
 # GUFI built without sqlite-lembed (GUFI_LEMBED=0) has no lembed0.dylib.
 LEMBED=1
 grep -q '"sqlite-lembed": *"none"' "$G/manifest.json" 2>/dev/null && LEMBED=0
+# The Macs the app is for (build_app.sh MACOS_ARCH).
+ARCH="$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get("LSArchitecturePriority", ["arm64"])[0])' "$C/Info.plist" 2>/dev/null || echo arm64)"
 failures=0
 ok() { echo "  ok    $1"; }
 bad() { echo "  FAIL  $1"; failures=$((failures + 1)); }
@@ -78,7 +81,7 @@ LAYOUT=("MacOS/ACTIVATE Studio" Resources/launcher.sh Resources/studio-run.sh Re
   Resources/node/bin/node Resources/models/minilm-l6/model.onnx Resources/models/minilm-l6/tokenizer.json
   Resources/app/build-info.json Resources/app/package.json Resources/app/server/dist/main.js
   Resources/app/web/dist/index.html Resources/app/docs/HELP.md Resources/app/CHANGELOG.md Resources/app/deploy/gufi-index.yaml
-  Resources/gufi/bin/gufi_query Resources/gufi/bin/gufi_dir2index Resources/gufi/bin/gufi_sqlite3
+  Resources/gufi/bin/gufi_query Resources/gufi/bin/gufi_dir2index Resources/gufi/bin/gufi_trace2index Resources/gufi/bin/gufi_sqlite3
   Resources/gufi/lib/gufi_vt.dylib Resources/gufi/lib/vec0.dylib
   Resources/gufi/lib/libomp.dylib Resources/gufi/lib/libpcre2-8.0.dylib Resources/gufi/licenses/GUFI-LICENSE.txt)
 if [ "$SERVER" != go-only ]; then
@@ -88,7 +91,7 @@ if [ "$SERVER" != go-only ]; then
 fi
 [ "$LEMBED" = 1 ] && LAYOUT+=(Resources/gufi/lib/lembed0.dylib)
 if [ "$SERVER" != node ]; then
-  LAYOUT+=(Resources/manifest.json Resources/app/bin/studio-server Resources/app/bin/semantic-map
+  LAYOUT+=(Resources/manifest.json Resources/app/bin/studio-server Resources/app/bin/semantic-map Resources/app/bin/index-extract
     Resources/app/lib/libonnxruntime.dylib Resources/licenses/onnxruntime-LICENSE.txt
     Resources/app/occt/occt-import-js.wasm Resources/app/occt/occt-import-js.noeh.wasm
     Resources/licenses/occt-import-js-LICENSE.txt Resources/licenses/occt-LICENSE.txt)
@@ -108,6 +111,8 @@ if [ "$SERVER" = go-only ]; then
   # platform (internal/userlibs): Linux x64 and arm64 and macOS arm64, and any
   # further platform holding the same file.
   check "studio-remote for linux-amd64, linux-arm64, darwin-arm64 and any platform added beside them" sh -c 'd="$1/app/bin/remote"; for p in linux-amd64 linux-arm64 darwin-arm64; do [ -x "$d/$p/studio-remote" ] || exit 1; done; for p in "$d"/*; do [ -x "$p/studio-remote" ] || exit 1; done' sh "$R"
+  # The helper every write in a library on a Linux system runs through.
+  check "studio-write for linux-amd64 and linux-arm64" sh -c 'for p in linux-amd64 linux-arm64; do [ -x "$1/app/bin/remote/$p/studio-write" ] || exit 1; done' sh "$R"
 fi
 if [ -d "$O" ]; then
   for f in Resources/ocr/bin/tesseract Resources/ocr/lib/libleptonica.6.dylib \
@@ -164,7 +169,7 @@ echo "Scripts"
 # The executable is the launcher script, or the native window when built on a Mac.
 scripts=("$R/launcher.sh" "$R/studio-run.sh" "$HERE/install.sh")
 if head -c 2 "$C/MacOS/ACTIVATE Studio" | grep -q '#!'; then scripts+=("$C/MacOS/ACTIVATE Studio"); else
-  check "the executable is the native window, for arm64" sh -c "file -b '$C/MacOS/ACTIVATE Studio' | grep -q 'Mach-O.*arm64'"
+  check "the executable is the native window, for $ARCH" sh -c "file -b '$C/MacOS/ACTIVATE Studio' | grep -q 'Mach-O.*$ARCH'"
 fi
 for s in "${scripts[@]}"; do
   check "bash -n $(basename "$s")" bash -n "$s"
@@ -176,13 +181,13 @@ command -v shellcheck >/dev/null 2>&1 || echo "  (shellcheck is not installed; s
 
 echo "Native code"
 if command -v file >/dev/null 2>&1 && [ "$SERVER" = go-only ]; then
-  check "studio-server is a Mach-O arm64 executable" sh -c "file -b '$R/app/bin/studio-server' | grep -q 'Mach-O 64-bit.*arm64'"
+  check "studio-server is a Mach-O $ARCH executable" sh -c "file -b '$R/app/bin/studio-server' | grep -q 'Mach-O 64-bit.*$ARCH'"
 elif command -v file >/dev/null 2>&1; then
   check "node is a Mach-O arm64 executable" sh -c "file -b '$R/node/bin/node' | grep -q 'Mach-O 64-bit.*arm64'"
 fi
 MIN="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["LSMinimumSystemVersion"])' "$C/Info.plist")"
 NATIVE=("$G"/bin/* "$G"/lib/*.dylib "$O"/bin/* "$O"/lib/*.dylib)
-[ "$SERVER" = node ] || NATIVE+=("$R"/app/bin/* "$R"/app/bin/remote/darwin-*/studio-remote "$R"/app/lib/*.dylib)
+[ "$SERVER" = node ] || NATIVE+=("$R"/app/bin/* "$R"/app/lib/*.dylib)
 if [ "$SERVER" != go-only ]; then
   NATIVE+=("$R/node/bin/node" "$R"/python/bin/python3.* "$R"/python/lib/*.dylib "$R"/python/lib/python3.*/lib-dynload/*.so)
   # The Python packages' native libraries (onnxruntime, numpy and others), read
@@ -190,11 +195,21 @@ if [ "$SERVER" != go-only ]; then
   while IFS= read -r -d '' f; do NATIVE+=("$f"); done < <(
     find "$R"/python/lib/python3.*/site-packages -type f \( -name '*.so' -o -name '*.dylib' \) -print0)
 fi
-if out="$(python3 "$HERE/macho_check.py" --max-minos "$MIN" "${NATIVE[@]}" 2>&1)"; then
-  ok "arm64, signed, runs on macOS $MIN, libraries resolve without DYLD_LIBRARY_PATH"
+if out="$(python3 "$HERE/macho_check.py" --arch "$ARCH" --max-minos "$MIN" "${NATIVE[@]}" 2>&1)"; then
+  ok "$ARCH, signed, runs on macOS $MIN, libraries resolve without DYLD_LIBRARY_PATH"
 else
   bad "Mach-O check:"
   printf '%s\n' "$out" | sed 's/^/        /'
+fi
+# The macOS helper sent to other Macs is for the Mac its folder names,
+# whichever Mac the app is for.
+if [ "$SERVER" != node ]; then
+  for h in "$R"/app/bin/remote/darwin-*/studio-remote; do
+    p="$(basename "$(dirname "$h")")"
+    a="${p#darwin-}"
+    [ "$a" != amd64 ] || a=x86_64
+    check "the helper for $p is a signed $a Mach-O that runs on macOS $MIN" python3 "$HERE/macho_check.py" --arch "$a" --max-minos "$MIN" "$h"
+  done
 fi
 elf="$(python3 - "$APP" <<'PY'
 import os, sys
@@ -244,8 +259,8 @@ for d in node python gufi ocr app/lib app/occt app/bin app/bin/remote app/server
 done
 
 if [ "$RUN" = 1 ]; then
-  if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-    echo "--run needs a Mac with Apple silicon; skipped"
+  if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != "$ARCH" ]; then
+    echo "--run needs a Mac whose processor is $ARCH; skipped"
   elif ! python3 -c 'import sys; v = lambda s: [int(x) for x in s.split(".")]; sys.exit(0 if v(sys.argv[1]) <= v(sys.argv[2]) else 1)' \
     "$MIN" "$(sw_vers -productVersion)"; then
     echo "--run: the app needs macOS $MIN and this Mac has $(sw_vers -productVersion); skipped"
@@ -287,6 +302,11 @@ if [ "$RUN" = 1 ]; then
     # Through /bin/sh, which drops DYLD_* variables, as gufi_vt and scripts start the tools.
     check "gufi_dir2index indexes a folder" clean /bin/sh -c "'$G/bin/gufi_dir2index' -x '$T/corpus' '$T/idx'"
     check "gufi_query reads the index" clean /bin/sh -c "'$G/bin/gufi_query' -d ' ' -E 'SELECT name FROM vrpentries;' '$T/idx/corpus' | grep -q cake.txt"
+    if [ "$SERVER" != node ]; then
+      # The list gufi_query prints, piped to the extractor as a cluster job would.
+      LIST_SQL="SELECT inode, mtime, size, rpath(sname, sroll)||'/'||name FROM vrpentries WHERE type = 'f';"
+      check "index-extract reads the files gufi_query lists" clean /bin/sh -c '"$1/bin/gufi_query" -E "$4" "$2/idx/corpus" | "$3" files --out "$2/extract.db" --root "$2/corpus" --strip "$2/idx/corpus" --no-ocr | grep -q "\"text\":[1-9]"' sh "$G" "$T" "$R/app/bin/index-extract" "$LIST_SQL"
+    fi
     [ "$LEMBED" = 0 ] || [ "$SERVER" = go-only ] || check "gufi_sqlite3 embeds with the bundled model" clean /bin/sh -c "printf '%s\n' \"INSERT INTO temp.lembed_models(name, model) SELECT 'm', lembed_model_from_file('$R/models/minilm384.gguf');\" \"SELECT length(lembed('m', 'hello'));\" | '$G/bin/gufi_sqlite3' | grep -q 1536"
     # dyld's lines are "dyld[pid]: /path", or on macOS 15 "dyld[pid]: <uuid>
     # /path" with "delayed: <name>" lines for libraries it defers.

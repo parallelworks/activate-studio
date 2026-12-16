@@ -7,7 +7,6 @@
   {"file": "dump.yaml"},
   {"file": "../../../../../deploy/workflow.yaml", "submit": [{"user": "dana", "values": {}}]},
   {"file": "../../../../../deploy/gufi-index.yaml"},
-  {"file": "../../../../../deploy/workflow-unmute.yaml"},
   {"file": "../../../../../testdata/corpus/notes/solver.yaml"}
  ],
  "values": [

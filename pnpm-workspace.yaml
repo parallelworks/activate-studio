@@ -22,3 +22,24 @@ overrides:
   # The one exception to "within the major": dependents ask for ^0.16 and
   # no 0.16.x carries the prototype-pollution fix (GHSA-238p-pmpm-9mq7).
   katex@<0.18.2: ^0.18.2
+# parallelworks/foundation#842: in WebKit a transcript at its latest turn keeps
+# following through a send and an answered approval. No release has it yet
+# (0.159.0 included); drop that part on the release that has it.
+# Streams kept by chat: in ChatProvider, useSSEStream and ChatMessageList, a
+# reply, its Stop and its queued messages belong to the chat they were sent in,
+# and a host's own session is not drawn with the provider's stream. No release
+# has it yet; keep those parts until one does (test/chatCrossTalk.test.tsx).
+# That is parallelworks/foundation#843.
+# Find while away: in ChatMessageList and TranscriptFind, rows of a hidden list
+# are not read for find, which kept them as empty. No release has it yet; keep
+# those parts until one does (test/findWhileAway.test.tsx).
+# Touch in ChatMessageList (releaseTouch): a touch that moved nothing at the
+# latest turn gives the list back to the end, so iPad Safari does not show
+# "Jump to latest" there. Studio's own; no foundation PR
+# (test/chatTouchScroll.test.tsx).
+# Math as models write it: MarkdownImpl reads \( \), \[ \] and single-dollar
+# math through mathDelimiters.js (web/src/mathDelimiters.ts is the same code,
+# for the Library viewer). Keep it until a release has it
+# (test/chatMath.test.tsx).
+patchedDependencies:
+  '@parallelworks/ui@0.159.0': patches/@parallelworks__ui@0.159.0.patch

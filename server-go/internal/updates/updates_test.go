@@ -252,7 +252,9 @@ func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	fx.env = map[string]string{"STUDIO_DATA_DIR": fx.data, "STUDIO_UPDATE_URL": fx.feed.srv.URL, "STUDIO_LSREGISTER": filepath.Join(bin, "lsregister")}
 	projectRoot := ""
+	goarch := "amd64"
 	if flavor == "macos" {
+		goarch = "arm64"
 		fx.app = filepath.Join(root, "Applications", "ACTIVATE Studio.app")
 		macApp(t, fx.app, version, fx.keys.pub, l, "#!/bin/sh\n# shell 1\n")
 		fx.env["STUDIO_APP_BUNDLE"] = fx.app
@@ -266,7 +268,7 @@ func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	os.MkdirAll(index, 0o755)
 	store := settings.Open(index, filepath.Join(root, "kb"), false, func(k string) (string, bool) { v, ok := fx.env[k]; return v, ok })
 	fx.u = New(Options{
-		ProjectRoot: projectRoot, IndexBase: index, Getenv: fx.getenv, Settings: store, GOOS: "linux", GOARCH: "amd64",
+		ProjectRoot: projectRoot, IndexBase: index, Getenv: fx.getenv, Settings: store, GOOS: "linux", GOARCH: goarch,
 		Restart: func(code int) bool {
 			fx.mu.Lock()
 			fx.restarts = append(fx.restarts, code)
@@ -361,6 +363,21 @@ func TestVersions(t *testing.T) {
 	}
 }
 
+func TestAssetNamesByArchitecture(t *testing.T) {
+	for _, c := range []struct{ goos, goarch, mac, linux string }{
+		{"darwin", "arm64", "activate-studio-macos-arm64.tar.gz", "activate-studio-linux-aarch64.tar.gz"},
+		{"darwin", "amd64", "activate-studio-macos-x86_64.tar.gz", "activate-studio-linux-x86_64.tar.gz"},
+	} {
+		u := New(Options{GOOS: c.goos, GOARCH: c.goarch, Getenv: func(string) string { return "" }})
+		if got := u.MacAsset(); got != c.mac {
+			t.Errorf("%s: MacAsset %s, want %s", c.goarch, got, c.mac)
+		}
+		if got := u.LinuxAsset(); got != c.linux {
+			t.Errorf("%s: LinuxAsset %s, want %s", c.goarch, got, c.linux)
+		}
+	}
+}
+
 func TestCloneAndHosted(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
 	delete(fx.env, "STUDIO_APP_BUNDLE")
@@ -374,7 +391,7 @@ func TestCloneAndHosted(t *testing.T) {
 		t.Fatalf("a clone refuses to install: %d", code)
 	}
 	fx.env["PW_PLATFORM_HOST"] = "platform.example.com"
-	if code, body := call(fx, "GET", "/api/updates", nil); code != 403 || !strings.Contains(body, "updated by its deployment") {
+	if code, body := call(fx, "GET", "/api/updates", nil); code != 200 || !strings.Contains(body, `"mode":"hosted"`) || !strings.Contains(body, "runs from its source folder") {
 		t.Fatalf("hosted: %d %s", code, body)
 	}
 	if code, _ := call(fx, "GET", "/api/changelog", nil); code != 200 {

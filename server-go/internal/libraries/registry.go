@@ -16,9 +16,14 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // PrimaryID names the main folder's library.
@@ -60,7 +65,10 @@ type Options struct {
 	// then); Learn finds it in the background. Both may be nil.
 	ReachedLabel func(site string) string
 	Learn        func(site string)
-	Log          *slog.Logger
+	// MainDefault is the main library's name with no name saved for it
+	// (KB_LABEL, else the name for the Studio's mode); nil for the latter.
+	MainDefault func() string
+	Log         *slog.Logger
 }
 
 // Registry is the library list and what each tree supports.
@@ -70,6 +78,8 @@ type Registry struct {
 	mu         sync.Mutex
 	added      []Def
 	addedStamp string
+	owned      map[string]ownedList // by the owner's folder
+	ownedHash  map[string]string    // an owned library's id to that folder
 	known      map[string]KnownCaps
 	knownKeys  []string
 	knownStamp string
@@ -78,9 +88,24 @@ type Registry struct {
 	generation map[string]int
 	counting   map[string]bool
 
-	removedHooks []func(id string)
-	progressOf   func(id string) *BuildProgress
-	mapSchedule  func(id string, delay time.Duration)
+	// The probes and counts that run in the background, which write
+	// library-caps.json: Close waits for them.
+	bgMu     sync.Mutex
+	bg       sync.WaitGroup
+	bgClosed bool
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+
+	removedHooks  []func(id string)
+	progressOf    func(id string) *BuildProgress
+	copyRunning   func(id string) (bool, *string)
+	bucketListing func(id string) bool
+	bucketReading func(id string) bool
+	bucketWrites  func(d Def) (bool, string)
+	mapSchedule   func(id string, delay time.Duration)
+	names         namesStore
+	sharedOutFn   func(owner, id string) bool
+	sharingFn     func(owner, id string) Sharing
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a
@@ -109,6 +134,7 @@ type probeEntry struct {
 
 type probeCall struct {
 	done chan struct{}
+	gen  int // the tree's generation as it began
 	caps Caps
 	err  error
 }
@@ -127,8 +153,47 @@ func New(o Options) *Registry {
 	if o.Users == nil {
 		o.Users = &Users{IndexBase: o.IndexBase, AuthEnabled: o.AuthEnabled}
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Registry{o: o, probeCache: map[string]probeEntry{}, probing: map[string]*probeCall{},
-		generation: map[string]int{}, counting: map[string]bool{}, progressOf: func(string) *BuildProgress { return nil }}
+		generation: map[string]int{}, counting: map[string]bool{}, progressOf: func(string) *BuildProgress { return nil },
+		copyRunning: func(string) (bool, *string) { return false, nil }, bgCtx: bgCtx, bgCancel: bgCancel}
+}
+
+// background runs fn in its own goroutine as work Close waits for; false,
+// and fn does not run, once the registry is closed.
+func (r *Registry) background(fn func()) bool {
+	r.bgMu.Lock()
+	defer r.bgMu.Unlock()
+	if r.bgClosed {
+		return false
+	}
+	r.bg.Add(1)
+	go func() {
+		defer r.bg.Done()
+		fn()
+	}()
+	return true
+}
+
+// Close is the server's stop: no probe or count starts in the background
+// any more, the counts running end, and it waits up to d for the probes
+// and counts to finish writing. False when some still ran at d.
+func (r *Registry) Close(d time.Duration) bool {
+	r.bgMu.Lock()
+	r.bgClosed = true
+	r.bgMu.Unlock()
+	r.bgCancel()
+	done := make(chan struct{})
+	go func() {
+		r.bg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // Users is the user library store.
@@ -137,8 +202,17 @@ func (r *Registry) Users() *Users { return r.o.Users }
 // Settings is the index settings the registry reads.
 func (r *Registry) Settings() IndexSettings { return r.o.Settings }
 
-// BuiltLibraryDir is builtLibraryDir: where a built library keeps its files.
+// BuiltLibraryDir is builtLibraryDir: where a built library keeps its
+// files, in its owner's own folder for a person's bucket library.
 func (r *Registry) BuiltLibraryDir(id string) string {
+	if ownedRe.MatchString(id) {
+		r.mu.Lock()
+		hash := r.hashOfLocked(id)
+		r.mu.Unlock()
+		if hash != "" {
+			return filepath.Join(r.o.IndexBase, "users", hash, "buckets", id)
+		}
+	}
 	return filepath.Join(r.o.IndexBase, "libraries", id)
 }
 
@@ -146,8 +220,7 @@ func (r *Registry) file() string     { return filepath.Join(r.o.IndexBase, "libr
 func (r *Registry) capsFile() string { return filepath.Join(r.o.IndexBase, "library-caps.json") }
 
 func (r *Registry) gufiInstalled() bool {
-	_, err := os.Stat(filepath.Join(r.o.GufiBin, "gufi_query"))
-	return err == nil
+	return config.HasTool(r.o.GufiBin, "gufi_query")
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -183,6 +256,11 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 				Index    *bool `json:"index"`
 				FullText any   `json:"fullText"`
 				Vectors  any   `json:"vectors"`
+				ExtVec   any   `json:"extVectors"`
+				ExtText  any   `json:"extText"`
+				Legacy   any   `json:"extLegacy"`
+				TextOnly any   `json:"extTextOnly"`
+				VecOnly  any   `json:"extVectorsOnly"`
 			} `json:"caps"`
 			ProbedAt any           `json:"probedAt"`
 			Stale    any           `json:"stale"`
@@ -193,7 +271,8 @@ func (r *Registry) knownLocked() map[string]KnownCaps {
 		if json.Unmarshal(raw.vals[root], &rec) != nil || rec.Caps == nil || rec.Caps.Index == nil {
 			continue
 		}
-		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors)},
+		k := KnownCaps{Caps: Caps{Index: *rec.Caps.Index, FullText: jsTruthy(rec.Caps.FullText), Vectors: jsTruthy(rec.Caps.Vectors), ExtVectors: jsTruthy(rec.Caps.ExtVec),
+			ExtText: jsTruthy(rec.Caps.ExtText), ExtLegacy: jsTruthy(rec.Caps.Legacy), ExtTextOnly: jsTruthy(rec.Caps.TextOnly), ExtVectorsOnly: jsTruthy(rec.Caps.VecOnly)},
 			ProbedAt: jsString(rec.ProbedAt), Stale: jsTruthy(rec.Stale), Format: validFormat(rec.Format)}
 		if jsTruthy(rec.Error) {
 			k.Error = jsString(rec.Error)
@@ -302,12 +381,17 @@ func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 func (r *Registry) Lacks(l Library, what string) bool {
 	has := l.Caps.FullText
 	if what == "vectors" {
-		has = l.Caps.Vectors
+		// Vectors in its external databases (ext_vectors) are searched too.
+		has = l.Caps.Vectors || l.Caps.ExtVectors
 	}
 	if has {
 		return false
 	}
 	if l.Remote() {
+		// Not counted yet: what it holds is not known.
+		if l.ExtCounting {
+			return false
+		}
 		return !(what == "vectors" && l.VectorsUnknown)
 	}
 	k := r.Known(l.IndexRoot)
@@ -315,9 +399,25 @@ func (r *Registry) Lacks(l Library, what string) bool {
 		return false
 	}
 	if what == "vectors" {
-		return !k.Caps.Vectors
+		return !k.Caps.Vectors && !k.Caps.ExtVectors
 	}
 	return !k.Caps.FullText
+}
+
+// LacksOwnVectors says whether a library is known to have none of the
+// Studio's own vectors (gvec), wherever else it may have some.
+func (r *Registry) LacksOwnVectors(l Library) bool {
+	if l.Caps.Vectors {
+		return false
+	}
+	if l.Remote() {
+		return !l.VectorsUnknown && !l.ExtCounting
+	}
+	k := r.Known(l.IndexRoot)
+	if k == nil || k.ExactAt == "" || k.Stale {
+		return false
+	}
+	return !k.Caps.Vectors
 }
 
 // capsOf is the capabilities a listing shows: a fresh probe, else the
@@ -335,7 +435,7 @@ func (r *Registry) capsOf(a string, fallback func() Caps) Caps {
 	k, hasKnown := r.knownLocked()[a]
 	r.mu.Unlock()
 	if r.gufiInstalled() && index {
-		go r.Probe(context.Background(), a)
+		r.background(func() { r.Probe(context.Background(), a) })
 	}
 	var c Caps
 	switch {
@@ -412,6 +512,51 @@ func sampleDbs(root string, max int) []string {
 	return out
 }
 
+var extTextRe = regexp.MustCompile(`\bext_bm25(_by_file)?\b`)
+var extLegacyRe = regexp.MustCompile(`\bext_bm25_by_file\b`)
+var extVecRe = regexp.MustCompile(`\bext_vectors\b`)
+
+// externalTables says whether an external database beside db (a db.db),
+// one a search walk attaches (gufi.ExternalPattern), holds text a search
+// reads (GUFI's common schema's ext_bm25 or the earlier ext_bm25_by_file,
+// legacy) and vectors (ext_vectors). The first such file in the folder is
+// looked at.
+func (r *Registry) externalTables(ctx context.Context, db string) (text, legacy, vectors bool) {
+	ext := externalBeside(filepath.Dir(db))
+	if ext == "" {
+		return false, false, false
+	}
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(ext))+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
+	if err != nil {
+		return false, false, false
+	}
+	return extTextRe.MatchString(out), extLegacyRe.MatchString(out), extVecRe.MatchString(out)
+}
+
+// externalBeside is the first file in dir, other than db.db, whose name
+// matches the external database pattern; "" when none does or the pattern
+// is off or not a valid expression.
+func externalBeside(dir string) string {
+	p := gufi.ExternalPattern()
+	if p == nil {
+		return ""
+	}
+	re, err := regexp.Compile(*p)
+	if err != nil {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.Name() != "db.db" && e.Type().IsRegular() && re.MatchString(e.Name()) {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	return ""
+}
+
 func sqlQuote(s string) string { return strings.ReplaceAll(s, "'", "''") }
 
 func probeThreads() int { return min(max(runtime.NumCPU(), 1), 8) }
@@ -420,21 +565,64 @@ var twoNums = regexp.MustCompile(`(?m)^(\d+)\|(\d+)\s*$`)
 var oneNum = regexp.MustCompile(`(?m)^(\d+)\s*$`)
 
 func (r *Registry) aggregate(ctx context.Context, a string, args []string) string {
-	if !exists(filepath.Join(r.o.GufiBin, "gufi_query")) {
+	if !config.HasTool(r.o.GufiBin, "gufi_query") {
 		return ""
 	}
 	args = append(args, a)
 	t0 := time.Now()
-	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: 10 * time.Minute})
+	res, err := r.o.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: args, Timeout: countFor})
 	note(ctx, append([]string{filepath.Join(r.o.GufiBin, "gufi_query")}, args...), gufitrace.Run{Start: t0, Hide: true, Source: "libraries"}, res, err)
 	return string(res.Stdout)
 }
 
-// countTables is countTables: directories with words and with vectors.
-func (r *Registry) countTables(ctx context.Context, a string) (words, vectors int64, ok bool) {
-	has := func(name string) string {
+// countFor is how long a walk of a whole tree here may run.
+var countFor = 10 * time.Minute
+
+// SetCountForTests makes the walks of a whole tree here run long; it
+// returns what puts them back.
+func SetCountForTests(d time.Duration) func() {
+	was := countFor
+	countFor = d
+	return func() { countFor = was }
+}
+
+// tableCount is a whole tree's count: the directories with words and with
+// gvec, and, where gufi_query reads external databases (Ext), those whose
+// external databases hold text (ext_bm25, ext_bm25_by_file) and vectors
+// (ext_vectors).
+type tableCount struct {
+	Words, Vectors      int64
+	Ext                 bool
+	ExtText, ExtVectors int64
+}
+
+var fourNums = regexp.MustCompile(`(?m)^(\d+)\|(\d+)\|(\d+)\|(\d+)\s*$`)
+
+// countTables is countTables: directories with words and with vectors, and
+// with text and vectors in external databases, so a tree whose sample
+// missed text kept deeper in its shards is not taken to have none.
+func (r *Registry) countTables(ctx context.Context, a string) (tableCount, bool) {
+	tree := func(name string) string {
 		return "(SELECT count(*) FROM tree.sqlite_master WHERE name = '" + name + "')"
 	}
+	if p := gufi.ExternalPattern(); p != nil {
+		ext := func(names string) string {
+			return "(SELECT count(*) FROM extdb.sqlite_master WHERE name IN (" + names + "))"
+		}
+		out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
+			"-I", "CREATE TABLE x (b INT64, v INT64); CREATE TABLE t (w INT64, v INT64, b INT64, e INT64);",
+			"-K", "CREATE TABLE agg (w INT64, v INT64, b INT64, e INT64);",
+			"--external-copy", *p, "INSERT INTO x SELECT " + ext("'ext_bm25', 'ext_bm25_by_file'") + ", " + ext("'ext_vectors'") + ";",
+			"-E", "INSERT INTO t SELECT " + tree("words") + ", " + tree("gvec") + ", (SELECT count(*) FROM x WHERE b > 0) > 0, (SELECT count(*) FROM x WHERE v > 0) > 0; DELETE FROM x;",
+			"-J", "INSERT INTO agg SELECT sum(w), sum(v), sum(b), sum(e) FROM t;",
+			"-G", "SELECT sum(w), sum(v), sum(b), sum(e) FROM agg;"})
+		if m := fourNums.FindStringSubmatch(out); m != nil {
+			n := func(s string) int64 { v, _ := strconv.ParseInt(s, 10, 64); return v }
+			return tableCount{Words: n(m[1]), Vectors: n(m[2]), Ext: true, ExtText: n(m[3]), ExtVectors: n(m[4])}, true
+		}
+	}
+	// A GUFI before --external-copy: the Studio's own tables alone.
+	has := tree
 	out := r.aggregate(ctx, a, []string{"-n", strconv.Itoa(probeThreads()), "-a", "1", "-d", "|",
 		"-I", "CREATE TABLE t (w INT64, v INT64);",
 		"-K", "CREATE TABLE agg (w INT64, v INT64);",
@@ -443,11 +631,11 @@ func (r *Registry) countTables(ctx context.Context, a string) (words, vectors in
 		"-G", "SELECT sum(w), sum(v) FROM agg;"})
 	m := twoNums.FindStringSubmatch(out)
 	if m == nil {
-		return 0, 0, false
+		return tableCount{}, false
 	}
 	w, _ := strconv.ParseInt(m[1], 10, 64)
 	v, _ := strconv.ParseInt(m[2], 10, 64)
-	return w, v, true
+	return tableCount{Words: w, Vectors: v}, true
 }
 
 func (r *Registry) countRolledUp(ctx context.Context, a string) *bool {
@@ -466,7 +654,7 @@ func (r *Registry) countRolledUp(ctx context.Context, a string) *bool {
 
 // DetectFormat is detectFormat: which GUFI wrote a tree; nil if unknown.
 func (r *Registry) DetectFormat(ctx context.Context, a string) *FormatRecord {
-	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(filepath.Join(a, "db.db"))+"' AS d;\nSELECT group_concat(name) FROM pragma_table_info('summary', 'd');\n")
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(filepath.Join(a, "db.db")))+"' AS d;\nSELECT group_concat(name) FROM pragma_table_info('summary', 'd');\n")
 	if err != nil {
 		return nil
 	}
@@ -485,25 +673,38 @@ var wordsRe = regexp.MustCompile(`\bwords\b`)
 var gvecRe = regexp.MustCompile(`\bgvec\b`)
 
 // Probe is probeLibrary: what a tree supports, one probe at a time per tree.
+// One that began before the last StaleProbe may have read the tree as it was
+// before a build wrote it: it is waited for, and another is run.
 func (r *Registry) Probe(ctx context.Context, indexRoot string) (Caps, error) {
 	a := abs(indexRoot)
 	r.mu.Lock()
-	if c, ok := r.probeCache[a]; ok && time.Since(c.at) < probeTTL {
-		r.mu.Unlock()
-		return c.caps, nil
-	}
-	if call, ok := r.probing[a]; ok {
+	for {
+		if c, ok := r.probeCache[a]; ok && time.Since(c.at) < probeTTL {
+			r.mu.Unlock()
+			return c.caps, nil
+		}
+		call, ok := r.probing[a]
+		if !ok {
+			break
+		}
+		current := call.gen == r.generation[a]
 		r.mu.Unlock()
 		<-call.done
-		return call.caps, call.err
+		if current {
+			return call.caps, call.err
+		}
+		r.mu.Lock()
 	}
-	call := &probeCall{done: make(chan struct{})}
+	call := &probeCall{done: make(chan struct{}), gen: r.generation[a]}
 	r.probing[a] = call
 	r.mu.Unlock()
 	// A probe outlives the request that started it, as Node's does.
 	call.caps, call.err = r.probeNow(context.WithoutCancel(ctx), a)
 	r.mu.Lock()
 	delete(r.probing, a)
+	if r.generation[a] != call.gen {
+		delete(r.probeCache, a)
+	}
 	r.mu.Unlock()
 	close(call.done)
 	return call.caps, call.err
@@ -518,12 +719,14 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 	r.mu.Lock()
 	was, hadWas := r.knownLocked()[a]
 	r.mu.Unlock()
+	// words and gvec: a sampled folder has the Studio's own table.
+	words, gvec := false, false
 	if exists(filepath.Join(a, "db.db")) {
 		caps.Index = true
 		if r.gufiInstalled() {
 			for _, db := range sampleDbs(a, 12) {
 				tried++
-				out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(db)+"' AS d;\nSELECT name FROM d.sqlite_master WHERE name IN ('words','gvec');\n")
+				out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(db))+"' AS d;\nSELECT name FROM d.sqlite_master WHERE name IN ('words','gvec');\n")
 				if err != nil {
 					failed++
 					lastError = firstLineOf(err.Error())
@@ -532,17 +735,26 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 					}
 					continue
 				}
-				if wordsRe.MatchString(out) {
-					caps.FullText = true
+				words = words || wordsRe.MatchString(out)
+				gvec = gvec || gvecRe.MatchString(out)
+				if !caps.ExtText || !caps.ExtVectors || !caps.ExtLegacy {
+					text, legacy, vecs := r.externalTables(ctx, db)
+					caps.ExtText = caps.ExtText || text
+					caps.ExtLegacy = caps.ExtLegacy || legacy
+					caps.ExtVectors = caps.ExtVectors || vecs
 				}
-				if gvecRe.MatchString(out) {
-					caps.Vectors = true
-				}
-				if caps.FullText && caps.Vectors {
+				caps.FullText = words || caps.ExtText
+				caps.Vectors = gvec
+				if words && gvec {
 					break
 				}
 			}
-			if caps.FullText && caps.Vectors {
+			// Exact from the sample alone only where it found the Studio's
+			// own tables both: text or vectors that were seen only in
+			// external databases are counted over the whole tree, which
+			// says whether any folder has words or gvec (ExtTextOnly,
+			// ExtVectorsOnly).
+			if words && gvec {
 				exactAt = nowISO()
 			} else if !(tried > 0 && failed == tried) {
 				recent := false
@@ -554,6 +766,11 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 				if recent {
 					caps.FullText = caps.FullText || was.Caps.FullText
 					caps.Vectors = caps.Vectors || was.Caps.Vectors
+					caps.ExtVectors = caps.ExtVectors || was.Caps.ExtVectors
+					caps.ExtText = caps.ExtText || was.Caps.ExtText
+					caps.ExtLegacy = caps.ExtLegacy || was.Caps.ExtLegacy
+					caps.ExtTextOnly = was.Caps.ExtTextOnly && !words && caps.ExtText
+					caps.ExtVectorsOnly = was.Caps.ExtVectorsOnly && !gvec && caps.ExtVectors
 					exactAt = was.ExactAt
 				} else {
 					count = true
@@ -612,8 +829,9 @@ func (r *Registry) countInBackgroundLocked(a string) {
 	}
 	r.counting[a] = true
 	gen := r.generation[a]
-	go func() {
-		w, v, ok := r.countTables(context.Background(), a)
+	started := r.background(func() {
+		c, ok := r.countTables(r.bgCtx, a)
+		w, v := c.Words, c.Vectors
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.counting, a)
@@ -622,18 +840,29 @@ func (r *Registry) countInBackgroundLocked(a string) {
 			return
 		}
 		cur, has := r.knownLocked()[a]
-		if !ok || !has || cur.Stale {
+		if !ok || !has || cur.Stale || r.bgCtx.Err() != nil {
 			return
 		}
-		cur.Caps.FullText = cur.Caps.FullText || w > 0
+		// Text and vectors in external databases below the folders the
+		// sample read.
+		cur.Caps.ExtText = cur.Caps.ExtText || c.ExtText > 0
+		cur.Caps.ExtVectors = cur.Caps.ExtVectors || c.ExtVectors > 0
+		cur.Caps.FullText = cur.Caps.FullText || w > 0 || cur.Caps.ExtText
 		cur.Caps.Vectors = cur.Caps.Vectors || v > 0
+		// No folder has words (gvec) beside text (vectors) in external
+		// databases: they are read from there alone.
+		cur.Caps.ExtTextOnly = cur.Caps.ExtText && w == 0
+		cur.Caps.ExtVectorsOnly = cur.Caps.ExtVectors && v == 0
 		cur.ExactAt = nowISO()
 		r.setKnownLocked(a, cur)
 		r.saveKnownLocked()
 		if fresh, ok := r.probeCache[a]; ok {
 			r.probeCache[a] = probeEntry{caps: cur.Caps, at: fresh.at}
 		}
-	}()
+	})
+	if !started {
+		delete(r.counting, a)
+	}
 }
 
 // CountedForTests waits until no tree is being counted.
@@ -662,7 +891,7 @@ func (r *Registry) StaleProbe(indexRoot string) {
 	}
 	r.mu.Unlock()
 	if r.gufiInstalled() {
-		go r.Probe(context.Background(), a)
+		r.background(func() { r.Probe(context.Background(), a) })
 	}
 }
 
@@ -735,7 +964,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		c = Caps{}
 	}
 	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
-		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a)}
+		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
+		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -751,7 +981,11 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	a := abs(d.IndexRoot)
 	l := Library{ID: d.ID, Label: d.Label, IndexRoot: a, Build: d.Build, Pinned: pinned,
 		Caps:   r.capsOf(a, func() Caps { return Caps{Index: exists(filepath.Join(a, "db.db"))} }),
-		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
+		Format: r.formatOf(a), ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log), CopyOf: d.CopyOf, Bucket: d.Bucket}
+	l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+	if d.Bucket != nil && r.bucketWrites != nil {
+		l.Writable, l.ReadOnlyWhy = r.bucketWrites(d)
+	}
 	if l.Label == "" {
 		l.Label = filepath.Base(a)
 		if l.Label == "" || l.Label == "/" {
@@ -795,7 +1029,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.IndexRoot == nil || *d.IndexRoot == "" || d.GufiBin == nil {
 			continue
 		}
-		l := Library{ID: d.ID, Label: d.Label, IndexRoot: RemoteRootOf(owner, d.ID),
+		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), DefaultLabel: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
 			Caps: Caps{Index: true, FullText: d.FullText != nil && *d.FullText, Vectors: d.Vectors != nil && *d.Vectors},
 			Site: d.Site, Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
 		if lbl := r.ReachedLabelOf(d); lbl != "" {
@@ -804,8 +1038,50 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		if d.Vectors == nil && d.Build == nil {
 			l.VectorsUnknown = true
 		}
+		if d.Ext.ExtText() {
+			l.ExtText, l.ExtVectorsOnly = true, d.Ext.ExtVectorsOnly()
+			l.Caps.ExtVectors = l.ExtVectorsOnly
+			l.Caps.ExtText, l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = true, true, l.ExtVectorsOnly
+		} else if f := d.ExtFound; f != nil {
+			// An index there in GUFI's format that the Studio did not write:
+			// what its connection test found.
+			l.Caps.ExtText, l.Caps.ExtVectors, l.Caps.ExtLegacy = f.Text, f.Vectors, f.Legacy
+			l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly = f.TextOnly(), f.VectorsOnly()
+			l.Caps.FullText = l.Caps.FullText || f.Text
+			l.ExtText, l.ExtVectorsOnly = l.Caps.ExtTextOnly, l.Caps.ExtVectorsOnly
+			l.ExtCounting = f.Counting()
+		}
+		// A person's space is theirs to write in, and so are a folder shared
+		// with them for writing and a library they built on one of their
+		// systems; every write runs as them (UserDef.WritableBy).
+		if d.WritableBy(owner, u.AuthEnabled) {
+			l.Writable = true
+			if d.Mine() {
+				l.Mine, l.Own = true, d.Own != nil
+			} else {
+				l.Space = true
+			}
+		} else if d.ReadOnly != nil {
+			l.ReadOnlyWhy = *d.ReadOnly
+		}
+		if d.Shared != nil {
+			l.SharedFrom = d.Shared.From
+			// Shown by its owner's name for it, where they gave one.
+			if n := r.ownerLabelOfShared(d); n != "" {
+				l.Label = n
+			}
+		}
 		if d.Build != nil {
-			l.Meaning, l.Depth = r.o.Settings.Meaning(d.ID), r.o.Settings.Depth(d.ID)
+			k := kb.StateKey(l.ID, l.IndexRoot)
+			l.Meaning, l.Depth = r.o.Settings.Meaning(k), r.o.Settings.Depth(k)
+		}
+		l.Access = UserAccess(d, l.Writable)
+		if u.AuthEnabled {
+			var with Sharing
+			if r.sharingFn != nil {
+				with = r.sharingFn(owner, d.ID)
+			}
+			l.Access.Who = WhoOpens(d, l.Writable, with)
 		}
 		out = append(out, l)
 	}
@@ -851,7 +1127,9 @@ func (r *Registry) learnReached(defs []UserDef) {
 // List is listLibraries: primary first, pinned, added, then the viewer's own.
 func (r *Registry) List(primaryLabel string, viewer Viewer) []Library {
 	if primaryLabel == "" {
-		primaryLabel = filepath.Base(r.o.KBRoot)
+		// The default name by mode, as the settings give it with no name
+		// saved; callers pass the effective one.
+		primaryLabel = settings.MainLabelFor(r.o.AuthEnabled)
 	}
 	seen := map[string]bool{PrimaryID: true}
 	out := []Library{r.primaryLibrary(primaryLabel)}
@@ -870,13 +1148,24 @@ func (r *Registry) List(primaryLabel string, viewer Viewer) []Library {
 			out = append(out, r.fromDef(d, group.pinned))
 		}
 	}
-	for _, u := range r.userLibrariesOf(viewer) {
+	for _, u := range append(r.ownedLibrariesOf(viewer), r.userLibrariesOf(viewer)...) {
 		if !seen[u.ID] {
 			seen[u.ID] = true
 			out = append(out, u)
 		}
 	}
+	r.applyNames(out, viewer, r.mainDefault())
 	return out
+}
+
+// mainDefault is the main library's name with none saved.
+func (r *Registry) mainDefault() string {
+	if r.o.MainDefault != nil {
+		if n := r.o.MainDefault(); n != "" {
+			return n
+		}
+	}
+	return settings.MainLabelFor(r.o.AuthEnabled)
 }
 
 // ProbeAll is probeAll: each library's capabilities refreshed.
@@ -903,6 +1192,50 @@ func (r *Registry) Get(id, primaryLabel string, viewer Viewer) (Library, error) 
 		}
 	}
 	return Library{}, apierr.New(404, "no library named %s", want)
+}
+
+// Find is Get for a library a person or the model names: by its id, else
+// by a name it is known by (Library.Names), the one the person sees, the
+// one everyone else sees, or the one it had before it was renamed, so what
+// was written with either still finds it. A name two libraries share names
+// neither. Routes that act on a library by its id use Get.
+func (r *Registry) Find(name, primaryLabel string, viewer Viewer) (Library, error) {
+	l, err := r.Get(name, primaryLabel, viewer)
+	if err == nil || strings.TrimSpace(name) == "" {
+		return l, err
+	}
+	if strings.ToLower(strings.TrimSpace(name)) == "all" {
+		return l, err
+	}
+	if found, ok := byName(r.List(primaryLabel, viewer), strings.TrimSpace(name)); ok {
+		return found, nil
+	}
+	return l, err
+}
+
+// byName is the one library in libs known by name, its shown name first.
+func byName(libs []Library, name string) (Library, bool) {
+	for _, pick := range []func(Library) []string{
+		func(l Library) []string { return []string{l.Label} },
+		Library.Names,
+	} {
+		var found []Library
+		for _, l := range libs {
+			for _, n := range pick(l) {
+				if strings.EqualFold(strings.TrimSpace(n), name) {
+					found = append(found, l)
+					break
+				}
+			}
+		}
+		if len(found) == 1 {
+			return found[0], true
+		}
+		if len(found) > 1 {
+			return Library{}, false
+		}
+	}
+	return Library{}, false
 }
 
 // RequireWritable is requireWritable.
@@ -937,7 +1270,7 @@ func (r *Registry) IDFor(label, indexRoot string) string {
 	if base == "" {
 		base = "library"
 	}
-	if strings.HasPrefix(base, "u-") {
+	if strings.HasPrefix(base, "u-") || ownedRe.MatchString(base) {
 		base = "lib-" + base
 		if len(base) > 34 {
 			base = base[:34]
@@ -958,6 +1291,9 @@ func (r *Registry) IDFor(label, indexRoot string) string {
 func (r *Registry) CheckNewID(id string) error {
 	if !idRe.MatchString(id) {
 		return apierr.New(400, "a library needs an id (letters, digits, dash, underscore) and an index root")
+	}
+	if ownedRe.MatchString(id) {
+		return apierr.New(409, "ids like %s are the Studio's own for people's bucket libraries", id)
 	}
 	if id == "all" {
 		return apierr.New(409, "all is reserved: it names every library at once")
@@ -1016,7 +1352,7 @@ func (r *Registry) AddBuilt(def Def) (Library, error) {
 	if err := r.CheckNewID(def.ID); err != nil {
 		return Library{}, err
 	}
-	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build}
+	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build, CopyOf: def.CopyOf, Bucket: def.Bucket}
 	if def.SourceRoot != nil && *def.SourceRoot != "" {
 		d.SourceRoot = ptr(abs(*def.SourceRoot))
 	}
@@ -1053,6 +1389,9 @@ func (r *Registry) AddedDefs() []Def {
 func (r *Registry) ModifyAdded(id string, fn func(*Def)) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if ownedRe.MatchString(id) {
+		return r.modifyOwnedLocked(id, fn)
+	}
 	defs := append([]Def{}, r.loadAddedLocked()...)
 	for i := range defs {
 		if defs[i].ID == id {
@@ -1091,6 +1430,129 @@ func (r *Registry) OnRemoved(fn func(id string)) { r.removedHooks = append(r.rem
 // SetBuildProgressSource is setBuildProgressSource.
 func (r *Registry) SetBuildProgressSource(fn func(id string) *BuildProgress) { r.progressOf = fn }
 
+// SetCopyRunningSource sets what says whether a copy library's look for
+// changes is running now, and its transfer once it has one (nil for none).
+func (r *Registry) SetCopyRunningSource(fn func(id string) (bool, *string)) { r.copyRunning = fn }
+
+// SetCopyEvery sets how often Studio looks for changes to a copy library's
+// location, in minutes (one of CopyEvery).
+func (r *Registry) SetCopyEvery(id string, every int) bool {
+	return r.ModifyAdded(id, func(d *Def) {
+		if d.CopyOf != nil {
+			c := *d.CopyOf
+			c.Every = every
+			d.CopyOf = &c
+		}
+	})
+}
+
+// SetBucketEvery sets how often Studio lists a bucket library again, in
+// minutes (one of BucketEvery).
+func (r *Registry) SetBucketEvery(id string, every int) bool {
+	return r.ModifyAdded(id, func(d *Def) {
+		if d.Bucket != nil {
+			b := *d.Bucket
+			b.Every = every
+			d.Bucket = &b
+		}
+	})
+}
+
+// SetBucketEndpoint changes the address an ACTIVATE bucket is asked at.
+func (r *Registry) SetBucketEndpoint(id, endpoint string) bool {
+	return r.ModifyAdded(id, func(d *Def) {
+		if d.Bucket != nil {
+			b := *d.Bucket
+			b.Endpoint = endpoint
+			d.Bucket = &b
+		}
+	})
+}
+
+// SetBucketText turns reading a bucket library's text on or off.
+func (r *Registry) SetBucketText(id string, on bool) bool {
+	return r.ModifyAdded(id, func(d *Def) {
+		if d.Bucket != nil {
+			b := *d.Bucket
+			b.Text = on
+			d.Bucket = &b
+		}
+	})
+}
+
+// SetBucketReadingSource is how Settings learns whether a bucket
+// library's text is being read now.
+func (r *Registry) SetBucketReadingSource(fn func(id string) bool) { r.bucketReading = fn }
+
+// SetBucketWritesSource is how a bucket library learns whether the Library
+// may write in it, and why not: an ACTIVATE bucket is written as the
+// person whose library it is, until the store refuses (internal/libapi).
+func (r *Registry) SetBucketWritesSource(fn func(d Def) (bool, string)) { r.bucketWrites = fn }
+
+// SetBucketListingSource is how Settings learns whether a bucket library
+// is being listed now.
+func (r *Registry) SetBucketListingSource(fn func(id string) bool) { r.bucketListing = fn }
+
+func (r *Registry) bucketStateFile(id string) string {
+	return filepath.Join(r.BuiltLibraryDir(id), "bucket.json")
+}
+
+// BucketState is what the last listing of a bucket library found; the
+// zero value before the first.
+func (r *Registry) BucketState(id string) BucketState {
+	var st BucketState
+	if raw, err := os.ReadFile(r.bucketStateFile(id)); err == nil {
+		json.Unmarshal(raw, &st)
+	}
+	return st
+}
+
+// WriteBucketState records what a listing of a bucket library found.
+func (r *Registry) WriteBucketState(id string, st BucketState) error {
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(r.BuiltLibraryDir(id), 0o755); err != nil {
+		return err
+	}
+	tmp := r.bucketStateFile(id) + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, r.bucketStateFile(id))
+}
+
+func (r *Registry) copyStateFile(id string) string {
+	return filepath.Join(r.BuiltLibraryDir(id), "copy.json")
+}
+
+// CopyState is what the last look at a copy library's location found; the
+// zero value before the first.
+func (r *Registry) CopyState(id string) CopyState {
+	var st CopyState
+	if raw, err := os.ReadFile(r.copyStateFile(id)); err == nil {
+		json.Unmarshal(raw, &st)
+	}
+	return st
+}
+
+// WriteCopyState records what a look at a copy library's location found.
+func (r *Registry) WriteCopyState(id string, st CopyState) error {
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(r.BuiltLibraryDir(id), 0o755); err != nil {
+		return err
+	}
+	tmp := r.copyStateFile(id) + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, r.copyStateFile(id))
+}
+
 // Remove is removeLibrary.
 func (r *Registry) Remove(id string) error {
 	lib, err := r.Get(id, "", Deployment)
@@ -1116,6 +1578,10 @@ func (r *Registry) Remove(id string) error {
 	}
 	os.Remove(filepath.Join(dir, "labels.json"))
 	os.Remove(filepath.Join(dir, "labels.json.bak"))
+	// The copies previews were made from: whole files of a place elsewhere.
+	os.RemoveAll(filepath.Join(r.o.IndexBase, "remote-previews", id))
+	kb.ForgetRenderings(r.o.IndexBase, id)
+	r.forgetName(r.deploymentNamesFile(), id, false)
 	for _, fn := range r.removedHooks {
 		fn(id)
 	}
@@ -1127,7 +1593,22 @@ func (r *Registry) Remove(id string) error {
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID)}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
+	}
+	if c := l.CopyOf; c != nil {
+		looking, running := r.copyRunning(l.ID)
+		v.CopyOf = &PublicCopyOf{CopyOf: *c, CopyState: r.CopyState(l.ID), Looking: looking, Running: running}
+	}
+	if b := l.Bucket; b != nil {
+		listing := false
+		if r.bucketListing != nil {
+			listing = r.bucketListing(l.ID)
+		}
+		reading := false
+		if r.bucketReading != nil {
+			reading = r.bucketReading(l.ID)
+		}
+		v.Bucket = &PublicBucket{BucketOf: *b, BucketState: r.BucketState(l.ID), Listing: listing, Reading: reading}
 	}
 	return v
 }
@@ -1136,7 +1617,7 @@ func (r *Registry) SettingsView(l Library) SettingsLibrary {
 func (r *Registry) ResetForTests(keepKnown bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.added, r.known = nil, nil
+	r.added, r.known, r.owned, r.ownedHash = nil, nil, nil, nil
 	r.probeCache = map[string]probeEntry{}
 	if !keepKnown {
 		os.Remove(r.capsFile())

@@ -1,0 +1,1896 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
+)
+
+// pw code as the chat engine. A conversation answered by pw code keeps one
+// pw code session (conversations.PWCodeLink): each message the person sends
+// goes to that session, and the session's events stream back into the chat
+// as the reply. The session has remote control on, so it also shows in PW
+// Code on the web, and it carries this Studio's MCP server with a token
+// sealed for the person, so its library tools search and read what they
+// may.
+//
+// Whose pw code runs it: on a Studio one person uses, this host's daemon
+// (the person's own account). Where sign-in is on, the person's own daemon
+// on the Studio's cluster, reached with their own ACTIVATE sign-in or key,
+// never the Studio's account. With no credential of theirs, pw code chat
+// is not offered.
+
+const (
+	engineStudio = "studio"
+	enginePWCode = "pwcode"
+	engineAuto   = "auto"
+
+	chatTokenPrefix = "studio-chat."
+	chatTokenKind   = "chat-mcp"
+	chatTokenTTL    = 7 * 24 * time.Hour
+	// pwcodeTurnLimit bounds one turn the Studio follows.
+	pwcodeTurnLimit = 4 * time.Hour
+	// pwcodeContextTurns and pwcodeContextChars bound what a session is
+	// told of the conversation it has not seen.
+	pwcodeContextTurns = 12
+	pwcodeContextChars = 2000
+)
+
+// pwState is the engine's state on the module.
+type pwState struct {
+	sealOnce sync.Once
+	seal     *keycookie.Sealer
+
+	mu    sync.Mutex
+	avail map[string]pwAvail
+	// down is, by site, why pw code last could not reach the Studio's tools.
+	down map[string]pwAvail
+	// turns is the turns the Studio follows in each conversation that has
+	// any: the one that runs, then those whose messages wait for it.
+	turns map[string][]*pwTurn
+	// here is, by viewer, the daemon their pw code chat reached a moment
+	// ago, for the Code page's reads.
+	here map[string]pwHereAt
+	// needs is whether the viewer's pw code has no model of its own.
+	needs map[string]pwNeedsAt
+	// commands is pw code's own commands, by release; releases is the one
+	// on each of the viewer's machines, as the platform last listed it.
+	commands *pwCommandStore
+	// last is the model each person chose last.
+	last     *lastModelStore
+	releases map[string]string
+	// sections: what the Studio's section of AGENTS.md was last written as, by
+	// person, machine and folder.
+	sections map[string]string
+	// relays is which cluster each machine the relay reaches is, and what
+	// its pw code was refused for last (pwcodeplatform.go).
+	relays map[string]*relayMachineSeen
+	// held is when each chat's session was last checked for another pw
+	// code holding it (holderCheck).
+	held map[string]time.Time
+	// stamped is the last time an id was made of (stamp).
+	stamped atomic.Int64
+	// waitCheck is watchWait's, for a test.
+	waitCheck time.Duration
+	// bg is what writes to the chats past the request that began it.
+	bg sync.WaitGroup
+}
+
+// following: the Studio still follows a turn in the conversation.
+func (m *Module) following(convID string) bool {
+	m.pw.mu.Lock()
+	defer m.pw.mu.Unlock()
+	_, ok := m.pw.turns[convID]
+	return ok
+}
+
+func (m *Module) follow(t *pwTurn) {
+	m.pw.mu.Lock()
+	if m.pw.turns == nil {
+		m.pw.turns = map[string][]*pwTurn{}
+	}
+	ts := m.pw.turns[t.convID]
+	if len(ts) > 0 {
+		t.ahead = ts[len(ts)-1]
+	}
+	m.pw.turns[t.convID] = append(ts, t)
+	m.pw.mu.Unlock()
+}
+
+func (m *Module) unfollow(t *pwTurn) {
+	m.pw.mu.Lock()
+	defer m.pw.mu.Unlock()
+	left := slices.DeleteFunc(m.pw.turns[t.convID], func(x *pwTurn) bool { return x == t })
+	if len(left) == 0 {
+		delete(m.pw.turns, t.convID)
+		return
+	}
+	m.pw.turns[t.convID] = left
+}
+
+// stamp is the time in milliseconds for a message's id, later than any
+// before it: two messages may come within one.
+func (s *pwState) stamp() string {
+	for {
+		was := s.stamped.Load()
+		now := max(time.Now().UnixMilli(), was+1)
+		if s.stamped.CompareAndSwap(was, now) {
+			return strconv.FormatInt(now, 10)
+		}
+	}
+}
+
+// running is the turn of the conversation's that runs, or nil; s.mu is held.
+func (s *pwState) running(convID string) *pwTurn {
+	if ts := s.turns[convID]; len(ts) > 0 {
+		return ts[0]
+	}
+	return nil
+}
+
+type pwAvail struct {
+	why string
+	// barred: pw code is not for this viewer here (no ACTIVATE sign-in of
+	// theirs, or none set up for this Studio), as against pw code being
+	// down or failing, which the Studio assistant does not answer for.
+	barred bool
+	at     time.Time
+	// ttl is how long the answer holds: a minute, and longer when this
+	// host's pw code did not start, so a chat does not wait on it often.
+	ttl time.Duration
+	// cli is whether this computer gave the Studio an ACTIVATE credential
+	// then (studioSignedIn): the pw CLI signed in or out at a terminal
+	// tells the Studio nothing, so a read that finds it changed asks again.
+	cli bool
+}
+
+func (m *Module) pwSealer() *keycookie.Sealer {
+	m.pw.sealOnce.Do(func() { m.pw.seal = keycookie.New(m.A.Cfg.IndexBase) })
+	return m.pw.seal
+}
+
+// chatToken is what a pw code chat session's MCP bearer seals: the person
+// it acts for (nil on a Studio without sign-in), the conversation, and
+// when it stops working. Harness is the outside harness one was made for,
+// whose calls get the tools that only read (harnesschat.go).
+type chatToken struct {
+	Kind string     `json:"k"`
+	User *auth.User `json:"u,omitempty"`
+	Conv string     `json:"c"`
+	Exp  int64      `json:"e"`
+
+	Harness string `json:"h,omitempty"`
+}
+
+func (m *Module) issueChatToken(u *auth.User, conv string) (string, error) {
+	return m.sealToken(chatToken{Kind: chatTokenKind, User: u, Conv: conv, Exp: time.Now().Add(chatTokenTTL).Unix()})
+}
+
+// issueHarnessChatToken is an outside harness's MCP bearer in conv, for u.
+func (m *Module) issueHarnessChatToken(u *auth.User, conv, harness string) (string, error) {
+	return m.sealToken(chatToken{Kind: chatTokenKind, User: u, Conv: conv, Harness: harness, Exp: time.Now().Add(chatTokenTTL).Unix()})
+}
+
+func (m *Module) sealToken(t chatToken) (string, error) {
+	b, err := json.Marshal(t)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := m.pwSealer().Encrypt(b)
+	if err != nil {
+		return "", err
+	}
+	return chatTokenPrefix + sealed, nil
+}
+
+// openChatToken is the token's grant, or false for anything else (a task
+// token, a forged or expired one).
+func (m *Module) openChatToken(tok string) (*chatToken, bool) {
+	return m.unsealToken(tok, chatTokenKind)
+}
+
+// unsealToken opens a token of kind.
+func (m *Module) unsealToken(tok, kind string) (*chatToken, bool) {
+	rest, ok := strings.CutPrefix(tok, chatTokenPrefix)
+	if !ok {
+		return nil, false
+	}
+	b, err := m.pwSealer().Decrypt(rest)
+	if err != nil {
+		return nil, false
+	}
+	var t chatToken
+	if json.Unmarshal(b, &t) != nil || t.Kind != kind || time.Now().Unix() > t.Exp {
+		return nil, false
+	}
+	return &t, true
+}
+
+// pwTarget is where a person's pw code chat runs.
+type pwTarget struct {
+	client    pwcode.Client
+	site      string
+	workspace string
+	// inSpace: workspace is the top of the person's own library.
+	inSpace bool
+	// folderPicked: workspace is a folder the person chose, which the
+	// Studio writes no instructions into (PWCodeLink.Picked).
+	folderPicked bool
+	// persona is the agent instructions the session's folder carries.
+	persona string
+	// chatModel is the model chosen under the message box, which a
+	// session moves to when its own is not offered (pwcodemodel.go);
+	// modelMoved says the session moved for this message.
+	chatModel string
+	// picked is the pw code model (and the allocation that bills it, nil
+	// for none given) the person chose in a new pw code chat before its
+	// first message, which its session is made with.
+	picked      string
+	pickedAlloc *string
+	modelMoved  bool
+	// start is what a session started on the Code page was asked for.
+	start startPick
+	// last is the model a new chat starts with where none is picked.
+	last lastModel
+	// modelStuck says the session should have moved and could not.
+	modelStuck bool
+	// relay: the session is on another machine, reached through the
+	// platform (pwcoderelay.go).
+	relay bool
+	// gone says, in one line, that the chat's session was no longer on
+	// its machine, and where the new one works (pwcodegone.go). moved: it
+	// is there still, and the chat went on in the Studio's own pw code.
+	gone  string
+	moved bool
+}
+
+func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
+
+// pwSites is the agent sites service, or nil where agents are not set up
+// (a test seam).
+var pwSites = agentsites.Current
+
+// pwcodeUnavailable says why pw code chat is not offered to r's viewer
+// (cheap: no workspace is made), or "" when it is. Answers are kept a
+// minute per viewer.
+func (m *Module) pwcodeUnavailable(ctx context.Context, r *http.Request) string {
+	why, _ := m.pwcodeAvailability(ctx, r)
+	return why
+}
+
+// pwcodeAvailability is pwcodeUnavailable's answer, and whether it bars
+// this viewer from pw code here (pwAvail.barred).
+func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (string, bool) {
+	who := userID(r)
+	cli := m.studioSignedIn()
+	m.pw.mu.Lock()
+	if a, ok := m.pw.avail[who]; ok && time.Since(a.at) < a.ttl && a.cli == cli {
+		m.pw.mu.Unlock()
+		return a.why, a.barred
+	}
+	m.pw.mu.Unlock()
+	why, barred, ttl := m.pwcodeCheck(ctx, r)
+	m.pw.mu.Lock()
+	if m.pw.avail == nil {
+		m.pw.avail = map[string]pwAvail{}
+	}
+	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: time.Now(), ttl: ttl, cli: cli}
+	m.pw.mu.Unlock()
+	return why, barred
+}
+
+// studioSignedIn says whether this computer gives the Studio an ACTIVATE
+// credential (PW_API_KEY, or the pw CLI signed in), read afresh: cheap.
+func (m *Module) studioSignedIn() bool {
+	return m.pf != nil && m.pf.HasActivate()
+}
+
+// forgetPWCodeAvailability drops what was kept of whether pw code is
+// offered to owner (a user id), or to everyone for "" (the Studio's own
+// access changed), so the next read asks again.
+func (m *Module) forgetPWCodeAvailability(owner string) {
+	m.pw.mu.Lock()
+	if owner == "" {
+		m.pw.avail = nil
+	} else {
+		delete(m.pw.avail, owner)
+	}
+	m.pw.mu.Unlock()
+}
+
+// pwcodeCheck is pwcodeUnavailable's answer, whether it bars the viewer
+// (pwAvail.barred), and how long it holds. pw code is offered only under
+// ACTIVATE: a Studio with no platform connected (one run on its own, with
+// any OpenAI-compatible endpoint) answers with the Studio assistant, and
+// asks nothing of pw code.
+func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool, time.Duration) {
+	s := pwSites()
+	if s == nil {
+		return "pw code is not set up on this Studio.", true, time.Minute
+	}
+	if m.A.Cfg.AuthEnabled() {
+		if user(r) == nil {
+			return "Sign in to use pw code.", true, time.Minute
+		}
+		if m.viewerPlatformKey(r) == "" {
+			return "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute
+		}
+		if userlibs.HomeCluster() == "" {
+			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.", true, time.Minute
+		}
+		// Its daemon is not asked; what it said last is kept.
+		if pe := s.Daemon.LastRefused(s.Daemon.Remote(m.pwSite(), m.viewerPlatformKey(r))); pe != nil {
+			return pe.Error(), false, platformWhyTTL
+		}
+		return "", false, time.Minute
+	}
+	needs := "pw code needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
+	signedIn := func() bool {
+		f := m.A.Providers.PlatformAvailable
+		return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
+	}
+	// The credential the chat keeps is read again by the routes that use
+	// it; a sign-in at a terminal reaches it here first.
+	if !signedIn() && m.pf != nil {
+		m.refreshAccess(r, 0)
+	}
+	if !signedIn() {
+		return needs, true, time.Minute
+	}
+	if err := m.localPWCodeRefused(); err != nil {
+		return apiMessage(err), true, time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	st, err := s.Daemon.EnsureDaemon(cctx)
+	if err != nil {
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			return pe.Error(), false, platformWhyTTL
+		}
+		if _, ok := unreached(err); ok || cctx.Err() != nil {
+			m.A.Log.Warn("pw code chat: pw code did not start here", "err", err.Error())
+			// Asked by a page that went away, nothing was learned: it is
+			// not kept for the next ask.
+			if ctx.Err() != nil {
+				return m.notAnswering(""), false, 0
+			}
+			return m.notAnswering(""), false, 5 * time.Minute
+		}
+		return "pw code did not start here: " + err.Error(), false, 5 * time.Minute
+	}
+	if why := pwcode.UnusableReason(st); why != "" {
+		return why, false, 5 * time.Minute
+	}
+	return "", false, time.Minute
+}
+
+// viewerPlatformKey is the viewer's own ACTIVATE credential (their sign-in
+// first, then a pasted key), or "".
+func (m *Module) viewerPlatformKey(r *http.Request) string {
+	if m.pf == nil {
+		return ""
+	}
+	v, err := m.pf.ViewerOf(r)
+	if err != nil || v.UserID() == "" {
+		return ""
+	}
+	return v.PlatformKey()
+}
+
+// conversationEngine is what answers c when nothing is picked for a
+// message (Conversation.AnsweredBy), "" for none yet.
+func conversationEngine(c *conversations.Conversation) string {
+	if c == nil {
+		return ""
+	}
+	return c.AnsweredBy()
+}
+
+// pwcodeWhyFor says why pw code cannot answer c for r's viewer, "" when it
+// can, and whether that bars the viewer (pwAvail.barred): a chat whose
+// session runs on another machine needs the relay, which only a platform
+// and the viewer's own ACTIVATE credential make, any other this Studio's
+// own pw code.
+func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (string, bool) {
+	if c != nil && c.PWCode != nil && c.PWCode.Relay {
+		why := m.relayUnavailable(r)
+		if why == "" {
+			if pe := m.relayRefused(r, c.PWCode.Machine); pe != nil {
+				return pe.Error(), false
+			}
+		}
+		return why, why != ""
+	}
+	return m.pwcodeAvailability(r.Context(), r)
+}
+
+// engineView is how a conversation stands for the chat bar and for its
+// next message (engineState).
+type engineView struct {
+	// newChat is the engine a new chat starts with, current the one this
+	// conversation answers with when the message picks none.
+	newChat, current string
+	// why says why pw code cannot answer the conversation, "" when it can.
+	why string
+	// toolsDown says why auto answers with the Studio assistant for now.
+	toolsDown string
+	// fallback is the note on a reply the Studio assistant gives in pw
+	// code's place: the conversation is pw code's (its own engine, the
+	// last choice, or the deployment's setting), but pw code is not for
+	// this viewer here. "" when the conversation's engine answers.
+	fallback string
+}
+
+// fallbackNote is the line under the Studio assistant's reply when it
+// answers a pw code chat for a viewer pw code is not for (engineView.
+// fallback). It is stored as a note after the reply, in markdown, its
+// links marked with engineNoteMark so the chat draws it as a quiet line.
+func fallbackNote(why string, c *conversations.Conversation) string {
+	s := "pw code is not available to you here, so the Studio answered. "
+	if strings.Contains(why, "Settings, Accounts") {
+		// Each such reason comes down to an ACTIVATE sign-in of the
+		// viewer's own.
+		s += "Sign in with ACTIVATE under [Settings, Accounts](#view=settings:accounts?open=activate&" + engineNoteMark + ") to switch back."
+	} else {
+		s += why + " [About switching](#view=help:chat?" + engineNoteMark + ")"
+	}
+	if c != nil && c.PWCode != nil && c.PWCode.Relay && c.PWCode.Session != "" {
+		where := c.PWCode.MachineName
+		if where == "" {
+			where = c.PWCode.Machine
+		}
+		if where == "" {
+			where = "its machine"
+		}
+		s += " The pw code session on " + where + " keeps running there, and does not see this reply."
+	}
+	return s
+}
+
+// engineNoteMark is in each link of a fallback note (fallbackNote), which
+// the chat's styles draw as a quiet line; the links' views ignore it.
+const engineNoteMark = "note=engine"
+
+// engineState is how a conversation stands for the chat bar and for its
+// next message, from one rule (engineView): a new chat starts with the
+// deployment's setting, where "auto" is pw code when it is offered and
+// reached the Studio's tools lately; a conversation answers with its own
+// engine, else the last choice for a new chat (hint), else a new chat's.
+// Where that is pw code and pw code is not for this viewer here (barred:
+// no ACTIVATE sign-in of theirs, say), the Studio assistant answers
+// instead, with a note; where pw code is only down, it does not.
+func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
+	why, barred := m.pwcodeWhyFor(r, c)
+	v := engineView{why: why}
+	switch setting := m.eff().ChatEngine; {
+	case setting == engineStudio:
+		v.newChat = engineStudio
+	case setting == enginePWCode:
+		v.newChat = enginePWCode
+	case why != "":
+		v.newChat = engineStudio
+	default:
+		v.newChat = enginePWCode
+		if down := m.toolsDown(m.pwSite()); down != "" {
+			v.toolsDown = "pw code could not reach this Studio's tools at " + down + " a few minutes ago, so the Studio answers new chats by default for now."
+			v.newChat = engineStudio
+		}
+	}
+	v.current = conversationEngine(c)
+	if v.current == "" {
+		v.current = v.newChat
+		if hint == enginePWCode || hint == engineStudio {
+			v.current = hint
+		} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
+			v.current = hint
+		}
+	} else if v.current != enginePWCode && v.current != engineStudio {
+		// An outside harness's chat, where it does not answer now.
+		if gone := m.harnessGone(r, v.current); gone != "" {
+			v.current = engineStudio
+			v.fallback = gone + " The Studio answered. [About switching](#view=help:chat?" + engineNoteMark + ")"
+		}
+	}
+	if barred {
+		if v.current == enginePWCode {
+			v.current = engineStudio
+			v.fallback = fallbackNote(why, c)
+		}
+		// A new chat of this viewer's starts with the Studio assistant.
+		v.newChat = engineStudio
+	}
+	return v
+}
+
+// engineFor is the engine that answers this message, and the note to put
+// under the reply when the Studio assistant answers in pw code's place
+// (engineView.fallback): the message's own pick when it names one, else
+// the conversation's (engineState). A message that picks pw code where pw
+// code cannot answer is an error, as is a pw code chat's where pw code is
+// down; one in a pw code chat whose viewer pw code is not for is the
+// Studio assistant's. The engine is kept on the conversation, so the next
+// message, from any browser, goes there too: a chat the Studio assistant
+// answered in pw code's place stays with it, as after any switch, until
+// the person switches it back.
+func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string, string, error) {
+	c := m.Conv.Get(convID)
+	engine, note := asked, ""
+	if h := m.harnessNamed(asked); h != nil {
+		if why := m.harnessWhy(user(r), h); why != "" {
+			return "", "", pwErr(409, why)
+		}
+	}
+	var why string
+	if engine == enginePWCode || engine == "" {
+		v := m.engineState(r, c, hint)
+		why = v.why
+		if engine == "" {
+			engine, note = v.current, v.fallback
+		}
+	}
+	if engine != enginePWCode {
+		if m.harnessNamed(engine) == nil {
+			engine = engineStudio
+		}
+	} else if why != "" && m.platformRefused(r, c, why) == nil {
+		return "", "", pwErr(409, why)
+	}
+	// (A refusal for pw code's platform is only what it said last: the
+	// message asks it again, and goes nowhere where it is still so.)
+	// A chat the Studio assistant answers in pw code's place is kept as
+	// the Studio assistant's once that reply is stored (answer), so one it
+	// could not answer either is still pw code's.
+	if c != nil && note == "" {
+		m.Conv.SetEngine(convID, engine)
+	}
+	return engine, note, nil
+}
+
+// localPWCodeRefused says why this computer's pw code is not used, on a
+// Studio of one: it signs in with the computer's ACTIVATE login, so with
+// none, or after Stop using the pw CLI, nothing reaches it (a daemon
+// already running included).
+func (m *Module) localPWCodeRefused() error {
+	if m.pf != nil && !m.pf.HasActivate() {
+		return pwErr(409, "pw code needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.")
+	}
+	return nil
+}
+
+// pwcodeTarget is the daemon and folder for a conversation's session: the
+// site and folder it already has, else the person's own (My library's
+// folder when it is on the Studio's cluster, else ~/studio-chat).
+func (m *Module) pwcodeTarget(ctx context.Context, r *http.Request, link *conversations.PWCodeLink) (*pwTarget, error) {
+	return m.pwcodeTargetIn(ctx, r, link, "")
+}
+
+// pwcodeTargetIn is pwcodeTarget for a session made in folder, one the
+// person chose on the machine the Studio drives for them, or "" for where
+// it works otherwise.
+func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conversations.PWCodeLink, folder string) (*pwTarget, error) {
+	if link != nil && link.Relay {
+		return m.relayTarget(r, link)
+	}
+	s := pwSites()
+	if s == nil {
+		return nil, pwErr(409, "pw code is not set up on this Studio.")
+	}
+	if !m.A.Cfg.AuthEnabled() {
+		if err := m.localPWCodeRefused(); err != nil {
+			return nil, err
+		}
+		if link != nil && link.Site == agentsites.Local && link.Workspace != "" {
+			return &pwTarget{client: s.Daemon.Local(), site: agentsites.Local, workspace: link.Workspace, folderPicked: link.Picked}, nil
+		}
+		if folder != "" {
+			return &pwTarget{client: s.Daemon.Local(), site: agentsites.Local, workspace: folder, folderPicked: true}, nil
+		}
+		return &pwTarget{client: s.Daemon.Local(), site: agentsites.Local, workspace: m.A.Cfg.KBRoot}, nil
+	}
+	u := user(r)
+	if u == nil {
+		return nil, pwErr(401, "Sign in to use pw code.")
+	}
+	key := m.viewerPlatformKey(r)
+	if key == "" {
+		return nil, pwErr(409, "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.")
+	}
+	site := userlibs.HomeCluster()
+	if site == "" {
+		return nil, pwErr(409, "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.")
+	}
+	if link != nil && link.Site == site && link.Workspace != "" {
+		return &pwTarget{client: s.Daemon.Remote(site, key), site: site, workspace: link.Workspace, folderPicked: link.Picked}, nil
+	}
+	if folder != "" {
+		return &pwTarget{client: s.Daemon.Remote(site, key), site: site, workspace: folder, folderPicked: true}, nil
+	}
+	ws := m.spaceFolderOn(u.Username, site)
+	inSpace := ws != ""
+	if ws == "" {
+		var err error
+		if ws, err = s.MakeWorkspace(ctx, site, key, m.chatHome(ctx, r, site)); err != nil {
+			return nil, err
+		}
+	}
+	return &pwTarget{client: s.Daemon.Remote(site, key), site: site, workspace: ws, inSpace: inSpace}, nil
+}
+
+// studioChatFolder is where a person's pw code chat works on the Studio's
+// cluster when they have no library of their own there.
+const studioChatFolder = "~/studio-chat"
+
+// spaceFolderOn is the folder of username's own library when it is on the
+// cluster site, else "".
+func (m *Module) spaceFolderOn(username, site string) string {
+	if f := m.A.Providers.SpaceFolder; f != nil {
+		if ssite, folder := f(username); folder != "" && sameCluster(ssite, site) {
+			return folder
+		}
+	}
+	return ""
+}
+
+// sameCluster: a and b name one cluster (pw://user/name or name).
+func sameCluster(a, b string) bool {
+	last := func(s string) string {
+		s = strings.TrimSuffix(s, "/")
+		if i := strings.LastIndex(s, "/"); i >= 0 {
+			return s[i+1:]
+		}
+		return s
+	}
+	return a != "" && last(a) == last(b)
+}
+
+// pwcodePrompt is what the Studio tells each pw code chat session: that
+// the studio MCP server is the fastest way into the libraries, and which of
+// its tools to reach for, by the names pw code gives them, in a session that
+// works in folder. chat: its calls are scoped to the chat's libraries.
+func (m *Module) pwcodePrompt(tools []ToolSpec, folder folderKind, chat bool) string {
+	return m.pwcodePromptFor(studioMCPName, tools, folder, chat)
+}
+
+// pwcodePromptFor is pwcodePrompt for a session whose MCP server for the
+// Studio is entry.
+func (m *Module) pwcodePromptFor(entry string, tools []ToolSpec, folder folderKind, chat bool) string {
+	e := m.eff()
+	t := func(n string) string { return entryPrefix(entry) + n }
+	g := newToolGuide(specNames(tools), t, chat)
+	g.folder, g.links = folder, true
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are answering in %s, an ACTIVATE Studio, through the person's chat.", e.AppName)
+	b.WriteString(" The " + entry + " MCP server is this Studio's index and tools. " + guideLead)
+	b.WriteString(g.read())
+	if g.has["write_kb_file"] {
+		b.WriteString(g.write() + " Its description gives the document layout and writing style, and its result reports a check of the writing.")
+		if _, err := os.Stat(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)); err == nil {
+			b.WriteString(" This library's conventions, " + conventionsFile + " at its top, set its own writing and document style; read it with " + t("read_kb_file") + " before you write a document, and follow it where it differs.")
+		}
+	}
+	if g.has["delegate"] {
+		b.WriteString("\n- When the person asks to delegate work, hand it to an agent or have it done in the background, call " + t("delegate") + " with the objective (and the agent instructions they name): it starts a pw code session of its own in a library folder, and the person follows it on the Code page. Do not do delegated work yourself in this chat. Give the person the link its result names, and check on it with " + t("agent_status") + " when they ask.")
+	}
+	b.WriteString(g.platform())
+	b.WriteString(g.rest() + " Your working folder is where you may write other files the person asks for.")
+	if m := strings.TrimSpace(e.KbMission); m != "" {
+		b.WriteString("\n\nAbout the libraries: ")
+		b.WriteString(m)
+	}
+	return b.String()
+}
+
+// pwcodeSession is the conversation's live session on t with the Studio's
+// tools connected, made when it has none, its own is gone, or its own lost
+// the tools; and whether it is new. A session that cannot reach the tools
+// at any of this Studio's addresses is a *studioToolsError.
+func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget, c *conversations.Conversation) (*conversations.PWCodeLink, bool, error) {
+	// A session continued from the Code page is the person's own: it is
+	// checked, never archived or replaced.
+	if l := c.PWCode; l != nil && l.Continued && l.Session != "" {
+		had := l.ToolsError
+		if err := m.continuedSession(ctx, r, t, l); err != nil {
+			return nil, false, err
+		}
+		if why := l.ToolsError; why != had {
+			m.Conv.UpdatePWCode(c.ID, l.Session, func(now *conversations.PWCodeLink) { now.ToolsError = why })
+		}
+		return l, false, nil
+	}
+	tools := m.chatTools(r, true)
+	want := specNames(tools)
+	// A session is kept while its MCP token has a day left.
+	planning := false
+	if l := c.PWCode; l != nil && l.Site == t.site && l.Session != "" {
+		d, err := pwcode.GetSession(ctx, t.client, l.Session)
+		if pwcode.NotStored(err) && !t.relay {
+			if err := m.sessionGone(ctx, r, t, l); err != nil {
+				return nil, false, err
+			}
+		}
+		// The chat asked to plan: so does the session that takes over.
+		planning = err == nil && jsonv.String(jsonv.Path(d, "permissionMode")) == pwcode.PlanMode
+		if err == nil && l.Persona == t.persona && pwFresh(l.CreatedAt) && jsonv.String(jsonv.Path(d, "archivedAt")) == "" {
+			ck := ensureStudioMCP(ctx, t.client, l.Session, want)
+			if ck.OK {
+				m.setToolsDown(t.site, "")
+				m.pwcodeModel(ctx, r, t, l)
+				if t.modelMoved || t.modelStuck {
+					m.Conv.UpdatePWCode(c.ID, l.Session, func(now *conversations.PWCodeLink) {
+						now.Model, now.ModelNote, now.ModelFrom = l.Model, l.ModelNote, l.ModelFrom
+					})
+				}
+				return l, false, nil
+			}
+			m.A.Log.Warn("pw code chat: the session lost the Studio's tools, so another starts", "session", l.Session, "detail", ck.Detail)
+			_, _ = pwcode.ArchiveSession(ctx, t.client, l.Session)
+		}
+	}
+	token, err := m.issueChatToken(user(r), c.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	e := m.eff()
+	// The tools that only read run without asking, in read-only mode too.
+	allowed := []any{}
+	for _, s := range tools {
+		if chatReadTools[s.Name] || chatNoAsk[s.Name] {
+			allowed = append(allowed, studioToolPrefix+s.Name)
+		}
+	}
+	m.studioSection(ctx, r, t, tools)
+	prompt := m.pwcodePrompt(tools, m.folderKind(r, t), true) + m.pickedPersonaPrompt(t)
+	// Where nobody chose a mode, the Studio's own machine starts in the
+	// default its composer shows; another machine holds a session to its
+	// own ceiling.
+	mode := e.PWCodePermissionMode
+	if !t.relay && t.start.mode == "" && !planning {
+		mode = m.ownStartMode(ctx, r, mode)
+	}
+	var tried []string
+	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
+		agents := jsonv.NewObject("studio", jsonv.NewObject(
+			"description", "ACTIVATE Studio chat",
+			"prompt", prompt,
+			"mcpServers", []any{jsonv.NewObject(studioMCPName, jsonv.NewObject(
+				"type", "http", "url", url,
+				"headers", jsonv.NewObject("Authorization", "Bearer "+token)))},
+		))
+		agentsJSON, err := jsonv.Marshal(agents)
+		if err != nil {
+			return nil, false, err
+		}
+		req := jsonv.NewObject("workspace", t.workspace, "remoteControl", true, "agent", "studio", "agentsJson", string(agentsJSON), "allowedTools", allowed)
+		if mode != "" {
+			req.Set("permissionMode", mode)
+		}
+		if planning {
+			req.Set("permissionMode", pwcode.PlanMode)
+		}
+		if t.start.mode != "" {
+			req.Set("permissionMode", t.start.mode)
+		}
+		if t.start.effort != "" {
+			req.Set("effort", t.start.effort)
+		}
+		if t.start.account != "" {
+			req.Set("claudeAccount", t.start.account)
+		}
+		if e.PWCodeModel != "" {
+			req.Set("model", e.PWCodeModel)
+		}
+		// The model the person chose before the first message wins over
+		// the Studio's, with the allocation that bills it.
+		if t.picked != "" {
+			req.Set("model", t.picked)
+			if t.pickedAlloc != nil {
+				req.Set("allocation", *t.pickedAlloc)
+			}
+		}
+		last := t.last
+		if t.picked != "" {
+			last = lastModel{}
+		}
+		s, err := m.createWithLast(auth.ContextWithUser(ctx, user(r)), r, t.client, req, last)
+		if err != nil {
+			return nil, false, m.goneErr(ctx, r, t, err)
+		}
+		id := jsonv.String(jsonv.Path(s, "id"))
+		if id == "" {
+			return nil, false, errors.New("pw code made no session")
+		}
+		if ck := ensureStudioMCP(ctx, t.client, id, want); !ck.OK {
+			m.A.Log.Warn("pw code chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
+			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
+			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
+			continue
+		}
+		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked}
+		if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
+			link.URL = jsonv.String(jsonv.Path(st, "remoteUrl"))
+			link.Model = jsonv.String(jsonv.Path(st, "model"))
+		}
+		m.pwcodeModel(ctx, r, t, link)
+		m.Conv.SetPWCode(c.ID, link)
+		m.choseModel(r, t.picked, t.pickedAlloc, t.relay)
+		m.setToolsDown(t.site, "")
+		return link, true, nil
+	}
+	why := strings.Join(tried, " or ")
+	m.setToolsDown(t.site, why)
+	return nil, false, &studioToolsError{detail: why}
+}
+
+// pwFresh: a session made at created still has a day of its token left.
+func pwFresh(created string) bool {
+	at, err := time.Parse(time.RFC3339Nano, created)
+	return err == nil && time.Since(at) < chatTokenTTL-24*time.Hour
+}
+
+// pwcodeContext is the conversation the session has not seen, before the
+// person's new message: every earlier turn for a new session, else those
+// after its last reply.
+func pwcodeContext(c *conversations.Conversation, fresh bool, current string) string {
+	return contextBetween(c, contextAfter(c, fresh), "", current)
+}
+
+// contextAfter is the id of the last message the session has seen, "" for
+// none of the conversation.
+func contextAfter(c *conversations.Conversation, fresh bool) string {
+	switch {
+	case fresh || c.PWCode == nil:
+		return ""
+	case c.PWCode.Owed != nil:
+		return c.PWCode.Owed.After
+	}
+	return c.PWCode.LastMessage
+}
+
+// contextBetween is pwcodeContext for the messages after one, up to
+// another ("" for all there are).
+func contextBetween(c *conversations.Conversation, after, upto, current string) string {
+	msgs := c.Messages
+	at := func(id string) int {
+		return slices.IndexFunc(msgs, func(mm conversations.Message) bool { return mm.ID == id })
+	}
+	start, end := 0, len(msgs)
+	if after != "" {
+		if start = at(after) + 1; start == 0 {
+			start = end
+		}
+	}
+	if i := at(upto); upto != "" && i >= start {
+		end = i + 1
+	}
+	var lines []string
+	for _, mm := range msgs[start:end] {
+		// A fallback note (fallbackNote) is about pw code, not for it.
+		if mm.ID == current || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
+			continue
+		}
+		who := "The person"
+		if mm.Role == "assistant" {
+			who = "The Studio"
+			if mm.Model != nil && strings.HasPrefix(*mm.Model, "pw code") {
+				who = "You, in an earlier session"
+			} else if mm.Model != nil && strings.HasPrefix(mm.ID, harnessReplyPrefix) {
+				who, _, _ = strings.Cut(*mm.Model, " · ")
+			}
+		}
+		text := *mm.Content
+		if r := []rune(text); len(r) > pwcodeContextChars {
+			text = string(r[:pwcodeContextChars]) + " [cut]"
+		}
+		lines = append(lines, who+": "+text)
+	}
+	if len(lines) > pwcodeContextTurns {
+		lines = lines[len(lines)-pwcodeContextTurns:]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	// A session that answered here before is told what came since; a new
+	// one, what came before it.
+	head := "Earlier in this conversation, before you joined it:"
+	if start > 0 {
+		head = "In this conversation since your last reply:"
+	}
+	return head + "\n\n" + strings.Join(lines, "\n\n") + "\n\nThe person's new message:\n\n"
+}
+
+// streamPWCode answers the message with the conversation's pw code session.
+func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody, convID string) error {
+	ctx := r.Context()
+	content, msgID := "", deref(body.UserMessageID)
+	// What the person attached in the chat's composer goes to the session
+	// with the message (pwcodeattach.go).
+	var attached []string
+	for i := len(body.Messages) - 1; i >= 0; i-- {
+		var mm struct {
+			Role          string   `json:"role"`
+			Content       any      `json:"content"`
+			AttachmentIDs []string `json:"attachment_ids"`
+		}
+		if json.Unmarshal(body.Messages[i], &mm) == nil && mm.Role == "user" {
+			content, _ = mm.Content.(string)
+			attached = mm.AttachmentIDs
+			break
+		}
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	// pw code works as the chat's owner: another person's message to an
+	// existing chat does not start or reach a session there.
+	if old := m.Conv.Get(convID); old != nil {
+		if _, err := m.ownPWChat(r, convID); err != nil {
+			res.event("error", reqbody.O("message", pwSaid(apiMessage(err)), "kind", "pwcode"))
+			return nil
+		}
+	}
+	m.Conv.RecordUserTurn(convID, msgID, content, body.ParentMessageID, owner)
+	// machine is the one a first message was to start on, which the chat
+	// does not have yet.
+	machine := ""
+	fail := func(err error) error {
+		// pw code where it would go is not signed in: what to do, and the
+		// machine, which Check again asks afresh.
+		var signIn *signInError
+		if errors.As(err, &signIn) {
+			res.event("error", reqbody.O("message", signIn.si.Message, "kind", "pwcode", "signIn", signIn.si))
+			return nil
+		}
+		// pw code there runs on another ACTIVATE platform: nothing went.
+		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
+			m.forgetPWCodeAvailability(userID(r))
+			where := pe.JSON()
+			if machine != "" {
+				where.Set("machine", machine)
+			}
+			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
+			return nil
+		}
+		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
+		return nil
+	}
+	if strings.TrimSpace(content) == "" && len(attached) == 0 {
+		return fail(errors.New("there is no message to send"))
+	}
+	c := m.Conv.Get(convID)
+	if c == nil {
+		return fail(errors.New("the conversation is gone"))
+	}
+	// A session works in the folder of the conversation's agent
+	// instructions; choosing others starts a session in theirs.
+	persona := ""
+	if body.Agent != nil {
+		persona = extensions.NormalizeName(*body.Agent)
+	}
+	prior := c.PWCode
+	if prior != nil && !prior.Continued && prior.Persona != persona {
+		prior = nil
+	}
+	// Where the person chose to start it counts for the session a first
+	// message makes; a later one works in the folder they chose then.
+	start, err := m.startFor(r, body, c, prior)
+	if err != nil {
+		return fail(err)
+	}
+	if machine = start.machine; machine != "" {
+		if prior, err = m.startElsewhere(ctx, r, body, start, persona); err != nil {
+			return fail(err)
+		}
+		m.Conv.SetPWCode(convID, prior)
+		if c = m.Conv.Get(convID); c == nil {
+			return fail(errors.New("the conversation is gone"))
+		}
+	}
+	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
+	if err != nil {
+		return fail(err)
+	}
+	// Not sent where pw code cannot reach a model: it would retry for
+	// minutes and then fail.
+	if !t.relay {
+		if err := m.signInBefore(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), directMachine); err != nil {
+			return fail(err)
+		}
+	}
+	t.chatModel = StripAvailabilityMark(jsString(body.Model))
+	// A pick is for the session a first message makes: one the chat has
+	// already keeps its own model.
+	if prior == nil || prior.Session == "" {
+		t.picked, t.pickedAlloc = strings.TrimSpace(deref(body.PWCodeModel)), body.PWCodeAllocation
+		t.start.effort = pwcodeEffort(body.PWCodeEffort)
+		t.last = m.startModel(r)
+		// The mode chosen for the Studio's own machine (startFor); another
+		// machine's session started with its own (startElsewhere).
+		if start.machine == "" {
+			t.start.mode = start.mode
+		}
+	}
+	if old := c.PWCode; old != nil && prior == nil && !old.Continued && old.Session != "" && old.Site == t.site {
+		_, _ = pwcode.ArchiveSession(ctx, t.client, old.Session)
+	}
+	if prior == nil && (c.PWCode == nil || !c.PWCode.Continued) {
+		m.personaFolder(r, t, persona)
+	} else if prior != nil {
+		t.persona = prior.Persona
+	}
+	link, fresh, err := m.pwcodeSession(ctx, r, t, c)
+	if err != nil {
+		// The Studio assistant answers when pw code cannot have the tools.
+		var down *studioToolsError
+		if errors.As(err, &down) {
+			return err
+		}
+		return fail(m.signedOutFirst(ctx, r, t, err))
+	}
+	if c = m.Conv.Get(convID); c == nil {
+		return fail(errors.New("the conversation is gone"))
+	}
+	// The link as the chat has it now, which another request may have
+	// changed as the session was checked.
+	if c.PWCode == nil || c.PWCode.Session != link.Session {
+		return fail(pwErr(409, "This chat went on in another session as the message was sent. Send it again."))
+	}
+	link = c.PWCode
+	carried := pwcodeContext(c, fresh, msgID)
+	// The page takes the message from here, once the session is there; one
+	// with attachments is sent from here, which has them.
+	takes := body.OpensSession && carried == "" && len(attached) == 0
+	opens := body.OpensSession && len(attached) == 0 && slashLine.MatchString(strings.TrimSpace(content))
+	if opens {
+		// A command takes no turns with it: they go with the first message
+		// sent from the view.
+		m.Conv.DropUserTurn(convID, msgID)
+		link.Owed = owedTurns(c, fresh, carried, msgID)
+	}
+	// The session's tool calls run in the scope of this message; the
+	// session is told of a scope it has not seen.
+	scopeNote := ""
+	if note := m.pwScope(r, body, link); !t.relay && !opens && (note != link.ScopeNote || (fresh && note != "")) {
+		link.ScopeNote = note
+		scopeNote = "Scope from the Studio's chat bar: " + firstNonEmpty(note, "the person's default libraries.") + "\n\n"
+	}
+	// A session on another machine is given the Studio's instructions with
+	// its first message: nothing else takes them there.
+	told := ""
+	if link.Untold {
+		told = m.relayInstructions(r)
+	}
+	m.changeLink(c, func(l *conversations.PWCodeLink) {
+		l.Library, l.LabelScope, l.Tools = link.Library, link.LabelScope, link.Tools
+		if scopeNote != "" {
+			l.ScopeNote = link.ScopeNote
+		}
+		if opens {
+			l.Owed = link.Owed
+		}
+	})
+	link = c.PWCode
+	if fresh || start.machine != "" {
+		m.learnAtStart(r, t.client, link)
+	}
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
+	if opens {
+		m.handFirst(res, convID, msgID, content, nil)
+		return nil
+	}
+	if takes {
+		fail = func(err error) error {
+			m.handFirst(res, convID, msgID, content, err)
+			return nil
+		}
+	}
+	if err := m.refusedLine(content); err != nil {
+		return fail(err)
+	}
+	d, err := pwcode.GetSession(ctx, t.client, link.Session)
+	if err != nil {
+		return fail(err)
+	}
+	after := int64(0)
+	if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
+		after = int64(n)
+	}
+	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
+	text := scopeNote + carried + withAttachments(content, images, note) + told
+
+	// The turn runs on past the request, so its reply is recorded when the
+	// person has left; the request writes its events while it lasts.
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pwcodeTurnLimit)
+	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
+		client: t.client, key: m.viewerPlatformKey(r), machine: firstNonEmpty(relayName(link), agentSiteName(t.site))}
+	if !t.relay {
+		turn.cluster = m.clusterOfTarget(t)
+	}
+	events := make(chan *jsonv.Object, 256)
+	followErr := make(chan error, 1)
+	go func() {
+		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
+			select {
+			case events <- ev:
+				return true
+			case <-tctx.Done():
+				return false
+			}
+		})
+		close(events)
+	}()
+	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
+	if err != nil {
+		cancel()
+		return fail(m.goneErr(ctx, r, t, err))
+	}
+	if link.Owed != nil || told != "" {
+		m.changeLink(c, func(l *conversations.PWCodeLink) {
+			l.Owed = nil
+			if told != "" {
+				l.Untold = false
+			}
+		})
+	}
+	// One continued from elsewhere has its name already.
+	if told != "" && link.LastMessage == "" {
+		m.nameTold(r, c, t, content)
+	}
+	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))
+	m.giveWaitingName(r, c, t)
+	m.follow(turn)
+	m.pw.bg.Go(func() {
+		defer cancel()
+		turn.run(events, followErr)
+	})
+	select {
+	case <-turn.done:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// pwTurn follows one turn of a pw code session into the chat.
+type pwTurn struct {
+	m      *Module
+	res    *sseWriter
+	convID string
+	// link is the chat's as the turn started, the turn's own copy: what
+	// the chat keeps may have changed since.
+	link    *conversations.PWCodeLink
+	parent  *string
+	id      string
+	started time.Time
+	done    chan struct{}
+
+	content  strings.Builder
+	parts    []conversations.Part
+	model    string
+	failed   string
+	finished bool
+	// stopped: the person stopped the turn (Stop), so its ending in an
+	// error is what they asked for (under m.pw.mu).
+	stopped bool
+	// asks is the approvals the session has asked for in this turn and
+	// not had answered (under m.pw.mu).
+	asks []*jsonv.Object
+	// spaceChanged queues the build of the person's space when the
+	// session works in it; nil when it does not. wrote: the turn ran a
+	// tool of pw code's own that may change files (its Studio tools tell
+	// the index themselves).
+	spaceChanged func()
+	wrote        bool
+	// client reaches the session; cluster is the cluster it runs on ("" for
+	// a machine reached otherwise), machine its name, and key the viewer's,
+	// whose answers about the machine's sign-in are kept.
+	client                pwcode.Client
+	cluster, machine, key string
+	// signIn is set when the turn showed that pw code there is not signed
+	// in to ACTIVATE; told: the turn was stopped for it.
+	signIn *pwcode.SignIn
+	told   bool
+	// said is what pw code said that showed it.
+	said string
+	// waits: the message waited for another turn, and none of its own has
+	// been seen yet. dropped: it will have none (withdrawn, watchWait);
+	// cancel ends the following. All under m.pw.mu.
+	waits, dropped bool
+	cancel         context.CancelFunc
+	// ahead is the turn followed before it, nil for none.
+	ahead *pwTurn
+}
+
+// machineID is the id Check again names the turn's machine by.
+func (t *pwTurn) machineID() string {
+	if t.link != nil && t.link.Relay && t.link.Machine != "" {
+		return t.link.Machine
+	}
+	return directMachine
+}
+
+// sawSignIn notes that pw code where the turn runs cannot reach ACTIVATE
+// for want of a sign-in, and stops the turn, which would retry for
+// minutes before failing the same way.
+func (t *pwTurn) sawSignIn(said string, expired, stop bool) {
+	if t.said == "" {
+		t.said = strings.TrimSpace(strings.SplitN(said, "\n", 2)[0])
+	}
+	if t.signIn == nil {
+		var si pwcode.SignIn
+		if s := pwSites(); s != nil {
+			si = s.Daemon.NoteSignIn(t.cluster, t.key, t.machine, expired)
+			if t.link != nil && t.link.Site == agentsites.Local {
+				const stop = "pw code daemon stop"
+				si.Message = strings.ReplaceAll(si.Message, stop, s.Daemon.Command(t.link.Session, stop))
+			}
+		} else {
+			si = pwcode.SignIn{State: pwcode.SignedOut, Machine: t.machine, Message: pwcode.SignInMessage(t.machine, "", expired)}
+		}
+		si.MachineID = t.machineID()
+		t.signIn = &si
+		t.emit("pwcode_signin", reqbody.O("conversationId", t.convID, "signIn", si))
+	}
+	if stop && !t.told && t.client != nil && t.link != nil {
+		t.told = true
+		client, session := t.client, t.link.Session
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, _ = pwcode.InterruptSession(ctx, client, session)
+		}()
+	}
+}
+
+// pwReadOnlyTools are pw code's own tools that change no file.
+var pwReadOnlyTools = map[string]bool{"read": true, "grep": true, "glob": true, "ls": true, "list": true,
+	"webfetch": true, "websearch": true, "todoread": true, "todowrite": true}
+
+// workspaceSpace is how a turn tells the person's space that it changed,
+// when the session's folder is in it: pw code's own tools write there on
+// disk, which the space's index does not hear of, so the turn's end
+// queues its build as a write from the Library does. nil when the folder
+// is not in the space.
+func (m *Module) workspaceSpace(r *http.Request, link *conversations.PWCodeLink) func() {
+	f := m.A.Providers.SpaceFolder
+	u := user(r)
+	if link == nil || link.Relay || link.Workspace == "" || f == nil || u == nil || kb.SpaceFiles == nil {
+		return nil
+	}
+	site, folder := f(u.Username)
+	folder = strings.TrimSuffix(folder, "/")
+	ws := strings.TrimSuffix(link.Workspace, "/")
+	if folder == "" || !sameCluster(site, link.Site) || (ws != folder && !strings.HasPrefix(ws, folder+"/")) {
+		return nil
+	}
+	lib, ok := ownSpaceLib(r)
+	if !ok {
+		return nil
+	}
+	// The turn ends after the request has.
+	rr := r.WithContext(context.WithoutCancel(r.Context()))
+	return func() { kb.SpaceFiles.Changed(rr, lib, nil) }
+}
+
+func (t *pwTurn) mine(ev *jsonv.Object) bool {
+	id := jsonv.String(jsonv.Path(ev, "turnId"))
+	return id == "" || t.id == "" || id == t.id
+}
+
+func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
+	// The turn stops being followed before done is closed, so a status read
+	// as soon as the reply ends does not still say answering.
+	defer close(t.done)
+	defer t.m.unfollow(t)
+	defer func() { t.ahead = nil }()
+	for ev := range events {
+		if t.handle(ev) {
+			t.afterAhead()
+			t.finish()
+			return
+		}
+	}
+	err := <-followErr
+	if t.isDropped() {
+		return
+	}
+	if err != nil && t.failed == "" {
+		t.failed = "lost the session's events: " + err.Error()
+	}
+	if t.failed == "" {
+		t.failed = "the session's events ended before the reply did"
+	}
+	t.afterAhead()
+	t.finish()
+}
+
+// afterAhead waits for the turn before this one to be kept: each is
+// followed by itself, and its end may be heard later.
+func (t *pwTurn) afterAhead() {
+	if t.ahead == nil {
+		return
+	}
+	select {
+	case <-t.ahead.done:
+	case <-time.After(10 * time.Second):
+	}
+}
+
+// studioToolPrefix is how pw code names the Studio's MCP tools. The chat
+// shows them by their own names, which its renderers know.
+const studioToolPrefix = "mcp__studio__"
+
+// handle passes one event on; true when the turn has ended.
+func (t *pwTurn) handle(ev *jsonv.Object) bool {
+	str := func(k string) string { return jsonv.String(jsonv.Path(ev, k)) }
+	if t.id != "" && str("turnId") == t.id {
+		t.begun()
+	}
+	switch str("type") {
+	case "state":
+		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))
+		if u := jsonv.String(jsonv.Path(ev, "state", "remoteUrl")); u != "" && u != t.link.URL {
+			t.link.URL = u
+			t.m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.URL = u })
+			t.emit("pwcode", reqbody.O("session", t.link.Session, "url", u, "site", t.link.Site, "workspace", t.link.Workspace, "model", t.link.Model, "modelNote", t.link.ModelNote))
+		}
+	case "chunk":
+		if t.mine(ev) {
+			s := str("content")
+			t.content.WriteString(s)
+			t.emit("content", reqbody.O("text", s))
+		}
+	case "reasoning":
+		if s := str("content"); s != "" && t.mine(ev) {
+			t.emit("reasoning", reqbody.O("text", s))
+		}
+	case "tool_start":
+		if t.mine(ev) {
+			id := str("callId")
+			name, studios := studioTool(str("name"))
+			if !studios && !pwReadOnlyTools[strings.ToLower(name)] {
+				t.wrote = true
+			}
+			t.parts = append(t.parts, conversations.Part{Kind: "tool_call", ID: id, Name: name, Args: str("args"), Status: "running"})
+			t.emit("tool", reqbody.O("phase", "call", "id", id, "name", name, "args", str("args")))
+		}
+	case "tool_end":
+		if t.mine(ev) {
+			id, result := str("callId"), str("result")
+			name, _ := studioTool(str("name"))
+			// pw code marks a failed call by its result's first word.
+			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || strings.HasPrefix(result, "Error:")
+			for i := range t.parts {
+				if t.parts[i].ID == id {
+					status := "ok"
+					if bad {
+						status = "error"
+					}
+					t.parts[i].Status = status
+					r := sliceRunes(result, 4000)
+					t.parts[i].Result = &r
+				}
+			}
+			t.emit("tool", reqbody.O("phase", "result", "id", id, "name", name, "summary", firstLine(result, 160), "error", bad))
+		}
+	case "approval_request":
+		a := jsonv.Obj(jsonv.Path(ev, "approval"))
+		if a != nil {
+			// A Studio tool is asked for by its own name.
+			for _, k := range []string{"tool", "command"} {
+				if v, studios := studioTool(jsonv.String(jsonv.Path(a, k))); studios {
+					a.Set(k, v)
+				}
+			}
+			t.ask(a)
+			t.emit("pwcode_approval", reqbody.O("conversationId", t.convID, "session", t.link.Session, "url", t.link.URL, "approval", a))
+		}
+	case "approval_resolved":
+		t.answered(str("approvalId"))
+		t.emit("pwcode_approval_resolved", reqbody.O("conversationId", t.convID, "approvalId", str("approvalId")))
+	case "notice":
+		// pw code retries a model call that failed: one that failed for
+		// want of a sign-in fails every time.
+		if failed, expired := pwcode.SignInFailure(str("content")); failed && t.mine(ev) {
+			t.sawSignIn(str("content"), expired, true)
+		}
+	case "warning":
+		if s := str("content"); strings.HasPrefix(s, "mcp studio:") {
+			t.m.A.Log.Warn("pw code chat: the Studio's MCP server did not connect", "session", t.link.Session, "detail", s)
+			t.emit("reasoning", reqbody.O("text", "\n↳ the Studio's library tools did not connect to pw code\n"))
+		}
+	case "error":
+		if t.mine(ev) {
+			t.failed = firstNonEmpty(str("content"), str("message"), "pw code reported an error")
+			if failed, expired := pwcode.SignInFailure(t.failed); failed {
+				t.sawSignIn(t.failed, expired, false)
+			}
+			return true
+		}
+	case "done":
+		if t.mine(ev) {
+			if s := str("content"); s != "" {
+				if t.content.Len() == 0 {
+					t.emit("content", reqbody.O("text", s))
+				}
+				t.content.Reset()
+				t.content.WriteString(s)
+			}
+			t.model = jsonv.String(jsonv.Path(ev, "turn", "model"))
+			return true
+		}
+	}
+	return false
+}
+
+func (t *pwTurn) finish() {
+	if t.finished {
+		return
+	}
+	t.finished = true
+	m := t.m
+	if t.wrote && t.spaceChanged != nil {
+		t.spaceChanged()
+	}
+	messageID := "pwc-" + m.pw.stamp()
+	content := t.content.String()
+	m.pw.mu.Lock()
+	stopped := t.stopped
+	m.pw.mu.Unlock()
+	// A turn cancelled where the Studio did not stop it: a Stop pressed in
+	// the session's view, or the session closed. Where pw code there is
+	// not signed in, that is why it was stopped (it retried for minutes).
+	canceled := !stopped && t.signIn == nil && pwcode.Canceled(t.failed)
+	if canceled && t.cluster != "" && t.key != "" {
+		if s := pwSites(); s != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if si := s.Daemon.CheckSignIn(ctx, t.cluster, t.key, t.machine, false); si.Blocks() {
+				si.MachineID = t.machineID()
+				t.signIn = &si
+				t.emit("pwcode_signin", reqbody.O("conversationId", t.convID, "signIn", si))
+			}
+			cancel()
+		}
+	}
+	raw := ""
+	if t.signIn != nil && t.failed != "" && strings.TrimSpace(content) == "" {
+		raw, t.failed = firstNonEmpty(t.said, t.failed), ""
+		content = t.signIn.Message
+		t.emit("content", reqbody.O("text", content))
+	} else if canceled && t.signIn == nil {
+		stopped = true
+	}
+	if stopped && t.failed != "" {
+		// A stopped turn ends with the daemon's error for it (its model
+		// call cancelled): it was stopped, not failed.
+		t.failed = ""
+		if strings.TrimSpace(content) == "" {
+			content = "Stopped."
+			t.emit("content", reqbody.O("text", content))
+		}
+	}
+	if t.failed != "" && strings.TrimSpace(content) == "" {
+		content = "pw code did not finish this reply: " + t.failed
+		t.emit("content", reqbody.O("text", content))
+	}
+	model := t.model
+	if model == "" {
+		model = t.link.Model
+	}
+	shown := "pw code"
+	if model != "" {
+		shown += " · " + model
+	}
+	calls := 0
+	for i := range t.parts {
+		if t.parts[i].Status == "running" {
+			t.parts[i].Status = "error"
+		}
+		calls++
+	}
+	reasoning := ""
+	if calls > 0 {
+		s := "s"
+		if calls == 1 {
+			s = ""
+		}
+		reasoning = fmt.Sprintf("pw code ran %d tool call%s in %ds.", calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		t.emit("reasoning", reqbody.O("text", reasoning))
+	}
+	// What pw code said, behind the reply's details toggle.
+	if raw != "" {
+		said := "What pw code on " + t.machine + " said: " + raw
+		if reasoning != "" {
+			reasoning += "\n\n"
+			said = "\n\n" + said
+		}
+		reasoning += strings.TrimPrefix(said, "\n\n")
+		t.emit("reasoning", reqbody.O("text", said))
+		m.A.Log.Warn("pw code chat turn did not finish: pw code there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
+	}
+	m.Conv.RecordReply(t.convID, conversations.Message{
+		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
+		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
+	})
+	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
+	if t.failed != "" {
+		m.A.Log.Warn("pw code chat turn did not finish", "session", t.link.Session, "why", t.failed)
+	}
+	t.emit("done", reqbody.O("content", content, "finishReason", "stop", "model", shown, "messageId", messageID))
+	if t.res != nil {
+		t.res.end()
+	}
+}
+
+// sliceRunes is s cut to n runes.
+func sliceRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// apiMessage is an error's message for the person: an apierr's own text.
+func apiMessage(err error) string {
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		return ae.Message
+	}
+	return err.Error()
+}
+
+func firstLine(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return sliceRunes(s, n)
+}
+
+func firstNonEmpty(vs ...string) string {
+	for _, v := range vs {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ---- routes ----
+
+func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+	// What answers in chat for this person, and whether pw code is offered.
+	// For a conversation (?conversation=), by the same rule its next
+	// message is sent by (engineState): default is what a new chat starts
+	// with, current what this one answers with, and pwcode whether pw
+	// code can answer it, with why not.
+	h("GET /api/chat/engine", func(w http.ResponseWriter, r *http.Request) error {
+		var c *conversations.Conversation
+		if id := r.URL.Query().Get("conversation"); id != "" {
+			if v, err := m.visibleChat(r, id); err == nil {
+				c = v
+			}
+		}
+		v := m.engineState(r, c, r.URL.Query().Get("last"))
+		def, current, why, down := v.newChat, v.current, v.why, v.toolsDown
+		var reason, tools any
+		if why != "" {
+			reason = why
+		}
+		if down != "" {
+			tools = down
+		}
+		// model is the one Settings names for pw code, which a new chat's
+		// session runs on unless the person picks another first ("" for
+		// pw code's own); lastModel, where it names none, the one the
+		// person chose last, with the allocation that billed it.
+		last := m.startModel(r)
+		agent := ""
+		if c != nil && c.Harness != nil {
+			agent = c.Harness.Agent
+		}
+		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
+			"pwcode", why == "", "reason", reason, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"harnesses", m.harnessList(r), "harnessAgent", agent))
+	})
+	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
+	// Whether a new pw code chat needs a model chosen first.
+	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
+		return reqbody.OK(w, reqbody.O("needed", m.pwcodeNeedsModel(r)))
+	})
+	// The person switches what answers a conversation, between turns.
+	h("PUT /api/chat/conversations/{id}/engine", func(w http.ResponseWriter, r *http.Request) error {
+		c, err := m.ownChat(r, r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		b, err := reqbody.Read(r)
+		if err != nil {
+			return err
+		}
+		engine := jsString(b.M()["engine"])
+		outside := m.harnessNamed(engine)
+		if engine != enginePWCode && engine != engineStudio && outside == nil {
+			return apierr.New(400, "engine is pwcode, studio, or a harness this Studio offers")
+		}
+		if m.Conv.Answering(c.ID) || m.following(c.ID) {
+			return apierr.New(409, "A reply is being written in this chat; switch when it ends.")
+		}
+		// The menu offers pw code only where it can answer (engineState).
+		if engine == enginePWCode {
+			if why, _ := m.pwcodeWhyFor(r, c); why != "" {
+				return pwErr(409, why)
+			}
+		}
+		if outside != nil {
+			if why := m.harnessWhy(user(r), outside); why != "" {
+				return pwErr(409, why)
+			}
+		}
+		m.Conv.SetEngine(c.ID, engine)
+		return reqbody.OK(w, reqbody.O("engine", engine))
+	})
+	// The conversation's pw code session as it is now: whether a turn is
+	// running, what it waits to be approved, and where it shows on the web,
+	// so a page that lost the reply's stream picks the turn up again.
+	h("GET /api/chat/pwcode/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		// A chat pw code has not answered has nothing to show.
+		if c, err := m.visibleChat(r, r.PathValue("id")); err != nil {
+			return err
+		} else if c.PWCode == nil || c.PWCode.Session == "" {
+			return reqbody.OK(w, reqbody.O("session", nil, "status", "idle", "answering", false, "approvals", []any{}))
+		}
+		c, t, err := m.ownPWCode(r)
+		if err != nil {
+			return err
+		}
+		d, err := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
+		if err != nil {
+			return err
+		}
+		approvals := jsonv.Arr(jsonv.Path(d, "approvals"))
+		if approvals == nil {
+			approvals = []any{}
+		}
+		// How the session's studio server stands, for the chat bar's menu.
+		var tools any
+		if t.relay {
+			// The platform does not pass a session's MCP state on, so the
+			// menu says what is known: whether pw code on that machine has
+			// this Studio, which sessions started there since have.
+			tools = reqbody.O("connected", false, "count", 0, "relay", true, "has", c.PWCode.HasTools, "machineHas", m.bridgePrefs().get(m.toolsWho(r), c.PWCode.Machine).URL != "")
+		} else if s, err := studioMCPState(r.Context(), t.client, c.PWCode.Session); err == nil && s != nil {
+			v, _ := s.Get("connected")
+			_, n := serverTools(s)
+			tools = reqbody.O("connected", jsonv.Truthy(v) && jsonv.String(jsonv.Path(s, "err")) == "", "count", n, "error", jsonv.String(jsonv.Path(s, "err")))
+		}
+		var codePage any
+		if c.PWCode.Continued && c.PWCode.Machine != "" {
+			codePage = CodePageLink(c.PWCode.Machine, c.PWCode.Session)
+		}
+		return reqbody.OK(w, reqbody.O("session", c.PWCode.Session, "url", c.PWCode.URL, "status", jsonv.String(jsonv.Path(d, "status")),
+			"answering", m.following(c.ID), "approvals", approvals, "tools", tools, "continued", c.PWCode.Continued, "codePage", codePage, "model", c.PWCode.Model, "modelNote", c.PWCode.ModelNote,
+			"relay", c.PWCode.Relay, "machine", relayMachine(c.PWCode)))
+	})
+	// A chat whose session runs on another machine moves to a new session
+	// there, which has the tools pw code on that machine has now (a session
+	// keeps the ones it started with); its next message gives the new
+	// session the conversation so far. The old session is left as it is.
+	h("POST /api/chat/pwcode/{id}/new-session", func(w http.ResponseWriter, r *http.Request) error {
+		c, t, err := m.ownPWCode(r)
+		if err != nil {
+			return err
+		}
+		if !t.relay {
+			return pwErr(409, "This chat's session is one the Studio reaches itself: it checks the tools before each message.")
+		}
+		if m.Conv.Answering(c.ID) || m.following(c.ID) {
+			return pwErr(409, "A reply is being written in this chat; start a new session when it ends.")
+		}
+		has := m.bridgePrefs().get(m.toolsWho(r), c.PWCode.Machine).URL != ""
+		if relayed, up, why := m.toolsRelayReady(r.Context(), r, c.PWCode.Machine, 15*time.Second); relayed && !up {
+			return pwErr(502, "A new session would not have the Studio's tools: "+relayDownWhy(firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine), why)+". Try again in a moment.")
+		}
+		link := m.newRelaySession(r.Context(), t, c, has)
+		if link.err != nil {
+			return link.err
+		}
+		m.Conv.SetPWCode(c.ID, link.link)
+		m.Conv.SetEngine(c.ID, enginePWCode)
+		m.A.Log.Info("pw code chat: started a new session on the chat's machine", "conversation", c.ID, "machine", link.link.Machine, "from", c.PWCode.Session, "session", link.link.Session)
+		return reqbody.OK(w, reqbody.O("session", link.link.Session, "url", link.link.URL, "model", link.link.Model, "machine", relayMachine(link.link)))
+	})
+	h("POST /api/chat/pwcode/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) error {
+		c, t, err := m.ownPWCode(r)
+		if err != nil {
+			return err
+		}
+		// The turn is marked before the session is stopped: its error for
+		// the stop can reach the chat before the interrupt is answered.
+		m.pw.mu.Lock()
+		turn := m.pw.running(c.ID)
+		if turn != nil {
+			turn.stopped = true
+		}
+		m.pw.mu.Unlock()
+		if _, err := pwcode.InterruptSession(r.Context(), t.client, c.PWCode.Session); err != nil {
+			if turn != nil {
+				m.pw.mu.Lock()
+				turn.stopped = false
+				m.pw.mu.Unlock()
+			}
+			return err
+		}
+		return reqbody.OK(w, reqbody.O("ok", true))
+	})
+	h("POST /api/chat/pwcode/{id}/approvals/{approval}", func(w http.ResponseWriter, r *http.Request) error {
+		c, t, err := m.ownPWCode(r)
+		if err != nil {
+			return err
+		}
+		return m.answerApproval(w, r, c, t)
+	})
+	// The same for the session the Code page has open, in a chat or not.
+	h("POST /api/chat/pwcode/page/{machine}/{id}/approvals/{approval}", func(w http.ResponseWriter, r *http.Request) error {
+		c, t, err := m.proxiedSession(r)
+		if err != nil {
+			return err
+		}
+		return m.answerApproval(w, r, c, t)
+	})
+}
+
+// answerApproval sends the viewer's answer to what their session waits on.
+func (m *Module) answerApproval(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget) error {
+	approval := r.PathValue("approval")
+	if !approvalRe(approval) {
+		return pwErr(400, "not an approval id")
+	}
+	rb, err := reqbody.Read(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Allowed bool   `json:"allowed"`
+		Message string `json:"message"`
+		// An ask's answers, one per question, or chat to talk them
+		// through instead; a plan's feedback with a rejection.
+		Answers []askAnswer `json:"answers"`
+		Chat    bool        `json:"chat"`
+		Kind    string      `json:"kind"`
+		// Mode is what an approved plan leaves plan mode into.
+		Mode string `json:"mode"`
+	}
+	if rb.Present {
+		_ = json.Unmarshal(rb.Raw, &in)
+	}
+	if in.Kind == "ask" {
+		answer, err := askAnswerBody(in.Answers, in.Chat)
+		if err != nil {
+			return err
+		}
+		if _, err := pwcode.AnswerApproval(r.Context(), t.client, c.PWCode.Session, approval, answer); err != nil {
+			return asPage(c, err)
+		}
+		return reqbody.OK(w, reqbody.O("ok", true))
+	}
+	answer := jsonv.NewObject("allowed", in.Allowed)
+	mode := ""
+	if in.Kind == "plan" && in.Allowed {
+		mode = planMode(in.Mode, t.relay)
+		answer.Set("mode", mode)
+	} else if in.Kind == "plan" && !in.Allowed {
+		if msg := sliceRunes(strings.TrimSpace(in.Message), 2000); msg != "" {
+			answer.Set("feedback", msg)
+		}
+	} else if !in.Allowed {
+		msg := sliceRunes(strings.TrimSpace(in.Message), 500)
+		if msg == "" {
+			msg = "Denied from the Studio."
+		}
+		answer.Set("denyMessage", msg)
+	}
+	if _, err := pwcode.AnswerApproval(r.Context(), t.client, c.PWCode.Session, approval, answer); err != nil {
+		return asPage(c, err)
+	}
+	if mode != "" {
+		m.logModeChange(r, c, t, mode, "chat plan answer")
+	}
+	return reqbody.OK(w, reqbody.O("ok", true))
+}
+
+// planMode is the mode an approved plan's session leaves plan mode into.
+// pw code changes the mode only when the answer names one, so without it
+// the session stays in plan mode and refuses every edit. The direct path
+// takes auto, as the terminal's Approve does; through the relay the
+// machine refuses a mode above its remote ceiling, accept-edits unless its
+// owner widened it, so that is the default there.
+func planMode(asked string, relay bool) string {
+	switch asked {
+	case "auto", "accept-edits":
+		if !(relay && asked == "auto") {
+			return asked
+		}
+	}
+	if relay {
+		return "accept-edits"
+	}
+	return "auto"
+}
+
+// ownPWChat is the viewer's own chat id: 404 where they cannot see it, 403
+// where it is someone else's shared with them.
+func (m *Module) ownPWChat(r *http.Request, id string) (*conversations.Conversation, error) {
+	c, err := m.visibleChat(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if m.A.Cfg.AuthEnabled() {
+		u := user(r)
+		if u == nil || c.Owner == nil || *c.Owner != u.Username {
+			return nil, pwErr(403, "Only the person whose chat this is can direct its pw code session.")
+		}
+	}
+	return c, nil
+}
+
+func approvalRe(s string) bool {
+	if s == "" || len(s) > 80 {
+		return false
+	}
+	for _, c := range s {
+		if !(c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// ownPWCode is the viewer's own conversation with a pw code session, and
+// that session's daemon reached as them.
+func (m *Module) ownPWCode(r *http.Request) (*conversations.Conversation, *pwTarget, error) {
+	c, err := m.ownPWChat(r, r.PathValue("id"))
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.PWCode == nil || c.PWCode.Session == "" {
+		return nil, nil, pwErr(409, "This chat has no pw code session.")
+	}
+	t, err := m.pwcodeTarget(r.Context(), r, c.PWCode)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.site != c.PWCode.Site {
+		return nil, nil, pwErr(409, "This chat's pw code session is on "+c.PWCode.Site+", which this Studio does not reach for you.")
+	}
+	return c, t, nil
+}
+
+// emit writes one event to the request following the turn, when one is:
+// a turn the Studio records in the background has none.
+func (t *pwTurn) emit(name string, payload any) {
+	if t.res != nil {
+		t.res.event(name, payload)
+	}
+}

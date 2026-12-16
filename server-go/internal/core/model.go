@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -28,8 +29,7 @@ import (
 //	bytes    that many bytes of UTF-8 JSON, padded with spaces to a multiple of 4
 //	bytes    the arrays, back to back, in the order the header names them
 //
-// The cache (INDEX_BASE/model-cache/<path>.mdl) is the same file Node
-// writes, byte for byte, so either server serves the other's. STEP is
+// The cache (kb.Roots.ModelCachePath) holds the same bytes Node writes. STEP is
 // meshed by OpenCascade: occt-import-js's WebAssembly, as Node runs it, here
 // under wazero (internal/stepmesh) from the module scripts/occt/prepare.mjs
 // prepares (OcctWasm: STUDIO_OCCT_WASM, else beside the server binary, else
@@ -52,10 +52,6 @@ func ResolveKb(rel, base string) (string, error) {
 		return "", apierr.New(400, "path escapes the knowledge base root")
 	}
 	return abs, nil
-}
-
-func (c *Core) modelCache(rel string) string {
-	return filepath.Join(c.a.Cfg.IndexBase, "model-cache", rel+".mdl")
 }
 
 // ParseSTL is model.ts's parseStl: binary when the size says so, else
@@ -186,26 +182,26 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 	if rel == "" {
 		return apierr.New(400, "path required")
 	}
-	// The cache key is the path in the main folder, and the library and
-	// path for a model in another library on this host.
-	key := rel
-	var abs string
+	// The mesh is kept by library (its StateKey, "" for the main library)
+	// and path.
+	var libKey, abs string
 	var err error
 	if lib := r.URL.Query().Get("library"); lib != "" && lib != kb.PrimaryID && kb.Default != nil {
-		var id string
-		if id, rel, abs, err = kb.Default.SourceFile(r); err != nil {
+		if libKey, rel, abs, err = kb.Default.SourceFile(r); err != nil {
 			return err
 		}
-		key = filepath.Join("libraries", id, rel)
 	} else if abs, err = ResolveKb(rel, c.a.Cfg.KBRoot); err != nil {
 		return err
+	}
+	if libKey == "" {
+		rel = kb.InRoot(abs, c.a.Cfg.KBRoot, rel)
 	}
 	suffix := strings.ToLower(filepath.Ext(abs))
 	if !modelSuffixes[suffix] {
 		return apierr.New(415, "not a supported 3D model type")
 	}
 	st, err := os.Stat(abs)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return apierr.New(404, "not found")
 	}
 	if err != nil {
@@ -215,7 +211,7 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 		mb := func(n int64) string { return strconv.Itoa(int(math.Round(float64(n)/(1024*1024)))) + " MB" }
 		return apierr.New(413, "this model is %s and the inline preview stops at %s", mb(st.Size()), mb(MaxModelBytes))
 	}
-	cached := c.modelCache(key)
+	cached := kb.RootsFrom(c.a.Cfg).ModelCachePath(libKey, rel)
 	if cst, err := os.Stat(cached); err == nil && cst.ModTime().After(st.ModTime()) {
 		return sendModel(w, cached)
 	}
@@ -263,7 +259,7 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 		c.log.Info("model: STEP meshed", "path", rel, "bytes", len(buf), "ms", ms, "meshes", len(meshes))
 		data = stepmesh.Encode("step", stepmesh.Triangles(meshes), meshes)
 	}
-	if err := os.MkdirAll(filepath.Dir(cached), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cached), 0o700); err != nil {
 		return err
 	}
 	tmp := cached + "." + strconv.Itoa(os.Getpid()) + ".tmp"

@@ -16,15 +16,19 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/mcpclient"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
 )
 
@@ -49,24 +53,57 @@ func init() {
 
 // Module is the track's state.
 type Module struct {
-	A     *app.App
-	Keys  *modelkeys.Store
-	LLM   *llm.Client
-	Conv  *conversations.Store
-	Tools Tools
-	Convs *conversations.Routes
+	// where is what each chat worked with and the place its person chose
+	// for its writes (where.go).
+	whereOnce sync.Once
+	where     *chatTouches
+	A         *app.App
+	Keys      *modelkeys.Store
+	LLM       *llm.Client
+	Conv      *conversations.Store
+	Tools     Tools
+	Convs     *conversations.Routes
 	// Ext is the deployment's extensions (skills, agents, custom tools).
 	Ext *extensions.Set
 	// MCP is the client for the attached MCP servers.
-	MCP    remoteTools
-	mcp    *mcpclient.Client
-	Plat   Platform
-	pf     *platform.Platform
-	held   *heldStore
-	prompt promptCache
+	MCP  remoteTools
+	mcp  *mcpclient.Client
+	Plat Platform
+	pf   *platform.Platform
+	held *heldStore
+	// made is which documents were made from which library file.
+	made *renderStore
+	// writeMu orders a write to a library file and a read of one as the
+	// source of a document: tool calls of one round run side by side.
+	writeMu sync.Mutex
+	prompt  promptCache
 
 	accessMu sync.Mutex
-	access   Access
+	// bridgeVisits is when each person's pw code session elsewhere last
+	// reached the Studio's tools (mcpbridge.go).
+	bridgeMu     sync.Mutex
+	bridgeVisits map[string]bridgeVisit
+	// bridgeReachK is whether each person's machines reach the Studio
+	// (mcpreach.go).
+	bridgeReachK *bridgeReachKept
+	// bridgeBusy is whose setup runs now (mcpsetup.go); bridgeRunFn and
+	// bridgeMachineFn stand in for pw ssh and the platform's machine list
+	// in tests.
+	bridgeBusy       map[string]bool
+	bridgePrefStore  *bridgePrefStore
+	bridgeRunFn      bridgeRunner
+	bridgeMachineFn  bridgeMachineFn
+	bridgeMachinesFn bridgeMachinesFn
+	bridgeAttachFn   bridgeAttachFn
+	bridgeReachFn    func(r *http.Request) (url, why string)
+	bridgeClustersFn bridgeClustersFn
+	// relays are the tools relays over pw ssh (toolsrelay.go),
+	// toolsStudioID the id their entries name this Studio by, and
+	// toolsRelaySpawnFn stands in for their pw ssh in tests.
+	relays            *toolsRelays
+	toolsStudioID     string
+	toolsRelaySpawnFn toolsRelaySpawn
+	access            Access
 
 	listings *listingCache
 	noCap    *noTokenCap
@@ -83,6 +120,26 @@ type Module struct {
 
 	// Corpus is the libraries and search pair the corpus tools read.
 	Corpus *Corpus
+
+	// The transfer tools' service (made by xferOf on first use) and the
+	// viewer they act as (transfertools.go); approved and noted are the
+	// assistant's transfers that ran and those whose note is written.
+	xferMu     sync.Mutex
+	xfer       *transfers.Service
+	xferOf     func() *transfers.Service
+	xferViewer func(r *http.Request) (transfers.Viewer, error)
+	approved   map[string]bool
+	noted      map[string]bool
+	// notes holds a conversation's notes back while a reply streams there.
+	notes *noteQueue
+	// pw is pw code chat's state (pwcodechat.go).
+	pw pwState
+	// live is the Studio assistant's replies running now (liveturn.go).
+	live liveTurns
+	// harnesses are the outside harnesses a chat may be answered by, and
+	// harnessTurns their replies running now (harnesschat.go).
+	harnesses    []harnessEntry
+	harnessTurns harnessTurns
 }
 
 // Default is the registered module.
@@ -98,33 +155,57 @@ func New(a *app.App) *Module {
 	m.MCP = remoteTools{m.mcp}
 	m.pf = platform.Of(a)
 	m.Plat = m.pf
+	// Whether pw code may run on Claude Code accounts here, for everything
+	// that starts or changes a pw code session (pwcode.CreateSession) and
+	// the routes that offer the accounts.
+	pwcode.ClaudeCode = pwcode.NewClaudeCodePolicy(a.Cfg.IndexBase,
+		func() string { return a.Settings.Effective().ClaudeCodeAccounts }, a.Settings.PersonalInstall)
+	// Whether pw code is offered to a person is kept a minute; it is asked
+	// again once their ACTIVATE sign-in or key changes, or the Studio's own.
+	if m.pf != nil {
+		m.pf.OnAccessChanged(func() { m.forgetPWCodeAvailability("") })
+	}
+	prev := a.Providers.CredentialChanged
+	a.Providers.CredentialChanged = func(owner string) {
+		m.forgetPWCodeAvailability(owner)
+		if prev != nil {
+			prev(owner)
+		}
+	}
 	m.held = newHeldStore(a.Cfg.IndexBase)
+	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
-	m.LLM = llm.New(m.gatewayBase, m.GatewayKey)
+	m.Keys.SignIn = func(sub string) string {
+		if f := a.Providers.SignInKey; f != nil {
+			return f(sub)
+		}
+		return ""
+	}
+	m.LLM = llm.New(m.gatewayBase, m.deploymentModelsKey)
 	m.Conv = conversations.New(a.Cfg.IndexBase, a.Cfg.KBRoot, conversations.Hooks{
-		Label: func(ctx context.Context, paths, add []string) error {
-			if a.Providers.ApplyLabels == nil {
-				return nil
-			}
-			return a.Providers.ApplyLabels(ctx, nil, paths, add, nil)
-		},
-		Reindex: func(ctx context.Context, rel string) error {
-			if a.Providers.IndexDirMS == nil {
-				return nil
-			}
-			_, err := a.Providers.IndexDirMS(ctx, rel)
-			return err
-		},
 		Log: func(msg string) { a.Log.Warn(msg) },
 	})
 	m.listings = newListingCache()
 	m.noCap = loadNoTokenCap(a.Cfg.IndexBase)
 	m.Corpus = newCorpus(a)
 	m.rag = newRagState(m)
+	m.xferOf = func() *transfers.Service { return transfers.Of(a) }
+	m.xferViewer = func(r *http.Request) (transfers.Viewer, error) { return transfers.ViewerOf(a, r) }
+	m.approved, m.noted = map[string]bool{}, map[string]bool{}
+	m.notes = newNoteQueue()
+	m.harnesses = m.outsideHarnesses()
 	return m
 }
 
-func (m *Module) eff() settings.Effective { return m.A.Settings.Effective() }
+func (m *Module) eff() settings.Effective {
+	e := m.A.Settings.Effective()
+	// A custom tool runs a command as the Studio's own account: on a
+	// Studio with sign-in, only as its administrators last saved them.
+	if !m.A.Settings.CustomToolsApproved(e) {
+		e.CustomTools = []json.RawMessage{}
+	}
+	return e
+}
 
 // known is whether this server knows the viewer: with sign-in off there is
 // one, and with the front verifying identity it is the front's.
@@ -167,7 +248,18 @@ func (m *Module) cred(r *http.Request) *modelkeys.Cred {
 	if id != "" {
 		m.Keys.Hydrate(id, r.Header.Get("Cookie"))
 	}
-	return m.Keys.Resolve(id)
+	return m.Keys.ResolveOrSignIn(id)
+}
+
+// platformCred is the credential for the person's work on the platform
+// (pw code, the platform's tools, workflows): their own sign-in, else
+// their ACTIVATE key; never their endpoint's key.
+func (m *Module) platformCred(r *http.Request) *modelkeys.Cred {
+	id := userID(r)
+	if id != "" {
+		m.Keys.Hydrate(id, r.Header.Get("Cookie"))
+	}
+	return m.Keys.ResolvePlatform(id)
 }
 
 /* ---- the gateway and the deployment credential ---- */
@@ -193,15 +285,33 @@ func (m *Module) contextName() *string {
 	return m.access.ContextName
 }
 
-// GatewayKey is gateway.ts's gatewayKey: a shared personal key, else the
-// deployment's (PW_API_KEY, else the pw CLI's credential).
+// GatewayKey is the deployment's own credential (PW_API_KEY, else the pw
+// CLI's), "" after Stop using the pw CLI. On a Studio several people use
+// it is the administrator's and serves only housekeeping that acts as no
+// person; work for a person uses deploymentModelsKey or platformKey. A key
+// someone shared with the deployment is no longer used.
 func (m *Module) GatewayKey() string {
-	if k := m.Keys.SharedKey(); k != "" {
-		return k
+	if m.pf != nil && m.pf.Stopped() {
+		return ""
 	}
 	m.accessMu.Lock()
 	defer m.accessMu.Unlock()
 	return m.access.DeploymentKey
+}
+
+// deploymentModelsKey is the key a model call for a person without a
+// credential of their own uses: on a Studio of one the owner's
+// (GatewayKey); on a Studio several people use only an OpenAI-compatible
+// endpoint the administrator set, never the administrator's ACTIVATE
+// credential, so "" where the gateway is an ACTIVATE platform's.
+func (m *Module) deploymentModelsKey() string {
+	if !m.A.Cfg.AuthEnabled() {
+		return m.GatewayKey()
+	}
+	if m.pf == nil || m.pf.PlatformGateway() {
+		return ""
+	}
+	return m.GatewayKey()
 }
 
 // refreshAccess is ensureFreshAccess(ms) and a reread of the platform
@@ -229,7 +339,11 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m := New(a)
 	Default = m
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
-		mux.Handle(pattern, apierr.Handler(a.Log, fn))
+		mux.Handle(pattern, apierr.Handler(a.Log, func(w http.ResponseWriter, r *http.Request) error {
+			// A viewer at the Studio keeps their tools relays (toolsrelay.go).
+			m.toolsRelayTouch(r)
+			return fn(w, r)
+		}))
 	}
 	m.Convs = &conversations.Routes{
 		Store:         m.Conv,
@@ -250,11 +364,26 @@ func Register(mux *http.ServeMux, a *app.App) {
 			if v := m.viewerOf(r); v != nil {
 				w.ViewerID = v.ID
 			}
+			if a.Cfg.AuthEnabled() {
+				w.Admin = mainlib.Admin(mainlib.Of(a, r))
+			}
 			return w, true
 		},
-		ToNode: m.toNode,
+		Renamed: m.chatRenamed,
+		ToNode:  m.toNode,
 	}
+	codesessions.Listed, codesessions.Renamed = m.pageListed, m.pageRenamed
+	codesessions.Gone, codesessions.Missing, codesessions.MissingNow = m.pageGone, m.pageMissing, m.missingNow
 	m.Convs.Register(mux, h)
+	m.chatSaveRoutes(h)
+	m.liveRoutes(h)
+	m.pwcodeRoutes(h)
+	m.harnessRoutes(h)
+	m.pwcodeContinueRoutes(h)
+	m.pwcodeProxyRoutes(h)
+	m.pwcodeStartRoutes(h)
+	m.pwcodeSignInRoutes(h)
+	m.pwcodeDeviceRoutes(h)
 	m.keyRoutes(h)
 	h("GET /api/chat/models", m.models)
 	h("GET /api/ai/health", m.health)
@@ -270,30 +399,68 @@ func Register(mux *http.ServeMux, a *app.App) {
 	h("POST /v1/chat/completions", m.v1Completions)
 	h("POST /api/mcp", m.mcpPost)
 	h("GET /api/mcp", m.mcpGet)
+	h("GET /api/mcp/bridge", m.bridgeRoute)
+	h("POST /api/mcp/bridge/setup", m.bridgeSetup)
+	h("POST /api/mcp/bridge/remove", m.bridgeRemove)
+	h("POST /api/mcp/bridge/prefs", m.bridgeDecline)
+	h("GET /api/mcp/bridge/machines", m.bridgeMachinesRoute)
+	h("GET /api/mcp/bridge/setup.sh", m.bridgeScript)
+	h("POST /api/mcp/bridge/reach", m.bridgeReachRoute)
 	m.attachmentRoutes(h)
 
 	a.Providers.GatewayConfigured = func(r *http.Request) bool { return m.GatewayKey() != "" }
 	a.Providers.GatewayKey = m.GatewayKey
+	a.Providers.Accounts = func(*http.Request) bool { return !m.Keys.Disabled() }
+	// Work on the platform for a person runs with their ACTIVATE key,
+	// never their endpoint's.
 	a.Providers.PersonalCred = func(sub, cookieHeader string) (string, string, bool) {
 		if sub != "" && cookieHeader != "" {
 			m.Keys.Hydrate(sub, cookieHeader)
 		}
-		c := m.Keys.Resolve(sub)
+		c := m.Keys.ResolveKey(sub)
 		if c == nil {
 			return "", "", false
 		}
-		base := ""
-		if c.BaseURL != nil {
-			base = *c.BaseURL
-		}
-		return c.Key, base, true
+		return c.Key, "", true
 	}
-	a.Providers.TaskToolNames = m.TaskToolNames
+	platform.Of(a).ClearOwnKey = func(owner string) {
+		if m.Keys.ResolveKey(owner) != nil && m.Keys.ResolveEndpoint(owner) != nil {
+			m.Keys.ClearOne(owner, false)
+		} else {
+			m.Keys.Clear(owner)
+		}
+		m.A.Providers.ForgetCredential(owner)
+	}
+	platform.Of(a).OwnKeys = func(r *http.Request, owner string) (key, endpoint *platform.Cred) {
+		if owner != modelkeys.SingleOwner {
+			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
+		}
+		of := func(c *modelkeys.Cred) *platform.Cred {
+			if c == nil {
+				return nil
+			}
+			out := &platform.Cred{Key: c.Key, BaseURL: c.Base()}
+			if c.Endpoint != nil {
+				out.Endpoint, _ = json.Marshal(c.Endpoint)
+			}
+			return out
+		}
+		return of(m.Keys.ResolveKey(owner)), of(m.Keys.ResolveEndpoint(owner))
+	}
 	// The MCP listing is Go's. Node's, which only its RAG proxy and /api/mcp
 	// still read, drops itself when the saved server list changes
 	// (mcpClient.ts) and otherwise expires within a minute, so Node is not
 	// told.
 	a.Providers.InvalidateMCP = m.mcp.Invalidate
+	// The sessions the viewer's own chats run in are theirs on the Code page.
+	a.Providers.AgentModel = m.agentModel
+	a.Providers.OwnSessions = append(a.Providers.OwnSessions, func(r *http.Request) []string {
+		out := []string{}
+		for id := range m.ownChats(r) {
+			out = append(out, id)
+		}
+		return out
+	})
 	a.Providers.ConversationNote = m.Conv.AppendNote
 	changed := a.Providers.Changed
 	a.Providers.Changed = func(ctx context.Context, what ...string) {
@@ -330,6 +497,10 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 	})
 
+	// The transfers the assistant started end with a note in their
+	// conversation; listen before the server starts, so one approved
+	// before a restart and ended by it is noted too.
+	m.transfers()
 	a.OnStart("chat: personal key vault scrub", func(context.Context) {
 		a.Log.Info("personal key vault scrub", "removed", m.Keys.ScrubPersonal())
 	})
@@ -365,4 +536,33 @@ func (m *Module) runsRoute(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	return reqbody.OK(w, reqbody.O("runs", wf.Runs.List(60)))
+}
+
+// noModelCredential is what a model call without a credential says.
+func noModelCredential(shared bool) string {
+	if shared {
+		return "No model credential of your own. Sign in with ACTIVATE, or add an OpenAI-compatible endpoint, under Settings, Accounts."
+	}
+	return "No model credential. Sign in with ACTIVATE, or add an OpenAI-compatible endpoint, under Settings, Accounts."
+}
+
+// signInFirst is what it says where everyone uses models of their own
+// (REQUIRE_PERSONAL_KEY).
+const signInFirst = modelkeys.SignInFirst
+
+// signInFirstFor is signInFirst, or sign in again for a person whose kept
+// ACTIVATE sign-in stopped working.
+func (m *Module) signInFirstFor(r *http.Request) string {
+	if u := user(r); u != nil && m.A.Providers.SignInStopped != nil && m.A.Providers.SignInStopped(u.ID) != "" {
+		return modelkeys.SignInAgain
+	}
+	return signInFirst
+}
+
+// noCredential is the one of them that holds for this Studio.
+func (m *Module) noCredential(r *http.Request) string {
+	if m.personalRequired(nil) {
+		return m.signInFirstFor(r)
+	}
+	return noModelCredential(m.A.Cfg.AuthEnabled())
 }

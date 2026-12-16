@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,8 +100,11 @@ func TestRefusedLoopMarksTheHostDirect(t *testing.T) {
 	if err != nil || !strings.Contains(r.Stdout, "gufi_query 0.8") {
 		t.Fatalf("query tool on a direct host: %+v %v", r, err)
 	}
-	if !p.IsDirect(site) {
+	if !p.IsDirect(site, "") {
 		t.Fatal("not marked direct")
+	}
+	if p.IsDirect(site, "another-key") {
+		t.Fatal("marked direct for another account's sessions")
 	}
 	_, err = p.Run(context.Background(), site, "", []string{"cat", "/etc/hostname"}, 10*time.Second)
 	var ae *apierr.Error
@@ -206,4 +210,103 @@ func TestConcurrentRunsGetTheirOwnAnswers(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+}
+
+// Subsystem is ssh -s with every option a site's other calls use.
+func TestSubsystem(t *testing.T) {
+	env := map[string]string{"STUDIO_SSH_SHARE": "0"}
+	p := New(Options{Getenv: func(k string) string { return env[k] }, IndexBase: t.TempDir()})
+	defer p.Shutdown()
+	site, err := SSHSite("drop@files.example.com", 2222, []string{"-i", "/keys/drop", "-o", "IdentitiesOnly=yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := p.Subsystem(site, "sftp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(cmd.Args, " ")
+	want := "ssh -T -i /keys/drop -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o Compression=yes -s -p 2222 drop@files.example.com sftp"
+	if got != want {
+		t.Fatalf("argv\n got %s\nwant %s", got, want)
+	}
+	if _, err := p.Subsystem("gpu-cluster", "sftp"); err == nil {
+		t.Fatal("a pw ssh site has no subsystem")
+	}
+}
+
+// An ssh error already names its destination; the site's name is not put
+// before it again.
+func TestSiteSaidNamesTheSiteOnce(t *testing.T) {
+	for _, c := range []struct{ site, said, want string }{
+		{SSHScheme + "me@host", "me@host: Permission denied (publickey).", "me@host: Permission denied (publickey)."},
+		{SSHScheme + "me@host:2222", "me@host: Permission denied (publickey).", "me@host: Permission denied (publickey)."},
+		{SSHScheme + "me@host", "Connection refused", "me@host: Connection refused"},
+		{SSHScheme + "me@host:2222", "Connection refused", "me@host:2222: Connection refused"},
+		{"cluster-a", "the ssh connection failed", "cluster-a: the ssh connection failed"},
+	} {
+		if got := siteSaid(c.site, c.said); got != c.want {
+			t.Errorf("siteSaid(%q, %q) = %q, want %q", c.site, c.said, got, c.want)
+		}
+	}
+}
+
+// running says whether a process whose command line is exactly cmd runs.
+func running(cmd string) bool {
+	return exec.Command("pgrep", "-f", "^"+regexp.QuoteMeta(cmd)+"$").Run() == nil
+}
+
+// gone waits a few seconds for the process running cmd to end.
+func gone(t *testing.T, cmd string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); running(cmd); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%q still runs on the host", cmd)
+		}
+	}
+}
+
+// A command given up on after it has run a while is stopped on the host:
+// its session ends, and the loop stops what it runs when its input closes.
+// The next request gets a new session. One given up on at once finishes
+// there and leaves the session as it was.
+func TestStoppingACommandEndsItOnTheHost(t *testing.T) {
+	saved := stopAfter
+	stopAfter = 300 * time.Millisecond
+	t.Cleanup(func() { stopAfter = saved })
+	p := localPool(t, map[string]string{"STUDIO_REMOTE_SESSIONS": "1"})
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(time.Second, cancel)
+	if _, err := p.Run(ctx, "cluster", "k", []string{"sleep", "41.25"}, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped: %v", err)
+	}
+	gone(t, "sleep 41.25")
+	if r, err := p.Run(context.Background(), "cluster", "k", []string{"echo", "after"}, 10*time.Second); err != nil || strings.TrimSpace(r.Stdout) != "after" {
+		t.Fatalf("after a stop: %+v %v", r, err)
+	}
+
+	quick, cancelQuick := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancelQuick)
+	if _, err := p.Run(quick, "cluster", "k", []string{"sleep", "0.6"}, 10*time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("given up on at once: %v", err)
+	}
+	p.mu.Lock()
+	n := len(p.channels[channelID("cluster", "k")])
+	p.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("a request given up on at once ended its session: %d sessions", n)
+	}
+	if r, err := p.Run(context.Background(), "cluster", "k", []string{"echo", "same"}, 10*time.Second); err != nil || strings.TrimSpace(r.Stdout) != "same" {
+		t.Fatalf("after a quick cancel: %+v %v", r, err)
+	}
+}
+
+// A command that outlives its timeout no longer runs on after its session
+// is dropped.
+func TestTimeoutEndsTheCommandOnTheHost(t *testing.T) {
+	p := localPool(t, nil)
+	if _, err := p.Run(context.Background(), "cluster", "k", []string{"sleep", "42.75"}, time.Second); err == nil || !strings.Contains(err.Error(), "did not finish in 1 s") {
+		t.Fatalf("timeout: %v", err)
+	}
+	gone(t, "sleep 42.75")
 }

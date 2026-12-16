@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // SessionRun is the run that opened a session.
@@ -38,6 +39,11 @@ type SessionRow struct {
 	Run                      *SessionRun
 	Resource                 string // "" is null
 	CreatedAt                string // "" is null
+	// Desktop is a platform desktop (type "desktop", software "vnc"),
+	// which the Studio draws itself through the desktop relay. The page
+	// reads this key, so a desktop the relay would refuse (other software)
+	// is not drawn.
+	Desktop bool
 }
 
 func orNull(s string) any {
@@ -65,7 +71,7 @@ func (s *SessionRow) Object() *jsonv.Object {
 		run = jsonv.NewObject("slug", s.Run.Slug, "workflow", s.Run.Workflow, "number", num, "status", orNull(s.Run.Status))
 	}
 	return jsonv.NewObject("name", s.Name, "user", s.User, "type", s.Type, "status", s.Status, "healthy", healthy,
-		"url", orNull(s.URL), "ownHost", s.OwnHost, "platformUrl", orNull(s.PlatformURL), "run", run,
+		"url", orNull(s.URL), "ownHost", s.OwnHost, "desktop", s.Desktop, "platformUrl", orNull(s.PlatformURL), "run", run,
 		"resource", orNull(s.Resource), "createdAt", orNull(s.CreatedAt))
 }
 
@@ -113,7 +119,7 @@ func Row(raw any, platformOrigin string) *SessionRow {
 	}
 	row := &SessionRow{
 		Name: name, User: jsString(jsonv.Path(o, "user")), Type: jsString(jsonv.Path(o, "type")),
-		Status: jsString(jsonv.Path(o, "status")), URL: u, OwnHost: own,
+		Status: jsString(jsonv.Path(o, "status")), URL: u, OwnHost: own, Desktop: isDesktop(o),
 	}
 	if h, ok := jsonv.Path(o, "healthy").(bool); ok {
 		row.Healthy = &h
@@ -188,16 +194,17 @@ var (
 
 const ttl = 10 * time.Second
 
+// cacheKey stands for a key in the session list cache: a hash of the whole
+// key, so a key chosen to end like another's never finds its entry.
+func cacheKey(key string) string { return remote.KeyID(key) }
+
 // ResetCache forgets the session lists (resetSessionsForTests).
 func ResetCache() { cacheMu.Lock(); cache = map[string]cached{}; cacheMu.Unlock() }
 
 // List is listSessions: every session the key's account can see, kept ten
 // seconds per key.
 func List(ctx context.Context, p *platform.Platform, key string) ([]*SessionRow, error) {
-	k := key
-	if len(k) > 12 {
-		k = k[len(k)-12:]
-	}
+	k := cacheKey(key)
 	cacheMu.Lock()
 	hit, ok := cache[k]
 	cacheMu.Unlock()
@@ -210,7 +217,7 @@ func List(ctx context.Context, p *platform.Platform, key string) ([]*SessionRow,
 	}
 	res, err := platform.Get(ctx, origin+"/api/sessions", map[string]string{"Authorization": "Bearer " + key}, 20*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, platform.KbError(502, "The platform did not answer.")
 	}
 	if !res.OK {
 		status := 502
@@ -221,7 +228,7 @@ func List(ctx context.Context, p *platform.Platform, key string) ([]*SessionRow,
 	}
 	if res.Body == nil {
 		if _, err := jsonv.Decode(res.Raw); err != nil {
-			return nil, errNotJSON
+			return nil, platform.KbError(502, "The platform's answer was not a session list.")
 		}
 	}
 	var raw []any
@@ -242,12 +249,6 @@ func List(ctx context.Context, p *platform.Platform, key string) ([]*SessionRow,
 	return rows, nil
 }
 
-type notJSON struct{}
-
-func (notJSON) Error() string { return "the session list is not JSON" }
-
-var errNotJSON error = notJSON{}
-
 func itoa(n int) string { return jsonv.FormatNumber(float64(n)) }
 
 // Routes serves sessions.ts's and runPane.ts's routes.
@@ -257,6 +258,9 @@ type Routes struct {
 	pw  workspaceStarter
 	mu  sync.Mutex
 	run map[string]time.Time // the last workspace start per key
+
+	viewer    func(r *http.Request) (*platform.Viewer, error)
+	transport http.RoundTripper // the desktop relay's, for tests
 }
 
 type workspaceStarter func(key string)
@@ -265,6 +269,7 @@ type workspaceStarter func(key string)
 func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Routes {
 	s := &Routes{p: p, a: a, run: map[string]time.Time{}}
 	s.pw = s.startWorkspace
+	s.viewer = p.ViewerOf
 	h := func(f func(w http.ResponseWriter, r *http.Request) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, f)
 	}
@@ -274,6 +279,8 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Routes {
 	mux.HandleFunc("GET /api/runs/file", h(s.runFile))
 	mux.HandleFunc("GET /api/session-proxy/{host}", s.redirect)
 	mux.HandleFunc("GET /api/session-proxy/{host}/{rest...}", h(s.relay))
+	mux.HandleFunc("GET /api/session-desktop/{user}/{name}/websockify", s.desktopSocket)
+	mux.HandleFunc("GET /api/session-desktop/{user}/{name}/logs", h(s.desktopLogs))
 	return s
 }
 
@@ -284,7 +291,7 @@ func (s *Routes) keyOf(r *http.Request) (string, error) {
 	}
 	key := KeyFor(s.p, v)
 	if key == "" {
-		return "", platform.KbError(409, "No platform credential: add your ACTIVATE API key under Settings, Model access.")
+		return "", platform.KbError(409, "No platform credential: sign in with ACTIVATE under Settings, Accounts.")
 	}
 	return key, nil
 }

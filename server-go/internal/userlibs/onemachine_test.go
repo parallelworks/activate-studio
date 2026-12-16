@@ -1,0 +1,56 @@
+package userlibs
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// Libraries on one host added as host, user@host and an ssh config alias
+// are on one machine, named on the first listing as ssh -G resolves each
+// (me@host-a.example.org), the name the library list gives them as their
+// site. Another account on the host is another machine.
+func TestListingNamesOneMachine(t *testing.T) {
+	h := newHarness(t, nil)
+	asked := 0
+	h.m.Pool = remote.New(remote.Options{IndexBase: h.m.IndexBase, Getenv: func(k string) string { return h.env[k] },
+		SSHLocal: func(args []string, _ time.Duration) remote.LocalResult {
+			asked++
+			user := "me"
+			switch args[len(args)-1] {
+			case "other@host-a.example.org":
+				user = "other"
+			case "host-b":
+				return remote.LocalResult{Code: 255}
+			}
+			return remote.LocalResult{Stdout: "user " + user + "\nhostname host-a.example.org\nport 22\n"}
+		},
+		Spawn: h.spawn})
+	t.Cleanup(h.m.Pool.Close)
+	for _, x := range [][2]string{{"u-a1", "host-a.example.org"}, {"u-a2", "me@host-a.example.org"}, {"u-a3", "ha"}, {"u-o1", "other@host-a.example.org"}, {"u-b1", "host-b"}} {
+		dest, root := x[1], "/search/"+x[0]
+		if err := h.m.appendDef("single", libraries.UserDef{ID: x[0], Label: x[0], Transport: "ssh", Site: dest, Destination: &dest, IndexRoot: &root, State: "ready"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string][2]any{}
+	for _, l := range h.do(http.MethodGet, "/api/user-libraries", nil).Body["libraries"].([]any) {
+		m := l.(map[string]any)
+		got[m["id"].(string)] = [2]any{m["site"], m["machine"]}
+	}
+	eq(t, got, map[string][2]any{
+		"u-a1": {"host-a.example.org", "me@host-a.example.org"},
+		"u-a2": {"me@host-a.example.org", "me@host-a.example.org"},
+		"u-a3": {"ha", "me@host-a.example.org"},
+		"u-o1": {"other@host-a.example.org", "other@host-a.example.org"},
+		// ssh cannot say: the host as typed.
+		"u-b1": {"host-b", "host-b"},
+	}, "site and machine")
+	// ssh -G once per site, kept for the next listing.
+	n := asked
+	h.do(http.MethodGet, "/api/user-libraries", nil)
+	eq(t, asked, n, "ssh -G asked again")
+}

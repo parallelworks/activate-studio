@@ -20,7 +20,7 @@ var (
 func SharedRemote(a *app.App) (*remote.Pool, *remote.Runners) {
 	return remote.Shared(a, func() remote.Options {
 		p := platform.Of(a)
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
 	})
 }
 
@@ -54,7 +54,9 @@ func Of(a *app.App) *Registry {
 			pool, _ := SharedRemote(a)
 			pool.Warm(site)
 		},
+		MainDefault: func() string { return a.Settings.MainDefaultLabel() },
 	})
+	r.o.Users.OnRemoved(r.forgetUserName)
 	ofs[a] = r
 	return r
 }

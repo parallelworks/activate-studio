@@ -58,6 +58,9 @@ export interface StudioSettings {
   iconUrl?: string
   iconUrlDark?: string
   sweepIntervalSec?: number
+  /** How long a library's search runs before it is stopped and left out,
+   *  in seconds; 0 is no limit (Settings, Indexing, Sync and search). */
+  searchTimeLimitSec?: number
   /** How a search across libraries runs: each library in parallel, merged
    *  here (the default), or as one gufi_vt statement. */
   searchEngine?: 'parallel' | 'gufi_vt'
@@ -73,6 +76,9 @@ export interface StudioSettings {
   ragAdvertiseRagModel?: boolean
   ragAdvertiseAgentModel?: boolean
   chatSharedHistory?: boolean
+  // Marks chatSharedHistory as an administrator's choice: saving the form
+  // used to write the default too.
+  chatSharedHistoryChosen?: boolean
   ragEndpointAutoStart?: boolean
   ragEndpointName?: string
   requirePersonalKey?: boolean
@@ -98,9 +104,6 @@ export interface StudioSettings {
   /** How delegated agents run: one-shot pw code runs (runner), sessions
    *  in the pw code daemon (sessions), or either, chosen per task (both). */
   agentExecution?: AgentExecution
-  /** Feature preview: voice conversations through an Unmute deployment. */
-  voiceEnabled?: boolean
-  voiceUrl?: string
   /** The first-run setup was finished or skipped (single-user installs). */
   setupDone?: boolean
   /** Chat, agents and every other model call. Off leaves search, the
@@ -215,7 +218,20 @@ function freshPersonal(s: StudioSettings): boolean {
 }
 
 /** Effective values: saved settings override environment defaults. */
-export function effectiveSettings(): Required<StudioSettings> {
+// Whether people see each other's chats, as the Go server decides it
+// (server-go/internal/settings/sharedhistory.go): with sign-in, off unless
+// it was turned on.
+function sharedHistory(s: StudioSettings): boolean {
+  const env = process.env.CHAT_SHARED_HISTORY ?? ''
+  const saved = s.chatSharedHistory
+  if (!authEnabled()) return saved ?? env !== '0'
+  const chosen = s.chatSharedHistoryChosen
+    ?? (env === '0' || (['ragAdvertiseRagModel', 'ragEndpointAutoStart', 'requirePersonalKey'] as const).some(k => s[k] === undefined))
+  if (saved === false || (saved && chosen)) return saved
+  return ['1', 'true', 'yes', 'on'].includes(env.trim().toLowerCase())
+}
+
+export function effectiveSettings(): Required<Omit<StudioSettings, 'chatSharedHistoryChosen'>> {
   const s = loadSettings()
   return {
     appName: s.appName ?? process.env.APP_NAME ?? 'Studio',
@@ -230,6 +246,7 @@ export function effectiveSettings(): Required<StudioSettings> {
     iconUrl: s.iconUrl ?? process.env.APP_ICON ?? '',
     iconUrlDark: s.iconUrlDark ?? process.env.APP_ICON_DARK ?? '',
     sweepIntervalSec: s.sweepIntervalSec ?? Number(process.env.SWEEP_INTERVAL_SEC ?? 300),
+    searchTimeLimitSec: s.searchTimeLimitSec ?? (Number(process.env.STUDIO_SEARCH_DEADLINE_MS) ? Number(process.env.STUDIO_SEARCH_DEADLINE_MS) / 1000 : 20),
     searchEngine: s.searchEngine ?? (process.env.STUDIO_SEARCH_ENGINE === 'gufi_vt' ? 'gufi_vt' : 'parallel'),
     gufiLog: s.gufiLog ?? process.env.STUDIO_GUFI_LOG === '1',
     suggestedPrompts: promptsOf(s.suggestedPrompts),
@@ -254,8 +271,6 @@ export function effectiveSettings(): Required<StudioSettings> {
     maxToolRounds: s.maxToolRounds ?? (Number(process.env.STUDIO_MAX_TOOL_ROUNDS) || 50),
     delegationMaxDepth: s.delegationMaxDepth ?? Number(process.env.DELEGATION_MAX_DEPTH ?? 1),
     agentExecution: s.agentExecution ?? asExecution(process.env.AGENT_EXECUTION) ?? 'runner',
-    voiceEnabled: s.voiceEnabled ?? process.env.VOICE_ENABLED === '1',
-    voiceUrl: s.voiceUrl ?? process.env.VOICE_URL ?? '',
     setupDone: s.setupDone ?? false,
     // Off on a new computer of its own until it is turned on (setup's AI
     // step, or Settings); on elsewhere, and where setup finished before this
@@ -268,7 +283,7 @@ export function effectiveSettings(): Required<StudioSettings> {
     ragAllowDeploymentKey: s.ragAllowDeploymentKey ?? process.env.RAG_PROXY_ALLOW_DEPLOYMENT_KEY === '1',
     ragAdvertiseRagModel: s.ragAdvertiseRagModel ?? process.env.RAG_ADVERTISE_RAG_MODEL === '1',
     ragAdvertiseAgentModel: s.ragAdvertiseAgentModel ?? process.env.RAG_ADVERTISE_AGENT_MODEL !== '0',
-    chatSharedHistory: s.chatSharedHistory ?? process.env.CHAT_SHARED_HISTORY !== '0',
+    chatSharedHistory: sharedHistory(s),
     ragEndpointAutoStart: s.ragEndpointAutoStart ?? process.env.RAG_ENDPOINT_AUTOSTART === '1',
     ragEndpointName: s.ragEndpointName ?? process.env.RAG_ENDPOINT_NAME ?? '',
     requirePersonalKey: s.requirePersonalKey ?? process.env.REQUIRE_PERSONAL_KEY === '1',
@@ -342,7 +357,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const next: StudioSettings = { ...loadSettings() }
     if (body.appName !== undefined) next.appName = String(body.appName).slice(0, 60) || undefined
     if (body.kbLabel !== undefined) next.kbLabel = String(body.kbLabel).slice(0, 60) || undefined
-    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) && body.sections.length ? body.sections.map(String).slice(0, 20) : undefined
+    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) ? body.sections.map(String).slice(0, 20) : undefined
     if (body.workflowCollection !== undefined) {
       const list = Array.isArray(body.workflowCollection) ? body.workflowCollection.map(n => parseWorkflowEntry(String(n))?.entry).filter((n): n is string => !!n) : []
       next.workflowCollection = list.length ? [...new Set(list)].slice(0, 60) : undefined
@@ -379,6 +394,11 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       if (!Number.isFinite(n) || n < 0 || n > 86400) throw new KbError(400, 'sweep interval must be 0 to 86400 seconds')
       next.sweepIntervalSec = n
     }
+    if (body.searchTimeLimitSec !== undefined) {
+      const n = Number(body.searchTimeLimitSec)
+      if (!Number.isFinite(n) || n < 0 || n > 86400) throw new KbError(400, 'search time limit must be 0 to 86400 seconds (0 is no limit)')
+      next.searchTimeLimitSec = n
+    }
     if (body.suggestedPrompts !== undefined) {
       if (!Array.isArray(body.suggestedPrompts)) throw new KbError(400, 'suggestedPrompts must be an array')
       const list = body.suggestedPrompts.map(p => String(p).slice(0, 300)).filter(Boolean).slice(0, 12)
@@ -405,12 +425,6 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       const v = asExecution(body.agentExecution)
       if (!v) throw new KbError(400, 'agent execution must be runner, sessions, or both')
       next.agentExecution = v
-    }
-    if (body.voiceEnabled !== undefined) next.voiceEnabled = !!body.voiceEnabled
-    if (body.voiceUrl !== undefined) {
-      const u = String(body.voiceUrl).trim().replace(/\/+$/, '')
-      if (u && !/^https?:\/\//.test(u)) throw new KbError(400, 'voice URL must be http(s)')
-      next.voiceUrl = u || undefined
     }
     if (body.maxToolRounds !== undefined) {
       const n = Number(body.maxToolRounds)
@@ -462,7 +476,11 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     if (body.ragAllowDeploymentKey !== undefined) next.ragAllowDeploymentKey = Boolean(body.ragAllowDeploymentKey)
     if (body.ragAdvertiseRagModel !== undefined) next.ragAdvertiseRagModel = Boolean(body.ragAdvertiseRagModel)
     if (body.ragAdvertiseAgentModel !== undefined) next.ragAdvertiseAgentModel = Boolean(body.ragAdvertiseAgentModel)
-    if (body.chatSharedHistory !== undefined) next.chatSharedHistory = Boolean(body.chatSharedHistory)
+    // Saving Settings sends the whole form: only a change is a choice.
+    if (body.chatSharedHistory !== undefined && Boolean(body.chatSharedHistory) !== effectiveSettings().chatSharedHistory) {
+      next.chatSharedHistory = Boolean(body.chatSharedHistory)
+      next.chatSharedHistoryChosen = true
+    }
     if (body.ragEndpointAutoStart !== undefined) next.ragEndpointAutoStart = Boolean(body.ragEndpointAutoStart)
     if (body.requirePersonalKey !== undefined) next.requirePersonalKey = Boolean(body.requirePersonalKey)
     if (body.bannerText !== undefined) next.bannerText = String(body.bannerText).slice(0, 200)

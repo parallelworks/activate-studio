@@ -4,7 +4,7 @@ There are two ways to run the Studio on a Mac: the app, which carries
 everything it needs, and a clone of this repository. The app is the short
 path; the clone is for working on the Studio itself.
 
-## The app (Apple silicon)
+## The app (Apple silicon or Intel)
 
 *Install:* in Terminal,
 
@@ -13,10 +13,11 @@ curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/ma
 ```
 
 This puts `ACTIVATE Studio.app` in `~/Applications`, without
-administrator rights, and opens it. The alternative is the disk image,
-`activate-studio-macos-arm64.dmg` on the
+administrator rights, and opens it; it takes the build for the Mac's
+processor. The alternative is the disk image on the
 [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos)
-page, which always holds the newest app. Open it and double-click
+page, which always holds the newest app: `activate-studio-macos-arm64.dmg`
+for Apple silicon, `activate-studio-macos-x86_64.dmg` for Intel. Open it and double-click
 ACTIVATE Studio, then choose Install: the app copies itself to
 Applications in your home folder (`~/Applications`, created if missing)
 and opens from there, with no administrator rights needed, and it updates
@@ -158,17 +159,16 @@ machines.
 *Updates:* the app checks this repository's releases a minute after it
 starts, then once 15 minutes have passed by the clock, which counts time
 the Mac was asleep; the server looks every two minutes, and when the
-window asks for the status. A one-line notice at the top of
-every page, and Settings, General, Updates, show the newest release, with
-the changes in every version newer than the one running (the notice's
-What's new), and Update now; Later hides the notice
-for a day, or until a newer version is out. The page reads the status
+window asks for the status. The footer's version line says update
+available, and its Build panel and Settings, General, Updates show the
+newest release, with the changes in every version newer than the one
+running (the panel's What's new), and Update now. The page reads the status
 every two minutes and when its window is shown, so a version the server
 found appears within seconds of opening the window. Check for Updates in
 the app menu, Check now in the footer's Build panel and check for updates
 beside the footer's version all check at once. It takes the newest release that carries
 the signed app. Not every release does: the macOS build runs only for the
-releases it is asked for, so the app skips the others and the notice lists
+releases it is asked for, so the app skips the others and What's new lists
 their changes with the next one it can install. While a release published
 in the last two hours has no app yet, it checks again after 5 minutes. The download
 goes to `~/Library/Application Support/ACTIVATE Studio/updates` and is
@@ -183,7 +183,7 @@ reloaded page lists, once, what the new version changed. The window is
 part of the old copy until the app opens again, so if the update changed
 it (the title bar, the Dock icon), the app reopens: on its own after an
 update the person started with **Update now** or **Roll back**, and from
-**Reopen now** in the notice or in Settings after one installed
+**Reopen now** in the footer or in Settings after one installed
 automatically. The updater also has LaunchServices look at the new copy
 (`lsregister -f`), so Finder and the Dock show its icon.
 Settings can also turn the checks off, choose the Stable or Preview channel, install a chosen version, older ones included, or install
@@ -220,11 +220,12 @@ automatically again. Channels, installing an older version, the state
 snapshot taken before every change of version, and releases that ask for
 the app to be reopened follow [`UPDATES.md`](UPDATES.md).
 
-*Publishing an update:* a release carries the
-`activate-studio-macos-arm64.tar.gz` that `build_app.sh` writes, and the
-`.manifest.json` and `.manifest.json.sig` that
-`deploy/mac/sign_release.sh activate-studio-macos-arm64.tar.gz` writes
-beside it. The script reads the private key from
+*Publishing an update:* a release carries, for each architecture, the
+`activate-studio-macos-<arch>.tar.gz` that `build_app.sh` writes (`arm64`,
+`x86_64`), and the `.manifest.json` and `.manifest.json.sig` that
+`deploy/mac/sign_release.sh activate-studio-macos-<arch>.tar.gz` writes
+beside it. An installed app updates from the archive for its own
+architecture. The script reads the private key from
 `STUDIO_UPDATE_SIGNING_KEY` (the PEM text, as the repository secret of
 that name holds it) or from the file `STUDIO_UPDATE_SIGNING_KEY_FILE`,
 refuses a key that does not match `update-signing.pub`, takes the version
@@ -254,22 +255,28 @@ works for any release:
 xattr -dr com.apple.quarantine "$HOME/Applications/ACTIVATE Studio.app"
 ```
 
-*Requirements:* a Mac with Apple silicon, and the macOS release the app
-declares as its minimum, which its bundled GUFI sets: macOS 14 with GUFI
+*Requirements:* a Mac with Apple silicon or an Intel processor, and the
+macOS release the app declares as its minimum, which its bundled GUFI sets: macOS 14 with GUFI
 built by `deploy/mac/build_gufi.sh`, macOS 27 with GUFI's own package (see
 [GUFI in the app](#gufi-in-the-app)).
 
 *Building the app:* `deploy/mac/build_app.sh` writes the Go version by
 default (`STUDIO_SERVER=go-only`, with the Wails window, which builds only
 on a Mac); `STUDIO_SERVER=node` writes the app of v1.188 and earlier (Node,
-Python and the Swift window, on macOS or Linux). It writes the app, `activate-studio-macos-arm64.tar.gz` with its `.sha256`,
+Python and the Swift window, on macOS or Linux, Apple silicon only). It
+builds for the Mac it runs on, or for `MACOS_ARCH` (`arm64` or `x86_64`).
+The Intel app is the Go version, takes the GUFI archive from
+`GUFI_TARBALL` (`deploy/mac/build_gufi.sh` on an Intel Mac, or
+`GUFI_LEMBED=0` for the lean build) and ONNX Runtime 1.23.2, the last
+onnxruntime with Intel macOS wheels (`macos-x86_64` in
+`indexer/embed_deps.json`). It writes the app, `activate-studio-macos-<arch>.tar.gz` with its `.sha256`,
 `install.sh`, and on a Mac the disk image to `deploy/mac/out`. On a Mac
 it also builds tesseract with `deploy/mac/build_ocr.sh`, once per version
 of that script; elsewhere, `OCR_TARBALL` gives it that archive, and without
 one the app has no OCR. It checks
 the app with `deploy/mac/check_app.sh`, which on a Mac also runs it with
 `--run`. `install.sh` installs from a local archive too:
-`bash install.sh path/to/activate-studio-macos-arm64.tar.gz`. The app's
+`bash install.sh path/to/activate-studio-macos-<arch>.tar.gz`. The app's
 icon is `deploy/mac/AppIcon-1024.png`, drawn from `deploy/mac/AppIcon.svg`
 on Apple's icon grid; the disk image's volume shows it too. The web icons
 come from `web/icons/`.
@@ -279,7 +286,7 @@ come from `web/icons/`.
 with the hardened runtime, a secure timestamp, and the entitlements in
 `deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
 preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
-the window's voice input; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the
@@ -298,15 +305,15 @@ The Go version (`STUDIO_SERVER=go-only`, the default of `deploy/mac/build_app.sh
 | About, Check for Updates, Run Setup, Stop Background Server | Same menu items |
 | Uninstall, with the dry-run plan and the keep-data choice | Same (`launcher.sh --uninstall --dry-run`, then the chosen run) |
 | Hide, Hide Others, Show All, Quit; Edit menu; Minimize, Zoom, Close | Same |
-| Reload, Actual Size, Zoom In, Zoom Out, Enter Full Screen | Same (zoom through the page) |
+| Reload, Actual Size, Zoom In, Zoom Out, Enter Full Screen | Same: the zoom is the web view's own page zoom (`WKWebView.pageZoom`, `desktop/wails/zoom.go`), in steps from 50% to 300%, kept in `run/window-zoom` in the data folder for the next launch. v1.190 and v1.191 zoomed with CSS zoom on the page's body, which in WebKit opened menus away from their buttons and made dragged edges run ahead of the pointer |
 | Folder chooser, file open panel, alert and confirm dialogs | Same (the shell's bridge) |
 | Downloads to ~/Downloads, revealed in Finder | Same |
 | Reopen after an update that changed the window | Same: the bundle is opened again after this process ends |
 | Title bar in the page's color, light or dark ink | No title bar of its own: the page runs to the window's top edge, and the title bar is a unified toolbar row 52px tall (`TitleBarHiddenInset`, set to the unified style in `macwindow_darwin.go`) with the window controls centered in it. The shell sets `html.shell-inset`, `--shell-top` (the row's height) and `--shell-controls` (how far in the controls reach) (`shell/shim.js`, `titlebar_darwin.go`). Each column's first row is that row (`web/src/styles.css`): the sidebar's holds the controls and, at its right end, the collapse button, with the brand row under it; the page's heading, the library rail's head and the status panel's head are the row's height. The collapsed sidebar is as wide as the controls and keeps their row empty. With a classification banner the window drops its toolbar row, so the controls sit at a plain title bar's height (28px), and the banner is that strip with the controls over its left end. The page marks the banner on its html element (`data-banner`), the shim calls `SetCompactTitle`, and the switch happens live when the banner is turned on or off in Settings; the layout is kept in `run/compact-title` in the data folder, so the next launch opens in it. A press on an empty part of the row drags the window and a double click zooms it; a button, field, link or anything with a pointer cursor does not. `deploy/mac/window_shots.sh` takes screenshots of the window on a Mac (the `hardened` job uploads them as `window-shots`) |
-| Microphone permission for dictation | Same: granted to the Studio's page (127.0.0.1) after macOS asks, refused elsewhere (`macwindow_darwin.go`) |
+| Microphone permission for dictation and voice conversations | Same: granted to the Studio's page (127.0.0.1) after macOS asks, refused elsewhere (`macwindow_darwin.go`) |
 | Window size and place remembered | Same, under the Swift window's autosave name, so they carry over from it |
 | Popup windows for Studio pages | Same: a window of its own for the Studio's pages, the browser for other sites (`macwindow_darwin.go`) |
-| Install offer when run from the disk image | Left to `launcher.sh` (`--install`) |
+| Install offer when run from the disk image or a translocated download, asking before it replaces an installed copy | Same (`installoffer_darwin.go`, then `launcher.sh --install`); the launcher only prints how to install when the window runs it. While the installed copy's window is open, opening the image brings that window forward instead |
 | Purge of the window's own web data on uninstall | Same: the frame is forgotten, and with the data the web data and preferences are cleared |
 
 Code signing and notarization are as for the Swift window: `deploy/mac/sign_app.sh` signs every Mach-O file in the bundle (the Wails window with `app.plist`, `studio-server` with `server.plist`, `semantic-map`, the macOS `studio-remote` helper in `Resources/app/bin/remote/darwin-arm64`, the ONNX runtime library, GUFI's programs and libraries, tesseract and leptonica), then the bundle. The `mac-app` workflow's release path signs, notarizes and staples this build; on every other run its `hardened` job signs it with a throwaway identity and runs it, and `check_app.sh` then checks that every Mach-O file has the hardened runtime and the bundle's team and that `studio-server` carries its entitlement. A throwaway identity cannot show that the entitlement is enough, since macOS enforces the hardened runtime only under Apple's certificate chain; the release's own run of the signed app shows that. The releases from v1.180 on install a bundle that has `Resources/node/bin/node`, `Resources/app/server/dist/main.js` and `Resources/studio-run.sh` and the manifest's signature; the Go version carries stand-ins at the first two paths (docs/UPDATES.md, "The Go version").
@@ -322,10 +329,10 @@ full suite.
 ### 1. Prerequisites
 
 ```
-brew install node pnpm
+brew install node pnpm go
 ```
 
-Node 26 or newer. Nothing else is needed to start.
+Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does (`pnpm start:node` runs the Node reference server).
 
 ### 2. Run it
 
@@ -451,8 +458,8 @@ from one of two sources:
 
 | Source | Set with | Oldest macOS |
 |---|---|---|
-| An archive from `deploy/mac/build_gufi.sh`; the app's releases use the published one | `GUFI_TARBALL=path/to/gufi-macos-arm64.tar.gz` | its deployment target, 14 by default |
-| GUFI's own macOS package, with Homebrew's `libomp` and `pcre2` bottles (when no archive is given) | `GUFI_PKG`, or the pinned download | 27 |
+| An archive from `deploy/mac/build_gufi.sh`; the app's releases use the published one | `GUFI_TARBALL=path/to/gufi-macos-<arch>.tar.gz` | its deployment target, 14 by default |
+| GUFI's own macOS package, with Homebrew's `libomp` and `pcre2` bottles (when no archive is given; Apple silicon only) | `GUFI_PKG`, or the pinned download | 27 |
 
 The app's `LSMinimumSystemVersion` is the newest macOS any bundled binary
 declares, and GUFI is the one that sets it (the bundled Node needs 13.5).
@@ -487,7 +494,7 @@ SHA-256, builds it with Apple's compilers for `MACOSX_DEPLOYMENT_TARGET`
 `/usr/local`, or targets a newer macOS. It checks that every file loads only
 the tree's library and the system's, signs them ad hoc, and reads the text
 in a sample of each image format (`deploy/mac/testdata`) before it packs
-`ocr-macos-arm64.tar.gz` with its `.sha256` and manifest. The macOS app
+`ocr-macos-<arch>.tar.gz` (`arm64` or `x86_64`, the Mac it runs on) with its `.sha256` and manifest. The macOS app
 workflow builds it on each run and hands it to `build_app.sh` as
 `OCR_TARBALL`. `check_app.sh --run` then reads each sample with the app's
 tesseract, reads the scanned sample PDF through downmark, and has the

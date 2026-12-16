@@ -49,13 +49,16 @@ type Platform interface {
 	PlatformGateway() bool
 	CredentialContextName() string
 	CLI() string
+	EnvironAsDeployment(set map[string]string) []string
 }
 
 // pwCLI runs the pw CLI and returns its standard output.
 func (m *Module) pwCLI(ctx context.Context, args []string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, m.Plat.CLI(), args...).Output()
+	cmd := exec.CommandContext(ctx, m.Plat.CLI(), args...)
+	cmd.Env = m.Plat.EnvironAsDeployment(nil)
+	out, err := cmd.Output()
 	return string(out), err
 }
 
@@ -122,7 +125,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 		}
 		content := msg.Text()
 		if i == last && strings.HasPrefix(jsTrim(content), "/") {
-			text, listing := m.expandSlashCommand(content)
+			text, listing := m.expandSlashCommand(r, content)
 			if listing != nil {
 				out.Listing = listing
 			} else if text != "" {
@@ -130,7 +133,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			}
 		}
 		if len(extra.AttachmentIDs) > 0 {
-			if ctx := m.attachmentContext(extra.AttachmentIDs); ctx != "" {
+			if ctx := m.attachmentContext(r, extra.AttachmentIDs); ctx != "" {
 				if content != "" {
 					content = content + "\n\n" + ctx
 				} else {
@@ -148,6 +151,7 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 	}
 	out.Viewer = viewer
 	out.Changes = m.changesAvailable(viewer, b.ChangeKey, b.Owner, username)
+	out.KBChanges = m.kbChangesAvailable(viewer, b.Owner, username)
 	out.Platform = m.A.Providers.PlatformAvailable(r, userID(r))
 	reader := readerSet(b.Tools)
 	groups := initialToolGroups(b.RecentUserText, b.UsedTools)
@@ -158,6 +162,11 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 	}
 	if !out.Platform {
 		for _, g := range PlatformGroups {
+			// The agent tools work without a platform where this host is
+			// offered as a site, as more_tools allows (toolroutes.go).
+			if g == "agents" && m.localAgents() {
+				continue
+			}
 			delete(groups, g)
 		}
 	}
@@ -213,9 +222,15 @@ func (t goTools) System(r *http.Request, platform, connected bool) (string, erro
 
 // offered is whether a tool goes to a reply with this platform and these
 // changes.
-func offered(n string, platform, changesOK bool) bool {
+func offered(n string, platform, changesOK, localAgents bool) bool {
+	if localAgents && localAgentTools[n] {
+		return true
+	}
 	if !platform && needsPlatform(n) {
 		return false
+	}
+	if n == launchMonitorTool {
+		return changesOK
 	}
 	if !isPlatformTool(n) {
 		return true
@@ -228,9 +243,14 @@ func offered(n string, platform, changesOK bool) bool {
 
 func (t goTools) Specs(r *http.Request, tools []string, has bool, platform, changesOK bool, groups []string) (*Specs, error) {
 	reader := readerFrom(tools, has)
+	local := t.m.localAgents()
 	var available []ToolSpec
+	signedIn := t.m.A.Cfg.AuthEnabled()
 	for _, s := range t.m.activeToolSpecsWithRemote() {
-		if t.m.readerAllows(s.Name, reader) && offered(s.Name, platform, changesOK) {
+		if signedIn && signedInOnlyOff[s.Name] {
+			continue
+		}
+		if t.m.readerAllows(s.Name, reader) && offered(s.Name, platform, changesOK, local) {
 			available = append(available, s)
 		}
 	}
@@ -274,6 +294,9 @@ func (t goTools) Execute(r *http.Request, name, args string, ctx ToolCtx) (*Outc
 
 func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepared, error) {
 	m := t.m
+	if isTransferAsksFirst(name) {
+		return m.prepareTransfer(r, name, args), nil
+	}
 	pt := platformByName[name]
 	needsAccount := pt != nil && len(pt.Defaults) > 0
 	var account *Account
@@ -284,7 +307,22 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 	if account != nil {
 		username = account.Username
 	}
+	if name == "delete_kb_files" {
+		if p, ok := m.prepareBucketDelete(r, args); ok {
+			return p, nil
+		}
+	}
+	if isKBAsksFirst(name) {
+		args = m.mainPathsIn(r, args)
+	}
 	obj, canonical, problem := prepareArgs(name, args, username)
+	if problem == "" && isKBAsksFirst(name) {
+		// A change in the main library is not offered for approval to a
+		// person who may not make it.
+		if err := mainLibraryWritable(r); err != nil {
+			problem = err.Error()
+		}
+	}
 	if problem != "" {
 		if needsAccount && account == nil {
 			return &Prepared{Problem: fmt.Sprintf("Your platform account could not be read with your key, so %s could not be prepared. Nothing ran.", name)}, nil
@@ -309,9 +347,26 @@ func (t goTools) Hold(r *http.Request, in map[string]any) (json.RawMessage, erro
 		Args           json.RawMessage   `json:"args"`
 		Turn           []json.RawMessage `json:"turn"`
 		Groups         []string          `json:"groups"`
+		Where          []whereOption     `json:"where"`
+		WhereWhy       string            `json:"whereWhy"`
 	}
 	remarshal(in, &b)
 	rec := newHold(b.ConversationID, b.MessageID, b.ToolCallID, b.Tool, b.Canonical, viewer, b.Turn, b.Groups, t.m.held.now())
+	if len(b.Where) > 0 {
+		rec.Where = b.Where
+		t.m.held.hold(rec)
+		return jsonobj.Marshal(wherePart(b.ToolCallID, b.Where, b.WhereWhy, rec.ExpiresAt))
+	}
+	if isTransferAsksFirst(b.Tool) {
+		canonical, approval, err := t.m.holdTransfer(r, b.ConversationID, b.ToolCallID, b.Tool, b.Canonical, b.Args, rec.ExpiresAt)
+		if err != nil {
+			return nil, err
+		}
+		rec.Args = canonical
+		t.m.held.hold(rec)
+		t.m.scheduleTransferExpiry(b.ConversationID, b.ToolCallID, canonical)
+		return jsonobj.Marshal(approval)
+	}
 	args, err := jsonobj.Parse(b.Args)
 	if err != nil || args == nil {
 		args = jsonobj.New()
@@ -328,7 +383,7 @@ func (t goTools) Answer(r *http.Request, ans map[string]any, changeKey *string) 
 	enabled := func(tool string) bool {
 		return slices.ContainsFunc(activeToolSpecs(m.eff(), m.Ext), func(s ToolSpec) bool { return s.Name == tool })
 	}
-	return m.answerHeld(r.Context(), a, m.viewerOf(r), changeKey, enabled), nil
+	return m.answerHeld(r, a, m.viewerOf(r), changeKey, enabled), nil
 }
 
 func (t goTools) Held(r *http.Request, conversationID string) ([]conversations.Holder, error) {
@@ -343,10 +398,7 @@ func (t goTools) Access(r *http.Request, freshMS int) (*Access, error) {
 	if freshMS > 0 {
 		p.EnsureFreshAccess(time.Duration(freshMS) * time.Millisecond)
 	}
-	key := p.APIKeyEnv()
-	if key == "" {
-		key = p.CLICredential()
-	}
+	key := p.GatewayKey()
 	var ctxName *string
 	if n := p.CredentialContextName(); n != "" {
 		ctxName = &n

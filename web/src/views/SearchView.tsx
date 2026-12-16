@@ -7,11 +7,15 @@ import { RowCheck } from '../components/Explorer'
 import { LibraryScope } from '../components/LibraryScope'
 import { warmRemoteHosts } from '../api'
 import { useAppConfig } from '../config'
+import { libraryLabel, labelOfId } from '../libraryLabel'
 import { SEARCH_PLACEHOLDER, librariesInScope, meaningOn, searchReach, useSearchScope } from '../searchReach'
 import { openInLibrary, readScope, saveScope, scopeIsSeveral, scopeParam, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
+import { MODE_LABEL, findFor, foundBy } from '../foundBy'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toCsv, toTsv } from '../tableExport'
+import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
+import { libraryRelative } from '../transferApi'
 
 /** A search as the address carries it, after #view=search?: the single
  *  box's q, or a refined search's name, text and match, and the libraries
@@ -42,12 +46,6 @@ export function searchHash(st: SearchState): string {
   return `#view=search?${p}`
 }
 
-const MODE_LABEL: Record<SearchHit['mode'], string> = {
-  fts: 'words',
-  vector: 'meaning',
-  name: 'name',
-  path: 'folder',
-}
 // The badge tones have no purple; matches by meaning keep theirs from .pill-vector.
 const MODE_TONE: Record<SearchHit['mode'], BadgeVariant> = {
   fts: 'info',
@@ -56,23 +54,6 @@ const MODE_TONE: Record<SearchHit['mode'], BadgeVariant> = {
   path: 'muted',
 }
 
-/** Every way a hit was found, for its badge's tooltip: the badge names the
- *  most exact one. */
-export function foundBy(h: Pick<SearchHit, 'mode' | 'kinds'>): string {
-  const what: Record<SearchHit['mode'], string> = { fts: 'its words', name: 'its name', path: 'a folder it is in', vector: 'its meaning' }
-  const kinds = h.kinds?.length ? h.kinds : [h.mode]
-  const parts = kinds.map(k => what[k])
-  return `Found by ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]}`
-}
-
-/** What the opened file's find bar starts with: the words searched for,
- *  when the file was found by its words. A file found only by its meaning,
- *  name or folder need not hold those words, and a find bar reading "No
- *  matches" over it says the search was wrong. */
-export function findFor(h: Pick<SearchHit, 'mode' | 'kinds'>, words: string): string | undefined {
-  const kinds = h.kinds?.length ? h.kinds : [h.mode]
-  return kinds.includes('fts') && words.trim() ? words : undefined
-}
 
 /** Search results as a table for export: one row per result, in the order
  *  shown, with how it was found, its size in bytes and its modified time in
@@ -108,10 +89,17 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
   const [note, setNote] = useState<string | null>(null)
   const [omitted, setOmitted] = useState<Omission[] | null>(null)
   const [busy, setBusy] = useState(false)
+  // The search running, so Stop, a new search or leaving the page stops it:
+  // the server then stops every library's query, here or on its host.
+  const running = useRef<AbortController | null>(null)
+  useEffect(() => () => running.current?.abort(), [])
+  const stop = () => running.current?.abort()
   const vocab = useLabelVocabulary()
   const [activeTags, setActiveTags] = useState<Set<string>>(new Set())
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
+  const [transferOpen, setTransferOpen] = useState(false)
+  const transfersShown = useTransfersShown()
   const [lastLimit, setLastLimit] = useState(50)
   const [gufi, setGufi] = useState<GufiCommand[] | undefined>(undefined)
 
@@ -120,28 +108,37 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
     if (refineOpen ? !(name.trim() || text.trim()) : !query.trim()) return
     // The address carries the search, so it can be shared or kept.
     history.replaceState(null, '', location.pathname + location.search + searchHash({ q: refineOpen ? '' : query, name: refineOpen ? name : '', text: refineOpen ? text : '', match, scope: over }))
+    running.current?.abort()
+    const ctl = new AbortController()
+    running.current = ctl
     setBusy(true)
     setNote(null)
     setOmitted(null)
     setSel(new Set())
     setTagMenuOpen(false)
+    setTransferOpen(false)
     try {
       const r = refineOpen
-        ? await api.search('', [...activeTags], limit, { library: scopeParam(over), name: name.trim(), text: text.trim(), match })
-        : await api.search(query, [...activeTags], limit, { library: scopeParam(over) })
+        ? await api.search('', [...activeTags], limit, { library: scopeParam(over), name: name.trim(), text: text.trim(), match, signal: ctl.signal })
+        : await api.search(query, [...activeTags], limit, { library: scopeParam(over), signal: ctl.signal })
       setHits(r.hits)
       setGufi(r.gufi)
       setLastLimit(limit)
       // Every library left out, or searched in part, with the reason; one
-      // that had not answered in time is among them.
+      // stopped at the search time limit is among them, with a way to the
+      // setting.
       setOmitted(r.omitted ?? null)
       if (r.error) setNote(r.error)
-      else if (r.slow?.length) setNote(`Choose ${r.slow.length === 1 ? 'a library that did not answer in time' : 'one of the libraries that did not answer in time'} alone in Searching to wait for it.`)
     } catch (e) {
+      // A newer search took its place: that one shows its own answer.
+      if (running.current !== ctl) return
       setHits(null)
-      setNote(String((e as Error).message ?? e))
+      setNote(ctl.signal.aborted ? 'Search stopped.' : String((e as Error).message ?? e))
     } finally {
-      setBusy(false)
+      if (running.current === ctl) {
+        running.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -169,14 +166,21 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const toggleSel = (path: string) => {
+  // The selection is keyed by library and path: the same path in two
+  // libraries is two results. A hit names its library in a search over
+  // several; in one library's search it is that library.
+  const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries[0]?.id ?? 'kb'
+  const keyOf = (h: SearchHit) => itemKey(h.library?.id ?? oneLibrary, h.path)
+  const toggleSel = (key: string) => {
     setSel(s => {
       const next = new Set(s)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
+  const selItems = [...sel].map(keyItem)
+  const transferItems = selItems.flatMap(it => { const p = libraryRelative(it.path); return p ? [{ library: it.library, path: p }] : [] })
 
   const allSelected = hits !== null && hits.length > 0 && sel.size === hits.length
 
@@ -204,6 +208,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
           )}
           {refineOpen && <span className="search-refine-title">Refined search</span>}
           <Button variant="primary" loading={busy} onClick={() => run()}>{busy ? 'Searching…' : 'Search'}</Button>
+          {busy && <Button variant="secondary" onClick={stop} title="Stop this search and every library's query">Stop</Button>}
           <Button variant="ghost" size="sm" aria-expanded={refineOpen} onClick={() => setRefineOpen(o => !o)}
             title={refineOpen ? 'Back to one search box' : 'Search names and paths apart from the text and meaning of files'}>
             {refineOpen ? 'One box' : 'Refine'}
@@ -255,12 +260,18 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
             <span>{hits.length} result{hits.length === 1 ? '' : 's'}</span>
             {hits.length > 0 && (
               <span className="results-actions">
-                <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(hits.map(h => h.path)))}>
+                <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(hits.map(keyOf)))}>
                   {allSelected ? 'Clear selection' : 'Select all'}
                 </Button>
                 <Button size="sm" disabled={!sel.size} onClick={() => setTagMenuOpen(o => !o)}>
                   Labels…{sel.size ? ` (${sel.size})` : ''}
                 </Button>
+                {transfersShown && (
+                  <Button size="sm" disabled={!transferItems.length} onClick={() => setTransferOpen(true)}
+                    title="Copy or move the selected files to another place">
+                    Transfer…{transferItems.length ? ` (${transferItems.length})` : ''}
+                  </Button>
+                )}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => { const t = hitTable(hits, several); return toTsv(t.columns, t.rows) }}
                   title="Copy the results as tab-separated text, which a spreadsheet pastes into columns" />
                 <Button size="sm" variant="outline" title="Save the results as a CSV file"
@@ -273,14 +284,14 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
           <OmittedLine omitted={omitted} />
           {hits.length === 0 && <EmptyState variant="bare" title="No matches." />}
           {hits.map(h => (
-            <div key={`${h.library?.id ?? ''}/${h.path}`} className={`result-row ${sel.has(h.path) ? 'multi' : ''}`}
+            <div key={`${h.library?.id ?? ''}/${h.path}`} className={`result-row ${sel.has(keyOf(h)) ? 'multi' : ''}`}
               onClick={() => openInLibrary(p => onOpen(p, findFor(h, refineOpen ? text : q)), h.library?.id, h.path)}>
               <div className="result-top">
-                <RowCheck checked={sel.has(h.path)} onToggle={() => toggleSel(h.path)} />
+                <RowCheck checked={sel.has(keyOf(h))} onToggle={() => toggleSel(keyOf(h))} />
                 <span className="result-path">{h.path}</span>
                 <span className="result-pills">
                   {several && h.library && (
-                    <span title="The library this match is in"><StatusBadge>{h.library.label}</StatusBadge></span>
+                    <span title="The library this match is in"><StatusBadge>{labelOfId(h.library.id, libraries, cfg.signIn)}</StatusBadge></span>
                   )}
                   {(h.tags ?? []).map(t => <span key={t} className="tag-pill on small">{t}</span>)}
                   <span title={foundBy(h)}><StatusBadge variant={MODE_TONE[h.mode]} className={h.mode === 'vector' ? 'pill-vector' : undefined}>{MODE_LABEL[h.mode]}</StatusBadge></span>
@@ -300,12 +311,18 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
       )}
       {tagMenuOpen && sel.size > 0 && (
         <TagMenu
-          paths={[...sel]}
+          paths={keyPaths(sel)}
           onClose={() => setTagMenuOpen(false)}
           onApplied={updated => {
             setHits(hs => hs?.map(h => (updated[h.path] ? { ...h, tags: updated[h.path] } : h)) ?? hs)
           }}
         />
+      )}
+      {transferOpen && transferItems.length > 0 && (
+        <ResultsTransferDialog items={transferItems}
+          labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
+          onClose={() => setTransferOpen(false)}
+          onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />
       )}
     </div>
   )
@@ -349,8 +366,8 @@ export function SearchHelp({ libraries }: { libraries: PublicLibrary[] }) {
             crack" finds a report on fatigue failure that never uses those words. It runs for a few plain words; quotes,
             operators, one short word, or a code such as ABC-12 match words only. Each library&apos;s depth sets it, under{' '}
             <a href="#view=settings:libraries">Settings, Indexing, Libraries</a>: Meaning on documents covers documents and images,
-            Meaning on all files every file with text, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
-              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
+            Meaning on all files up to twelve passages of every file with text, Meaning on whole files every passage, and the stops before them leave it off. Here it is {inScope.map((l, i) => (
+              <span key={l.id}>{i ? ', ' : ''}{l.label}: {meaningOn(l) ? (l.meaning === 'whole' ? 'whole files' : l.meaning === 'full' ? 'all files' : l.meaning === 'documents' ? 'documents' : 'its own vectors') : 'off'}</span>
             ))}.
           </p>
           <p>

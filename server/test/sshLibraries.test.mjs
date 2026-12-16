@@ -46,8 +46,8 @@ write(path.join(home, 'holder', 'sub', 'db.db'), '')
 fs.mkdirSync(path.join(home, 'idx'), { recursive: true })
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 const index = path.join(home, 'idx', 'proj')
 
@@ -56,7 +56,7 @@ const index = path.join(home, 'idx', 'proj')
 const macGufi = path.join(dir, 'mac-gufi')
 const dyldLog = path.join(dir, 'dyld.log')
 exe(path.join(dir, 'mac-bin', 'uname'), '#!/bin/sh\necho Darwin\n')
-exe(path.join(macGufi, 'bin', 'gufi_query'), `#!/bin/sh\nprintf '%s\\n' "\${DYLD_LIBRARY_PATH:-none}" >> ${dyldLog}\nexec ${gufiBin}/gufi_query "$@"\n`)
+exe(path.join(macGufi, 'bin', 'gufi_query'), `#!/bin/sh\nprintf '%s\\n' "\${DYLD_FALLBACK_LIBRARY_PATH:-none}" >> ${dyldLog}\nexec ${gufiBin}/gufi_query "$@"\n`)
 
 // A host with three processors whose gufi_query notes its arguments and,
 // while slow.on exists, answers two seconds late; one with 64 processors;
@@ -203,7 +203,7 @@ db = sqlite3.connect(sys.argv[1])
 db.execute('CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)')
 db.execute("INSERT INTO words VALUES ('1', 'report.docx', ?)", ('<!-- extracted by downmark 0.10.0 -->\\n\\n# Report\\n\\nIt\\'s the quarterly report.\\n',))
 db.commit()
-`, path.join(index, 'data', 'db.db')])
+`, path.join(index, 'data', 'db.db')], { timeout: 30_000 })
   const { executeTool } = await import('../dist/chat/tools.js')
   const read = async p => executeTool('read_kb_file', JSON.stringify({ path: p, library: lib.id }), {})
   const doc = await read('data/report.docx')
@@ -232,7 +232,7 @@ test('on a macOS host the test finds GUFI on the PATH and every GUFI command get
   assert.equal(r.gufiBin, path.join(macGufi, 'bin'))
   const lines = () => fs.readFileSync(dyldLog, 'utf8').trim().split('\n')
   assert.ok(lines().length >= 2, 'the version and the count')
-  assert.ok(lines().every(l => l === path.join(macGufi, 'lib')), lines().join(' '))
+  assert.ok(lines().every(l => l === `${path.join(macGufi, 'lib')}:/usr/local/lib:/usr/lib`), lines().join(' '))
   const added = await post('/api/user-libraries/ssh', { destination: 'me@mac-box', indexRoot: index, sourceRoot: path.join(home, 'proj') })
   assert.equal(added.status, 200, JSON.stringify(added.body))
   assert.equal(added.body.label, 'proj')
@@ -242,7 +242,7 @@ test('on a macOS host the test finds GUFI on the PATH and every GUFI command get
   const mac = L.listLibraries('kb', null).find(l => l.id === added.body.id)
   assert.deepEqual((await U.remoteTree(mac.indexRoot, '')).map(e => e.name), ['data', 'readme.txt'])
   assert.deepEqual(await G.searchNames('notes', 5, mac.indexRoot).then(h => h.map(x => x.path)), ['data/notes.md'])
-  assert.ok(lines().length >= 3 && lines().every(l => l === path.join(macGufi, 'lib')), lines().join(' '))
+  assert.ok(lines().length >= 3 && lines().every(l => l === `${path.join(macGufi, 'lib')}:/usr/local/lib:/usr/lib`), lines().join(' '))
 })
 
 test('a remote gufi_query runs with the host\'s processors up to 16, or STUDIO_REMOTE_THREADS', { skip }, async () => {

@@ -52,10 +52,15 @@ func (m *Module) cli(r *http.Request, ctx ToolCtx, args []string, timeout time.D
 	return m.pwToolCLI(r.Context(), args, timeout, deref(ctx.UserKey))
 }
 
-// platformKey is toolContext's userKey || gatewayKey().
+// platformKey is the key a platform tool runs with for the person: their
+// own; on a Studio of one, without it, the owner's (GatewayKey). Never the
+// deployment's on a Studio several people use.
 func (m *Module) platformKey(ctx ToolCtx) string {
 	if k := deref(ctx.UserKey); k != "" {
 		return k
+	}
+	if m.A.Cfg.AuthEnabled() {
+		return ""
 	}
 	return m.GatewayKey()
 }
@@ -63,7 +68,7 @@ func (m *Module) platformKey(ctx ToolCtx) string {
 func capText(s string) string { return jsval.Slice(s, toolOutputCap) }
 
 var (
-	notHelpChar = regexp.MustCompile(`(?i)[^a-z0-9-]`)
+	helpWord    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 	notRunID    = regexp.MustCompile(`[^A-Za-z0-9_.:/-]`)
 	notCluster  = regexp.MustCompile(`[^\w./:@-]`)
 	notWordDot  = regexp.MustCompile(`[^\w.-]`)
@@ -71,18 +76,31 @@ var (
 	ownerPrefix = regexp.MustCompile(`^pw://[^/]+/`)
 )
 
-func (m *Module) toolPwHelp(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
+// helpTopic is what pw's help command is asked about: the command's words
+// up to the first that is not a command name, and no further than ssh,
+// whose words after it are a machine and a command for it.
+func helpTopic(command string) []string {
 	parts := []string{}
-	for _, p := range strings.FieldsFunc(tmplOr(arg(args, "command"), ""), isJSSpace) {
-		if p = notHelpChar.ReplaceAllString(p, ""); p != "" && len(parts) < 4 {
-			parts = append(parts, p)
+	for _, p := range strings.FieldsFunc(command, isJSSpace) {
+		if len(parts) == 4 || !helpWord.MatchString(p) {
+			break
+		}
+		parts = append(parts, strings.ToLower(p))
+		if parts[len(parts)-1] == "ssh" {
+			break
 		}
 	}
-	out, err := m.cli(r, ctx, append(append([]string{}, parts...), "--help"), cliDefault)
+	return parts
+}
+
+// toolPwHelp reads pw's help (pw help <topic>, which runs no command).
+func (m *Module) toolPwHelp(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
+	cli := append([]string{"help"}, helpTopic(tmplOr(arg(args, "command"), ""))...)
+	out, err := m.cli(r, ctx, cli, cliDefault)
 	if err != nil {
 		return nil, err
 	}
-	return &Outcome{Result: capText(jsTrim(out)), Summary: "pw " + strings.Join(parts, " ") + " --help"}, nil
+	return &Outcome{Result: capText(jsTrim(out)), Summary: "pw " + strings.Join(cli, " ")}, nil
 }
 
 // tmplOr is String(v ?? d).
@@ -771,7 +789,7 @@ func (m *Module) toolComposeWorkflow(r *http.Request, args map[string]any, ctx T
 		}
 		steps[i] = st
 	}
-	composed, err := workflows.Compose(r.Context(), m.pf, steps, !truthy(arg(args, "parallel")))
+	composed, err := workflows.Compose(r.Context(), m.pf, m.platformKey(ctx), steps, !truthy(arg(args, "parallel")))
 	if err != nil {
 		return nil, err
 	}
@@ -1071,8 +1089,8 @@ type monitorCache struct {
 
 const monitorTTL = 300 * time.Second
 
-func (m *Module) gatewayAuth() map[string]string {
-	if k := m.GatewayKey(); k != "" {
+func gatewayAuth(k string) map[string]string {
+	if k != "" {
 		return map[string]string{"Authorization": "Bearer " + k}
 	}
 	return map[string]string{}
@@ -1082,13 +1100,13 @@ var monitorName = regexp.MustCompile(`(?i)status|hpc.?mon`)
 var httpURL = regexp.MustCompile(`(?i)^https?:`)
 var trailingSlashes = regexp.MustCompile(`/+$`)
 
-func (m *Module) probeMonitor(ctx context.Context, base string) bool {
+func (m *Module) probeMonitor(ctx context.Context, base, key string) bool {
 	c := &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/fleet/summary", nil)
 	if err != nil {
 		return false
 	}
-	for k, v := range m.gatewayAuth() {
+	for k, v := range gatewayAuth(key) {
 		req.Header.Set(k, v)
 	}
 	res, err := c.Do(req)
@@ -1127,7 +1145,7 @@ func (m *Module) discoverStatusMonitor(r *http.Request, ctx ToolCtx) string {
 			}
 			for _, x := range cands {
 				base := trailingSlashes.ReplaceAllString(tmpl(prop(x, "externalHref")), "")
-				if m.probeMonitor(r.Context(), base) {
+				if m.probeMonitor(r.Context(), base, m.platformKey(ctx)) {
 					found = base
 					break
 				}
@@ -1147,30 +1165,16 @@ var monitorViews = []struct{ name, path string }{
 
 func (m *Module) toolHpcStatus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	eff := m.eff()
-	if arg(args, "launch") == true {
-		cliArgs := []string{"workflows", "run"}
-		if truthy(arg(args, "inputs")) {
-			v, err := parseArgJSON(arg(args, "inputs"))
-			if err != nil {
-				return nil, err
-			}
-			cliArgs = append(cliArgs, "-i", stringify(v))
-		}
-		cliArgs = append(cliArgs, eff.HpcStatusWorkflow)
-		out, err := m.cli(r, ctx, cliArgs, 180*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		return &Outcome{Result: "Status Monitor launch submitted via workflow " + eff.HpcStatusWorkflow + ".\n" + jsval.Slice(jsTrim(out), 1500) +
-			"\nWatch it with workflow_runs; once it serves, set its URL as the Status Monitor URL in Settings so this tool can read it.", Summary: "monitor launch submitted"}, nil
+	if truthy(arg(args, "launch")) {
+		return &Outcome{Result: "hpc_status only reads, so nothing was launched. " + launchMonitorTool + " asks the user in the Studio's chat and launches one.", Summary: "not launched"}, nil
 	}
 	base := eff.HpcStatusURL
 	if base == "" {
 		base = m.discoverStatusMonitor(r, ctx)
 	}
 	if base == "" {
-		return &Outcome{Result: "No Status Monitor is configured on this deployment, and no running session on this account answers as one. Set the Status Monitor URL in Settings (or HPC_STATUS_URL), or deploy one with launch=true, which runs the " +
-			eff.HpcStatusWorkflow + " workflow; only do that if the user asked for it.", Summary: "not configured"}, nil
+		return &Outcome{Result: "No Status Monitor is configured on this deployment, and no running session on this account answers as one. Set the Status Monitor URL in Settings (or HPC_STATUS_URL), or launch one with " + launchMonitorTool + ", which runs the " +
+			eff.HpcStatusWorkflow + " workflow once the user approves; only do that if the user asked for it.", Summary: "not configured"}, nil
 	}
 	view := tmplOr(arg(args, "view"), "summary")
 	cluster := notWordDot.ReplaceAllString(tmplOr(arg(args, "cluster"), ""), "")
@@ -1190,7 +1194,7 @@ func (m *Module) toolHpcStatus(r *http.Request, args map[string]any, ctx ToolCtx
 	if path == "" {
 		return &Outcome{Result: "Unknown view: " + view + ". Views: " + strings.Join(names, ", "), Summary: "bad view"}, nil
 	}
-	res, err := platform.Get(r.Context(), base+path, m.gatewayAuth(), 30*time.Second)
+	res, err := platform.Get(r.Context(), base+path, gatewayAuth(m.platformKey(ctx)), 30*time.Second)
 	if err != nil {
 		msg := "fetch failed"
 		if r.Context().Err() == nil && strings.Contains(err.Error(), "deadline") {

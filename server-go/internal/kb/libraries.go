@@ -2,6 +2,7 @@ package kb
 
 import (
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,7 +34,31 @@ type Library struct {
 	ReadThrough bool
 	// Site is the system a viewer's own library lives on; "" for one here.
 	Site string
+	// Space: the viewer's own space, whose files are read and written as
+	// them through SpaceFiles.
+	Space bool
+	// Mine: a library the viewer built on one of their systems, read and
+	// written as them through SpaceFiles as a space is.
+	Mine bool
+	// SharedFrom is who shared a space's folder with the viewer; "" for
+	// the viewer's own space and for every other library.
+	SharedFrom string
+	// Bucket: its index is here and its files are objects in a bucket,
+	// listed from the index and read one at a time.
+	Bucket bool
+	// ReadOnlyWhy is why the library is read only for this request when
+	// that is the viewer and not the library: the main library for a
+	// signed-in person who does not administer the Studio.
+	ReadOnlyWhy string
+	// AddOnly: the person may add new files and folders here, though not
+	// change what is there (the main library, mainlib); ReadOnlyWhy then
+	// says why the rest is refused.
+	AddOnly bool
 }
+
+// Elsewhere: the library's files are not on this host, so they are
+// listed, read and fetched through LibraryResolver.
+func (l Library) Elsewhere() bool { return l.ReadThrough || l.Site != "" || l.Bucket }
 
 // libraryDef is an entry of STUDIO_LIBRARIES or INDEX_BASE/libraries.json.
 type libraryDef struct {
@@ -45,6 +70,7 @@ type libraryDef struct {
 		CacheRoot *string `json:"cacheRoot"`
 	} `json:"build"`
 	ReadThrough json.RawMessage `json:"readThrough"`
+	Bucket      json.RawMessage `json:"bucket"`
 }
 
 var libraryIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
@@ -116,7 +142,7 @@ func (l *Libraries) primary() Library {
 		label = l.Label()
 	}
 	if label == "" {
-		label = filepath.Base(l.Roots.KBRoot)
+		label = settings.MainLabelFor(l.AuthEnabled)
 	}
 	return Library{ID: PrimaryID, Label: label, IndexRoot: l.Roots.GufiIndex, SourceRoot: l.Roots.KBRoot,
 		Writable: true, Primary: true, Pinned: true, Indexed: true}
@@ -141,8 +167,18 @@ func fromDef(d libraryDef, pinned bool) Library {
 	if rt := strings.TrimSpace(string(d.ReadThrough)); rt != "" && rt != "null" {
 		lib.ReadThrough = true
 	}
+	if b := strings.TrimSpace(string(d.Bucket)); b != "" && b != "null" {
+		lib.Bucket = true
+		if BucketWritable != nil {
+			lib.Writable, lib.ReadOnlyWhy = BucketWritable(d.ID)
+		}
+	}
 	return lib
 }
+
+// BucketWritable says whether the Library may write in a bucket library
+// of this host, and why not (internal/libapi); nil, and none may be.
+var BucketWritable func(id string) (bool, string)
 
 // List is listLibraries without the viewer's own: the main library first,
 // then the pinned, then those added in Settings, each id once.
@@ -196,9 +232,30 @@ func (l *Libraries) ScopeAll() []Library {
 	return out
 }
 
+// RequireAddable is the guard of a request that only adds new files or
+// folders (upload, upload from a URL, new folder, copy): RequireWritable,
+// or a library that takes additions from this person (AddOnly), where
+// nothing is written over.
+func RequireAddable(lib Library) error {
+	if lib.AddOnly && lib.Primary && lib.Site == "" && !lib.Space && !lib.Mine {
+		return nil
+	}
+	return RequireWritable(lib)
+}
+
+// NoReplace is the refusal of an added file whose name is taken in the
+// main library, for a person who may only add there.
+const NoReplace = "%s is already in the main library, and only its administrators replace what is there. Give yours another name, or add it to another folder."
+
 // RequireWritable is the guard every mutation runs.
 func RequireWritable(lib Library) error {
-	if !lib.Writable {
+	// This module's own file operations work in this host's folders only;
+	// a library on another system is written through SpaceFiles or not at
+	// all.
+	if lib.ReadOnlyWhy != "" {
+		return Error(403, "%s", lib.ReadOnlyWhy)
+	}
+	if !lib.Writable || lib.Site != "" || lib.Space || lib.Mine || lib.Bucket {
 		return Error(403, "%s is read only", lib.Label)
 	}
 	return nil
@@ -213,3 +270,29 @@ func readFileOr(f string) []byte {
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// AsViewer: the Library reads and writes the library's files as the viewer
+// through SpaceFiles (a space, a folder shared with them, or one of their
+// own libraries on another system).
+func (l Library) AsViewer() bool { return l.Space || l.Mine }
+
+// WrittenThrough: the Library writes the library's files through a SpaceFS
+// as the viewer: AsViewer, or the viewer's own bucket library, written in
+// its bucket with their own sign-in (BucketFiles).
+func (l Library) WrittenThrough() bool { return l.AsViewer() || l.Bucket && l.Writable }
+
+// FilesOf is the SpaceFS a library's writes go through, nil when none.
+func FilesOf(l Library) SpaceFS {
+	if l.Bucket {
+		return BucketFiles
+	}
+	return SpaceFiles
+}
+
+// TextOf is the TextFS a library's text is edited through, nil when none.
+func TextOf(l Library) TextFS {
+	if l.Bucket {
+		return BucketText
+	}
+	return SpaceText
+}
