@@ -1360,9 +1360,10 @@ new Promise(res => {
     # which it reports through the shell's own window list.
     $script:sel = ''
     $selected = Wait-Until 20 {
+      # By folder: a tabbed Explorer's tabs do not give back its window handle.
       foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) {
         try {
-          if ([IntPtr]$w.HWND -eq $script:ex) {
+          if ($w.Document.Folder.Self.Path -eq (Join-Path $Data 'logs')) {
             $script:sel = (@($w.Document.SelectedItems()) | ForEach-Object { $_.Name }) -join ','
             if ($script:sel -match 'indexing') { return $true }
           }
@@ -1433,6 +1434,15 @@ new Promise(res => {
     }
     Check "the window's zoom ($($zm.zoom)) applies in it: its page sees the same pixel ratio ($($pp.dpr), the window's $($zm.dpr))" { $pp -and $zm -and (Same $pp.dpr $zm.dpr 0.01) }
     Shot $pop 'popup'
+    # The page can draw where the window never shows it (a web view left
+    # hidden), so the window's own picture is judged too.
+    $popShot = Join-Path $Out 'popup.png'
+    if (Test-Path -LiteralPath $popShot) {
+      $img = [Drawing.Bitmap]::FromFile($popShot)
+      $empty = Blank $img
+      $img.Dispose()
+      Check 'the pop-up window shows its page (its screenshot is not one colour)' { -not $empty }
+    }
     # Its own page closes it (window.close() run in the pop-up), as a
     # session's own Close does.
     [void](Page $h3 "window.__pop.eval('window.close()')")

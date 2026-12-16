@@ -132,6 +132,7 @@ type popup struct {
 	deferral *comObj
 	started  time.Time
 	ready    bool
+	shown    bool // its web view made visible after its first page
 }
 
 // popups is touched on the window's thread only (WebView2's events, the
@@ -419,6 +420,17 @@ func (a *App) finishPopup(p *popup) {
 		a.popupMessage(p, msg)
 	}
 	p.chrome.AcceleratorKeyCallback = func(vkey uint) bool { return popupKey(p, vkey) }
+	// A web view made while its window was hidden draws nothing until it is
+	// hidden and shown again (WebView2Feedback#1077), the same toggle Wails
+	// gives the main window after its first page.
+	p.chrome.NavigationCompletedCallback = func(*edge.ICoreWebView2, *edge.ICoreWebView2NavigationCompletedEventArgs) {
+		if p.shown {
+			return
+		}
+		p.shown = true
+		_ = p.chrome.Hide()
+		_ = p.chrome.Show()
+	}
 	addHandler(wv, "AddNewWindowRequested", popups.newWin)
 	addHandler(wv, "AddWindowCloseRequested", popups.closeReq)
 	p.args.call(argsPutNewWindow, uintptr(unsafe.Pointer(wv)))
