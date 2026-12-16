@@ -81,7 +81,8 @@ on:
   # On main only when what the cached GUFI and OCR builds are made from
   # changes (the build job's cache keys), so that main holds them: a pull
   # request reads main's cache as well as its own, and without main's its
-  # first run would build GUFI for Intel, most of an hour.
+  # first run would build GUFI for Intel, most of an hour. Such a run builds
+  # and checks the app (the build job) and nothing after it.
   push:
     branches: [main]
     paths:
@@ -193,6 +194,8 @@ jobs:
       - name: the Intel GUFI from an earlier run
         id: gufi-cache
         if: matrix.arch == 'x86_64' && inputs.release == ''
+        # A cache that cannot be read means a build, not a failed run.
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gufi-cache
@@ -242,6 +245,7 @@ jobs:
       - name: OCR from an earlier run
         id: ocr-cache
         if: inputs.release == ''
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ocr-cache
@@ -425,7 +429,7 @@ jobs:
   # (and its updater), v1.169 the newest before v1.170. The check set runs
   # on every check run; all on request.
   bridge:
-    if: inputs.release == ''
+    if: inputs.release == '' && github.event_name != 'push'
     needs: build
     strategy:
       fail-fast: false
@@ -506,7 +510,7 @@ jobs:
   # work) nor library validation. The sign job's run of the signed app shows that,
   # for a release.
   hardened:
-    if: inputs.release == ''
+    if: inputs.release == '' && github.event_name != 'push'
     needs: build
     strategy:
       fail-fast: false
@@ -566,7 +570,7 @@ jobs:
   # expanded and collapsed, with a banner and with setup open. The build's
   # app, on a runner of its own beside the hardened and bridge jobs.
   window-shots:
-    if: inputs.release == ''
+    if: inputs.release == '' && github.event_name != 'push'
     needs: build
     runs-on: macos-15
     timeout-minutes: 30

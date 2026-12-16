@@ -57,7 +57,8 @@ on:
       - .github/workflows/windows-app.yml
   # On main only when what the cached GUFI build is made from changes (the
   # native job's cache key), so that main holds it: a pull request reads
-  # main's cache as well as its own.
+  # main's cache as well as its own. Such a run builds the native zips (the
+  # native job) and nothing else.
   push:
     branches: [main]
     paths:
@@ -111,10 +112,14 @@ jobs:
         env:
           PACKAGES: ${{ matrix.packages }}
           SCRIPTS: ${{ hashFiles('deploy/windows/build_gufi.sh', 'deploy/windows/cygdlls.sh', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch') }}
-        run: echo "key=gufi-windows-x64-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+        # zip1: the zip is made by the build step below, not by a hashed
+        # script; change it with that step's layout.
+        run: echo "key=gufi-windows-x64-zip1-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
       - name: GUFI from an earlier run
         id: cache
         if: steps.key.outputs.key != ''
+        # A cache that cannot be read means a build, not a failed run.
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -178,6 +183,7 @@ jobs:
   # ARM64 app carries the x64 GUFI above, which Windows 11 on ARM runs
   # emulated (deploy/windows/build_app.sh writes that in its README).
   native-arm64:
+    if: github.event_name != 'push'
     runs-on: windows-11-arm
     timeout-minutes: 60
     permissions:
@@ -227,6 +233,7 @@ jobs:
   # each architecture: the app carries them so a computer without the
   # redistributable can load ONNX Runtime and search by meaning.
   runtime:
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -282,6 +289,7 @@ jobs:
   # environment, its file lock and the DLL search, which the build job only
   # compiles.
   shell:
+    if: github.event_name != 'push'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -306,6 +314,7 @@ jobs:
   # ARM64. The ARM64 build's GUFI is the x64 one (Cygwin has no ARM64 port);
   # everything else is ARM64.
   app:
+    if: github.event_name != 'push'
     needs: [native, native-arm64, runtime]
     strategy:
       fail-fast: false
