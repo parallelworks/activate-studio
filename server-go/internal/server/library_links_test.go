@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -509,6 +511,16 @@ func TestTheIndexsTextWaitsForTheRule(t *testing.T) {
 	}
 }
 
+// sameMeaning finds every phrase the same.
+type sameMeaning struct{}
+
+func (sameMeaning) Present() bool { return true }
+func (sameMeaning) Embed(context.Context, []string) ([][]byte, error) {
+	b := make([]byte, 384*4)
+	binary.LittleEndian.PutUint32(b[7*4:], math.Float32bits(1))
+	return [][]byte{b}, nil
+}
+
 // Until the index is in step with the rule for links, search does not show
 // the text it has of a link, in words or by meaning, nor once the link is
 // gone or a file is in its place.
@@ -519,7 +531,7 @@ func TestSearchWaitsForTheRule(t *testing.T) {
 	}
 	b := newLinkBed(t, true, map[string]string{"GUFI_BIN": bin})
 	engine := search.Of(b.a)
-	engine.Embed = oneDirection{7}
+	engine.Embed = sameMeaning{}
 	tree := filepath.Join(b.ix, "gufi", "kb")
 	os.MkdirAll(filepath.Dir(tree), 0o755)
 	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), b.kb, filepath.Dir(tree)).CombinedOutput(); err != nil {
