@@ -524,7 +524,9 @@ function Resize-Window([IntPtr]$Window) {
   }
 }
 function Blank([Drawing.Bitmap]$Bmp) {
-  $first = $Bmp.GetPixel(0, 0).ToArgb()
+  # Judged inside the window: its corner is the border or the caption, which
+  # PrintWindow draws even when WebView2's page comes out empty.
+  $first = $Bmp.GetPixel([int]($Bmp.Width / 10), [int]($Bmp.Height / 10)).ToArgb()
   for ($x = 1; $x -lt 10; $x++) {
     for ($y = 1; $y -lt 10; $y++) {
       if ($Bmp.GetPixel([int]($Bmp.Width * $x / 10), [int]($Bmp.Height * $y / 10)).ToArgb() -ne $first) { return $false }
@@ -1354,8 +1356,24 @@ new Promise(res => {
   }
   Check "Explorer opens the logs folder ($rv)" { $rv -match '^200' -and $shown }
   if ($shown) {
+    # Explorer as the user sees it: its folder read and the log selected,
+    # which it reports through the shell's own window list.
+    $script:sel = ''
+    $selected = Wait-Until 20 {
+      foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) {
+        try {
+          if ([IntPtr]$w.HWND -eq $script:ex) {
+            $script:sel = (@($w.Document.SelectedItems()) | ForEach-Object { $_.Name }) -join ','
+            if ($script:sel -match 'indexing') { return $true }
+          }
+        } catch { Write-Verbose "Explorer window not ready: $_" }
+      }
+      $false
+    }
+    Check "Explorer shows the logs folder with the index log selected ($(if ($script:sel) { $script:sel } else { 'nothing selected' }))" { $selected }
     Start-Sleep -Seconds 1
-    Shot $script:ex 'index-log-in-explorer'
+    # From the screen: PrintWindow leaves out Explorer's address bar.
+    ShotScreen $script:ex 'index-log-in-explorer'
     [void][StudioWin]::PostMessage($script:ex, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
   }
 
@@ -1891,7 +1909,14 @@ if ($redirected) {
     # window that does not exist yet leaves the app running.
     $script:odWin = [IntPtr]::Zero
     [void](Wait-Until 120 { $script:odWin = MainWindow $od.Process; $script:odWin -ne [IntPtr]::Zero })
-    if ($script:odWin -ne [IntPtr]::Zero) { Shot $script:odWin 'onedrive-window' } else { Note 'the OneDrive window was never found' }
+    if ($script:odWin -ne [IntPtr]::Zero) {
+      # The Studio page, not the start page: only the Studio's page has a
+      # theme-color tag, so this fresh data folder gets run\bar-color when it loads.
+      $paged = Wait-Until 120 { Test-Path -LiteralPath (Join-Path $odData 'run\bar-color') }
+      if (-not $paged) { Note 'the OneDrive window never showed the Studio page' }
+      Start-Sleep -Seconds 2
+      Shot $script:odWin 'onedrive-window'
+    } else { Note 'the OneDrive window was never found' }
     $odClosed = $od.Process.HasExited
     if (-not $odClosed) { $odClosed = [bool](Close-Studio $od) }
     if (-not $odClosed) { [void](Wait-Until 60 { $od.Process.HasExited }); $odClosed = $od.Process.HasExited }
