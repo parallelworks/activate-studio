@@ -312,7 +312,7 @@ func TestImages(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	tools, _ := fakeTools(t, 1)
 	small := pngBytes(100)
-	big := pngBytes(MinImageBytes+1)
+	big := pngBytes(MinImageBytes + 1)
 	put(t, filepath.Join(kb, "icon.png"), small)
 	put(t, filepath.Join(kb, "uploads", "chat", "pasted.png"), small)
 	put(t, filepath.Join(kb, "photo.jpg"), append([]byte{0xff, 0xd8, 0xff}, big...))
