@@ -138,7 +138,9 @@ public static class StudioWin {
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
   // DWMWA_EXTENDED_FRAME_BOUNDS (9): the frame as drawn, without the invisible resize border.
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
-  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowInt(IntPtr h, int attr, out int v, int size);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
   public static string Text(IntPtr h) { var s = new StringBuilder(2048); GetWindowText(h, s, s.Capacity); return s.ToString(); }
   public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, s.Capacity); return s.ToString(); }
@@ -1167,6 +1169,16 @@ function CaptionRect([IntPtr]$Window) {
   if ([StudioWin]::DwmGetWindowAttribute($Window, 9, [ref]$r, 16) -ne 0) { [void][StudioWin]::GetWindowRect($Window, [ref]$r) }
   return $r
 }
+# The window on top at the caption's middle, 8 pixels down, when it is not
+# this one (zero when the caption shows).
+function Covering([IntPtr]$Window) {
+  $r = CaptionRect $Window
+  $p = New-Object StudioWin+POINT
+  $p.X = [int](($r.Left + $r.Right) / 2); $p.Y = $r.Top + 8
+  $top = [StudioWin]::GetAncestor([StudioWin]::WindowFromPoint($p), 2)
+  if ($top -eq $Window) { return [IntPtr]::Zero }
+  return $top
+}
 function CaptionColor([IntPtr]$Window) {
   $r = CaptionRect $Window
   $bmp = New-Object Drawing.Bitmap 1, 1
@@ -1177,13 +1189,26 @@ function CaptionColor([IntPtr]$Window) {
   return $c
 }
 # The top of the window as the screen shows it, OUT\NAME.png: the caption and the page under it.
-function CaptionShot([IntPtr]$Window, [string]$ShotName) {
+function CaptionShot([IntPtr]$Window, [string]$ShotName, [bool]$Printed = $false) {
   $r = CaptionRect $Window
   $w = $r.Right - $r.Left
   if ($w -le 0) { return }
   $bmp = New-Object Drawing.Bitmap $w, 120
   $g = [Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object Drawing.Size $w, 120))
+  if ($Printed) {
+    # Cut from the window as PrintWindow draws it, whose bitmap starts at the
+    # window's rectangle (its invisible resize border included).
+    $wr = WindowRect $Window
+    $full = New-Object Drawing.Bitmap ($wr.Right - $wr.Left), ($wr.Bottom - $wr.Top)
+    $fg = [Drawing.Graphics]::FromImage($full)
+    $hdc = $fg.GetHdc()
+    [void][StudioWin]::PrintWindow($Window, $hdc, 2)
+    $fg.ReleaseHdc($hdc); $fg.Dispose()
+    $g.DrawImage($full, (New-Object Drawing.Rectangle 0, 0, $w, 120), (New-Object Drawing.Rectangle ($r.Left - $wr.Left), ($r.Top - $wr.Top), $w, 120), [Drawing.GraphicsUnit]::Pixel)
+    $full.Dispose()
+  } else {
+    $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object Drawing.Size $w, 120))
+  }
   $g.Dispose()
   $bmp.Save((Join-Path $Out "$ShotName.png"), [Drawing.Imaging.ImageFormat]::Png)
   $bmp.Dispose()
@@ -1192,6 +1217,7 @@ function CaptionShot([IntPtr]$Window, [string]$ShotName) {
 # no foreground: the middle of the caption, 8 pixels down.
 function PrintedCaptionColor([IntPtr]$Window) {
   $r = WindowRect $Window
+  $cap = CaptionRect $Window
   $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
   if ($w -le 0 -or $h -le 0) { return $null }
   $bmp = New-Object Drawing.Bitmap $w, $h
@@ -1199,10 +1225,11 @@ function PrintedCaptionColor([IntPtr]$Window) {
   $hdc = $gr.GetHdc()
   $printed = [StudioWin]::PrintWindow($Window, $hdc, 2)
   $gr.ReleaseHdc($hdc); $gr.Dispose()
-  $c = $null
-  if ($printed) { $c = $bmp.GetPixel([int]($w / 2), 8) }
+  $color = $null
+  # The bitmap starts at the window's rectangle, the caption inside it.
+  if ($printed) { $color = $bmp.GetPixel([int](($cap.Left + $cap.Right) / 2) - $r.Left, $cap.Top - $r.Top + 8) }
   $bmp.Dispose()
-  return $c
+  return $color
 }
 function HexColor([string]$Hex) {
   $Hex = $Hex.Trim().TrimStart('#')
@@ -1236,30 +1263,26 @@ if (Wait-Ready $h3) {
     $front = Front $hw
     Start-Sleep -Seconds 1
     $want = (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\bar-color') -ErrorAction SilentlyContinue)
-    $seen = CaptionColor $hw
-    CaptionShot $hw "caption-$theme"
+    # The screen shows the caption only where nothing covers it: a runner can
+    # keep a window of its own on top (Windows on Arm's shows Windows' first
+    # run privacy screen), and then it is read as PrintWindow draws it.
+    $cover = Covering $hw
+    $printed = -not $front -or $cover -ne [IntPtr]::Zero
+    if ($printed) {
+      $seen = PrintedCaptionColor $hw
+      $how = "covered on the screen by '$(if ($cover -ne [IntPtr]::Zero) { [StudioWin]::Text($cover) } else { 'the window in front' })', so as PrintWindow draws it"
+    } else {
+      $seen = CaptionColor $hw
+      $how = 'as the screen shows it'
+    }
+    CaptionShot $hw "caption-$theme" $printed
     if (-not $want) {
       Bad "the $theme page reported no bar colour"
-    } elseif (-not $front -and $build -ge 22000) {
-      # A runner that will not give the test the foreground (Windows on Arm's
-      # does not) hides the caption from the screen: what the window asked of
-      # Windows is read back instead (DWMWA_CAPTION_COLOR, 0x00BBGGRR).
-      # Where Windows does not give that back, the caption as PrintWindow draws it.
-      $wc = HexColor $want
-      $v = 0
-      $hr = [StudioWin]::DwmGetWindowInt($hw, 35, [ref]$v, 4)
-      if ($hr -eq 0) {
-        $set = [Drawing.Color]::FromArgb($v -band 0xff, ($v -shr 8) -band 0xff, ($v -shr 16) -band 0xff)
-        Check "the caption is set to the $theme page's colour $((Rgb $wc)) (the window could not be brought to the front; Windows holds $(Rgb $set) for it)" { Near $set $wc }
-      } else {
-        $set = PrintedCaptionColor $hw
-        Check "the caption is the $theme page's colour $((Rgb $wc)) (the window could not be brought to the front; Windows gave no colour back ($('0x{0:x8}' -f $hr)), and PrintWindow draws $(if ($set) { Rgb $set } else { 'nothing' }))" { $set -and (Near $set $wc) }
-      }
-    } elseif (-not $front) {
-      Bad "the window could not be brought to the front to see its $theme caption"
+    } elseif ($null -eq $seen) {
+      Bad "the $theme caption could not be read ($how)"
     } elseif ($build -ge 22000) {
       $wc = HexColor $want
-      Check "the caption is the $theme page's colour $((Rgb $wc)) (the screen shows $(Rgb $seen))" { Near $seen $wc }
+      Check "the caption is the $theme page's colour $((Rgb $wc)) ($(Rgb $seen), $how)" { Near $seen $wc }
     } elseif ($theme -eq 'dark') {
       # Windows 10 has no caption colour, only its dark caption.
       Check "Windows 10: the dark page has the dark caption (the screen shows $(Rgb $seen))" { ($seen.R + $seen.G + $seen.B) / 3 -lt 100 }
