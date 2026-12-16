@@ -16,7 +16,7 @@ pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The 
 
 Where a machine closes a new connection before the login, the Studio tries again for about ten seconds, and only where nothing can have reached pw code, so a message is not sent twice. What still fails names the machine and says what to do, with what ssh said under **Details of the message that was not sent**.
 
-### Previews are kept for each person (#1206)
+### Previews are kept for each person (#1206, #1207)
 
 On a Studio people sign in to, page images, the PDFs made of Office files and the meshes of 3D models were kept by library and path, and everyone's My library has the same name there. A person who opened a file could be shown the preview of another person's file at the same path. Previews are now kept for each library and owner, in a folder closed to other accounts on the host. What earlier versions kept is removed when the Studio starts and made again when a file is opened. Studios that more than one person signs in to should update. Versions v1.204 to v1.232 are affected.
 
