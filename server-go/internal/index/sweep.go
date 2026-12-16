@@ -48,8 +48,9 @@ func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
 			f.Close()
 		}
 	}
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep, false)
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep, false)
+	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
+	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep, false)
+	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep, false)
 }
 
 // compressedMarker is the file in the extract cache that says its entries
@@ -626,6 +627,14 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					}
 				} else {
 					next.set(key, float64(scan.Latest[rel]))
+				}
+			}
+			// What is below a folder that cannot be listed now is kept as it
+			// was recorded, so that one gone meanwhile is removed once the
+			// folder is listed again.
+			for _, rel := range state.keys {
+				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+					next.set(rel, state.m[rel])
 				}
 			}
 			b, _ := next.MarshalJSON()

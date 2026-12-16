@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -52,6 +54,12 @@ func (s *renderStore) load() {
 	}
 	var recs map[string]madeFrom
 	if json.Unmarshal(b, &recs) == nil && recs != nil {
+		// Records of a space by its library's id alone, as earlier
+		// versions kept them, say nothing of whose they are. Without one
+		// a document is left as it is.
+		maps.DeleteFunc(recs, func(out string, r madeFrom) bool {
+			return strings.HasPrefix(out, "space:") || strings.HasPrefix(r.Source, "space:")
+		})
 		s.recs = recs
 	}
 }

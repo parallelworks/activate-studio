@@ -200,7 +200,8 @@ var touchMade struct {
 // touchIcon is the Home Screen icon made from a configured image: the
 // image itself where it is already a 180-pixel square PNG, else the image
 // fitted into one on white, since iOS fills what is transparent with
-// black. nil when the image cannot be read (an SVG among them).
+// black, or on a dark ground where more of it stands out there. nil when the
+// image cannot be read (an SVG among them).
 func touchIcon(body []byte) []byte {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 8192 || cfg.Height > 8192 {
@@ -221,7 +222,12 @@ func touchIcon(body []byte) []byte {
 		return nil
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, touchSize, touchSize))
-	draw.Draw(dst, dst.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
+	ground := color.Color(color.White)
+	small := smaller(src)
+	if ink := inkBounds(small); !ink.Empty() && !hasGround(small, ink) {
+		ground = groundFor(small, ink)
+	}
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(ground), image.Point{}, draw.Src)
 	w, h := touchSize, touchSize
 	if cfg.Width > cfg.Height {
 		h = max(1, touchSize*cfg.Height/cfg.Width)

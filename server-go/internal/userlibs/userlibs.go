@@ -88,6 +88,8 @@ type Module struct {
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
+	// ortHere, in tests, stands in for embed.FindLibrary.
+	ortHere func() (string, error)
 	// Helpers is a folder of the helpers by platform
 	// (<platform>/studio-remote and studio-write), looked in first
 	// (STUDIO_REMOTE_HELPERS).
@@ -134,6 +136,7 @@ func Of(a *app.App) *Module {
 	m.eng = search.Of(a)
 	m.eng.Reg.SetShareSource(m.shareSource)
 	m.eng.Reg.SetSharedOut(m.sharedOut)
+	m.eng.Reg.SetSharing(m.sharing)
 	m.Helpers = os.Getenv("STUDIO_REMOTE_HELPERS")
 	m.GufiBin = a.Cfg.GufiBin
 	m.Jobs = func() *kb.Jobs {
@@ -225,6 +228,7 @@ func New(p *platform.Platform, pool *remote.Pool, runners *remote.Runners, index
 				os.Chmod(p, 0o700)
 			}
 		}
+		kb.CloseRenderings(indexBase)
 	}
 	m.Background = context.Background
 	m.Notify = func(string, string) {}
@@ -921,7 +925,11 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 			o.Set("movingTo", d.Build.SourceRoot)
 		}
 	}
-	o.Set("access", libraries.UserAccess(*d, writable))
+	access := libraries.UserAccess(*d, writable)
+	if m.Users.AuthEnabled {
+		access.Who = libraries.WhoOpens(*d, writable, m.sharing(owner, d.ID))
+	}
+	o.Set("access", access)
 	if d.Space != nil {
 		o.Set("space", jsonv.NewObject("account", d.Space.Account, "acl", d.Space.ACL, "fs", d.Space.FS))
 	}
@@ -1488,6 +1496,7 @@ func (m *Module) forgetKept(owner, id string) {
 	}
 	key := settingsKey(owner, id)
 	os.RemoveAll(filepath.Join(m.IndexBase, "remote-previews", key))
+	kb.ForgetRenderings(m.IndexBase, key)
 	if key != id {
 		os.RemoveAll(filepath.Join(m.IndexBase, "libraries", key))
 	}

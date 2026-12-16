@@ -202,6 +202,7 @@ export function LibraryLogDialog({ id, label, open, onClose }: { id: string; lab
   const [support, setSupport] = useState<string | null>(null)
   const [view, setView] = useState<'log' | 'support'>('log')
   const [error, setError] = useState('')
+  const full = !!useIndexStatus()?.log
   useEffect(() => {
     if (!open) return
     setView('log'); setSupport(null); setError('')
@@ -223,7 +224,7 @@ export function LibraryLogDialog({ id, label, open, onClose }: { id: string; lab
       footer={view === 'log' ? (
         <>
           <Button variant="ghost" onClick={() => void forSupport()}>Copy for support…</Button>
-          <a className="ix-log-full" href="/api/index/log?full=1" target="_blank" rel="noopener noreferrer">Open the full log</a>
+          {full && <a className="ix-log-full" href="/api/index/log?full=1" target="_blank" rel="noopener noreferrer">Open the full log</a>}
           <Button variant="secondary" onClick={onClose}>Close</Button>
         </>
       ) : (
@@ -255,11 +256,14 @@ export function LibraryLogButton({ id, label }: { id: string; label: string }) {
   )
 }
 
+/** View log, for those who may read the whole index log (status.log). */
 export function IndexLogButton({ size = 'sm', variant = 'ghost', label = 'View log' }: { size?: 'xs' | 'sm'; variant?: 'ghost' | 'secondary'; label?: string }) {
   const [open, setOpen] = useState(false)
+  const readable = !!useIndexStatus()?.log
   const show = () => {
     if (hosts > 0) { for (const fn of logOpeners) { fn(); break } } else setOpen(true)
   }
+  if (!readable) return null
   return (
     <>
       <Button variant={variant} size={size} onClick={show}>{label}</Button>

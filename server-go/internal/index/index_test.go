@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // The test binary stands in for `studio-server extract` and `embed` when it
@@ -319,6 +320,22 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	if !strings.Contains(log, "[1 build] Building the index: started on") || !strings.Contains(log, "] Syncing changes: done in") {
 		t.Fatalf("log:\n%s", log)
 	}
+
+	// Where people sign in, the log is its administrators', whole or in
+	// part, and so is where it is kept.
+	admin := kb.MainAdmin
+	for _, may := range []bool{false, true} {
+		kb.MainAdmin = func(*http.Request) (bool, string) { return may, "" }
+		for _, q := range []string{"", "?lines=5", "?full=1"} {
+			if code, _, log := f.do("GET", "/api/index/log"+q, nil); (code == 200) != may || strings.Contains(log, "Building the index") != (may && q != "?lines=5") {
+				t.Errorf("administrator %v, log%s: %d %.200s", may, q, code, log)
+			}
+		}
+		if _, body, raw := f.do("GET", "/api/index/status", nil); (body["log"] != nil) != may || strings.Contains(raw, "indexing.log") != may {
+			t.Errorf("administrator %v, the log in the status: %v", may, body["log"])
+		}
+	}
+	kb.MainAdmin = admin
 
 	// Deleting needs confirming, and leaves the files.
 	if code, body, _ = f.do("DELETE", "/api/index", nil); code != 400 || !strings.Contains(body["error"].(string), "confirm=1") {

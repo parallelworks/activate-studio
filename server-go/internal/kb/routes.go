@@ -653,6 +653,9 @@ func (m *Module) sourceFile(r *http.Request) (Library, string, string, error) {
 	if err != nil {
 		return lib, rel, abs, err
 	}
+	// What is kept of the file is kept by its path as resolved, whatever
+	// way the request wrote it.
+	rel = InRoot(abs, root, rel)
 	// A file open in the viewer may be renamed or deleted under it: the
 	// routes that draw it answer 404 then, which the viewer shows as a
 	// moved or deleted file, not a fault.
@@ -666,12 +669,12 @@ func (m *Module) sourceFile(r *http.Request) (Library, string, string, error) {
 	return lib, rel, abs, nil
 }
 
-// SourceFile is the library, path and file on this host that a request's
-// library and path name, for routes outside this package (the 3D model
-// preview).
+// SourceFile is the library (its StateKey, "" for the main library), path
+// and file on this host that a request's library and path name, for routes
+// outside this package (the 3D model preview).
 func (m *Module) SourceFile(r *http.Request) (lib, rel, abs string, err error) {
 	l, rel, abs, err := m.previewSource(r, true)
-	return l.ID, rel, abs, err
+	return renderingsOf(l), rel, abs, err
 }
 
 func (m *Module) raw(w http.ResponseWriter, r *http.Request) error {
@@ -747,26 +750,27 @@ func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) pdf(w http.ResponseWriter, r *http.Request) error {
-	_, rel, abs, err := m.previewSource(r, true)
+	lib, rel, abs, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
 	if !Convertible[strings.ToLower(ExtName(abs))] {
 		return Error(415, "no PDF preview for this file type")
 	}
-	out, err := m.Previews.OfficeToPDF(r.Context(), abs, rel)
+	out, err := m.Previews.OfficeToPDF(r.Context(), abs, renderingsOf(lib), rel)
 	if err != nil {
 		return notFound(err)
 	}
 	return sendFile(w, out, map[string]string{"Content-Type": "application/pdf", "Content-Disposition": "inline"})
 }
 
-// previewKey: another library's pages are cached under its id.
-func previewKey(lib Library, rel string) string {
+// renderingsOf names a library's renderings: "" for the main library, and
+// its StateKey for another.
+func renderingsOf(lib Library) string {
 	if lib.Primary {
-		return rel
+		return ""
 	}
-	return filepath.Join(".libraries", lib.ID, rel)
+	return lib.StateKey()
 }
 
 func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
@@ -774,7 +778,7 @@ func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, previewKey(lib, rel))
+	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, renderingsOf(lib), rel)
 	if err != nil {
 		return notFound(err)
 	}
@@ -811,7 +815,7 @@ func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
 	if fresh(w, r, abs, part) {
 		return nil
 	}
-	png, err := m.Previews.PagePNG(r.Context(), abs, previewKey(lib, rel), n, dpi)
+	png, err := m.Previews.PagePNG(r.Context(), abs, renderingsOf(lib), rel, n, dpi)
 	if err != nil {
 		// The tag belongs to a page image, not to an error.
 		w.Header().Del("ETag")

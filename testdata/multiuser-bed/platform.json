@@ -1,14 +1,23 @@
 {
   "accounts": [
-    {"name": "olivia", "key": "key-olivia-2001", "shell": "/bin/bash"},
-    {"name": "ada", "key": "key-ada-2002", "shell": "/bin/bash"},
-    {"name": "bob", "key": "key-bob-2003", "shell": "/usr/bin/tcsh"},
-    {"name": "cy", "key": "key-cy-2004", "shell": "/bin/bash"},
-    {"name": "dan", "key": "key-dan-2005", "shell": "/bin/bash"},
-    {"name": "eve", "key": "key-eve-2006", "shell": "/bin/bash"}
+    {"name": "olivia", "organization": "lab", "key": "key-olivia-2001", "shell": "/bin/bash"},
+    {"name": "ada", "organization": "lab", "key": "key-ada-2002", "shell": "/bin/bash"},
+    {"name": "bob", "organization": "lab", "key": "key-bob-2003", "shell": "/usr/bin/tcsh"},
+    {"name": "cy", "organization": "lab", "key": "key-cy-2004", "shell": "/bin/bash"},
+    {"name": "dan", "organization": "lab", "key": "key-dan-2005", "shell": "/bin/bash"},
+    {"name": "eve", "organization": "lab", "key": "key-eve-2006", "shell": "/bin/bash"},
+    {"name": "fay", "organization": "lab", "key": "key-fay-2007", "shell": "/bin/bash"},
+    {"name": "gus", "organization": "other-lab", "key": "key-gus-2008", "shell": "/bin/bash"}
+  ],
+  "groups": [
+    {"name": "research", "gid": 10001, "organization": "lab", "description": "Shared research", "members": ["ada", "bob"]},
+    {"name": "field", "gid": 10002, "organization": "lab", "description": "Field work", "members": ["ada"]},
+    {"name": "survey", "gid": 10003, "organization": "lab", "description": "Survey data", "members": ["ada"]},
+    {"name": "studio-admins", "gid": 10004, "organization": "lab", "description": "Runs the Studio", "members": ["fay"]},
+    {"name": "studio-admins", "gid": 10005, "organization": "other-lab", "description": "Another organization's", "members": ["gus"]}
   ],
   "clusters": [
-    {"owner": "olivia", "name": "teamcluster", "shared": ["ada", "bob", "cy", "dan", "eve"], "broker": "/run/bed/teamcluster.sock"},
+    {"owner": "olivia", "name": "teamcluster", "shared": ["ada", "bob", "cy", "dan", "eve", "fay", "gus"], "broker": "/run/bed/teamcluster.sock"},
     {"owner": "ada", "name": "ada-box", "broker": "/run/bed/ada-box.sock"},
     {"owner": "bob", "name": "bob-box", "broker": "/run/bed/ada-box.sock"},
     {"owner": "cy", "name": "oldbox", "broker": "/run/bed/oldbox.sock"}

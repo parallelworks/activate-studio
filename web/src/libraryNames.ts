@@ -1,10 +1,10 @@
 /**
  * What the libraries are called, which follows whether people sign in.
  *
- * - Sign-in off (the Mac and Linux apps, a Studio one person uses): the
- *   main library is the person's own folder, read and written as them, and
- *   is called My library unless they named it. A folder of theirs on a
- *   system is another library, named by its folder and "(on <system>)".
+ * - Sign-in off (the macOS, Linux and Windows apps, a Studio one person
+ *   uses): the main library is the person's own folder, read and written as
+ *   them, and is called My library unless they named it. A folder of theirs
+ *   on a system is another library, named by its folder and "(on <system>)".
  * - Sign-in on: the main library is the one people share (Shared library,
  *   or the deployment's name), read only for everyone but its
  *   administrators, and My library is each person's folder on a system.

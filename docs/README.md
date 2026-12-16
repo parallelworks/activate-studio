@@ -19,8 +19,8 @@ These are the same pages the app shows under Help, and the guides for running an
 |---|---|
 | [macOS](MACOS.md) | the macOS app, and running from a clone on macOS |
 | [Linux](LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall, the install layout |
-| [Windows](WINDOWS.md) | the Linux app on Windows through WSL2: install, window or browser, Windows folders under `/mnt/c`, labels and sync there |
-| [Windows, natively](WINDOWS-NATIVE.md) | the app on Windows without WSL, in development: its window, what it runs, what Windows changes for the code, building and installing it |
+| [Windows](WINDOWS-NATIVE.md) | the Windows app: setup exe, per-user install, requirements, update and uninstall |
+| [Windows through WSL2](WINDOWS.md) | the Linux app on Windows through WSL2: install, window or browser, Windows folders under `/mnt/c`, labels and sync there |
 | [Updates](UPDATES.md) | update channels (Stable and Preview), installing another version, the state snapshot and format |
 
 ## Running it for others

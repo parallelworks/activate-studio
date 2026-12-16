@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // A process's first sweep prunes the whole caches beside its folders: the
@@ -21,20 +23,23 @@ func TestASweepPrunesTheCachesBesideItsFolders(t *testing.T) {
 	// preview.
 	write(t, filepath.Join(f.kb, "node_modules", "x", "deck.pptx"), "a deck")
 	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
-		t.Fatalf("build %s %v", j.State, j.Error)
+		t.Fatalf("build %s %v", j.State, *j.Error)
 	}
-	ext, base := f.ix.P.ExtractCache, f.ix.P.IndexBase
+	ext, roots := f.ix.P.ExtractCache, kb.Roots{IndexBase: f.ix.P.IndexBase}
+	made := roots.Renderings("")
 	gone := []string{
 		filepath.Join(ext, "alpha", "gone.pdf.txt"),
 		filepath.Join(ext, "alpha", "old.tmp"),
-		filepath.Join(base, "pdf-preview", "alpha", "gone.pdf"),
-		filepath.Join(base, "model-cache", "old.tmp"),
+		filepath.Join(made, "pdf", "alpha", "gone.pdf"),
+		filepath.Join(made, "models", "old.tmp"),
 	}
 	kept := []string{
 		filepath.Join(ext, "alpha", "note.md.txt"),
 		filepath.Join(ext, "alpha", "new.tmp"),
-		filepath.Join(base, "pdf-preview", "node_modules", "x", "deck.pdf"),
-		filepath.Join(base, "model-cache", "m.json"),
+		filepath.Join(made, "pdf", "node_modules", "x", "deck.pdf"),
+		filepath.Join(made, "models", "m.json"),
+		// Another library's are by its own files' paths.
+		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "alpha", "gone.pdf"),
 	}
 	hourAgo := time.Now().Add(-61 * time.Minute)
 	for _, p := range append(slices.Clone(gone), kept...) {
@@ -128,7 +133,7 @@ func TestASweepPrunesTheCachesBesideItsFolders(t *testing.T) {
 func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 	f := newFixture(t)
 	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
-		t.Fatalf("build %s %v", j.State, j.Error)
+		t.Fatalf("build %s %v", j.State, *j.Error)
 	}
 	f.ix.mu.Lock()
 	f.ix.prunedAll = time.Now()
@@ -136,28 +141,31 @@ func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 	alls := 0
 	pruneStarted = func() { alls++ }
 	t.Cleanup(func() { pruneStarted = nil })
-	ext, base := f.ix.P.ExtractCache, f.ix.P.IndexBase
+	ext, roots := f.ix.P.ExtractCache, kb.Roots{IndexBase: f.ix.P.IndexBase}
+	made := roots.Renderings("")
 	now := []string{
 		filepath.Join(ext, "alpha", "gone.pdf.txt"),
 		filepath.Join(ext, "alpha", "old.tmp"),
-		filepath.Join(base, "pdf-preview", "alpha", "gone.pdf"),
+		filepath.Join(made, "pdf", "alpha", "gone.pdf"),
 		filepath.Join(ext, "beta", "gone.pdf.txt"),
 		filepath.Join(ext, "beta", "inner", "note.md.txt"),
-		filepath.Join(base, "pdf-preview", "beta", "inner", "gone.pdf"),
-		filepath.Join(base, "model-cache", "alpha", "old.tmp"),
+		filepath.Join(made, "pdf", "beta", "inner", "gone.pdf"),
+		filepath.Join(made, "models", "alpha", "old.tmp"),
 	}
 	hourly := []string{
 		filepath.Join(ext, "gone-top.md.txt"),
 		filepath.Join(ext, "old.tmp"),
 		filepath.Join(ext, "alpha", "sub", "gone.pdf.txt"),
-		filepath.Join(base, "pdf-preview", "node_modules", "x", "gone.pdf"),
-		filepath.Join(base, "model-cache", "old.tmp"),
+		filepath.Join(made, "pdf", "node_modules", "x", "gone.pdf"),
+		filepath.Join(made, "models", "old.tmp"),
 	}
 	kept := []string{
 		filepath.Join(ext, "alpha", "note.md.txt"),
 		filepath.Join(ext, "alpha", "new.tmp"),
 		filepath.Join(ext, "README.md.txt"),
-		filepath.Join(base, "model-cache", "alpha", "m.json"),
+		filepath.Join(made, "models", "alpha", "m.json"),
+		// Another library's are by its own files' paths.
+		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "alpha", "gone.pdf"),
 	}
 	hourAgo := time.Now().Add(-61 * time.Minute)
 	for _, p := range slices.Concat(now, hourly, kept) {
@@ -236,7 +244,7 @@ func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 func TestStoppingASweepStopsItsPrune(t *testing.T) {
 	f := newFixture(t)
 	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
-		t.Fatalf("build %s %v", j.State, j.Error)
+		t.Fatalf("build %s %v", j.State, *j.Error)
 	}
 	gone := filepath.Join(f.ix.P.ExtractCache, "gone-top.md.txt")
 	write(t, gone, "cached")
@@ -292,4 +300,45 @@ func TestStoppingASweepStopsItsPrune(t *testing.T) {
 	if exists(gone) {
 		t.Fatal("the next sweep did not prune what the stopped one left")
 	}
+}
+
+// Another main folder, and the main index deleted, take the main library's
+// renderings with them and leave another library's.
+func TestTheMainFoldersRenderingsGoWithIt(t *testing.T) {
+	f := newFixture(t)
+	roots := kb.Roots{IndexBase: f.ix.P.IndexBase}
+	theirs := filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "a.pdf")
+	write(t, theirs, "theirs")
+	mains := []string{filepath.Join(roots.Renderings(""), "pdf", "a.pdf"), filepath.Join(roots.Renderings(""), "pages", "a.pdf", "p1.png"), roots.ModelCachePath("", "a.stl")}
+	put := func() {
+		for _, p := range mains {
+			write(t, p, "main's")
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		for _, p := range mains {
+			if exists(p) {
+				t.Errorf("%s: %s is left", when, p)
+			}
+		}
+		if !exists(theirs) {
+			t.Errorf("%s: another library's went", when)
+		}
+	}
+	put()
+	write(t, f.ix.P.RootMark, filepath.Join(t.TempDir(), "before")+"\n")
+	if err := f.ix.ReconcileFolder(func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	check("another main folder")
+	put()
+	j, err := f.ix.StartDelete()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := f.finished(j.ID); d.State != "done" {
+		t.Fatalf("%v", d)
+	}
+	check("index deleted")
 }

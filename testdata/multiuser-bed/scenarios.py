@@ -31,7 +31,7 @@ SET = os.environ.get("SET", "all")
 # olivia's login shell on teamcluster in extdb-remote: tcsh or bash.
 ADMIN_SHELL = os.environ.get("ADMIN_SHELL", "tcsh")
 HOSTS = {"teamcluster": f"{BED}-team", "ada-box": f"{BED}-ada", "bob-box": f"{BED}-ada", "oldbox": f"{BED}-old"}
-KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006"}
+KEYS = {"olivia": "key-olivia-2001", "ada": "key-ada-2002", "bob": "key-bob-2003", "cy": "key-cy-2004", "dan": "key-dan-2005", "eve": "key-eve-2006", "fay": "key-fay-2007", "gus": "key-gus-2008"}
 MODEL = "stand/model-a"
 SITE = "pw://olivia/teamcluster"
 URL = "https://studio.bed:8443/me/session/olivia/studio"
@@ -62,7 +62,7 @@ def check(name, ok, detail="", pending=None):
     RESULTS.append({"scenario": CURRENT[0], "check": name, "state": state, "pending": pending or "", "detail": "" if ok else str(detail)[:600]})
     note = ""
     if state in ("FAIL", "XFAIL"):
-        note = f"  ({str(detail)[:300]})"
+        note = f"  ({str(detail)[:600]})"
     if state == "XPASS":
         note = f"  (passes now: remove its PENDING mark; {pending})"
     print(f"{state:5} [{CURRENT[0]}] {name}{note}", flush=True)
@@ -746,25 +746,52 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
+# What space() last saw of each person's My library when it was not ready.
+NOT_MADE = {}
+
+
+def seen_of(l):
+    """A library as its card shows it, for a check that waited on it."""
+    return {k: l.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress", "gaps") if l.get(k)}
+
+
+def build_log():
+    """The Studio's last warnings of a build, which say what it waits for."""
+    out = []
+    for line in root("teamcluster", "grep -a '\"level\":\"WARN\"' /srv/studio/server.log | grep -a build | tail -n 2")[1].splitlines():
+        try:
+            out.append(json.loads(line).get("msg", ""))
+        except ValueError:
+            out.append(line)
+    return out
+
+
 def space(user, wait=120, depth=None):
-    st, j, b = call(user, "GET", "/api/user-libraries")
-    for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
-        if l.get("kind") == "space" or l.get("space"):
+    """user's My library, made where there is none: its id once it is ready.
+    None where it is not, with why in NOT_MADE[user]."""
+    def mine():
+        _, j, _ = call(user, "GET", "/api/user-libraries")
+        return next((l for l in (j or {}).get("libraries", []) if l.get("kind") == "space" or l.get("space")), None) if isinstance(j, dict) else None
+    l = mine()
+    if not l:
+        body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+        if depth:
+            body["depth"] = depth
+        st, _, b = call(user, "POST", "/api/user-libraries/space", body)
+        if st != 200:
+            NOT_MADE[user] = f"not added: {st} {b}"
+            return None
+    # One an earlier scenario added may still be on its first build, and
+    # takes no files until that ends.
+    start = time.time()
+    while time.time() - start < wait:
+        l = mine()
+        if l and l.get("state") == "ready":
             return l["id"]
-    body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
-    if depth:
-        body["depth"] = depth
-    st, j, b = call(user, "POST", "/api/user-libraries/space", body)
-    if st != 200:
-        return None
-    lid = j["id"]
-    end = time.time() + wait
-    while time.time() < end:
-        _, j2, _ = call(user, "GET", "/api/user-libraries")
-        l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
-        if l and l.get("state") in ("ready", "failed"):
-            return lid if l.get("state") == "ready" else None
+        if l and l.get("state") == "failed":
+            break
         time.sleep(1)
+    NOT_MADE[user] = f"after {time.time() - start:.0f}s: {json.dumps(seen_of(l or {}))}; the Studio's log: {' | '.join(build_log()) or 'no warning'}"
     return None
 
 
@@ -812,12 +839,17 @@ def libraries():
         ok, st, b = found(u, "team-handbook")
         check(f"{u}: finds the team handbook in the shared library", ok, f"{st} {b[:300]}")
     lib = space("ada")
-    if not check("ada: My library is made on teamcluster", lib):
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
         return
+    # What its search by meaning needs is in the Studio's own package.
+    fetched = root("teamcluster", "ls /srv/studio/index/embed-wheels 2>/dev/null")[1].split()
+    check("ada: what its build needed came from the Studio's package, nothing downloaded", not fetched, f"{fetched} {build_log()}")
     call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "proj"})
     check("ada: a private file uploaded", upload("ada", lib, "", "ada-private-7301.txt", "notes of ada's") == 200)
     check("ada: a project file uploaded", upload("ada", lib, "proj", "proj-shared-7302.txt", "for bob") == 200)
-    check("ada: My library reindexed", reindex("ada", lib) == "ready")
+    check("ada: My library reindexed", reindex("ada", lib) == "ready", json.dumps(seen_of(lib_of("ada", lib) or {})))
+    l = lib_of("ada", lib) or {}
+    check("ada: with search by meaning", l.get("vectors") is True and not l.get("gaps"), json.dumps({k: l.get(k) for k in ("vectors", "gaps", "depth", "builtDepth")}))
     ok, st, b = found("ada", "ada-private-7301")
     check("ada: finds her own file in My library", ok, f"{st} {b[:300]}")
     for u in ("bob", "eve"):
@@ -852,6 +884,85 @@ def libraries():
             check("ada: takes the share back", st2 in (200, 204), b2[:200])
     ok, st, b = found("bob", "proj-shared-7302")
     check("bob: no longer finds the shared file", not ok, b[:300])
+
+
+# ---- ACTIVATE groups ----
+
+def admin(u):
+    """What u is answered when they change a setting of the Studio's."""
+    return call(u, "PUT", "/api/settings", {"bannerText": uuid.uuid4().hex})[0]
+
+
+@scenario("activate-groups", "the groups a share can name, and an administrator by ACTIVATE group through the session proxy", fast=True)
+def activate_groups():
+    check("fay, in the Studio's organization's studio-admins, administers it", admin("fay") == 200)
+    check("gus, in another organization's group of that name, does not", admin("gus") == 403)
+    check("ada, in neither, does not", admin("ada") == 403)
+    for who in ("gus", "ada"):
+        studio_key(who, KEYS["fay"])
+        check(f"{who}, keeping fay's key as their own, still does not", admin(who) == 403)
+        studio_key(who)
+    st, j, b = call("ada", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    if not check("ada: teamcluster's names are listed", st == 200 and isinstance(j, dict), b[:300]):
+        return
+    g = {x["name"]: x for x in j.get("groups", []) if x.get("mine")}
+    check("ada: research is her ACTIVATE group, with what it is for and its members",
+          (g.get("research") or {}).get("activate") == {"description": "Shared research", "members": 2}, g)
+    check("ada: teamcluster's own field, another group of that name, is offered as a plain one", "field" in g and not g["field"].get("activate"), g)
+    absent = {x["name"]: x.get("why", "") for x in j.get("absent") or []}
+    check("ada: her ACTIVATE groups not there are listed, each with why",
+          sorted(absent) == ["field", "survey"] and "not a group on teamcluster" in absent["survey"], absent)
+    st, j, b = call("bob", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    g = {x["name"]: x for x in (j or {}).get("groups", []) if x.get("mine")} if isinstance(j, dict) else {}
+    check("bob (tcsh): the same for his", bool((g.get("research") or {}).get("activate")) and "field" not in g and not (j or {}).get("absent"), b[:400])
+    st, j, b = call("eve", "GET", "/api/user-libraries/share-names?cluster=teamcluster")
+    check("eve, in no ACTIVATE group: the cluster's names alone", st == 200 and not j.get("absent") and not any(x.get("activate") for x in j.get("groups", [])), b[:300])
+
+    lib = space("ada", depth="names")
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
+        return
+    call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "grp"})
+    upload("ada", lib, "grp", "grp-7401.txt", "for research")
+    def share(name):
+        return call("ada", "POST", f"/api/user-libraries/{lib}/shares", {"path": "grp", "kind": "group", "name": name, "access": "read"})
+    for name in ("survey", "10001", "-R", "research\nfield", "studio-admins"):
+        st, _, b = share(name)
+        check(f"ada: a share with {name!r} is refused", st >= 400, f"{st} {b[:200]}")
+    for u in ("bob", "eve"):
+        check(f"{u}: cannot read the folder yet", on("teamcluster", u, "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = share("research")
+    check("ada: shares it with research", st == 200, b[:300])
+    check("bob, in research, reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[1] == "for research")
+    check("eve, not in it, does not", on("teamcluster", "eve", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+    st, j, b = call("ada", "GET", f"/api/user-libraries/{lib}/shares")
+    for s in (j or {}).get("shares", []) if isinstance(j, dict) else []:
+        if s.get("path") == "grp":
+            # She can take it back though she has left the group.
+            root("teamcluster", "gpasswd -d ada research")
+            st, _, b = call("ada", "DELETE", f"/api/user-libraries/{lib}/shares/{s['id']}")
+            check("ada: out of research, still takes the share back", st in (200, 204), b[:200])
+            root("teamcluster", "usermod -aG research ada")
+    check("bob: no longer reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
+
+
+@scenario("activate-group-left", "someone taken out of the administrators' ACTIVATE group, once the two minutes an answer is kept have passed")
+def activate_group_left():
+    check("fay administers the Studio", admin("fay") == 200)
+    f = os.path.join(os.path.dirname(STAND), "platform.json")
+    before = open(f).read()
+    try:
+        c = json.loads(before)
+        for g in c["groups"]:
+            g["members"] = [m for m in g["members"] if m != "fay"]
+        with open(f, "w") as o:
+            o.write(json.dumps(c))
+        end = time.time() + 150
+        while time.time() < end and admin("fay") == 200:
+            time.sleep(5)
+        check("fay, taken out of the group, no longer does within two and a half minutes", admin("fay") == 403)
+    finally:
+        with open(f, "w") as o:
+            o.write(before)
 
 
 # ---- GUFI's common external database format, on the shared machine ----
@@ -1051,8 +1162,7 @@ def cluster_gone():
     # By file names: a build by meaning waits for an embedding model, which
     # a runner may not have.
     lib = space(u, depth="names")
-    _, j, _ = call(u, "GET", "/api/user-libraries")
-    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
+    check(f"{u}: My library is made on teamcluster", lib, NOT_MADE.get(u))
     a, b = new_chat(u), new_chat(u)
     ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
     check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
@@ -1573,12 +1683,75 @@ def attach(u, name, text):
 SLOW_DIRS, SLOW_FILES = 40, 5000
 
 
+NEW = "/srv/new-studio"
+
+
+def new_studio(env=""):
+    """A second Studio on teamcluster, as olivia, with its own folders and no MAIN_LIBRARY_START but the one given."""
+    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v ^MAIN_LIBRARY_START= /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
+                        f"STUDIO_DATA_DIR={NEW}/data PORT=7791 HOST=127.0.0.1 {env} /opt/studio/app/bin/studio-server >> {NEW}/server.log 2>&1 & echo $! > {NEW}/pid)")
+    for _ in range(60):
+        if root("teamcluster", "curl -fsS http://127.0.0.1:7791/healthz")[0] == 0:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def new_call(u, method, path, body=None):
+    cmd = (f"curl -sS -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7791' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' "
+           f"--data-binary @- 'http://127.0.0.1:7791{path}'")
+    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
+    b, _, st = out.rpartition("\n")
+    return int(st or 0), b + err
+
+
+def new_stop():
+    root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
+
+
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and of one that ran before and is launched again", fast=True)
+def new_studio_files():
+    fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
+
+    def says(when, line, ada):
+        st, b = new_call("ada", "GET", "/api/config")
+        try:
+            main = next(l for l in json.loads(b)["libraries"] if l.get("primary"))
+        except (ValueError, KeyError, StopIteration):
+            main = {}
+        check(f"{when}: the line ada reads", main.get("access", {}).get("who") == line, f"{st} {main or b[:300]}")
+        st, b = new_call("ada", "POST", "/api/kb/mkdir", {"path": "by-ada-" + uuid.uuid4().hex[:6]})
+        check(f"{when}: a folder ada makes is {'made' if ada else 'refused'}", (st == 200) if ada else (st == 403 and "administrators" in b), f"{st} {b[:200]}")
+    root("teamcluster", fresh)
+    try:
+        if not check("a new Studio is up", new_studio(), root("teamcluster", f"tail -c 600 {NEW}/server.log")[1]):
+            return
+        says("new", "Everyone who signs in can read it. Administrators change files.", False)
+        st, b = new_call("olivia", "POST", "/api/kb/mkdir", {"path": "by-olivia"})
+        check("olivia, its administrator, makes one", st == 200, f"{st} {b[:200]}")
+        st, b = new_call("olivia", "PUT", "/api/settings", {"mainLibraryAdders": "everyone", "mainLibraryEditors": "admins"})
+        check("olivia: everyone may add", st == 200, f"{st} {b[:200]}")
+        new_stop()
+        check("started again, the form saying administrators", new_studio("MAIN_LIBRARY_START=admins"))
+        says("what olivia set stands", "Everyone who signs in can read it and add files. Administrators change files.", True)
+        new_stop()
+        root("teamcluster", f"rm {NEW}/base/settings.json")
+        check("one that ran before and never saved a setting, started by the new form", new_studio("MAIN_LIBRARY_START=admins"))
+        says("it keeps what it had", "Everyone who signs in can read it and change files.", True)
+        new_stop()
+        root("teamcluster", fresh)
+        check("a new one, the form saying everyone", new_studio("MAIN_LIBRARY_START=everyone"))
+        says("new, by the form", "Everyone who signs in can read it and change files.", True)
+    finally:
+        new_stop()
+        root("teamcluster", f"rm -rf {NEW}")
+
+
 @scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
 def attach_my_library():
     # Names only: what is attached does not hang on how deep My library is indexed.
     lib = space("ada", wait=300, depth="names")
-    _, j, _ = call("ada", "GET", "/api/user-libraries")
-    if not check("ada: My library is there", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "depth")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j):
+    if not check("ada: My library is there", lib, NOT_MADE.get("ada")):
         return
     st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
     rid = ref.get("id", "") if isinstance(ref, dict) else ""
