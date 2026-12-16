@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
-import { DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, useSignInNow } from './signIn'
+import { DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, signInWaits, useSignInNow } from './signIn'
 
 /**
  * Step 2 of signing in to ACTIVATE: pw code on the Studio's own machine has
@@ -24,6 +24,12 @@ export const askSecondSignIn = (): void => set('asked')
 export const endSecondSignIn = (): void => set('')
 
 const OWN = 'studio'
+
+/** A page opened by someone signed in already goes on with a step 2 whose
+ *  code waits for approval, and starts none. */
+export function resumeSecondSignIn(): void {
+  if (step === '') void signInWaits(OWN).then(waits => { if (waits && step === '') set('asked') })
+}
 
 /** Brings what has just appeared into view, where the page shows less than
  *  all of it. `on` changes as each step does. */
