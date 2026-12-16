@@ -26,8 +26,8 @@
 #
 # OCR (tesseract and leptonica, with the English model) comes from, in
 # order: OCR_RUN below (an ocr-macos run whose archive to use, to try a new
-# OCR build), the OCR_RELEASE tag below with its OCR_SHA256 (the published
-# archive, built for macOS 14 by ocr-macos.yml), used only when the tag
+# OCR build), the OCR_RELEASE tag below with its OCR_SHA256_* (the published
+# archives, built for macOS 14 by ocr-macos.yml), used only when the tag
 # carries the key of this checkout's build_ocr.sh and pins
 # (deploy/mac/ocr_key.sh), else a build from source by
 # deploy/mac/build_ocr.sh on this run, as before.
@@ -35,8 +35,7 @@
 # The app is built for Apple silicon (arm64, on macos-15) and for Intel
 # (x86_64, on macos-15-intel). The Intel build takes GUFI from the same
 # places when they have a gufi-macos-x86_64 archive, and otherwise builds
-# the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job; it builds OCR on
-# the run, since ocr-macos.yml makes Apple silicon archives only. The bridge
+# the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job. The bridge
 # job updates from earlier releases, which were Apple silicon only, and the
 # window shots are of the Apple silicon app.
 name: mac-app
@@ -88,11 +87,12 @@ env:
   GUFI_RELEASE: gufi-f2292ea-macos14
   # An ocr-macos run whose archive the app uses, to try a new OCR build.
   OCR_RUN: ""
-  # The ocr-* release whose ocr-macos-arm64.tar.gz the app uses, and that
+  # The ocr-* release whose ocr-macos-<arch>.tar.gz the app uses, and each
   # archive's SHA-256; blank, or a tag for another build_ocr.sh, builds OCR
   # on the run.
   OCR_RELEASE: ocr-1fbcd2827092-macos14
-  OCR_SHA256: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
+  OCR_SHA256_ARM64: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
+  OCR_SHA256_X86_64: ""
 
 concurrency:
   group: mac-app-${{ inputs.release || github.ref }}
@@ -197,19 +197,19 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ocr"
           want="ocr-$(deploy/mac/ocr_key.sh)-macos14"
-          if [ "$ARCH" != arm64 ]; then
-            OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
-          elif [ -n "$OCR_RUN" ]; then
-            gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n ocr-macos-arm64 -D "$RUNNER_TEMP/ocr"
-            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c ocr-macos-arm64.tar.gz.sha256)
+          ocr="ocr-macos-$ARCH.tar.gz"
+          if [ "$ARCH" = arm64 ]; then sum="$OCR_SHA256_ARM64"; else sum="$OCR_SHA256_X86_64"; fi
+          if [ -n "$OCR_RUN" ]; then
+            gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n "ocr-macos-$ARCH" -D "$RUNNER_TEMP/ocr"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the ocr-macos run $OCR_RUN"
-          elif [ -n "$OCR_RELEASE" ] && [ "$OCR_RELEASE" = "$want" ]; then
-            gh release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p 'ocr-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/ocr"
-            echo "$OCR_SHA256  ocr-macos-arm64.tar.gz" >"$RUNNER_TEMP/ocr/pinned.sha256"
-            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c ocr-macos-arm64.tar.gz.sha256)
+          elif [ -n "$sum" ] && [ "$OCR_RELEASE" = "$want" ]; then
+            gh release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p "$ocr*" -D "$RUNNER_TEMP/ocr"
+            echo "$sum  $ocr" >"$RUNNER_TEMP/ocr/pinned.sha256"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the release $OCR_RELEASE"
           else
-            if [ -n "$OCR_RELEASE" ]; then
+            if [ -n "$OCR_RELEASE" ] && [ "$OCR_RELEASE" != "$want" ]; then
               echo "::notice title=OCR built on this run::OCR_RELEASE is $OCR_RELEASE; this build_ocr.sh and its pins need $want (ocr-macos.yml makes it from that tag)."
             fi
             OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
