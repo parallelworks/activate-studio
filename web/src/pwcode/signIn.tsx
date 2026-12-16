@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
 
 /**
@@ -127,9 +127,10 @@ export const SIGNIN_EVENT = 'ade-pwcode-signin'
 let rowShows = 0
 const rowListeners = new Set<() => void>()
 const rowChanged = () => { for (const l of rowListeners) l() }
-/** The row shows the steps while the component calling this is mounted. */
+/** The row shows the steps while the component calling this is mounted. Told
+ *  as they come and go, not after: a send in between would not be held. */
 export function useRowShowsSignIn(on: boolean): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return
     rowShows++
     rowChanged()
