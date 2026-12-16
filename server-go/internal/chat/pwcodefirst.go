@@ -10,6 +10,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -27,7 +28,11 @@ func (m *Module) handFirst(res *sseWriter, convID, msgID, text string, refused e
 	m.Conv.DropUserTurn(convID, msgID)
 	why := ""
 	if refused != nil {
-		_, why = problemOf(refused)
+		if _, ok := unreached(refused); ok || pwssh.Of(refused) != nil {
+			why, _ = m.failure(refused)
+		} else {
+			_, why = problemOf(refused)
+		}
 	}
 	res.event("pwcode_first", reqbody.O("text", text, "refused", why))
 	res.event("done", reqbody.O("finishReason", "stop", "model", nil))

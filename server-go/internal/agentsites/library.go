@@ -63,12 +63,7 @@ func (s *Sites) placeInLibrary(ctx context.Context, site, key, root, rel string)
 	if err := os.WriteFile(mark, []byte(nonce), 0o644); err != nil {
 		return "", false, err
 	}
-	args := []string{"ssh"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
-	}
-	args = append(args, site, remote.Sh(`if [ "$(cat -- "$1"/`+LibraryMark+` 2>/dev/null)" = "$2" ]; then cd -- "$1" && pwd; fi`, dir, nonce))
-	out, err := s.pwWithKey(ctx, args, key)
+	out, err := s.onSite(ctx, site, key, remote.Sh(`if [ "$(cat -- "$1"/`+LibraryMark+` 2>/dev/null)" = "$2" ]; then cd -- "$1" && pwd; fi`, dir, nonce))
 	os.Remove(mark)
 	lines := strings.Split(trimJS(out), "\n")
 	seen := lines[len(lines)-1]

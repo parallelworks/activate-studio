@@ -24,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
@@ -973,7 +974,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
-		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
+		said, detail := m.failure(err)
+		out := reqbody.O("message", said, "kind", "pwcode")
+		if detail != "" {
+			out.SetValue("detail", detail)
+		}
+		res.event("error", out)
 		return nil
 	}
 	if strings.TrimSpace(content) == "" && len(attached) == 0 {
@@ -1144,7 +1150,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
-		return fail(m.goneErr(ctx, r, t, err))
+		return fail(m.goneErr(ctx, r, t, m.sentUnsure(err, t)))
 	}
 	if link.Owed != nil || told != "" {
 		m.changeLink(c, func(l *conversations.PWCodeLink) {
@@ -1316,7 +1322,7 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 		return
 	}
 	if err != nil && t.failed == "" {
-		t.failed = "lost the session's events: " + err.Error()
+		t.failed = t.lostReply(err)
 	}
 	if t.failed == "" {
 		t.failed = "the session's events ended before the reply did"
@@ -1555,9 +1561,9 @@ func sliceRunes(s string, n int) string {
 func apiMessage(err error) string {
 	var ae *apierr.Error
 	if errors.As(err, &ae) {
-		return ae.Message
+		return pwssh.Plain(ae.Message)
 	}
-	return err.Error()
+	return pwssh.Plain(err.Error())
 }
 
 func firstLine(s string, n int) string {

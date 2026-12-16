@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -253,7 +254,7 @@ func (s *Service) CheckSignIn(ctx context.Context, resource, key, machine string
 			si.flight[id] = done
 			spawn := si.spawn
 			si.mu.Unlock()
-			v := s.askWhoami(ctx, spawn(resource, key), machine)
+			v := s.askWhoami(ctx, func() *exec.Cmd { return spawn(resource, key) }, resource, machine)
 			si.mu.Lock()
 			delete(si.flight, id)
 			// A check that the asker gave up on learned nothing.
@@ -280,15 +281,32 @@ func (s *Service) CheckSignIn(ctx context.Context, resource, key, machine string
 	}
 }
 
-// askWhoami runs cmd, the pw ssh that asks the machine, and reads its
-// answer.
-func (s *Service) askWhoami(ctx context.Context, cmd *exec.Cmd, machine string) SignIn {
+// askWhoami runs what spawn makes, the pw ssh that asks the machine at
+// resource, and reads its answer.
+func (s *Service) askWhoami(ctx context.Context, spawn func() *exec.Cmd, resource, machine string) (v SignIn) {
 	ctx, cancel := context.WithTimeout(ctx, whoamiLimit)
 	defer cancel()
+	err := pwssh.Do(ctx, func() error {
+		var said string
+		if v, said = s.whoamiOnce(ctx, spawn(), machine); v.State == SignInUnknown {
+			if d := pwssh.Dropped(resource, said); d != nil {
+				return d
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return s.signInOf(SignInUnknown, machine, "", err.Error())
+	}
+	return v
+}
+
+// whoamiOnce is one try of askWhoami's, and what pw ssh said itself.
+func (s *Service) whoamiOnce(ctx context.Context, cmd *exec.Cmd, machine string) (SignIn, string) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Start(); err != nil {
-		return s.signInOf(SignInUnknown, machine, "", err.Error())
+		return s.signInOf(SignInUnknown, machine, "", err.Error()), ""
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -297,10 +315,10 @@ func (s *Service) askWhoami(ctx context.Context, cmd *exec.Cmd, machine string) 
 	case <-ctx.Done():
 		_ = cmd.Process.Kill()
 		<-done
-		return s.signInOf(SignInUnknown, machine, "", "pw ssh did not answer in time")
+		return s.signInOf(SignInUnknown, machine, "", "pw ssh did not answer in time"), ""
 	}
 	state, user, detail := ReadWhoami(out.String(), errb.String())
-	return s.signInOf(state, machine, user, detail)
+	return s.signInOf(state, machine, user, detail), errb.String()
 }
 
 // ReadWhoami reads what `pw auth whoami 2>&1; echo @@studio-whoami $?`
