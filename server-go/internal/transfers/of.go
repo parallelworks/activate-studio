@@ -373,7 +373,7 @@ func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string
 	for _, f := range files {
 		m.Roots.DropExtract(f)
 		m.Previews.RemovePreview(f)
-		os.Remove(m.Roots.ModelCachePath(f))
+		os.Remove(m.Roots.ModelCachePath("", f))
 	}
 	var gone []string
 	for _, d := range dirs {
@@ -384,9 +384,8 @@ func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string
 			continue
 		}
 		gone = append(gone, d)
-		for _, c := range []string{"extract", "pdf-preview", "pdf-pages", "model-cache"} {
-			os.RemoveAll(filepath.Join(m.Roots.IndexBase, c, d))
-		}
+		os.RemoveAll(filepath.Join(m.Roots.IndexBase, "extract", d))
+		m.Roots.RemoveFolderRenderings(d)
 		os.RemoveAll(filepath.Join(m.Roots.GufiIndex, filepath.FromSlash(d)))
 	}
 	ctx = context.WithoutCancel(ctx)

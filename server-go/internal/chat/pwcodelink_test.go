@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,24 +20,29 @@ import (
 // openTurn is helloTurn without its end: the turn runs until endTurn.
 var openTurn = helloTurn[:len(helloTurn)-1]
 
-// endTurn ends the first turn f ran, and waits until the Studio has kept
-// its reply; it answers the reply's id.
+// endTurn ends the turns f ran, and waits until the Studio has kept their
+// replies; it answers the last one's id.
 func endTurn(t *testing.T, m *Module, f *fakePW, conv string) string {
 	t.Helper()
 	if !m.following(conv) {
 		t.Fatal("no turn is followed")
 	}
 	f.mu.Lock()
-	f.add(map[string]any{"type": "done", "content": "Hello", "turn": map[string]any{"model": "m1"}, "turnId": "tn1"})
+	for i := range f.turn {
+		f.add(map[string]any{"type": "done", "content": "Hello", "turn": map[string]any{"model": "m1"}, "turnId": "tn" + strconv.Itoa(i+1)})
+	}
 	f.mu.Unlock()
 	until(t, "the turn to end", func() bool { return !m.following(conv) })
+	last := ""
 	for _, mm := range m.Conv.Get(conv).Messages {
 		if strings.HasPrefix(mm.ID, "pwc-") {
-			return mm.ID
+			last = mm.ID
 		}
 	}
-	t.Fatal("no reply kept")
-	return ""
+	if last == "" {
+		t.Fatal("no reply kept")
+	}
+	return last
 }
 
 // during runs do as f gets its next request for route, before it answers.
