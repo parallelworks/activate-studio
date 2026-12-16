@@ -609,6 +609,14 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					next.set(key, float64(scan.Latest[rel]))
 				}
 			}
+			// What is below a folder that cannot be listed now is kept as it
+			// was recorded, so that one gone meanwhile is removed once the
+			// folder is listed again.
+			for _, rel := range state.keys {
+				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+					next.set(rel, state.m[rel])
+				}
+			}
 			b, _ := next.MarshalJSON()
 			if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
 				return err
