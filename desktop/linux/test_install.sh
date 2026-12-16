@@ -53,10 +53,11 @@ wait_for() {   # wait_for SECONDS COMMAND...
 
 if command -v dpkg-query >/dev/null 2>&1; then PM=deb; else PM=rpm; fi
 # A mirror caught mid-update serves packages that cannot be installed
-# together, so a failed install is tried four more times on fresh package lists.
+# together, so a failed install is tried four more times on fresh package lists,
+# waiting 2, 4, 8, then 16 s between tries.
 # PM_FLAGS: more dnf options, such as --nobest for the test tools.
 pm_install() {
-  local try
+  local try wait=2
   for try in 1 2 3 4 5; do
     if [ $PM = deb ]; then
       export DEBIAN_FRONTEND=noninteractive
@@ -66,7 +67,7 @@ pm_install() {
       # shellcheck disable=SC2086 # PM_FLAGS is a list of options
       dnf install -y -q --setopt=install_weak_deps=False ${PM_FLAGS:-} $([ $try = 1 ] || echo --refresh) "$@" >/dev/null && return 0
     fi
-    [ $try = 5 ] || { note "the install failed (try $try of 5); trying again in 30 s"; sleep 30; }
+    [ $try = 5 ] || { note "the install failed (try $try of 5); trying again in $wait s"; sleep $wait; wait=$((wait * 2)); }
   done
   return 1
 }
