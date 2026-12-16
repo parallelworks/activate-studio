@@ -229,9 +229,9 @@ func TestACopyKeepsTheDocument(t *testing.T) {
 func TestPlainFormulas(t *testing.T) {
 	for s, want := range map[string]bool{
 		`SUM(A1:B3)`: true, `IF('Data (HIDE)'!$A$1="","a(b",N(B2))`: true, `'Data (HIDE)'!#REF!`: true, `"file:///x"&A1`: true,
-		`Costs[[A]:[B]]`: true, `_xlfn.XLOOKUP(A1,B:B,C:C)`: true, `HYPERLINK("https://a.example","x")`: true, `B6-INT(B6)`: true, "": true,
+		`Costs[[A]:[B]]`: true, `_xlfn.XLOOKUP(A1,B:B,C:C)`: true, `B6-INT(B6)`: true, "": true,
 		`WEBSERVICE("http://a")`: false, `INDIRECT("A"&1)`: false, `[1]Sheet!A1`: false, `'[a.xlsx]S'!A1`: false, `'file:///a.xlsx'#$S.A1`: false,
-		`'\\host\a\[b.xlsx]S'!A1`: false, `soffice|'x'!A1`: false, `HYPERLINK("file:///x","x")`: false, `HYPERLINK(A1)`: false, `"a`: false, `'a`: false,
+		`'\\host\a\[b.xlsx]S'!A1`: false, `soffice|'x'!A1`: false, `HYPERLINK("https://a.example","x")`: false, `HYPERLINK(A1)`: false, `"a`: false, `'a`: false,
 		`IMPORTXML(A1)`: false, `"x"&WEBSERVICE (A1)`: false, `SUM(A1)+CALL("x")`: false,
 	} {
 		if got := plainFormula(s, false); got != want {
@@ -239,7 +239,7 @@ func TestPlainFormulas(t *testing.T) {
 		}
 	}
 	for s, want := range map[string]bool{
-		`of:=SUM([.A1:.A3];[$'a b'.B2])`: true, `cell-content-is-between(1,2)`: true, `is-true-formula(MOD([.A1];2)=0)`: true, `of:=[.#REF!]`: true,
+		`of:=SUM([.A1:.A3];[$'a b'.B2])`: true, `cell-content-is-between(1,2)`: true, `is-true-formula(MOD([.A1];2)=0)`: true, `of:=[.A1]+#REF!`: true, `value()>=0`: true, `oooc:=SUM([.A1])`: true, `formula-is([.A1]>1)`: true, `$S.$A$1:.$B$2 $'a b'.A1`: true,
 		`of:=['file:///a.ods'#$S.A1]`: false, `of:=WEBSERVICE("x")`: false, `of:=DDE("a";"b";"c")`: false, `of:=['a.ods'#$S.A1]`: false,
 	} {
 		if got := plainFormula(s, true); got != want {

@@ -8,6 +8,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // link is a relationship of an Office Open XML part that is kept.
@@ -397,6 +399,19 @@ var odfLeftOut = map[string]bool{"scripts": true, "script": true, "event-listene
 	"database-source-sql": true, "database-source-table": true, "database-source-query": true, "source-service": true,
 	"binary-data": true, "applet": true, "plugin": true, "floating-frame": true, "font-face-uri": true, "encryption-data": true}
 
+// isReference says whether an attribute of OpenDocument holds a formula or
+// a reference to cells.
+func isReference(element, name string) bool {
+	switch name {
+	case "formula", "condition", "expression", "buttons":
+		return true
+	case "value":
+		// A conditional format's, where a cell's own is a number.
+		return element == "condition" || strings.HasSuffix(element, "-entry")
+	}
+	return strings.Contains(name, "range") || strings.HasSuffix(name, "cell-address")
+}
+
 func (p *pkg) openDocumentRules(name string) rules {
 	manifest := strings.EqualFold(name, "META-INF/manifest.xml")
 	return rules{
@@ -422,7 +437,7 @@ func (p *pkg) openDocumentRules(name string) rules {
 						return plainLink(a.value)
 					}
 					return p.insideDocument(name, a.value)
-				case a.name == "formula", a.name == "condition", a.name == "expression":
+				case isReference(n.name, a.name):
 					return plainFormula(a.value, true)
 				case manifest && a.name == "full-path":
 					return true
@@ -463,11 +478,28 @@ var schemaNames = map[string]bool{"uri": true, "Type": true}
 var ooxmlLeftOut = map[string]bool{"attachedTemplate": true, "mailMerge": true, "linkStyles": true, "altChunk": true, "subDoc": true,
 	"externalData": true, "externalReferences": true, "externalReference": true, "oleLink": true, "ddeLink": true, "controls": true, "oleObjects": true,
 	"webPublishItems": true, "queryTableParts": true, "dataConsolidate": true, "binData": true, "binaryData": true, "scriptAnchor": true,
-	"sheetBackgroundPicture": true, "sldSyncPr": true, "connection": true}
+	"sheetBackgroundPicture": true, "pivotSource": true, "sldSyncPr": true, "connection": true}
 
-// formulaNames are the elements whose text is a formula.
-var formulaNames = map[string]bool{"f": true, "formula": true, "formula1": true, "formula2": true, "definedName": true, "oldFormula": true,
-	"calculatedColumnFormula": true, "totalsRowFormula": true}
+// isFormula says whether an element's text is a formula or a reference.
+func isFormula(name string) bool {
+	return name == "f" || name == "definedName" || strings.Contains(strings.ToLower(name), "formula") && name != "formulas"
+}
+
+// cellNames are the attributes, by element, that hold a formula or a
+// reference, "" for any element.
+var cellNames = map[string]map[string]bool{
+	"":                {"formula": true, "textlink": true, "macro": true},
+	"f":               {"r1": true, "r2": true, "ref": true},
+	"cfvo":            {"val": true},
+	"worksheetSource": {"ref": true, "name": true},
+}
+
+// otherBookRe is another workbook in a reference.
+var otherBookRe = regexp.MustCompile(`\[[^\[\]]*\][^"]*!`)
+
+// leftOutOfXML says whether an element is left out: ooxmlLeftOut, and what
+// a control in a drawing reads.
+func leftOutOfXML(name string) bool { return ooxmlLeftOut[name] || strings.HasPrefix(name, "Fmla") }
 
 var hyperlinkNames = map[string]bool{"hyperlink": true, "hlinkClick": true, "hlinkHover": true, "hlinkMouseOver": true}
 
@@ -565,7 +597,7 @@ func (p *pkg) openXMLRules(name string, in []byte) (rules, error) {
 	}
 	return rules{
 		start: func(n *node) bool {
-			if ooxmlLeftOut[n.name] {
+			if leftOutOfXML(n.name) {
 				return false
 			}
 			if unplain[n.at] {
@@ -590,11 +622,15 @@ func (p *pkg) openXMLRules(name string, in []byte) (rules, error) {
 					return true
 				case schemaNames[a.name] && schemaRe.MatchString(a.value):
 					return true
+				case cellNames[""][a.name], cellNames[n.name][a.name]:
+					return plainFormula(a.value, false)
+				case n.name == "worksheetSource" && a.name == "sheet":
+					return plainSheet(a.value) && !isAddress(a.value)
 				case a.name == "instr":
 					return plainField(a.value)
 				case a.name == "formatCode":
 					return true
-				case a.name == "style" && strings.ContainsAny(a.value, "\\@"):
+				case a.name == "style" && strings.ContainsAny(a.value, "\\@"), otherBookRe.MatchString(a.value):
 					return false
 				}
 				return !isAddress(a.value)
@@ -636,10 +672,10 @@ func readAhead(in []byte) (unplain, fields map[int]bool, err error) {
 	}
 	err = walkXML(in, nil, rules{
 		start: func(n *node) bool {
-			if ooxmlLeftOut[n.name] {
+			if leftOutOfXML(n.name) {
 				return false
 			}
-			if formulaNames[n.name] {
+			if isFormula(n.name) {
 				formula.Reset()
 				if shared, _ = n.get("si"); shared != "" {
 					sharers[shared] = append(sharers[shared], n.at)
@@ -667,7 +703,7 @@ func readAhead(in []byte) (unplain, fields map[int]bool, err error) {
 			return true
 		},
 		text: func(n *node, s string, at int) string {
-			if formulaNames[n.name] {
+			if isFormula(n.name) {
 				formula.WriteString(s)
 			}
 			if len(open) > 0 && !open[len(open)-1].result {
@@ -680,7 +716,7 @@ func readAhead(in []byte) (unplain, fields map[int]bool, err error) {
 			return s
 		},
 		end: func(n *node) {
-			if formulaNames[n.name] && !plainFormula(formula.String(), false) {
+			if isFormula(n.name) && !plainFormula(formula.String(), false) {
 				unplain[n.at] = true
 				if shared != "" {
 					bad[shared] = true
@@ -742,55 +778,79 @@ var (
 	textRe = regexp.MustCompile(`"(?:[^"]|"")*"`)
 	nameRe = regexp.MustCompile(`'(?:[^']|'')*'`)
 	errRe  = regexp.MustCompile(`#(REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)`)
-	callRe = regexp.MustCompile(`([\p{L}_][\p{L}\p{N}_.]*)\s*\(`)
 	// cellRe is a cell of this file as OpenDocument writes it, and columnRe
 	// a column of one of its tables as Excel does.
-	cellRe   = regexp.MustCompile(`\[[$.:\p{L}\p{N}_ ]*\]`)
+	cellRe   = regexp.MustCompile(`\[[$:\p{L}\p{N}_ ]*\.[$.:\p{L}\p{N}_ ]*\]`)
 	columnRe = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_.]*\[(?:[^\[\]]|\[[^\[\]]*\])*\]`)
-	// linkRe is a hyperlink to an address written out.
-	linkRe = regexp.MustCompile(`(?i)\bHYPERLINK\s*\(\s*("(?:[^"]|"")*")\s*([,;)])`)
+	numberRe = regexp.MustCompile(`\[[\s\p{N}]*\]`)
 	// testRe are OpenDocument's own tests of a cell.
-	testRe     = regexp.MustCompile(`(?i)\b(cell-content[a-z-]*|is-true-formula)\s*\(`)
+	testRe = regexp.MustCompile(`(?i)\b(cell-content[a-z-]*|is-true-formula|formula-is|(not-)?between|begins-with|ends-with|(not-)?contains-text|(top|bottom)-(elements|percent))\s*\(`)
+	// grammarRe is how OpenDocument marks whose way of writing a formula is
+	// in. Only its own are read.
+	grammarRe = regexp.MustCompile(`^\s*(of|oooc|ooow):`)
+	// restRe is what is left of a plain formula without its texts, the
+	// names in quotes and what is in brackets.
+	restRe     = regexp.MustCompile(`^[\p{L}\p{N}\s_.$:;,()+\-*/^&=<>%{}!?@~]*$`)
 	ignoreCall = strings.NewReplacer("_xlfn.", "", "_xlws.", "")
 )
 
-// plainFormula says whether a formula reads only its own file: it names no
-// other, has no link to a program, and calls only formulaFunctions. In
-// brackets OpenDocument writes a cell (cells), and Excel a column of a
-// table, which is kept, or another workbook.
+// plainFormula says whether a formula, or a reference to cells, reads only
+// its own file: what is in it is of the kinds listed here, and it calls
+// only formulaFunctions. With cells it is OpenDocument's, which writes a
+// cell in brackets, where Excel writes a column of a table, which is kept,
+// or another workbook.
 func plainFormula(s string, cells bool) bool {
-	s = linkRe.ReplaceAllStringFunc(s, func(call string) string {
-		m := linkRe.FindStringSubmatch(call)
-		if !plainLink(strings.Trim(m[1], `"`)) {
-			return call
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
 		}
-		return "(" + m[2]
-	})
+		return r
+	}, s)
 	s = textRe.ReplaceAllString(s, " 0 ")
 	ok := true
 	s = nameRe.ReplaceAllStringFunc(s, func(name string) string {
-		// A sheet has none of these in its name.
-		ok = ok && !strings.ContainsAny(name, `:/\[]?*`)
+		ok = ok && plainSheet(name)
 		return "Q"
 	})
 	s = errRe.ReplaceAllString(s, "0")
 	if cells {
-		s = testRe.ReplaceAllString(cellRe.ReplaceAllString(s, "0"), "(")
+		s = grammarRe.ReplaceAllString(s, "")
+		s = testRe.ReplaceAllString(cellRe.ReplaceAllString(s, " 0 "), "(")
+		// Excel's mark of a sheet, and its grammar's.
+		ok = ok && !strings.Contains(s, "!") && !strings.Contains(s, ":=")
 	} else {
-		s = columnRe.ReplaceAllStringFunc(s, func(c string) string {
-			ok = ok && !strings.ContainsAny(c, `/\`)
-			return " 0 "
-		})
+		at := columnRe.FindAllStringIndex(s, -1)
+		for _, a := range at {
+			c, after := s[a[0]:a[1]], s[a[1]:]
+			next, _ := utf8.DecodeRuneInString(after)
+			ok = ok && !strings.ContainsAny(c, `/\`) && !numberRe.MatchString(c) &&
+				(after == "" || !unicode.IsLetter(next) && !unicode.IsNumber(next) && !strings.ContainsRune("_$!", next))
+		}
+		s = columnRe.ReplaceAllString(s, " 0 ")
 	}
-	if !ok || isAddress(s) || strings.ContainsAny(s, "|#\\[]\"'") {
-		return false
-	}
-	for _, m := range callRe.FindAllStringSubmatch(ignoreCall.Replace(s), -1) {
-		if !formulaFunctions[strings.ToUpper(m[1])] {
+	return ok && restRe.MatchString(s) && !isAddress(s) && plainCalls(ignoreCall.Replace(s))
+}
+
+// plainCalls says whether each bracket opened in s is of one of
+// formulaFunctions, or of no function.
+func plainCalls(s string) bool {
+	for i, r := range s {
+		if r != '(' {
+			continue
+		}
+		before := strings.TrimRight(s[:i], " ")
+		name := before[strings.LastIndexAny(before, " (),;:+-*/^&=<>%{}!?@~$")+1:]
+		if name != "" && !formulaFunctions[strings.ToUpper(name)] {
 			return false
 		}
 	}
 	return true
+}
+
+// plainSheet says whether a name can be a sheet's: the rest name a file, a
+// program or an address.
+func plainSheet(name string) bool {
+	return !strings.ContainsAny(name, `:/\[]?*|`) && !strings.Contains(name, "#$")
 }
 
 func wordSet(s string) map[string]bool {
