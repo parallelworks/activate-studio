@@ -19,8 +19,9 @@ import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { forgetModels } from '../src/api'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
-import { clearModelPick, pickModel } from '../src/pwcode/newChatPick'
+import { clearModelPick, pickedModel, pickModel } from '../src/pwcode/newChatPick'
 import { heldModels } from '../src/pwcode/ownModel'
+import { forgetModelSource } from '../src/pwcode/session/usePlatformModels'
 
 type Engine = 'studio' | 'pwcode'
 interface Message { id: string; role: string; content: string; parentId?: string | null; model?: string }
@@ -40,6 +41,8 @@ let models: unknown[] | 'fails'
 let settingsModel: string
 let lastModel: string
 let needed: boolean
+let source: string | undefined
+let claude: boolean
 const ID = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-0000-4000-8000-000000000000`
 
 /** A Studio whose chats answer as each test says. */
@@ -59,6 +62,7 @@ function studio() {
       return json({ setting: 'auto', default: now, current: c?.engine ?? now, answered: !!c?.engine, pwcode: engine === 'pwcode', reason: null, model: settingsModel, lastModel })
     }
     if (path === '/api/chat/pwcode/model') return json({ needed })
+    if (path === '/api/access') return json(source ? { models: { source } } : {})
     if (path === '/api/chat/conversations' && method === 'GET') return json([...chats.values()].map(c => ({ id: c.id, title: c.title, createdAt: now, updatedAt: now, isOwner: true })))
     if (path === '/api/chat/conversations' && method === 'POST') {
       const id = ID(chats.size + 1)
@@ -99,7 +103,7 @@ function studio() {
       return json(m[2] ? { tail: detail, from: 0, total: detail.history.length } : detail)
     }
     if (path.endsWith('/palette')) return json({ commands: [{ name: 'help' }], prompts: [] })
-    if (path === '/api/code/sessions') return json({ machines: [{ id: 'studio', name: 'box', kind: 'existing', status: 'connected', remoteStart: true, hostname: 'box.example', daemonId: 'd1' }], sessions: [...chats.values()].filter(c => c.pwcode).map(c => ({ ...session(c.pwcode!.session), history: undefined })) })
+    if (path === '/api/code/sessions') return json({ machines: [{ id: 'studio', name: 'box', kind: 'existing', status: 'connected', remoteStart: true, hostname: 'box.example', daemonId: 'd1', ...(claude ? { claudeInstalled: true, claudeCodeAllowed: true } : {}) }], sessions: [...chats.values()].filter(c => c.pwcode).map(c => ({ ...session(c.pwcode!.session), history: undefined })) })
     if (path.startsWith('/api/tags')) return json({ tags: [] })
     if (path === '/api/me/model-key') return json({ authEnabled: false })
     if (path === '/api/extensions') return json({ personas: [] })
@@ -143,7 +147,7 @@ const open = async (n: number) => { await act(async () => { location.hash = `#ch
 const show = async () => { render(<ChatView />); await waitFor(() => expect(screen.getAllByText('New chat').length).toBeGreaterThan(0), { timeout: 5000 }) }
 
 beforeEach(() => {
-  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false
+  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false; source = undefined; claude = false; forgetModelSource()
   models = [{ id: 'm', object: 'model', name: 'm', provider: 'p', provider_type: 'local', provider_name: 'local' }]
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords()
   location.hash = ''
@@ -462,6 +466,30 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     needed = true
     await act(async () => { window.dispatchEvent(new CustomEvent('ade-pwcode-signin', { detail: { signIn: { state: 'signed_in', machine: 'box', machineId: 'studio' } } })) })
     await closed()
+  })
+
+  it('uses the only one there is to choose, and the message carries it', async () => {
+    source = 'platform'
+    await show()
+    await opened()
+    expect(screen.getByTestId('agents-model-chip')).not.toHaveTextContent('Select a model')
+    await start(1, 'hello')
+    expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeModel: (models as { id: string }[])[0].id })
+  })
+
+  it.each([
+    ['there are two', () => { models = [{ id: 'org:a/one', name: 'one' }, { id: 'org:a/two', name: 'two' }] }],
+    ['there is none', () => { models = [] }],
+    ['the machine runs Claude\'s models too', () => { claude = true }],
+    ['the one listed is an endpoint\'s, which pw code cannot run', () => { source = 'endpoint' }],
+  ] as const)('chooses none where %s', async (_what, has) => {
+    source = 'platform'
+    has()
+    await show()
+    await closed()
+    await act(async () => { await new Promise(r => setTimeout(r, 300)) })
+    await closed()
+    expect(pickedModel(null)).toBeUndefined()
   })
 
   it('opens once one is chosen, and the message carries it', async () => {

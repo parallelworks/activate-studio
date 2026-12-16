@@ -17,7 +17,7 @@ vi.mock('../src/code/AgentModelControls', () => ({
   ),
 }))
 vi.mock('../src/pwcode/PWCodeSession', () => ({ PwCodeWords: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
-vi.mock('../src/pwcode/session/usePlatformModels', () => ({ usePlatformModels: () => undefined }))
+vi.mock('../src/pwcode/session/usePlatformModels', () => ({ useOnlyHeldModel: () => '', usePlatformModels: () => undefined }))
 
 import { setEffort } from '../src/labelScope'
 import { ComposerEngineSlot } from '../src/pwcode/NewChatModel'
