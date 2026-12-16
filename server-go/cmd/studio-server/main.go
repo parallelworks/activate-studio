@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
 	"github.com/parallelworks/activate-studio/server-go/internal/state"
@@ -62,6 +63,7 @@ func run() int {
 	// How the server reaches out, then the state's format, before anything
 	// reads settings or conversations.
 	log.Info(netx.Setup().Line())
+	mainlib.Start(cfg, log)
 	ver := version.Of(cfg.ProjectRoot).Version
 	if _, err := (state.Dir{Base: cfg.IndexBase}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
 		log.Warn("state: the state format could not be checked: " + err.Error())

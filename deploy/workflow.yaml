@@ -471,7 +471,19 @@ permissions:
             type: string
             default: ''
             optional: true
-            tooltip: Who changes the main library and the Studio's settings where people sign in, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. A group is an ACTIVATE group of your organization, and counts for a person once they add their own ACTIVATE sign-in in the Studio. Everyone else reads the main library only. Sets STUDIO_ADMINS.
+            tooltip: Who changes the Studio's settings, and the shared library whatever the choice below, where people sign in, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. A group is an ACTIVATE group of your organization, and counts for a person once they add their own ACTIVATE sign-in in the Studio. Sets STUDIO_ADMINS.
+          change_files:
+            label: Who May Change Files
+            type: dropdown
+            default: admins
+            options:
+              - label: Everyone who signs in
+                value: everyone
+              - label: Everyone adds; administrators change
+                value: add
+              - label: Administrators only
+                value: admins
+            tooltip: In the shared library of a new Studio that people sign in to, which everyone reads. A Studio that has run before keeps its own choice, under Settings, Indexing, Libraries. Sets MAIN_LIBRARY_START.
           bucket_endpoints:
             label: Bucket Endpoints
             type: string
@@ -975,6 +987,7 @@ jobs:
           if [ -n '${{ inputs.access_settings.admins }}' ]; then
             printf 'export STUDIO_ADMINS=%q\n' '${{ inputs.access_settings.admins }}' >> ${SCRIPT}
           fi
+          echo "export MAIN_LIBRARY_START='${{ inputs.access_settings.change_files }}'" >> ${SCRIPT}
           if [ -n '${{ inputs.access_settings.bucket_endpoints }}' ]; then
             printf 'export STUDIO_BUCKET_ENDPOINTS=%q\n' '${{ inputs.access_settings.bucket_endpoints }}' >> ${SCRIPT}
           fi
@@ -1052,6 +1065,7 @@ jobs:
             ${DISABLE_PERSONAL_KEYS:+--env DISABLE_PERSONAL_KEYS="${DISABLE_PERSONAL_KEYS}"} \
             ${REQUIRE_PERSONAL_KEY:+--env REQUIRE_PERSONAL_KEY="${REQUIRE_PERSONAL_KEY}"} \
             ${STUDIO_ADMINS:+--env STUDIO_ADMINS="${STUDIO_ADMINS}"} \
+            ${MAIN_LIBRARY_START:+--env MAIN_LIBRARY_START="${MAIN_LIBRARY_START}"} \
             ${STUDIO_BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="${STUDIO_BUCKET_ENDPOINTS}"} \
             ${CHAT_SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="${CHAT_SHARED_HISTORY}"} \
             ${STUDIO_CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="${STUDIO_CUSTOM_TOOLS}"} \
@@ -1568,6 +1582,7 @@ jobs:
             ${DISABLE_KEYS:+--env DISABLE_PERSONAL_KEYS="$DISABLE_KEYS"} \
             ${REQUIRE_KEY:+--env REQUIRE_PERSONAL_KEY="$REQUIRE_KEY"} \
             ${ADMINS:+--env STUDIO_ADMINS="$ADMINS"} \
+            --env MAIN_LIBRARY_START='${{ inputs.access_settings.change_files }}' \
             ${BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="$BUCKET_ENDPOINTS"} \
             ${SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="$SHARED_HISTORY"} \
             ${CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="$CUSTOM_TOOLS"} \

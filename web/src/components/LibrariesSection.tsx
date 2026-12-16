@@ -10,6 +10,7 @@ import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
+import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { AddLibrary } from './AddLibrary'
 import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
@@ -219,8 +220,10 @@ const counts = (dirs: number | null, files: number | null) =>
  * the platform (/api/user-libraries). Builds show their progress under
  * their row.
  */
-export function LibrariesSection({ pollMs = 1000, heading = true }: {
+export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   pollMs?: number
+  /** Who may change files in the main library, for those who may set it. */
+  mainFiles?: MainFiles
   /** Off where the page around it already names it, as a tab of Settings, Indexing does. */
   heading?: boolean
 }) {
@@ -888,6 +891,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
             // beside it.
             const name = r.name
             const more = r.more
+            const main = libs.find(x => x.id === r.key)
+            const own = user.libraries.find(x => x.id === r.key)
+            const who = (main ?? own)?.access?.who
             return (
               <Card key={r.key} size="fill" padding="none" interactive={false}
                 className={['lib-card', focused === r.key ? 'lib-focus' : ''].filter(Boolean).join(' ')}
@@ -916,6 +922,16 @@ export function LibrariesSection({ pollMs = 1000, heading = true }: {
                   <ul className="lib-notes">{r.state.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
                 )}
                 <dl className="lib-fields">
+                  {who && (
+                    <div className="lib-field lib-field-path lib-field-who">
+                      <dt>Access</dt>
+                      <dd>
+                        <LibraryAccessSection id={r.key} name={name} who={who} files={main?.primary ? mainFiles : undefined}
+                          shares={!!own && own.transport !== 'ssh' && !!(own.space || own.own)}
+                          onChanged={() => { void loadLibs(); void loadUser(); reloadAppConfig() }} />
+                      </dd>
+                    </div>
+                  )}
                   {details.map(d => (
                     <div key={d.label} className={d.path !== undefined ? 'lib-field lib-field-path' : 'lib-field'}>
                       <dt>{d.label}</dt>

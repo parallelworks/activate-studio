@@ -69,6 +69,8 @@ printf '#!/bin/sh\nPWSTAND_BROKER=/run/bed/%s.sock exec /opt/stand/pw-stand "$@"
 chmod 755 /opt/pw-studio
 mkdir -p /srv/studio/kb /srv/studio/index /srv/studio/data
 echo 'TEAM-HANDBOOK-4410 for everyone here' > /srv/studio/kb/team-handbook.txt
+# The embedding model the package holds, as studio-run.sh links it.
+if [ -d /opt/studio/models/minilm-l6 ]; then mkdir -p /srv/studio/index/models && ln -s /opt/studio/models/minilm-l6 /srv/studio/index/models/minilm-l6; fi
 chown -R olivia:olivia /srv/studio; chmod 700 /srv/studio
 sleep 0.5
 
@@ -97,6 +99,7 @@ STUDIO_HOME_CLUSTER=pw://olivia/teamcluster
 STUDIO_SELF_URL=https://studio.bed:8443/me/session/olivia/studio
 PW_USER=olivia
 STUDIO_ADMINS=olivia,group:studio-admins
+MAIN_LIBRARY_START=everyone
 CHAT_ENGINE=pwcode
 SWEEP_INTERVAL_SEC=86400
 STUDIO_UPDATE_URL=http://127.0.0.1:9/none

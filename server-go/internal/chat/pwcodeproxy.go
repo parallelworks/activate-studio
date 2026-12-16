@@ -468,6 +468,18 @@ func acceptsGzip(accept string) bool {
 	return false
 }
 
+// changeLink changes what chat c keeps of its pw code session, as it is now
+// (Store.UpdatePWCode), and c's own copy with it; false when the chat has
+// gone on in another session, or is the Code page's own pane.
+func (m *Module) changeLink(c *conversations.Conversation, change func(l *conversations.PWCodeLink)) bool {
+	now := m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, change)
+	if now == nil {
+		return false
+	}
+	c.PWCode = now
+	return true
+}
+
 // codeFollow moves the viewer's chat to the session its session was
 // cleared into (/clear makes a new one, here or wherever the session is
 // directed from), so the chat goes on with it as PW Code on the web does.
@@ -502,10 +514,15 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 	if ws := jsonv.String(jsonv.Path(was, "workspace")); ws == "" || ws != jsonv.String(jsonv.Path(now, "workspace")) {
 		return pwErr(409, "That session is not this chat's session cleared: it works in another folder.")
 	}
-	l := *c.PWCode
-	l.Session, l.Owed = next, nil
-	m.Conv.SetPWCode(c.ID, &l)
-	m.A.Log.Info("pw code chat: followed a cleared session", "user", userID(r), "conversation", c.ID, "from", c.PWCode.Session, "to", next, "site", l.Site)
+	from := c.PWCode.Session
+	if !m.changeLink(c, func(l *conversations.PWCodeLink) { l.Session, l.Owed = next, nil }) {
+		// Another page of the chat may have followed it first.
+		if now := m.Conv.Get(c.ID); now == nil || now.PWCode == nil || now.PWCode.Session != next {
+			return pwErr(409, "This chat has gone on in another session. Reload it to go on there.")
+		}
+		return reqbody.OK(w, reqbody.O("session", next))
+	}
+	m.A.Log.Info("pw code chat: followed a cleared session", "user", userID(r), "conversation", c.ID, "from", from, "to", next, "site", c.PWCode.Site)
 	return reqbody.OK(w, reqbody.O("session", next))
 }
 
@@ -577,7 +594,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	var lastSeq int64
-	sentText, owed := "", ""
+	// What the message brings the session besides the person's text: the
+	// turns it is owed, a scope it has not been told of, and the Studio's
+	// instructions (told).
+	sentText, owed, scope, told := "", "", "", false
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
@@ -607,9 +627,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if o := jsonv.Obj(body); o != nil {
 			text := sentText
 			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
+				told = true
 				text += m.relayInstructions(r)
-			} else if note := untoldScope(c, t, sentText); note != "" {
-				text += relayInstructionsHead + note
+			} else if scope = untoldScope(c, t, sentText); scope != "" {
+				text += relayInstructionsHead + scope
 			}
 			owed = owedContext(c, sentText)
 			if text = owed + text; text != sentText {
@@ -680,23 +701,21 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("notListed", notListed(jsonv.Arr(jsonv.Path(v, "commands"))))
 		}
 	case "POST /messages":
-		if note := untoldScope(c, t, sentText); note != "" {
-			c.PWCode.ScopeNote = note
-			l := *c.PWCode
-			m.Conv.SetPWCode(c.ID, &l)
+		if scope != "" || owed != "" || told {
+			m.changeLink(c, func(l *conversations.PWCodeLink) {
+				if scope != "" {
+					l.ScopeNote = scope
+				}
+				if owed != "" {
+					l.Owed = nil
+				}
+				if told {
+					l.Untold = false
+				}
+			})
 		}
-		if owed != "" {
-			c.PWCode.Owed = nil
-			l := *c.PWCode
-			m.Conv.SetPWCode(c.ID, &l)
-		}
-		if c.PWCode.Untold {
-			l := *c.PWCode
-			l.Untold = false
-			m.Conv.SetPWCode(c.ID, &l)
-			if l.LastMessage == "" {
-				m.nameTold(r, c, t, sentText)
-			}
+		if told && c.PWCode.LastMessage == "" {
+			m.nameTold(r, c, t, sentText)
 		}
 		m.recordSent(r, c, t, sentText, lastSeq)
 	}
@@ -879,12 +898,9 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 // setToolsNote keeps why the chat's session lacks the Studio's tools after
 // a retry, or clears it.
 func (m *Module) setToolsNote(c *conversations.Conversation, why string) {
-	if c.PWCode == nil || c.PWCode.ToolsError == why {
-		return
+	if c.PWCode != nil {
+		m.changeLink(c, func(l *conversations.PWCodeLink) { l.ToolsError = why })
 	}
-	l := *c.PWCode
-	l.ToolsError = why
-	m.Conv.SetPWCode(c.ID, &l)
 }
 
 // recordSent keeps a message the view sent in the Studio's own copy of the

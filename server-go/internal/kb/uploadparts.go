@@ -486,9 +486,11 @@ type partAnswer struct {
 
 func answerPart(w http.ResponseWriter, src *arriving) *partAnswer {
 	a := &partAnswer{w: w, ctl: src.ctl, stop: make(chan struct{})}
-	began := time.Now()
+	// Read here: what follows may first run after the part is answered, when
+	// a test may be setting partWait for the next one.
+	began, wait := time.Now(), partWait
 	go func() {
-		t := time.NewTicker(partWait / 2)
+		t := time.NewTicker(wait / 2)
 		defer t.Stop()
 		for {
 			select {
@@ -497,7 +499,7 @@ func answerPart(w http.ResponseWriter, src *arriving) *partAnswer {
 			case <-t.C:
 			}
 			a.mu.Lock()
-			if !a.over && (a.open || time.Since(began)-src.reading() >= partWait) {
+			if !a.over && (a.open || time.Since(began)-src.reading() >= wait) {
 				a.beat()
 			}
 			a.mu.Unlock()

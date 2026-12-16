@@ -677,8 +677,12 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// A session continued from the Code page is the person's own: it is
 	// checked, never archived or replaced.
 	if l := c.PWCode; l != nil && l.Continued && l.Session != "" {
+		had := l.ToolsError
 		if err := m.continuedSession(ctx, r, t, l); err != nil {
 			return nil, false, err
+		}
+		if why := l.ToolsError; why != had {
+			m.Conv.UpdatePWCode(c.ID, l.Session, func(now *conversations.PWCodeLink) { now.ToolsError = why })
 		}
 		return l, false, nil
 	}
@@ -700,6 +704,11 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			if ck.OK {
 				m.setToolsDown(t.site, "")
 				m.pwcodeModel(ctx, r, t, l)
+				if t.modelMoved || t.modelStuck {
+					m.Conv.UpdatePWCode(c.ID, l.Session, func(now *conversations.PWCodeLink) {
+						now.Model, now.ModelNote, now.ModelFrom = l.Model, l.ModelNote, l.ModelFrom
+					})
+				}
 				return l, false, nil
 			}
 			m.A.Log.Warn("pw code chat: the session lost the Studio's tools, so another starts", "session", l.Session, "detail", ck.Detail)
@@ -1010,6 +1019,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if c = m.Conv.Get(convID); c == nil {
 		return fail(errors.New("the conversation is gone"))
 	}
+	// The link as the chat has it now, which another request may have
+	// changed as the session was checked.
+	if c.PWCode == nil || c.PWCode.Session != link.Session {
+		return fail(pwErr(409, "This chat went on in another session as the message was sent. Send it again."))
+	}
+	link = c.PWCode
 	carried := pwcodeContext(c, fresh, msgID)
 	// The page takes the message from here, once the session is there; one
 	// with attachments is sent from here, which has them.
@@ -1034,7 +1049,16 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if link.Untold {
 		told = m.relayInstructions(r)
 	}
-	m.Conv.SetPWCode(convID, link)
+	m.changeLink(c, func(l *conversations.PWCodeLink) {
+		l.Library, l.LabelScope, l.Tools = link.Library, link.LabelScope, link.Tools
+		if scopeNote != "" {
+			l.ScopeNote = link.ScopeNote
+		}
+		if opens {
+			l.Owed = link.Owed
+		}
+	})
+	link = c.PWCode
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
@@ -1089,17 +1113,17 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		cancel()
 		return fail(m.goneErr(ctx, r, t, err))
 	}
-	if link.Owed != nil {
-		link.Owed = nil
-		m.Conv.SetPWCode(convID, link)
+	if link.Owed != nil || told != "" {
+		m.changeLink(c, func(l *conversations.PWCodeLink) {
+			l.Owed = nil
+			if told != "" {
+				l.Untold = false
+			}
+		})
 	}
-	if told != "" {
-		link.Untold = false
-		m.Conv.SetPWCode(convID, link)
-		// One continued from elsewhere has its name already.
-		if link.LastMessage == "" {
-			m.nameTold(r, c, t, content)
-		}
+	// One continued from elsewhere has its name already.
+	if told != "" && link.LastMessage == "" {
+		m.nameTold(r, c, t, content)
 	}
 	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))
 	m.giveWaitingName(r, c, t)
@@ -1117,9 +1141,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 
 // pwTurn follows one turn of a pw code session into the chat.
 type pwTurn struct {
-	m       *Module
-	res     *sseWriter
-	convID  string
+	m      *Module
+	res    *sseWriter
+	convID string
+	// link is the chat's as the turn started, the turn's own copy: what
+	// the chat keeps may have changed since.
 	link    *conversations.PWCodeLink
 	parent  *string
 	id      string
@@ -1264,6 +1290,7 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))
 		if u := jsonv.String(jsonv.Path(ev, "state", "remoteUrl")); u != "" && u != t.link.URL {
 			t.link.URL = u
+			t.m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.URL = u })
 			t.emit("pwcode", reqbody.O("session", t.link.Session, "url", u, "site", t.link.Site, "workspace", t.link.Workspace, "model", t.link.Model, "modelNote", t.link.ModelNote))
 		}
 	case "chunk":
@@ -1444,8 +1471,7 @@ func (t *pwTurn) finish() {
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
 	})
-	t.link.LastMessage = messageID
-	m.Conv.SetPWCode(t.convID, t.link)
+	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
 	if t.failed != "" {
 		m.A.Log.Warn("pw code chat turn did not finish", "session", t.link.Session, "why", t.failed)
 	}

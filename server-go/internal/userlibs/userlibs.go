@@ -87,6 +87,8 @@ type Module struct {
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
+	// ortHere, in tests, stands in for embed.FindLibrary.
+	ortHere func() (string, error)
 	// Helpers is a folder of the helpers by platform
 	// (<platform>/studio-remote and studio-write), looked in first
 	// (STUDIO_REMOTE_HELPERS).
@@ -133,6 +135,7 @@ func Of(a *app.App) *Module {
 	m.eng = search.Of(a)
 	m.eng.Reg.SetShareSource(m.shareSource)
 	m.eng.Reg.SetSharedOut(m.sharedOut)
+	m.eng.Reg.SetSharing(m.sharing)
 	m.Helpers = os.Getenv("STUDIO_REMOTE_HELPERS")
 	m.GufiBin = a.Cfg.GufiBin
 	m.Jobs = func() *kb.Jobs {
@@ -908,7 +911,11 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 			o.Set("movingTo", d.Build.SourceRoot)
 		}
 	}
-	o.Set("access", libraries.UserAccess(*d, writable))
+	access := libraries.UserAccess(*d, writable)
+	if m.Users.AuthEnabled {
+		access.Who = libraries.WhoOpens(*d, writable, m.sharing(owner, d.ID))
+	}
+	o.Set("access", access)
 	if d.Space != nil {
 		o.Set("space", jsonv.NewObject("account", d.Space.Account, "acl", d.Space.ACL, "fs", d.Space.FS))
 	}

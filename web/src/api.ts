@@ -390,6 +390,9 @@ export interface LibraryAccess {
   write: boolean
   sharedFrom?: string
   index: 'built' | 'connected'
+  /** Who can open the library here and who changes its files, in a line the
+   *  server writes from what it enforces; absent where nobody signs in. */
+  who?: string
 }
 
 /** What GET /api/user-libraries/space says: whether a space can be made,

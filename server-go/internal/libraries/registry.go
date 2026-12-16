@@ -104,6 +104,7 @@ type Registry struct {
 	mapSchedule   func(id string, delay time.Duration)
 	names         namesStore
 	sharedOutFn   func(owner, id string) bool
+	sharingFn     func(owner, id string) Sharing
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a
@@ -1059,7 +1060,14 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 			k := kb.StateKey(l.ID, l.IndexRoot)
 			l.Meaning, l.Depth = r.o.Settings.Meaning(k), r.o.Settings.Depth(k)
 		}
-		l.Access = userAccess(d, l)
+		l.Access = UserAccess(d, l.Writable)
+		if u.AuthEnabled {
+			var with Sharing
+			if r.sharingFn != nil {
+				with = r.sharingFn(owner, d.ID)
+			}
+			l.Access.Who = WhoOpens(d, l.Writable, with)
+		}
 		out = append(out, l)
 	}
 	return out

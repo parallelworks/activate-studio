@@ -529,6 +529,16 @@ type PWCodeLink struct {
 	Owed *PWCodeOwed `json:"owed,omitempty"`
 }
 
+// clone is a copy for one holder to change; nil for nil. What its fields
+// point to is replaced, never changed in place.
+func (l *PWCodeLink) clone() *PWCodeLink {
+	if l == nil {
+		return nil
+	}
+	d := *l
+	return &d
+}
+
 // BegunElsewhere: the session is one the chat continued, and not one the
 // Studio started for it (Picked, Replaced).
 func (l *PWCodeLink) BegunElsewhere() bool { return l.Continued && !l.Picked && !l.Replaced }
@@ -597,10 +607,7 @@ func (c *Conversation) OwnerName() string {
 // Clone is a deep enough copy for the read-time decorations.
 func (c *Conversation) Clone() *Conversation {
 	d := *c
-	if c.PWCode != nil {
-		l := *c.PWCode
-		d.PWCode = &l
-	}
+	d.PWCode = c.PWCode.clone()
 	if c.Harness != nil {
 		l := *c.Harness
 		d.Harness = &l

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -691,7 +692,7 @@ func (s *Store) CreateWith(title *string, owner string, msgs []Message, link *PW
 	if msgs == nil {
 		msgs = []Message{}
 	}
-	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link}
+	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link.clone()}
 	if n := len(msgs); n > 0 {
 		c.ActiveBranchID = strp(msgs[n-1].ID)
 	}
@@ -826,7 +827,9 @@ func (s *Store) Titles() map[string]string {
 }
 
 // SetPWCode records (or, with nil, forgets) the pw code session a
-// conversation runs in; false when the conversation is gone.
+// conversation runs in; false when the conversation is gone. It is for a
+// session new to the conversation: what is kept of the one it has is
+// changed by UpdatePWCode.
 func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -834,9 +837,31 @@ func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	if c == nil {
 		return false
 	}
-	c.PWCode = link
+	c.PWCode = link.clone()
 	s.persist()
 	return true
+}
+
+// UpdatePWCode changes what a conversation keeps of its pw code session,
+// and answers it as it is then. change is given the link as it is now, not
+// as the caller read it: turns, the view's requests and messages run at
+// once, so each sets only the fields it means to. It must not call the
+// store. nil when the conversation is gone, or runs in a session other than
+// the one named, whose link is left alone.
+func (s *Store) UpdatePWCode(id, session string, change func(l *PWCodeLink)) *PWCodeLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(id)
+	if c == nil || c.PWCode == nil || c.PWCode.Session != session {
+		return nil
+	}
+	l := c.PWCode.clone()
+	change(l)
+	if !reflect.DeepEqual(l, c.PWCode) {
+		c.PWCode = l
+		s.persist()
+	}
+	return l.clone()
 }
 
 // SetHarness records the session an outside harness has for a

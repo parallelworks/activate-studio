@@ -296,16 +296,33 @@ func (c *Core) sendMark(w http.ResponseWriter, failed error) error {
 }
 
 func (c *Core) brandIcon(w http.ResponseWriter, r *http.Request) error {
-	icon := c.configuredIcon(r.URL.Query().Get("variant") == "dark")
+	dark := r.URL.Query().Get("variant") == "dark"
+	icon := c.configuredIcon(dark)
+	// Drawn from the ordinary icon alone, as the manifest lists it: anyone
+	// may ask here, and one image is drawn once (installMade).
+	shape := ""
+	if !dark {
+		shape = r.URL.Query().Get("app")
+	}
 	if isURL(icon) {
 		got := c.fetchRemoteIcon(r.Context(), icon)
 		if got == nil {
 			return c.sendMark(w, apierr.New(502, "could not load the configured brand image"))
 		}
+		if made := installShape(shape, got.body); made != nil {
+			return sendIcon(w, "image/png", "public, max-age=600", made)
+		}
 		return sendIcon(w, got.typ, "public, max-age=600", got.body)
 	}
 	if icon == "" || !exists(icon) {
 		return apierr.New(404, "no brand icon configured")
+	}
+	if shape != "" {
+		if b, err := os.ReadFile(icon); err == nil {
+			if made := installShape(shape, b); made != nil {
+				return sendIcon(w, "image/png", "public, max-age=3600", made)
+			}
+		}
 	}
 	return sendIconFile(w, icon)
 }
@@ -408,10 +425,10 @@ func GroundOf(r *http.Request) string {
 // installed app shows before the page paints takes it, so a person on the
 // light theme of a dark deployment does not open on a dark screen. Without
 // it the splash is the deployment's default theme's ground. brand is the
-// deployment's own icon (InstallIcon); with one, the Studio's mark is not
+// deployment's own icon (installList); with one, the Studio's mark is not
 // listed, since browsers take the largest icon, and on a Mac and on Android
 // the maskable one, whatever comes first. src names the mark's files.
-func WebManifest(name string, dark bool, brand *jsonobj.Object, banner, ground string, src func(file string) string) *jsonobj.Object {
+func WebManifest(name string, dark bool, brand []any, banner, ground string, src func(file string) string) *jsonobj.Object {
 	// The default surface's grounds (web/src/styles.css, --theme-app-bg),
 	// as index.html's theme-color tags name them.
 	bg := "#f8f8f6"
@@ -453,8 +470,8 @@ func WebManifest(name string, dark bool, brand *jsonobj.Object, banner, ground s
 		return i
 	}
 	icons := []any{icon("icon-192.png", "192x192", "any"), icon("icon-512.png", "512x512", "any"), icon("icon-maskable-512.png", "512x512", "maskable")}
-	if brand != nil {
-		icons = []any{brand}
+	if len(brand) > 0 {
+		icons = brand
 	}
 	o.SetValue("icons", icons)
 	return o
@@ -465,7 +482,7 @@ var manifestIconWait = 5 * time.Second
 
 func (c *Core) manifest(w http.ResponseWriter, r *http.Request) error {
 	eff := c.a.Settings.Effective()
-	var brand *jsonobj.Object
+	var brand []any
 	if configured := c.configuredIcon(false); configured != "" {
 		var body []byte
 		typ := ""
@@ -480,7 +497,7 @@ func (c *Core) manifest(w http.ResponseWriter, r *http.Request) error {
 			body, typ = b, MimeFor(configured)
 		}
 		if u := c.BrandURL("icon", false); u != nil {
-			brand = InstallIcon(*u, body, typ)
+			brand = installList(*u, body, typ)
 		}
 	}
 	banner := ""
