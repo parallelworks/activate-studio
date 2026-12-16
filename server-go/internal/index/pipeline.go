@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -1556,9 +1557,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 		if any {
 			log(fmt.Sprintf("folder: put the index of %s aside in %s", was, to))
 		}
-		for _, d := range []string{"pdf-preview", "pdf-pages", "model-cache"} {
-			os.RemoveAll(filepath.Join(p.IndexBase, d))
-		}
+		os.RemoveAll(kb.Roots{IndexBase: p.IndexBase}.Renderings(""))
 		os.RemoveAll(p.SemanticMapDir)
 		entries, _ := os.ReadDir(p.Stash)
 		type dated struct {
@@ -1771,8 +1770,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 			return err
 		}
 		RemoveIDs(p.SweepState)
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir,
-			filepath.Join(p.IndexBase, "pdf-preview"), filepath.Join(p.IndexBase, "pdf-pages"), filepath.Join(p.IndexBase, "model-cache")} {
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir, kb.Roots{IndexBase: p.IndexBase}.Renderings("")} {
 			if err := rmTree(d); err != nil {
 				return err
 			}

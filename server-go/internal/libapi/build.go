@@ -1261,6 +1261,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		if b.stopping.Load() {
 			return 0, err
 		}
+		b.logLib(id, fmt.Sprintf("library %s: build failed: %s", b.libName(id), err))
 		msg := truncRunes(libraries.PlainBuildError(err.Error()), 400)
 		state := "failed"
 		if exists(filepath.Join(tree, "db.db")) {

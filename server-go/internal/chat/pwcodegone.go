@@ -186,12 +186,11 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 // the chat keeps the line and shows its own thread, and its next message
 // starts a new session (pwcodeSession).
 func (m *Module) viewGone(ctx context.Context, r *http.Request, c *conversations.Conversation, t *pwTarget) error {
-	l := *c.PWCode
-	line, there := m.goneSaid(ctx, r, t, &l)
-	l.Moved = false
+	l, moved := c.PWCode, false
+	line, there := m.goneSaid(ctx, r, t, l)
 	switch {
-	case leftBehind(t, &l) && !l.Continued && (there || !l.Picked):
-		line, l.Moved = movedLine(""), true
+	case leftBehind(t, l) && !l.Continued && (there || !l.Picked):
+		line, moved = movedLine(""), true
 	case l.Continued:
 		line += " Start a new chat to go on."
 	case !there && l.Picked:
@@ -199,8 +198,7 @@ func (m *Module) viewGone(ctx context.Context, r *http.Request, c *conversations
 	default:
 		line += " Send a message to go on in a new session, with this chat's earlier messages."
 	}
-	l.Gone = line
-	m.Conv.SetPWCode(c.ID, &l)
+	m.changeLink(c, func(l *conversations.PWCodeLink) { l.Gone, l.Moved = line, moved })
 	return pwErr(409, line)
 }
 

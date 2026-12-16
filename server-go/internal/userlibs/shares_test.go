@@ -196,9 +196,23 @@ func TestSharingAFolderWithAnotherPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, []any{perm(t, filepath.Join(home, "studio", "private.txt")), perm(t, filepath.Join(home, "studio", "pub", "inner"))}, []any{os.FileMode(0o600), os.FileMode(0o700)}, "private by default")
+	// Its card's line, as ada reads it.
+	who := func() string {
+		defer func(was bool) { h.m.Users.AuthEnabled = was }(h.m.Users.AuthEnabled)
+		h.m.Users.AuthEnabled = true
+		for _, x := range h.do(http.MethodGet, "/api/user-libraries", nil).Body["libraries"].([]any) {
+			if l := x.(map[string]any); l["id"] == space {
+				w, _ := l["access"].(map[string]any)["who"].(string)
+				return w
+			}
+		}
+		return "not listed"
+	}
+	eq(t, who(), "Only you in this Studio.", "shared with nobody")
 	if r := h.post("/api/user-libraries/"+space+"/shares", map[string]any{"path": "pub", "kind": "everyone"}); r.Status != 200 {
 		t.Fatalf("everyone: %v", r.Body)
 	}
+	eq(t, who(), "You, and every account on cluster-a you shared folders with.", "shared with everyone")
 	if err := s.Put(adaReq, mine, "pub/open.txt", strings.NewReader("o"), 10); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +235,7 @@ func TestSharingAFolderWithAnotherPerson(t *testing.T) {
 	if l := h.do(http.MethodGet, "/api/user-libraries/"+space+"/shares", nil); len(l.Body["shares"].([]any)) != 2 {
 		t.Fatalf("listed: %v", l.Body)
 	}
+	eq(t, who(), "You, and every account on cluster-a and 1 group you shared folders with.", "and with a group")
 	if mine := h.do(http.MethodGet, "/api/user-libraries/shared-with-me", nil); len(mine.Body["shares"].([]any)) != 0 {
 		t.Fatalf("one's own shares are not shared with one: %v", mine.Body)
 	}

@@ -30,7 +30,7 @@ func TestAFolderRenamedOrMovedCarriesTheCachesOfItsFiles(t *testing.T) {
 			r.ExtractPath(folder + "/deep/memo.docx"),
 			pdf,
 			filepath.Join(pages, "1.png"),
-			r.ModelCachePath(folder + "/deep/part.glb"),
+			r.ModelCachePath("", folder+"/deep/part.glb"),
 		}
 	}
 	for _, p := range caches("papers") {

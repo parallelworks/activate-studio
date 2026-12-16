@@ -21,10 +21,11 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
   if (libraries.length < 2) return null
   // The access (Read/write, Read only, Shared, and the system a library is
   // on) is a line of its own under the name, in the list and on the button,
-  // so neither is cut off in a narrow tree pane.
+  // so neither is cut off in a narrow tree pane. The list also says who can
+  // open each library; on the button that is its hint.
   const marked = libraries.some(l => libraryMachine(l))
   const items = [
-    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: libraryAccess(l) as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
+    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: [libraryAccess(l), l.access?.who].filter(Boolean).join('. ') as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
     { value: ALL_LIBRARIES, label: 'All libraries', description: undefined, icon: marked ? <LibraryGlyph /> : undefined },
   ]
   const shown = items.find(i => i.value === known)
@@ -38,7 +39,7 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
       onValueChange={v => { if (v != null && v !== known) leaveUnsaved(() => setLibrary(v)) }}
       aria-label="Library"
       size="sm"
-      triggerTooltip="Which library to browse and search"
+      triggerTooltip={library?.access?.who ?? 'Which library to browse and search'}
       trigger={
         <button type="button" className={cx(fieldBox({ size: 'sm' }), 'flex cursor-pointer items-center justify-between gap-2 pr-1.5 text-left', 'library-switch', shown?.description && 'library-switch-two')}
           title={shown?.description ? `${shown.label} · ${shown.description}` : undefined}>

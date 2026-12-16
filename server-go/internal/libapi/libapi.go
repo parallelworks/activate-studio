@@ -427,6 +427,9 @@ func (s *Service) forRequest(r *http.Request, l libraries.Library) libraries.Lib
 			l.NameSeenBy, l.NameBase = libraries.NameSeenByEveryone, l.DefaultLabel
 		}
 	}
+	if !l.Remote() && l.Owner == "" && s.authEnabled(r) {
+		l = libraries.OpenTo(l, mainlib.Says(s.a, l.Primary && l.Writable))
+	}
 	if !l.Primary || !l.Writable {
 		return l
 	}

@@ -39,6 +39,9 @@ export function AccessText({ text, machine }: { text: string; machine: MachineRe
  *  which says where it is. */
 export const libraryName = (l: Named, signIn?: boolean) => `${libraryLabel(l, signIn, { machine: false })} · ${libraryAccess(l)}`
 
+/** A library's name in a picker's list, pointed at: who can open it too. */
+const libraryHint = (l: Named, signIn?: boolean) => [libraryName(l, signIn), l.access?.who].filter(Boolean).join('. ')
+
 /** What the picker's button says: all, the one, or how many. */
 export function scopeLabel(libraries: PublicLibrary[], s: Scope, signIn?: boolean): string {
   if (s === 'all') return 'All libraries'
@@ -122,7 +125,7 @@ export function LibraryTicks({ libraries, value, onChange, className }: {
         return (
           <label key={l.id} className="library-scope-row" title={last ? 'At least one library stays ticked' : undefined}>
             <Checkbox aria-label={libraryName(l, signIn)} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
-            <span className="truncate" title={libraryName(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
+            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
           </label>
         )
       })}
@@ -162,7 +165,7 @@ function OneLibrary({ libraries, value, onChange, hint }: {
         {libraries.map(l => (
           <label key={l.id} className="library-scope-row">
             <Radio value={l.id} aria-label={libraryName(l, signIn)} />
-            <span className="truncate" title={libraryName(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
+            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
           </label>
         ))}
       </RadioGroup>

@@ -15,7 +15,7 @@ import { useSyncExternalStore } from 'react'
 
 type ShellWindow = Window & { __studioShell?: unknown; webkit?: { messageHandlers?: { studioShell?: unknown } } }
 
-/** True in the macOS or Linux app's window. */
+/** True in a desktop app's window. */
 export function inDesktopWindow(w: ShellWindow = window as ShellWindow): boolean {
   return '__studioShell' in w || !!w.webkit?.messageHandlers?.studioShell
 }

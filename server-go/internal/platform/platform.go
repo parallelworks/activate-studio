@@ -91,6 +91,8 @@ type Platform struct {
 	tokens *tokenState
 	reach  *reachState
 	login  *loginSlot
+	// groupsOf is people's ACTIVATE groups as last asked (groups.go).
+	groupsOf groupCache
 
 	node     *NodeBridge
 	nodeOf   func() *NodeBridge

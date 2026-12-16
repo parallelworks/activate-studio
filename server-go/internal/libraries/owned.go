@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // A person's own bucket libraries on a Studio where people sign in
@@ -222,6 +223,7 @@ func (r *Registry) RemoveOwned(owner, id string) error {
 	for _, top := range []string{"remote-previews", "libraries"} {
 		os.RemoveAll(filepath.Join(r.o.IndexBase, top, id))
 	}
+	kb.ForgetRenderings(r.o.IndexBase, id)
 	for _, fn := range r.removedHooks {
 		fn(id)
 	}

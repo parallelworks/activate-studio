@@ -1,6 +1,6 @@
 # Updates: channels, versions and state
 
-This is the contract between a release and the updater that installs it, for the macOS app and the per-user Linux app. The Node server implements it in `server/src/updates.ts` and `server/src/stateFormat.ts`; the Go server implements the same rules. [`MACOS.md`](MACOS.md) and [`LINUX-APP.md`](LINUX-APP.md) describe the platform parts: the bundle and payload layout, the swap, the run loop and the rollback after a failed start.
+This is the contract between a release and the updater that installs it, for the macOS app, the per-user Linux app and the Windows app. The Node server implements it in `server/src/updates.ts` and `server/src/stateFormat.ts`; the Go server implements the same rules. [`MACOS.md`](MACOS.md), [`LINUX-APP.md`](LINUX-APP.md) and [`WINDOWS-NATIVE.md`](WINDOWS-NATIVE.md) describe the platform parts: the bundle and payload layout, the swap, the run loop and the rollback after a failed start.
 
 ## Channels
 
@@ -31,7 +31,7 @@ The signed manifest (`activate-studio-<platform>.manifest.json`, with its Ed2551
 | `stateFormat` | optional; the newest state format the version reads, a whole number; absent is 1 |
 | `requiresRelaunch` | optional; `true` when the version replaces the whole app, window included |
 
-Unknown fields are ignored, so releases with the new fields install on versions from before them. `deploy/mac/sign_release.sh` and `deploy/linux/sign_release.sh` write the optional fields from `STUDIO_RELEASE_CHANNEL`, `STUDIO_STATE_FORMAT` and `STUDIO_REQUIRES_RELAUNCH=1`; without them the manifest is as before.
+Unknown fields are ignored, so releases with the new fields install on versions from before them. `deploy/mac/sign_release.sh`, `deploy/linux/sign_release.sh` and `deploy/windows/sign_release.sh` write the optional fields from `STUDIO_RELEASE_CHANNEL`, `STUDIO_STATE_FORMAT` and `STUDIO_REQUIRES_RELAUNCH=1`; without them the manifest is as before. The Windows manifest has no `minMacos` or `minGlibc`, and names the one architecture its archive is for (`activate-studio-windows-x64.zip` or `-arm64.zip`, chosen as the Linux asset is).
 
 ## Which versions install
 
@@ -58,7 +58,8 @@ What only the Node or Python versions used in the data folder (`INDEX_BASE`, `<d
 | --- | --- | --- | --- |
 | `models/minilm384.gguf` | a link into the app's GGUF model, made by the run loop at each start, for sqlite-lembed | reads it only with the full GUFI, which the Go build does not carry | removed when the link leads nowhere |
 | `models/minilm-l6` | a link into the app's ONNX model | the same link | kept |
-| `extract`, `embed-cache.db`, `pdf-preview`, `pdf-pages`, `model-cache`, `semantic-map`, `.soffice`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
+| `pdf-preview`, `pdf-pages`, `model-cache` | caches of previews | `renderings`, by library, then path | removed when the Studio starts |
+| `extract`, `embed-cache.db`, `semantic-map`, `.soffice`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
 | `~/.cache/activate-studio`, `<data>/webview` | the Linux window's web view (cache, storage) | the same window | kept |
 | Python bytecode | none: the run loops set `PYTHONDONTWRITEBYTECODE=1`, and the indexer runs from the app | none | nothing to remove |
 
@@ -66,7 +67,7 @@ Never touched: the libraries and their indexes, conversations, keys and the cred
 
 ## State
 
-The state is what a newer version might migrate: everything at the top of `INDEX_BASE` except caches and locks (`settings.json`, `conversations.json`, the credential vault `user-credentials.json` and `.credentials-secret`, `libraries.json`, `access.json` and the like), the directories `users` (without `users/*/maps`), `tasks`, `fleet`, `extensions`, `branding` and `ssh`, the JSON files directly inside each `libraries/<id>`, and the launcher's `studio.env`. Indexes (`gufi`, a library's index), caches (`extract`, `embed-cache.db`, `semantic-map`, `model-cache`, `pdf-*`), models, logs and agent workspaces are not state: they carry their own format or are rebuilt.
+The state is what a newer version might migrate: everything at the top of `INDEX_BASE` except caches and locks (`settings.json`, `conversations.json`, the credential vault `user-credentials.json` and `.credentials-secret`, `libraries.json`, `access.json` and the like), the directories `users` (without `users/*/maps`), `tasks`, `fleet`, `extensions`, `branding` and `ssh`, the JSON files directly inside each `libraries/<id>`, and the launcher's `studio.env`. Indexes (`gufi`, a library's index), caches (`extract`, `embed-cache.db`, `semantic-map`, `renderings`), models, logs and agent workspaces are not state: they carry their own format or are rebuilt.
 
 `INDEX_BASE/state-format.json` holds `{ "format": N, "writtenBy": "<version>", "at": "<time>" }`. State with no marker is format 1. The Node server reads and writes format 1.
 
@@ -87,6 +88,7 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 
 - macOS: the window reopens the app bundle. The launcher of the new copy finds `relaunch.json`, removes it, and starts the background server again from its own copy.
 - Linux: the window shell treats `relaunch.json` as a changed window program: it stops the server, starts the install's `bin/activate-studio`, and quits.
+- Windows: the app is one folder that holds the program that is running, which Windows keeps locked, so the server starts a PowerShell helper outside it (`updates\swap.ps1`) and exits 76; the window quits on that, the helper waits for it, renames the folder to `.<name>.previous`, renames the new copy in, starts its `ACTIVATE Studio.exe`, and the new server removes the previous copy after its first clean start (a minute), recording the version in `updates/previous.json`. A helper that could not swap leaves the app as it was and removes the marks.
 - The old run loop, if its server stops in the meantime and the copy at its path has no `node/bin/node`, stops instead of restarting.
 - The new version removes `relaunch.json` when it starts.
 
@@ -96,7 +98,7 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 2. Publish the GitHub release as a prerelease, not marked latest.
 3. Run `deploy/mark_preview.sh vX.Y`, which checks that every attached manifest says `preview` and sets the prerelease flag if it is missing; `--check` only checks.
 
-`deploy/release_preview.sh [COMMIT] [VERSION]` does this for a commit on `main` (default `origin/main`; `PREVIEW_BRANCH` names another branch): it checks that the commit builds the Go version, picks the next `vMAJOR.MINOR.N` after the newest Stable release (`v1.188.1` after `v1.188`; the Node updaters of v1.180 to v1.188 and the Go one compare MAJOR, MINOR and PATCH as numbers, so it orders after `v1.188` and before `v1.189`), refuses without the signing and notary secrets, pushes an annotated tag, creates the release with `--prerelease --latest=false` and checks that "latest" did not move, and dispatches `linux-app` and `mac-app` with `release=VERSION` and `channel=preview`. Those runs sign the manifests with `STUDIO_RELEASE_CHANNEL=preview`, sign and notarize the macOS app, and leave the fixed `linux` and `macos` releases (the addresses new installs come from) at the newest Stable build. `DRY_RUN=1` prints the steps after the checks; `WAIT=1` waits for both runs and then runs `deploy/mark_preview.sh VERSION --check`. A Preview install moves on to the next Stable release when it is published, since that version is newer. When `linux-app` has attached the Linux app it starts `container-go.yml`, which publishes the image tagged with the version and leaves `:latest` alone for a prerelease.
+`deploy/release_preview.sh [COMMIT] [VERSION]` does this for a commit on `main` (default `origin/main`; `PREVIEW_BRANCH` names another branch): it checks that the commit builds the Go version, picks the next `vMAJOR.MINOR.N` after the newest Stable release (`v1.188.1` after `v1.188`; the Node updaters of v1.180 to v1.188 and the Go one compare MAJOR, MINOR and PATCH as numbers, so it orders after `v1.188` and before `v1.189`), refuses without the signing and notary secrets, pushes an annotated tag, creates the release with `--prerelease --latest=false` and checks that "latest" did not move, and dispatches `linux-app`, `mac-app` and `windows-app` with `release=VERSION` and `channel=preview`. Those runs sign the manifests with `STUDIO_RELEASE_CHANNEL=preview`, sign and notarize the macOS app, and leave the fixed `linux`, `macos` and `windows` releases (the addresses new installs come from) at the newest Stable build. `DRY_RUN=1` prints the steps after the checks; `WAIT=1` waits for the runs and then runs `deploy/mark_preview.sh VERSION --check`. A Preview install moves on to the next Stable release when it is published, since that version is newer. When `linux-app` has attached the Linux app it starts `container-go.yml`, which publishes the image tagged with the version and leaves `:latest` alone for a prerelease.
 
 Promoting a Preview to Stable is a new release with a new version, signed without the channel or with `stable`. A published manifest cannot be edited, since the signature covers its bytes.
 

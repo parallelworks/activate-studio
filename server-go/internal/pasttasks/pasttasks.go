@@ -22,7 +22,6 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
-	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
@@ -265,7 +264,7 @@ func MayRead(a *app.App, r *http.Request) bool {
 	if !a.Cfg.AuthEnabled() {
 		return true
 	}
-	return mainlib.Admin(mainlib.User(true, auth.UserOf(r)))
+	return mainlib.Admin(mainlib.Of(a, r))
 }
 
 // Register serves the past tasks read-only: GET /api/tasks,
