@@ -15,7 +15,10 @@ kitready() {
     [ -f "$1/ok" ] && rmtree "$1.files"
   fi
   rmtree "$t"
-  [ -f "$1/ok" ]
+  [ -f "$1/ok" ] && return 0
+  # Why the Studio sent none, or not all of it.
+  if [ -s "$1.why" ]; then { echo; cat "$1.why"; } >> "$3"; fi
+  return 1
 }
 # A JSON string of one line.
 json() { printf '"%s"' "$(printf '%s' "$1" | tr '\n\t' '  ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }

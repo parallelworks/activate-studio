@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -335,6 +336,65 @@ func (s *Store) RecordAssistantTurn(conversationID string, m Message) {
 	c.UpdatedAt = m.Timestamp
 	s.persist()
 	s.mu.Unlock()
+}
+
+// RecordReply keeps a pw code session's reply. What the person sent while
+// it was written follows it, as the session takes it up then, and the chat
+// stays open at the last of that; one that waited so is put just before its
+// own reply, so the messages are in the order the session had them.
+func (s *Store) RecordReply(conversationID string, m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	waiting := false
+	if m.ParentID != nil {
+		at := func(id string) int { return slices.IndexFunc(c.Messages, func(x Message) bool { return x.ID == id }) }
+		if i := at(*m.ParentID); i >= 0 {
+			if asked := c.Messages[i]; asked.ParentID != nil && at(*asked.ParentID) > i {
+				c.Messages = append(slices.Delete(c.Messages, i, i+1), asked)
+			}
+		}
+		for i := range c.Messages {
+			if x := &c.Messages[i]; x.Role == "user" && x.ParentID != nil && *x.ParentID == *m.ParentID {
+				x.ParentID, waiting = strp(m.ID), true
+			}
+		}
+	}
+	c.Messages = append(c.Messages, m)
+	if !waiting {
+		c.ActiveBranchID = strp(m.ID)
+	}
+	c.UpdatedAt = m.Timestamp
+	s.persist()
+}
+
+// WithdrawUserTurn takes back a message that waited for its turn in a pw
+// code session; what was sent after it follows what it followed.
+func (s *Store) WithdrawUserTurn(conversationID, messageID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	at := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" })
+	if at < 0 {
+		return
+	}
+	parent := c.Messages[at].ParentID
+	for i := range c.Messages {
+		if x := &c.Messages[i]; x.ParentID != nil && *x.ParentID == messageID {
+			x.ParentID = parent
+		}
+	}
+	if c.ActiveBranchID != nil && *c.ActiveBranchID == messageID {
+		c.ActiveBranchID = parent
+	}
+	c.Messages = slices.Delete(c.Messages, at, at+1)
+	s.persist()
 }
 
 // SettleHeld is settleHeldPart.
@@ -692,7 +752,7 @@ func (s *Store) CreateWith(title *string, owner string, msgs []Message, link *PW
 	if msgs == nil {
 		msgs = []Message{}
 	}
-	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link}
+	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link.clone()}
 	if n := len(msgs); n > 0 {
 		c.ActiveBranchID = strp(msgs[n-1].ID)
 	}
@@ -827,7 +887,9 @@ func (s *Store) Titles() map[string]string {
 }
 
 // SetPWCode records (or, with nil, forgets) the pw code session a
-// conversation runs in; false when the conversation is gone.
+// conversation runs in; false when the conversation is gone. It is for a
+// session new to the conversation: what is kept of the one it has is
+// changed by UpdatePWCode.
 func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -835,25 +897,56 @@ func (s *Store) SetPWCode(id string, link *PWCodeLink) bool {
 	if c == nil {
 		return false
 	}
-	c.PWCode = link
+	c.PWCode = link.clone()
 	s.persist()
 	return true
 }
 
-// SetHarness records the session an outside harness has for a
-// conversation; false when the conversation is gone.
-func (s *Store) SetHarness(id string, link *HarnessLink) bool {
+// UpdatePWCode changes what a conversation keeps of its pw code session,
+// and answers it as it is then. change is given the link as it is now, not
+// as the caller read it: turns, the view's requests and messages run at
+// once, so each sets only the fields it means to. It must not call the
+// store. nil when the conversation is gone, or runs in a session other than
+// the one named, whose link is left alone.
+func (s *Store) UpdatePWCode(id, session string, change func(l *PWCodeLink)) *PWCodeLink {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.find(id)
-	if c == nil {
-		return false
+	if c == nil || c.PWCode == nil || c.PWCode.Session != session {
+		return nil
 	}
-	// A copy: a turn goes on changing its own as it runs.
-	l := *link
-	c.Harness = &l
-	s.persist()
-	return true
+	l := c.PWCode.clone()
+	change(l)
+	if !reflect.DeepEqual(l, c.PWCode) {
+		c.PWCode = l
+		s.persist()
+	}
+	return l.clone()
+}
+
+// UpdateHarness changes what a conversation keeps of the session outside
+// harness id has for it, made where it keeps none of that harness, and
+// answers it as it is then. As with UpdatePWCode, change is given the link
+// as it is now and sets only the fields it means to: two turns may run at
+// once. nil when the conversation is gone.
+func (s *Store) UpdateHarness(conversationID, id string, change func(l *HarnessLink)) *HarnessLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return nil
+	}
+	l := HarnessLink{ID: id}
+	if c.Harness != nil && c.Harness.ID == id {
+		l = *c.Harness
+	}
+	change(&l)
+	if c.Harness == nil || !reflect.DeepEqual(l, *c.Harness) {
+		kept := l
+		c.Harness = &kept
+		s.persist()
+	}
+	return &l
 }
 
 // SetEngine keeps what answers a conversation ("pwcode", "studio" or an

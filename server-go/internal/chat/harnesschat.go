@@ -235,7 +235,11 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	if err := m.harnessFolder(r, in.ID, convID, content, link); err != nil {
 		return fail(in.Name+" has no folder to work in: "+err.Error(), "harness")
 	}
-	m.Conv.SetHarness(convID, link)
+	// Each write keeps what another turn of the chat set meanwhile.
+	m.Conv.UpdateHarness(convID, in.ID, func(l *conversations.HarnessLink) {
+		l.Agent, l.Library, l.LabelScope, l.Tools = link.Agent, link.Library, link.LabelScope, link.Tools
+		l.Folder, l.Path = link.Folder, link.Path
+	})
 	res.event("harness", reqbody.O("conversationId", convID, "id", in.ID, "name", in.Name, "agent", agent.ID))
 
 	t := &harnessTurn{m: m, r: r, res: res, convID: convID, parent: body.UserMessageID, link: link, info: in, started: time.Now(),
@@ -272,7 +276,12 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	}
 	text := m.harnessText(r, c, link, scope, content, deref(body.UserMessageID), fresh)
 	link.ScopeNote = scope
-	m.Conv.SetHarness(convID, link)
+	m.Conv.UpdateHarness(convID, in.ID, func(l *conversations.HarnessLink) {
+		if fresh {
+			l.Session, l.Folder, l.Path, l.LastMessage = link.Session, link.Folder, link.Path, ""
+		}
+		l.ScopeNote = scope
+	})
 
 	before, _ := s.Files(ctx)
 	turn, err := s.Send(ctx, harness.Message{Text: text, Agent: agent.ID})
@@ -673,8 +682,12 @@ func (t *harnessTurn) finish(made []harness.File) {
 		ID: id, Role: "assistant", Content: sp(t.content.String()), ParentID: t.parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: t.reasoning.String(), ReasoningDuration: &took, Parts: t.parts, FinishReason: reason,
 	})
-	t.link.LastMessage = id
-	m.Conv.SetHarness(t.convID, t.link)
+	m.Conv.UpdateHarness(t.convID, t.info.ID, func(l *conversations.HarnessLink) {
+		// The chat may have another session by now, which did not say this.
+		if l.Session == t.link.Session {
+			l.LastMessage = id
+		}
+	})
 	t.res.event("done", reqbody.O("content", t.content.String(), "finishReason", reason, "model", shown, "messageId", id))
 	t.res.end()
 }

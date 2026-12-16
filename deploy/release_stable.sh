@@ -8,7 +8,8 @@
 # Steps: checks (the commit is on the branch and builds the Go version, its
 # required CI checks passed, CHANGELOG.md at the commit starts with
 # "## VERSION (date)" and every pull request merged since the newest Stable
-# release is named in that section, the version is free and newer than the
+# release is named in that section or, where that release was cut from a
+# branch of its own, in that release's, the version is free and newer than the
 # newest Stable, the signing secrets are set); an annotated tag pushed to
 # origin; the GitHub release created with --verify-tag --latest and the
 # notes file; a wait of PUBLISH_WAIT seconds (a workflow dispatched at once
@@ -129,12 +130,21 @@ STABLE="$(newest_stable)"
 [ "$(printf '%s\n' "$VERSION" "$STABLE" | sort -V | tail -n 1)" = "$VERSION" ] && [ "$VERSION" != "$STABLE" ] ||
   fail "$VERSION is not newer than the newest Stable release $STABLE"
 require_free "$VERSION"
-git merge-base --is-ancestor "$STABLE" "$COMMIT" || fail "$STABLE is not an ancestor of ${COMMIT:0:7}"
+LOG="$(git show "$COMMIT:CHANGELOG.md")"
+# A Stable release cut from a branch of its own is not an ancestor of main,
+# which takes its changes as a pull request with its change log section. What
+# that section names has shipped.
+shipped=
+if ! git merge-base --is-ancestor "$STABLE" "$COMMIT"; then
+  shipped="$(awk -v v="$STABLE" '/^## v[0-9]/ { on = ($2 == v) } on' <<<"$LOG")"
+  [ -n "$shipped" ] || fail "$STABLE is not an ancestor of ${COMMIT:0:7}, whose CHANGELOG.md has no section for it: bring its changes and that section to $BRANCH first"
+  say "$STABLE was cut from another branch; ${COMMIT:0:7} carries its change log section"
+fi
 
 # The change log: its first version is this one, with a date and at least
 # one entry, and it names every pull request merged since the last Stable
 # release (the change log pull request itself aside).
-SECTION="$(git show "$COMMIT:CHANGELOG.md" | awk '/^## v[0-9]/ { n++ } n == 1')"
+SECTION="$(awk '/^## v[0-9]/ { n++ } n == 1' <<<"$LOG")"
 head -n 1 <<<"$SECTION" | grep -Eq "^## ${VERSION//./\\.} \([0-9]{4}-[0-9]{2}-[0-9]{2}\)\$" ||
   fail "CHANGELOG.md at ${COMMIT:0:7} starts with \"$(head -n 1 <<<"$SECTION")\", not \"## $VERSION (YYYY-MM-DD)\"; merge the change log pull request first"
 grep -Eq '^###[[:space:]]+.*\(#[0-9]+\)[[:space:]]*$' <<<"$SECTION" ||
@@ -142,7 +152,7 @@ grep -Eq '^###[[:space:]]+.*\(#[0-9]+\)[[:space:]]*$' <<<"$SECTION" ||
 PRS="$(git log --format=%s "$STABLE..$COMMIT" | grep -v '^Change log through' | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p' | sort -n)"
 [ -n "$PRS" ] || fail "no pull request merged between $STABLE and ${COMMIT:0:7}"
 missing=
-for n in $PRS; do grep -Eq "#$n([^0-9]|\$)" <<<"$SECTION" || missing="$missing #$n"; done
+for n in $PRS; do grep -Eq "#$n([^0-9]|\$)" <<<"$SECTION$shipped" || missing="$missing #$n"; done
 [ -z "$missing" ] || fail "merged since $STABLE but not in the $VERSION section of CHANGELOG.md:$missing (add them, or take them out of main before releasing)"
 say "$VERSION has $(wc -w <<<"$PRS") pull requests since $STABLE:"
 git log --format='   %s' "$STABLE..$COMMIT"

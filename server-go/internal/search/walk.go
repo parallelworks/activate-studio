@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -400,7 +401,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	}
 	var lines []string
 	for _, db := range all {
-		lines = append(lines, "ATTACH "+q(db)+" AS c;",
+		lines = append(lines, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;",
 			"SELECT 'HASVEC' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || name FROM c.sqlite_master WHERE type IN ('table','view') AND name IN ('gvec', 'gvecmodel');",
 			"DETACH c;")
 	}
@@ -428,7 +429,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	if len(withModel) > 0 {
 		var ml []string
 		for _, db := range withModel {
-			ml = append(ml, "ATTACH "+q(db)+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
+			ml = append(ml, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
 		}
 		out, _ := e.sqliteScript(ctx, ml)
 		for _, l := range strings.Split(out, "\n") {
@@ -520,7 +521,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if rel == "." {
 			rel = ""
 		}
-		script = append(script, "ATTACH "+q(v.db)+" AS d;",
+		script = append(script, "ATTACH "+q(sqliteuri.Reader(v.db))+" AS d;",
 			"SELECT 'VROW' || "+q(Delim)+" || "+q(rel)+" || "+q(Delim)+" || g.fname || "+q(Delim)+" || k.distance || "+q(Delim)+" || "+
 				gufi.ChunkSnippet()+" "+
 				"FROM (SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM "+t+") ORDER BY distance ASC LIMIT 3) k "+

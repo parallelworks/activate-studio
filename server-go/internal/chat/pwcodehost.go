@@ -91,10 +91,7 @@ func (m *Module) followHolder(r *http.Request, c *conversations.Conversation, st
 	}
 	if status != "live_elsewhere" {
 		if l.HeldOn != "" {
-			nl := *l
-			nl.HeldOn = ""
-			m.Conv.SetPWCode(c.ID, &nl)
-			c.PWCode = &nl
+			m.changeLink(c, func(l *conversations.PWCodeLink) { l.HeldOn = "" })
 		}
 		return nil, false
 	}
@@ -114,25 +111,24 @@ func (m *Module) followHolder(r *http.Request, c *conversations.Conversation, st
 			}
 		}
 	}
-	nl := *l
 	if to == "" {
-		if l.HeldOn == firstNonEmpty(liveHost, "another host") {
+		host := firstNonEmpty(liveHost, "another host")
+		if l.HeldOn == host || !m.changeLink(c, func(l *conversations.PWCodeLink) { l.HeldOn = host }) {
 			return nil, false
 		}
-		nl.HeldOn = firstNonEmpty(liveHost, "another host")
-		m.Conv.SetPWCode(c.ID, &nl)
-		c.PWCode = &nl
 		m.A.Log.Warn("pw code chat: the session is open in another pw code", "conversation", c.ID, "session", l.Session, "host", liveHost)
 		return nil, false
 	}
-	nl.HostOf = firstNonEmpty(l.HostOf, l.Machine)
-	nl.Machine, nl.Site, nl.HeldOn = to, pwcode.RelaySite(to), ""
+	move := func(l *conversations.PWCodeLink) {
+		l.HostOf = firstNonEmpty(l.HostOf, l.Machine)
+		l.Machine, l.Site, l.HeldOn = to, pwcode.RelaySite(to), ""
+	}
+	nl := *l
+	move(&nl)
 	t, err := m.relayTarget(r, &nl)
-	if err != nil {
+	if err != nil || !m.changeLink(c, move) {
 		return nil, false
 	}
-	m.Conv.SetPWCode(c.ID, &nl)
-	c.PWCode = &nl
 	m.A.Log.Info("pw code chat: moved to the pw code that has its session open", "conversation", c.ID, "session", l.Session, "from", nl.HostOf, "to", to)
 	return t, true
 }
