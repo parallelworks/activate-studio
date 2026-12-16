@@ -112,7 +112,8 @@ func (o OIDC) Enabled() bool { return o.Issuer != "" && o.ClientID != "" }
 // Tandem's), so its access token doubles as their platform credential.
 func (o OIDC) ActsOnPlatform() bool {
 	for _, scope := range strings.Fields(o.Scopes) {
-		if strings.Contains(scope, ":") && !strings.HasPrefix(scope, "tandem:") {
+		// platform is full access, the one platform scope with no area.
+		if scope == "platform" || strings.Contains(scope, ":") && !strings.HasPrefix(scope, "tandem:") {
 			return true
 		}
 	}
