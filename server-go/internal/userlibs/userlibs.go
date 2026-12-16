@@ -88,6 +88,8 @@ type Module struct {
 	eng       *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
+	// ortHere, in tests, stands in for embed.FindLibrary.
+	ortHere func() (string, error)
 	// Helpers is a folder of the helpers by platform
 	// (<platform>/studio-remote and studio-write), looked in first
 	// (STUDIO_REMOTE_HELPERS).
