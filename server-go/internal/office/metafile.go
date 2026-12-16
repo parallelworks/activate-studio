@@ -58,6 +58,9 @@ func enhanced(b []byte) []byte {
 				keep = keep && plainBitmap(rec, int64(off))
 			}
 		}
+		if keep && kind == 114 {
+			keep = onWhite(rec)
+		}
 		if keep {
 			out = append(out, rec...)
 			count++
@@ -69,6 +72,32 @@ func enhanced(b []byte) []byte {
 	order.PutUint32(out[48:], uint32(len(out)))
 	order.PutUint32(out[52:], count)
 	return out
+}
+
+// onWhite lays the pixels of an alpha blending record on white, as
+// LibreOffice draws them without their transparency; false for a record
+// whose pixels are not in it.
+func onWhite(rec []byte) bool {
+	if len(rec) < 100 {
+		return false
+	}
+	head, bits, size := int64(order.Uint32(rec[84:])), int64(order.Uint32(rec[92:])), int64(order.Uint32(rec[96:]))
+	if head == 0 || bits+size > int64(len(rec)) || bits < head {
+		return head == 0
+	}
+	// Pixels of 32 bits hold how much each shows, when the record says so.
+	if b := rec[head:]; rec[43] != 1 || order.Uint32(b) < 40 || order.Uint16(b[14:]) != 32 {
+		return true
+	}
+	all := uint32(rec[42])
+	for p := rec[bits : bits+size/4*4]; len(p) > 0; p = p[4:] {
+		rest := 255 - uint32(p[3])*all/255
+		for i := range 3 {
+			p[i] = byte(min(uint32(p[i])*all/255+rest, 255))
+		}
+		p[3] = 255
+	}
+	return true
 }
 
 // plainBitmap says whether the bitmap at off is one of pixels, where a
