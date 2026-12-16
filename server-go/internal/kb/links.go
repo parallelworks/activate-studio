@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Copy link (docs/REFERENCE.md, Links to items): an opaque ID for a file or
@@ -383,8 +383,11 @@ func localLinkStat(root, rel string) (LinkStat, bool, error) {
 	if err != nil {
 		return LinkStat{}, false, err
 	}
-	st, err := os.Stat(abs)
+	st, err := reach.Stat(root, abs)
 	if err != nil {
+		if reach.Refused(err) {
+			return LinkStat{}, false, err
+		}
 		if missing(err) {
 			return LinkStat{}, false, nil
 		}
@@ -402,7 +405,7 @@ func localLinkStat(root, rel string) (LinkStat, bool, error) {
 	if !out.Dir && !st.Mode().IsRegular() {
 		return out, true, nil
 	}
-	if f, err := os.Open(abs); err == nil {
+	if f, err := reach.Open(root, abs); err == nil {
 		out.Readable = true
 		if out.Dir {
 			if _, err := f.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {

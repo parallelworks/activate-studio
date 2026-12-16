@@ -19,6 +19,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -108,7 +109,7 @@ func (m *Module) refFor(rel string) *attachRef {
 	if err != nil {
 		return nil
 	}
-	st, err := os.Stat(abs)
+	st, err := reach.Stat(m.kbRoot(), abs)
 	if err != nil || !st.Mode().IsRegular() {
 		return nil
 	}
@@ -239,11 +240,11 @@ func (m *Module) attachmentBytes(r *http.Request, lib, rel string, max int64) []
 	if err != nil {
 		return nil
 	}
-	st, err := os.Stat(abs)
+	st, err := reach.Stat(m.kbRoot(), abs)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > max {
 		return nil
 	}
-	b, err := os.ReadFile(abs)
+	b, err := reach.ReadFile(m.kbRoot(), abs)
 	if err != nil {
 		return nil
 	}
@@ -294,14 +295,14 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(dirAbs, 0o755); err != nil {
+		if err := reach.MkdirAll(m.kbRoot(), dirAbs, 0o755); err != nil {
 			return err
 		}
 		name, err := sanitizeAttachName(part.FileName())
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(dirAbs, name)); err == nil {
+		if _, err := reach.Lstat(m.kbRoot(), filepath.Join(dirAbs, name)); err == nil {
 			ext := path.Ext(name)
 			name = strings.TrimSuffix(name, ext) + "-" + strconv.FormatInt(time.Now().UnixMilli(), 36) + ext
 		}
@@ -312,7 +313,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if len(data) > maxAttachBytes {
 			return apierr.New(413, "request file too large")
 		}
-		if err := os.WriteFile(filepath.Join(dirAbs, name), data, 0o644); err != nil {
+		if err := reach.WriteFile(m.kbRoot(), filepath.Join(dirAbs, name), data, 0o644); err != nil {
 			return err
 		}
 		m.reindexAttachments(r)
@@ -335,7 +336,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 			refs = append(refs, spaceAttachments(r, space)...)
 		}
 		if !m.A.Cfg.AuthEnabled() || m.mayAttach(r) == nil {
-			ents, _ := os.ReadDir(dirAbs)
+			ents, _ := reach.ReadDir(m.kbRoot(), dirAbs)
 			for _, e := range ents {
 				if ref := m.refFor(attachDir + "/" + e.Name()); ref != nil {
 					refs = append(refs, ref)
@@ -385,7 +386,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(abs)
+		f, err := reach.Open(m.kbRoot(), abs)
 		if err != nil {
 			return apierr.New(404, "not found")
 		}
@@ -419,7 +420,9 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if err != nil {
 			return err
 		}
-		os.RemoveAll(abs)
+		if err := reach.Change(m.kbRoot(), abs, os.RemoveAll); reach.Refused(err) {
+			return err
+		}
 		roots := kb.RootsFrom(m.A.Cfg)
 		roots.DropExtract(rel)
 		if kb.Default != nil {

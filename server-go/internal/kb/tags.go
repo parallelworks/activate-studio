@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -476,12 +477,21 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 		if err != nil {
 			return nil, err
 		}
-		if _, err := os.Stat(abs); err != nil {
+		if _, err := reach.Stat(t.Roots.KBRoot, abs); err != nil {
 			return nil, Error(404, "no such file: %s", cleaned)
+		}
+		// The file labelled is the one opened; one that cannot be opened
+		// keeps its labels in the overlay.
+		at := ""
+		f, err := reach.Open(t.Roots.KBRoot, abs)
+		if reach.Refused(err) {
+			return nil, err
+		} else if err == nil {
+			at = f.Path()
 		}
 		current, ok := t.Overlay.Get(cleaned)
 		if !ok {
-			current = ReadTags(abs)
+			current = ReadTags(at)
 		}
 		var next []string
 		for _, x := range current {
@@ -492,10 +502,13 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 		next = uniq(append(next, add...))
 		var onFs bool
 		if len(next) == 0 {
-			removeXattr(abs, TagXattr)
+			removeXattr(at, TagXattr)
 			onFs = true
 		} else {
-			onFs = setXattr(abs, TagXattr, strings.Join(next, ","))
+			onFs = setXattr(at, TagXattr, strings.Join(next, ","))
+		}
+		if f != nil {
+			f.Close()
 		}
 		if onFs {
 			t.Overlay.Set(cleaned, nil)

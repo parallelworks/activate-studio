@@ -4,12 +4,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 const maxDocImageBytes = 25 << 20
@@ -38,14 +38,14 @@ func libraryImages(root, dir string) docwrite.ImageSource {
 			if err != nil {
 				return nil, err
 			}
-			st, err := os.Stat(abs)
+			st, err := reach.Stat(root, abs)
 			if err != nil || st.IsDir() {
 				continue
 			}
 			if st.Size() > maxDocImageBytes {
 				return nil, errors.New("over 25 MB")
 			}
-			return os.ReadFile(abs)
+			return reach.ReadFile(root, abs)
 		}
 		return nil, errors.New("not found in the library")
 	}

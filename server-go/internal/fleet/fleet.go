@@ -37,6 +37,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Cadence is how often an agent wakes on its own, by name.
@@ -482,7 +483,7 @@ func (f *Fleet) newestMtime(rel string, skip ...string) float64 {
 		if depth > 4 {
 			return
 		}
-		ents, err := os.ReadDir(d)
+		ents, err := reach.ReadDir(f.A.Cfg.KBRoot, d)
 		if err != nil {
 			return
 		}

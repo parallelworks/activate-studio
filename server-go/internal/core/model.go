@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"io/fs"
 	"math"
 	"net/http"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -41,19 +39,6 @@ import (
 const MaxModelBytes = 80 * 1024 * 1024
 
 var modelSuffixes = map[string]bool{".stl": true, ".step": true, ".stp": true}
-
-// ResolveKb is kb.ts's resolveKb: a client path inside base, or a 400.
-func ResolveKb(rel, base string) (string, error) {
-	cleaned := strings.TrimLeft(rel, "/")
-	abs := filepath.Join(base, cleaned)
-	if !filepath.IsAbs(abs) {
-		abs, _ = filepath.Abs(abs)
-	}
-	if abs != base && !strings.HasPrefix(abs, base+string(filepath.Separator)) {
-		return "", apierr.New(400, "path escapes the knowledge base root")
-	}
-	return abs, nil
-}
 
 // ParseSTL is model.ts's parseStl: binary when the size says so, else
 // ASCII; positions only (STL shares no vertices and its normals add
@@ -185,26 +170,27 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The mesh is kept by library (its StateKey, "" for the main library)
 	// and path.
-	var libKey, abs string
+	suffix := strings.ToLower(filepath.Ext(rel))
+	if !modelSuffixes[suffix] && !strings.Contains(rel, "..") {
+		return apierr.New(415, "not a supported 3D model type")
+	}
+	var src *kb.Source
 	var err error
 	if lib := r.URL.Query().Get("library"); lib != "" && lib != kb.PrimaryID && kb.Default != nil {
-		if libKey, rel, abs, err = kb.Default.SourceFile(r); err != nil {
-			return err
-		}
-	} else if abs, err = ResolveKb(rel, c.a.Cfg.KBRoot); err != nil {
+		src, err = kb.Default.SourceFile(r)
+	} else {
+		src, err = kb.MainSource(rel, c.a.Cfg.KBRoot)
+	}
+	if err != nil {
 		return err
 	}
-	if libKey == "" {
-		rel = kb.InRoot(abs, c.a.Cfg.KBRoot, rel)
-	}
-	suffix := strings.ToLower(filepath.Ext(abs))
+	defer src.Close()
+	libKey, rel := src.Key(), src.Rel
+	suffix = strings.ToLower(filepath.Ext(src.Abs))
 	if !modelSuffixes[suffix] {
 		return apierr.New(415, "not a supported 3D model type")
 	}
-	st, err := os.Stat(abs)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return apierr.New(404, "not found")
-	}
+	st, err := src.Stat()
 	if err != nil {
 		return err
 	}
@@ -218,7 +204,7 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 	}
 	var data []byte
 	if suffix == ".stl" {
-		buf, err := os.ReadFile(abs)
+		buf, err := io.ReadAll(src)
 		if err != nil {
 			return err
 		}
@@ -233,7 +219,7 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 			c.a.Node().ServeHTTP(w, app.HandOff(r, "STEP meshing: no prepared occt-import-js module ("+OcctWasm(c.a.Cfg.ProjectRoot)+")"))
 			return nil
 		}
-		buf, err := os.ReadFile(abs)
+		buf, err := io.ReadAll(src)
 		if err != nil {
 			return err
 		}

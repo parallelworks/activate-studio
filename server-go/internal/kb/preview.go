@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -142,6 +143,17 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return "", err
 	}
+	// LibreOffice looks up where a file is and opens that place again, so
+	// it is given a copy of the file opened here, under its own name.
+	stage, err := os.MkdirTemp(home, "in-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	in := filepath.Join(stage, filepath.Base(filepath.FromSlash(rel)))
+	if err := copyPlain(abs, in); err != nil {
+		return "", err
+	}
 	bin := p.Soffice()
 	shown := bin
 	if bin == "" {
@@ -149,7 +161,7 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 	}
 	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "--headless", "--convert-to", "pdf", "--outdir", outDir, abs)
+	cmd := exec.CommandContext(cctx, bin, "--headless", "--convert-to", "pdf", "--outdir", outDir, in)
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	var se strings.Builder
 	cmd.Stderr = &se
@@ -177,6 +189,24 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 		return "", errors.New("conversion produced no output")
 	}
 	return outFile, nil
+}
+
+// copyPlain copies the plain file at from to a new file at to.
+func copyPlain(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // PreviewPDF is the PDF behind a preview: the file itself, or its

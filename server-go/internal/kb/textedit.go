@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Making and editing plain text files in the Library. A file is opened with
@@ -269,7 +271,7 @@ func textRoot(root string, do func(*os.Root) error) error {
 }
 
 // openLocal opens a plain file of the library, never through a last link.
-func openLocal(r *os.Root, rel string) (*os.File, error) {
+func openLocal(r *os.Root, root, rel string) (*os.File, error) {
 	name := filepath.FromSlash(rel)
 	st, err := r.Lstat(name)
 	switch {
@@ -293,12 +295,16 @@ func openLocal(r *os.Root, rel string) (*os.File, error) {
 		f.Close()
 		return nil, &TextConflict{State: TextChanged}
 	}
+	if err := reach.CheckFile(root, f); err != nil {
+		f.Close()
+		return nil, err
+	}
 	return f, nil
 }
 
 func readLocalText(root, rel string) (b []byte, err error) {
 	err = textRoot(root, func(r *os.Root) error {
-		f, err := openLocal(r, rel)
+		f, err := openLocal(r, root, rel)
 		var c *TextConflict
 		if errors.As(err, &c) && c.State == TextMissing {
 			return Error(404, "no such file")
@@ -317,6 +323,9 @@ func readLocalText(root, rel string) (b []byte, err error) {
 func createLocalText(root, rel string, b []byte) error {
 	return textRoot(root, func(r *os.Root) error {
 		name := filepath.FromSlash(rel)
+		if err := reach.Check(root, filepath.Join(root, name)); err != nil {
+			return err
+		}
 		if dir := filepath.Dir(name); dir != "." {
 			// Looked at first: for a link that leads out, MkdirAll answers
 			// EEXIST on some Go versions (1.26.0) and says so on others.
@@ -335,7 +344,9 @@ func createLocalText(root, rel string, b []byte) error {
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(b)
+		if err = reach.CheckFile(root, f); err == nil {
+			_, err = f.Write(b)
+		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -356,7 +367,7 @@ func saveLocalText(root, rel string, b []byte, base string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	return textRoot(root, func(r *os.Root) error {
-		f, err := openLocal(r, rel)
+		f, err := openLocal(r, root, rel)
 		if err != nil {
 			return err
 		}

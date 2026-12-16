@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -73,6 +74,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	cache := CacheFile(cacheRoot, rel)
 	orig := src
 	var st os.FileInfo
+	shut := func() {}
 	defer func() {
 		if r.Action == Failed {
 			if r.Text == "" {
@@ -86,17 +88,21 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 				x.dropEntry(cache, rel)
 			}
 		}
+		shut()
 	}()
-	st, err := os.Stat(src)
-	if err != nil {
-		r.Action, r.Err = Failed, err
-		return r
-	}
 	switch r.Kind {
 	case KindNone, KindText:
 		r.Action = Skipped
 		return r
 	}
+	at, held, done, err := hold(rootOf(src, rel), src)
+	if err != nil {
+		r.Action, r.Err = Failed, err
+		return r
+	}
+	src, st, shut = at, held, done
+	// What is read, hashed and stamped from here on is the file held.
+	orig = src
 	if x.onlineOnly(src, st) {
 		r.Action = OnlineOnly
 		return r
@@ -190,6 +196,75 @@ func (x *Extractor) dropEntry(cache, rel string) {
 	if os.Remove(cache) == nil {
 		x.log("%s: could not be read; the text of its earlier version is dropped", rel)
 	}
+}
+
+// rootOf is the library's folder: src without rel.
+func rootOf(src, rel string) string {
+	root, ok := strings.CutSuffix(src, string(filepath.Separator)+filepath.FromSlash(rel))
+	if !ok {
+		return filepath.Dir(src)
+	}
+	return root
+}
+
+// hold opens src, a file of the library at root, and is a path that reads
+// the file opened, whatever is put at src meanwhile, until shut is called.
+// The path keeps the file's name, which picks its reader: it is a link to
+// the open file in a folder of this account's own.
+func hold(root, src string) (at string, st os.FileInfo, shut func(), err error) {
+	if _, ok := reach.Current(); !ok {
+		st, err = os.Stat(src)
+		return src, st, func() {}, err
+	}
+	f, err := reach.Open(root, src)
+	if err != nil {
+		return src, nil, nil, err
+	}
+	if st, err = f.Stat(); err != nil {
+		f.Close()
+		return src, nil, nil, err
+	}
+	if filepath.Base(f.Path()) == filepath.Base(src) {
+		return f.Path(), st, func() { f.Close() }, nil
+	}
+	dir, err := os.MkdirTemp("", "studio-read-")
+	if err != nil {
+		f.Close()
+		return src, nil, nil, err
+	}
+	shut = func() { os.RemoveAll(dir); f.Close() }
+	at = filepath.Join(dir, filepath.Base(src))
+	if os.Symlink(f.Path(), at) != nil {
+		// Windows makes links only for some accounts.
+		if err := copyWhole(f.Path(), at); err != nil {
+			shut()
+			return src, nil, nil, err
+		}
+		os.Chtimes(at, st.ModTime(), st.ModTime())
+	}
+	return at, st, shut, nil
+}
+
+// owned is a copy of src at a path of its own, for a program that looks up
+// where a file is and opens that place again; src itself where nothing is
+// held (hold).
+func owned(src string) (string, func(), error) {
+	if st, err := os.Lstat(src); err != nil || st.Mode()&fs.ModeSymlink == 0 {
+		return src, func() {}, nil
+	}
+	if _, ok := reach.Current(); !ok {
+		return src, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "studio-read-")
+	if err != nil {
+		return "", nil, err
+	}
+	at := filepath.Join(dir, filepath.Base(src))
+	if err := copyWhole(src, at); err != nil {
+		os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return at, func() { os.RemoveAll(dir) }, nil
 }
 
 // updateDownmark is preextract.ts's step for one document.
@@ -398,7 +473,7 @@ type kept struct {
 func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	name := path.Base(rel)
 	kind := x.KindOf(name)
-	st, err := os.Stat(src)
+	st, err := reach.Stat(rootOf(src, rel), src)
 	if err != nil {
 		return nil, false
 	}
@@ -758,7 +833,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
 	root := RealRoot(p.KBRoot)
-	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
+	err := reach.WalkDir(p.KBRoot, start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
 				return err
@@ -792,8 +867,8 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if d.Type()&fs.ModeSymlink == 0 {
 				return nil
 			}
-			st, err := os.Stat(abs)
-			if err != nil || !st.Mode().IsRegular() || !LinkInside(abs, root) {
+			st, err := reach.Stat(p.KBRoot, abs)
+			if err != nil || !st.Mode().IsRegular() || !LinkRead(abs, root) {
 				return nil
 			}
 		}
@@ -829,4 +904,14 @@ func RealRoot(root string) string {
 func LinkInside(abs, root string) bool {
 	target, err := filepath.EvalSymlinks(abs)
 	return err == nil && strings.HasPrefix(target, root+string(filepath.Separator))
+}
+
+// LinkRead says whether the text of the symbolic link abs is read: of one
+// that leads into the library, and where links are held to folders
+// (internal/reach) of any the caller's reach.Stat let through.
+func LinkRead(abs, root string) bool {
+	if p, _ := reach.Current(); p.Hold {
+		return true
+	}
+	return LinkInside(abs, root)
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Carrying is a folder with something the Studio put there.
@@ -56,7 +57,7 @@ func (s *Service) scanMain(root string) []string {
 		}
 		seen++
 		abs := filepath.Join(root, filepath.FromSlash(rel))
-		entries, err := os.ReadDir(abs)
+		entries, err := reach.ReadDir(root, abs)
 		if err != nil {
 			return
 		}
@@ -68,7 +69,7 @@ func (s *Service) scanMain(root string) []string {
 			case n == FileName && e.Type().IsRegular():
 				hit = true
 			case n == ".agents" && e.IsDir():
-				if st, err := os.Stat(filepath.Join(abs, ".agents", "skills")); err == nil && st.IsDir() {
+				if st, err := reach.Stat(root, filepath.Join(abs, ".agents", "skills")); err == nil && st.IsDir() {
 					hit = true
 				}
 			case e.IsDir() && !strings.HasPrefix(n, ".") && !kb.ExcludeDirs[n]:

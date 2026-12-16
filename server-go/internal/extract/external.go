@@ -145,6 +145,11 @@ func (x *Extractor) RunExternal(ctx context.Context, e *External, path string) (
 		return "", err
 	}
 	defer os.RemoveAll(dir)
+	path, done, err := owned(path)
+	if err != nil {
+		return "", err
+	}
+	defer done()
 	argv := e.argv(path)
 	cmd, hctx, cancel := helper(ctx, e.timeout(), argv[0], argv[1:]...)
 	defer cancel()

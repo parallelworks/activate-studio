@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -59,6 +60,7 @@ type partUpload struct {
 	dir       string   // its parts' folder: absolute here, in the library for a space
 	file      *os.File // the file that takes them, here
 	dest      string   // where it goes, absolute, here
+	root      string   // the folder of the library it is in, here
 	// noReplace: the person may only add to the library (Library.AddOnly),
 	// so the file never takes the place of one there.
 	noReplace atomic.Bool
@@ -257,18 +259,24 @@ func (m *Module) startMainParts(u *partUpload, dir, rel string) error {
 	if free, ok := FreeBytes(at); ok && free < need {
 		return NoRoom(u.size, free-(need-u.size))
 	}
-	if err := os.MkdirAll(filepath.Dir(u.dest), 0o777); err != nil {
+	if err := reach.MkdirAll(m.Roots.KBRoot, filepath.Dir(u.dest), 0o777); err != nil {
 		return err
 	}
+	u.root = m.Roots.KBRoot
 	// The folder is closed to other accounts; the file in it takes the
 	// modes it would have beside it, and keeps them when it is named.
-	if u.dir, err = os.MkdirTemp(filepath.Dir(u.dest), partsPrefix+"*"); err != nil {
-		return err
-	}
-	if u.file, err = os.OpenFile(filepath.Join(u.dir, "data"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666); err != nil {
-		os.Remove(u.dir)
-	}
-	return err
+	return reach.Change(u.root, u.dest, func(p string) error {
+		dir, err := os.MkdirTemp(filepath.Dir(p), partsPrefix+"*")
+		if err != nil {
+			return err
+		}
+		if u.file, err = os.OpenFile(filepath.Join(dir, "data"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666); err != nil {
+			os.Remove(dir)
+			return err
+		}
+		u.dir = filepath.Join(filepath.Dir(u.dest), filepath.Base(dir))
+		return nil
+	})
 }
 
 // NoRoom is the refusal of a file that does not fit.
@@ -694,7 +702,14 @@ func (m *Module) answerLanded(w http.ResponseWriter, r *http.Request, u *partUpl
 
 // land gives a file on this host its name.
 func (u *partUpload) land() error {
-	data := filepath.Join(u.dir, "data")
+	return reach.Change(u.root, u.dir, func(dir string) error {
+		return reach.Change(u.root, u.dest, func(dest string) error { return u.landAt(dir, dest) })
+	})
+}
+
+// landAt is land by the paths of u.dir and u.dest in the library.
+func (u *partUpload) landAt(dir, dest string) error {
+	data := filepath.Join(dir, "data")
 	st, err := os.Lstat(data)
 	if err != nil {
 		return errUploadGone()
@@ -708,17 +723,17 @@ func (u *partUpload) land() error {
 	}
 	if u.noReplace.Load() {
 		// Named only where nothing has the name; data goes either way.
-		err := placeNew(data, u.dest)
-		os.Remove(u.dir)
+		err := placeNew(data, dest)
+		os.Remove(dir)
 		return err
 	}
-	if err := os.Rename(data, u.dest); err != nil {
+	if err := os.Rename(data, dest); err != nil {
 		if f, err2 := os.OpenFile(data, os.O_WRONLY, 0); err2 == nil {
 			u.file = f
 		}
 		return err
 	}
-	os.Remove(u.dir)
+	os.Remove(dir)
 	return nil
 }
 
@@ -775,7 +790,7 @@ func (m *Module) discard(u *partUpload) error {
 		return FilesOf(u.lib).DropParts(r, u.lib, u.dir)
 	}
 	u.file.Close()
-	return os.RemoveAll(u.dir)
+	return reach.Change(u.root, u.dir, os.RemoveAll)
 }
 
 // expire ends an upload that has heard nothing for UploadIdle, and forgets
@@ -840,7 +855,7 @@ func (m *Module) clearUploads() {
 		}
 		rel, err := filepath.Rel(m.Roots.KBRoot, l.Dir)
 		if err == nil && !strings.HasPrefix(rel, "..") && strings.HasPrefix(filepath.Base(l.Dir), partsPrefix) {
-			os.RemoveAll(l.Dir)
+			reach.Change(m.Roots.KBRoot, l.Dir, os.RemoveAll)
 		}
 		os.Remove(f)
 	}

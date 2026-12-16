@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/wfparser"
 )
 
@@ -225,7 +225,10 @@ func (r *Routes) kbDag(w http.ResponseWriter, req *http.Request) (any, error) {
 	if abs != base && !strings.HasPrefix(abs, base+string(filepath.Separator)) {
 		return nil, platform.KbError(400, "path escapes the knowledge base root")
 	}
-	b, err := os.ReadFile(abs)
+	b, err := reach.ReadFile(base, abs)
+	if reach.Refused(err) {
+		return nil, err
+	}
 	if err == nil {
 		// fs.readFile on a directory fails (EISDIR); os.ReadFile does too.
 		var doc any

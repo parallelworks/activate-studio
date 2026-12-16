@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Changing a text file in the main library in place, and making the
@@ -96,10 +97,10 @@ func addNew(list, more []string) []string {
 func (m *Module) writeLibraryFile(abs string, data []byte) error {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err := reach.MkdirAll(m.kbRoot(), filepath.Dir(abs), 0o755); err != nil {
 		return nodeFSError(err, "mkdir", filepath.Dir(abs))
 	}
-	if err := os.WriteFile(abs, data, 0o644); err != nil {
+	if err := reach.WriteFile(m.kbRoot(), abs, data, 0o644); err != nil {
 		return nodeFSError(err, "open", abs)
 	}
 	return nil
@@ -112,10 +113,15 @@ func (m *Module) writeNewLibraryFile(abs string, data []byte) error {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
 	dir := filepath.Dir(abs)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := reach.MkdirAll(m.kbRoot(), dir, 0o755); err != nil {
 		return nodeFSError(err, "mkdir", dir)
 	}
-	f, err := os.CreateTemp(dir, ".studio-new-*")
+	return reach.Change(m.kbRoot(), abs, func(p string) error { return placeNewFile(p, data) })
+}
+
+// placeNewFile is writeNewLibraryFile's write, its folder there.
+func placeNewFile(abs string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(abs), ".studio-new-*")
 	if err != nil {
 		return nodeFSError(err, "open", abs)
 	}
@@ -155,7 +161,7 @@ func (m *Module) libraryText(rel string, wait time.Duration) (string, string) {
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		st, err := os.Stat(abs)
+		st, err := reach.Stat(m.kbRoot(), abs)
 		if err == nil {
 			if st.IsDir() {
 				return "", rel + " is a folder."
@@ -171,7 +177,7 @@ func (m *Module) libraryText(rel string, wait time.Duration) (string, string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	m.writeMu.Lock()
-	b, err := os.ReadFile(abs)
+	b, err := reach.ReadFile(m.kbRoot(), abs)
 	m.writeMu.Unlock()
 	if err != nil {
 		return "", "Could not read " + rel + "."
