@@ -44,13 +44,19 @@ const schema = `<prop oor:name="BlockUntrustedRefererLinks"/><prop oor:name="Dis
 // Each run has a folder of its own that only this account opens, with the
 // settings in it, and it goes with the run.
 func TestARunHasAProfileOfItsOwn(t *testing.T) {
-	bin, doc := install(t, schema), odt(t, "<text:p>hello</text:p>")
+	alone(t)
+	bin := install(t, schema)
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "office", "budget.xls"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var dirs []string
 	for range 2 {
-		r, err := Prepare(t.Context(), bin, "folder/my file.odt", bytes.NewReader(doc), int64(len(doc)), "pdf")
+		r, err := Prepare(t.Context(), bin, "folder/my file.xls", bytes.NewReader(doc), int64(len(doc)), "pdf")
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer r.Done()
 		dirs = append(dirs, r.dir)
 		if st, _ := os.Stat(r.dir); runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 			t.Errorf("the folder is %v", st.Mode())
@@ -84,6 +90,7 @@ func TestWhatIsHandedOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	alone(t)
 	doc := odt(t, "<text:p>hello</text:p>")
 	knows, not := install(t, schema), install(t, `<prop oor:name="BlockUntrustedRefererLinks"/>`)
 	for _, c := range []struct {

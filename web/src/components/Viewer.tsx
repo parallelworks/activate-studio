@@ -50,6 +50,10 @@ function officeLabel(suffix: string): string {
   return SLIDE_SUFFIXES.includes(suffix) ? 'Slides' : SHEET_SUFFIXES.includes(suffix) ? 'Sheets' : 'Document'
 }
 
+/** Why a file's pages are not shown, where the server says it in a sentence
+ *  for the person; null for a message of a program, or none. */
+const pagesWhy = (why: string | null) => (why && /^(This|The) [^\n]*\.$/.test(why) ? why : null)
+
 /**
  * PDFs and Office files preview as server-rendered page images; the
  * browser's own PDF viewer is unavailable in the platform's sandboxed
@@ -158,7 +162,7 @@ function PagedPreview({ path, version, office, noOutline, markdown, recheck, onU
   }
 
   if (stage === 'pdfjs') return <PdfJsPages url={api.rawUrl(path, version)} cap={PDF_PAGE_CAP} zooming={zooming} onFail={why => showText(error ? `${error}; ${why}` : why)} />
-  if (stage === 'outline') return <OfficeOutlineView path={path} onFail={why => onUnavailable(why || error || '')} />
+  if (stage === 'outline') return <OfficeOutlineView path={path} why={pagesWhy(error)} onFail={why => onUnavailable(pagesWhy(error) || why || error || '')} />
   if (stage === 'text') {
     if (fallbackText == null) return <div className="muted pad"><Loader inline size={16} label="Reading the text…" /></div>
     return (
@@ -295,8 +299,8 @@ function OfficeTable({ rows }: { rows: string[][] }) {
 }
 
 /** An Office file's slides, paragraphs, tables and sheets, read from the
- *  file itself where LibreOffice is not there to render its pages. */
-function OfficeOutlineView({ path, onFail }: { path: string; onFail: (why: string) => void }) {
+ *  file itself where its pages are not rendered. */
+function OfficeOutlineView({ path, why, onFail }: { path: string; why: string | null; onFail: (why: string) => void }) {
   const [outline, setOutline] = useState<OfficeOutline | null>(null)
   useEffect(() => {
     setOutline(null)
@@ -311,7 +315,7 @@ function OfficeOutlineView({ path, onFail }: { path: string; onFail: (why: strin
   if (!outline) return <div className="muted pad"><Loader inline size={16} label="Reading the file…" /></div>
   return (
     <div className="viewer-body office-outline">
-      <p className="muted office-note">The text and pictures in the file, without its layout. A rendering of its pages needs LibreOffice.</p>
+      <p className="muted office-note">The text and pictures in the file, without its layout. {why ?? 'A rendering of its pages needs LibreOffice.'}</p>
       {outline.kind === 'slides' && outline.slides.map(sl => (
         <section key={sl.n} className="office-slide" aria-label={`Slide ${sl.n}`}>
           <div className="office-slide-n">Slide {sl.n}</div>
@@ -905,11 +909,14 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
 
   const stale = file.content == null ? null : staleIndexedText(file, canSync)
   const indexedView = file.content == null
-    ? <p className="muted pad">{noIndexedText(file, isImage, canSync)}</p>
+    ? <>
+        {isOffice && pagesWhy(previewGone) && <p className="muted pad preview-gone-note">{pagesWhy(previewGone)}</p>}
+        <p className="muted pad">{noIndexedText(file, isImage, canSync)}</p>
+      </>
     : (
       <div className="viewer-body">
         {previewGone !== null && isOffice && (
-          <p className="muted preview-gone-note">A preview of this file needs LibreOffice, so this is its indexed text.</p>
+          <p className="muted preview-gone-note">{pagesWhy(previewGone) ? `${pagesWhy(previewGone)} This is its indexed text.` : 'A preview of this file needs LibreOffice, so this is its indexed text.'}</p>
         )}
         {stale && <p className="muted index-stale" role="status">{stale}</p>}
         <Callout tone="warning" size="sm" className="index-note">{indexedTextNote(file)}</Callout>

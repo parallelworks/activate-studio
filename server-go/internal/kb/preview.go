@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
@@ -48,7 +47,6 @@ type Previews struct {
 	// Getenv is os.Getenv; tests replace it.
 	Getenv func(string) string
 	// One LibreOffice at a time: each takes a core and much memory.
-	convert sync.Mutex
 }
 
 func (p *Previews) env(k string) string {
@@ -124,16 +122,26 @@ func (p *Previews) RemovePreview(rel string) {
 
 // OfficeToPDF is preview.ts's officeToPdf: the document rendered by
 // LibreOffice, cached by the source's modification time. A host without
-// LibreOffice gets a 415 that says so.
+// LibreOffice, and a document it is not given, get a 415 that says so.
 func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (string, error) {
-	p.convert.Lock()
-	defer p.convert.Unlock()
-	src, err := os.Stat(abs)
+	in, err := os.Open(abs)
 	if err != nil {
 		return "", err
 	}
+	defer in.Close()
+	src, err := in.Stat()
+	if err != nil {
+		return "", err
+	}
+	if err := office.Closed(office.Head(in)); err != nil {
+		return "", refusal(err)
+	}
 	outFile := p.pdfOut(lib, rel)
-	if c, err := os.Stat(outFile); err == nil && mtimeMs(c) >= mtimeMs(src) {
+	made := func() bool {
+		c, err := os.Stat(outFile)
+		return err == nil && mtimeMs(c) >= mtimeMs(src)
+	}
+	if made() {
 		return outFile, nil
 	}
 	bin := p.Soffice()
@@ -154,20 +162,26 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 	if bin, err = exec.LookPath(bin); err != nil {
 		return "", missing()
 	}
-	in, err := os.Open(abs)
-	if err != nil {
-		return "", err
+	// Each document made ready is a copy on the disk until it is drawn.
+	select {
+	case ready <- struct{}{}:
+		defer func() { <-ready }()
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
-	defer in.Close()
 	run, err := office.Prepare(ctx, bin, rel, in, src.Size(), "pdf")
 	if err != nil {
-		var no *office.Refused
-		if errors.As(err, &no) {
-			return "", Error(415, "%s", no.Why)
-		}
-		return "", err
+		return "", refusal(err)
 	}
 	defer run.Done()
+	done, err := office.Turn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	if made() { // for another who asked
+		return outFile, nil
+	}
 	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, run.Args...)
@@ -187,8 +201,8 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 		}
 		return "", Error(415, "conversion failed: %s", detail)
 	}
-	made := run.Out()
-	if made == "" {
+	pdf := run.Out()
+	if pdf == "" {
 		return "", errors.New("conversion produced no output")
 	}
 	if err := os.MkdirAll(filepath.Dir(outFile), 0o700); err != nil {
@@ -200,13 +214,25 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 	}
 	defer os.RemoveAll(tmp)
 	whole := filepath.Join(tmp, "a.pdf")
-	if err := copyPlain(made, whole); err != nil {
+	if err := copyPlain(pdf, whole); err != nil {
 		return "", err
 	}
 	if err := os.Rename(whole, outFile); err != nil {
 		return "", err
 	}
 	return outFile, nil
+}
+
+// ready has a place for each document made ready to be drawn at a time.
+var ready = make(chan struct{}, 4)
+
+// refusal is err as the viewer is answered.
+func refusal(err error) error {
+	var no *office.Refused
+	if errors.As(err, &no) {
+		return Error(415, "%s", no.Why)
+	}
+	return err
 }
 
 // copyPlain copies the plain file at from to a new file at to.
@@ -387,6 +413,7 @@ func CloseRenderings(indexBase string) {
 	top := filepath.Join(indexBase, renderingsDir)
 	os.MkdirAll(top, 0o700)
 	os.Chmod(top, 0o700)
+	go office.RemoveLeftovers()
 	old := []string{filepath.Join(indexBase, "pdf-preview"), filepath.Join(indexBase, "pdf-pages"), filepath.Join(indexBase, "model-cache"),
 		// LibreOffice's, which has a profile of its own for each document
 		// now, and the PDFs it made of documents as they were, with what
