@@ -1011,9 +1011,11 @@ def ext_build(user, folder):
 
 def on_disk(index_root):
     """An index on teamcluster: its ext shards, and the Studio's own text
-    and vector tables left in its db.db files."""
+    and vector tables left in its db.db files. Read-only and immutable, since
+    it may be read during a write: GUFI's SQLite takes no locks, and opened
+    for writing it would roll that write back by its journal."""
     _, n, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' | wc -l")
-    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"$d\" "
+    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"file:$d?mode=ro&immutable=1\" "
                       "\"SELECT name FROM sqlite_master WHERE name IN ('words', 'gchunks', 'gvec');\"; done")
     return int(n.strip() or 0), sorted(set(tabs.split()))
 
