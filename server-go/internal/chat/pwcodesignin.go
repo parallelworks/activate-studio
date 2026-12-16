@@ -229,10 +229,12 @@ func (m *Module) pwcodeSignInRoutes(h func(pattern string, fn func(http.Response
 	})
 	// How one machine stands now, without waiting for it: what is kept, or
 	// that it is being checked, and a device sign-in that runs there. A
-	// page asks as it opens, reloaded or not.
+	// page asks as it opens, reloaded or not. offered says whether pw code
+	// answers new chats for the viewer, so a page that has just signed them
+	// in to ACTIVATE knows whether to go on to its sign-in.
 	h("GET /api/chat/pwcode/signin/now", func(w http.ResponseWriter, r *http.Request) error {
 		machine := firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("machine")), directMachine)
-		out := reqbody.O("signIn", nil, "device", nil)
+		out := reqbody.O("signIn", nil, "device", nil, "offered", false)
 		if _, ok := m.signInCheckable(r); !ok || machine == directMachine && m.ownCluster() == "" {
 			return reqbody.OK(w, out)
 		}
@@ -246,6 +248,7 @@ func (m *Module) pwcodeSignInRoutes(h func(pattern string, fn func(http.Response
 		si := m.machineSignIn(ctx, r, cluster, name, false)
 		si.MachineID = machine
 		out.SetValue("signIn", si)
+		out.SetValue("offered", m.eff().ChatEngine != engineStudio && m.pwcodeUnavailable(r.Context(), r) == "")
 		if st, ok := pwSites().Daemon.DeviceState(cluster, m.viewerPlatformKey(r)); ok && st.Live() {
 			out.SetValue("device", st)
 		}

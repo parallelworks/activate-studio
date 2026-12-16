@@ -162,18 +162,18 @@ export function focusSignIn(root: ParentNode | null): void {
 /** How pw code on a machine stands as the page opens, and the device
  *  sign-in that waits there: GET /api/chat/pwcode/signin/now answers at
  *  once, and is asked again while the machine is being checked. */
-export function useSignInNow(machine: string, on = true): { signIn?: SignIn; device?: DeviceSignInState } {
-  const [now, setNow] = useState<{ of: string; signIn?: SignIn; device?: DeviceSignInState }>({ of: '' })
+export function useSignInNow(machine: string, on = true): { signIn?: SignIn; device?: DeviceSignInState; offered?: boolean } {
+  const [now, setNow] = useState<{ of: string; signIn?: SignIn; device?: DeviceSignInState; offered?: boolean }>({ of: '' })
   useEffect(() => {
     if (!on || !machine) return
     let gone = false
     let timer = 0
     const read = () => {
       fetch(`/api/chat/pwcode/signin/now?machine=${encodeURIComponent(machine)}`)
-        .then(r => (r.ok ? r.json() as Promise<{ signIn?: SignIn | null; device?: DeviceSignInState | null }> : null))
+        .then(r => (r.ok ? r.json() as Promise<{ signIn?: SignIn | null; device?: DeviceSignInState | null; offered?: boolean }> : null))
         .then(d => {
           if (gone || !d) return
-          setNow({ of: machine, signIn: d.signIn ?? undefined, device: d.device ?? undefined })
+          setNow({ of: machine, signIn: d.signIn ?? undefined, device: d.device ?? undefined, offered: !!d.offered })
           if (d.signIn?.state === 'checking') timer = window.setTimeout(read, 1000)
         })
         .catch(() => {})

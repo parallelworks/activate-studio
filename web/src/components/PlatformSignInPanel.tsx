@@ -3,6 +3,7 @@ import { Button, Callout, CopyButton, ExternalLink, Loader } from '@parallelwork
 import { api, type PlatformSignIn } from '../api'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED } from '../accounts'
 import { useWatch } from '../live'
+import { askSecondSignIn, endSecondSignIn, SecondSignIn } from '../pwcode/signInSecond'
 
 const FAILED = 'The sign-in did not finish'
 
@@ -57,6 +58,9 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
     if (!st) return
     const was = last.current
     last.current = st.state
+    // Signed in on this page a moment ago: pw code's own sign-in is next.
+    if (st.state === 'signed-in' && was !== null && was !== 'signed-in') askSecondSignIn()
+    else if (st.state !== 'signed-in') endSecondSignIn()
     const kept = (x: string | null) => x === 'signed-in' || x === 'expired'
     // Found stopped when the panel first reads it: the page's own reads,
     // made at the same time, may not know yet.
@@ -85,6 +89,7 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
           {st.signedInAt && <p className="muted key-note">Since {st.signedInAt.slice(0, 16).replace('T', ' ')}.</p>}
         </Callout>
       )}
+      {st?.state === 'signed-in' && <SecondSignIn />}
       {(st?.state === 'starting' || st?.state === 'waiting') && (
         <Callout className="rag-banner device-code" tone="info" live title="Approve the sign-in on the platform"
           action={<Button variant="secondary" size="sm" disabled={busy} onClick={() => void run(api.cancelPlatformSignIn)}>Cancel</Button>}>

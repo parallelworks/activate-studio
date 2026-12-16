@@ -152,6 +152,30 @@ func signInNowOf(t *testing.T, m *Module) (state, code string, took time.Duratio
 	return out.SignIn.State, out.Device.Code, time.Since(at)
 }
 
+// Whether a page goes on to pw code's sign-in after the Studio's: only
+// where pw code answers the person's new chats.
+func TestPWCodesSignInIsOfferedOnlyWhereItAnswers(t *testing.T) {
+	f := &fakePW{script: helloTurn, status: map[string]any{"machineId": "d9", "hostname": "login1"}}
+	m := unsignedCluster(t, f, &clusterWhoami{said: noSignIn, code: 1})
+	offered := func(who string) bool {
+		rec := httptest.NewRecorder()
+		if err := m.signInRoutesHandler(t, "GET /api/chat/pwcode/signin/now")(rec, as(who, http.MethodGet, "/api/chat/pwcode/signin/now", "")); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(rec.Body.String(), `"offered":true`)
+	}
+	if !offered("cy") {
+		t.Error("not offered to someone pw code answers")
+	}
+	if offered("bob") {
+		t.Error("offered to someone with no ACTIVATE sign-in")
+	}
+	m.A.Settings.Update(map[string]any{"chatEngine": engineStudio})
+	if offered("cy") {
+		t.Error("offered where the Studio assistant answers")
+	}
+}
+
 // A page that opens hears at once that the machine is being checked, then
 // that pw code there is not signed in, and, opened again while a code waits
 // for approval, the code.
