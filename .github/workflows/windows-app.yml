@@ -57,7 +57,7 @@ on:
       - .github/workflows/windows-app.yml
   # On main only when what the cached GUFI build is made from changes (the
   # native job's cache key), so that main holds it: a pull request reads
-  # main's cache as well as its own. Such a run builds the native zips (the
+  # main's cache as well as its own. Such a run builds the GUFI zip (the
   # native job) and nothing else.
   push:
     branches: [main]
@@ -72,23 +72,21 @@ on:
 permissions: {}
 
 # A newer push to a pull request supersedes the running check; a run on main
-# (a push, or a release asked for) is left to finish.
+# (a push, or a release asked for) is left to finish. A release has a group
+# of its own, so a push to main queued behind it cannot replace it.
 concurrency:
-  group: windows-app-${{ github.ref }}
+  group: windows-app-${{ inputs.release || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # GUFI (the lean build, sqlite-vec without llama.cpp) and tesseract, each
-  # with every Cygwin DLL it loads, built side by side in Cygwin for x64.
+  # with every Cygwin DLL it loads, built side by side in Cygwin for x64. A
+  # push to main builds GUFI only, for the cache; nothing takes its tesseract.
   native:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - component: gufi
-            packages: attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel
-          - component: ocr
-            packages: curl python3 tesseract-ocr
+        component: ${{ fromJSON(github.event_name == 'push' && '["gufi"]' || '["gufi","ocr"]') }}
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -100,6 +98,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: the Cygwin packages
+        id: packages
+        shell: bash
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          case "$COMPONENT" in
+            gufi) list="attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel" ;;
+            ocr) list="curl python3 tesseract-ocr" ;;
+          esac
+          echo "list=$list" >>"$GITHUB_OUTPUT"
       # GUFI is built from pinned sources by the scripts in the key, with the
       # Cygwin packages above, so a run whose scripts, pins and package list
       # match an earlier run's takes that run's zip, Cygwin and its build
@@ -110,11 +119,10 @@ jobs:
         if: matrix.component == 'gufi' && inputs.release == ''
         shell: bash
         env:
-          PACKAGES: ${{ matrix.packages }}
-          SCRIPTS: ${{ hashFiles('deploy/windows/build_gufi.sh', 'deploy/windows/cygdlls.sh', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch') }}
-        # zip1: the zip is made by the build step below, not by a hashed
-        # script; change it with that step's layout.
-        run: echo "key=gufi-windows-x64-zip1-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+          PACKAGES: ${{ steps.packages.outputs.list }}
+          # This workflow too: its build step runs the script and makes the zip.
+          SCRIPTS: ${{ hashFiles('deploy/windows/build_gufi.sh', 'deploy/windows/cygdlls.sh', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch', '.github/workflows/windows-app.yml') }}
+        run: echo "key=gufi-windows-x64-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
       - name: GUFI from an earlier run
         id: cache
         if: steps.key.outputs.key != ''
@@ -129,7 +137,7 @@ jobs:
       - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          packages: ${{ matrix.packages }}
+          packages: ${{ steps.packages.outputs.list }}
       - name: build ${{ matrix.component }} in Cygwin
         if: steps.cache.outputs.cache-hit != 'true'
         shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
