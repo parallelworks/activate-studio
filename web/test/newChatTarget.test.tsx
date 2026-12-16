@@ -6,6 +6,7 @@ const chat = { isStreaming: false }
 vi.mock('@parallelworks/ui/ai', async original => ({ ...(await original<object>()), useChat: () => chat }))
 
 import { createStudioAdapter } from '../src/adapter'
+import { holdForSignIn } from '../src/pwcode/signIn'
 import { NewChatTargetSlot } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
 import { bindLibraryStart, firstMessageStart, forgetStarts, modeOf, setMode, setStart, startOf } from '../src/pwcode/newChatStart'
@@ -26,7 +27,7 @@ const gpu = { ...base, id: 'm2', name: 'gpu', kind: 'existing', permissionModes:
 const recent = (machineId: string, workspace: string) => ({ machineId, id: workspace, workspace, updatedAt: '2026-11-01T00:00:00Z' })
 
 /** The Studio's routes, answered as it would. */
-function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: boolean; tools?: unknown[] } = {}) {
+function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: boolean; tools?: unknown[]; now?: () => unknown; check?: () => unknown; listing?: Promise<unknown> } = {}) {
   const asked: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -34,7 +35,11 @@ function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: 
     asked.push(`${req.method} ${url.pathname}${url.search}`)
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
     switch (url.pathname) {
+      case '/api/chat/pwcode/signin/now': return json(over.now?.() ?? { signIn: null, device: null })
+      case '/api/chat/pwcode/signin/check': return json(over.check?.() ?? {})
+      case '/api/chat/pwcode/signin/device': return json({ state: 'none' })
       case '/api/chat/pwcode/start':
+        await over.listing
         return json({ available: over.available ?? true, machine: 'studio', machines: over.machines ?? [own, gpu], sessions: over.sessions ?? [recent('studio', '/home/me/solver'), recent('m2', '/data/runs')],
           folder: '/home/me/kb' + (url.searchParams.get('persona') ? `/agents/${url.searchParams.get('persona')}` : '') })
       case '/api/chat/pwcode/start/machines/studio/directories': return json({ path: '/home/me/kb', home: '/home/me', entries: [{ name: 'notes' }, { name: 'reports' }] })
@@ -587,5 +592,51 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     fireEvent.click(within(await screen.findByTestId('pwcode-start-signin')).getByTestId('pwcode-signin-check'))
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
     expect(asked).toContain('POST /api/chat/pwcode/signin/check {"machine":"m2"}')
+  })
+})
+
+describe('how pw code on the machine stands, as the page opens', () => {
+  const message = 'pw code on box is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on box and approve the code it shows in your browser, as yourself.\n\nOr sign it in by hand:\n\n1. Open a terminal on box.'
+  const unsigned = { state: 'signed_out', machine: 'box', machineId: 'studio', message }
+  const signedIn = { state: 'signed_in', machine: 'box', machineId: 'studio', user: 'alex' }
+
+  it('says it is checking before the machines are listed, then what it found, and holds a send until it is signed in', async () => {
+    let signIn: object = { state: 'checking', machine: 'box', machineId: 'studio' }
+    const asked = studio({ now: () => ({ signIn, device: null }), check: () => signedIn, listing: new Promise(() => {}) })
+    render(<Chat id="c1" />)
+    expect(await screen.findByTestId('pwcode-start-checking')).toHaveTextContent('Checking whether pw code on box is signed in')
+    expect(holdForSignIn(document)).toBe(false)
+    signIn = unsigned
+    const note = await screen.findByTestId('pwcode-start-signin', {}, { timeout: 3000 })
+    expect(note).toHaveTextContent('pw code on box is not signed in to ACTIVATE')
+    expect(screen.queryByTestId('pwcode-start-checking')).toBeNull()
+    // A send is held, and looks for a sign-in made at the machine meanwhile.
+    expect(holdForSignIn(document)).toBe(true)
+    expect(screen.getByTestId('pwcode-device-start')).toHaveFocus()
+    await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
+    expect(asked).toContain('POST /api/chat/pwcode/signin/check')
+    expect(holdForSignIn(document)).toBe(false)
+  })
+
+  it('shows a code that waits for approval after a reload, and nothing else to do', async () => {
+    const device = { state: 'waiting', machine: 'box', url: 'https://platform.example/device', code: 'WXYZ-1234' }
+    studio({ now: () => ({ signIn: unsigned, device }) })
+    render(<Chat id="c1" />)
+    // At once, from what /now said: the code is not asked for again first.
+    expect(await screen.findByTestId('pwcode-device-code')).toHaveTextContent('WXYZ-1234')
+    const note = screen.getByTestId('pwcode-start-signin')
+    expect(note).not.toHaveTextContent('Press Sign pw code in on')
+    expect(screen.queryByText('Or sign it in by hand')).toBeNull()
+    expect(screen.queryByTestId('pwcode-signin-check')).toBeNull()
+  })
+
+  it('says a machine that cannot be reached is just that, with what ssh said folded', async () => {
+    studio({ now: () => ({ signIn: { state: 'unknown', unreached: true, machine: 'box', machineId: 'studio', message: 'The Studio cannot reach box now.', detail: 'cluster is not running' } }) })
+    render(<Chat id="c1" />)
+    const note = await screen.findByTestId('pwcode-start-unreached')
+    expect(note).toHaveTextContent('The Studio cannot reach box now.')
+    expect(note).not.toHaveTextContent('not signed in')
+    expect(note.querySelector('details')).not.toHaveAttribute('open')
+    expect(screen.queryByTestId('pwcode-device-start')).toBeNull()
   })
 })

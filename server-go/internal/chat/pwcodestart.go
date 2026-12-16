@@ -154,7 +154,7 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 		return nil, pwErr(409, personaElsewhere(persona, name))
 	}
 	if c := machineCluster(mach); c != "" {
-		if err := m.signInBefore(ctx, r, c, name, jsonv.String(jsonv.Path(mach, "id"))); err != nil {
+		if err := m.signInBefore(ctx, r, c, name, jsonv.String(jsonv.Path(mach, "id")), false); err != nil {
 			return nil, err
 		}
 	}
@@ -665,7 +665,11 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 	for o := range clusters {
 		objs = append(objs, o)
 	}
-	m.annotateSignIns(r, objs, clusters)
+	wait := signInWait
+	if ownOnly {
+		wait = signInNow
+	}
+	m.annotateSignIns(r, objs, clusters, wait)
 	persona := extensions.NormalizeName(r.URL.Query().Get("persona"))
 	out := reqbody.O("available", true, "machines", machines, "sessions", recent,
 		"machine", directMachine, "folder", m.startFolder(r, persona), "remote", remote)

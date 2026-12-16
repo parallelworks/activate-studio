@@ -20,8 +20,10 @@ func TestDropped(t *testing.T) {
 		// Over the warning, it went on and the command failed.
 		"2026-12-15T18:02:09Z [WARN] failed to start SSH connection: handshake failed\nmkdir: cannot create directory": "",
 		// The machine refused the login: another try is refused too.
-		stampE + "failed to start SSH connection: ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey]": "",
-		stampE + "failed to start SSH connection: ssh: no common algorithm for key exchange":                                              "",
+		stampE + "failed to start SSH connection: ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey]":                                                 "",
+		stampE + "failed to start SSH connection: ssh: no common algorithm for key exchange":                                                                                              "",
+		stampE + "failed to start SSH connection: ssh: handshake failed: host key for cluster-a does not match the recorded key: the server presented SHA256:x but SHA256:y is recorded.": "",
+		stampE + "failed to start SSH connection: ssh: handshake failed: no trusted host key is recorded for cluster-a (the server presented SHA256:x)":                                   "",
 		"pw: command not found": "",
 		"":                      "",
 	} {
