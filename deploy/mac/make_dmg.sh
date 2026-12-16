@@ -106,16 +106,16 @@ if [ -n "$ICNS" ]; then
   # Finder info: 32 bytes, with kHasCustomIcon (0x0400) in the flags at byte 8.
   xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$WORK/mnt"
   hdi detach "$WORK/mnt"
-  # detach can return while the system still has the read-write image
-  # attached; convert then fails "Resource temporarily unavailable" until
-  # it lets go. Wait for hdiutil to forget it before converting (convert's
-  # own retries cover a busy that outlasts this).
   for _ in $(seq 1 15); do
     image_attached "$WORK/rw.dmg" || break
     sleep 2
   done
-  hdi convert "$WORK/rw.dmg" -format UDZO -ov -o "$OUT"
+  if image_attached "$WORK/rw.dmg"; then fail "the writable image is still attached after detach"; fi
+  # Convert a fresh inode in case DiskImages still holds the detached image open.
+  cp -c "$WORK/rw.dmg" "$WORK/convert.dmg"
   rm -f "$WORK/rw.dmg"
+  hdi convert "$WORK/convert.dmg" -format UDZO -ov -o "$OUT"
+  rm -f "$WORK/convert.dmg"
   # Checked on the finished image, read only.
   hdi attach -nobrowse -noautoopen -readonly -mountpoint "$WORK/mnt" "$OUT"
   flags="$(xattr -px com.apple.FinderInfo "$WORK/mnt" 2>/dev/null | tr -d ' \n' | cut -c17-20 || true)"
