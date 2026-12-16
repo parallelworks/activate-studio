@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
@@ -66,8 +67,9 @@ type pwState struct {
 	avail map[string]pwAvail
 	// down is, by site, why pw code last could not reach the Studio's tools.
 	down map[string]pwAvail
-	// turns is the turn the Studio follows in each conversation.
-	turns map[string]*pwTurn
+	// turns is the turns the Studio follows in each conversation that has
+	// any: the one that runs, then those whose messages wait for it.
+	turns map[string][]*pwTurn
 	// here is, by viewer, the daemon their pw code chat reached a moment
 	// ago, for the Code page's reads.
 	here map[string]pwHereAt
@@ -88,6 +90,10 @@ type pwState struct {
 	// held is when each chat's session was last checked for another pw
 	// code holding it (holderCheck).
 	held map[string]time.Time
+	// stamped is the last time an id was made of (stamp).
+	stamped atomic.Int64
+	// waitCheck is watchWait's, for a test.
+	waitCheck time.Duration
 	// bg is what writes to the chats past the request that began it.
 	bg sync.WaitGroup
 }
@@ -103,18 +109,45 @@ func (m *Module) following(convID string) bool {
 func (m *Module) follow(t *pwTurn) {
 	m.pw.mu.Lock()
 	if m.pw.turns == nil {
-		m.pw.turns = map[string]*pwTurn{}
+		m.pw.turns = map[string][]*pwTurn{}
 	}
-	m.pw.turns[t.convID] = t
+	ts := m.pw.turns[t.convID]
+	if len(ts) > 0 {
+		t.ahead = ts[len(ts)-1]
+	}
+	m.pw.turns[t.convID] = append(ts, t)
 	m.pw.mu.Unlock()
 }
 
 func (m *Module) unfollow(t *pwTurn) {
 	m.pw.mu.Lock()
-	if m.pw.turns[t.convID] == t {
+	defer m.pw.mu.Unlock()
+	left := slices.DeleteFunc(m.pw.turns[t.convID], func(x *pwTurn) bool { return x == t })
+	if len(left) == 0 {
 		delete(m.pw.turns, t.convID)
+		return
 	}
-	m.pw.mu.Unlock()
+	m.pw.turns[t.convID] = left
+}
+
+// stamp is the time in milliseconds for a message's id, later than any
+// before it: two messages may come within one.
+func (s *pwState) stamp() string {
+	for {
+		was := s.stamped.Load()
+		now := max(time.Now().UnixMilli(), was+1)
+		if s.stamped.CompareAndSwap(was, now) {
+			return strconv.FormatInt(now, 10)
+		}
+	}
+}
+
+// running is the turn of the conversation's that runs, or nil; s.mu is held.
+func (s *pwState) running(convID string) *pwTurn {
+	if ts := s.turns[convID]; len(ts) > 0 {
+		return ts[0]
+	}
+	return nil
 }
 
 type pwAvail struct {
@@ -1180,6 +1213,13 @@ type pwTurn struct {
 	told   bool
 	// said is what pw code said that showed it.
 	said string
+	// waits: the message waited for another turn, and none of its own has
+	// been seen yet. dropped: it will have none (withdrawn, watchWait);
+	// cancel ends the following. All under m.pw.mu.
+	waits, dropped bool
+	cancel         context.CancelFunc
+	// ahead is the turn followed before it, nil for none.
+	ahead *pwTurn
 }
 
 // machineID is the id Check again names the turn's machine by.
@@ -1263,19 +1303,38 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 	// as soon as the reply ends does not still say answering.
 	defer close(t.done)
 	defer t.m.unfollow(t)
+	defer func() { t.ahead = nil }()
 	for ev := range events {
 		if t.handle(ev) {
+			t.afterAhead()
 			t.finish()
 			return
 		}
 	}
-	if err := <-followErr; err != nil && t.failed == "" {
+	err := <-followErr
+	if t.isDropped() {
+		return
+	}
+	if err != nil && t.failed == "" {
 		t.failed = "lost the session's events: " + err.Error()
 	}
 	if t.failed == "" {
 		t.failed = "the session's events ended before the reply did"
 	}
+	t.afterAhead()
 	t.finish()
+}
+
+// afterAhead waits for the turn before this one to be kept: each is
+// followed by itself, and its end may be heard later.
+func (t *pwTurn) afterAhead() {
+	if t.ahead == nil {
+		return
+	}
+	select {
+	case <-t.ahead.done:
+	case <-time.After(10 * time.Second):
+	}
 }
 
 // studioToolPrefix is how pw code names the Studio's MCP tools. The chat
@@ -1285,6 +1344,9 @@ const studioToolPrefix = "mcp__studio__"
 // handle passes one event on; true when the turn has ended.
 func (t *pwTurn) handle(ev *jsonv.Object) bool {
 	str := func(k string) string { return jsonv.String(jsonv.Path(ev, k)) }
+	if t.id != "" && str("turnId") == t.id {
+		t.begun()
+	}
 	switch str("type") {
 	case "state":
 		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))
@@ -1391,7 +1453,7 @@ func (t *pwTurn) finish() {
 	if t.wrote && t.spaceChanged != nil {
 		t.spaceChanged()
 	}
-	messageID := "pwc-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+	messageID := "pwc-" + m.pw.stamp()
 	content := t.content.String()
 	m.pw.mu.Lock()
 	stopped := t.stopped
@@ -1467,7 +1529,7 @@ func (t *pwTurn) finish() {
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("pw code chat turn did not finish: pw code there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
 	}
-	m.Conv.RecordAssistantTurn(t.convID, conversations.Message{
+	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
 	})
@@ -1650,7 +1712,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		if relayed, up, why := m.toolsRelayReady(r.Context(), r, c.PWCode.Machine, 15*time.Second); relayed && !up {
 			return pwErr(502, "A new session would not have the Studio's tools: "+relayDownWhy(firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine), why)+". Try again in a moment.")
 		}
-		link := m.newRelaySession(r.Context(), t, c.PWCode, has)
+		link := m.newRelaySession(r.Context(), t, c, has)
 		if link.err != nil {
 			return link.err
 		}
@@ -1667,7 +1729,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		// The turn is marked before the session is stopped: its error for
 		// the stop can reach the chat before the interrupt is answered.
 		m.pw.mu.Lock()
-		turn := m.pw.turns[c.ID]
+		turn := m.pw.running(c.ID)
 		if turn != nil {
 			turn.stopped = true
 		}
