@@ -173,7 +173,7 @@ jobs:
           fi
           if [ ! -f "$RUNNER_TEMP/gufi/$gufi" ] && [ "$ARCH" != arm64 ]; then
             echo "No $gufi: building the lean GUFI here (build_gufi.sh, GUFI_LEMBED=0)."
-            GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
+            HOMEBREW_NO_INSTALL_UPGRADE=1 GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
             gufi="gufi-vec-macos-$ARCH.tar.gz"
           fi
           if [ -f "$RUNNER_TEMP/gufi/$gufi" ]; then
