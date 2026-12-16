@@ -3,7 +3,7 @@ import { Button, Callout, CopyButton, ExternalLink, Loader } from '@parallelwork
 import { api, type PlatformSignIn } from '../api'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED } from '../accounts'
 import { useWatch } from '../live'
-import { askSecondSignIn, endSecondSignIn, SecondSignIn, useInView } from '../pwcode/signInSecond'
+import { askSecondSignIn, endSecondSignIn, resumeSecondSignIn, SecondSignIn, useInView } from '../pwcode/signInSecond'
 
 const FAILED = 'The sign-in did not finish'
 
@@ -61,6 +61,7 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
     // Signed in on this page a moment ago: pw code's own sign-in is next.
     if (st.state === 'signed-in' && was !== null && was !== 'signed-in') askSecondSignIn()
     else if (st.state !== 'signed-in') endSecondSignIn()
+    else if (was === null) resumeSecondSignIn()
     const kept = (x: string | null) => x === 'signed-in' || x === 'expired'
     // Found stopped when the panel first reads it: the page's own reads,
     // made at the same time, may not know yet.

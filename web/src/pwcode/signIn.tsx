@@ -190,6 +190,11 @@ export function useSignInNow(machine: string, on = true): { signIn?: SignIn; dev
   return now.of === machine ? now : {}
 }
 
+/** Whether a device sign-in waits for approval on machine. It asks the
+ *  Studio alone, which runs it. */
+export const signInWaits = (machine: string): Promise<boolean> =>
+  deviceCall('GET', '/api/chat/pwcode/signin/device', machine).then(deviceLive, () => false)
+
 /** A chat with a session on machine, opened while pw code there is not
  *  signed in: its notice (PWCodeSignInNotice) shows from the start, not
  *  only once a message fails. */

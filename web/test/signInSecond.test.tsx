@@ -84,4 +84,10 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     expect(screen.queryByTestId('second-sign-in')).toBeNull()
     expect(asked.some(a => a.includes('/signin/now'))).toBe(false)
   })
+
+  it('is there again, with its code, on a page loaded anew while it waits', async () => {
+    studio(() => ({ signIn: unsigned, device: code, offered: true }), () => code, signedIn)
+    render(<PlatformSignInPanel />)
+    expect(await screen.findByTestId('second-sign-in')).toHaveTextContent('WXYZ-1234')
+  })
 })
