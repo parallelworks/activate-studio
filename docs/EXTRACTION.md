@@ -118,7 +118,7 @@ Text files, Office documents (`.docx`, `.pptx`, `.xlsx`, `.doc`), PDFs with a te
 | `tesseract` | OCR of images and of scanned PDF pages | images get text only from a vision model, where one is set; scanned pages give none |
 | `pdftoppm` (poppler) | rendering a thin PDF's pages for OCR | the built-in renderer |
 | `pdftotext`, `pdfinfo` (poppler) | a PDF the converter cannot open; the page count | the built-in reader and page count |
-| `soffice` (LibreOffice, `--soffice`) | a legacy file the built-in readers get nothing from, given as a copy without what it names outside itself ([REFERENCE.md](REFERENCE.md), Readers) | those files stay without text |
+| `soffice` (LibreOffice, `--soffice`) | an OpenDocument file the built-in reader gets nothing from, given as a copy without what it names outside itself ([REFERENCE.md](REFERENCE.md), Readers); `.doc`, `.xls` and `.ppt` files are read by the built-in readers alone | those files stay without text |
 | a vision model (`ADE_VISION_MODEL` and a gateway key) | describing images | images are read by OCR alone |
 
 `vectors` needs `gufi_sqlite3` from a GUFI build with sqlite-vec and sqlite-lembed, and a MiniLM GGUF file (see Vectors). `shards` needs the same `gufi_sqlite3` to write `ext_vectors`; without it the shards hold text alone.
